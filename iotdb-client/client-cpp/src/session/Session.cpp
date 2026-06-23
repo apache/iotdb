@@ -1036,6 +1036,25 @@ void Session::close() {
     return;
   }
   impl_->isClosed_ = true;
+  // The default connection may also be in the redirection map.
+  auto closeConnection = [](const shared_ptr<SessionConnection> &connection) {
+    if (connection) {
+      try {
+        connection->close();
+      } catch (const exception &e) {
+        log_debug(e.what());
+      }
+    }
+  };
+  for (const auto &entry : impl_->endPointToSessionConnection) {
+    if (entry.second != impl_->defaultSessionConnection_) {
+      closeConnection(entry.second);
+    }
+  }
+  closeConnection(impl_->defaultSessionConnection_);
+  impl_->endPointToSessionConnection.clear();
+  impl_->deviceIdToEndpoint.clear();
+  impl_->defaultSessionConnection_.reset();
 }
 
 void Session::insertRecord(const string &deviceId, int64_t time,
@@ -1056,7 +1075,7 @@ void Session::insertRecord(const string &deviceId, int64_t time,
                                          impl_->deviceIdToEndpoint.end()) {
       impl_->deviceIdToEndpoint.erase(deviceId);
       try {
-        impl_->defaultSessionConnection_->insertStringRecord(req);
+        impl_->getDefaultSessionConnection()->insertStringRecord(req);
       } catch (RedirectException &e) {
       }
     } else {
@@ -1086,7 +1105,7 @@ void Session::insertRecord(const string &deviceId, int64_t time,
                                          impl_->deviceIdToEndpoint.end()) {
       impl_->deviceIdToEndpoint.erase(deviceId);
       try {
-        impl_->defaultSessionConnection_->insertRecord(req);
+        impl_->getDefaultSessionConnection()->insertRecord(req);
       } catch (RedirectException &e) {
       }
     } else {
@@ -1113,7 +1132,7 @@ void Session::insertAlignedRecord(const string &deviceId, int64_t time,
                                          impl_->deviceIdToEndpoint.end()) {
       impl_->deviceIdToEndpoint.erase(deviceId);
       try {
-        impl_->defaultSessionConnection_->insertStringRecord(req);
+        impl_->getDefaultSessionConnection()->insertStringRecord(req);
       } catch (RedirectException &e) {
       }
     } else {
@@ -1143,7 +1162,7 @@ void Session::insertAlignedRecord(const string &deviceId, int64_t time,
                                          impl_->deviceIdToEndpoint.end()) {
       impl_->deviceIdToEndpoint.erase(deviceId);
       try {
-        impl_->defaultSessionConnection_->insertRecord(req);
+        impl_->getDefaultSessionConnection()->insertRecord(req);
       } catch (RedirectException &e) {
       }
     } else {
@@ -1175,7 +1194,7 @@ void Session::insertRecords(const vector<string> &deviceIds,
     request.__set_valuesList(valuesList);
     request.__set_isAligned(false);
     try {
-      impl_->defaultSessionConnection_->insertStringRecords(request);
+      impl_->getDefaultSessionConnection()->insertStringRecords(request);
     } catch (RedirectException &e) {
     }
   }
@@ -1211,7 +1230,7 @@ void Session::insertRecords(
     request.__set_valuesList(bufferList);
     request.__set_isAligned(false);
     try {
-      impl_->defaultSessionConnection_->insertRecords(request);
+      impl_->getDefaultSessionConnection()->insertRecords(request);
     } catch (RedirectException &e) {
     }
   }
@@ -1240,7 +1259,7 @@ void Session::insertAlignedRecords(
     request.__set_valuesList(valuesList);
     request.__set_isAligned(true);
     try {
-      impl_->defaultSessionConnection_->insertStringRecords(request);
+      impl_->getDefaultSessionConnection()->insertStringRecords(request);
     } catch (RedirectException &e) {
     }
   }
@@ -1276,7 +1295,7 @@ void Session::insertAlignedRecords(
     request.__set_valuesList(bufferList);
     request.__set_isAligned(false);
     try {
-      impl_->defaultSessionConnection_->insertRecords(request);
+      impl_->getDefaultSessionConnection()->insertRecords(request);
     } catch (RedirectException &e) {
     }
   }
@@ -1331,7 +1350,7 @@ void Session::insertRecordsOfOneDevice(
                                          impl_->deviceIdToEndpoint.end()) {
       impl_->deviceIdToEndpoint.erase(deviceId);
       try {
-        impl_->defaultSessionConnection_->insertRecordsOfOneDevice(request);
+        impl_->getDefaultSessionConnection()->insertRecordsOfOneDevice(request);
       } catch (RedirectException &e) {
       }
     } else {
@@ -1389,7 +1408,7 @@ void Session::insertAlignedRecordsOfOneDevice(
                                          impl_->deviceIdToEndpoint.end()) {
       impl_->deviceIdToEndpoint.erase(deviceId);
       try {
-        impl_->defaultSessionConnection_->insertRecordsOfOneDevice(request);
+        impl_->getDefaultSessionConnection()->insertRecordsOfOneDevice(request);
       } catch (RedirectException &e) {
       }
     } else {
@@ -1443,7 +1462,7 @@ void Session::Impl::insertTablet(TSInsertTabletReq request) {
         deviceIdToEndpoint.find(deviceId) != deviceIdToEndpoint.end()) {
       deviceIdToEndpoint.erase(deviceId);
       try {
-        defaultSessionConnection_->insertTablet(request);
+        getDefaultSessionConnection()->insertTablet(request);
       } catch (RedirectException &e) {
       }
     } else {
@@ -1520,7 +1539,7 @@ void Session::insertTablets(unordered_map<string, Tablet *> &tablets,
     request.__set_isAligned(isAligned);
     try {
       TSStatus respStatus;
-      impl_->defaultSessionConnection_->insertTablets(request);
+      impl_->getDefaultSessionConnection()->insertTablets(request);
       RpcUtils::verifySuccess(respStatus);
     } catch (RedirectException &e) {
     }
@@ -1551,7 +1570,7 @@ void Session::testInsertRecord(const string &deviceId, int64_t time,
   req.__set_values(values);
   TSStatus tsStatus;
   try {
-    impl_->defaultSessionConnection_->testInsertStringRecord(req);
+    impl_->getDefaultSessionConnection()->testInsertStringRecord(req);
     RpcUtils::verifySuccess(tsStatus);
   } catch (const TTransportException &e) {
     log_debug(e.what());
@@ -1577,7 +1596,7 @@ void Session::testInsertTablet(const Tablet &tablet) {
   request.__set_size(tablet.rowSize);
   try {
     TSStatus tsStatus;
-    impl_->defaultSessionConnection_->testInsertTablet(request);
+    impl_->getDefaultSessionConnection()->testInsertTablet(request);
     RpcUtils::verifySuccess(tsStatus);
   } catch (const TTransportException &e) {
     log_debug(e.what());
@@ -1610,8 +1629,9 @@ void Session::testInsertRecords(const vector<string> &deviceIds,
 
   try {
     TSStatus tsStatus;
-    impl_->defaultSessionConnection_->getSessionClient()->insertStringRecords(
-        tsStatus, request);
+    impl_->getDefaultSessionConnection()
+        ->getSessionClient()
+        ->insertStringRecords(tsStatus, request);
     RpcUtils::verifySuccess(tsStatus);
   } catch (const TTransportException &e) {
     log_debug(e.what());
@@ -1632,7 +1652,7 @@ void Session::deleteTimeseries(const string &path) {
 }
 
 void Session::deleteTimeseries(const vector<string> &paths) {
-  impl_->defaultSessionConnection_->deleteTimeseries(paths);
+  impl_->getDefaultSessionConnection()->deleteTimeseries(paths);
 }
 
 void Session::deleteData(const string &path, int64_t endTime) {
@@ -1651,11 +1671,11 @@ void Session::deleteData(const vector<string> &paths, int64_t startTime,
   req.__set_paths(paths);
   req.__set_startTime(startTime);
   req.__set_endTime(endTime);
-  impl_->defaultSessionConnection_->deleteData(req);
+  impl_->getDefaultSessionConnection()->deleteData(req);
 }
 
 void Session::setStorageGroup(const string &storageGroupId) {
-  impl_->defaultSessionConnection_->setStorageGroup(storageGroupId);
+  impl_->getDefaultSessionConnection()->setStorageGroup(storageGroupId);
 }
 
 void Session::deleteStorageGroup(const string &storageGroup) {
@@ -1665,7 +1685,7 @@ void Session::deleteStorageGroup(const string &storageGroup) {
 }
 
 void Session::deleteStorageGroups(const vector<string> &storageGroups) {
-  impl_->defaultSessionConnection_->deleteStorageGroups(storageGroups);
+  impl_->getDefaultSessionConnection()->deleteStorageGroups(storageGroups);
 }
 
 void Session::createDatabase(const string &database) {
@@ -1719,7 +1739,7 @@ void Session::createTimeseries(const string &path,
   if (!measurementAlias.empty()) {
     req.__set_measurementAlias(measurementAlias);
   }
-  impl_->defaultSessionConnection_->createTimeseries(req);
+  impl_->getDefaultSessionConnection()->createTimeseries(req);
 }
 
 void Session::createMultiTimeseries(
@@ -1769,7 +1789,7 @@ void Session::createMultiTimeseries(
     request.__set_measurementAliasList(*measurementAliasList);
   }
 
-  impl_->defaultSessionConnection_->createMultiTimeseries(request);
+  impl_->getDefaultSessionConnection()->createMultiTimeseries(request);
 }
 
 void Session::createAlignedTimeseries(
@@ -1802,7 +1822,7 @@ void Session::createAlignedTimeseries(
   }
   request.__set_compressors(compressorsOrdinal);
 
-  impl_->defaultSessionConnection_->createAlignedTimeseries(request);
+  impl_->getDefaultSessionConnection()->createAlignedTimeseries(request);
 }
 
 bool Session::checkTimeseriesExists(const string &path) {
@@ -1822,9 +1842,10 @@ bool Session::checkTimeseriesExists(const string &path) {
 }
 
 shared_ptr<SessionConnection> Session::Impl::getQuerySessionConnection() {
+  getDefaultSessionConnection();
   auto endPoint = nodesSupplier_->getQueryEndPoint();
   if (!endPoint.is_initialized() || endPointToSessionConnection.empty()) {
-    return defaultSessionConnection_;
+    return getDefaultSessionConnection();
   }
 
   auto it = endPointToSessionConnection.find(endPoint.value());
@@ -1848,25 +1869,26 @@ shared_ptr<SessionConnection> Session::Impl::getQuerySessionConnection() {
 
 shared_ptr<SessionConnection>
 Session::Impl::getSessionConnection(std::string deviceId) {
+  getDefaultSessionConnection();
   if (!enableRedirection_ ||
       deviceIdToEndpoint.find(deviceId) == deviceIdToEndpoint.end() ||
       endPointToSessionConnection.find(deviceIdToEndpoint[deviceId]) ==
           endPointToSessionConnection.end()) {
-    return defaultSessionConnection_;
+    return getDefaultSessionConnection();
   }
   return endPointToSessionConnection.find(deviceIdToEndpoint[deviceId])->second;
 }
 
 string Session::getTimeZone() {
-  auto ret = impl_->defaultSessionConnection_->getTimeZone();
+  auto ret = impl_->getDefaultSessionConnection()->getTimeZone();
   return ret.timeZone;
 }
 
 void Session::setTimeZone(const string &zoneId) {
   TSSetTimeZoneReq req;
-  req.__set_sessionId(impl_->defaultSessionConnection_->sessionId);
+  req.__set_sessionId(impl_->getDefaultSessionConnection()->sessionId);
   req.__set_timeZone(zoneId);
-  impl_->defaultSessionConnection_->setTimeZone(req);
+  impl_->getDefaultSessionConnection()->setTimeZone(req);
 }
 
 unique_ptr<SessionDataSet> Session::executeQueryStatement(const string &sql) {
@@ -1879,6 +1901,7 @@ unique_ptr<SessionDataSet> Session::executeQueryStatement(const string &sql,
 }
 
 void Session::Impl::handleQueryRedirection(TEndPoint endPoint) {
+  getDefaultSessionConnection();
   if (!enableRedirection_)
     return;
   shared_ptr<SessionConnection> newConnection;
@@ -1905,6 +1928,7 @@ void Session::Impl::handleRedirection(const std::string &deviceId,
     return;
   if (endPoint.ip == "0.0.0.0")
     return;
+  getDefaultSessionConnection();
   deviceIdToEndpoint[deviceId] = endPoint;
 
   shared_ptr<SessionConnection> newConnection;
@@ -1938,7 +1962,7 @@ Session::executeQueryStatementMayRedirect(const std::string &sql,
     log_warn("Session connection redirect exception: " + e.what());
     impl_->handleQueryRedirection(endpointToThrift(e.endPoint));
     try {
-      return impl_->defaultSessionConnection_->executeQueryStatement(
+      return impl_->getDefaultSessionConnection()->executeQueryStatement(
           sql, timeoutInMs);
     } catch (exception &e) {
       log_error("Exception while executing redirected query statement: %s",
@@ -1953,7 +1977,9 @@ Session::executeQueryStatementMayRedirect(const std::string &sql,
 
 void Session::executeNonQueryStatement(const string &sql) {
   try {
-    impl_->defaultSessionConnection_->executeNonQueryStatement(sql);
+    impl_->getDefaultSessionConnection()->executeNonQueryStatement(sql);
+  } catch (const IoTDBConnectionException &) {
+    throw;
   } catch (const exception &e) {
     throw IoTDBException(e.what());
   }
@@ -1962,8 +1988,8 @@ void Session::executeNonQueryStatement(const string &sql) {
 unique_ptr<SessionDataSet>
 Session::executeRawDataQuery(const vector<string> &paths, int64_t startTime,
                              int64_t endTime) {
-  return impl_->defaultSessionConnection_->executeRawDataQuery(paths, startTime,
-                                                               endTime);
+  return impl_->getDefaultSessionConnection()->executeRawDataQuery(
+      paths, startTime, endTime);
 }
 
 unique_ptr<SessionDataSet>
@@ -1973,15 +1999,15 @@ Session::executeLastDataQuery(const vector<string> &paths) {
 
 unique_ptr<SessionDataSet>
 Session::executeLastDataQuery(const vector<string> &paths, int64_t lastTime) {
-  return impl_->defaultSessionConnection_->executeLastDataQuery(paths,
-                                                                lastTime);
+  return impl_->getDefaultSessionConnection()->executeLastDataQuery(paths,
+                                                                    lastTime);
 }
 
 void Session::createSchemaTemplate(const Template &templ) {
   TSCreateSchemaTemplateReq req;
   req.__set_name(templ.getName());
   req.__set_serializedTemplate(templ.serialize());
-  impl_->defaultSessionConnection_->createSchemaTemplate(req);
+  impl_->getDefaultSessionConnection()->createSchemaTemplate(req);
 }
 
 void Session::setSchemaTemplate(const string &template_name,
@@ -1989,7 +2015,7 @@ void Session::setSchemaTemplate(const string &template_name,
   TSSetSchemaTemplateReq req;
   req.__set_templateName(template_name);
   req.__set_prefixPath(prefix_path);
-  impl_->defaultSessionConnection_->setSchemaTemplate(req);
+  impl_->getDefaultSessionConnection()->setSchemaTemplate(req);
 }
 
 void Session::unsetSchemaTemplate(const string &prefix_path,
@@ -1997,7 +2023,7 @@ void Session::unsetSchemaTemplate(const string &prefix_path,
   TSUnsetSchemaTemplateReq req;
   req.__set_templateName(template_name);
   req.__set_prefixPath(prefix_path);
-  impl_->defaultSessionConnection_->unsetSchemaTemplate(req);
+  impl_->getDefaultSessionConnection()->unsetSchemaTemplate(req);
 }
 
 void Session::addAlignedMeasurementsInTemplate(
@@ -2031,7 +2057,7 @@ void Session::addAlignedMeasurementsInTemplate(
   }
   req.__set_compressors(compressorsOrdinal);
 
-  impl_->defaultSessionConnection_->appendSchemaTemplate(req);
+  impl_->getDefaultSessionConnection()->appendSchemaTemplate(req);
 }
 
 void Session::addAlignedMeasurementsInTemplate(
@@ -2077,7 +2103,7 @@ void Session::addUnalignedMeasurementsInTemplate(
   }
   req.__set_compressors(compressorsOrdinal);
 
-  impl_->defaultSessionConnection_->appendSchemaTemplate(req);
+  impl_->getDefaultSessionConnection()->appendSchemaTemplate(req);
 }
 
 void Session::addUnalignedMeasurementsInTemplate(
@@ -2097,7 +2123,7 @@ void Session::deleteNodeInTemplate(const string &template_name,
   TSPruneSchemaTemplateReq req;
   req.__set_name(template_name);
   req.__set_path(path);
-  impl_->defaultSessionConnection_->pruneSchemaTemplate(req);
+  impl_->getDefaultSessionConnection()->pruneSchemaTemplate(req);
 }
 
 int Session::countMeasurementsInTemplate(const string &template_name) {
@@ -2105,7 +2131,7 @@ int Session::countMeasurementsInTemplate(const string &template_name) {
   req.__set_name(template_name);
   req.__set_queryType(TemplateQueryType::COUNT_MEASUREMENTS);
   TSQueryTemplateResp resp =
-      impl_->defaultSessionConnection_->querySchemaTemplate(req);
+      impl_->getDefaultSessionConnection()->querySchemaTemplate(req);
   return resp.count;
 }
 
@@ -2116,7 +2142,7 @@ bool Session::isMeasurementInTemplate(const string &template_name,
   req.__set_measurement(path);
   req.__set_queryType(TemplateQueryType::IS_MEASUREMENT);
   TSQueryTemplateResp resp =
-      impl_->defaultSessionConnection_->querySchemaTemplate(req);
+      impl_->getDefaultSessionConnection()->querySchemaTemplate(req);
   return resp.result;
 }
 
@@ -2127,7 +2153,7 @@ bool Session::isPathExistInTemplate(const string &template_name,
   req.__set_measurement(path);
   req.__set_queryType(TemplateQueryType::PATH_EXIST);
   TSQueryTemplateResp resp =
-      impl_->defaultSessionConnection_->querySchemaTemplate(req);
+      impl_->getDefaultSessionConnection()->querySchemaTemplate(req);
   return resp.result;
 }
 
@@ -2138,7 +2164,7 @@ Session::showMeasurementsInTemplate(const string &template_name) {
   req.__set_measurement("");
   req.__set_queryType(TemplateQueryType::SHOW_MEASUREMENTS);
   TSQueryTemplateResp resp =
-      impl_->defaultSessionConnection_->querySchemaTemplate(req);
+      impl_->getDefaultSessionConnection()->querySchemaTemplate(req);
   return resp.measurements;
 }
 
@@ -2150,7 +2176,7 @@ Session::showMeasurementsInTemplate(const string &template_name,
   req.__set_measurement(pattern);
   req.__set_queryType(TemplateQueryType::SHOW_MEASUREMENTS);
   TSQueryTemplateResp resp =
-      impl_->defaultSessionConnection_->querySchemaTemplate(req);
+      impl_->getDefaultSessionConnection()->querySchemaTemplate(req);
   return resp.measurements;
 }
 
