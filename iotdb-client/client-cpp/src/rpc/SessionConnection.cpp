@@ -52,6 +52,10 @@ SessionConnection::SessionConnection(
 }
 
 void SessionConnection::close() {
+  // The destructor can run after an explicit Session::close().
+  if (!session) {
+    return;
+  }
   bool needThrowException = false;
   std::string errMsg;
   session = nullptr;
@@ -60,9 +64,6 @@ void SessionConnection::close() {
     req.__set_sessionId(sessionId);
     TSStatus tsStatus;
     client->closeSession(tsStatus, req);
-  } catch (const TTransportException &e) {
-    log_debug(e.what());
-    throw IoTDBConnectionException(e.what());
   } catch (const std::exception &e) {
     log_debug(e.what());
     errMsg = errMsg +
