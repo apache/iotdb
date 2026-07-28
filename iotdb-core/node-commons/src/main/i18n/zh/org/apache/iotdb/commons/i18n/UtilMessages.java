@@ -24,4 +24,8 @@ public final class UtilMessages {
 
   public static final String EXCEPTION_FILE_CHANNEL_WRITE_MADE_NO_PROGRESS_B0F24ACD =
       "文件通道写入未取得进展";
+
+  public static final String
+      MESSAGE_SYNC_LOG_REQUEST_WITH_SYNC_INDEX_ARG_WAS_INTERRUPTED_WHILE_WAITING_81B4ABB2 =
+          "等待期间 SyncLog 请求（SyncIndex %d）被中断";
 }
