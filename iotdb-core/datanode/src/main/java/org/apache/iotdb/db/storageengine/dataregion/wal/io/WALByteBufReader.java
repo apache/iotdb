@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.storageengine.dataregion.wal.io;
 
+import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.storageengine.dataregion.wal.buffer.WALEntry;
 
 import java.io.Closeable;
@@ -28,20 +29,28 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Iterator;
 
+import static org.apache.iotdb.db.storageengine.dataregion.wal.buffer.WALBuffer.ONE_THIRD_WAL_BUFFER_SIZE;
+
 /**
  * This reader returns {@link WALEntry} as {@link ByteBuffer}, the usage of WALByteBufReader is like
  * {@link Iterator}.
  */
 public class WALByteBufReader implements Closeable {
+  private final WALInputStream walInputStream;
   private WALMetaData metaData;
   private DataInputStream logStream;
   private Iterator<Integer> sizeIterator;
 
   public WALByteBufReader(File logFile) throws IOException {
-    WALInputStream walInputStream = new WALInputStream(logFile);
+    this(logFile, null);
+  }
+
+  public WALByteBufReader(File logFile, WALMetaData metaDataSnapshot) throws IOException {
+    // The snapshot defines the entry boundaries when a recovered prefix has no valid footer.
+    walInputStream = new WALInputStream(logFile, metaDataSnapshot != null);
     try {
       this.logStream = new DataInputStream(walInputStream);
-      this.metaData = walInputStream.getWALMetaData();
+      this.metaData = metaDataSnapshot == null ? walInputStream.getWALMetaData() : metaDataSnapshot;
       this.sizeIterator = metaData.getBuffersSize().iterator();
     } catch (Exception e) {
       walInputStream.close();
@@ -61,6 +70,15 @@ public class WALByteBufReader implements Closeable {
    */
   public ByteBuffer next() throws IOException {
     int size = sizeIterator.next();
+    if (size > ONE_THIRD_WAL_BUFFER_SIZE) {
+      throw new IOException(
+          String.format(
+              StorageEngineMessages
+                  .EXCEPTION_THE_WAL_ENTRY_SIZE_ARG_EXCEEDS_THE_LIMIT_ARG_WHICH_MAY_BE_A_RESULT_OF_FILE_CORRUPTION_OR_CONFIGURATION_CHANGE_PLEASE_INCREASE_WAL_BUFFER_SIZE_IN_BYTE_OR_QUARANTINE_THE_FILE_ARG_CE8B6A74,
+              size,
+              ONE_THIRD_WAL_BUFFER_SIZE,
+              walInputStream.logFile));
+    }
     // TODO: Reuse this buffer
     ByteBuffer buffer = ByteBuffer.allocate(size);
     /*
