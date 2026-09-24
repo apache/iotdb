@@ -53,4 +53,12 @@ public final class StorageEngineMessages {
       "Cannot delete localModFile {}";
   public static final String LOG_FAILED_TO_DELETE_FILE_OR_DIRECTORY_ARG_7EC21473 =
       "Failed to delete file or directory: {}";
+
+  public static final String EXCEPTION_UNEXPECTED_END_OF_FILE_1E5A6485 = "Unexpected end of file";
+  public static final String EXCEPTION_UNEXPECTED_EXCEPTION_D66D276C = "Unexpected exception";
+  public static final String LOG_FAIL_TO_READ_WAL_LOGS_FROM_ARG_SKIP_THEM_2B0565D7 =
+      "Fail to read wal logs from {}, skip them";
+  public static final String
+      EXCEPTION_THE_WAL_ENTRY_SIZE_ARG_EXCEEDS_THE_LIMIT_ARG_WHICH_MAY_BE_A_RESULT_OF_FILE_CORRUPTION_OR_CONFIGURATION_CHANGE_PLEASE_INCREASE_WAL_BUFFER_SIZE_IN_BYTE_OR_QUARANTINE_THE_FILE_ARG_CE8B6A74 =
+          "The wal entry size %d exceeds the limit %d, which may be a result of file corruption or configuration change.Please increase wal_buffer_size_in_byte or quarantine the file %s";
 }
