@@ -2003,6 +2003,12 @@ Session::executeLastDataQuery(const vector<string> &paths, int64_t lastTime) {
                                                                     lastTime);
 }
 
+unique_ptr<SessionDataSet> Session::executeFastLastDataQueryForOnePrefixPath(
+    const vector<string> &prefixes) {
+  return impl_->getDefaultSessionConnection()
+      ->executeFastLastDataQueryForOnePrefixPath(prefixes);
+}
+
 void Session::createSchemaTemplate(const Template &templ) {
   TSCreateSchemaTemplateReq req;
   req.__set_name(templ.getName());
