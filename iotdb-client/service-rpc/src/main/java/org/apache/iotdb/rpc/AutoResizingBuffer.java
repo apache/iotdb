@@ -107,6 +107,13 @@ class AutoResizingBuffer implements AutoCloseable {
     return closed;
   }
 
+  void resetToInitialCapacity() throws IOException {
+    reserveCurrentCapacityIfReleased();
+    resize(initialCapacity, initialCapacity);
+    bufTooLargeCounter = RpcUtils.MAX_BUFFER_OVERSIZE_TIME;
+    lastShrinkTime = System.currentTimeMillis();
+  }
+
   @Override
   public void close() {
     if (!closed) {
