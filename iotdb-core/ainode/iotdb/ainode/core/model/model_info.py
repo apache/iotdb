@@ -33,6 +33,7 @@ class ModelInfo:
         auto_map: Optional[Dict] = None,
         hub_mixin_cls: Optional[str] = None,
         max_output_length: Optional[int] = None,
+        download_on_start: bool = True,
     ):
         self.model_id = model_id
         self.model_type = model_type
@@ -45,6 +46,8 @@ class ModelInfo:
         # The longest forecast the model can produce, if it is shorter than AINode's own limit.
         # Requests are checked against it before they reach an inference pool.
         self.max_output_length = max_output_length
+        # False for a built-in model whose weights are downloaded only when it is loaded
+        self.download_on_start = download_on_start
 
     def __repr__(self):
         return (
@@ -191,5 +194,17 @@ BUILTIN_HF_TRANSFORMERS_MODEL_MAP = {
         repo_id="NX-AI/TiRex-2",
         hub_mixin_cls="modeling_tirex2.TiRex2ForPrediction",
         max_output_length=320,
+    ),
+    "timestral": ModelInfo(
+        model_id="timestral",
+        category=ModelCategory.BUILTIN,
+        state=ModelStates.INACTIVE,
+        model_type="timestral",
+        pipeline_cls="pipeline_timestral.TimestralPipeline",
+        repo_id="mistralai/Timestral-209M",
+        hub_mixin_cls="modeling_timestral.TimestralForPrediction",
+        # The weights are not under an open-source licence, so AINode downloads them only
+        # when the model is loaded (LOAD MODEL), not at start
+        download_on_start=False,
     ),
 }
