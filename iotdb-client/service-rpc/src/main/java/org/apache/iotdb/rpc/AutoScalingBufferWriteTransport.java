@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.rpc;
 
+import org.apache.iotdb.rpc.i18n.RpcMessages;
+
 import org.apache.thrift.TConfiguration;
 import org.apache.thrift.transport.TTransportException;
 
@@ -46,15 +48,43 @@ public class AutoScalingBufferWriteTransport extends NonOpenTransport {
 
   @Override
   public void write(byte[] toWrite, int off, int len) throws TTransportException {
+    write(toWrite, off, len, AutoResizingBuffer.MAX_ARRAY_SIZE);
+  }
+
+  void write(byte[] toWrite, int off, int len, int maxCapacity) throws TTransportException {
+    int limit = Math.min(maxCapacity, AutoResizingBuffer.MAX_ARRAY_SIZE);
+    long requiredCapacity = (long) pos + len;
+    if (requiredCapacity > limit) {
+      throw new TTransportException(
+          TTransportException.CORRUPTED_DATA,
+          String.format(
+              RpcMessages
+                  .EXCEPTION_WRITE_BUFFER_SIZE_ARG_LARGER_THAN_MAXIMUM_BUFFER_SIZE_ARG_C0A47F3D,
+              requiredCapacity,
+              limit));
+    }
+    // A small prefix during serialization does not indicate a small frame. Only the complete
+    // frame size, supplied after flushing, may trigger shrinking.
     try {
-      // A small prefix during serialization does not indicate a small frame. Only the complete
-      // frame size, supplied after flushing, may trigger shrinking.
-      buf.ensureCapacity(pos + len);
+      buf.ensureCapacity((int) requiredCapacity, limit);
     } catch (IOException e) {
       throw new TTransportException(e);
     }
     System.arraycopy(toWrite, off, buf.array(), pos, len);
     pos += len;
+  }
+
+  // Framed callers keep capacity within their limit. A fitting write needs no further limit
+  // checks; compare remaining space rather than adding pos and len, which could overflow.
+  boolean tryWriteWithinCapacity(byte[] toWrite, int off, int len) {
+    byte[] array = getBuffer();
+    // A closed reusable buffer must reserve its memory again.
+    if (buf.isClosed() || len > array.length - pos) {
+      return false;
+    }
+    System.arraycopy(toWrite, off, array, pos, len);
+    pos += len;
+    return true;
   }
 
   public int getPos() {
@@ -68,6 +98,7 @@ public class AutoScalingBufferWriteTransport extends NonOpenTransport {
   @Override
   public void close() {
     super.close();
+    reset();
     buf.close();
   }
 
