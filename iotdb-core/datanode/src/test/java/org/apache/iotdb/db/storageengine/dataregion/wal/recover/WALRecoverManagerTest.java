@@ -94,6 +94,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALFileUtils.getTsFileRelativePath;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -205,7 +206,8 @@ public class WALRecoverManagerTest {
                 () -> {
                   scanned.await();
                   UnsealedTsFileRecoverPerformer performer =
-                      recoverManager.removeRecoverPerformer(file);
+                      recoverManager.removeRecoverPerformer(
+                          getTsFileRelativePath(file.getCanonicalPath()));
                   assertNotNull("No recovery submitted for " + file, performer);
                   try (performer) {
                     performer.startRecovery();
