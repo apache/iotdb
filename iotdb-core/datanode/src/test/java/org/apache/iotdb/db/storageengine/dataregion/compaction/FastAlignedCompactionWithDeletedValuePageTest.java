@@ -21,8 +21,8 @@ package org.apache.iotdb.db.storageengine.dataregion.compaction;
 
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.exception.MetadataException;
-import org.apache.iotdb.commons.path.IFullPath;
 import org.apache.iotdb.commons.path.MeasurementPath;
+import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
@@ -31,7 +31,7 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.Cros
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.subtask.FastCompactionTaskSummary;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.CompactionUtils;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.utils.CompactionCheckerUtils;
-import org.apache.iotdb.db.storageengine.dataregion.modification.TreeDeletionEntry;
+import org.apache.iotdb.db.storageengine.dataregion.modification.Deletion;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.generator.TsFileNameGenerator;
 import org.apache.iotdb.db.storageengine.dataregion.utils.TsFileResourceUtils;
@@ -83,6 +83,21 @@ public class FastAlignedCompactionWithDeletedValuePageTest extends AbstractCompa
     TsFileResource targetResource = performInnerCompaction();
 
     Assert.assertEquals(0, summary.pageNoneOverlapButDeserialize);
+    validate(targetResource, readRows(Collections.emptyList(), unseqResources));
+  }
+
+  @Test
+  public void testDeserializePageWithFullyDeletedValuePage() throws Exception {
+    IoTDBDescriptor.getInstance().getConfig().setCompactionMaxAlignedSeriesNumInOneBatch(100);
+    // Force the pages to be deserialized instead of being flushed directly, so that the fully
+    // deleted value page is read back through the page reader.
+    IoTDBDescriptor.getInstance().getConfig().setChunkSizeLowerBoundInCompaction(10240000);
+    IoTDBDescriptor.getInstance().getConfig().setChunkPointNumLowerBoundInCompaction(200000);
+    unseqResources.add(createAlignedResource(false, Collections.singletonList("s1")));
+
+    TsFileResource targetResource = performInnerCompaction();
+
+    Assert.assertTrue(summary.pageNoneOverlapButDeserialize > 0);
     validate(targetResource, readRows(Collections.emptyList(), unseqResources));
   }
 
@@ -145,13 +160,14 @@ public class FastAlignedCompactionWithDeletedValuePageTest extends AbstractCompa
             isSeq);
     for (String measurement : deletedMeasurements) {
       resource
-          .getModFileForWrite()
+          .getModFile()
           .write(
-              new TreeDeletionEntry(
-                  new MeasurementPath(COMPACTION_TEST_SG + "." + DEVICE, measurement),
+              new Deletion(
+                  new MeasurementPath(COMPACTION_TEST_SG + "." + DEVICE + "." + measurement),
+                  Long.MAX_VALUE,
                   FIRST_PAGE_END_TIME));
     }
-    resource.getModFileForWrite().close();
+    resource.getModFile().close();
     return resource;
   }
 
@@ -186,7 +202,7 @@ public class FastAlignedCompactionWithDeletedValuePageTest extends AbstractCompa
 
   private List<TimeValuePair> readRows(
       List<TsFileResource> seqResources, List<TsFileResource> unseqResources) throws Exception {
-    IFullPath path = getPaths(seqResources.isEmpty() ? unseqResources : seqResources).get(0);
+    PartialPath path = getPaths(seqResources.isEmpty() ? unseqResources : seqResources).get(0);
     return CompactionCheckerUtils.getDataByQuery(
             Collections.singletonList(path), seqResources, unseqResources)
         .get(path);
