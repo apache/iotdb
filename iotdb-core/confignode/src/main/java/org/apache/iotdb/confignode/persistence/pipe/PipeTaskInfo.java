@@ -24,6 +24,7 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeCriticalException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeException;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.agent.task.PipeTaskAgent;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
@@ -255,11 +256,15 @@ public class PipeTaskInfo implements SnapshotProcessor {
         alterPipeRequest.setExtractorAttributes(
             copiedPipeStaticMetaFromCoordinator.getExtractorParameters().getAttribute());
       } else {
+        final PipeParameters existingSourceParameters =
+            copiedPipeStaticMetaFromCoordinator.getExtractorParameters();
         alterPipeRequest.setExtractorAttributes(
             copiedPipeStaticMetaFromCoordinator
                 .getExtractorParameters()
                 .addOrReplaceEquivalentAttributes(
-                    new PipeParameters(alterPipeRequest.getExtractorAttributes()))
+                    PipePluginAgent.normalizeSourceParametersForUpdate(
+                        new PipeParameters(alterPipeRequest.getExtractorAttributes()),
+                        existingSourceParameters))
                 .getAttribute());
       }
     }
@@ -269,11 +274,14 @@ public class PipeTaskInfo implements SnapshotProcessor {
         alterPipeRequest.setProcessorAttributes(
             copiedPipeStaticMetaFromCoordinator.getProcessorParameters().getAttribute());
       } else {
+        final PipeParameters existingProcessorParameters =
+            copiedPipeStaticMetaFromCoordinator.getProcessorParameters();
         alterPipeRequest.setProcessorAttributes(
-            copiedPipeStaticMetaFromCoordinator
-                .getProcessorParameters()
+            existingProcessorParameters
                 .addOrReplaceEquivalentAttributes(
-                    new PipeParameters(alterPipeRequest.getProcessorAttributes()))
+                    PipePluginAgent.normalizeProcessorParametersForUpdate(
+                        new PipeParameters(alterPipeRequest.getProcessorAttributes()),
+                        existingProcessorParameters))
                 .getAttribute());
       }
     }
@@ -283,11 +291,15 @@ public class PipeTaskInfo implements SnapshotProcessor {
         alterPipeRequest.setConnectorAttributes(
             copiedPipeStaticMetaFromCoordinator.getConnectorParameters().getAttribute());
       } else {
+        final PipeParameters existingSinkParameters =
+            copiedPipeStaticMetaFromCoordinator.getConnectorParameters();
         alterPipeRequest.setConnectorAttributes(
             copiedPipeStaticMetaFromCoordinator
                 .getConnectorParameters()
                 .addOrReplaceEquivalentAttributes(
-                    new PipeParameters(alterPipeRequest.getConnectorAttributes()))
+                    PipePluginAgent.normalizeSinkParametersForUpdate(
+                        new PipeParameters(alterPipeRequest.getConnectorAttributes()),
+                        existingSinkParameters))
                 .getAttribute());
       }
     }

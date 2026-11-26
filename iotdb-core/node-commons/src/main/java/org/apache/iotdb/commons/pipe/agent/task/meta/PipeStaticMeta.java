@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.commons.pipe.agent.task.meta;
 
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 
 import org.apache.tsfile.utils.PublicBAOS;
@@ -57,6 +58,7 @@ public class PipeStaticMeta {
     extractorParameters = new PipeParameters(extractorAttributes);
     processorParameters = new PipeParameters(processorAttributes);
     connectorParameters = new PipeParameters(connectorAttributes);
+    normalizePluginParameters();
   }
 
   public String getPipeName() {
@@ -140,6 +142,7 @@ public class PipeStaticMeta {
       pipeStaticMeta.connectorParameters.getAttribute().put(key, value);
     }
 
+    pipeStaticMeta.normalizePluginParameters();
     return pipeStaticMeta;
   }
 
@@ -172,7 +175,14 @@ public class PipeStaticMeta {
       pipeStaticMeta.connectorParameters.getAttribute().put(key, value);
     }
 
+    pipeStaticMeta.normalizePluginParameters();
     return pipeStaticMeta;
+  }
+
+  private void normalizePluginParameters() {
+    extractorParameters = PipePluginAgent.normalizeSourceParameters(extractorParameters);
+    processorParameters = PipePluginAgent.normalizeProcessorParameters(processorParameters);
+    connectorParameters = PipePluginAgent.normalizeSinkParameters(connectorParameters);
   }
 
   @Override

@@ -19,10 +19,12 @@
 
 package org.apache.iotdb.db.pipe.agent.plugin;
 
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.agent.plugin.meta.PipePluginMeta;
 import org.apache.iotdb.commons.pipe.agent.plugin.service.PipePluginClassLoaderManager;
 import org.apache.iotdb.commons.pipe.agent.plugin.service.PipePluginExecutableManager;
+import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
 import org.apache.iotdb.commons.pipe.config.constant.PipeProcessorConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
@@ -41,6 +43,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.HashMap;
+import java.util.Map;
 
 public class PipeDataNodePluginAgentTest {
   private static final String TMP_LIB_ROOT_DIR = "PipePluginAgentTest_libroot";
@@ -149,5 +152,62 @@ public class PipeDataNodePluginAgentTest {
                       }
                     }))
             .getClass());
+  }
+
+  @Test
+  public void testBuiltinAndCustomParametersAreNormalized() {
+    final PipeParameters builtinSourceParameters =
+        new PipeParameters(
+            new HashMap<String, String>() {
+              {
+                put(" SOURCE ", " IOTDB-EXTRACTOR ");
+                put(" Source.Path ", " Root.SG.** ");
+                put(" Source.Mode ", " QUERY ");
+                put(" Source.Custom.Option ", " Mixed Value ");
+              }
+            });
+    final PipeParameters normalizedSourceParameters =
+        PipePluginAgent.normalizeSourceParameters(builtinSourceParameters);
+
+    Assert.assertEquals("iotdb-extractor", normalizedSourceParameters.getString("source"));
+    Assert.assertEquals(" Root.SG.** ", normalizedSourceParameters.getString("source.path"));
+    Assert.assertEquals("query", normalizedSourceParameters.getString("source.mode"));
+    Assert.assertEquals("mixed value", normalizedSourceParameters.getString("source.custom.option"));
+
+    final PipeParameters customSourceParameters =
+        new PipeParameters(
+            new HashMap<String, String>() {
+              {
+                put(" SOURCE ", " CUSTOM-PLUGIN ");
+                put(" Custom.Option ", " Mixed Value ");
+              }
+            });
+    final PipeParameters normalizedCustomSourceParameters =
+        PipePluginAgent.normalizeSourceParameters(customSourceParameters);
+
+    Assert.assertEquals(
+        " CUSTOM-PLUGIN ", normalizedCustomSourceParameters.getAttribute().get(" SOURCE "));
+    Assert.assertEquals(
+        " Mixed Value ", normalizedCustomSourceParameters.getAttribute().get(" Custom.Option "));
+  }
+
+  @Test
+  public void testNormalizeLegacyStaticMetaParameters() {
+    final PipeStaticMeta pipeStaticMeta =
+        new PipeStaticMeta(
+            "pipe",
+            1L,
+            new HashMap<>(),
+            new HashMap<>(),
+            new HashMap<>());
+    pipeStaticMeta
+        .getExtractorParameters()
+        .getAttribute()
+        .put(" EXTRACTOR ", BuiltinPipePlugin.IOTDB_EXTRACTOR.getPipePluginName().toUpperCase());
+
+    Assert.assertEquals(
+        BuiltinPipePlugin.IOTDB_EXTRACTOR.getPipePluginName(),
+        PipePluginAgent.normalizeSourceParameters(pipeStaticMeta.getExtractorParameters())
+            .getString("extractor"));
   }
 }
