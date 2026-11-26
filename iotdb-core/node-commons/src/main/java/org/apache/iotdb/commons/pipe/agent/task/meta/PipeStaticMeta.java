@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.config.constant.PipeProcessorConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 
 import org.apache.tsfile.utils.PublicBAOS;
@@ -66,6 +67,7 @@ public class PipeStaticMeta {
     extractorParameters = new PipeParameters(extractorAttributes);
     processorParameters = new PipeParameters(processorAttributes);
     connectorParameters = new PipeParameters(connectorAttributes);
+    normalizePluginParameters();
     updateCompletionSupport();
   }
 
@@ -175,6 +177,7 @@ public class PipeStaticMeta {
       pipeStaticMeta.connectorParameters.getAttribute().put(key, value);
     }
 
+    pipeStaticMeta.normalizePluginParameters();
     pipeStaticMeta.updateCompletionSupport();
     return pipeStaticMeta;
   }
@@ -208,8 +211,15 @@ public class PipeStaticMeta {
       pipeStaticMeta.connectorParameters.getAttribute().put(key, value);
     }
 
+    pipeStaticMeta.normalizePluginParameters();
     pipeStaticMeta.updateCompletionSupport();
     return pipeStaticMeta;
+  }
+
+  private void normalizePluginParameters() {
+    extractorParameters = PipePluginAgent.normalizeSourceParameters(extractorParameters);
+    processorParameters = PipePluginAgent.normalizeProcessorParameters(processorParameters);
+    connectorParameters = PipePluginAgent.normalizeSinkParameters(connectorParameters);
   }
 
   @Override

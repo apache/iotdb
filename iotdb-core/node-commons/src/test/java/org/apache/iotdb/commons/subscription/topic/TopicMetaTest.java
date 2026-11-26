@@ -1,0 +1,76 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+package org.apache.iotdb.commons.subscription.topic;
+
+import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
+import org.apache.iotdb.rpc.subscription.config.TopicConstant;
+
+import org.apache.tsfile.utils.ReadWriteIOUtils;
+import org.junit.Assert;
+import org.junit.Test;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.util.HashMap;
+import java.util.Map;
+
+public class TopicMetaTest {
+
+  @Test
+  public void testNormalizeBuiltinAttributesAndPreserveExtensionAttributes() {
+    final Map<String, String> attributes = new HashMap<>();
+    attributes.put(" PATH ", " Root.SG.** ");
+    attributes.put(" Extension.Option ", " Mixed Value ");
+
+    final TopicMeta topicMeta = new TopicMeta("topic", 1L, attributes);
+
+    Assert.assertEquals("Root.SG.**", topicMeta.getConfig().getAttribute().get(TopicConstant.PATH_KEY));
+    Assert.assertEquals(
+        " Mixed Value ", topicMeta.getConfig().getAttribute().get(" Extension.Option "));
+  }
+
+  @Test
+  public void testNormalizeAttributesAfterLegacyDeserialization() throws IOException {
+    final byte[] serialized = serializeLegacyTopicMeta();
+    final TopicMeta fromInputStream = TopicMeta.deserialize(new ByteArrayInputStream(serialized));
+    final TopicMeta fromByteBuffer = TopicMeta.deserialize(ByteBuffer.wrap(serialized));
+
+    Assert.assertEquals(
+        "Root.SG.**",
+        fromInputStream.getConfig().getAttribute().get(TopicConstant.PATH_KEY));
+    Assert.assertEquals(
+        "Root.SG.**", fromByteBuffer.getConfig().getAttribute().get(TopicConstant.PATH_KEY));
+  }
+
+  private byte[] serializeLegacyTopicMeta() throws IOException {
+    final ByteArrayOutputStream output = new ByteArrayOutputStream();
+    final DataOutputStream dataOutput = new DataOutputStream(output);
+    ReadWriteIOUtils.write("topic", dataOutput);
+    ReadWriteIOUtils.write(1L, dataOutput);
+    ReadWriteIOUtils.write(1, dataOutput);
+    ReadWriteIOUtils.write(" PATH ", dataOutput);
+    ReadWriteIOUtils.write(" Root.SG.** ", dataOutput);
+    ReadWriteIOUtils.write(0, dataOutput);
+    return output.toByteArray();
+  }
+}
