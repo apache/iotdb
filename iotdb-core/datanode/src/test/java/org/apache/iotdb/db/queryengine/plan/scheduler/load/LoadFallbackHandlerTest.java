@@ -67,7 +67,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @RunWith(PowerMockRunner.class)
-@PowerMockIgnore({"com.sun.org.apache.xerces.*", "javax.xml.*", "org.xml.*", "javax.management.*"})
+@PowerMockIgnore({
+  "com.sun.org.apache.xerces.*",
+  "javax.xml.*",
+  "org.xml.*",
+  "javax.management.*",
+  "java.util.stream.*"
+})
 @PrepareForTest(LoadFallbackHandler.class)
 public class LoadFallbackHandlerTest {
 
