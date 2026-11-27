@@ -158,14 +158,11 @@ public class PipeDataNodePluginAgentTest {
   public void testBuiltinAndCustomParametersAreNormalized() {
     final PipeParameters builtinSourceParameters =
         new PipeParameters(
-            new HashMap<String, String>() {
-              {
-                put(" SOURCE ", " IOTDB-EXTRACTOR ");
-                put(" Source.Path ", " Root.SG.** ");
-                put(" Source.Mode ", " QUERY ");
-                put(" Source.Custom.Option ", " Mixed Value ");
-              }
-            });
+            Map.of(
+                " SOURCE ", " IOTDB-EXTRACTOR ",
+                " Source.Path ", " Root.SG.** ",
+                " Source.Mode ", " QUERY ",
+                " Source.Custom.Option ", " Mixed Value "));
     final PipeParameters normalizedSourceParameters =
         PipePluginAgent.normalizeSourceParameters(builtinSourceParameters);
 
@@ -175,20 +172,79 @@ public class PipeDataNodePluginAgentTest {
     Assert.assertEquals("mixed value", normalizedSourceParameters.getString("source.custom.option"));
 
     final PipeParameters customSourceParameters =
-        new PipeParameters(
-            new HashMap<String, String>() {
-              {
-                put(" SOURCE ", " CUSTOM-PLUGIN ");
-                put(" Custom.Option ", " Mixed Value ");
-              }
-            });
+        new PipeParameters(Map.of(" SOURCE ", " CUSTOM-PLUGIN ", " Custom.Option ", " Mixed Value "));
     final PipeParameters normalizedCustomSourceParameters =
         PipePluginAgent.normalizeSourceParameters(customSourceParameters);
-
     Assert.assertEquals(
         " CUSTOM-PLUGIN ", normalizedCustomSourceParameters.getAttribute().get(" SOURCE "));
     Assert.assertEquals(
         " Mixed Value ", normalizedCustomSourceParameters.getAttribute().get(" Custom.Option "));
+    Assert.assertEquals(
+        normalizedCustomSourceParameters.getAttribute(),
+        PipePluginAgent.normalizeSourceParameters(normalizedCustomSourceParameters).getAttribute());
+
+    final PipeParameters existingBuiltInSourceParameters =
+        new PipeParameters(Map.of("source", "iotdb-extractor"));
+    final PipeParameters updatedBuiltInSourceParameters =
+        PipePluginAgent.normalizeSourceParametersForUpdate(
+            new PipeParameters(Map.of(" SOURCE.PATH ", " root.sg.** ", " SOURCE.MODE ", " QUERY ")),
+            existingBuiltInSourceParameters);
+    Assert.assertEquals(" root.sg.** ", updatedBuiltInSourceParameters.getString("source.path"));
+    Assert.assertEquals("query", updatedBuiltInSourceParameters.getString("source.mode"));
+
+    final PipeParameters existingCustomSourceParameters =
+        new PipeParameters(Map.of("source", "custom-plugin"));
+    final PipeParameters modifiedCustomSourceParameters =
+        PipePluginAgent.normalizeSourceParametersForUpdate(
+            new PipeParameters(Map.of(" SOURCE.MODE ", " QUERY ")), existingCustomSourceParameters);
+    Assert.assertEquals(
+        " QUERY ", modifiedCustomSourceParameters.getAttribute().get(" SOURCE.MODE "));
+    final PipeParameters replacementSourceParameters =
+        PipePluginAgent.normalizeSourceParametersForUpdate(
+            new PipeParameters(Map.of(" SOURCE.MODE ", " QUERY ")),
+            existingCustomSourceParameters,
+            true);
+    Assert.assertEquals("query", replacementSourceParameters.getString("source.mode"));
+
+    Assert.assertEquals(
+        BuiltinPipePlugin.IOTDB_THRIFT_CONNECTOR.getPipePluginName(),
+        PipeSinkConstant.getConnectorOrSinkNameWithDefault(
+            new PipeParameters(Map.of(" CONNECTOR ", " "))));
+    Assert.assertTrue(
+        PipeSinkConstant.isSerializeByRegionEnabled(
+            new PipeParameters(Map.of(" CONNECTOR.SERIALIZE-BY-REGION ", " TRUE "))));
+    Assert.assertTrue(
+        PipeSinkConstant.isSerializeByRegionEnabled(
+            new PipeParameters(Map.of(" SERIALIZE-BY-REGION ", " TRUE "))));
+
+    final PipeParameters normalizedProcessorParameters =
+        PipePluginAgent.normalizeProcessorParameters(
+            new PipeParameters(
+                Map.of(
+                    " PROCESSOR ",
+                    BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName().toUpperCase(),
+                    " Processor.Mode ",
+                    " ON ")));
+    Assert.assertEquals(
+        BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName(),
+        normalizedProcessorParameters.getString("processor"));
+    Assert.assertEquals("on", normalizedProcessorParameters.getString("processor.mode"));
+    Assert.assertEquals(
+        "Count",
+        PipePluginAgent.normalizeProcessorParameters(
+                new PipeParameters(
+                    Map.of("PROCESSOR", "AGGREGATE-PROCESSOR", "PROCESSOR.OPERATORS", "Count")))
+            .getString(PipeProcessorConstant.PROCESSOR_OPERATORS_KEY));
+    Assert.assertEquals(
+        "No-Privileges",
+        PipePluginAgent.normalizeSinkParameters(
+                new PipeParameters(
+                    Map.of(
+                        "CONNECTOR",
+                        "IOTDB-THRIFT-CONNECTOR",
+                        PipeSinkConstant.CONNECTOR_SKIP_IF_KEY,
+                        "No-Privileges")))
+            .getString(PipeSinkConstant.CONNECTOR_SKIP_IF_KEY));
   }
 
   @Test
