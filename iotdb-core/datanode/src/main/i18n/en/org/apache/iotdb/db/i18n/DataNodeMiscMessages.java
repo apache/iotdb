@@ -2034,4 +2034,6 @@ public final class DataNodeMiscMessages {
   public static final String
       EXCEPTION_DECODED_TABLET_ALLOCATION_ARG_BYTES_EXCEEDS_REMAINING_BUDGET_ARG_BYTES_E1B36295 =
           "Decoded tablet allocation %s bytes exceeds remaining budget %s bytes";
+  public static final String LOG_BUILT_IN_EXTERNAL_SERVICE_ARG_FAILED_TO_START_AND_STAYS_STOPPED_BB4B2EEA =
+      "Built-in external service {} failed to start and stays stopped";
 }
