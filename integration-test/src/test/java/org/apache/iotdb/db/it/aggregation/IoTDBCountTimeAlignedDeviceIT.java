@@ -346,6 +346,34 @@ public class IoTDBCountTimeAlignedDeviceIT {
   }
 
   @Test
+  public void countTimeAfterDeletingLastValueAtTimestamp() {
+    String database = "root.count_time_delete";
+    String device = database + ".d1";
+    prepareData(
+        new String[] {
+          "CREATE DATABASE " + database,
+          "CREATE ALIGNED TIMESERIES " + device + "(x INT64, y INT64, z INT64)",
+          "INSERT INTO "
+              + device
+              + "(time, x, y, z) ALIGNED VALUES "
+              + "(10, 100, 1, NULL), (20, NULL, 1, NULL), (30, NULL, 1, 300)",
+          "FLUSH " + database,
+          "DELETE FROM " + device + ".y WHERE time >= 10"
+        });
+
+    String count = "SELECT COUNT_TIME(*) FROM " + device;
+    resultSetEqualTest(count, new String[] {"count_time(*)"}, new String[] {"2,"});
+    resultSetEqualTest(
+        count + " GROUP BY ([10, 40), 30ms)",
+        new String[] {"Time,count_time(*)"},
+        new String[] {"10,2,"});
+    resultSetEqualTest(
+        count + " GROUP BY ([10, 40), 10ms)",
+        new String[] {"Time,count_time(*)"},
+        new String[] {"10,1,", "20,0,", "30,1,"});
+  }
+
+  @Test
   public void nullRowTest() {
     // align by time
     String[] expectedHeader = new String[] {"count_time(*)"};
