@@ -19,47 +19,42 @@
 
 package org.apache.iotdb.db.it.query;
 
-import org.apache.iotdb.isession.ISession;
+import org.apache.iotdb.db.it.utils.FlushHoldController;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.env.cluster.config.MppCommonConfig;
+import org.apache.iotdb.it.env.cluster.config.MppJVMConfig;
 import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
-import org.apache.iotdb.jdbc.Config;
-import org.apache.iotdb.rpc.IoTDBConnectionException;
-import org.apache.iotdb.rpc.StatementExecutionException;
-import org.apache.iotdb.rpc.UrlUtils;
 
-import org.apache.tsfile.enums.TSDataType;
-import org.apache.tsfile.write.record.Tablet;
-import org.apache.tsfile.write.schema.IMeasurementSchema;
-import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
+import java.io.IOException;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.util.Collections;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
-import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
-import java.util.function.Supplier;
 
 import static org.apache.iotdb.db.it.utils.TestUtils.executeNonQuery;
 import static org.apache.iotdb.db.it.utils.TestUtils.prepareData;
 import static org.apache.iotdb.db.it.utils.TestUtils.resultSetEqualTest;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -72,13 +67,15 @@ import static org.junit.Assert.fail;
 @Category({LocalStandaloneIT.class, ClusterIT.class})
 public class IoTDBSeriesScanDefectIT {
 
-  private static final int BLOCKER_ROW_COUNT = 8_000;
-  private static final int BLOCKER_STRING_LENGTH = 256;
-  private static final long FLUSH_STATE_POLL_TIMEOUT_MS = 15_000L;
+  private static final long FLUSH_STATE_POLL_TIMEOUT_MS = 30_000L;
   private static final long FLUSH_STATE_POLL_INTERVAL_MS = 20L;
 
+  private static final Map<DataNodeWrapper, FlushHoldController.Node> FLUSH_HOLD_NODES =
+      new HashMap<>();
+  private static FlushHoldController flushHoldController;
+
   @BeforeClass
-  public static void setUp() {
+  public static void setUp() throws Exception {
     EnvFactory.getEnv()
         .getConfig()
         .getCommonConfig()
@@ -94,25 +91,54 @@ public class IoTDBSeriesScanDefectIT {
       properties.setProperty("flush_thread_count", "1");
       properties.setProperty("enable_timed_flush_seq_memtable", "false");
       properties.setProperty("enable_timed_flush_unseq_memtable", "false");
-      // Keep only CORE metrics (including FlushManager queue gauges) so synchronous scrapes never
-      // invoke IMPORTANT/NORMAL OS disk/net collectors (PowerShell/netstat on Windows).
-      properties.setProperty("dn_metric_level", "CORE");
-      // Read live FlushManager queue gauges instead of a cached Prometheus snapshot.
-      properties.setProperty("prometheus_reporter_async_update", "false");
       ((MppCommonConfig) EnvFactory.getEnv().getConfig().getDataNodeCommonConfig())
           .updateProperties(properties);
     }
-    EnvFactory.getEnv()
-        .getConfig()
-        .getDataNodeConfig()
-        .setMetricReporterType(Collections.singletonList("PROMETHEUS"))
-        .setMetricPrometheusReporterAsyncUpdate(false);
-    EnvFactory.getEnv().initClusterEnvironment();
+    flushHoldController =
+        new FlushHoldController(
+            (MppJVMConfig) EnvFactory.getEnv().getConfig().getDataNodeJVMConfig());
+    boolean initialized = false;
+    try {
+      EnvFactory.getEnv().initClusterEnvironment();
+      for (DataNodeWrapper wrapper : EnvFactory.getEnv().getDataNodeWrapperList()) {
+        FLUSH_HOLD_NODES.put(wrapper, flushHoldController.connect(wrapper));
+      }
+      initialized = true;
+    } finally {
+      flushHoldController.restoreLaunchEnvironment();
+      if (!initialized) {
+        try {
+          EnvFactory.getEnv().cleanClusterEnvironment();
+        } finally {
+          flushHoldController.close();
+          flushHoldController = null;
+          FLUSH_HOLD_NODES.clear();
+        }
+      }
+    }
   }
 
   @AfterClass
-  public static void tearDown() {
-    EnvFactory.getEnv().cleanClusterEnvironment();
+  public static void tearDown() throws Exception {
+    try {
+      if (flushHoldController != null) {
+        try {
+          flushHoldController.reset();
+        } catch (IOException ignored) {
+          // Best-effort release before cluster shutdown.
+        }
+      }
+    } finally {
+      try {
+        EnvFactory.getEnv().cleanClusterEnvironment();
+      } finally {
+        if (flushHoldController != null) {
+          flushHoldController.close();
+          flushHoldController = null;
+        }
+        FLUSH_HOLD_NODES.clear();
+      }
+    }
   }
 
   /**
@@ -125,15 +151,16 @@ public class IoTDBSeriesScanDefectIT {
         new String[] {
           "CREATE DATABASE root.d1a",
           "CREATE ALIGNED TIMESERIES root.d1a.d1(s0 INT64, s1 INT64)",
-          "CREATE TIMESERIES root.d1a.blocker.s0 WITH DATATYPE=TEXT, ENCODING=PLAIN, COMPRESSOR=LZMA2",
+          "CREATE TIMESERIES root.d1a.blocker.s0 WITH DATATYPE=INT64",
           // Closed seq file [2, 3]; s1 keeps the file alive after s0 is deleted on [1, 2]
           "INSERT INTO root.d1a.d1(time, s0, s1) ALIGNED VALUES (2, 200, 99), (3, 300, 300)",
           "FLUSH root.d1a",
           // Unseq memtable [1, 2] overlapping closed seq file at timestamp 2
-          "INSERT INTO root.d1a.d1(time, s0, s1) ALIGNED VALUES (1, 10, 1), (2, 20, 2)"
+          "INSERT INTO root.d1a.d1(time, s0, s1) ALIGNED VALUES (1, 10, 1), (2, 20, 2)",
+          // Seq memtable on blocker so FLUSH root.d1a TRUE enters the hold latch on the sole flush
+          // worker
+          "INSERT INTO root.d1a.blocker(time, s0) VALUES (1, 1)"
         });
-    // Populate seq memtable on blocker so FLUSH root.d1a TRUE occupies the sole flush thread
-    insertBlockerData("root.d1a.blocker", 1, BLOCKER_ROW_COUNT);
 
     runDeleteAndQueryWhileFlushing(
         "root.d1a",
@@ -155,9 +182,9 @@ public class IoTDBSeriesScanDefectIT {
         new String[] {
           "CREATE DATABASE root.d1b",
           "CREATE ALIGNED TIMESERIES root.d1b.d1(s0 INT64, s1 INT64)",
-          "CREATE TIMESERIES root.d1b.blocker.s0 WITH DATATYPE=TEXT, ENCODING=PLAIN, COMPRESSOR=LZMA2",
-          // Seed blocker seq file at high timestamp so the large blocker write lands in UNSEQ
-          "INSERT INTO root.d1b.blocker(time, s0) VALUES (1000000, 'seed')",
+          "CREATE TIMESERIES root.d1b.blocker.s0 WITH DATATYPE=INT64",
+          // Seed blocker seq file at high timestamp so the subsequent blocker write lands in UNSEQ
+          "INSERT INTO root.d1b.blocker(time, s0) VALUES (1000000, 1)",
           "FLUSH root.d1b"
         });
     try {
@@ -170,8 +197,9 @@ public class IoTDBSeriesScanDefectIT {
           });
       executeSql("SET CONFIGURATION \"tvlist_sort_threshold\"=\"0\"");
 
-      // Populate unseq memtable on blocker right before launching FLUSH root.d1b FALSE
-      insertBlockerData("root.d1b.blocker", 1, BLOCKER_ROW_COUNT);
+      // Unseq memtable on blocker so FLUSH root.d1b FALSE enters the hold latch on the sole flush
+      // worker
+      executeSql("INSERT INTO root.d1b.blocker(time, s0) VALUES (1, 1)");
 
       runDeleteAndQueryWhileFlushing(
           "root.d1b",
@@ -459,34 +487,6 @@ public class IoTDBSeriesScanDefectIT {
         });
   }
 
-  private static void insertBlockerData(String device, long startTime, int rowCount)
-      throws IoTDBConnectionException, StatementExecutionException {
-    List<IMeasurementSchema> schemas =
-        Collections.singletonList(new MeasurementSchema("s0", TSDataType.TEXT));
-    Random random = new Random(42L);
-    char[] chars = new char[BLOCKER_STRING_LENGTH];
-    try (ISession session = EnvFactory.getEnv().getSessionConnection()) {
-      session.open();
-      Tablet tablet = new Tablet(device, schemas);
-      for (int i = 0; i < rowCount; i++) {
-        int rowIndex = tablet.getRowSize();
-        if (rowIndex == tablet.getMaxRowNumber()) {
-          session.insertTablet(tablet);
-          tablet.reset();
-          rowIndex = 0;
-        }
-        for (int c = 0; c < BLOCKER_STRING_LENGTH; c++) {
-          chars[c] = (char) ('!' + random.nextInt(94));
-        }
-        tablet.addTimestamp(rowIndex, startTime + i);
-        tablet.addValue(rowIndex, 0, new String(chars));
-      }
-      if (tablet.getRowSize() > 0) {
-        session.insertTablet(tablet);
-      }
-    }
-  }
-
   private static void runDeleteAndQueryWhileFlushing(
       String database,
       String blockerFlushSql,
@@ -496,25 +496,31 @@ public class IoTDBSeriesScanDefectIT {
       String expectedHeader,
       String[] expectedRows)
       throws Exception {
-    int replicaCount = countDataRegionReplicas(database);
-    assertTrue("Expected at least one DataRegion replica for " + database, replicaCount >= 1);
+    List<RegionReplica> replicas = findDataRegionReplicas(database);
+    assertFalse("Expected at least one DataRegion replica for " + database, replicas.isEmpty());
 
-    // Warm up Prometheus HTTP scraping and wait for any prior flush to finish before launching the
-    // blocker flush so cold HTTP/reporter initialization cannot hide the blocker's running window.
+    // Wait for any prior flush (e.g. setup FLUSH) to finish before arming the blocker hold latch.
     awaitCondition(
         "flush queue to become idle before starting blocker flush",
-        () -> countNodesWithFlushQueue("running") == 0 && countNodesWithFlushQueue("waiting") == 0,
-        () -> false,
         () ->
-            "running="
-                + countNodesWithFlushQueue("running")
-                + ", waiting="
-                + countNodesWithFlushQueue("waiting"));
+            allReplicasMatch(
+                replicas,
+                replica -> {
+                  FlushHoldController.Status status = replica.status();
+                  return status.getWorkingTasks() == 0 && status.getWaitingTasks() == 0;
+                }),
+        () -> false,
+        () -> describeReplicas(replicas));
 
     ExecutorService executor = Executors.newFixedThreadPool(2);
     Future<?> blockerFlushFuture = null;
     Future<?> targetFlushFuture = null;
+    Throwable primaryFailure = null;
     try {
+      for (RegionReplica replica : replicas) {
+        replica.node.arm(replica.storageGroup);
+      }
+
       Future<?> submittedBlocker =
           executor.submit(
               () -> {
@@ -522,18 +528,12 @@ public class IoTDBSeriesScanDefectIT {
                 return null;
               });
       blockerFlushFuture = submittedBlocker;
-      // Wait until the blocker FLUSH occupies the sole flush thread on every replica DataNode
+      // Wait until the blocker FLUSH hits the hold latch on the sole flush worker of every replica
       awaitCondition(
-          "blocker flush to occupy the sole flush thread on all " + replicaCount + " replica(s)",
-          () -> countNodesWithFlushQueue("running") >= replicaCount,
+          "blocker flush to hold the sole flush worker on all " + replicas.size() + " replica(s)",
+          () -> allReplicasMatch(replicas, replica -> replica.status().isHeld()),
           submittedBlocker::isDone,
-          () ->
-              "blockerDone="
-                  + submittedBlocker.isDone()
-                  + ", running="
-                  + countNodesWithFlushQueue("running")
-                  + ", waiting="
-                  + countNodesWithFlushQueue("waiting"));
+          () -> "blockerDone=" + submittedBlocker.isDone() + ", " + describeReplicas(replicas));
       assertFalse(
           "Blocker flush finished before target flush started", blockerFlushFuture.isDone());
 
@@ -545,115 +545,181 @@ public class IoTDBSeriesScanDefectIT {
               });
       targetFlushFuture = submittedTarget;
       // Wait until the target FLUSH moves d1's working memtable into flushingMemTables and queues
-      // behind the blocker on every replica DataNode
+      // behind the held blocker on every replica DataNode
       awaitCondition(
-          "target flush to queue behind blocker on all " + replicaCount + " replica(s)",
+          "target flush to queue behind held blocker on all " + replicas.size() + " replica(s)",
           () ->
-              countNodesWithFlushQueue("running") >= replicaCount
-                  && countNodesWithFlushQueue("waiting") >= replicaCount,
+              allReplicasMatch(
+                  replicas,
+                  replica -> {
+                    FlushHoldController.Status status = replica.status();
+                    return status.isHeld() && status.getWaitingTasks() >= 1;
+                  }),
           () -> submittedBlocker.isDone() || submittedTarget.isDone(),
           () ->
               "blockerDone="
                   + submittedBlocker.isDone()
                   + ", targetDone="
                   + submittedTarget.isDone()
-                  + ", running="
-                  + countNodesWithFlushQueue("running")
-                  + ", waiting="
-                  + countNodesWithFlushQueue("waiting"));
+                  + ", "
+                  + describeReplicas(replicas));
       assertFalse("Blocker flush finished before DELETE", blockerFlushFuture.isDone());
       assertFalse("Target flush finished before DELETE", targetFlushFuture.isDone());
 
       executeSql(deleteSql);
       resultSetEqualTest(querySql, expectedHeader, expectedRows);
 
-      // Verify d1's memtable stayed queued in flushingMemTables through both DELETE and SELECT so
-      // the test cannot silently pass via the closed-file path.
+      // Verify the blocker remained held on the latch and d1's memtable stayed queued in
+      // flushingMemTables through both DELETE and SELECT.
       assertFalse("Blocker flush finished before SELECT completed", blockerFlushFuture.isDone());
       assertFalse("Target flush finished before SELECT completed", targetFlushFuture.isDone());
-      assertTrue(
-          "Target flush dequeued before SELECT completed on at least one replica",
-          countNodesWithFlushQueue("waiting") >= replicaCount);
+      for (RegionReplica replica : replicas) {
+        FlushHoldController.Status status = replica.status();
+        assertTrue(
+            "Blocker flush released before SELECT completed on " + replica + ": " + status,
+            status.isHeld());
+        assertFalse(
+            "Blocker flush hold timed out before SELECT completed on " + replica + ": " + status,
+            status.isTimedOut());
+        assertFalse(
+            "Blocker flush hold interrupted before SELECT completed on " + replica + ": " + status,
+            status.isInterrupted());
+        assertTrue(
+            "Target flush dequeued before SELECT completed on " + replica + ": " + status,
+            status.getWaitingTasks() >= 1);
+      }
+    } catch (Throwable t) {
+      primaryFailure = t;
+      throw t;
     } finally {
+      Throwable cleanupFailure = null;
+      try {
+        releaseAll(replicas);
+      } catch (Throwable t) {
+        cleanupFailure = t;
+      }
       try {
         if (blockerFlushFuture != null) {
           blockerFlushFuture.get(60, TimeUnit.SECONDS);
         }
-      } finally {
-        try {
-          if (targetFlushFuture != null) {
-            targetFlushFuture.get(60, TimeUnit.SECONDS);
-          }
-        } finally {
-          executor.shutdownNow();
+      } catch (Throwable t) {
+        cleanupFailure = combineFailures(cleanupFailure, t);
+      }
+      try {
+        if (targetFlushFuture != null) {
+          targetFlushFuture.get(60, TimeUnit.SECONDS);
+        }
+      } catch (Throwable t) {
+        cleanupFailure = combineFailures(cleanupFailure, t);
+      }
+      executor.shutdownNow();
+      try {
+        if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
+          cleanupFailure =
+              combineFailures(
+                  cleanupFailure, new AssertionError("Flush executor did not terminate in 30s"));
+        }
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        cleanupFailure = combineFailures(cleanupFailure, e);
+      }
+      if (cleanupFailure != null) {
+        if (primaryFailure != null) {
+          primaryFailure.addSuppressed(cleanupFailure);
+        } else if (cleanupFailure instanceof Exception) {
+          throw (Exception) cleanupFailure;
+        } else if (cleanupFailure instanceof Error) {
+          throw (Error) cleanupFailure;
+        } else {
+          throw new RuntimeException(cleanupFailure);
         }
       }
     }
   }
 
-  private static int countDataRegionReplicas(String database) throws SQLException {
-    int count = 0;
+  private static List<RegionReplica> findDataRegionReplicas(String database) throws SQLException {
+    List<RegionReplica> replicas = new ArrayList<>();
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement();
         ResultSet resultSet = statement.executeQuery("SHOW REGIONS")) {
       while (resultSet.next()) {
         if ("DataRegion".equals(resultSet.getString("Type"))
             && database.equals(resultSet.getString("Database"))) {
-          count++;
+          int regionId = resultSet.getInt("RegionId");
+          int dataNodeId = resultSet.getInt("DataNodeId");
+          DataNodeWrapper wrapper =
+              EnvFactory.getEnv()
+                  .dataNodeIdToWrapper(dataNodeId)
+                  .orElseThrow(
+                      () -> new AssertionError("Missing DataNodeWrapper for id " + dataNodeId));
+          FlushHoldController.Node node = FLUSH_HOLD_NODES.get(wrapper);
+          assertNotNull("Missing FlushHoldController.Node for DataNode " + dataNodeId, node);
+          replicas.add(new RegionReplica(dataNodeId, database + "-" + regionId, node));
         }
       }
     }
-    return count;
+    return replicas;
   }
 
-  private static int countNodesWithFlushQueue(String status) {
-    String statusTag = "status=\"" + status + "\"";
-    int nodes = 0;
-    List<DataNodeWrapper> dataNodes = EnvFactory.getEnv().getDataNodeWrapperList();
-    if (dataNodes != null && !dataNodes.isEmpty()) {
-      for (DataNodeWrapper dataNode : dataNodes) {
-        String content =
-            EnvFactory.getEnv()
-                .getUrlContent(
-                    Config.IOTDB_HTTP_URL_PREFIX
-                        + UrlUtils.formatTEndPointIpv4AndIpv6Url(
-                            dataNode.getIp(), dataNode.getMetricPort())
-                        + "/metrics",
-                    null);
-        if (hasFlushQueueMetric(content, statusTag)) {
-          nodes++;
+  private static boolean allReplicasMatch(
+      List<RegionReplica> replicas, CheckedPredicate<RegionReplica> predicate) throws Exception {
+    for (RegionReplica replica : replicas) {
+      if (!predicate.test(replica)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static void releaseAll(List<RegionReplica> replicas) throws IOException {
+    IOException failure = null;
+    for (RegionReplica replica : replicas) {
+      try {
+        replica.node.release(replica.storageGroup);
+      } catch (IOException e) {
+        if (failure == null) {
+          failure = e;
+        } else {
+          failure.addSuppressed(e);
         }
       }
-      return nodes;
     }
-    for (String content : EnvFactory.getEnv().getMetricPrometheusReporterContents(null)) {
-      if (hasFlushQueueMetric(content, statusTag)) {
-        nodes++;
-      }
+    if (failure != null) {
+      throw failure;
     }
-    return nodes;
   }
 
-  private static boolean hasFlushQueueMetric(String content, String statusTag) {
-    if (content == null) {
-      return false;
+  private static String describeReplicas(List<RegionReplica> replicas) {
+    StringBuilder builder = new StringBuilder("[");
+    for (int i = 0; i < replicas.size(); i++) {
+      if (i > 0) {
+        builder.append(", ");
+      }
+      RegionReplica replica = replicas.get(i);
+      builder.append(replica).append('=');
+      try {
+        builder.append(replica.status());
+      } catch (IOException e) {
+        builder.append("statusError(").append(e.getMessage()).append(')');
+      }
     }
-    return content
-        .lines()
-        .filter(
-            line ->
-                line.startsWith("queue{")
-                    && line.contains("name=\"flush\"")
-                    && line.contains(statusTag))
-        .anyMatch(line -> Double.parseDouble(line.substring(line.lastIndexOf(' ') + 1)) >= 1.0);
+    return builder.append(']').toString();
+  }
+
+  private static Throwable combineFailures(Throwable first, Throwable next) {
+    if (first == null) {
+      return next;
+    }
+    first.addSuppressed(next);
+    return first;
   }
 
   private static void awaitCondition(
       String description,
-      BooleanSupplier condition,
+      CheckedBooleanSupplier condition,
       BooleanSupplier abortCondition,
-      Supplier<String> diagnostics)
-      throws InterruptedException {
+      CheckedSupplier<String> diagnostics)
+      throws Exception {
     long deadline = System.currentTimeMillis() + FLUSH_STATE_POLL_TIMEOUT_MS;
     while (System.currentTimeMillis() < deadline) {
       if (condition.getAsBoolean()) {
@@ -667,6 +733,42 @@ public class IoTDBSeriesScanDefectIT {
     assertTrue(
         "Timed out waiting for " + description + " (" + diagnostics.get() + ")",
         condition.getAsBoolean());
+  }
+
+  private static final class RegionReplica {
+    private final int dataNodeId;
+    private final String storageGroup;
+    private final FlushHoldController.Node node;
+
+    private RegionReplica(int dataNodeId, String storageGroup, FlushHoldController.Node node) {
+      this.dataNodeId = dataNodeId;
+      this.storageGroup = storageGroup;
+      this.node = node;
+    }
+
+    private FlushHoldController.Status status() throws IOException {
+      return node.status(storageGroup);
+    }
+
+    @Override
+    public String toString() {
+      return "dn=" + dataNodeId + "(" + storageGroup + ")";
+    }
+  }
+
+  @FunctionalInterface
+  private interface CheckedBooleanSupplier {
+    boolean getAsBoolean() throws Exception;
+  }
+
+  @FunctionalInterface
+  private interface CheckedPredicate<T> {
+    boolean test(T value) throws Exception;
+  }
+
+  @FunctionalInterface
+  private interface CheckedSupplier<T> {
+    T get() throws Exception;
   }
 
   private static void executeSql(String sql) throws SQLException {
