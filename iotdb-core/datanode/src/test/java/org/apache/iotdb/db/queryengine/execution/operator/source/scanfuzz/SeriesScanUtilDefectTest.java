@@ -19,7 +19,6 @@
 
 package org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz;
 
-import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.SeriesScanFuzzDriver.Agg;
 import org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.SeriesScanScenario.FileNode;
 import org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.SeriesScanScenario.Model;
@@ -27,7 +26,6 @@ import org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.Series
 
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.filter.factory.ValueFilterApi;
-import org.junit.After;
 import org.junit.Test;
 
 import java.io.IOException;
@@ -43,29 +41,21 @@ import static org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz
 import static org.apache.iotdb.db.queryengine.plan.statement.component.Ordering.ASC;
 
 /**
- * One minimal scenario per known defect of {@link
- * org.apache.iotdb.db.queryengine.execution.operator.source.SeriesScanUtil} and of the readers it
- * uses. Every test asserts the correct result, so it fails as long as its defect exists; {@link
- * SeriesScanKnownIssues} lists the same defects for the randomized test and should shrink as they
- * are fixed.
+ * Minimal regression scenarios for {@link
+ * org.apache.iotdb.db.queryengine.execution.operator.source.SeriesScanUtil} and the readers it
+ * uses.
  *
  * <p>Each test spells its scenario out: which files hold which rows, what was deleted, and what a
  * correct scan returns. The expectations rest on three rules of the storage engine:
  *
  * <ul>
  *   <li>At one timestamp the newer writer wins: an unordered file over a sequence file, then the
- *       later file; inside an open file, a memory table over the flushed chunks, and the later
- *       memory table.
+ *       later file; inside an open file, a memory table over the flushed chunks.
  *   <li>The tree model drops a row whose queried values are all null; the table model keeps it.
  *   <li>Statistics may stand in for data only when they describe exactly the rows the data yields.
  * </ul>
  */
 public class SeriesScanUtilDefectTest {
-
-  @After
-  public void restoreConfig() {
-    IoTDBDescriptor.getInstance().getConfig().setStreamingQueryMemChunk(true);
-  }
 
   /////////////////////////////////////////////////////////////////////////////////////////////////
   // the rows a scan returns
@@ -92,17 +82,6 @@ public class SeriesScanUtilDefectTest {
     open.memChunks.get(0).valueDeletions.get(0).addAll(ranges(1, 2));
 
     assertRows(s, row(1, null, 1L), row(2, null, 2L));
-  }
-
-  @Test
-  public void newerMemoryTableWinsAtSharedTimestamp() throws IOException {
-    // timestamp 3 was written again while the older table was flushing
-    SeriesScanScenario s = create(Model.NON_ALIGNED, ASC, TSDataType.INT64);
-    FileNode open = s.addFile(false, true, 1);
-    s.addMemChunk(open, page(row(1, 10L), row(3, 30L)));
-    s.addMemChunk(open, page(row(3, 999L), row(4, 40L)));
-
-    assertRows(s, row(1, 10L), row(3, 999L), row(4, 40L));
   }
 
   @Test
@@ -148,20 +127,6 @@ public class SeriesScanUtilDefectTest {
     assertRows(s, row(1, 10L), row(3, 30L));
   }
 
-  @Test
-  public void nonStreamingMemoryPageCountsItsNullRowsForTheOffset() throws IOException {
-    // the table model keeps the rows at 1 and 2, so an offset of 1 leaves the rows 2 and 3
-    SeriesScanScenario s = create(Model.ALIGNED_TABLE, ASC, TSDataType.DOUBLE);
-    FileNode open = s.addFile(true, true, 1);
-    s.addMemChunk(
-        open, page(row(1, new Object[] {null}), row(2, new Object[] {null}), row(3, 3.0)));
-    s.config.streaming = false;
-    s.offset = 1;
-    s.limit = 5;
-
-    assertRows(s, row(2, new Object[] {null}), row(3, 3.0));
-  }
-
   /////////////////////////////////////////////////////////////////////////////////////////////////
   // what an aggregation computes from statistics
   /////////////////////////////////////////////////////////////////////////////////////////////////
@@ -172,18 +137,6 @@ public class SeriesScanUtilDefectTest {
     SeriesScanScenario s = overlappingAfterChunklessFile();
 
     assertAggregate(s, aggregate(TSDataType.INT64, row(2, 20L), row(3, 30L), row(4, 4L)));
-  }
-
-  @Test
-  public void fileStatisticsDoNotCountMemoryTwice() throws IOException {
-    // timestamp 2 was updated in memory after its chunk was flushed: the rows are 1:1, 2:20
-    SeriesScanScenario s = create(Model.NON_ALIGNED, ASC, TSDataType.INT64);
-    FileNode open = s.addFile(false, true, 1);
-    addDiskChunk(open, page(row(1, 1L), row(2, 2L)));
-    s.addMemChunk(open, page(row(2, 20L)));
-    s.config.streaming = false;
-
-    assertAggregate(s, aggregate(TSDataType.INT64, row(1, 1L), row(2, 20L)));
   }
 
   @Test

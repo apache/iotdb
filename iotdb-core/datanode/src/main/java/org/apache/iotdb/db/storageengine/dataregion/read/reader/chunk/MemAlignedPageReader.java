@@ -215,6 +215,11 @@ public class MemAlignedPageReader implements IPageReader {
   }
 
   @Override
+  public int getMeasurementCount() {
+    return tsDataTypes.size();
+  }
+
+  @Override
   public boolean hasNullValue(int measurementIndex) {
     return pageMetadata.hasNullValue(measurementIndex);
   }

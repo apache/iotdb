@@ -211,7 +211,7 @@ public class ReadOnlyMemChunk {
       pageStatisticsList.add(generateFakeStatistics(dataType, pageStartTime, pageEndTime));
     }
 
-    cachedMetaData.setChunkLoader(new MemChunkLoader(context, this, true));
+    cachedMetaData.setChunkLoader(new MemChunkLoader(context, this));
     cachedMetaData.setVersion(Long.MAX_VALUE);
     // By setting Modified to true, we can prevent these fake statistics from being used.
     cachedMetaData.setModified(true);

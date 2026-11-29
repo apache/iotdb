@@ -624,13 +624,17 @@ public final class SeriesScanMaterializer {
       list.sort();
       tvListQueryMap.put(list, list.rowCount());
     }
+    List<List<TimeRange>> queriedValueDeletions = new ArrayList<>(scenario.columnCount());
+    for (int c = 0; c < scenario.columnCount(); c++) {
+      queriedValueDeletions.add(valueDeletions.get(scenario.queriedColumns.get(c)));
+    }
     return new AlignedReadOnlyMemChunk(
         handle.context,
         new ArrayList<>(scenario.queriedColumns),
         handle.vectorSchema,
         tvListQueryMap,
         timeDeletions,
-        valueDeletions);
+        queriedValueDeletions);
   }
 
   private static void putPoint(TVList list, long time, Object value, TSDataType type) {

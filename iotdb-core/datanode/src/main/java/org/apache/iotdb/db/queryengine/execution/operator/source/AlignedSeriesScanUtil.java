@@ -33,6 +33,7 @@ import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.AbstractAlignedTimeSeriesMetadata;
 import org.apache.tsfile.file.metadata.IMetadata;
+import org.apache.tsfile.file.metadata.statistics.Statistics;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.reader.IPointReader;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
@@ -44,12 +45,6 @@ import java.util.stream.Collectors;
 public class AlignedSeriesScanUtil extends SeriesScanUtil {
 
   private final List<TSDataType> dataTypes;
-
-  // only used for limit and offset push down optimizer, if we select all columns from aligned
-  // device, we can use statistics to skip.
-  // it's only exact while using limit & offset push down
-  // for table scan, it should always be true
-  private final boolean queryAllSensors;
 
   // for table model, it will be false
   // for tree model, it will be true
@@ -78,7 +73,6 @@ public class AlignedSeriesScanUtil extends SeriesScanUtil {
             : seriesPath.getSchemaList().stream()
                 .map(IMeasurementSchema::getType)
                 .collect(Collectors.toList());
-    this.queryAllSensors = queryAllSensors;
     this.ignoreAllNullRows = context.isIgnoreAllNullRows();
   }
 
@@ -116,8 +110,89 @@ public class AlignedSeriesScanUtil extends SeriesScanUtil {
   }
 
   @Override
+  public boolean canUseCurrentFileTimeStatistics() {
+    return canUseCurrentFileStatistics() && canUseAlignedTimeStatistics(firstTimeSeriesMetadata);
+  }
+
+  @Override
+  public boolean canUseCurrentChunkTimeStatistics() {
+    return canUseCurrentChunkStatistics() && canUseAlignedTimeStatistics(firstChunkMetadata);
+  }
+
+  @Override
+  public boolean canUseCurrentPageTimeStatistics() throws IOException {
+    return canUseCurrentPageStatistics()
+        && firstPageReader != null
+        && !(firstPageReader instanceof LazyMemVersionPageReader)
+        && canUseAlignedTimeStatistics(firstPageReader.getPageReader());
+  }
+
+  @Override
+  @SuppressWarnings("squid:S3740")
+  public Statistics currentFileTimeStatistics() {
+    return getAlignedTimeStatistics(firstTimeSeriesMetadata, super.currentFileTimeStatistics());
+  }
+
+  @Override
+  @SuppressWarnings("squid:S3740")
+  public Statistics currentChunkTimeStatistics() {
+    return getAlignedTimeStatistics(firstChunkMetadata, super.currentChunkTimeStatistics());
+  }
+
+  @Override
+  @SuppressWarnings("squid:S3740")
+  public Statistics currentPageTimeStatistics() {
+    if (firstPageReader == null || firstPageReader instanceof LazyMemVersionPageReader) {
+      return super.currentPageTimeStatistics();
+    }
+    return getAlignedTimeStatistics(
+        firstPageReader.getPageReader(), super.currentPageTimeStatistics());
+  }
+
+  private boolean canUseAlignedTimeStatistics(IMetadata metadata) {
+    if (!ignoreAllNullRows || metadata == null) {
+      return true;
+    }
+    return timeAllSelected(metadata) || hasAtMostOneNonNullMeasurement(metadata);
+  }
+
+  private boolean hasAtMostOneNonNullMeasurement(IMetadata metadata) {
+    int nonNullCount = 0;
+    for (int i = 0, count = metadata.getMeasurementCount(); i < count; i++) {
+      Statistics<?> valueStats = metadata.getMeasurementStatistics(i).orElse(null);
+      if (valueStats != null && !valueStats.isEmpty() && ++nonNullCount > 1) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @SuppressWarnings("squid:S3740")
+  private Statistics getAlignedTimeStatistics(IMetadata metadata, Statistics timeStatistics) {
+    if (!ignoreAllNullRows || metadata == null || timeStatistics == null) {
+      return timeStatistics;
+    }
+    int measurementCount = metadata.getMeasurementCount();
+    if (measurementCount <= 0) {
+      return timeStatistics;
+    }
+    Statistics singleNonNullMeasurementStatistics = null;
+    int nonNullCount = 0;
+    for (int i = 0; i < measurementCount; i++) {
+      Statistics valueStats = metadata.getMeasurementStatistics(i).orElse(null);
+      if (valueStats != null && !valueStats.isEmpty()) {
+        if (++nonNullCount > 1) {
+          return timeStatistics;
+        }
+        singleNonNullMeasurementStatistics = valueStats;
+      }
+    }
+    return nonNullCount == 1 ? singleNonNullMeasurementStatistics : timeStatistics;
+  }
+
+  @Override
   protected boolean timeAllSelected(IMetadata metadata) {
-    if (queryAllSensors || metadata.getMeasurementCount() == 0) {
+    if (!ignoreAllNullRows || metadata.getMeasurementCount() == 0) {
       return true;
     }
     return metadata.timeAllSelected();

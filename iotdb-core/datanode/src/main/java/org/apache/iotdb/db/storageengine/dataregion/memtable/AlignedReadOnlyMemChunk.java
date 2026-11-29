@@ -291,7 +291,7 @@ public class AlignedReadOnlyMemChunk extends ReadOnlyMemChunk {
         context.isIgnoreAllNullRows()
             ? new AlignedChunkMetadata(timeChunkMetadata, valueChunkMetadataList)
             : new TableDeviceChunkMetadata(timeChunkMetadata, valueChunkMetadataList);
-    alignedChunkMetadata.setChunkLoader(new MemAlignedChunkLoader(context, this, true));
+    alignedChunkMetadata.setChunkLoader(new MemAlignedChunkLoader(context, this));
     alignedChunkMetadata.setVersion(Long.MAX_VALUE);
     // By setting Modified to true, we can prevent these fake statistics from being used.
     alignedChunkMetadata.setModified(true);

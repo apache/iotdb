@@ -69,6 +69,7 @@ import org.apache.tsfile.read.controller.IChunkLoader;
 import org.apache.tsfile.read.filter.basic.Filter;
 import org.apache.tsfile.read.reader.IPageReader;
 import org.apache.tsfile.read.reader.IPointReader;
+import org.apache.tsfile.read.reader.page.AbstractAlignedPageReader;
 import org.apache.tsfile.read.reader.page.AlignedPageReader;
 import org.apache.tsfile.read.reader.page.TablePageReader;
 import org.apache.tsfile.read.reader.series.PaginationController;
@@ -119,16 +120,16 @@ public class SeriesScanUtil implements Accountable {
   private int curUnseqFileIndex;
 
   // TimeSeriesMetadata cache
-  private ITimeSeriesMetadata firstTimeSeriesMetadata;
+  protected ITimeSeriesMetadata firstTimeSeriesMetadata;
   private final List<ITimeSeriesMetadata> seqTimeSeriesMetadata;
   private final PriorityQueue<ITimeSeriesMetadata> unSeqTimeSeriesMetadata;
 
   // chunk cache
-  private IChunkMetadata firstChunkMetadata;
+  protected IChunkMetadata firstChunkMetadata;
   private final PriorityQueue<IChunkMetadata> cachedChunkMetadata;
 
   // page cache
-  private IVersionPageReader firstPageReader;
+  protected IVersionPageReader firstPageReader;
   private final List<IVersionPageReader> seqPageReaders;
   private final PriorityQueue<IVersionPageReader> unSeqPageReaders;
 
@@ -347,6 +348,10 @@ public class SeriesScanUtil implements Accountable {
         && filterAllSatisfy(scanOptions.getPushDownFilter(), firstTimeSeriesMetadata);
   }
 
+  public boolean canUseCurrentFileTimeStatistics() {
+    return canUseCurrentFileStatistics();
+  }
+
   /**
    * Returns false when the time range cannot contain any row that may still qualify for TopK, so
    * the caller can skip decoding the whole file/chunk/page.
@@ -482,30 +487,27 @@ public class SeriesScanUtil implements Accountable {
       /*
        * try to unpack all overlapped TimeSeriesMetadata to cachedChunkMetadata
        */
-      unpackAllOverlappedTsFilesToTimeSeriesMetadata(
-          orderUtils.getOverlapCheckTime(firstTimeSeriesMetadata.getStatistics()));
-      unpackAllOverlappedTimeSeriesMetadataToCachedChunkMetadata(
-          orderUtils.getOverlapCheckTime(firstTimeSeriesMetadata.getStatistics()), true);
-    } else {
-      /*
-       * first time series metadata is already unpacked, consume cached ChunkMetadata
-       */
-      while (!cachedChunkMetadata.isEmpty()) {
-        firstChunkMetadata = cachedChunkMetadata.peek();
-        unpackAllOverlappedTsFilesToTimeSeriesMetadata(
-            orderUtils.getOverlapCheckTime(firstChunkMetadata.getStatistics()));
-        unpackAllOverlappedTimeSeriesMetadataToCachedChunkMetadata(
-            orderUtils.getOverlapCheckTime(firstChunkMetadata.getStatistics()), false);
-        if (firstChunkMetadata.equals(cachedChunkMetadata.peek())) {
-          firstChunkMetadata = cachedChunkMetadata.poll();
-          break;
-        }
+      long endpointTime = orderUtils.getOverlapCheckTime(firstTimeSeriesMetadata.getStatistics());
+      unpackAllOverlappedTsFilesToTimeSeriesMetadata(endpointTime);
+      unpackAllOverlappedTimeSeriesMetadataToCachedChunkMetadata(endpointTime);
+    }
+
+    /*
+     * first time series metadata is already unpacked, consume cached ChunkMetadata
+     */
+    while (!cachedChunkMetadata.isEmpty()) {
+      firstChunkMetadata = cachedChunkMetadata.peek();
+      long endpointTime = orderUtils.getOverlapCheckTime(firstChunkMetadata.getStatistics());
+      unpackAllOverlappedTsFilesToTimeSeriesMetadata(endpointTime);
+      unpackAllOverlappedTimeSeriesMetadataToCachedChunkMetadata(endpointTime);
+      if (firstChunkMetadata.equals(cachedChunkMetadata.peek())) {
+        firstChunkMetadata = cachedChunkMetadata.poll();
+        break;
       }
     }
   }
 
-  private void unpackAllOverlappedTimeSeriesMetadataToCachedChunkMetadata(
-      long endpointTime, boolean init) {
+  private void unpackAllOverlappedTimeSeriesMetadataToCachedChunkMetadata(long endpointTime) {
     while (!seqTimeSeriesMetadata.isEmpty()
         && orderUtils.isOverlapped(endpointTime, seqTimeSeriesMetadata.get(0).getStatistics())) {
       unpackOneTimeSeriesMetadata(seqTimeSeriesMetadata.remove(0));
@@ -519,10 +521,6 @@ public class SeriesScanUtil implements Accountable {
         && orderUtils.isOverlapped(endpointTime, firstTimeSeriesMetadata.getStatistics())) {
       unpackOneTimeSeriesMetadata(firstTimeSeriesMetadata);
       firstTimeSeriesMetadata = null;
-    }
-
-    if (init && firstChunkMetadata == null && !cachedChunkMetadata.isEmpty()) {
-      firstChunkMetadata = cachedChunkMetadata.poll();
     }
   }
 
@@ -548,6 +546,10 @@ public class SeriesScanUtil implements Accountable {
     }
     return filterAllSatisfy(scanOptions.getGlobalTimeFilter(), firstChunkMetadata)
         && filterAllSatisfy(scanOptions.getPushDownFilter(), firstChunkMetadata);
+  }
+
+  public boolean canUseCurrentChunkTimeStatistics() {
+    return canUseCurrentChunkStatistics();
   }
 
   @SuppressWarnings("squid:S3740")
@@ -654,7 +656,7 @@ public class SeriesScanUtil implements Accountable {
 
     long endpointTime = orderUtils.getOverlapCheckTime(firstPageReader.getStatistics());
     unpackAllOverlappedTsFilesToTimeSeriesMetadata(endpointTime);
-    unpackAllOverlappedTimeSeriesMetadataToCachedChunkMetadata(endpointTime, false);
+    unpackAllOverlappedTimeSeriesMetadataToCachedChunkMetadata(endpointTime);
     unpackAllOverlappedChunkMetadataToPageReaders(endpointTime, false);
 
     return (!seqPageReaders.isEmpty()
@@ -706,8 +708,7 @@ public class SeriesScanUtil implements Accountable {
     } else {
       tsFile = null;
     }
-    if ((chunkLoader instanceof MemChunkLoader)
-        && ((MemChunkLoader) chunkLoader).isStreamingQueryMemChunk()) {
+    if (chunkLoader instanceof MemChunkLoader) {
       unpackOneFakeMemChunkMetaData(
           chunkMetaData, (MemChunkLoader) chunkLoader, timestampInFileName);
       return;
@@ -871,6 +872,10 @@ public class SeriesScanUtil implements Accountable {
         && filterAllSatisfy(scanOptions.getPushDownFilter(), firstPageReader.getPageReader());
   }
 
+  public boolean canUseCurrentPageTimeStatistics() throws IOException {
+    return canUseCurrentPageStatistics();
+  }
+
   @SuppressWarnings("squid:S3740")
   public Statistics currentPageTimeStatistics() {
     if (firstPageReader == null) {
@@ -933,9 +938,9 @@ public class SeriesScanUtil implements Accountable {
         return null;
       }
 
-      firstPageReader.addPushDownFilter(scanOptions.getPushDownFilter());
-
+      Filter pushDownFilter = scanOptions.getPushDownFilter();
       if (firstPageReader instanceof LazyMemVersionPageReader) {
+        firstPageReader.addPushDownFilter(pushDownFilter);
         firstPageReader.setLimitOffset(paginationController);
         LazyMemVersionPageReader lazyMemVersionPageReader =
             (LazyMemVersionPageReader) firstPageReader;
@@ -953,6 +958,23 @@ public class SeriesScanUtil implements Accountable {
         return tsBlock == null ? null : getTransferedDataTypeTsBlock(tsBlock);
       }
 
+      // Modified aligned page readers evaluate pushDownFilter.allSatisfy(...) against pre-deletion
+      // statistics, which can skip row-level filtering for values deleted to null. Decode the page
+      // with deletions applied first, then apply pushDownFilter and pagination on the TsBlock.
+      if (pushDownFilter != null
+          && firstPageReader.isModified()
+          && firstPageReader.getPageReader() instanceof AbstractAlignedPageReader) {
+        TsBlock tsBlock = firstPageReader.getAllSatisfiedPageData(orderUtils.getAscending());
+        firstPageReader = null;
+        if (tsBlock == null || tsBlock.isEmpty()) {
+          return tsBlock;
+        }
+        tsBlock = getTransferedDataTypeTsBlock(tsBlock);
+        return applyPushDownFilterAndPagination(tsBlock, pushDownFilter);
+      }
+
+      firstPageReader.addPushDownFilter(pushDownFilter);
+
       TsBlock tsBlock;
       if (orderUtils.getAscending()) {
         firstPageReader.setLimitOffset(paginationController);
@@ -967,6 +989,20 @@ public class SeriesScanUtil implements Accountable {
 
       return getTransferedDataTypeTsBlock(tsBlock);
     }
+  }
+
+  private TsBlock applyPushDownFilterAndPagination(TsBlock tsBlock, Filter pushDownFilter) {
+    TsBlockBuilder builder = new TsBlockBuilder(getTsDataTypeList());
+    if (this.context.isVerbose()) {
+      return TsBlockUtil.applyFilterAndLimitOffsetToTsBlock(
+          tsBlock,
+          builder,
+          pushDownFilter,
+          paginationController,
+          this.context.getQueryStatistics()::addFilteredRowsOfRowLevel);
+    }
+    return TsBlockUtil.applyFilterAndLimitOffsetToTsBlock(
+        tsBlock, builder, pushDownFilter, paginationController);
   }
 
   private TsBlock filterAndPaginateCachedBlock(TsBlock tsBlock) {
@@ -1147,7 +1183,7 @@ public class SeriesScanUtil implements Accountable {
             // unpack all overlapped data for the first timeValuePair
             unpackAllOverlappedTsFilesToTimeSeriesMetadata(timeValuePair.getTimestamp());
             unpackAllOverlappedTimeSeriesMetadataToCachedChunkMetadata(
-                timeValuePair.getTimestamp(), false);
+                timeValuePair.getTimestamp());
             unpackAllOverlappedChunkMetadataToPageReaders(timeValuePair.getTimestamp(), false);
             unpackAllOverlappedUnseqPageReadersToMergeReader();
 
@@ -1331,7 +1367,7 @@ public class SeriesScanUtil implements Accountable {
       if (firstPageReader != null) {
         long overlapCheckTime = orderUtils.getOverlapCheckTime(firstPageReader.getStatistics());
         unpackAllOverlappedTsFilesToTimeSeriesMetadata(overlapCheckTime);
-        unpackAllOverlappedTimeSeriesMetadataToCachedChunkMetadata(overlapCheckTime, false);
+        unpackAllOverlappedTimeSeriesMetadataToCachedChunkMetadata(overlapCheckTime);
         unpackAllOverlappedChunkMetadataToPageReaders(overlapCheckTime, false);
 
         // this page after unpacking must be the first page

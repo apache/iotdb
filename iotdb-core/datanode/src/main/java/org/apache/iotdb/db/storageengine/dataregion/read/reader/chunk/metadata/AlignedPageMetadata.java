@@ -52,7 +52,14 @@ public class AlignedPageMetadata implements IMetadata {
   public Optional<Statistics<? extends Serializable>> getMeasurementStatistics(
       int measurementIndex) {
     return Optional.ofNullable(
-        measurementIndex >= valueStatistics.length ? null : valueStatistics[measurementIndex]);
+        valueStatistics == null || measurementIndex >= valueStatistics.length
+            ? null
+            : valueStatistics[measurementIndex]);
+  }
+
+  @Override
+  public int getMeasurementCount() {
+    return valueStatistics == null ? 0 : valueStatistics.length;
   }
 
   @Override

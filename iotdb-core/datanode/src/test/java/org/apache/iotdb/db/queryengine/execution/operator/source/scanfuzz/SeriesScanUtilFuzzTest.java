@@ -19,7 +19,6 @@
 
 package org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz;
 
-import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.queryengine.execution.operator.source.AlignedSeriesScanUtil;
 import org.apache.iotdb.db.queryengine.execution.operator.source.SeriesScanUtil;
 import org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.SeriesScanScenario.Config;
@@ -27,7 +26,6 @@ import org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.Series
 import org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.SeriesScanScenarioRunner.Problem;
 import org.apache.iotdb.db.queryengine.plan.statement.component.Ordering;
 
-import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
@@ -92,11 +90,6 @@ public class SeriesScanUtilFuzzTest {
     };
   }
 
-  @After
-  public void restoreConfig() {
-    IoTDBDescriptor.getInstance().getConfig().setStreamingQueryMemChunk(true);
-  }
-
   @Test
   public void randomScenariosMatchTheOracle() {
     // kind of problem -> one example per scenario that showed it
@@ -110,9 +103,7 @@ public class SeriesScanUtilFuzzTest {
     for (int index = firstIndex; index <= lastIndex; index++) {
       int seed = 1000 + index;
       Config config = new Config();
-      // the knobs alternate independently, so every combination is exercised
-      config.streaming = index % 2 == 0;
-      config.smallPage = (index / 2) % 2 == 0;
+      config.smallPage = index % 2 == 0;
       config.multipleMemChunks = MULTIPLE_MEM_CHUNKS;
       config.flushedChunks = FLUSHED_CHUNKS;
       config.subsetSensors = SUBSET_SENSORS;

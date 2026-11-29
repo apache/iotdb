@@ -64,9 +64,6 @@ public final class SeriesScanScenario {
 
   /** Knobs of the generator that are not part of the data itself. */
   public static final class Config {
-    /** Whether memory chunks are streamed (the default) or paged when they are read. */
-    public boolean streaming = true;
-
     /** Shrinks the page bound, so that memory chunks split into several fake pages. */
     public boolean smallPage = false;
 
@@ -1068,8 +1065,7 @@ public final class SeriesScanScenario {
     sb.append("  pushDownFilter=").append(pushDownFilter).append('\n');
     sb.append("  offset=").append(offset).append(" limit=").append(limit);
     sb.append(" queryAllSensors=").append(queryAllSensors).append('\n');
-    sb.append("  config: streaming=").append(config.streaming);
-    sb.append(" smallPage=").append(config.smallPage);
+    sb.append("  config: smallPage=").append(config.smallPage);
     sb.append(" multipleMemChunks=").append(config.multipleMemChunks);
     sb.append(" flushedChunks=").append(config.flushedChunks);
     sb.append(" subsetSensors=").append(config.subsetSensors);

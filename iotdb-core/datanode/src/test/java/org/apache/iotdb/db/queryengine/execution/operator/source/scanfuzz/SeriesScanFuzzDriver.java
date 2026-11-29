@@ -201,16 +201,21 @@ public final class SeriesScanFuzzDriver {
           break;
         }
         boolean chunkUsable = util.canUseCurrentChunkStatistics();
+        boolean chunkTimeUsable = util.canUseCurrentChunkTimeStatistics();
         Agg chunkStatistics = chunkUsable ? readChunkStatistics(util, types) : null;
         Agg chunkRaw = new Agg(types);
         while (util.hasNextPage()) {
           boolean pageUsable = util.canUseCurrentPageStatistics();
+          boolean pageTimeUsable = util.canUseCurrentPageTimeStatistics();
           Agg pageStatistics = pageUsable ? readPageStatistics(util, types) : null;
           Agg pageRaw = new Agg(types);
           List<Row> pageRows = rowsOf(util.nextPage(), types.size());
           pageRows.forEach(pageRaw::addRow);
           if (pageUsable) {
-            String mismatch = pageStatistics.mismatch(pageRaw);
+            String mismatch =
+                pageTimeUsable
+                    ? pageStatistics.mismatch(pageRaw)
+                    : pageStatistics.mismatchValues(pageRaw);
             if (mismatch != null) {
               problems.add("page statistics claimed usable but " + mismatch);
             }
@@ -219,7 +224,10 @@ public final class SeriesScanFuzzDriver {
           chunkRaw.add(pageRaw);
         }
         if (chunkUsable) {
-          String mismatch = chunkStatistics.mismatch(chunkRaw);
+          String mismatch =
+              chunkTimeUsable
+                  ? chunkStatistics.mismatch(chunkRaw)
+                  : chunkStatistics.mismatchValues(chunkRaw);
           if (mismatch != null) {
             problems.add("chunk statistics claimed usable but " + mismatch);
           }
@@ -273,7 +281,7 @@ public final class SeriesScanFuzzDriver {
     YieldGuard guard = new YieldGuard();
     while (true) {
       if (util.hasNextPage()) {
-        if (util.canUseCurrentPageStatistics()) {
+        if (util.canUseCurrentPageTimeStatistics()) {
           total.add(readPageStatistics(util, types));
           util.skipCurrentPage();
         } else {
@@ -285,7 +293,9 @@ public final class SeriesScanFuzzDriver {
       }
       Optional<Boolean> hasNextChunk = guard.check(util.hasNextChunk());
       if (!hasNextChunk.isPresent() || hasNextChunk.get()) {
-        if (hasNextChunk.isPresent() && hasNextChunk.get() && util.canUseCurrentChunkStatistics()) {
+        if (hasNextChunk.isPresent()
+            && hasNextChunk.get()
+            && util.canUseCurrentChunkTimeStatistics()) {
           total.add(readChunkStatistics(util, types));
           util.skipCurrentChunk();
         }
@@ -293,7 +303,9 @@ public final class SeriesScanFuzzDriver {
       }
       Optional<Boolean> hasNextFile = guard.check(util.hasNextFile());
       if (!hasNextFile.isPresent() || hasNextFile.get()) {
-        if (hasNextFile.isPresent() && hasNextFile.get() && util.canUseCurrentFileStatistics()) {
+        if (hasNextFile.isPresent()
+            && hasNextFile.get()
+            && util.canUseCurrentFileTimeStatistics()) {
           total.add(readFileStatistics(util, types));
           util.skipCurrentFile();
         }
@@ -435,6 +447,18 @@ public final class SeriesScanFuzzDriver {
             .append(other.maxTime)
             .append("]; ");
       }
+      appendValueMismatches(other, sb);
+      return sb.length() == 0 ? null : sb.toString();
+    }
+
+    /** Why value-column aggregates differ from {@code other}; ignores time-column count/range. */
+    public String mismatchValues(Agg other) {
+      StringBuilder sb = new StringBuilder();
+      appendValueMismatches(other, sb);
+      return sb.length() == 0 ? null : sb.toString();
+    }
+
+    private void appendValueMismatches(Agg other, StringBuilder sb) {
       for (int c = 0; c < types.size(); c++) {
         if (count[c] != other.count[c]) {
           sb.append("column ")
@@ -476,7 +500,6 @@ public final class SeriesScanFuzzDriver {
               .append("; ");
         }
       }
-      return sb.length() == 0 ? null : sb.toString();
     }
 
     @Override

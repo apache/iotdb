@@ -20,7 +20,6 @@
 package org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz;
 
 import org.apache.iotdb.commons.path.AlignedFullPath;
-import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceContext;
 import org.apache.iotdb.db.queryengine.execution.operator.source.AlignedSeriesScanUtil;
 import org.apache.iotdb.db.queryengine.execution.operator.source.SeriesScanUtil;
@@ -188,15 +187,12 @@ public final class SeriesScanScenarioRunner {
       // production keeps the fragment-level time filter and the scan-level one in sync
       context.setTimeFilterForTableModel(scenario.globalTimeFilter);
     }
-    IoTDBDescriptor.getInstance().getConfig().setStreamingQueryMemChunk(scenario.config.streaming);
     try (Handle handle = SeriesScanMaterializer.materialize(scenario, context)) {
       return action.run(handle);
     } catch (IOException | RuntimeException | Error e) {
       throw e;
     } catch (Exception e) {
       throw new IOException(e);
-    } finally {
-      IoTDBDescriptor.getInstance().getConfig().setStreamingQueryMemChunk(true);
     }
   }
 
