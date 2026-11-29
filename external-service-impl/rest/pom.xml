@@ -65,7 +65,7 @@
                     <groupId>com.sun.activation</groupId>
                     <artifactId>jakarta.activation</artifactId>
                 </exclusion>
-                <!-- repeated in datanode -->
+                <!-- Use the Javassist dependency supplied by Jersey HK2 at runtime. -->
                 <exclusion>
                     <groupId>org.javassist</groupId>
                     <artifactId>javassist</artifactId>
