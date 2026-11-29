@@ -171,7 +171,7 @@ import org.apache.tsfile.utils.TsPrimitiveType;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 import java.io.File;
 import java.io.IOException;
@@ -1317,7 +1317,7 @@ public class DataNodeTableOperatorGenerator
   }
 
   private SeriesScanOptions.Builder getSeriesScanOptionsBuilder(
-      LocalExecutionPlanContext context, @NotNull Expression timePredicate) {
+      LocalExecutionPlanContext context, @Nonnull Expression timePredicate) {
     SeriesScanOptions.Builder scanOptionsBuilder = new SeriesScanOptions.Builder();
 
     Filter timeFilter =
