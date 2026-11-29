@@ -39,6 +39,7 @@ import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collections;
@@ -49,10 +50,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 import static org.apache.iotdb.db.it.utils.TestUtils.executeNonQuery;
 import static org.apache.iotdb.db.it.utils.TestUtils.prepareData;
 import static org.apache.iotdb.db.it.utils.TestUtils.resultSetEqualTest;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 /**
  * End-to-end regression ITs reproducing the 8 production-reachable scan defects (D1, D3, D4, D5,
@@ -62,8 +66,10 @@ import static org.apache.iotdb.db.it.utils.TestUtils.resultSetEqualTest;
 @Category({LocalStandaloneIT.class, ClusterIT.class})
 public class IoTDBSeriesScanDefectIT {
 
-  private static final int BLOCKER_ROW_COUNT = 3_000;
+  private static final int BLOCKER_ROW_COUNT = 8_000;
   private static final int BLOCKER_STRING_LENGTH = 256;
+  private static final long FLUSH_STATE_POLL_TIMEOUT_MS = 15_000L;
+  private static final long FLUSH_STATE_POLL_INTERVAL_MS = 20L;
 
   @BeforeClass
   public static void setUp() {
@@ -79,9 +85,19 @@ public class IoTDBSeriesScanDefectIT {
     if (EnvFactory.getEnv().getConfig().getDataNodeCommonConfig() instanceof MppCommonConfig) {
       Properties properties = new Properties();
       properties.setProperty("flush_thread_count", "1");
+      // Read live FlushManager queue gauges instead of a cached Prometheus snapshot.
+      properties.setProperty("prometheus_reporter_async_update", "false");
       ((MppCommonConfig) EnvFactory.getEnv().getConfig().getDataNodeCommonConfig())
           .updateProperties(properties);
     }
+    EnvFactory.getEnv()
+        .getConfig()
+        .getConfigNodeConfig()
+        .setMetricReporterType(Collections.singletonList("PROMETHEUS"));
+    EnvFactory.getEnv()
+        .getConfig()
+        .getDataNodeConfig()
+        .setMetricReporterType(Collections.singletonList("PROMETHEUS"));
     EnvFactory.getEnv().initClusterEnvironment();
   }
 
@@ -111,6 +127,7 @@ public class IoTDBSeriesScanDefectIT {
     insertBlockerData("root.d1a.blocker", 1, BLOCKER_ROW_COUNT);
 
     runDeleteAndQueryWhileFlushing(
+        "root.d1a",
         "FLUSH root.d1a TRUE",
         "FLUSH root.d1a FALSE",
         "DELETE FROM root.d1a.d1.s0 WHERE time >= 1 AND time <= 2",
@@ -148,6 +165,7 @@ public class IoTDBSeriesScanDefectIT {
       executeSql("SET CONFIGURATION \"tvlist_sort_threshold\"=\"0\"");
 
       runDeleteAndQueryWhileFlushing(
+          "root.d1b",
           "FLUSH root.d1b FALSE",
           "FLUSH root.d1b TRUE",
           "DELETE FROM root.d1b.d1.s0 WHERE time >= 1 AND time <= 2",
@@ -381,6 +399,7 @@ public class IoTDBSeriesScanDefectIT {
   }
 
   private static void runDeleteAndQueryWhileFlushing(
+      String database,
       String blockerFlushSql,
       String targetFlushSql,
       String deleteSql,
@@ -388,6 +407,9 @@ public class IoTDBSeriesScanDefectIT {
       String expectedHeader,
       String[] expectedRows)
       throws Exception {
+    int replicaCount = countDataRegionReplicas(database);
+    assertTrue("Expected at least one DataRegion replica for " + database, replicaCount >= 1);
+
     ExecutorService executor = Executors.newFixedThreadPool(2);
     Future<?> blockerFlushFuture = null;
     Future<?> targetFlushFuture = null;
@@ -398,19 +420,39 @@ public class IoTDBSeriesScanDefectIT {
                 executeSqlUnchecked(blockerFlushSql);
                 return null;
               });
-      // Allow the blocker FLUSH RPC to acquire the sole flush thread
-      Thread.sleep(200);
+      // Wait until the blocker FLUSH occupies the sole flush thread on every replica DataNode
+      awaitCondition(
+          "blocker flush to occupy the sole flush thread on all " + replicaCount + " replica(s)",
+          () -> countNodesWithFlushQueue("running") >= replicaCount);
+      assertFalse(
+          "Blocker flush finished before target flush started", blockerFlushFuture.isDone());
+
       targetFlushFuture =
           executor.submit(
               () -> {
                 executeSqlUnchecked(targetFlushSql);
                 return null;
               });
-      // Allow the target FLUSH RPC to move d1's working memtable into flushingMemTables
-      Thread.sleep(300);
+      // Wait until the target FLUSH moves d1's working memtable into flushingMemTables and queues
+      // behind the blocker on every replica DataNode
+      awaitCondition(
+          "target flush to queue behind blocker on all " + replicaCount + " replica(s)",
+          () ->
+              countNodesWithFlushQueue("running") >= replicaCount
+                  && countNodesWithFlushQueue("waiting") >= replicaCount);
+      assertFalse("Blocker flush finished before DELETE", blockerFlushFuture.isDone());
+      assertFalse("Target flush finished before DELETE", targetFlushFuture.isDone());
 
       executeSql(deleteSql);
       resultSetEqualTest(querySql, expectedHeader, expectedRows);
+
+      // Verify d1's memtable stayed queued in flushingMemTables through both DELETE and SELECT so
+      // the test cannot silently pass via the closed-file path.
+      assertFalse("Blocker flush finished before SELECT completed", blockerFlushFuture.isDone());
+      assertFalse("Target flush finished before SELECT completed", targetFlushFuture.isDone());
+      assertTrue(
+          "Target flush dequeued before SELECT completed on at least one replica",
+          countNodesWithFlushQueue("waiting") >= replicaCount);
     } finally {
       try {
         if (blockerFlushFuture != null) {
@@ -426,6 +468,54 @@ public class IoTDBSeriesScanDefectIT {
         }
       }
     }
+  }
+
+  private static int countDataRegionReplicas(String database) throws SQLException {
+    int count = 0;
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement();
+        ResultSet resultSet = statement.executeQuery("SHOW REGIONS")) {
+      while (resultSet.next()) {
+        if ("DataRegion".equals(resultSet.getString("Type"))
+            && database.equals(resultSet.getString("Database"))) {
+          count++;
+        }
+      }
+    }
+    return count;
+  }
+
+  private static int countNodesWithFlushQueue(String status) {
+    String statusTag = "status=\"" + status + "\"";
+    int nodes = 0;
+    for (String content : EnvFactory.getEnv().getMetricPrometheusReporterContents(null)) {
+      boolean matched =
+          content
+              .lines()
+              .filter(
+                  line ->
+                      line.startsWith("queue{")
+                          && line.contains("name=\"flush\"")
+                          && line.contains(statusTag))
+              .anyMatch(
+                  line -> Double.parseDouble(line.substring(line.lastIndexOf(' ') + 1)) >= 1.0);
+      if (matched) {
+        nodes++;
+      }
+    }
+    return nodes;
+  }
+
+  private static void awaitCondition(String description, BooleanSupplier condition)
+      throws InterruptedException {
+    long deadline = System.currentTimeMillis() + FLUSH_STATE_POLL_TIMEOUT_MS;
+    while (System.currentTimeMillis() < deadline) {
+      if (condition.getAsBoolean()) {
+        return;
+      }
+      Thread.sleep(FLUSH_STATE_POLL_INTERVAL_MS);
+    }
+    assertTrue("Timed out waiting for " + description, condition.getAsBoolean());
   }
 
   private static void executeSql(String sql) throws SQLException {

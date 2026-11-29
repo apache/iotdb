@@ -39,6 +39,8 @@ import org.apache.tsfile.read.reader.IPointReader;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -55,7 +57,7 @@ public class AlignedSeriesScanUtil extends SeriesScanUtil {
       Ordering scanOrder,
       SeriesScanOptions scanOptions,
       FragmentInstanceContext context) {
-    this(seriesPath, scanOrder, scanOptions, context, false, null);
+    this(seriesPath, scanOrder, scanOptions, context, null);
   }
 
   public AlignedSeriesScanUtil(
@@ -63,7 +65,6 @@ public class AlignedSeriesScanUtil extends SeriesScanUtil {
       Ordering scanOrder,
       SeriesScanOptions scanOptions,
       FragmentInstanceContext context,
-      boolean queryAllSensors,
       List<TSDataType> givenDataTypes) {
     super(seriesPath, scanOrder, scanOptions, context);
     isAligned = true;
@@ -149,22 +150,27 @@ public class AlignedSeriesScanUtil extends SeriesScanUtil {
         firstPageReader.getPageReader(), super.currentPageTimeStatistics());
   }
 
+  @Override
+  protected boolean canUseTimeStatistics(IMetadata metadata) {
+    return canUseAlignedTimeStatistics(metadata);
+  }
+
   private boolean canUseAlignedTimeStatistics(IMetadata metadata) {
     if (!ignoreAllNullRows || metadata == null) {
       return true;
     }
-    return timeAllSelected(metadata) || hasAtMostOneNonNullMeasurement(metadata);
+    return timeAllSelected(metadata) || hasSingleNonNullMeasurement(metadata);
   }
 
-  private boolean hasAtMostOneNonNullMeasurement(IMetadata metadata) {
+  private boolean hasSingleNonNullMeasurement(IMetadata metadata) {
     int nonNullCount = 0;
     for (int i = 0, count = metadata.getMeasurementCount(); i < count; i++) {
       Statistics<?> valueStats = metadata.getMeasurementStatistics(i).orElse(null);
-      if (valueStats != null && !valueStats.isEmpty() && ++nonNullCount > 1) {
+      if (isNonEmpty(valueStats) && ++nonNullCount > 1) {
         return false;
       }
     }
-    return true;
+    return nonNullCount == 1;
   }
 
   @SuppressWarnings("squid:S3740")
@@ -180,7 +186,7 @@ public class AlignedSeriesScanUtil extends SeriesScanUtil {
     int nonNullCount = 0;
     for (int i = 0; i < measurementCount; i++) {
       Statistics valueStats = metadata.getMeasurementStatistics(i).orElse(null);
-      if (valueStats != null && !valueStats.isEmpty()) {
+      if (isNonEmpty(valueStats)) {
         if (++nonNullCount > 1) {
           return timeStatistics;
         }
@@ -190,11 +196,66 @@ public class AlignedSeriesScanUtil extends SeriesScanUtil {
     return nonNullCount == 1 ? singleNonNullMeasurementStatistics : timeStatistics;
   }
 
-  @Override
-  protected boolean timeAllSelected(IMetadata metadata) {
+  private boolean timeAllSelected(IMetadata metadata) {
     if (!ignoreAllNullRows || metadata.getMeasurementCount() == 0) {
       return true;
     }
-    return metadata.timeAllSelected();
+    return metadata.timeAllSelected() || allTimestampsCoveredByDisjointMeasurements(metadata);
+  }
+
+  private boolean allTimestampsCoveredByDisjointMeasurements(IMetadata metadata) {
+    Statistics<?> timeStats = metadata.getTimeStatistics();
+    int measurementCount = metadata.getMeasurementCount();
+    if (timeStats == null || timeStats.isEmpty() || measurementCount < 2) {
+      return false;
+    }
+    long expectedCount = timeStats.getCount();
+    if (measurementCount == 2) {
+      Statistics<?> first = metadata.getMeasurementStatistics(0).orElse(null);
+      Statistics<?> second = metadata.getMeasurementStatistics(1).orElse(null);
+      return isNonEmpty(first)
+          && isNonEmpty(second)
+          && first.getCount() == expectedCount - second.getCount()
+          && areDisjoint(first, second);
+    }
+    List<Statistics<?>> nonEmptyStats = collectCoveredMeasurementStats(metadata, expectedCount);
+    return nonEmptyStats != null && areAllDisjoint(nonEmptyStats);
+  }
+
+  private static List<Statistics<?>> collectCoveredMeasurementStats(
+      IMetadata metadata, long expectedCount) {
+    int measurementCount = metadata.getMeasurementCount();
+    List<Statistics<?>> nonEmptyStats = new ArrayList<>(measurementCount);
+    long countSum = 0;
+    for (int i = 0; i < measurementCount; i++) {
+      Statistics<?> valueStats = metadata.getMeasurementStatistics(i).orElse(null);
+      if (!isNonEmpty(valueStats)) {
+        continue;
+      }
+      if (valueStats.getCount() > expectedCount - countSum) {
+        return null;
+      }
+      countSum += valueStats.getCount();
+      nonEmptyStats.add(valueStats);
+    }
+    return countSum == expectedCount && nonEmptyStats.size() >= 2 ? nonEmptyStats : null;
+  }
+
+  private static boolean areAllDisjoint(List<Statistics<?>> statsList) {
+    statsList.sort(Comparator.comparingLong(Statistics::getStartTime));
+    for (int i = 1; i < statsList.size(); i++) {
+      if (statsList.get(i - 1).getEndTime() >= statsList.get(i).getStartTime()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean areDisjoint(Statistics<?> first, Statistics<?> second) {
+    return first.getEndTime() < second.getStartTime() || second.getEndTime() < first.getStartTime();
+  }
+
+  private static boolean isNonEmpty(Statistics<?> statistics) {
+    return statistics != null && !statistics.isEmpty();
   }
 }

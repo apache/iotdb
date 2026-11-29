@@ -105,13 +105,13 @@ public class SeriesScanUtilFuzzTest {
       Config config = new Config();
       config.smallPage = index % 2 == 0;
       config.multipleMemChunks = MULTIPLE_MEM_CHUNKS;
-      config.flushedChunks = FLUSHED_CHUNKS;
-      config.subsetSensors = SUBSET_SENSORS;
+      config.flushedChunks = FLUSHED_CHUNKS || index % 3 == 0;
+      config.subsetSensors = SUBSET_SENSORS || index % 4 == 0;
       long fullSeed =
           seed * 1_000_003L + model.ordinal() * 7919L + (ordering.isAscending() ? 0 : 1);
       SeriesScanScenario scenario =
           SeriesScanScenario.generate(new Random(fullSeed), model, ordering, config);
-      scenario.seed = fullSeed;
+      scenario.seed = seed;
       if (SeriesScanKnownIssues.scenarioHitsKnownDefect(scenario)) {
         // the rows of this shape are known to come out wrong, see SeriesScanKnownIssues
         skipped++;
@@ -127,7 +127,7 @@ public class SeriesScanUtilFuzzTest {
       for (Problem problem : found) {
         problems
             .computeIfAbsent(problem.kind, ignored -> new ArrayList<>())
-            .add(new Example(problem.detail, scenario.describe(), fullSeed));
+            .add(new Example(problem.detail, scenario.describe(), seed));
       }
     }
     if (problems.isEmpty()) {
@@ -153,12 +153,17 @@ public class SeriesScanUtilFuzzTest {
           .append(ofKind.size())
           .append(" x [")
           .append(entry.getKey())
-          .append("], seeds ")
+          .append("], scan_seed=")
           .append(
               ofKind.stream()
                   .map(example -> String.valueOf(example.seed))
                   .limit(8)
-                  .collect(Collectors.joining(",")));
+                  .collect(Collectors.joining(",")))
+          .append(" (model=")
+          .append(model)
+          .append(" order=")
+          .append(ordering)
+          .append(')');
       // one example per kind is enough to reproduce; a single-seed rerun shows everything
       int shown = ONLY_SEED >= 0 ? ofKind.size() : 1;
       for (Example example : ofKind.subList(0, shown)) {
@@ -172,9 +177,9 @@ public class SeriesScanUtilFuzzTest {
   private static final class Example {
     final String detail;
     final String scenario;
-    final long seed;
+    final int seed;
 
-    Example(String detail, String scenario, long seed) {
+    Example(String detail, String scenario, int seed) {
       this.detail = detail;
       // a single-seed rerun is a debugging session: keep the whole scenario
       this.scenario = ONLY_SEED >= 0 ? scenario : shorten(scenario);

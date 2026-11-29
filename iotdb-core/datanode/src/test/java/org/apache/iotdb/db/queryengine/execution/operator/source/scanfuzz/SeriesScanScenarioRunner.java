@@ -72,6 +72,17 @@ public final class SeriesScanScenarioRunner {
     T run(Handle handle) throws Exception;
   }
 
+  interface ScanAction<T> {
+    T run(SeriesScanUtil scan, FragmentInstanceContext context) throws Exception;
+  }
+
+  static <T> T runWithScan(
+      SeriesScanScenario scenario, boolean withPagination, ScanAction<T> action)
+      throws IOException {
+    return withMaterialized(
+        scenario, handle -> action.run(newScan(handle, withPagination), handle.context));
+  }
+
   /**
    * Scans like {@code SeriesScanOperator} and returns the rows, in scan order. Every setting of the
    * scenario applies, limit and offset included.
@@ -213,7 +224,6 @@ public final class SeriesScanScenarioRunner {
                 scenario.ordering,
                 builder.build(),
                 handle.context,
-                scenario.queryAllSensors,
                 null)
             : new SeriesScanUtil(handle.path, scenario.ordering, builder.build(), handle.context);
     scanUtil.initQueryDataSource(

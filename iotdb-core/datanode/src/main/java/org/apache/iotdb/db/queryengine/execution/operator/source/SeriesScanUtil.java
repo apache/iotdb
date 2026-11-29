@@ -72,6 +72,7 @@ import org.apache.tsfile.read.reader.IPointReader;
 import org.apache.tsfile.read.reader.page.AbstractAlignedPageReader;
 import org.apache.tsfile.read.reader.page.AlignedPageReader;
 import org.apache.tsfile.read.reader.page.TablePageReader;
+import org.apache.tsfile.read.reader.page.ValuePageReader;
 import org.apache.tsfile.read.reader.series.PaginationController;
 import org.apache.tsfile.utils.Accountable;
 import org.apache.tsfile.utils.RamUsageEstimator;
@@ -472,8 +473,8 @@ public class SeriesScanUtil implements Accountable {
     Filter globalTimeFilter = scanOptions.getGlobalTimeFilter();
     if (filterAllSatisfy(globalTimeFilter, firstChunkMetadata)
         && filterAllSatisfy(pushDownFilter, firstChunkMetadata)
-        && timeAllSelected(firstChunkMetadata)) {
-      long rowCount = firstChunkMetadata.getStatistics().getCount();
+        && canUseTimeStatistics(firstChunkMetadata)) {
+      long rowCount = currentChunkTimeStatistics().getCount();
       if (paginationController.hasCurOffset(rowCount)) {
         skipCurrentChunk();
         paginationController.consumeOffset(rowCount);
@@ -708,9 +709,8 @@ public class SeriesScanUtil implements Accountable {
     } else {
       tsFile = null;
     }
-    if (chunkLoader instanceof MemChunkLoader) {
-      unpackOneFakeMemChunkMetaData(
-          chunkMetaData, (MemChunkLoader) chunkLoader, timestampInFileName);
+    if (chunkLoader instanceof MemChunkLoader memChunkLoader) {
+      unpackOneFakeMemChunkMetaData(chunkMetaData, memChunkLoader, timestampInFileName);
       return;
     }
     List<IPageReader> pageReaderList =
@@ -959,11 +959,14 @@ public class SeriesScanUtil implements Accountable {
       }
 
       // Modified aligned page readers evaluate pushDownFilter.allSatisfy(...) against pre-deletion
-      // statistics, which can skip row-level filtering for values deleted to null. Decode the page
-      // with deletions applied first, then apply pushDownFilter and pagination on the TsBlock.
+      // statistics, which can skip row-level filtering when a value deletion turns a referenced
+      // column's value into null. Only fall back to decode-then-filter when a modified value column
+      // can actually invalidate pushDownFilter.allSatisfy(...), keeping the LIMIT fast path intact
+      // when deletions only touch unreferenced columns.
       if (pushDownFilter != null
           && firstPageReader.isModified()
-          && firstPageReader.getPageReader() instanceof AbstractAlignedPageReader) {
+          && firstPageReader.getPageReader() instanceof AbstractAlignedPageReader alignedPageReader
+          && needsModifiedAlignedPagePushDownFallback(pushDownFilter, alignedPageReader)) {
         TsBlock tsBlock = firstPageReader.getAllSatisfiedPageData(orderUtils.getAscending());
         firstPageReader = null;
         if (tsBlock == null || tsBlock.isEmpty()) {
@@ -989,6 +992,69 @@ public class SeriesScanUtil implements Accountable {
 
       return getTransferedDataTypeTsBlock(tsBlock);
     }
+  }
+
+  private static boolean needsModifiedAlignedPagePushDownFallback(
+      Filter pushDownFilter, AbstractAlignedPageReader pageReader) {
+    // Only when pushDownFilter.allSatisfy(pageReader) returns true does AbstractAlignedPageReader
+    // skip row-level filtering; when it returns false, deletions are already applied before
+    // filtering.
+    if (!pushDownFilter.allSatisfy(pageReader)) {
+      return false;
+    }
+    List<ValuePageReader> valuePageReaders = pageReader.getValuePageReaderList();
+    if (!hasModifiedValuePage(valuePageReaders)) {
+      return false;
+    }
+    IMetadata deletionAwareMetadata =
+        new IMetadata() {
+          @Override
+          public Statistics<? extends Serializable> getStatistics() {
+            return pageReader.getStatistics();
+          }
+
+          @Override
+          public Statistics<? extends Serializable> getTimeStatistics() {
+            return pageReader.getTimeStatistics();
+          }
+
+          @Override
+          public Optional<Statistics<? extends Serializable>> getMeasurementStatistics(
+              int measurementIndex) {
+            return pageReader.getMeasurementStatistics(measurementIndex);
+          }
+
+          @Override
+          public boolean hasNullValue(int measurementIndex) {
+            if (measurementIndex >= 0 && measurementIndex < valuePageReaders.size()) {
+              ValuePageReader valuePageReader = valuePageReaders.get(measurementIndex);
+              if (valuePageReader != null && valuePageReader.isModified()) {
+                return true;
+              }
+            }
+            return pageReader.hasNullValue(measurementIndex);
+          }
+
+          @Override
+          public boolean timeAllSelected() {
+            return pageReader.timeAllSelected();
+          }
+
+          @Override
+          public int getMeasurementCount() {
+            return pageReader.getMeasurementCount();
+          }
+        };
+    return !pushDownFilter.allSatisfy(deletionAwareMetadata);
+  }
+
+  private static boolean hasModifiedValuePage(List<ValuePageReader> valuePageReaders) {
+    for (ValuePageReader valuePageReader : valuePageReaders) {
+      if (valuePageReader != null && valuePageReader.isModified()) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private TsBlock applyPushDownFilterAndPagination(TsBlock tsBlock, Filter pushDownFilter) {
@@ -1114,8 +1180,8 @@ public class SeriesScanUtil implements Accountable {
     Filter globalTimeFilter = scanOptions.getGlobalTimeFilter();
     if (filterAllSatisfy(globalTimeFilter, pageReader)
         && filterAllSatisfy(pushDownFilter, pageReader)
-        && timeAllSelected(pageReader)) {
-      long rowCount = pageReader.getStatistics().getCount();
+        && canUseTimeStatistics(pageReader)) {
+      long rowCount = currentPageTimeStatistics().getCount();
       if (paginationController.hasCurOffset(rowCount)) {
         skipCurrentPage();
         paginationController.consumeOffset(rowCount);
@@ -1570,8 +1636,8 @@ public class SeriesScanUtil implements Accountable {
     Filter globalTimeFilter = scanOptions.getGlobalTimeFilter();
     if (filterAllSatisfy(globalTimeFilter, firstTimeSeriesMetadata)
         && filterAllSatisfy(pushDownFilter, firstTimeSeriesMetadata)
-        && timeAllSelected(firstTimeSeriesMetadata)) {
-      long rowCount = firstTimeSeriesMetadata.getStatistics().getCount();
+        && canUseTimeStatistics(firstTimeSeriesMetadata)) {
+      long rowCount = currentFileTimeStatistics().getCount();
       if (paginationController.hasCurOffset(rowCount)) {
         skipCurrentFile();
         paginationController.consumeOffset(rowCount);
@@ -1666,7 +1732,7 @@ public class SeriesScanUtil implements Accountable {
     return tsBlock.getTsBlockSingleColumnIterator();
   }
 
-  protected boolean timeAllSelected(IMetadata metadata) {
+  protected boolean canUseTimeStatistics(IMetadata metadata) {
     return true;
   }
 

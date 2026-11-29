@@ -108,7 +108,7 @@ public class ModificationUtils {
           // the whole aligned path need to be removed, only set to be true if all the sub sensors
           // are deleted
           // the whole aligned path is modified, set to be true if any sub sensor is modified
-          return areAllValueColumnsDeleted(alignedChunkMetadata, false, null, false);
+          return areAllValueColumnsDeleted(alignedChunkMetadata, false);
         });
   }
 
@@ -127,25 +127,8 @@ public class ModificationUtils {
     }
   }
 
-  private static boolean hasOverlappingModification(
-      List<ModEntry> modifications, long startTime, long endTime) {
-    if (modifications == null || modifications.isEmpty()) {
-      return false;
-    }
-    for (ModEntry modification : modifications) {
-      TimeRange range = modification.getTimeRange();
-      if (overlap(startTime, endTime, range.getMin(), range.getMax())) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   private static boolean areAllValueColumnsDeleted(
-      AbstractAlignedChunkMetadata alignedChunkMetadata,
-      boolean modified,
-      List<List<ModEntry>> valueColumnsModifications,
-      boolean ignoreAllNullRows) {
+      AbstractAlignedChunkMetadata alignedChunkMetadata, boolean modified) {
 
     // the whole aligned path need to be removed, only set to be true if all the sub sensors
     // are deleted and ignoreAllNullRows is true
@@ -154,16 +137,6 @@ public class ModificationUtils {
     for (int i = 0; i < valueChunkMetadataList.size(); i++) {
       IChunkMetadata valueChunkMetadata = valueChunkMetadataList.get(i);
       if (valueChunkMetadata == null) {
-        if (ignoreAllNullRows
-            && !modified
-            && valueColumnsModifications != null
-            && i < valueColumnsModifications.size()
-            && hasOverlappingModification(
-                valueColumnsModifications.get(i),
-                alignedChunkMetadata.getStartTime(),
-                alignedChunkMetadata.getEndTime())) {
-          modified = true;
-        }
         continue;
       }
       // current sub sensor's chunk metadata is completely removed
@@ -173,9 +146,6 @@ public class ModificationUtils {
           if (range.contains(valueChunkMetadata.getStartTime(), valueChunkMetadata.getEndTime())) {
             valueChunkMetadataList.set(i, null);
             currentRemoved = true;
-            if (ignoreAllNullRows) {
-              modified = true;
-            }
             break;
           } else {
             if (overlap(
@@ -243,8 +213,7 @@ public class ModificationUtils {
           }
 
           boolean allValueColumnsAreDeleted =
-              areAllValueColumnsDeleted(
-                  alignedChunkMetadata, modified, valueColumnsModifications, ignoreAllNullRows);
+              areAllValueColumnsDeleted(alignedChunkMetadata, modified);
           return ignoreAllNullRows && allValueColumnsAreDeleted;
         });
   }

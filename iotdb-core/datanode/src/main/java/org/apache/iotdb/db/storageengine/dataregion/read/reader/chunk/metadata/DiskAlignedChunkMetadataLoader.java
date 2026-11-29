@@ -31,14 +31,12 @@ import org.apache.tsfile.file.metadata.AbstractAlignedChunkMetadata;
 import org.apache.tsfile.file.metadata.AbstractAlignedTimeSeriesMetadata;
 import org.apache.tsfile.file.metadata.IChunkMetadata;
 import org.apache.tsfile.file.metadata.ITimeSeriesMetadata;
-import org.apache.tsfile.read.common.TimeRange;
 import org.apache.tsfile.read.controller.IChunkMetadataLoader;
 import org.apache.tsfile.read.filter.basic.Filter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 import static org.apache.iotdb.db.queryengine.metric.SeriesScanCostMetricSet.CHUNK_METADATA_FILTER_ALIGNED_DISK;
@@ -136,13 +134,8 @@ public class DiskAlignedChunkMetadataLoader implements IChunkMetadataLoader {
             if (chunkMetadata.needSetChunkLoader()) {
               chunkMetadata.setVersion(resource.getVersion());
               chunkMetadata.setClosed(resource.isClosed());
-              List<TimeRange> removedValueColumnDeletions =
-                  ignoreAllNullRows
-                      ? collectRemovedValueColumnDeletions(chunkMetadata)
-                      : Collections.emptyList();
               chunkMetadata.setChunkLoader(
-                  new DiskAlignedChunkLoader(
-                      context, resource, ignoreAllNullRows, removedValueColumnDeletions));
+                  new DiskAlignedChunkLoader(context, resource, ignoreAllNullRows));
             }
           });
 
@@ -151,35 +144,5 @@ public class DiskAlignedChunkMetadataLoader implements IChunkMetadataLoader {
       SERIES_SCAN_COST_METRIC_SET.recordSeriesScanCost(
           LOAD_CHUNK_METADATA_LIST_ALIGNED_DISK, System.nanoTime() - t1);
     }
-  }
-
-  private List<TimeRange> collectRemovedValueColumnDeletions(
-      AbstractAlignedChunkMetadata chunkMetadata) {
-    List<IChunkMetadata> valueChunkMetadataList = chunkMetadata.getValueChunkMetadataList();
-    long chunkStart = chunkMetadata.getStartTime();
-    long chunkEnd = chunkMetadata.getEndTime();
-    List<TimeRange> deletions = null;
-    for (int i = 0,
-            size = Math.min(valueChunkMetadataList.size(), valueColumnsModifications.size());
-        i < size;
-        i++) {
-      if (valueChunkMetadataList.get(i) != null) {
-        continue;
-      }
-      List<ModEntry> mods = valueColumnsModifications.get(i);
-      if (mods == null || mods.isEmpty()) {
-        continue;
-      }
-      for (ModEntry mod : mods) {
-        TimeRange range = mod.getTimeRange();
-        if (ModificationUtils.overlap(chunkStart, chunkEnd, range.getMin(), range.getMax())) {
-          if (deletions == null) {
-            deletions = new ArrayList<>();
-          }
-          deletions.add(range);
-        }
-      }
-    }
-    return deletions == null ? Collections.emptyList() : deletions;
   }
 }

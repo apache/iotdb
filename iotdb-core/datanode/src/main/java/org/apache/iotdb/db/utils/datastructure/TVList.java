@@ -1206,6 +1206,8 @@ public abstract class TVList implements WALEntryValue {
     public void reset() {
       index = 0;
       probeNext = false;
+      deleteCursor[0] =
+          (deletionList == null || scanOrder.isAscending()) ? 0 : (deletionList.size() - 1);
     }
 
     public TVList getTVList() {

@@ -37,18 +37,21 @@ import org.apache.iotdb.db.storageengine.buffer.ChunkCache;
 import org.apache.iotdb.db.storageengine.buffer.TimeSeriesMetadataCache;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.AlignedReadOnlyMemChunk;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.ReadOnlyMemChunk;
+import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
 import org.apache.iotdb.db.storageengine.dataregion.modification.TreeDeletionEntry;
 import org.apache.iotdb.db.storageengine.dataregion.read.control.FileReaderManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResourceStatus;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.generator.TsFileNameGenerator;
+import org.apache.iotdb.db.utils.ModificationUtils;
 import org.apache.iotdb.db.utils.datastructure.AlignedTVList;
 import org.apache.iotdb.db.utils.datastructure.TVList;
 
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.AbstractAlignedChunkMetadata;
 import org.apache.tsfile.file.metadata.AlignedChunkMetadata;
 import org.apache.tsfile.file.metadata.ChunkMetadata;
 import org.apache.tsfile.file.metadata.IChunkMetadata;
@@ -518,7 +521,8 @@ public final class SeriesScanMaterializer {
       handle.openWriters.add(writer);
       writeChunks(handle, writer, file.diskChunks, (int) file.version);
       writer.makeMetadataVisible();
-      flushedChunkMetadata = visibleChunkMetadata(handle, writer);
+      writeMods(handle, file, origin);
+      flushedChunkMetadata = visibleChunkMetadata(handle, writer, origin);
     }
     List<ReadOnlyMemChunk> memChunks = new ArrayList<>();
     for (int index = 0; index < file.memChunks.size(); index++) {
@@ -536,22 +540,30 @@ public final class SeriesScanMaterializer {
 
   /**
    * Same assembly as ResourceByPathUtils#getVisibleMetadataListFromWriter: one entry per chunk of
-   * the time column, whose value chunk list follows the queried sensors.
+   * the time column, whose value chunk list follows the queried sensors, with file modifications
+   * applied.
    */
   private static List<IChunkMetadata> visibleChunkMetadata(
-      Handle handle, RestorableTsFileIOWriter writer) {
+      Handle handle, RestorableTsFileIOWriter writer, TsFileResource resource) {
     SeriesScanScenario scenario = handle.scenario;
     if (!scenario.aligned()) {
-      return new ArrayList<>(
-          writer.getVisibleMetadataList(DEVICE_ID, MEASUREMENT, scenario.storedTypes.get(0)));
+      List<IChunkMetadata> chunkMetadataList =
+          new ArrayList<>(
+              writer.getVisibleMetadataList(DEVICE_ID, MEASUREMENT, scenario.storedTypes.get(0)));
+      List<ModEntry> modifications =
+          handle.context.getPathModifications(resource, DEVICE_ID, MEASUREMENT);
+      ModificationUtils.modifyChunkMetaData(chunkMetadataList, modifications);
+      return chunkMetadataList;
     }
     List<List<ChunkMetadata>> valueChunkMetadataList = new ArrayList<>();
+    List<String> queriedMeasurements = new ArrayList<>(scenario.columnCount());
     for (int column = 0; column < scenario.columnCount(); column++) {
       String measurement = measurement(scenario.queriedColumns.get(column));
+      queriedMeasurements.add(measurement);
       valueChunkMetadataList.add(
           writer.getVisibleMetadataList(DEVICE_ID, measurement, scenario.columnType(column)));
     }
-    List<IChunkMetadata> result = new ArrayList<>();
+    List<AbstractAlignedChunkMetadata> result = new ArrayList<>();
     List<ChunkMetadata> timeChunkMetadataList =
         writer.getVisibleMetadataList(DEVICE_ID, AlignedPath.VECTOR_PLACEHOLDER, TSDataType.VECTOR);
     for (int i = 0; i < timeChunkMetadataList.size(); i++) {
@@ -571,7 +583,13 @@ public final class SeriesScanMaterializer {
                 : new TableDeviceChunkMetadata(timeChunkMetadataList.get(i), valueChunkMetadata));
       }
     }
-    return result;
+    List<ModEntry> timeColumnModifications =
+        handle.context.getPathModifications(resource, DEVICE_ID, AlignedPath.VECTOR_PLACEHOLDER);
+    List<List<ModEntry>> valueColumnsModifications =
+        handle.context.getPathModifications(resource, DEVICE_ID, queriedMeasurements);
+    ModificationUtils.modifyAlignedChunkMetaData(
+        result, timeColumnModifications, valueColumnsModifications, scenario.ignoreAllNullRows());
+    return new ArrayList<>(result);
   }
 
   /**

@@ -131,7 +131,18 @@ public final class SeriesScanScenario {
         pages.add(new ArrayList<>());
       }
       pages.get(pages.size() - 1).add(row);
-      byTime.put(row.time, row);
+      Row existing = byTime.get(row.time);
+      if (existing == null) {
+        byTime.put(row.time, row);
+      } else {
+        Object[] merged = Arrays.copyOf(existing.values, existing.values.length);
+        for (int i = 0; i < row.values.length && i < merged.length; i++) {
+          if (row.values[i] != null) {
+            merged[i] = row.values[i];
+          }
+        }
+        byTime.put(row.time, new Row(row.time, merged));
+      }
       rows = null;
     }
 
@@ -221,10 +232,7 @@ public final class SeriesScanScenario {
   public long limit;
   public long offset;
 
-  /** Aligned only: whether the scan selects the device with a wildcard ("d.*"). */
-  public boolean queryAllSensors;
-
-  /** The seed the generator was driven with; only used in reports. */
+  /** The scenario number accepted by {@code scan_seed}; only used in reports. */
   public long seed;
 
   public final Config config;
@@ -418,10 +426,10 @@ public final class SeriesScanScenario {
     // 4. deletions
     if (config.deletions) {
       for (FileNode file : scenario.files) {
-        if (file.open) {
+        if (file.open && file.diskChunks.isEmpty()) {
           continue;
         }
-        List<Row> rows = rowsOf(file);
+        List<Row> rows = file.open ? rowsOfDiskChunks(file) : rowsOf(file);
         if (rows.isEmpty()) {
           continue;
         }
@@ -467,9 +475,6 @@ public final class SeriesScanScenario {
       scenario.offset = rnd.nextInt(4);
       scenario.limit = rnd.nextInt(12);
     }
-    // a wildcard selects every sensor, so a subset is always an explicit sensor list
-    scenario.queryAllSensors =
-        scenario.aligned() && scenario.columnCount() == storedCount && rnd.nextBoolean();
     return scenario;
   }
 
@@ -614,13 +619,19 @@ public final class SeriesScanScenario {
       if (kinds[i]) {
         splitIntoDiskChunks(rnd, file, writerRows);
       } else {
-        fillMemChunk(rnd, file, file.memChunks.size(), writerRows);
+        fillMemChunk(rnd, scenario, file, file.memChunks.size(), writerRows, nullLevel);
       }
     }
   }
 
   /** Puts the rows of one memory table into one TVList, or into two of them. */
-  private static void fillMemChunk(Random rnd, FileNode file, int memChunkIndex, List<Row> rows) {
+  private static void fillMemChunk(
+      Random rnd,
+      SeriesScanScenario scenario,
+      FileNode file,
+      int memChunkIndex,
+      List<Row> rows,
+      int nullLevel) {
     MemChunk memChunk = new MemChunk();
     // Several TVLists inside one memory chunk: either disjoint (an ordered iterator merges
     // them) or overlapping around the split (a merge-sort iterator merges them).
@@ -628,6 +639,7 @@ public final class SeriesScanScenario {
     if (!twoTvLists) {
       Source tvList = new Source(file, memChunkIndex, 0);
       rows.forEach(tvList::addRow);
+      maybeAddDuplicateTimestamp(rnd, scenario, tvList, nullLevel);
       memChunk.tvLists.add(tvList);
     } else {
       int split = 1 + rnd.nextInt(rows.size() - 1);
@@ -644,10 +656,33 @@ public final class SeriesScanScenario {
       if (newer.rows().isEmpty()) {
         newer.addRow(rows.get(rows.size() - 1));
       }
+      maybeAddDuplicateTimestamp(rnd, scenario, older, nullLevel);
+      maybeAddDuplicateTimestamp(rnd, scenario, newer, nullLevel);
       memChunk.tvLists.add(older);
       memChunk.tvLists.add(newer);
     }
     file.memChunks.add(memChunk);
+  }
+
+  /**
+   * Occasionally appends a repeated timestamp with partial nulls inside a single aligned TVList.
+   */
+  private static void maybeAddDuplicateTimestamp(
+      Random rnd, SeriesScanScenario scenario, Source tvList, int nullLevel) {
+    if (!scenario.aligned() || tvList.rows().isEmpty() || rnd.nextInt(3) != 0) {
+      return;
+    }
+    Row base = tvList.rows().get(rnd.nextInt(tvList.rows().size()));
+    tvList.addRow(rewrittenRow(rnd, scenario, base, Math.max(2, nullLevel)));
+  }
+
+  private static List<Row> rowsOfDiskChunks(FileNode file) {
+    List<Row> rows = new ArrayList<>();
+    for (Source chunk : file.diskChunks) {
+      rows.addAll(chunk.rows());
+    }
+    rows.sort((a, b) -> Long.compare(a.time, b.time));
+    return rows;
   }
 
   private static Config config(SeriesScanScenario scenario) {
@@ -730,6 +765,13 @@ public final class SeriesScanScenario {
 
   private static Filter randomValueFilter(Random rnd, SeriesScanScenario scenario) {
     int column = rnd.nextInt(scenario.columnCount());
+    int nullPick = rnd.nextInt(10);
+    if (nullPick == 0) {
+      return ValueFilterApi.isNull(column);
+    }
+    if (nullPick == 1) {
+      return ValueFilterApi.isNotNull(column);
+    }
     TSDataType type = scenario.columnType(column);
     Object operand = randomValue(rnd, type);
     switch (type) {
@@ -1063,8 +1105,7 @@ public final class SeriesScanScenario {
     }
     sb.append("  globalTimeFilter=").append(globalTimeFilter).append('\n');
     sb.append("  pushDownFilter=").append(pushDownFilter).append('\n');
-    sb.append("  offset=").append(offset).append(" limit=").append(limit);
-    sb.append(" queryAllSensors=").append(queryAllSensors).append('\n');
+    sb.append("  offset=").append(offset).append(" limit=").append(limit).append('\n');
     sb.append("  config: smallPage=").append(config.smallPage);
     sb.append(" multipleMemChunks=").append(config.multipleMemChunks);
     sb.append(" flushedChunks=").append(config.flushedChunks);

@@ -19,19 +19,43 @@
 
 package org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz;
 
+import org.apache.iotdb.commons.path.AlignedFullPath;
+import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceContext;
+import org.apache.iotdb.db.queryengine.execution.operator.source.AlignedSeriesScanUtil;
 import org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.SeriesScanFuzzDriver.Agg;
 import org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.SeriesScanScenario.FileNode;
 import org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.SeriesScanScenario.Model;
 import org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.SeriesScanScenario.Row;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.parameter.SeriesScanOptions;
+import org.apache.iotdb.db.queryengine.plan.statement.component.Ordering;
+import org.apache.iotdb.db.storageengine.dataregion.read.QueryDataSource;
+import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
+import org.apache.iotdb.db.utils.datastructure.TVList;
 
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.AbstractAlignedTimeSeriesMetadata;
+import org.apache.tsfile.file.metadata.AlignedTimeSeriesMetadata;
+import org.apache.tsfile.file.metadata.IMetadata;
+import org.apache.tsfile.file.metadata.TimeseriesMetadata;
+import org.apache.tsfile.file.metadata.enums.TSEncoding;
+import org.apache.tsfile.file.metadata.statistics.Statistics;
+import org.apache.tsfile.read.common.TimeRange;
+import org.apache.tsfile.read.common.block.TsBlock;
+import org.apache.tsfile.read.filter.basic.Filter;
+import org.apache.tsfile.read.filter.basic.OperatorType;
 import org.apache.tsfile.read.filter.factory.ValueFilterApi;
+import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.Test;
 
+import java.io.File;
 import java.io.IOException;
+import java.io.Serializable;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.SeriesScanScenario.addDiskChunk;
 import static org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.SeriesScanScenario.create;
@@ -39,6 +63,10 @@ import static org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz
 import static org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.SeriesScanScenario.ranges;
 import static org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.SeriesScanScenario.row;
 import static org.apache.iotdb.db.queryengine.plan.statement.component.Ordering.ASC;
+import static org.apache.iotdb.db.queryengine.plan.statement.component.Ordering.DESC;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 /**
  * Minimal regression scenarios for {@link
@@ -106,11 +134,205 @@ public class SeriesScanUtilDefectTest {
         page(row(4, 4L, null), row(5, 5L, null)));
     file.valueDeletions = s.noValueDeletions();
     file.valueDeletions.get(1).addAll(ranges(1, 5));
-    s.queryAllSensors = true;
     s.offset = 3;
     s.limit = 5;
 
     assertRows(s, row(5, 5L, null));
+  }
+
+  @Test
+  public void mergeSortMultiAlignedTVListSkipsDeletedRowsWithoutCorruptingNextRowDesc()
+      throws IOException {
+    SeriesScanScenario s = create(Model.ALIGNED_TREE, DESC, TSDataType.DOUBLE);
+    FileNode open = s.addFile(false, true, 1);
+    s.addMemChunk(open, page(row(29, 171.9), row(30, 199.4), row(34, 1.0)), page(row(32, 2.0)));
+    open.memChunks.get(0).valueDeletions.get(0).addAll(ranges(32, 35));
+    FileNode other = s.addFile(false, true, 2);
+    s.addMemChunk(other, page(row(31, 5.0)));
+
+    assertRows(s, row(31, 5.0), row(30, 199.4), row(29, 171.9));
+  }
+
+  @Test
+  public void mergeSortMultiAlignedTVListSkipsDeletedRowsWithoutCorruptingNextRowAsc()
+      throws IOException {
+    SeriesScanScenario s = create(Model.ALIGNED_TREE, ASC, TSDataType.INT64);
+    FileNode open = s.addFile(false, true, 1);
+    s.addMemChunk(
+        open, page(row(10, 1L), row(20, 2L), row(30, 3L)), page(row(15, 4L), row(25, 5L)));
+    open.memChunks.get(0).valueDeletions.get(0).addAll(ranges(10, 15));
+
+    assertRows(s, row(20, 2L), row(25, 5L), row(30, 3L));
+  }
+
+  @Test
+  public void duplicateTimestampsInSingleAlignedTVListMergePerColumn() throws IOException {
+    for (Ordering ordering : new Ordering[] {ASC, DESC}) {
+      SeriesScanScenario s =
+          create(Model.ALIGNED_TREE, ordering, TSDataType.INT64, TSDataType.INT64);
+      FileNode open = s.addFile(false, true, 1);
+      s.addMemChunk(open, page(row(1, 10L, null), row(1, null, 20L)));
+
+      assertRows(s, row(1, 10L, 20L));
+    }
+  }
+
+  @Test
+  public void tvListIteratorResetReplaysDeletionsInAscAndDesc() {
+    TVList tvList = TVList.newList(TSDataType.INT64);
+    tvList.putLong(1, 10L);
+    tvList.putLong(2, 20L);
+    tvList.putLong(3, 30L);
+    tvList.putLong(4, 40L);
+    tvList.sort();
+    List<TimeRange> deletions = ranges(2, 3);
+    for (Ordering ordering : new Ordering[] {ASC, DESC}) {
+      TVList.TVListIterator iterator =
+          tvList.iterator(
+              ordering, tvList.rowCount(), null, deletions, 0, TSEncoding.PLAIN, 10, null);
+      List<Long> expected = ordering.isAscending() ? Arrays.asList(1L, 4L) : Arrays.asList(4L, 1L);
+      assertEquals(expected, drainTimestamps(iterator));
+      iterator.reset();
+      assertEquals(expected, drainTimestamps(iterator));
+    }
+  }
+
+  @Test
+  public void singleSparseColumnOffsetSkipsWholeFileWithoutDecoding() throws IOException {
+    SeriesScanScenario s = alignedTree();
+    FileNode first = s.addFile(true, false, 1);
+    List<Row> firstRows = new ArrayList<>();
+    for (long t = 1; t <= 20; t++) {
+      firstRows.add(t % 2 == 0 ? row(t, t, null) : row(t, null, t));
+    }
+    addDiskChunk(first, firstRows);
+    FileNode second = s.addFile(true, false, 2);
+    addDiskChunk(second, page(row(21, 21L, null), row(22, 22L, null), row(23, null, 23L)));
+    s.queryColumns(0);
+    s.offset = 10;
+    s.limit = 1;
+
+    List<Row> rows =
+        SeriesScanScenarioRunner.runWithScan(
+            s,
+            true,
+            (scan, ctx) -> {
+              List<Row> result = SeriesScanFuzzDriver.scanLikeSeriesScanOperator(scan, 1);
+              assertEquals(
+                  1L, ctx.getQueryStatistics().getPageReadersDecodeAlignedDiskCount().get());
+              return result;
+            });
+    assertEquals(Collections.singletonList(row(21, 21L)).toString(), rows.toString());
+  }
+
+  @Test
+  public void disjointValueRangesUseFileStatisticsForCountTime() throws IOException {
+    SeriesScanScenario s = alignedTree();
+    FileNode file = s.addFile(true, false, 1);
+    List<Row> rows = new ArrayList<>();
+    for (long t = 1; t <= 10; t++) {
+      rows.add(row(t, t, null));
+    }
+    for (long t = 11; t <= 20; t++) {
+      rows.add(row(t, null, t));
+    }
+    addDiskChunk(file, rows);
+
+    SeriesScanScenarioRunner.runWithScan(
+        s,
+        false,
+        (scan, ctx) -> {
+          assertTrue(scan.hasNextFile().orElse(false));
+          assertTrue(scan.canUseCurrentFileTimeStatistics());
+          assertEquals(20L, scan.currentFileTimeStatistics().getCount());
+          assertEquals(0L, ctx.getQueryStatistics().getPageReadersDecodeAlignedDiskCount().get());
+          return null;
+        });
+    assertAggregate(s, SeriesScanScenarioRunner.expectedAggregate(s));
+  }
+
+  @Test
+  public void modifiedAlignedPagePreservesLimitFastPathWhenFilterColumnIsUnaffected()
+      throws IOException {
+    SeriesScanScenario unaffected = alignedTree();
+    FileNode file1 = unaffected.addFile(true, false, 1);
+    List<Row> rows = new ArrayList<>();
+    for (long t = 1; t <= 50; t++) {
+      rows.add(row(t, t, t));
+    }
+    addDiskChunk(file1, rows);
+    file1.valueDeletions = unaffected.noValueDeletions();
+    file1.valueDeletions.get(1).addAll(ranges(1, 1));
+    CountingFilter unaffectedFilter =
+        new CountingFilter(ValueFilterApi.gt(0, 0L, TSDataType.INT64));
+    unaffected.pushDownFilter = unaffectedFilter;
+    unaffected.limit = 1;
+
+    assertRows(unaffected, row(1, 1L, null));
+    assertEquals(0, unaffectedFilter.tsBlockEvaluations.get());
+
+    SeriesScanScenario affected = alignedTree();
+    FileNode file2 = affected.addFile(true, false, 1);
+    addDiskChunk(file2, rows);
+    file2.valueDeletions = affected.noValueDeletions();
+    file2.valueDeletions.get(0).addAll(ranges(1, 1));
+    CountingFilter affectedFilter = new CountingFilter(ValueFilterApi.gt(0, 0L, TSDataType.INT64));
+    affected.pushDownFilter = affectedFilter;
+    affected.limit = 1;
+
+    assertRows(affected, row(2, 2L, 2L));
+    assertEquals(1, affectedFilter.tsBlockEvaluations.get());
+  }
+
+  @Test
+  public void alignedTimeStatisticsRejectAllNullQueriedColumns() throws IOException {
+    SeriesScanScenario s = alignedTree();
+    FileNode file = s.addFile(true, false, 1);
+    addDiskChunk(file, page(row(1, null, 1L), row(2, null, 2L)));
+    s.queryColumns(0);
+
+    assertAggregate(s, aggregate(TSDataType.INT64));
+
+    // Also verify directly when an aligned metadata object has measurementCount > 0 and all
+    // queried columns are null/empty (nonNullCount == 0): must reject rather than returning the
+    // unprojected timeStatistics count.
+    Statistics<? extends Serializable> timeStats = Statistics.getStatsByType(TSDataType.VECTOR);
+    timeStats.update(1L);
+    timeStats.update(2L);
+    TimeseriesMetadata timeMeta = new TimeseriesMetadata();
+    timeMeta.setMeasurementId("");
+    timeMeta.setTsDataType(TSDataType.VECTOR);
+    timeMeta.setStatistics(timeStats);
+    AlignedTimeSeriesMetadata allNullMetadata =
+        new AlignedTimeSeriesMetadata(timeMeta, Collections.singletonList(null));
+
+    MeasurementSchema s0Schema = new MeasurementSchema("s0", TSDataType.INT64);
+    AlignedFullPath path =
+        new AlignedFullPath(
+            SeriesScanMaterializer.DEVICE_ID,
+            Collections.singletonList("s0"),
+            Collections.singletonList(s0Schema));
+    FragmentInstanceContext context =
+        FragmentInstanceContext.createFragmentInstanceContextForCompaction(999999L);
+    context.setIgnoreAllNullRows(true);
+    SeriesScanOptions.Builder optionsBuilder = new SeriesScanOptions.Builder();
+    optionsBuilder.withAllSensors(Collections.singleton("s0"));
+    AlignedSeriesScanUtil scanUtil =
+        new AlignedSeriesScanUtil(path, ASC, optionsBuilder.build(), context) {
+          @Override
+          protected AbstractAlignedTimeSeriesMetadata loadTimeSeriesMetadata(
+              TsFileResource resource, boolean isSeq) {
+            return allNullMetadata;
+          }
+        };
+    TsFileResource dummyResource = new TsFileResource(new File("1-1-0-0.tsfile"));
+    dummyResource.updateStartTime(SeriesScanMaterializer.DEVICE_ID, 1L);
+    dummyResource.updateEndTime(SeriesScanMaterializer.DEVICE_ID, 2L);
+    scanUtil.initQueryDataSource(
+        new QueryDataSource(Collections.singletonList(dummyResource), Collections.emptyList()));
+
+    assertTrue(scanUtil.hasNextFile().orElse(false));
+    assertFalse(scanUtil.canUseCurrentFileTimeStatistics());
   }
 
   @Test
@@ -252,6 +474,147 @@ public class SeriesScanUtilDefectTest {
     if (mismatch != null) {
       throw new AssertionError(
           "expected " + expected + " but got " + actual + " (" + mismatch + ")\n" + s.describe());
+    }
+  }
+
+  private static List<Long> drainTimestamps(TVList.TVListIterator iterator) {
+    List<Long> timestamps = new ArrayList<>();
+    while (iterator.hasNextTimeValuePair()) {
+      timestamps.add(iterator.nextTimeValuePair().getTimestamp());
+    }
+    return timestamps;
+  }
+
+  /** Filter wrapper that counts TsBlock-level evaluations while delegating everything else. */
+  private static final class CountingFilter extends Filter {
+    private final Filter delegate;
+    final AtomicInteger tsBlockEvaluations = new AtomicInteger();
+
+    CountingFilter(Filter delegate) {
+      this.delegate = delegate;
+    }
+
+    @Override
+    public boolean satisfy(long time, Object value) {
+      return delegate.satisfy(time, value);
+    }
+
+    @Override
+    public boolean satisfyBoolean(long time, boolean value) {
+      return delegate.satisfyBoolean(time, value);
+    }
+
+    @Override
+    public boolean satisfyInteger(long time, int value) {
+      return delegate.satisfyInteger(time, value);
+    }
+
+    @Override
+    public boolean satisfyLong(long time, long value) {
+      return delegate.satisfyLong(time, value);
+    }
+
+    @Override
+    public boolean satisfyFloat(long time, float value) {
+      return delegate.satisfyFloat(time, value);
+    }
+
+    @Override
+    public boolean satisfyDouble(long time, double value) {
+      return delegate.satisfyDouble(time, value);
+    }
+
+    @Override
+    public boolean satisfyBinary(long time, Binary value) {
+      return delegate.satisfyBinary(time, value);
+    }
+
+    @Override
+    public boolean satisfyString(long time, String value) {
+      return delegate.satisfyString(time, value);
+    }
+
+    @Override
+    public boolean satisfyRow(long time, Object[] values) {
+      return delegate.satisfyRow(time, values);
+    }
+
+    @Override
+    public boolean satisfyBooleanRow(long time, boolean[] values) {
+      return delegate.satisfyBooleanRow(time, values);
+    }
+
+    @Override
+    public boolean satisfyIntegerRow(long time, int[] values) {
+      return delegate.satisfyIntegerRow(time, values);
+    }
+
+    @Override
+    public boolean satisfyLongRow(long time, long[] values) {
+      return delegate.satisfyLongRow(time, values);
+    }
+
+    @Override
+    public boolean satisfyFloatRow(long time, float[] values) {
+      return delegate.satisfyFloatRow(time, values);
+    }
+
+    @Override
+    public boolean satisfyDoubleRow(long time, double[] values) {
+      return delegate.satisfyDoubleRow(time, values);
+    }
+
+    @Override
+    public boolean satisfyBinaryRow(long time, Binary[] values) {
+      return delegate.satisfyBinaryRow(time, values);
+    }
+
+    @Override
+    @Deprecated
+    public boolean[] satisfyTsBlock(TsBlock tsBlock) {
+      tsBlockEvaluations.incrementAndGet();
+      return delegate.satisfyTsBlock(tsBlock);
+    }
+
+    @Override
+    public boolean[] satisfyTsBlock(boolean[] selection, TsBlock tsBlock) {
+      tsBlockEvaluations.incrementAndGet();
+      return delegate.satisfyTsBlock(selection, tsBlock);
+    }
+
+    @Override
+    public boolean canSkip(IMetadata metadata) {
+      return delegate.canSkip(metadata);
+    }
+
+    @Override
+    public boolean allSatisfy(IMetadata metadata) {
+      return delegate.allSatisfy(metadata);
+    }
+
+    @Override
+    public boolean satisfyStartEndTime(long startTime, long endTime) {
+      return delegate.satisfyStartEndTime(startTime, endTime);
+    }
+
+    @Override
+    public boolean containStartEndTime(long startTime, long endTime) {
+      return delegate.containStartEndTime(startTime, endTime);
+    }
+
+    @Override
+    public List<TimeRange> getTimeRanges() {
+      return delegate.getTimeRanges();
+    }
+
+    @Override
+    public Filter reverse() {
+      return delegate.reverse();
+    }
+
+    @Override
+    public OperatorType getOperatorType() {
+      return delegate.getOperatorType();
     }
   }
 }

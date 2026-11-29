@@ -482,7 +482,6 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
             seriesPath,
             node.getScanOrder(),
             scanOptionsBuilder.build(),
-            node.isQueryAllSensors(),
             context.getTypeProvider().getTemplatedInfo() != null
                 ? context.getTypeProvider().getTemplatedInfo().getDataTypes()
                 : null,

@@ -81,8 +81,6 @@ public class ReadOnlyMemChunk {
   // TVList and its rowCount during query
   private Map<TVList, Integer> tvListQueryMap;
 
-  private MemPointIterator timeValuePairIterator;
-
   protected final int MAX_NUMBER_OF_POINTS_IN_PAGE =
       TSFileDescriptor.getInstance().getConfig().getMaxNumberOfPointsInPage();
 
@@ -154,34 +152,6 @@ public class ReadOnlyMemChunk {
         }
       }
     }
-  }
-
-  public void initChunkMetaFromTvLists(Filter globalTimeFilter) {
-    // create chunk statistics
-    Statistics<? extends Serializable> chunkStatistics = Statistics.getStatsByType(dataType);
-    Type type = Type.fromTsDataType(dataType);
-    timeValuePairIterator = createMemPointIterator(Ordering.ASC, globalTimeFilter);
-    timeValuePairIterator.setStreamingQueryMemChunk(false);
-    while (timeValuePairIterator.hasNextBatch()) {
-      // statistics for current batch
-      Statistics<? extends Serializable> pageStatistics = Statistics.getStatsByType(dataType);
-      pageStatisticsList.add(pageStatistics);
-
-      TsBlock tsBlock = timeValuePairIterator.nextBatch();
-      if (!tsBlock.isEmpty()) {
-        for (int i = 0; i < tsBlock.getPositionCount(); i++) {
-          type.update(chunkStatistics, tsBlock, 0, i);
-          type.update(pageStatistics, tsBlock, 0, i);
-        }
-      }
-    }
-
-    // chunk meta
-    IChunkMetadata metaData =
-        new ChunkMetadata(measurementUid, dataType, null, null, 0, chunkStatistics);
-    metaData.setChunkLoader(new MemChunkLoader(context, this));
-    metaData.setVersion(Long.MAX_VALUE);
-    cachedMetaData = metaData;
   }
 
   // To avoid loading too much data from disk when the time range is too large during query, we
@@ -330,7 +300,7 @@ public class ReadOnlyMemChunk {
   }
 
   public MemPointIterator getMemPointIterator() {
-    return timeValuePairIterator;
+    return null;
   }
 
   public MemPointIterator createMemPointIterator(Ordering scanOrder, Filter globalTimeFilter) {
