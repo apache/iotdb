@@ -51,16 +51,19 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import static org.apache.iotdb.db.it.utils.TestUtils.executeNonQuery;
 import static org.apache.iotdb.db.it.utils.TestUtils.prepareData;
 import static org.apache.iotdb.db.it.utils.TestUtils.resultSetEqualTest;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 /**
  * End-to-end regression ITs reproducing the 8 production-reachable scan defects (D1, D3, D4, D5,
- * D7, D9, D10, D11). Each test asserts the correct SQL result.
+ * D7, D9, D10, D11) and altered-column predicate pushdown. Each test asserts the correct SQL
+ * result.
  */
 @RunWith(IoTDBTestRunner.class)
 @Category({LocalStandaloneIT.class, ClusterIT.class})
@@ -80,11 +83,20 @@ public class IoTDBSeriesScanDefectIT {
         .setEnableUnseqSpaceCompaction(false)
         .setEnableCrossSpaceCompaction(false)
         .setMaxNumberOfPointsInPage(3)
+        .setMemtableSizeThreshold(64L * 1024 * 1024)
         .setDataRegionGroupExtensionPolicy("CUSTOM")
         .setDefaultDataRegionGroupNumPerDatabase(1);
+    if (EnvFactory.getEnv().getConfig().getConfigNodeCommonConfig() instanceof MppCommonConfig) {
+      Properties configNodeProperties = new Properties();
+      configNodeProperties.setProperty("prometheus_reporter_async_update", "false");
+      ((MppCommonConfig) EnvFactory.getEnv().getConfig().getConfigNodeCommonConfig())
+          .updateProperties(configNodeProperties);
+    }
     if (EnvFactory.getEnv().getConfig().getDataNodeCommonConfig() instanceof MppCommonConfig) {
       Properties properties = new Properties();
       properties.setProperty("flush_thread_count", "1");
+      properties.setProperty("enable_timed_flush_seq_memtable", "false");
+      properties.setProperty("enable_timed_flush_unseq_memtable", "false");
       // Read live FlushManager queue gauges instead of a cached Prometheus snapshot.
       properties.setProperty("prometheus_reporter_async_update", "false");
       ((MppCommonConfig) EnvFactory.getEnv().getConfig().getDataNodeCommonConfig())
@@ -97,7 +109,8 @@ public class IoTDBSeriesScanDefectIT {
     EnvFactory.getEnv()
         .getConfig()
         .getDataNodeConfig()
-        .setMetricReporterType(Collections.singletonList("PROMETHEUS"));
+        .setMetricReporterType(Collections.singletonList("PROMETHEUS"))
+        .setMetricPrometheusReporterAsyncUpdate(false);
     EnvFactory.getEnv().initClusterEnvironment();
   }
 
@@ -151,9 +164,6 @@ public class IoTDBSeriesScanDefectIT {
           "INSERT INTO root.d1b.blocker(time, s0) VALUES (1000000, 'seed')",
           "FLUSH root.d1b"
         });
-    // Populate unseq memtable on blocker before lowering tvlist_sort_threshold
-    insertBlockerData("root.d1b.blocker", 1, BLOCKER_ROW_COUNT);
-
     try {
       executeSql("SET CONFIGURATION \"tvlist_sort_threshold\"=\"1\"");
       // Two separate inserts force two non-overlapping sorted TVLists in d1's seq memtable
@@ -163,6 +173,9 @@ public class IoTDBSeriesScanDefectIT {
             "INSERT INTO root.d1b.d1(time, s0, s1) ALIGNED VALUES (2, 20, 2)"
           });
       executeSql("SET CONFIGURATION \"tvlist_sort_threshold\"=\"0\"");
+
+      // Populate unseq memtable on blocker right before launching FLUSH root.d1b FALSE
+      insertBlockerData("root.d1b.blocker", 1, BLOCKER_ROW_COUNT);
 
       runDeleteAndQueryWhileFlushing(
           "root.d1b",
@@ -351,6 +364,50 @@ public class IoTDBSeriesScanDefectIT {
         new String[] {"3,"});
   }
 
+  /**
+   * After {@code ALTER TIMESERIES ... SET DATA TYPE STRING} on an aligned column, a pushed-down
+   * string predicate must be re-evaluated against converted values rather than accepting the whole
+   * page via pre-alteration numeric extrema (e.g. {@code '1'} and {@code '100'} both sort before
+   * {@code '2'}).
+   */
+  @Test
+  public void testAlterAlignedDataTypeToStringReevaluatesPushDownPredicate() {
+    prepareData(
+        new String[] {
+          "CREATE DATABASE root.reviewalter",
+          "CREATE ALIGNED TIMESERIES root.reviewalter.d(s0 INT32, s1 INT32)",
+          "INSERT INTO root.reviewalter.d(time, s0, s1) ALIGNED VALUES (1, 1, 10), (2, 2, 20), (3, 100, 30)",
+          "FLUSH root.reviewalter",
+          "ALTER TIMESERIES root.reviewalter.d.s0 SET DATA TYPE STRING",
+          // Multi-page chunk (max_number_of_points_in_page = 3): page 1 [1, 2, 100], page 2 [2,
+          // 200]
+          "CREATE ALIGNED TIMESERIES root.reviewalter.d_multi(s0 INT32, s1 INT32)",
+          "INSERT INTO root.reviewalter.d_multi(time, s0, s1) ALIGNED VALUES (1, 1, 10), (2, 2, 20), (3, 100, 30), (4, 2, 40), (5, 200, 50)",
+          "FLUSH root.reviewalter",
+          "ALTER TIMESERIES root.reviewalter.d_multi.s0 SET DATA TYPE STRING"
+        });
+    resultSetEqualTest(
+        "SELECT s0, s1 FROM root.reviewalter.d WHERE s0 != '2'",
+        "Time,root.reviewalter.d.s0,root.reviewalter.d.s1,",
+        new String[] {"1,1,10,", "3,100,30,"});
+    resultSetEqualTest(
+        "SELECT s0, s1 FROM root.reviewalter.d WHERE s0 < '2'",
+        "Time,root.reviewalter.d.s0,root.reviewalter.d.s1,",
+        new String[] {"1,1,10,", "3,100,30,"});
+    resultSetEqualTest(
+        "SELECT s0, s1 FROM root.reviewalter.d WHERE s1 > 0 LIMIT 1",
+        "Time,root.reviewalter.d.s0,root.reviewalter.d.s1,",
+        new String[] {"1,1,10,"});
+    resultSetEqualTest(
+        "SELECT s0, s1 FROM root.reviewalter.d_multi WHERE s0 != '2'",
+        "Time,root.reviewalter.d_multi.s0,root.reviewalter.d_multi.s1,",
+        new String[] {"1,1,10,", "3,100,30,", "5,200,50,"});
+    resultSetEqualTest(
+        "SELECT s0, s1 FROM root.reviewalter.d_multi WHERE s0 != '2' ORDER BY time DESC",
+        "Time,root.reviewalter.d_multi.s0,root.reviewalter.d_multi.s1,",
+        new String[] {"5,200,50,", "3,100,30,", "1,1,10,"});
+  }
+
   private static void prepareOverlappingAfterChunklessFile(String database) {
     prepareData(
         new String[] {
@@ -410,36 +467,68 @@ public class IoTDBSeriesScanDefectIT {
     int replicaCount = countDataRegionReplicas(database);
     assertTrue("Expected at least one DataRegion replica for " + database, replicaCount >= 1);
 
+    // Warm up Prometheus HTTP scraping and wait for any prior flush to finish before launching the
+    // blocker flush so cold HTTP/reporter initialization cannot hide the blocker's running window.
+    awaitCondition(
+        "flush queue to become idle before starting blocker flush",
+        () -> countNodesWithFlushQueue("running") == 0 && countNodesWithFlushQueue("waiting") == 0,
+        () -> false,
+        () ->
+            "running="
+                + countNodesWithFlushQueue("running")
+                + ", waiting="
+                + countNodesWithFlushQueue("waiting"));
+
     ExecutorService executor = Executors.newFixedThreadPool(2);
     Future<?> blockerFlushFuture = null;
     Future<?> targetFlushFuture = null;
     try {
-      blockerFlushFuture =
+      Future<?> submittedBlocker =
           executor.submit(
               () -> {
                 executeSqlUnchecked(blockerFlushSql);
                 return null;
               });
+      blockerFlushFuture = submittedBlocker;
       // Wait until the blocker FLUSH occupies the sole flush thread on every replica DataNode
       awaitCondition(
           "blocker flush to occupy the sole flush thread on all " + replicaCount + " replica(s)",
-          () -> countNodesWithFlushQueue("running") >= replicaCount);
+          () -> countNodesWithFlushQueue("running") >= replicaCount,
+          submittedBlocker::isDone,
+          () ->
+              "blockerDone="
+                  + submittedBlocker.isDone()
+                  + ", running="
+                  + countNodesWithFlushQueue("running")
+                  + ", waiting="
+                  + countNodesWithFlushQueue("waiting"));
       assertFalse(
           "Blocker flush finished before target flush started", blockerFlushFuture.isDone());
 
-      targetFlushFuture =
+      Future<?> submittedTarget =
           executor.submit(
               () -> {
                 executeSqlUnchecked(targetFlushSql);
                 return null;
               });
+      targetFlushFuture = submittedTarget;
       // Wait until the target FLUSH moves d1's working memtable into flushingMemTables and queues
       // behind the blocker on every replica DataNode
       awaitCondition(
           "target flush to queue behind blocker on all " + replicaCount + " replica(s)",
           () ->
               countNodesWithFlushQueue("running") >= replicaCount
-                  && countNodesWithFlushQueue("waiting") >= replicaCount);
+                  && countNodesWithFlushQueue("waiting") >= replicaCount,
+          () -> submittedBlocker.isDone() || submittedTarget.isDone(),
+          () ->
+              "blockerDone="
+                  + submittedBlocker.isDone()
+                  + ", targetDone="
+                  + submittedTarget.isDone()
+                  + ", running="
+                  + countNodesWithFlushQueue("running")
+                  + ", waiting="
+                  + countNodesWithFlushQueue("waiting"));
       assertFalse("Blocker flush finished before DELETE", blockerFlushFuture.isDone());
       assertFalse("Target flush finished before DELETE", targetFlushFuture.isDone());
 
@@ -489,6 +578,9 @@ public class IoTDBSeriesScanDefectIT {
     String statusTag = "status=\"" + status + "\"";
     int nodes = 0;
     for (String content : EnvFactory.getEnv().getMetricPrometheusReporterContents(null)) {
+      if (content == null) {
+        continue;
+      }
       boolean matched =
           content
               .lines()
@@ -506,16 +598,25 @@ public class IoTDBSeriesScanDefectIT {
     return nodes;
   }
 
-  private static void awaitCondition(String description, BooleanSupplier condition)
+  private static void awaitCondition(
+      String description,
+      BooleanSupplier condition,
+      BooleanSupplier abortCondition,
+      Supplier<String> diagnostics)
       throws InterruptedException {
     long deadline = System.currentTimeMillis() + FLUSH_STATE_POLL_TIMEOUT_MS;
     while (System.currentTimeMillis() < deadline) {
       if (condition.getAsBoolean()) {
         return;
       }
+      if (abortCondition.getAsBoolean()) {
+        fail("Aborted waiting for " + description + " (" + diagnostics.get() + ")");
+      }
       Thread.sleep(FLUSH_STATE_POLL_INTERVAL_MS);
     }
-    assertTrue("Timed out waiting for " + description, condition.getAsBoolean());
+    assertTrue(
+        "Timed out waiting for " + description + " (" + diagnostics.get() + ")",
+        condition.getAsBoolean());
   }
 
   private static void executeSql(String sql) throws SQLException {

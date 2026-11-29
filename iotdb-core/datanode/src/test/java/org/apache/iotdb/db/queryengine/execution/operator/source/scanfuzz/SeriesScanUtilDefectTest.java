@@ -32,6 +32,7 @@ import org.apache.iotdb.db.storageengine.dataregion.read.QueryDataSource;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.utils.datastructure.TVList;
 
+import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.AbstractAlignedTimeSeriesMetadata;
 import org.apache.tsfile.file.metadata.AlignedTimeSeriesMetadata;
@@ -45,6 +46,7 @@ import org.apache.tsfile.read.filter.basic.Filter;
 import org.apache.tsfile.read.filter.basic.OperatorType;
 import org.apache.tsfile.read.filter.factory.ValueFilterApi;
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.Test;
 
@@ -54,6 +56,7 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -282,6 +285,138 @@ public class SeriesScanUtilDefectTest {
 
     assertRows(affected, row(2, 2L, 2L));
     assertEquals(1, affectedFilter.tsBlockEvaluations.get());
+  }
+
+  @Test
+  public void alteredDataTypeToStringReevaluatesPushDownPredicateAndPreservesUnaffectedLimit()
+      throws Exception {
+    // s0 is written as INT32 with extrema [1, 100]; as STRING, both "1" and "100" sort before "2",
+    // so StringNotEq("2").allSatisfy(...) returns true against the pre-alteration numeric stats.
+    SeriesScanScenario stored = create(Model.ALIGNED_TREE, ASC, TSDataType.INT32, TSDataType.INT32);
+    FileNode file = stored.addFile(true, false, 1);
+    addDiskChunk(file, page(row(1, 1, 10), row(2, 2, 20), row(3, 100, 30)));
+
+    FragmentInstanceContext context =
+        FragmentInstanceContext.createFragmentInstanceContextForCompaction(999997L);
+    context.setIgnoreAllNullRows(true);
+    try (SeriesScanMaterializer.Handle handle =
+        SeriesScanMaterializer.materialize(stored, context)) {
+      List<String> measurements = Arrays.asList("s0", "s1");
+      List<IMeasurementSchema> alteredSchemas =
+          Arrays.asList(
+              new MeasurementSchema("s0", TSDataType.STRING),
+              new MeasurementSchema("s1", TSDataType.INT32));
+      AlignedFullPath alteredPath =
+          new AlignedFullPath(SeriesScanMaterializer.DEVICE_ID, measurements, alteredSchemas);
+
+      CountingFilter notEq2 =
+          new CountingFilter(
+              ValueFilterApi.notEq(
+                  0, new Binary("2", TSFileConfig.STRING_CHARSET), TSDataType.STRING));
+      SeriesScanOptions.Builder notEqOptions = new SeriesScanOptions.Builder();
+      notEqOptions.withAllSensors(new HashSet<>(measurements));
+      notEqOptions.withPushDownFilter(notEq2);
+
+      AlignedSeriesScanUtil alteredScan =
+          new AlignedSeriesScanUtil(alteredPath, ASC, notEqOptions.build(), context);
+      alteredScan.initQueryDataSource(
+          new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> filteredRows = SeriesScanFuzzDriver.scanLikeSeriesScanOperator(alteredScan, 2);
+      assertEquals(
+          Arrays.asList(
+                  row(1, new Binary("1", TSFileConfig.STRING_CHARSET), 10),
+                  row(3, new Binary("100", TSFileConfig.STRING_CHARSET), 30))
+              .toString(),
+          filteredRows.toString());
+      assertEquals(1, notEq2.tsBlockEvaluations.get());
+
+      // Predicate on the unaffected INT32 column s1 keeps the LIMIT fast path intact.
+      CountingFilter s1Gt0 = new CountingFilter(ValueFilterApi.gt(1, 0, TSDataType.INT32));
+      SeriesScanOptions.Builder limitOptions = new SeriesScanOptions.Builder();
+      limitOptions.withAllSensors(new HashSet<>(measurements));
+      limitOptions.withPushDownFilter(s1Gt0);
+      limitOptions.withPushDownLimit(1L);
+
+      AlignedSeriesScanUtil limitScan =
+          new AlignedSeriesScanUtil(alteredPath, ASC, limitOptions.build(), context);
+      limitScan.initQueryDataSource(
+          new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> limitedRows = SeriesScanFuzzDriver.scanLikeSeriesScanOperator(limitScan, 2);
+      assertEquals(
+          Collections.singletonList(row(1, new Binary("1", TSFileConfig.STRING_CHARSET), 10))
+              .toString(),
+          limitedRows.toString());
+      assertEquals(0, s1Gt0.tsBlockEvaluations.get());
+    }
+  }
+
+  @Test
+  public void zeroOffsetSkipsPaginationStatisticsOnSparseAlignedScan() throws Exception {
+    int columnCount = 64;
+    int pageCount = 16;
+    int rowsPerPage = 64;
+    TSDataType[] types = new TSDataType[columnCount];
+    Arrays.fill(types, TSDataType.INT64);
+    SeriesScanScenario s = create(Model.ALIGNED_TREE, ASC, types);
+    FileNode file = s.addFile(true, false, 1);
+    SeriesScanScenario.Source chunk = addDiskChunk(file);
+    long time = 1;
+    for (int p = 0; p < pageCount; p++) {
+      chunk.startNewPage();
+      for (int r = 0; r < rowsPerPage; r++) {
+        Object[] values = new Object[columnCount];
+        values[(int) ((time - 1) % columnCount)] = time;
+        chunk.addRow(new Row(time, values));
+        time++;
+      }
+    }
+
+    FragmentInstanceContext context =
+        FragmentInstanceContext.createFragmentInstanceContextForCompaction(999998L);
+    context.setIgnoreAllNullRows(true);
+    try (SeriesScanMaterializer.Handle handle = SeriesScanMaterializer.materialize(s, context)) {
+      AtomicInteger zeroOffsetStatsChecks = new AtomicInteger();
+      SeriesScanOptions.Builder zeroOffsetOptions = new SeriesScanOptions.Builder();
+      zeroOffsetOptions.withAllSensors(new HashSet<>(handle.measurements()));
+      AlignedSeriesScanUtil zeroOffsetScan =
+          new AlignedSeriesScanUtil(
+              (AlignedFullPath) handle.path, ASC, zeroOffsetOptions.build(), context) {
+            @Override
+            protected boolean canUseTimeStatistics(IMetadata metadata) {
+              zeroOffsetStatsChecks.incrementAndGet();
+              return super.canUseTimeStatistics(metadata);
+            }
+          };
+      zeroOffsetScan.initQueryDataSource(
+          new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> allRows =
+          SeriesScanFuzzDriver.scanLikeSeriesScanOperator(zeroOffsetScan, columnCount);
+      assertEquals(pageCount * rowsPerPage, allRows.size());
+      assertEquals(0, zeroOffsetStatsChecks.get());
+
+      // Sanity check: a non-zero OFFSET still exercises the pagination statistics path.
+      AtomicInteger nonZeroOffsetStatsChecks = new AtomicInteger();
+      SeriesScanOptions.Builder nonZeroOffsetOptions = new SeriesScanOptions.Builder();
+      nonZeroOffsetOptions.withAllSensors(new HashSet<>(handle.measurements()));
+      nonZeroOffsetOptions.withPushDownOffset(10L);
+      nonZeroOffsetOptions.withPushDownLimit(5L);
+      AlignedSeriesScanUtil nonZeroOffsetScan =
+          new AlignedSeriesScanUtil(
+              (AlignedFullPath) handle.path, ASC, nonZeroOffsetOptions.build(), context) {
+            @Override
+            protected boolean canUseTimeStatistics(IMetadata metadata) {
+              nonZeroOffsetStatsChecks.incrementAndGet();
+              return super.canUseTimeStatistics(metadata);
+            }
+          };
+      nonZeroOffsetScan.initQueryDataSource(
+          new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> pagedRows =
+          SeriesScanFuzzDriver.scanLikeSeriesScanOperator(nonZeroOffsetScan, columnCount);
+      assertEquals(5, pagedRows.size());
+      assertEquals(11L, pagedRows.get(0).time);
+      assertTrue(nonZeroOffsetStatsChecks.get() > 0);
+    }
   }
 
   @Test

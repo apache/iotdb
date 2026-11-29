@@ -40,6 +40,7 @@ import org.apache.tsfile.write.schema.IMeasurementSchema;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -219,7 +220,7 @@ public class AlignedSeriesScanUtil extends SeriesScanUtil {
           && areDisjoint(first, second);
     }
     List<Statistics<?>> nonEmptyStats = collectCoveredMeasurementStats(metadata, expectedCount);
-    return nonEmptyStats != null && areAllDisjoint(nonEmptyStats);
+    return !nonEmptyStats.isEmpty() && areAllDisjoint(nonEmptyStats);
   }
 
   private static List<Statistics<?>> collectCoveredMeasurementStats(
@@ -233,12 +234,14 @@ public class AlignedSeriesScanUtil extends SeriesScanUtil {
         continue;
       }
       if (valueStats.getCount() > expectedCount - countSum) {
-        return null;
+        return Collections.emptyList();
       }
       countSum += valueStats.getCount();
       nonEmptyStats.add(valueStats);
     }
-    return countSum == expectedCount && nonEmptyStats.size() >= 2 ? nonEmptyStats : null;
+    return countSum == expectedCount && nonEmptyStats.size() >= 2
+        ? nonEmptyStats
+        : Collections.emptyList();
   }
 
   private static boolean areAllDisjoint(List<Statistics<?>> statsList) {
