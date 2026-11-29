@@ -22,29 +22,10 @@ package org.apache.iotdb.db.storageengine.dataregion.read.reader.chunk;
 import org.apache.iotdb.db.queryengine.execution.fragment.QueryContext;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.AlignedReadOnlyMemChunk;
 
-import org.apache.tsfile.file.metadata.IChunkMetadata;
-import org.apache.tsfile.read.filter.basic.Filter;
-import org.apache.tsfile.read.reader.IChunkReader;
-
-import static org.apache.iotdb.db.queryengine.metric.SeriesScanCostMetricSet.INIT_CHUNK_READER_ALIGNED_MEM;
-
 /** To read one aligned chunk from memory, and only used in iotdb server module. */
 public class MemAlignedChunkLoader extends MemChunkLoader {
 
   public MemAlignedChunkLoader(QueryContext context, AlignedReadOnlyMemChunk chunk) {
     super(context, chunk);
-  }
-
-  @Override
-  public IChunkReader getChunkReader(IChunkMetadata chunkMetaData, Filter globalTimeFilter) {
-    long startTime = System.nanoTime();
-    try {
-      return new MemAlignedChunkReader((AlignedReadOnlyMemChunk) chunk, globalTimeFilter);
-    } finally {
-      long duration = System.nanoTime() - startTime;
-      context.getQueryStatistics().getConstructAlignedChunkReadersMemCount().getAndAdd(1);
-      context.getQueryStatistics().getConstructAlignedChunkReadersMemTime().getAndAdd(duration);
-      SERIES_SCAN_COST_METRIC_SET.recordSeriesScanCost(INIT_CHUNK_READER_ALIGNED_MEM, duration);
-    }
   }
 }

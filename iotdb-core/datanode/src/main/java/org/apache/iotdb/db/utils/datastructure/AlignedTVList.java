@@ -2631,7 +2631,6 @@ public abstract class AlignedTVList extends TVList {
       } else {
         tsBlock = paginationController.applyTsBlock(tsBlock);
       }
-      addTsBlock(tsBlock);
 
       probeNext = false;
       return tsBlock;

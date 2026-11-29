@@ -22,11 +22,14 @@ package org.apache.iotdb.db.it.query;
 import org.apache.iotdb.isession.ISession;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.env.cluster.config.MppCommonConfig;
+import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
+import org.apache.iotdb.jdbc.Config;
 import org.apache.iotdb.rpc.IoTDBConnectionException;
 import org.apache.iotdb.rpc.StatementExecutionException;
+import org.apache.iotdb.rpc.UrlUtils;
 
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.write.record.Tablet;
@@ -86,26 +89,19 @@ public class IoTDBSeriesScanDefectIT {
         .setMemtableSizeThreshold(64L * 1024 * 1024)
         .setDataRegionGroupExtensionPolicy("CUSTOM")
         .setDefaultDataRegionGroupNumPerDatabase(1);
-    if (EnvFactory.getEnv().getConfig().getConfigNodeCommonConfig() instanceof MppCommonConfig) {
-      Properties configNodeProperties = new Properties();
-      configNodeProperties.setProperty("prometheus_reporter_async_update", "false");
-      ((MppCommonConfig) EnvFactory.getEnv().getConfig().getConfigNodeCommonConfig())
-          .updateProperties(configNodeProperties);
-    }
     if (EnvFactory.getEnv().getConfig().getDataNodeCommonConfig() instanceof MppCommonConfig) {
       Properties properties = new Properties();
       properties.setProperty("flush_thread_count", "1");
       properties.setProperty("enable_timed_flush_seq_memtable", "false");
       properties.setProperty("enable_timed_flush_unseq_memtable", "false");
+      // Keep only CORE metrics (including FlushManager queue gauges) so synchronous scrapes never
+      // invoke IMPORTANT/NORMAL OS disk/net collectors (PowerShell/netstat on Windows).
+      properties.setProperty("dn_metric_level", "CORE");
       // Read live FlushManager queue gauges instead of a cached Prometheus snapshot.
       properties.setProperty("prometheus_reporter_async_update", "false");
       ((MppCommonConfig) EnvFactory.getEnv().getConfig().getDataNodeCommonConfig())
           .updateProperties(properties);
     }
-    EnvFactory.getEnv()
-        .getConfig()
-        .getConfigNodeConfig()
-        .setMetricReporterType(Collections.singletonList("PROMETHEUS"));
     EnvFactory.getEnv()
         .getConfig()
         .getDataNodeConfig()
@@ -406,6 +402,42 @@ public class IoTDBSeriesScanDefectIT {
         "SELECT s0, s1 FROM root.reviewalter.d_multi WHERE s0 != '2' ORDER BY time DESC",
         "Time,root.reviewalter.d_multi.s0,root.reviewalter.d_multi.s1,",
         new String[] {"5,200,50,", "3,100,30,", "1,1,10,"});
+
+    // BOOLEAN -> STRING: BooleanStatistics throws on getMinValue(), so type validity must be
+    // checked before allSatisfy(pageReader) while unaffected columns keep the LIMIT fast path.
+    prepareData(
+        new String[] {
+          "CREATE DATABASE root.reviewbool",
+          "CREATE ALIGNED TIMESERIES root.reviewbool.d(s0 BOOLEAN, s1 INT32)",
+          "INSERT INTO root.reviewbool.d(time, s0, s1) ALIGNED VALUES (1, true, 10), (2, false, 20), (3, true, 30)",
+          "FLUSH root.reviewbool",
+          "ALTER TIMESERIES root.reviewbool.d.s0 SET DATA TYPE STRING",
+          // Multi-page BOOLEAN chunk (max_number_of_points_in_page = 3)
+          "CREATE ALIGNED TIMESERIES root.reviewbool.d_multi(s0 BOOLEAN, s1 INT32)",
+          "INSERT INTO root.reviewbool.d_multi(time, s0, s1) ALIGNED VALUES (1, true, 10), (2, false, 20), (3, true, 30), (4, false, 40), (5, true, 50)",
+          "FLUSH root.reviewbool",
+          "ALTER TIMESERIES root.reviewbool.d_multi.s0 SET DATA TYPE STRING"
+        });
+    resultSetEqualTest(
+        "SELECT s0, s1 FROM root.reviewbool.d WHERE s0 != 'false'",
+        "Time,root.reviewbool.d.s0,root.reviewbool.d.s1,",
+        new String[] {"1,true,10,", "3,true,30,"});
+    resultSetEqualTest(
+        "SELECT s0, s1 FROM root.reviewbool.d WHERE s0 = 'true'",
+        "Time,root.reviewbool.d.s0,root.reviewbool.d.s1,",
+        new String[] {"1,true,10,", "3,true,30,"});
+    resultSetEqualTest(
+        "SELECT s0, s1 FROM root.reviewbool.d WHERE s1 > 0 LIMIT 1",
+        "Time,root.reviewbool.d.s0,root.reviewbool.d.s1,",
+        new String[] {"1,true,10,"});
+    resultSetEqualTest(
+        "SELECT s0, s1 FROM root.reviewbool.d_multi WHERE s0 != 'false'",
+        "Time,root.reviewbool.d_multi.s0,root.reviewbool.d_multi.s1,",
+        new String[] {"1,true,10,", "3,true,30,", "5,true,50,"});
+    resultSetEqualTest(
+        "SELECT s0, s1 FROM root.reviewbool.d_multi WHERE s0 != 'false' ORDER BY time DESC",
+        "Time,root.reviewbool.d_multi.s0,root.reviewbool.d_multi.s1,",
+        new String[] {"5,true,50,", "3,true,30,", "1,true,10,"});
   }
 
   private static void prepareOverlappingAfterChunklessFile(String database) {
@@ -577,25 +609,43 @@ public class IoTDBSeriesScanDefectIT {
   private static int countNodesWithFlushQueue(String status) {
     String statusTag = "status=\"" + status + "\"";
     int nodes = 0;
-    for (String content : EnvFactory.getEnv().getMetricPrometheusReporterContents(null)) {
-      if (content == null) {
-        continue;
+    List<DataNodeWrapper> dataNodes = EnvFactory.getEnv().getDataNodeWrapperList();
+    if (dataNodes != null && !dataNodes.isEmpty()) {
+      for (DataNodeWrapper dataNode : dataNodes) {
+        String content =
+            EnvFactory.getEnv()
+                .getUrlContent(
+                    Config.IOTDB_HTTP_URL_PREFIX
+                        + UrlUtils.formatTEndPointIpv4AndIpv6Url(
+                            dataNode.getIp(), dataNode.getMetricPort())
+                        + "/metrics",
+                    null);
+        if (hasFlushQueueMetric(content, statusTag)) {
+          nodes++;
+        }
       }
-      boolean matched =
-          content
-              .lines()
-              .filter(
-                  line ->
-                      line.startsWith("queue{")
-                          && line.contains("name=\"flush\"")
-                          && line.contains(statusTag))
-              .anyMatch(
-                  line -> Double.parseDouble(line.substring(line.lastIndexOf(' ') + 1)) >= 1.0);
-      if (matched) {
+      return nodes;
+    }
+    for (String content : EnvFactory.getEnv().getMetricPrometheusReporterContents(null)) {
+      if (hasFlushQueueMetric(content, statusTag)) {
         nodes++;
       }
     }
     return nodes;
+  }
+
+  private static boolean hasFlushQueueMetric(String content, String statusTag) {
+    if (content == null) {
+      return false;
+    }
+    return content
+        .lines()
+        .filter(
+            line ->
+                line.startsWith("queue{")
+                    && line.contains("name=\"flush\"")
+                    && line.contains(statusTag))
+        .anyMatch(line -> Double.parseDouble(line.substring(line.lastIndexOf(' ') + 1)) >= 1.0);
   }
 
   private static void awaitCondition(

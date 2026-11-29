@@ -44,6 +44,7 @@ import org.apache.tsfile.read.common.TimeRange;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.filter.basic.Filter;
 import org.apache.tsfile.read.filter.basic.OperatorType;
+import org.apache.tsfile.read.filter.factory.FilterFactory;
 import org.apache.tsfile.read.filter.factory.ValueFilterApi;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
@@ -347,6 +348,132 @@ public class SeriesScanUtilDefectTest {
               .toString(),
           limitedRows.toString());
       assertEquals(0, s1Gt0.tsBlockEvaluations.get());
+    }
+  }
+
+  @Test
+  public void alteredBooleanDataTypeToStringReevaluatesPushDownPredicateAndPreservesUnaffected()
+      throws Exception {
+    // s0 is written as BOOLEAN (whose BooleanStatistics throws on getMinValue()). Querying s0 as
+    // STRING with a pushed-down STRING predicate must check type validity before calling
+    // allSatisfy(pageReader), while unaffected INT32 predicates still keep the LIMIT fast path.
+    SeriesScanScenario stored =
+        create(Model.ALIGNED_TREE, ASC, TSDataType.BOOLEAN, TSDataType.INT32);
+    FileNode file = stored.addFile(true, false, 1);
+    addDiskChunk(file, page(row(1, true, 10), row(2, false, 20), row(3, true, 30)));
+
+    FragmentInstanceContext context =
+        FragmentInstanceContext.createFragmentInstanceContextForCompaction(999996L);
+    context.setIgnoreAllNullRows(true);
+    try (SeriesScanMaterializer.Handle handle =
+        SeriesScanMaterializer.materialize(stored, context)) {
+      List<String> measurements = Arrays.asList("s0", "s1");
+      List<IMeasurementSchema> alteredSchemas =
+          Arrays.asList(
+              new MeasurementSchema("s0", TSDataType.STRING),
+              new MeasurementSchema("s1", TSDataType.INT32));
+      AlignedFullPath alteredPath =
+          new AlignedFullPath(SeriesScanMaterializer.DEVICE_ID, measurements, alteredSchemas);
+
+      CountingFilter notEqFalse =
+          new CountingFilter(
+              ValueFilterApi.notEq(
+                  0, new Binary("false", TSFileConfig.STRING_CHARSET), TSDataType.STRING));
+      SeriesScanOptions.Builder notEqOptions = new SeriesScanOptions.Builder();
+      notEqOptions.withAllSensors(new HashSet<>(measurements));
+      notEqOptions.withPushDownFilter(notEqFalse);
+
+      AlignedSeriesScanUtil notEqScan =
+          new AlignedSeriesScanUtil(alteredPath, ASC, notEqOptions.build(), context);
+      notEqScan.initQueryDataSource(
+          new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> notEqRows = SeriesScanFuzzDriver.scanLikeSeriesScanOperator(notEqScan, 2);
+      assertEquals(
+          Arrays.asList(
+                  row(1, new Binary("true", TSFileConfig.STRING_CHARSET), 10),
+                  row(3, new Binary("true", TSFileConfig.STRING_CHARSET), 30))
+              .toString(),
+          notEqRows.toString());
+      assertEquals(1, notEqFalse.tsBlockEvaluations.get());
+
+      // Equality on altered BOOLEAN -> STRING must also avoid BooleanStatistics.getMinValue().
+      CountingFilter eqTrue =
+          new CountingFilter(
+              ValueFilterApi.eq(
+                  0, new Binary("true", TSFileConfig.STRING_CHARSET), TSDataType.STRING));
+      SeriesScanOptions.Builder eqOptions = new SeriesScanOptions.Builder();
+      eqOptions.withAllSensors(new HashSet<>(measurements));
+      eqOptions.withPushDownFilter(eqTrue);
+
+      AlignedSeriesScanUtil eqScan =
+          new AlignedSeriesScanUtil(alteredPath, ASC, eqOptions.build(), context);
+      eqScan.initQueryDataSource(
+          new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> eqRows = SeriesScanFuzzDriver.scanLikeSeriesScanOperator(eqScan, 2);
+      assertEquals(
+          Arrays.asList(
+                  row(1, new Binary("true", TSFileConfig.STRING_CHARSET), 10),
+                  row(3, new Binary("true", TSFileConfig.STRING_CHARSET), 30))
+              .toString(),
+          eqRows.toString());
+      assertEquals(1, eqTrue.tsBlockEvaluations.get());
+
+      // Predicate on unaffected INT32 column s1 retains the early-stop LIMIT fast path.
+      CountingFilter s1Gt0 = new CountingFilter(ValueFilterApi.gt(1, 0, TSDataType.INT32));
+      SeriesScanOptions.Builder limitOptions = new SeriesScanOptions.Builder();
+      limitOptions.withAllSensors(new HashSet<>(measurements));
+      limitOptions.withPushDownFilter(s1Gt0);
+      limitOptions.withPushDownLimit(1L);
+
+      AlignedSeriesScanUtil limitScan =
+          new AlignedSeriesScanUtil(alteredPath, ASC, limitOptions.build(), context);
+      limitScan.initQueryDataSource(
+          new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> limitedRows = SeriesScanFuzzDriver.scanLikeSeriesScanOperator(limitScan, 2);
+      assertEquals(
+          Collections.singletonList(row(1, new Binary("true", TSFileConfig.STRING_CHARSET), 10))
+              .toString(),
+          limitedRows.toString());
+      assertEquals(0, s1Gt0.tsBlockEvaluations.get());
+    }
+
+    // Compound filter combining a value-deleted column (s1) and an altered BOOLEAN column (s0)
+    // must never invoke BooleanStatistics.getMinValue() on the second pass either.
+    SeriesScanScenario compound =
+        create(Model.ALIGNED_TREE, ASC, TSDataType.BOOLEAN, TSDataType.INT32);
+    FileNode deletedFile = compound.addFile(true, false, 1);
+    addDiskChunk(deletedFile, page(row(1, true, 10), row(2, false, 20), row(3, true, 30)));
+    deletedFile.valueDeletions = compound.noValueDeletions();
+    deletedFile.valueDeletions.get(1).addAll(ranges(1, 1));
+    FragmentInstanceContext compoundContext =
+        FragmentInstanceContext.createFragmentInstanceContextForCompaction(999995L);
+    compoundContext.setIgnoreAllNullRows(true);
+    try (SeriesScanMaterializer.Handle handle =
+        SeriesScanMaterializer.materialize(compound, compoundContext)) {
+      List<String> measurements = Arrays.asList("s0", "s1");
+      List<IMeasurementSchema> alteredSchemas =
+          Arrays.asList(
+              new MeasurementSchema("s0", TSDataType.STRING),
+              new MeasurementSchema("s1", TSDataType.INT32));
+      AlignedFullPath alteredPath =
+          new AlignedFullPath(SeriesScanMaterializer.DEVICE_ID, measurements, alteredSchemas);
+      Filter compoundFilter =
+          FilterFactory.and(
+              ValueFilterApi.gt(1, 0, TSDataType.INT32),
+              ValueFilterApi.notEq(
+                  0, new Binary("false", TSFileConfig.STRING_CHARSET), TSDataType.STRING));
+      SeriesScanOptions.Builder options = new SeriesScanOptions.Builder();
+      options.withAllSensors(new HashSet<>(measurements));
+      options.withPushDownFilter(compoundFilter);
+
+      AlignedSeriesScanUtil scan =
+          new AlignedSeriesScanUtil(alteredPath, ASC, options.build(), compoundContext);
+      scan.initQueryDataSource(new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> rows = SeriesScanFuzzDriver.scanLikeSeriesScanOperator(scan, 2);
+      assertEquals(
+          Collections.singletonList(row(3, new Binary("true", TSFileConfig.STRING_CHARSET), 30))
+              .toString(),
+          rows.toString());
     }
   }
 

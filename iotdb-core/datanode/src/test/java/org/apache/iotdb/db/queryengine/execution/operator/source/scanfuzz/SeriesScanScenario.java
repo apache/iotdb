@@ -705,8 +705,12 @@ public final class SeriesScanScenario {
 
   private static List<TimeRange> randomDeletionRanges(Random rnd, List<Row> rows) {
     List<TimeRange> ranges = new ArrayList<>();
-    long start = rows.get(0).time;
-    long end = rows.get(rows.size() - 1).time;
+    long start = Long.MAX_VALUE;
+    long end = Long.MIN_VALUE;
+    for (Row row : rows) {
+      start = Math.min(start, row.time);
+      end = Math.max(end, row.time);
+    }
     int count = 1 + rnd.nextInt(2);
     for (int i = 0; i < count; i++) {
       switch (rnd.nextInt(4)) {

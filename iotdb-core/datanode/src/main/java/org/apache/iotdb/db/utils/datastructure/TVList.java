@@ -1025,14 +1025,6 @@ public abstract class TVList implements WALEntryValue {
     }
 
     @Override
-    public TsBlock getBatch(int tsBlockIndex) {
-      if (tsBlockIndex < 0 || tsBlockIndex >= tsBlocks.size()) {
-        return null;
-      }
-      return tsBlocks.get(tsBlockIndex);
-    }
-
-    @Override
     public boolean hasNextBatch() {
       if (!paginationController.hasCurLimit()) {
         return false;
@@ -1099,7 +1091,6 @@ public abstract class TVList implements WALEntryValue {
       // There is no need to process pushDownFilter and paginationController here because it has
       // been applied when constructing the tsBlock
       TsBlock tsBlock = builder.build();
-      addTsBlock(tsBlock);
       probeNext = false;
       return tsBlock;
     }

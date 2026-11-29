@@ -299,10 +299,6 @@ public class ReadOnlyMemChunk {
     return null;
   }
 
-  public MemPointIterator getMemPointIterator() {
-    return null;
-  }
-
   public MemPointIterator createMemPointIterator(Ordering scanOrder, Filter globalTimeFilter) {
     List<TVList> tvLists = new ArrayList<>(tvListQueryMap.size());
     List<Integer> tvListRowCounts = new ArrayList<>(tvListQueryMap.size());

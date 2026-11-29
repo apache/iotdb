@@ -569,8 +569,6 @@ public final class StorageEngineMessages {
 
   // ======================== Read ========================
 
-  public static final String MEM_CHUNK_READER_NOT_SUPPORT_METHOD = "内存 Chunk 读取器不支持此方法";
-  public static final String MEM_ALIGNED_PAGE_READER_TSBLOCK = "[memAlignedPageReader] TsBlock:{}";
   public static final String AFTER_FILTER_CHUNK_METADATA_LIST = "按过滤器移除后的 Chunk 元数据列表: ";
   public static final String AFTER_MODIFICATION_CHUNK_METADATA_LIST = "修改后的 Chunk 元数据列表: ";
   public static final String TIME_DATA_SIZE_NOT_MATCH = "时间数据大小不匹配";
@@ -1660,7 +1658,6 @@ public final class StorageEngineMessages {
   // Additional auto-collected messages
   // ---------------------------------------------------------------------------
   public static final String MESSAGE_NO_LOAD_TSFILE_UUID_ARG_RECORDED_EXECUTE_LOAD_COMMAND_ARG_66722D80 = "未记录 Load TsFile uuid %s，执行 Load 命令为 %s。";
-  public static final String EXCEPTION_NON_MINUS_ALIGNED_CHUNK_ONLY_HAS_ONE_MEASUREMENT_COMMA_BUT_MEASUREMENTINDEX_IS_E1A87F80 = "非对齐 chunk 只有一个 measurement，但 measurementIndex 为 ";
   public static final String MESSAGE_LOAD_QUERY_FALLBACK_FAILED_FOR_DEVICE_ARG_MEASUREMENTS_ARG_IN_TSFILE_ARG_50771955 = "Load：设备 {} 测点 {} 在 TsFile {} 中的查询回退失败。";
   public static final String MESSAGE_LOAD_FAILED_TO_INITIALIZE_QUERY_FALLBACK_FOR_TSFILE_ARG_AFTER_SCAN_PARSER_FAILURE_143B6037 = "Load：scan parser 失败后，TsFile {} 的查询回退初始化失败。";
   public static final String MESSAGE_LOAD_SCAN_PARSER_DETECTED_A_CORRUPTED_SECTION_IN_TSFILE_ARG_AT_DEVICE_ARG_E2632421 = "Load：scan parser 在 TsFile {} 的设备 {} 处检测到损坏的数据段。";

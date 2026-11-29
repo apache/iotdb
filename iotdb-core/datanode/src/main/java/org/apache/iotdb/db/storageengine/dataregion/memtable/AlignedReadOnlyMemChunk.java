@@ -66,9 +66,8 @@ public class AlignedReadOnlyMemChunk extends ReadOnlyMemChunk {
   private final List<TimeRange> timeColumnDeletion;
   private final List<List<TimeRange>> valueColumnsDeletionList;
 
-  // time & values statistics
+  // time statistics
   private final List<Statistics<? extends Serializable>> timeStatisticsList;
-  private final List<Statistics<? extends Serializable>[]> valueStatisticsList;
 
   // AlignedTVList rowCount during query
   protected Map<TVList, Integer> alignedTvListQueryMap;
@@ -103,7 +102,6 @@ public class AlignedReadOnlyMemChunk extends ReadOnlyMemChunk {
     this.timeColumnDeletion = timeColumnDeletion;
     this.valueColumnsDeletionList = valueColumnsDeletionList;
     this.timeStatisticsList = new ArrayList<>();
-    this.valueStatisticsList = new ArrayList<>();
     this.alignedTvListQueryMap = alignedTvListQueryMap;
     this.columnIndexList = columnIndexList;
     this.context.addTVListToSet(alignedTvListQueryMap.keySet());
@@ -167,12 +165,6 @@ public class AlignedReadOnlyMemChunk extends ReadOnlyMemChunk {
       long pageStartTime = pageTimeRange[0];
       long pageEndTime = pageTimeRange[1];
 
-      Statistics<? extends Serializable>[] pageValueStatistics = new Statistics[dataTypes.size()];
-      for (int column = 0; column < dataTypes.size(); column++) {
-        pageValueStatistics[column] =
-            generateFakeStatistics(dataTypes.get(column), pageStartTime, pageEndTime);
-      }
-      valueStatisticsList.add(pageValueStatistics);
       Statistics<? extends Serializable> pageTimeStatistics =
           generateFakeStatistics(TSDataType.VECTOR, pageStartTime, pageEndTime);
       timeStatisticsList.add(pageTimeStatistics);
@@ -317,10 +309,6 @@ public class AlignedReadOnlyMemChunk extends ReadOnlyMemChunk {
 
   public List<Statistics<? extends Serializable>> getTimeStatisticsList() {
     return timeStatisticsList;
-  }
-
-  public List<Statistics<? extends Serializable>[]> getValuesStatisticsList() {
-    return valueStatisticsList;
   }
 
   @Override

@@ -20,7 +20,6 @@
 package org.apache.iotdb.db.storageengine.dataregion.read.reader.chunk;
 
 import org.apache.iotdb.db.queryengine.execution.fragment.QueryContext;
-import org.apache.iotdb.db.queryengine.metric.SeriesScanCostMetricSet;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.ReadOnlyMemChunk;
 
 import org.apache.tsfile.file.metadata.ChunkMetadata;
@@ -30,15 +29,10 @@ import org.apache.tsfile.read.controller.IChunkLoader;
 import org.apache.tsfile.read.filter.basic.Filter;
 import org.apache.tsfile.read.reader.IChunkReader;
 
-import static org.apache.iotdb.db.queryengine.metric.SeriesScanCostMetricSet.INIT_CHUNK_READER_NONALIGNED_MEM;
-
 /** To read one chunk from memory, and only used in iotdb server module. */
 public class MemChunkLoader implements IChunkLoader {
   protected final QueryContext context;
   protected final ReadOnlyMemChunk chunk;
-
-  protected static final SeriesScanCostMetricSet SERIES_SCAN_COST_METRIC_SET =
-      SeriesScanCostMetricSet.getInstance();
 
   public MemChunkLoader(QueryContext context, ReadOnlyMemChunk chunk) {
     this.context = context;
@@ -57,15 +51,7 @@ public class MemChunkLoader implements IChunkLoader {
 
   @Override
   public IChunkReader getChunkReader(IChunkMetadata chunkMetaData, Filter globalTimeFilter) {
-    long startTime = System.nanoTime();
-    try {
-      return new MemChunkReader(chunk, globalTimeFilter);
-    } finally {
-      long duration = System.nanoTime() - startTime;
-      context.getQueryStatistics().getConstructNonAlignedChunkReadersMemCount().getAndAdd(1);
-      context.getQueryStatistics().getConstructNonAlignedChunkReadersMemTime().getAndAdd(duration);
-      SERIES_SCAN_COST_METRIC_SET.recordSeriesScanCost(INIT_CHUNK_READER_NONALIGNED_MEM, duration);
-    }
+    throw new UnsupportedOperationException();
   }
 
   public ReadOnlyMemChunk getReadOnlyMemChunk() {
