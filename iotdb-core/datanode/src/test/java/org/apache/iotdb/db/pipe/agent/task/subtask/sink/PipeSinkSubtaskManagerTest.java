@@ -87,6 +87,10 @@ public class PipeSinkSubtaskManagerTest {
 
       Assert.assertNotNull(originalCommitter);
       Assert.assertSame(originalCommitter, getEventCommitter(commitManager, committerKey));
+
+      manager.deregister(pipeName, creationTime, regionId, attributeSortedString);
+      registrationCount--;
+      Assert.assertSame(originalCommitter, getEventCommitter(commitManager, committerKey));
     } finally {
       for (int registrationIndex = 0; registrationIndex < registrationCount; registrationIndex++) {
         manager.deregister(pipeName, creationTime, regionId, attributeSortedString);
@@ -104,7 +108,7 @@ public class PipeSinkSubtaskManagerTest {
   }
 
   @Test
-  public void testSubtasksAreSharedOnlyWithinSamePipe() {
+  public void testSubtasksAreSharedOnlyWithinSamePipe() throws Exception {
     // Initialize the task agent used by PipeEventCommitManager before registering subtasks.
     PipeDataNodeAgent.task();
 
@@ -119,6 +123,7 @@ public class PipeSinkSubtaskManagerTest {
     attributes.put(PipeSinkConstant.CONNECTOR_IOTDB_PARALLEL_TASKS_KEY, "1");
     final PipeParameters parameters = new PipeParameters(attributes);
     final PipeSinkSubtaskManager manager = PipeSinkSubtaskManager.instance();
+    final PipeEventCommitManager commitManager = PipeEventCommitManager.getInstance();
 
     boolean firstRegionRegistered = false;
     boolean secondRegionRegistered = false;
@@ -136,6 +141,14 @@ public class PipeSinkSubtaskManagerTest {
               parameters,
               new PipeTaskSinkRuntimeEnvironment(firstPipeName, creationTime, secondRegionId));
       secondRegionRegistered = true;
+      Assert.assertNotNull(
+          getEventCommitter(
+              commitManager,
+              commitManager.getCommitterKey(firstPipeName, creationTime, firstRegionId)));
+      Assert.assertNotNull(
+          getEventCommitter(
+              commitManager,
+              commitManager.getCommitterKey(firstPipeName, creationTime, secondRegionId)));
       final UnboundedBlockingPendingQueue<Event> firstPipeQueue =
           manager.getPipeSinkPendingQueue(firstPipeName, creationTime, firstPipeSubtaskId);
       Assert.assertSame(firstPipeQueue, manager.getPipeSinkPendingQueue(firstPipeSubtaskId));

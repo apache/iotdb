@@ -73,6 +73,9 @@ public class PipeSinkSubtaskManager {
 
   private final Map<PipeSinkSubtaskKey, String> pipeSinkSubtaskKey2DisplayString = new HashMap<>();
 
+  private final Map<PipeSinkSubtaskKey, Map<Integer, Integer>>
+      pipeSinkSubtaskKey2RegionRegistrationCountMap = new HashMap<>();
+
   private final ConcurrentHashMap<PipeSinkSubtaskKey, LockReference> pipeSinkSubtaskKey2LockMap =
       new ConcurrentHashMap<>();
 
@@ -125,14 +128,10 @@ public class PipeSinkSubtaskManager {
             : "schema_" + attributeDisplayString;
     environment.setAttributeSortedString(attributeDisplayStringWithPrefix);
 
+    registerPipeEventCommitter(pipeSinkSubtaskKey, environment.getRegionId(), connectorKey);
+
     List<PipeSinkSubtaskLifeCycle> lifeCycles = getLifeCycles(pipeSinkSubtaskKey);
     if (lifeCycles == null) {
-      PipeEventCommitManager.getInstance()
-          .register(
-              environment.getPipeName(),
-              environment.getCreationTime(),
-              environment.getRegionId(),
-              connectorKey);
       final PipeSinkSubtaskExecutor executor = executorSupplier.get();
       final List<PipeSinkSubtaskLifeCycle> pipeSinkSubtaskLifeCycleList = new ArrayList<>(sinkNum);
 
@@ -240,6 +239,8 @@ public class PipeSinkSubtaskManager {
 
       lifeCycles.removeIf(o -> o.deregister(committerKey));
 
+      deregisterPipeEventCommitter(pipeSinkSubtaskKey, regionId);
+
       if (lifeCycles.isEmpty()) {
         synchronized (pipeSinkSubtaskMapLock) {
           pipeSinkSubtaskKey2SubtaskLifeCycleMap.remove(pipeSinkSubtaskKey);
@@ -256,7 +257,6 @@ public class PipeSinkSubtaskManager {
         }
       }
 
-      PipeEventCommitManager.getInstance().deregister(pipeName, creationTime, regionId);
       // Reset IoTV2 replicate index to prevent index jumps. Do this when a consensus pipe no longer
       // replicates data, since extractor and processor are already dropped now.
       ReplicateProgressDataNodeManager.resetReplicateIndexForIoTV2(pipeName);
@@ -535,6 +535,48 @@ public class PipeSinkSubtaskManager {
       final PipeSinkSubtaskKey pipeSinkSubtaskKey) {
     synchronized (pipeSinkSubtaskMapLock) {
       return pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey);
+    }
+  }
+
+  private void registerPipeEventCommitter(
+      final PipeSinkSubtaskKey pipeSinkSubtaskKey, final int regionId, final String connectorKey) {
+    synchronized (pipeSinkSubtaskMapLock) {
+      final Map<Integer, Integer> regionRegistrationCounts =
+          pipeSinkSubtaskKey2RegionRegistrationCountMap.computeIfAbsent(
+              pipeSinkSubtaskKey, ignored -> new HashMap<>());
+      final int registrationCount = regionRegistrationCounts.getOrDefault(regionId, 0);
+      if (registrationCount == 0) {
+        PipeEventCommitManager.getInstance()
+            .register(
+                pipeSinkSubtaskKey.pipeName,
+                pipeSinkSubtaskKey.creationTime,
+                regionId,
+                connectorKey);
+      }
+      regionRegistrationCounts.put(regionId, registrationCount + 1);
+    }
+  }
+
+  private void deregisterPipeEventCommitter(
+      final PipeSinkSubtaskKey pipeSinkSubtaskKey, final int regionId) {
+    synchronized (pipeSinkSubtaskMapLock) {
+      final Map<Integer, Integer> regionRegistrationCounts =
+          pipeSinkSubtaskKey2RegionRegistrationCountMap.get(pipeSinkSubtaskKey);
+      final Integer registrationCount =
+          regionRegistrationCounts == null ? null : regionRegistrationCounts.get(regionId);
+      if (registrationCount == null || registrationCount <= 0) {
+        throw new IllegalStateException();
+      }
+      if (registrationCount == 1) {
+        regionRegistrationCounts.remove(regionId);
+        if (regionRegistrationCounts.isEmpty()) {
+          pipeSinkSubtaskKey2RegionRegistrationCountMap.remove(pipeSinkSubtaskKey);
+        }
+        PipeEventCommitManager.getInstance()
+            .deregister(pipeSinkSubtaskKey.pipeName, pipeSinkSubtaskKey.creationTime, regionId);
+      } else {
+        regionRegistrationCounts.put(regionId, registrationCount - 1);
+      }
     }
   }
 
