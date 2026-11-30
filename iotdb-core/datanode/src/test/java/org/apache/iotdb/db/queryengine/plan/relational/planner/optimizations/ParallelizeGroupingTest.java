@@ -24,8 +24,10 @@ import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchema;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.OrderingScheme;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.SortOrder;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.GroupNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.RowNumberNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnionNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ValuesNode;
@@ -38,14 +40,15 @@ import org.apache.iotdb.db.queryengine.plan.relational.function.tvf.read_tsfile.
 import org.apache.iotdb.db.queryengine.plan.relational.planner.SymbolAllocator;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.ExternalTsFileScanNode;
 
-import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableListMultimap;
-import com.google.common.collect.ImmutableMap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableListMultimap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
 import org.junit.Test;
 
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.apache.iotdb.commons.queryengine.plan.relational.planner.SortOrder.ASC_NULLS_LAST;
 import static org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory.TAG;
@@ -148,6 +151,85 @@ public class ParallelizeGroupingTest {
     assertTrue(
         optimizeGroup(new GroupNode(new PlanNodeId("group2"), restored, ordering, 1))
             instanceof GroupNode);
+  }
+
+  @Test
+  public void testRankingRequiresGroupKeysEqualToItsPartitionBy() {
+    Symbol region = new Symbol("region");
+    Symbol site = new Symbol("site");
+    Map<Symbol, ColumnSchema> assignments =
+        ImmutableMap.of(
+            region, new ColumnSchema("region", STRING, false, TAG),
+            site, new ColumnSchema("site", STRING, false, TAG));
+    MPPQueryContext queryContext = new MPPQueryContext(new QueryId("parallelize_grouping"));
+    ExternalTsFileQueryResource resource =
+        new ExternalTsFileQueryResource(
+            queryContext,
+            Path.of("target", "parallelize-grouping"),
+            "metrics",
+            Collections.emptyList(),
+            assignments,
+            1024 * 1024);
+    try {
+      // A finer inner group ((region, site)) under a ranking partitioned by (region) must not
+      // lend its clustering to the outer claim: the ranking's partitions are split by site.
+      GroupNode finer =
+          new GroupNode(
+              new PlanNodeId("finer"),
+              scan(resource, assignments, "finer"),
+              ordering(region, site),
+              2);
+      RowNumberNode ranking =
+          new RowNumberNode(
+              new PlanNodeId("ranking"),
+              finer,
+              ImmutableList.of(region),
+              false,
+              new Symbol("rn"),
+              Optional.empty());
+      GroupNode outer = new GroupNode(new PlanNodeId("outer"), ranking, ordering(region), 1);
+      assertFalse(optimizeGroup(outer) instanceof GroupNode);
+
+      // Matching keys keep the grouping.
+      GroupNode same =
+          new GroupNode(
+              new PlanNodeId("same"),
+              scan(resource, assignments, "same"),
+              ordering(region, site),
+              2);
+      RowNumberNode ranking2 =
+          new RowNumberNode(
+              new PlanNodeId("ranking2"),
+              same,
+              ImmutableList.of(region, site),
+              false,
+              new Symbol("rn2"),
+              Optional.empty());
+      GroupNode outer2 =
+          new GroupNode(new PlanNodeId("outer2"), ranking2, ordering(region, site), 2);
+      assertTrue(optimizeGroup(outer2) instanceof GroupNode);
+    } finally {
+      resource.closeByQueryExecution();
+    }
+  }
+
+  private static OrderingScheme ordering(Symbol... keys) {
+    ImmutableMap.Builder<Symbol, SortOrder> orderings = ImmutableMap.builder();
+    for (Symbol key : keys) {
+      orderings.put(key, ASC_NULLS_LAST);
+    }
+    return new OrderingScheme(ImmutableList.copyOf(keys), orderings.buildOrThrow());
+  }
+
+  private static ExternalTsFileScanNode scan(
+      ExternalTsFileQueryResource resource, Map<Symbol, ColumnSchema> assignments, String id) {
+    return new ExternalTsFileScanNode(
+        new PlanNodeId(id),
+        QualifiedObjectName.valueOf("external.metrics"),
+        ImmutableList.copyOf(assignments.keySet()),
+        assignments,
+        ImmutableMap.of(new Symbol("region"), 0, new Symbol("site"), 1),
+        resource);
   }
 
   private PlanNode optimizeGroup(GroupNode group) {

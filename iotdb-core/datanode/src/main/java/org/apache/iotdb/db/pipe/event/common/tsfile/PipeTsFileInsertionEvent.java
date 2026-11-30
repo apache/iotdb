@@ -79,6 +79,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 
 public class PipeTsFileInsertionEvent extends PipeInsertionEvent
     implements TsFileInsertionEvent, ReferenceTrackableEvent {
@@ -374,8 +375,8 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
       return true;
     }
 
-    if (isTsFileSealed) {
-      return !resource.isEmpty();
+    if (isTsFileSealed && !resource.isEmpty()) {
+      return true;
     }
 
     if (!isClosed.get()) {
@@ -629,7 +630,7 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
    * memTable becomes immutable.
    */
   public ProgressIndex forceGetProgressIndex() {
-    if (resource.isEmpty()) {
+    if (resource.isClosed() && resource.isEmpty()) {
       LOGGER.warn(
           DataNodePipeMessages.SKIPPING_TEMPORARY_TSFILE_S_PROGRESSINDEX_WILL_REPORT, tsFile);
       return MinimumProgressIndex.INSTANCE;
@@ -868,6 +869,15 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
         return;
       }
       if (isTableModelEvent()) {
+        if (Objects.isNull(tableNames)) {
+          final Set<IDeviceID> devices = resource.getDevices();
+          if (devices.isEmpty() && !resource.isEmpty()) {
+            throw new IOException(
+                DataNodePipeMessages
+                    .EXCEPTION_CANNOT_DETERMINE_TABLE_NAMES_BECAUSE_THE_NON_EMPTY_TSFILE_RESOURCE_HAS_NO_DEVICE_METADATA_6A0CBC2B);
+          }
+          tableNames = devices.stream().map(IDeviceID::getTableName).collect(Collectors.toSet());
+        }
         for (final String table : tableNames) {
           if (!tablePattern.matchesDatabase(getTableModelDatabaseName())
               || !tablePattern.matchesTable(table)) {

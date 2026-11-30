@@ -46,7 +46,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.DeviceTableS
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.ExternalTsFileAggregationScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.ExternalTsFileScanNode;
 
-import com.google.common.collect.ImmutableSet;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet;
 
 import java.util.HashSet;
 import java.util.List;
@@ -296,10 +296,16 @@ public class ParallelizeGrouping implements PlanOptimizer {
       PlanNode result = node.clone();
       result.addChild(child);
       if (child instanceof GroupNode) {
+        GroupNode group = (GroupNode) child;
+        // Only a group partitioned exactly like the ranking proves the clustering the ranking
+        // forwards: a finer or coarser group key set leaves the ranking's partitions split.
+        List<Symbol> groupKeys =
+            group.getOrderingScheme().getOrderBy().subList(0, group.getPartitionKeyCount());
         List<Symbol> requiredKeys =
             context.sortKey.getOrderBy().subList(0, context.partitionKeyCount);
-        if (sameKeys(requiredKeys, partitionBy)
-            || splitsByDevice(requiredKeys, partitionBy, tagSymbolsBelow(node))) {
+        if (sameKeys(groupKeys, partitionBy)
+            && (sameKeys(requiredKeys, partitionBy)
+                || splitsByDevice(requiredKeys, partitionBy, tagSymbolsBelow(node)))) {
           context.canOptimized = ENABLE_PARALLEL;
         }
       }

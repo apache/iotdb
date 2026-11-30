@@ -46,6 +46,11 @@ public class SessionConfig {
 
   public static final int DEFAULT_SESSION_POOL_MAX_SIZE = 5;
 
+  public static final int DEFAULT_SESSION_POOL_CORE_SIZE = 0;
+
+  /** 0 means idle sessions are never evicted. */
+  public static final long DEFAULT_SESSION_POOL_MAX_IDLE_TIME_IN_MS = 0;
+
   public static final Version DEFAULT_VERSION = Version.V_1_0;
 
   public static final boolean DEFAULT_ENABLE_AUTO_FETCH = true;
@@ -57,6 +62,8 @@ public class SessionConfig {
   public static final String SQL_DIALECT = "tree";
 
   public static final String DEFAULT_SSL_PROTOCOL = "TLS";
+
+  public static final String SUPPORTS_DATABASE_SCOPED_TABLET = "supports_database_scoped_tablet";
 
   private SessionConfig() {}
 }
