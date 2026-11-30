@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.storageengine.dataregion.read.reader.chunk;
 
+import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.queryengine.execution.fragment.QueryContext;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.ReadOnlyMemChunk;
 
@@ -41,7 +42,9 @@ public class MemChunkLoader implements IChunkLoader {
 
   @Override
   public Chunk loadChunk(ChunkMetadata chunkMetaData) {
-    throw new UnsupportedOperationException();
+    throw new UnsupportedOperationException(
+        StorageEngineMessages
+            .EXCEPTION_MEMCHUNKLOADER_DOES_NOT_SUPPORT_LOADCHUNK_READ_IN_MEMORY_CHUNKS_VIA_GETREADONLYMEMCHUNK_302B44CB);
   }
 
   @Override
@@ -51,7 +54,9 @@ public class MemChunkLoader implements IChunkLoader {
 
   @Override
   public IChunkReader getChunkReader(IChunkMetadata chunkMetaData, Filter globalTimeFilter) {
-    throw new UnsupportedOperationException();
+    throw new UnsupportedOperationException(
+        StorageEngineMessages
+            .EXCEPTION_MEMCHUNKLOADER_DOES_NOT_SUPPORT_GETCHUNKREADER_READ_IN_MEMORY_CHUNKS_VIA_GETREADONLYMEMCHUNK_STREAMING_PATH_21963BCC);
   }
 
   public ReadOnlyMemChunk getReadOnlyMemChunk() {

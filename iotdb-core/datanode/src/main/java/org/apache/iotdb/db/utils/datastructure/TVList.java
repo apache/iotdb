@@ -1194,6 +1194,10 @@ public abstract class TVList implements WALEntryValue {
       this.probeNext = false;
     }
 
+    /**
+     * Rewinds this iterator to the start of its scan order, including its deletion cursor. Kept as
+     * part of the reusable iterator API for multi-pass consumers, subclasses, and tests.
+     */
     public void reset() {
       index = 0;
       probeNext = false;

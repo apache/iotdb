@@ -459,6 +459,10 @@ public class IoTDBSeriesScanDefectIT {
         "Time,root.reviewbool.d.s0,root.reviewbool.d.s1,",
         new String[] {"1,true,10,"});
     resultSetEqualTest(
+        "SELECT s0, s1 FROM root.reviewbool.d WHERE s1 >= 20 AND s0 != 'false'",
+        "Time,root.reviewbool.d.s0,root.reviewbool.d.s1,",
+        new String[] {"3,true,30,"});
+    resultSetEqualTest(
         "SELECT s0, s1 FROM root.reviewbool.d_multi WHERE s0 != 'false'",
         "Time,root.reviewbool.d_multi.s0,root.reviewbool.d_multi.s1,",
         new String[] {"1,true,10,", "3,true,30,", "5,true,50,"});
@@ -466,6 +470,72 @@ public class IoTDBSeriesScanDefectIT {
         "SELECT s0, s1 FROM root.reviewbool.d_multi WHERE s0 != 'false' ORDER BY time DESC",
         "Time,root.reviewbool.d_multi.s0,root.reviewbool.d_multi.s1,",
         new String[] {"5,true,50,", "3,true,30,", "1,true,10,"});
+  }
+
+  /**
+   * After {@code ALTER TIMESERIES ... SET DATA TYPE STRING} on a non-aligned timeseries, a
+   * pushed-down string predicate must re-evaluate against converted values rather than accepting
+   * the page via pre-alteration numeric extrema or crashing on {@code BooleanStatistics}.
+   */
+  @Test
+  public void testAlterNonAlignedDataTypeToStringReevaluatesPushDownPredicate() {
+    prepareData(
+        new String[] {
+          "CREATE DATABASE root.reviewnonaligned",
+          "CREATE TIMESERIES root.reviewnonaligned.d_int.s0 WITH DATATYPE=INT32",
+          "INSERT INTO root.reviewnonaligned.d_int(time, s0) VALUES (1, 1), (2, 2), (3, 100)",
+          "FLUSH root.reviewnonaligned",
+          "ALTER TIMESERIES root.reviewnonaligned.d_int.s0 SET DATA TYPE STRING",
+          // Multi-page chunk (max_number_of_points_in_page = 3)
+          "CREATE TIMESERIES root.reviewnonaligned.d_int_multi.s0 WITH DATATYPE=INT32",
+          "INSERT INTO root.reviewnonaligned.d_int_multi(time, s0) VALUES (1, 1), (2, 2), (3, 100), (4, 2), (5, 200)",
+          "FLUSH root.reviewnonaligned",
+          "ALTER TIMESERIES root.reviewnonaligned.d_int_multi.s0 SET DATA TYPE STRING",
+          "CREATE TIMESERIES root.reviewnonaligned.d_bool.s0 WITH DATATYPE=BOOLEAN",
+          "INSERT INTO root.reviewnonaligned.d_bool(time, s0) VALUES (1, true), (2, false), (3, true)",
+          "FLUSH root.reviewnonaligned",
+          "ALTER TIMESERIES root.reviewnonaligned.d_bool.s0 SET DATA TYPE STRING",
+          "CREATE TIMESERIES root.reviewnonaligned.d_bool_multi.s0 WITH DATATYPE=BOOLEAN",
+          "INSERT INTO root.reviewnonaligned.d_bool_multi(time, s0) VALUES (1, true), (2, false), (3, true), (4, false), (5, true)",
+          "FLUSH root.reviewnonaligned",
+          "ALTER TIMESERIES root.reviewnonaligned.d_bool_multi.s0 SET DATA TYPE STRING"
+        });
+    resultSetEqualTest(
+        "SELECT s0 FROM root.reviewnonaligned.d_int WHERE s0 != '2'",
+        "Time,root.reviewnonaligned.d_int.s0,",
+        new String[] {"1,1,", "3,100,"});
+    resultSetEqualTest(
+        "SELECT s0 FROM root.reviewnonaligned.d_int WHERE s0 < '2'",
+        "Time,root.reviewnonaligned.d_int.s0,",
+        new String[] {"1,1,", "3,100,"});
+    resultSetEqualTest(
+        "SELECT s0 FROM root.reviewnonaligned.d_int_multi WHERE s0 != '2'",
+        "Time,root.reviewnonaligned.d_int_multi.s0,",
+        new String[] {"1,1,", "3,100,", "5,200,"});
+    resultSetEqualTest(
+        "SELECT s0 FROM root.reviewnonaligned.d_int_multi WHERE s0 != '2' ORDER BY time DESC LIMIT 2 OFFSET 1",
+        "Time,root.reviewnonaligned.d_int_multi.s0,",
+        new String[] {"3,100,", "1,1,"});
+    resultSetEqualTest(
+        "SELECT s0 FROM root.reviewnonaligned.d_bool WHERE s0 != 'false'",
+        "Time,root.reviewnonaligned.d_bool.s0,",
+        new String[] {"1,true,", "3,true,"});
+    resultSetEqualTest(
+        "SELECT s0 FROM root.reviewnonaligned.d_bool WHERE s0 = 'true'",
+        "Time,root.reviewnonaligned.d_bool.s0,",
+        new String[] {"1,true,", "3,true,"});
+    resultSetEqualTest(
+        "SELECT s0 FROM root.reviewnonaligned.d_bool WHERE time >= 2 AND s0 != 'false'",
+        "Time,root.reviewnonaligned.d_bool.s0,",
+        new String[] {"3,true,"});
+    resultSetEqualTest(
+        "SELECT s0 FROM root.reviewnonaligned.d_bool_multi WHERE s0 != 'false'",
+        "Time,root.reviewnonaligned.d_bool_multi.s0,",
+        new String[] {"1,true,", "3,true,", "5,true,"});
+    resultSetEqualTest(
+        "SELECT s0 FROM root.reviewnonaligned.d_bool_multi WHERE s0 != 'false' ORDER BY time DESC",
+        "Time,root.reviewnonaligned.d_bool_multi.s0,",
+        new String[] {"5,true,", "3,true,", "1,true,"});
   }
 
   private static void prepareOverlappingAfterChunklessFile(String database) {

@@ -64,12 +64,17 @@ import org.apache.tsfile.read.common.block.TsBlockBuilder;
 import org.apache.tsfile.read.common.block.TsBlockUtil;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.controller.IChunkLoader;
+import org.apache.tsfile.read.filter.basic.BinaryLogicalFilter;
 import org.apache.tsfile.read.filter.basic.Filter;
+import org.apache.tsfile.read.filter.basic.TimeFilter;
+import org.apache.tsfile.read.filter.operator.FalseLiteralFilter;
+import org.apache.tsfile.read.filter.operator.Not;
 import org.apache.tsfile.read.reader.IPageReader;
 import org.apache.tsfile.read.reader.IPointReader;
 import org.apache.tsfile.read.reader.page.AbstractAlignedPageReader;
 import org.apache.tsfile.read.reader.page.AlignedPageReader;
 import org.apache.tsfile.read.reader.page.TablePageReader;
+import org.apache.tsfile.read.reader.page.TimePageReader;
 import org.apache.tsfile.read.reader.page.ValuePageReader;
 import org.apache.tsfile.read.reader.series.PaginationController;
 import org.apache.tsfile.utils.Accountable;
@@ -82,6 +87,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.Serializable;
 import java.io.UncheckedIOException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedList;
@@ -89,6 +95,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.PriorityQueue;
+import java.util.function.IntPredicate;
 import java.util.function.ToLongFunction;
 
 import static org.apache.iotdb.db.queryengine.metric.SeriesScanCostMetricSet.BUILD_TSBLOCK_FROM_MERGE_READER_ALIGNED;
@@ -957,16 +964,16 @@ public class SeriesScanUtil implements Accountable {
         return tsBlock == null ? null : getTransferedDataTypeTsBlock(tsBlock);
       }
 
-      // Modified aligned page readers evaluate pushDownFilter.allSatisfy(...) against pre-deletion
-      // or pre-type-alteration statistics, which can skip row-level filtering when a value deletion
-      // turns a referenced column's value into null or when a stored column's statistics are
-      // invalid for its altered target type (e.g. numeric -> STRING). Only fall back to
-      // decode-convert-then-filter when an affected value column can invalidate
-      // pushDownFilter.allSatisfy(...), keeping the LIMIT fast path intact for unaffected columns.
+      // Modified page readers evaluate pushDownFilter.allSatisfy(...) against pre-deletion or
+      // pre-type-alteration statistics, which can skip row-level filtering or throw when a value
+      // deletion turns a referenced column's value into null or when a stored column's statistics
+      // are invalid for its altered target type (e.g. INT32/BOOLEAN -> STRING on both aligned and
+      // non-aligned pages). Fall back to decode-convert-then-filter only when an affected value
+      // column is impacted, keeping the LIMIT fast path intact for unaffected columns and
+      // row-level deletions.
       if (pushDownFilter != null
           && firstPageReader.isModified()
-          && firstPageReader.getPageReader() instanceof AbstractAlignedPageReader alignedPageReader
-          && needsModifiedAlignedPagePushDownFallback(pushDownFilter, alignedPageReader)) {
+          && needsModifiedPagePushDownFallback(pushDownFilter, firstPageReader.getPageReader())) {
         TsBlock tsBlock = firstPageReader.getAllSatisfiedPageData(orderUtils.getAscending());
         firstPageReader = null;
         if (tsBlock == null || tsBlock.isEmpty()) {
@@ -994,62 +1001,121 @@ public class SeriesScanUtil implements Accountable {
     }
   }
 
+  private boolean needsModifiedPagePushDownFallback(Filter pushDownFilter, IPageReader pageReader) {
+    if (pageReader instanceof AbstractAlignedPageReader alignedPageReader) {
+      return needsModifiedAlignedPagePushDownFallback(pushDownFilter, alignedPageReader);
+    }
+    return needsModifiedNonAlignedPagePushDownFallback(pushDownFilter, pageReader);
+  }
+
+  private boolean needsModifiedNonAlignedPagePushDownFallback(
+      Filter pushDownFilter, IPageReader pageReader) {
+    List<TSDataType> targetDataTypes = getTsDataTypeList();
+    if (targetDataTypes.isEmpty()) {
+      return false;
+    }
+    Statistics<?> statistics = pageReader.getStatistics();
+    if (statistics == null
+        || SchemaUtils.canUseStatisticsAfterAlter(statistics.getType(), targetDataTypes.get(0))) {
+      return false;
+    }
+    return filterMayReferenceColumn(pushDownFilter, idx -> idx == 0);
+  }
+
   private boolean needsModifiedAlignedPagePushDownFallback(
       Filter pushDownFilter, AbstractAlignedPageReader pageReader) {
     List<ValuePageReader> valuePageReaders = pageReader.getValuePageReaderList();
     List<TSDataType> targetDataTypes = getTsDataTypeList();
-    boolean hasTypeInvalidColumn =
-        hasValuePageWithInvalidTypeStatistics(valuePageReaders, targetDataTypes);
-    boolean hasModifiedColumn = hasModifiedValuePage(valuePageReaders);
-    if (!hasTypeInvalidColumn && !hasModifiedColumn) {
+    // Check type-invalidated columns via a full AST walk BEFORE calling pushDownFilter.allSatisfy
+    // on the raw pageReader: a type-altered column (e.g. BOOLEAN -> STRING or INT32 -> STRING) can
+    // throw on BooleanStatistics.getMinValue(), falsely satisfy on numeric extrema, or crash
+    // row-level BinaryFilter evaluation even inside short-circuited AND/OR expressions.
+    if (hasValuePageWithInvalidTypeStatistics(valuePageReaders, targetDataTypes)
+        && filterMayReferenceColumn(
+            pushDownFilter,
+            idx -> isValuePageTypeStatisticsInvalid(valuePageReaders, targetDataTypes, idx))) {
+      return true;
+    }
+    TimePageReader timePageReader = pageReader.getTimePageReader();
+    if (!hasUncoveredModifiedValuePage(timePageReader, valuePageReaders)) {
       return false;
     }
-    // Evaluate against a stats-aware adapter BEFORE ever calling pushDownFilter.allSatisfy on the
-    // raw pageReader: a type-altered column (e.g. BOOLEAN -> STRING) can throw when a STRING
-    // predicate calls BooleanStatistics.getMinValue(), or return a false allSatisfy on pre-alter
-    // numeric extrema. If the filter touches any type-invalid column, always take the decode ->
-    // convert -> filter path; if it only references unaffected columns, keep the LIMIT fast path.
-    boolean[] referencedTypeInvalidColumn = new boolean[1];
     boolean[] referencedModifiedColumn = new boolean[1];
     IMetadata statsAwareMetadata =
         createStatsAwarePageMetadata(
-            pageReader,
-            valuePageReaders,
-            targetDataTypes,
-            true,
-            referencedTypeInvalidColumn,
-            referencedModifiedColumn);
+            pageReader, timePageReader, valuePageReaders, referencedModifiedColumn);
     boolean allSatisfyWithStatsAware = pushDownFilter.allSatisfy(statsAwareMetadata);
-    if (referencedTypeInvalidColumn[0]) {
-      return true;
-    }
     if (allSatisfyWithStatsAware || !referencedModifiedColumn[0]) {
       return false;
     }
-    if (!hasTypeInvalidColumn) {
-      return pushDownFilter.allSatisfy(pageReader);
+    return pushDownFilter.allSatisfy(pageReader);
+  }
+
+  private static boolean filterMayReferenceColumn(Filter filter, IntPredicate columnPredicate) {
+    if (filter == null || filter instanceof TimeFilter || filter instanceof FalseLiteralFilter) {
+      return false;
     }
-    // A compound filter (e.g. modified_col > 0 AND altered_bool_col != 'false') can short-circuit
-    // on the modified column during the first pass above and still reach the type-altered column
-    // when re-evaluated against pre-deletion statistics.
-    IMetadata typeSafePageReaderMetadata =
-        createStatsAwarePageMetadata(
-            pageReader,
-            valuePageReaders,
-            targetDataTypes,
-            false,
-            referencedTypeInvalidColumn,
-            referencedModifiedColumn);
-    boolean allSatisfyOnTypeSafe = pushDownFilter.allSatisfy(typeSafePageReaderMetadata);
-    return referencedTypeInvalidColumn[0] || allSatisfyOnTypeSafe;
+    if (filter instanceof BinaryLogicalFilter binaryLogicalFilter) {
+      return filterMayReferenceColumn(binaryLogicalFilter.getLeft(), columnPredicate)
+          || filterMayReferenceColumn(binaryLogicalFilter.getRight(), columnPredicate);
+    }
+    if (filter instanceof Not notFilter) {
+      return filterMayReferenceColumn(notFilter.getFilter(), columnPredicate);
+    }
+    boolean[] queriedAnyColumn = new boolean[1];
+    boolean[] matchedColumn = new boolean[1];
+    IMetadata probeMetadata =
+        new IMetadata() {
+          @Override
+          public Statistics<? extends Serializable> getStatistics() {
+            return null;
+          }
+
+          @Override
+          public Statistics<? extends Serializable> getTimeStatistics() {
+            return null;
+          }
+
+          @Override
+          public Optional<Statistics<? extends Serializable>> getMeasurementStatistics(
+              int measurementIndex) {
+            queriedAnyColumn[0] = true;
+            if (columnPredicate.test(measurementIndex)) {
+              matchedColumn[0] = true;
+            }
+            return Optional.empty();
+          }
+
+          @Override
+          public boolean hasNullValue(int measurementIndex) {
+            queriedAnyColumn[0] = true;
+            if (columnPredicate.test(measurementIndex)) {
+              matchedColumn[0] = true;
+            }
+            return true;
+          }
+
+          @Override
+          public boolean timeAllSelected() {
+            return false;
+          }
+
+          @Override
+          public int getMeasurementCount() {
+            return 0;
+          }
+        };
+    filter.allSatisfy(probeMetadata);
+    // Leaf filters whose allSatisfy(IMetadata) short-circuits without consulting metadata (e.g.
+    // TEXT/BOOLEAN NOT IN, LIKE, REGEXP) cannot report their target column here; treat them
+    // conservatively as referencing an affected column.
+    return !queriedAnyColumn[0] || matchedColumn[0];
   }
 
   private static IMetadata createStatsAwarePageMetadata(
       AbstractAlignedPageReader pageReader,
+      TimePageReader timePageReader,
       List<ValuePageReader> valuePageReaders,
-      List<TSDataType> targetDataTypes,
-      boolean treatModifiedAsNull,
-      boolean[] referencedTypeInvalidColumn,
       boolean[] referencedModifiedColumn) {
     return new IMetadata() {
       @Override
@@ -1065,20 +1131,12 @@ public class SeriesScanUtil implements Accountable {
       @Override
       public Optional<Statistics<? extends Serializable>> getMeasurementStatistics(
           int measurementIndex) {
-        if (isValuePageTypeStatisticsInvalid(valuePageReaders, targetDataTypes, measurementIndex)) {
-          referencedTypeInvalidColumn[0] = true;
-          return Optional.empty();
-        }
         return pageReader.getMeasurementStatistics(measurementIndex);
       }
 
       @Override
       public boolean hasNullValue(int measurementIndex) {
-        if (isValuePageTypeStatisticsInvalid(valuePageReaders, targetDataTypes, measurementIndex)) {
-          referencedTypeInvalidColumn[0] = true;
-          return true;
-        }
-        if (treatModifiedAsNull && isValuePageModified(valuePageReaders, measurementIndex)) {
+        if (isValuePageModified(timePageReader, valuePageReaders, measurementIndex)) {
           referencedModifiedColumn[0] = true;
           return true;
         }
@@ -1107,9 +1165,10 @@ public class SeriesScanUtil implements Accountable {
     return false;
   }
 
-  private static boolean hasModifiedValuePage(List<ValuePageReader> valuePageReaders) {
+  private static boolean hasUncoveredModifiedValuePage(
+      TimePageReader timePageReader, List<ValuePageReader> valuePageReaders) {
     for (ValuePageReader valuePageReader : valuePageReaders) {
-      if (valuePageReader != null && valuePageReader.isModified()) {
+      if (isValuePageModified(timePageReader, valuePageReader)) {
         return true;
       }
     }
@@ -1117,12 +1176,91 @@ public class SeriesScanUtil implements Accountable {
   }
 
   private static boolean isValuePageModified(
-      List<ValuePageReader> valuePageReaders, int measurementIndex) {
+      TimePageReader timePageReader, List<ValuePageReader> valuePageReaders, int measurementIndex) {
     if (measurementIndex < 0 || measurementIndex >= valuePageReaders.size()) {
       return false;
     }
-    ValuePageReader valuePageReader = valuePageReaders.get(measurementIndex);
-    return valuePageReader != null && valuePageReader.isModified();
+    return isValuePageModified(timePageReader, valuePageReaders.get(measurementIndex));
+  }
+
+  private static boolean isValuePageModified(
+      TimePageReader timePageReader, ValuePageReader valuePageReader) {
+    if (valuePageReader == null || !valuePageReader.isModified()) {
+      return false;
+    }
+    // Table-model row deletions remove both time and value entries for the same timestamps, so
+    // surviving rows never turn non-null values into null when every in-page value deletion is
+    // covered by the time page's deletion intervals.
+    return !areValueDeletionsCoveredByTimeDeletions(timePageReader, valuePageReader);
+  }
+
+  private static boolean areValueDeletionsCoveredByTimeDeletions(
+      TimePageReader timePageReader, ValuePageReader valuePageReader) {
+    List<TimeRange> valueDeletes = valuePageReader.getDeleteIntervalList();
+    if (timePageReader == null || valueDeletes == null || valueDeletes.isEmpty()) {
+      return false;
+    }
+    Statistics<?> pageTimeStats = timePageReader.getStatistics();
+    if (pageTimeStats == null || pageTimeStats.isEmpty()) {
+      return false;
+    }
+    List<TimeRange> timeDeletes = timePageReader.getDeleteIntervalList();
+    if (timeDeletes == null || timeDeletes.isEmpty()) {
+      return false;
+    }
+    long pageStart = pageTimeStats.getStartTime();
+    long pageEnd = pageTimeStats.getEndTime();
+    for (TimeRange valueDelete : valueDeletes) {
+      long clippedMin = Math.max(valueDelete.getMin(), pageStart);
+      long clippedMax = Math.min(valueDelete.getMax(), pageEnd);
+      if (clippedMin <= clippedMax
+          && !isRangeCoveredByIntervals(clippedMin, clippedMax, timeDeletes)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean isRangeCoveredByIntervals(
+      long targetMin, long targetMax, List<TimeRange> coveringIntervals) {
+    for (TimeRange interval : coveringIntervals) {
+      if (interval.getMin() <= targetMin && interval.getMax() >= targetMax) {
+        return true;
+      }
+    }
+    List<TimeRange> overlapping =
+        collectOverlappingIntervals(targetMin, targetMax, coveringIntervals);
+    if (overlapping.isEmpty()) {
+      return false;
+    }
+    overlapping.sort(Comparator.comparingLong(TimeRange::getMin));
+    long nextUncovered = targetMin;
+    for (TimeRange interval : overlapping) {
+      if (interval.getMin() > nextUncovered) {
+        return false;
+      }
+      if (interval.getMax() >= targetMax) {
+        return true;
+      }
+      if (interval.getMax() >= nextUncovered) {
+        nextUncovered = interval.getMax() + 1;
+      }
+    }
+    return false;
+  }
+
+  private static List<TimeRange> collectOverlappingIntervals(
+      long targetMin, long targetMax, List<TimeRange> intervals) {
+    List<TimeRange> overlapping = null;
+    for (TimeRange interval : intervals) {
+      if (interval.getMax() >= targetMin && interval.getMin() <= targetMax) {
+        if (overlapping == null) {
+          overlapping = new ArrayList<>();
+        }
+        overlapping.add(interval);
+      }
+    }
+    return overlapping == null ? Collections.emptyList() : overlapping;
   }
 
   private static boolean isValuePageTypeStatisticsInvalid(

@@ -20,8 +20,10 @@
 package org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz;
 
 import org.apache.iotdb.commons.path.AlignedFullPath;
+import org.apache.iotdb.commons.path.NonAlignedFullPath;
 import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceContext;
 import org.apache.iotdb.db.queryengine.execution.operator.source.AlignedSeriesScanUtil;
+import org.apache.iotdb.db.queryengine.execution.operator.source.SeriesScanUtil;
 import org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.SeriesScanFuzzDriver.Agg;
 import org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.SeriesScanScenario.FileNode;
 import org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.SeriesScanScenario.Model;
@@ -29,6 +31,7 @@ import org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.Series
 import org.apache.iotdb.db.queryengine.plan.planner.plan.parameter.SeriesScanOptions;
 import org.apache.iotdb.db.queryengine.plan.statement.component.Ordering;
 import org.apache.iotdb.db.storageengine.dataregion.read.QueryDataSource;
+import org.apache.iotdb.db.storageengine.dataregion.read.reader.chunk.MemChunkLoader;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.utils.datastructure.TVList;
 
@@ -45,6 +48,7 @@ import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.filter.basic.Filter;
 import org.apache.tsfile.read.filter.basic.OperatorType;
 import org.apache.tsfile.read.filter.factory.FilterFactory;
+import org.apache.tsfile.read.filter.factory.TimeFilterApi;
 import org.apache.tsfile.read.filter.factory.ValueFilterApi;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
@@ -435,6 +439,27 @@ public class SeriesScanUtilDefectTest {
               .toString(),
           limitedRows.toString());
       assertEquals(0, s1Gt0.tsBlockEvaluations.get());
+
+      // Compound AND whose left branch (s1 >= 20) does not allSatisfy this page must still detect
+      // the altered BOOLEAN column s0 on the right branch rather than short-circuiting.
+      Filter shortCircuitAnd =
+          FilterFactory.and(
+              ValueFilterApi.gtEq(1, 20, TSDataType.INT32),
+              ValueFilterApi.notEq(
+                  0, new Binary("false", TSFileConfig.STRING_CHARSET), TSDataType.STRING));
+      SeriesScanOptions.Builder andOptions = new SeriesScanOptions.Builder();
+      andOptions.withAllSensors(new HashSet<>(measurements));
+      andOptions.withPushDownFilter(shortCircuitAnd);
+
+      AlignedSeriesScanUtil andScan =
+          new AlignedSeriesScanUtil(alteredPath, ASC, andOptions.build(), context);
+      andScan.initQueryDataSource(
+          new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> andRows = SeriesScanFuzzDriver.scanLikeSeriesScanOperator(andScan, 2);
+      assertEquals(
+          Collections.singletonList(row(3, new Binary("true", TSFileConfig.STRING_CHARSET), 30))
+              .toString(),
+          andRows.toString());
     }
 
     // Compound filter combining a value-deleted column (s1) and an altered BOOLEAN column (s0)
@@ -609,6 +634,239 @@ public class SeriesScanUtilDefectTest {
     s.pushDownFilter = ValueFilterApi.notEq(0, 173L, TSDataType.INT64);
 
     assertRows(s, row(1, 10L), row(3, 30L));
+  }
+
+  @Test
+  public void alteredNonAlignedDataTypeToStringReevaluatesPushDownPredicate() throws Exception {
+    // Non-aligned INT32 -> STRING: [1, 2, 100] with WHERE s0 != '2' and WHERE s0 < '2'.
+    SeriesScanScenario storedInt = create(Model.NON_ALIGNED, ASC, TSDataType.INT32);
+    FileNode intFile = storedInt.addFile(true, false, 1);
+    addDiskChunk(intFile, page(row(1, 1), row(2, 2), row(3, 100)));
+
+    FragmentInstanceContext intContext =
+        FragmentInstanceContext.createFragmentInstanceContextForCompaction(999994L);
+    try (SeriesScanMaterializer.Handle handle =
+        SeriesScanMaterializer.materialize(storedInt, intContext)) {
+      NonAlignedFullPath alteredPath =
+          new NonAlignedFullPath(
+              SeriesScanMaterializer.DEVICE_ID, new MeasurementSchema("s0", TSDataType.STRING));
+
+      CountingFilter notEq2 =
+          new CountingFilter(
+              ValueFilterApi.notEq(
+                  0, new Binary("2", TSFileConfig.STRING_CHARSET), TSDataType.STRING));
+      SeriesScanOptions.Builder notEqOptions = new SeriesScanOptions.Builder();
+      notEqOptions.withAllSensors(Collections.singleton("s0"));
+      notEqOptions.withPushDownFilter(notEq2);
+      SeriesScanUtil notEqScan =
+          new SeriesScanUtil(alteredPath, ASC, notEqOptions.build(), intContext);
+      notEqScan.initQueryDataSource(
+          new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> notEqRows = SeriesScanFuzzDriver.scanLikeSeriesScanOperator(notEqScan, 1);
+      assertEquals(
+          Arrays.asList(
+                  row(1, new Binary("1", TSFileConfig.STRING_CHARSET)),
+                  row(3, new Binary("100", TSFileConfig.STRING_CHARSET)))
+              .toString(),
+          notEqRows.toString());
+      assertEquals(1, notEq2.tsBlockEvaluations.get());
+
+      // DESC + LIMIT/OFFSET on non-aligned altered column.
+      SeriesScanOptions.Builder descOptions = new SeriesScanOptions.Builder();
+      descOptions.withAllSensors(Collections.singleton("s0"));
+      descOptions.withPushDownFilter(
+          ValueFilterApi.lt(0, new Binary("2", TSFileConfig.STRING_CHARSET), TSDataType.STRING));
+      descOptions.withPushDownLimit(1L);
+      descOptions.withPushDownOffset(1L);
+      SeriesScanUtil descScan =
+          new SeriesScanUtil(alteredPath, DESC, descOptions.build(), intContext);
+      descScan.initQueryDataSource(
+          new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> descRows = SeriesScanFuzzDriver.scanLikeSeriesScanOperator(descScan, 1);
+      assertEquals(
+          Collections.singletonList(row(1, new Binary("1", TSFileConfig.STRING_CHARSET)))
+              .toString(),
+          descRows.toString());
+    }
+
+    // Non-aligned BOOLEAN -> STRING: must not throw BooleanStatistics.getMinValue() (724 error).
+    SeriesScanScenario storedBool = create(Model.NON_ALIGNED, ASC, TSDataType.BOOLEAN);
+    FileNode boolFile = storedBool.addFile(true, false, 1);
+    addDiskChunk(boolFile, page(row(1, true), row(2, false), row(3, true)));
+
+    FragmentInstanceContext boolContext =
+        FragmentInstanceContext.createFragmentInstanceContextForCompaction(999993L);
+    try (SeriesScanMaterializer.Handle handle =
+        SeriesScanMaterializer.materialize(storedBool, boolContext)) {
+      NonAlignedFullPath alteredPath =
+          new NonAlignedFullPath(
+              SeriesScanMaterializer.DEVICE_ID, new MeasurementSchema("s0", TSDataType.STRING));
+
+      Filter notEqFalse =
+          ValueFilterApi.notEq(
+              0, new Binary("false", TSFileConfig.STRING_CHARSET), TSDataType.STRING);
+      SeriesScanOptions.Builder notEqOptions = new SeriesScanOptions.Builder();
+      notEqOptions.withAllSensors(Collections.singleton("s0"));
+      notEqOptions.withPushDownFilter(notEqFalse);
+      SeriesScanUtil notEqScan =
+          new SeriesScanUtil(alteredPath, ASC, notEqOptions.build(), boolContext);
+      notEqScan.initQueryDataSource(
+          new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> notEqRows = SeriesScanFuzzDriver.scanLikeSeriesScanOperator(notEqScan, 1);
+      assertEquals(
+          Arrays.asList(
+                  row(1, new Binary("true", TSFileConfig.STRING_CHARSET)),
+                  row(3, new Binary("true", TSFileConfig.STRING_CHARSET)))
+              .toString(),
+          notEqRows.toString());
+
+      // Compound TimeFilter AND altered value filter must not short-circuit on time >= 2.
+      Filter timeAndValue = FilterFactory.and(TimeFilterApi.gtEq(2L), notEqFalse);
+      SeriesScanOptions.Builder compoundOptions = new SeriesScanOptions.Builder();
+      compoundOptions.withAllSensors(Collections.singleton("s0"));
+      compoundOptions.withPushDownFilter(timeAndValue);
+      SeriesScanUtil compoundScan =
+          new SeriesScanUtil(alteredPath, ASC, compoundOptions.build(), boolContext);
+      compoundScan.initQueryDataSource(
+          new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> compoundRows = SeriesScanFuzzDriver.scanLikeSeriesScanOperator(compoundScan, 1);
+      assertEquals(
+          Collections.singletonList(row(3, new Binary("true", TSFileConfig.STRING_CHARSET)))
+              .toString(),
+          compoundRows.toString());
+    }
+  }
+
+  @Test
+  public void tableRowDeletionKeepsPushDownFastPathWhenCoveredByTimeDeletions() throws Exception {
+    int totalRows = 100;
+    // Case 1: single row-deletion range [10, 20] applied to both time and value columns.
+    SeriesScanScenario coveredSingle =
+        create(Model.ALIGNED_TABLE, ASC, TSDataType.INT64, TSDataType.INT64);
+    FileNode singleFile = coveredSingle.addFile(true, false, 1);
+    SeriesScanScenario.Source singleChunk = addDiskChunk(singleFile);
+    for (int t = 1; t <= totalRows; t++) {
+      singleChunk.addRow(row(t, (long) t, (long) (t * 10)));
+    }
+    singleFile.timeDeletions = ranges(10, 20);
+    singleFile.valueDeletions = coveredSingle.noValueDeletions();
+    singleFile.valueDeletions.get(0).addAll(ranges(10, 20));
+    singleFile.valueDeletions.get(1).addAll(ranges(10, 20));
+
+    FragmentInstanceContext context =
+        FragmentInstanceContext.createFragmentInstanceContextForCompaction(999992L);
+    context.setIgnoreAllNullRows(false);
+    try (SeriesScanMaterializer.Handle handle =
+        SeriesScanMaterializer.materialize(coveredSingle, context)) {
+      CountingFilter s0GtEq0 = new CountingFilter(ValueFilterApi.gtEq(0, 0L, TSDataType.INT64));
+      SeriesScanOptions.Builder options = new SeriesScanOptions.Builder();
+      options.withAllSensors(new HashSet<>(handle.measurements()));
+      options.withPushDownFilter(s0GtEq0);
+
+      AlignedSeriesScanUtil scan =
+          new AlignedSeriesScanUtil((AlignedFullPath) handle.path, ASC, options.build(), context);
+      scan.initQueryDataSource(new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> rows = SeriesScanFuzzDriver.scanLikeSeriesScanOperator(scan, 2);
+      assertEquals(totalRows - 11, rows.size());
+      assertEquals(0, s0GtEq0.tsBlockEvaluations.get());
+    }
+
+    // Case 2: two adjacent time-deletion ranges [10, 15] and [16, 20] covering value deletion
+    // [10, 20] still keep the statistics fast path.
+    SeriesScanScenario coveredSplit =
+        create(Model.ALIGNED_TABLE, ASC, TSDataType.INT64, TSDataType.INT64);
+    FileNode splitFile = coveredSplit.addFile(true, false, 1);
+    SeriesScanScenario.Source splitChunk = addDiskChunk(splitFile);
+    for (int t = 1; t <= totalRows; t++) {
+      splitChunk.addRow(row(t, (long) t, (long) (t * 10)));
+    }
+    splitFile.timeDeletions = ranges(10, 15, 16, 20);
+    splitFile.valueDeletions = coveredSplit.noValueDeletions();
+    splitFile.valueDeletions.get(0).addAll(ranges(10, 20));
+
+    FragmentInstanceContext splitContext =
+        FragmentInstanceContext.createFragmentInstanceContextForCompaction(999991L);
+    splitContext.setIgnoreAllNullRows(false);
+    try (SeriesScanMaterializer.Handle handle =
+        SeriesScanMaterializer.materialize(coveredSplit, splitContext)) {
+      CountingFilter s0GtEq0 = new CountingFilter(ValueFilterApi.gtEq(0, 0L, TSDataType.INT64));
+      SeriesScanOptions.Builder options = new SeriesScanOptions.Builder();
+      options.withAllSensors(new HashSet<>(handle.measurements()));
+      options.withPushDownFilter(s0GtEq0);
+
+      AlignedSeriesScanUtil scan =
+          new AlignedSeriesScanUtil(
+              (AlignedFullPath) handle.path, ASC, options.build(), splitContext);
+      scan.initQueryDataSource(new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> rows = SeriesScanFuzzDriver.scanLikeSeriesScanOperator(scan, 2);
+      assertEquals(totalRows - 11, rows.size());
+      assertEquals(0, s0GtEq0.tsBlockEvaluations.get());
+    }
+
+    // Case 3: partial coverage (row deletion [10, 15] + column deletion [10, 20]) leaves s0 null on
+    // surviving rows [16, 20], so s0 != 999 must fall back and exclude rows [16, 20], whereas
+    // s1 >= 0 (unmodified s1) keeps the fast path and returns all 94 surviving rows.
+    SeriesScanScenario partial =
+        create(Model.ALIGNED_TABLE, ASC, TSDataType.INT64, TSDataType.INT64);
+    FileNode partialFile = partial.addFile(true, false, 1);
+    SeriesScanScenario.Source partialChunk = addDiskChunk(partialFile);
+    for (int t = 1; t <= totalRows; t++) {
+      partialChunk.addRow(row(t, (long) t, (long) (t * 10)));
+    }
+    partialFile.timeDeletions = ranges(10, 15);
+    partialFile.valueDeletions = partial.noValueDeletions();
+    partialFile.valueDeletions.get(0).addAll(ranges(10, 20));
+
+    FragmentInstanceContext partialContext =
+        FragmentInstanceContext.createFragmentInstanceContextForCompaction(999990L);
+    partialContext.setIgnoreAllNullRows(false);
+    try (SeriesScanMaterializer.Handle handle =
+        SeriesScanMaterializer.materialize(partial, partialContext)) {
+      CountingFilter s0NotEq999 =
+          new CountingFilter(ValueFilterApi.notEq(0, 999L, TSDataType.INT64));
+      SeriesScanOptions.Builder options = new SeriesScanOptions.Builder();
+      options.withAllSensors(new HashSet<>(handle.measurements()));
+      options.withPushDownFilter(s0NotEq999);
+
+      AlignedSeriesScanUtil scan =
+          new AlignedSeriesScanUtil(
+              (AlignedFullPath) handle.path, ASC, options.build(), partialContext);
+      scan.initQueryDataSource(new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> rows = SeriesScanFuzzDriver.scanLikeSeriesScanOperator(scan, 2);
+      assertEquals(totalRows - 11, rows.size());
+      assertEquals(1, s0NotEq999.tsBlockEvaluations.get());
+
+      CountingFilter s1GtEq0 = new CountingFilter(ValueFilterApi.gtEq(1, 0L, TSDataType.INT64));
+      SeriesScanOptions.Builder s1Options = new SeriesScanOptions.Builder();
+      s1Options.withAllSensors(new HashSet<>(handle.measurements()));
+      s1Options.withPushDownFilter(s1GtEq0);
+
+      AlignedSeriesScanUtil s1Scan =
+          new AlignedSeriesScanUtil(
+              (AlignedFullPath) handle.path, ASC, s1Options.build(), partialContext);
+      s1Scan.initQueryDataSource(
+          new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> s1Rows = SeriesScanFuzzDriver.scanLikeSeriesScanOperator(s1Scan, 2);
+      assertEquals(totalRows - 6, s1Rows.size());
+      assertEquals(0, s1GtEq0.tsBlockEvaluations.get());
+    }
+  }
+
+  @Test
+  public void memChunkLoaderUnsupportedOperationsIncludeContext() {
+    MemChunkLoader loader = new MemChunkLoader(null, null);
+    try {
+      loader.loadChunk(null);
+      throw new AssertionError("Expected UnsupportedOperationException from loadChunk");
+    } catch (UnsupportedOperationException e) {
+      assertTrue(e.getMessage() != null && e.getMessage().contains("loadChunk"));
+    }
+    try {
+      loader.getChunkReader(null, null);
+      throw new AssertionError("Expected UnsupportedOperationException from getChunkReader");
+    } catch (UnsupportedOperationException e) {
+      assertTrue(e.getMessage() != null && e.getMessage().contains("getChunkReader"));
+    }
   }
 
   /////////////////////////////////////////////////////////////////////////////////////////////////

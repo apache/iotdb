@@ -1806,4 +1806,12 @@ public final class StorageEngineMessages {
   public static final String EXCEPTION_SOURCE_FILES_ARE_CLEANED_UP_83638D68 = "源文件已清理";
 
   public static final String EXCEPTION_TASK_FINISHED_A075ACB1 = "任务已完成";
+
+  public static final String
+      EXCEPTION_MEMCHUNKLOADER_DOES_NOT_SUPPORT_LOADCHUNK_READ_IN_MEMORY_CHUNKS_VIA_GETREADONLYMEMCHUNK_302B44CB =
+          "MemChunkLoader 不支持 loadChunk，请通过 getReadOnlyMemChunk() 读取内存 chunk。";
+
+  public static final String
+      EXCEPTION_MEMCHUNKLOADER_DOES_NOT_SUPPORT_GETCHUNKREADER_READ_IN_MEMORY_CHUNKS_VIA_GETREADONLYMEMCHUNK_STREAMING_PATH_21963BCC =
+          "MemChunkLoader 不支持 getChunkReader，请通过 getReadOnlyMemChunk() 的流式读取路径读取内存 chunk。";
 }

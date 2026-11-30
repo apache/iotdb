@@ -2180,6 +2180,11 @@ public abstract class AlignedTVList extends TVList {
       }
     }
 
+    /**
+     * Rewinds this iterator to the start of its scan order, restoring both the time-column and
+     * per-value-column deletion cursors. Retained as part of the reusable {@link TVListIterator}
+     * API for multi-pass consumers and tests.
+     */
     @Override
     public void reset() {
       super.reset();
