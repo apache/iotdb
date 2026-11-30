@@ -147,6 +147,11 @@ public class PipeProcessorSubtask extends PipeReportableSubtask {
   }
 
   @Override
+  protected void onExecutionStart() {
+    executionGuard.check();
+  }
+
+  @Override
   protected boolean executeOnce() throws Exception {
     if (isClosed.get()) {
       return false;
@@ -339,6 +344,13 @@ public class PipeProcessorSubtask extends PipeReportableSubtask {
 
   void setWorkerWakeUpCallback(final Runnable wakeUpCallback) {
     executionGuard.setWorkerWakeUpCallback(wakeUpCallback);
+  }
+
+  public void wakeUpWorker() {
+    final Runnable wakeUpCallback = executionGuard.getWorkerWakeUpCallback();
+    if (wakeUpCallback != null) {
+      wakeUpCallback.run();
+    }
   }
 
   @Override

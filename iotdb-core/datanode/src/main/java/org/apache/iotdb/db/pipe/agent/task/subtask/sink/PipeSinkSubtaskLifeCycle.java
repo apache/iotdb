@@ -125,6 +125,7 @@ public class PipeSinkSubtaskLifeCycle implements AutoCloseable {
 
     if (runningTaskCount == 0) {
       try {
+        subtask.prepareForStart();
         subtask.increaseHighPriorityTaskCount();
         executor.start(subtask.getTaskID());
       } finally {
@@ -138,6 +139,10 @@ public class PipeSinkSubtaskLifeCycle implements AutoCloseable {
         subtask.getDisplayTaskID(),
         runningTaskCount,
         registeredTaskCount);
+  }
+
+  public void awaitFirstExecution() throws InterruptedException {
+    subtask.awaitFirstExecution();
   }
 
   public synchronized void stop() {

@@ -232,17 +232,66 @@ public class PipeSinkSubtaskManager {
     ReplicateProgressDataNodeManager.resetReplicateIndexForIoTV2(pipeName);
   }
 
-  public synchronized void start(
+  public void start(
       final String pipeName, final long creationTime, final String attributeSortedString) {
     final PipeSinkSubtaskKey pipeSinkSubtaskKey =
         new PipeSinkSubtaskKey(pipeName, creationTime, attributeSortedString);
-    if (!pipeSinkSubtaskKey2SubtaskLifeCycleMap.containsKey(pipeSinkSubtaskKey)) {
-      throwNoSuchSubtaskException(pipeSinkSubtaskKey);
+    final List<PipeSinkSubtaskLifeCycle> lifeCycles;
+    synchronized (this) {
+      if (!pipeSinkSubtaskKey2SubtaskLifeCycleMap.containsKey(pipeSinkSubtaskKey)) {
+        throwNoSuchSubtaskException(pipeSinkSubtaskKey);
+      }
+
+      lifeCycles = new ArrayList<>(pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey));
+      startLifeCycles(lifeCycles);
     }
 
-    for (final PipeSinkSubtaskLifeCycle lifeCycle :
-        pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey)) {
-      lifeCycle.start();
+    awaitFirstExecution(lifeCycles);
+  }
+
+  private void startLifeCycles(final List<PipeSinkSubtaskLifeCycle> lifeCycles) {
+    final List<PipeSinkSubtaskLifeCycle> startedLifeCycles = new ArrayList<>();
+    try {
+      for (final PipeSinkSubtaskLifeCycle lifeCycle : lifeCycles) {
+        lifeCycle.start();
+        startedLifeCycles.add(lifeCycle);
+      }
+    } catch (final RuntimeException | Error e) {
+      stopLifeCycles(startedLifeCycles, e);
+      throw e;
+    }
+  }
+
+  private void awaitFirstExecution(final List<PipeSinkSubtaskLifeCycle> lifeCycles) {
+    try {
+      for (final PipeSinkSubtaskLifeCycle lifeCycle : lifeCycles) {
+        lifeCycle.awaitFirstExecution();
+      }
+    } catch (final InterruptedException e) {
+      Thread.currentThread().interrupt();
+      final PipeException failure = new PipeException(e.getMessage(), e);
+      synchronized (this) {
+        stopLifeCycles(lifeCycles, failure);
+      }
+      throw failure;
+    } catch (final RuntimeException | Error e) {
+      synchronized (this) {
+        stopLifeCycles(lifeCycles, e);
+      }
+      throw e;
+    }
+  }
+
+  private void stopLifeCycles(
+      final List<PipeSinkSubtaskLifeCycle> lifeCycles, final Throwable failure) {
+    for (int i = lifeCycles.size() - 1; i >= 0; --i) {
+      try {
+        lifeCycles.get(i).stop();
+      } catch (final RuntimeException | Error stopException) {
+        if (stopException != failure) {
+          failure.addSuppressed(stopException);
+        }
+      }
     }
   }
 
@@ -250,18 +299,22 @@ public class PipeSinkSubtaskManager {
    * @deprecated Use {@link #start(String, long, String)} to identify the pipe explicitly.
    */
   @Deprecated
-  public synchronized void start(final String attributeSortedString) {
-    final PipeSinkSubtaskKey pipeSinkSubtaskKey =
-        getUniquePipeSinkSubtaskKey(attributeSortedString);
-    if (pipeSinkSubtaskKey == null) {
-      throwNoSuchSubtaskException(
-          new PipeSinkSubtaskKey(null, Long.MIN_VALUE, attributeSortedString));
+  public void start(final String attributeSortedString) {
+    final PipeSinkSubtaskKey pipeSinkSubtaskKey;
+    final List<PipeSinkSubtaskLifeCycle> lifeCycles;
+    synchronized (this) {
+      pipeSinkSubtaskKey = getUniquePipeSinkSubtaskKey(attributeSortedString);
+      if (pipeSinkSubtaskKey == null) {
+        throwNoSuchSubtaskException(
+            new PipeSinkSubtaskKey(null, Long.MIN_VALUE, attributeSortedString));
+      }
+      if (!pipeSinkSubtaskKey2SubtaskLifeCycleMap.containsKey(pipeSinkSubtaskKey)) {
+        throwNoSuchSubtaskException(pipeSinkSubtaskKey);
+      }
+      lifeCycles = new ArrayList<>(pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey));
+      startLifeCycles(lifeCycles);
     }
-
-    for (final PipeSinkSubtaskLifeCycle lifeCycle :
-        pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey)) {
-      lifeCycle.start();
-    }
+    awaitFirstExecution(lifeCycles);
   }
 
   public synchronized void stop(

@@ -44,6 +44,14 @@ public class PipeTaskSourceStage extends PipeTaskStage {
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeTaskSourceStage.class);
 
   private final PipeExtractor pipeExtractor;
+  private volatile boolean isStarted;
+  private volatile boolean isClosed;
+  private volatile Throwable startFailure;
+  private volatile Runnable sourceStartedCallback;
+
+  PipeTaskSourceStage(final PipeExtractor pipeExtractor) {
+    this.pipeExtractor = pipeExtractor;
+  }
 
   public PipeTaskSourceStage(
       String pipeName,
@@ -68,11 +76,17 @@ public class PipeTaskSourceStage extends PipeTaskStage {
           new PipeTaskRuntimeConfiguration(
               new PipeTaskSourceRuntimeEnvironment(pipeName, creationTime, regionId, pipeTaskMeta));
       pipeExtractor.customize(sourceParameters, runtimeConfiguration);
-    } catch (Exception e) {
+    } catch (Exception | Error e) {
       try {
         pipeExtractor.close();
-      } catch (Exception closeException) {
+      } catch (Exception | Error closeException) {
+        if (closeException != e) {
+          e.addSuppressed(closeException);
+        }
         LOGGER.warn(DataNodePipeMessages.FAILED_TO_CLOSE_SOURCE_AFTER_FAILED_TO, closeException);
+      }
+      if (e instanceof Error) {
+        throw (Error) e;
       }
       throw new PipeException(e.getMessage(), e);
     }
@@ -85,29 +99,66 @@ public class PipeTaskSourceStage extends PipeTaskStage {
 
   @Override
   public void startSubtask() throws PipeException {
+    final Throwable previousStartFailure = startFailure;
+    if (previousStartFailure != null) {
+      if (previousStartFailure instanceof Error) {
+        throw (Error) previousStartFailure;
+      }
+      throw (PipeException) previousStartFailure;
+    }
     try {
       pipeExtractor.start();
-    } catch (Exception e) {
-      throw new PipeException(e.getMessage(), e);
+      isStarted = true;
+      final Runnable callback = sourceStartedCallback;
+      if (callback != null) {
+        callback.run();
+      }
+    } catch (Exception | Error e) {
+      isStarted = false;
+      try {
+        closeExtractor();
+      } catch (Exception | Error closeException) {
+        if (closeException != e) {
+          e.addSuppressed(closeException);
+        }
+      }
+      if (e instanceof Error) {
+        startFailure = e;
+        throw (Error) e;
+      }
+      startFailure = new PipeException(e.getMessage(), e);
+      throw (PipeException) startFailure;
     }
   }
 
   @Override
   public void stopSubtask() throws PipeException {
-    // Extractor continuously extracts data, so do nothing in stop
+    isStarted = false;
   }
 
   @Override
   public void dropSubtask() throws PipeException {
     try {
-      pipeExtractor.close();
+      closeExtractor();
     } catch (Exception e) {
       throw new PipeException(e.getMessage(), e);
     }
   }
 
+  private void closeExtractor() throws Exception {
+    isStarted = false;
+    if (!isClosed) {
+      isClosed = true;
+      pipeExtractor.close();
+    }
+  }
+
+  public void setSourceStartedCallback(final Runnable sourceStartedCallback) {
+    this.sourceStartedCallback = sourceStartedCallback;
+  }
+
   public EventSupplier getEventSupplier() {
-    return pipeExtractor::supply;
+    return () -> isStarted ? pipeExtractor.supply() : null;
   }
 
   public PipeExtractor getPipeExtractor() {

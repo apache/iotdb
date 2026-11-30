@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.pipe.agent.task.execution.PipeSubtaskScheduler;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.pipe.api.event.Event;
+import org.apache.iotdb.pipe.api.exception.PipeException;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.FutureCallback;
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListeningExecutorService;
@@ -31,7 +32,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -39,6 +43,8 @@ public abstract class PipeSubtask
     implements FutureCallback<Boolean>, Callable<Boolean>, AutoCloseable {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeSubtask.class);
+
+  private static final long FIRST_EXECUTION_TIMEOUT_IN_MS = TimeUnit.MINUTES.toMillis(1);
 
   // Used for identifying the subtask
   protected final String taskID;
@@ -54,6 +60,7 @@ public abstract class PipeSubtask
   protected final AtomicBoolean shouldStopSubmittingSelf = new AtomicBoolean(true);
   protected final AtomicBoolean isClosed = new AtomicBoolean(false);
   protected PipeSubtaskScheduler subtaskScheduler;
+  private volatile CountDownLatch firstExecutionLatch = new CountDownLatch(0);
 
   // For fail-over
   public static final int MAX_RETRY_TIMES = 5;
@@ -74,11 +81,16 @@ public abstract class PipeSubtask
 
   @Override
   public Boolean call() throws Exception {
+    final CountDownLatch currentFirstExecutionLatch = firstExecutionLatch;
     boolean hasAtLeastOneEventProcessed = false;
 
     try {
       // If the scheduler allows to schedule, then try to consume an event
       while (subtaskScheduler.schedule()) {
+        onExecutionStart();
+        if (isSubmittingSelf()) {
+          currentFirstExecutionLatch.countDown();
+        }
         // If the event is consumed successfully, then continue to consume the next event
         // otherwise, stop consuming
         if (!executeOnce()) {
@@ -96,6 +108,29 @@ public abstract class PipeSubtask
     }
 
     return hasAtLeastOneEventProcessed;
+  }
+
+  protected void onExecutionStart() {}
+
+  public final void prepareForStart() {
+    firstExecutionLatch = new CountDownLatch(1);
+  }
+
+  public final void awaitFirstExecution() throws InterruptedException {
+    awaitFirstExecution(FIRST_EXECUTION_TIMEOUT_IN_MS, TimeUnit.MILLISECONDS);
+  }
+
+  public final void awaitFirstExecution(final long timeout, final TimeUnit timeUnit)
+      throws InterruptedException {
+    if (!firstExecutionLatch.await(timeout, timeUnit)) {
+      throw new PipeException(
+          String.format(
+              PipeMessages
+                  .EXCEPTION_TIMED_OUT_AFTER_ARG_MS_WAITING_FOR_THE_FIRST_EXECUTION_OF_SUBTASK_ARG_71E546A8,
+              timeUnit.toMillis(timeout),
+              getDisplayTaskID()),
+          new TimeoutException());
+    }
   }
 
   /** Should be synchronized with {@link PipeSubtask#decreaseReferenceCountAndReleaseLastEvent} */

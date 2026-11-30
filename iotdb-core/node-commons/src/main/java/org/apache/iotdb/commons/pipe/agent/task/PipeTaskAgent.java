@@ -55,6 +55,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
@@ -753,12 +754,31 @@ public abstract class PipeTaskAgent {
       return;
     }
 
+    final List<PipeTask> tasksToStart = new ArrayList<>(pipeTasks.size());
+    final Map<PipeTask, Integer> taskToRegionId = new IdentityHashMap<>();
+    pipeTasks.forEach(
+        (regionId, pipeTask) -> {
+          tasksToStart.add(pipeTask);
+          taskToRegionId.put(pipeTask, regionId);
+        });
+
     // Trigger start() method for each pipe task by parallel stream
     final long startTime = System.currentTimeMillis();
     runPipeTasks(
-        pipeTasks.values(),
-        pipeTask -> pipeTask.registerReceiverRuntimeSessions(pipeName, creationTime));
-    runPipeTasks(pipeTasks.values(), PipeTask::start);
+        tasksToStart, pipeTask -> pipeTask.registerReceiverRuntimeSessions(pipeName, creationTime));
+    runPipeTasks(
+        tasksToStart,
+        pipeTask -> {
+          try {
+            pipeTask.start();
+          } catch (final RuntimeException | Error e) {
+            final Integer regionId = taskToRegionId.get(pipeTask);
+            if (regionId != null) {
+              rollbackPipeTask(regionId, existedPipeMeta.getStaticMeta(), e);
+            }
+            throw e;
+          }
+        });
     LOGGER.info(
         PipeMessages.START_ALL_PIPE_TASKS, pipeName, System.currentTimeMillis() - startTime);
 
@@ -1018,7 +1038,7 @@ public abstract class PipeTaskAgent {
 
     try {
       pipeTask.start();
-    } catch (final Exception e) {
+    } catch (final RuntimeException | Error e) {
       LOGGER.error(
           PipeMessages
               .LOG_FAILED_TO_START_THE_TASK_OF_CONSENSUS_GROUP_ARG_FOR_PIPE_ARG_THE_TASK_IS_DROPPED_AND_WILL_BE_RECREATED_BY_THE_FOLLOWING_META_SYNC_7594577C,
@@ -1029,17 +1049,24 @@ public abstract class PipeTaskAgent {
       // A created task is never started again by the following meta sync. Drop it and remove its
       // task meta so that the meta sync creates and starts the task again instead of keeping it
       // "RUNNING" but dead until the node restarts.
-      rollbackPipeTask(consensusGroupId, pipeStaticMeta);
+      rollbackPipeTask(consensusGroupId, pipeStaticMeta, e);
+      if (e instanceof Error) {
+        throw (Error) e;
+      }
       return;
     }
 
     thawRate(pipeStaticMeta.getPipeName(), pipeStaticMeta.getCreationTime());
   }
 
-  private void rollbackPipeTask(final int consensusGroupId, final PipeStaticMeta pipeStaticMeta) {
+  private void rollbackPipeTask(
+      final int consensusGroupId, final PipeStaticMeta pipeStaticMeta, final Throwable failure) {
     try {
       dropPipeTask(consensusGroupId, pipeStaticMeta);
-    } catch (final Exception e) {
+    } catch (final RuntimeException | Error e) {
+      if (e != failure) {
+        failure.addSuppressed(e);
+      }
       LOGGER.warn(
           PipeMessages
               .LOG_FAILED_TO_DROP_THE_TASK_OF_CONSENSUS_GROUP_ARG_FOR_PIPE_ARG_AFTER_IT_FAILED_TO_START_394297EC,
