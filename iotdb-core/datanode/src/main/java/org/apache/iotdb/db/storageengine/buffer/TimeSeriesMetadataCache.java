@@ -331,8 +331,8 @@ public class TimeSeriesMetadataCache {
    * returns with an empty statistics count, is absent from the file and is remembered with a
    * negative cache entry, so a later query does not walk its leaf group again.
    *
-   * <p>Offset-addressed external TsFiles may not have a bloom filter that covers their series, so
-   * bloom filtering is skipped for them and the reader settles every requested measurement.
+   * <p>External TsFiles bypass the metadata cache. When a bloom filter is available, it filters the
+   * requested measurements before the reader uses the supplied device index offset.
    *
    * <p>The returned map holds copies of the cached (or freshly read) metadata, so the caller may
    * apply {@code setModified} and {@code setChunkMetadataLoader} without corrupting cached entries.
@@ -340,8 +340,8 @@ public class TimeSeriesMetadataCache {
    * whole device before the value columns are checked.
    *
    * @param requested selected measurements, including the time column ({@code ""})
-   * @param deviceMetadataIndexNodeOffset non-null for external tsfiles, which address the device
-   *     metadata index by offset; bloom filtering is skipped in that case
+   * @param deviceMetadataIndexNodeOffset device metadata index offsets, or null to look up the
+   *     device by ID
    * @return null if the time column is absent or empty; otherwise a map containing every requested
    *     measurement, with null for each absent or empty value column
    */
@@ -387,7 +387,7 @@ public class TimeSeriesMetadataCache {
           cachePhaseEndTime = nanoTime();
           return null;
         }
-        if (cachedTime == null && deviceMetadataIndexNodeOffset == null) {
+        if (cachedTime == null) {
           long bloomFilterStartTime = nanoTime();
           bloomFilter =
               loadBloomFilter(
@@ -413,7 +413,7 @@ public class TimeSeriesMetadataCache {
         if (deviceName == null) {
           deviceName = device.toString();
         }
-        if (cachedTime != null && deviceMetadataIndexNodeOffset == null) {
+        if (cachedTime != null) {
           long bloomFilterStartTime = nanoTime();
           bloomFilter =
               loadBloomFilter(
@@ -483,22 +483,19 @@ public class TimeSeriesMetadataCache {
 
       // cache disabled or external tsfiles: nothing was resolved from the cache
       pending.addAll(requested);
-      // offset-addressed external files may not have a bloom filter that covers their series
-      if (deviceMetadataIndexNodeOffset == null) {
-        long bloomFilterStartTime = nanoTime();
-        BloomFilter bloomFilter =
-            loadBloomFilter(
-                filePath, tsFileID, queryContext, debug, bloomFilterIoSizeRecorder, externalTsFile);
-        loadBloomFilterTime = nanoTime() - bloomFilterStartTime;
-        if (bloomFilter != null) {
-          String devicePrefix = device.toString() + IoTDBConstant.PATH_SEPARATOR;
-          if (!bloomFilter.contains(devicePrefix)) {
-            lookupCount = 1;
-            return null;
-          }
-          bloomAbsentMeasurements(
-              tsFileID, device, pending, result, bloomFilter, devicePrefix, debug);
+      long bloomFilterStartTime = nanoTime();
+      BloomFilter bloomFilter =
+          loadBloomFilter(
+              filePath, tsFileID, queryContext, debug, bloomFilterIoSizeRecorder, externalTsFile);
+      loadBloomFilterTime = nanoTime() - bloomFilterStartTime;
+      if (bloomFilter != null) {
+        String devicePrefix = device.toString() + IoTDBConstant.PATH_SEPARATOR;
+        if (!bloomFilter.contains(devicePrefix)) {
+          lookupCount = 1;
+          return null;
         }
+        bloomAbsentMeasurements(
+            tsFileID, device, pending, result, bloomFilter, devicePrefix, debug);
       }
       if (pending.isEmpty()) {
         return null;

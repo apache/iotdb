@@ -380,15 +380,13 @@ public class FileLoaderUtils {
       } else {
         List<TimeseriesMetadata> valueTimeSeriesMetadataList =
             new ArrayList<>(valueMeasurementList.size());
+        boolean hasValueColumn = false;
         for (String measurement : valueMeasurementList) {
-          valueTimeSeriesMetadataList.add(metadata.get(measurement));
+          TimeseriesMetadata valueColumn = metadata.get(measurement);
+          valueTimeSeriesMetadataList.add(valueColumn);
+          hasValueColumn |= valueColumn != null;
         }
-        // if all the queried aligned sensors do not exist, skip the device in this file
-        boolean exist = false;
-        for (TimeseriesMetadata valueColumn : valueTimeSeriesMetadataList) {
-          exist = (exist || (valueColumn != null));
-        }
-        if (!ignoreAllNullRows || exist) {
+        if (!ignoreAllNullRows || hasValueColumn) {
           alignedTimeSeriesMetadata =
               setModifications(
                   resource,

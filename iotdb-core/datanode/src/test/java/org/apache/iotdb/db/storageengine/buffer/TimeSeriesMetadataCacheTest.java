@@ -29,6 +29,7 @@ import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResourceStatus;
 import org.apache.iotdb.db.utils.EnvironmentUtils;
 
+import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.exception.write.WriteProcessException;
 import org.apache.tsfile.file.metadata.ChunkMetadata;
@@ -1150,35 +1151,43 @@ public class TimeSeriesMetadataCacheTest {
   }
 
   @Test
-  public void testExternalTsFileReadsAllRequestedMeasurements() throws Exception {
+  public void testExternalTsFileFiltersMeasurementsBeforeOffsetRead() throws Exception {
     TimeSeriesMetadataCache cache = TimeSeriesMetadataCache.getInstance();
     BloomFilterCache bloomFilterCache = BloomFilterCache.getInstance();
     File file = new File("target/external-cache-disabled.tsfile");
     file.delete();
     IDeviceID deviceID = Factory.DEFAULT_FACTORY.create("root.external.d1");
     try (TsFileWriter writer = new TsFileWriter(file)) {
-      writer.registerAlignedTimeseries(
-          deviceID,
-          Arrays.asList(
-              new MeasurementSchema("s1", TSDataType.INT32),
-              new MeasurementSchema("s2", TSDataType.INT32)));
-      for (int time = 0; time < 3; time++) {
-        TSRecord record = new TSRecord(deviceID, time);
-        record.addPoint("s1", time);
-        record.addPoint("s2", time);
-        writer.writeRecord(record);
+      // Make the absent name sort into a different leaf group from the selected columns.
+      List<IMeasurementSchema> schemas = new ArrayList<>();
+      TSRecord record = new TSRecord(deviceID, 1);
+      int degree = TSFileDescriptor.getInstance().getConfig().getMaxDegreeOfIndexNode();
+      for (int i = 0; i <= degree; i++) {
+        String measurement = "s" + i;
+        schemas.add(new MeasurementSchema(measurement, TSDataType.INT32));
+        record.addPoint(measurement, i);
       }
+      writer.registerAlignedTimeseries(deviceID, schemas);
+      writer.writeRecord(record);
     }
     cache.clear();
     bloomFilterCache.clear();
     long[] offset;
+    Set<String> present = new HashSet<>(Arrays.asList("", "s0", "s1"));
+    String absent = "zz_missing";
+    IDeviceID missingDevice = Factory.DEFAULT_FACTORY.create("root.external.absent");
+    AtomicLong expectedMetadataBytes = new AtomicLong();
     try (TsFileSequenceReader reader = new TsFileSequenceReader(file.getAbsolutePath())) {
       LazyTsFileDeviceIterator iterator = new LazyTsFileDeviceIterator(reader);
       assertTrue(iterator.hasNext());
       iterator.next();
       offset = iterator.getCurrentDeviceMeasurementNodeOffset();
+      BloomFilter filter = reader.readBloomFilter();
+      assertFalse(filter.contains(deviceID + "." + absent));
+      assertFalse(filter.contains(missingDevice + "."));
+      reader.readTimeseriesMetadataForMeasurements(
+          deviceID, offset, present, false, expectedMetadataBytes::addAndGet);
     }
-    // external tsfiles bypass the metadata cache: every requested measurement must still be read
     TsFileResource resource = new TsFileResource(file);
     resource.setStatusForTest(TsFileResourceStatus.NORMAL);
     String filePath = file.getAbsolutePath();
@@ -1188,7 +1197,13 @@ public class TimeSeriesMetadataCacheTest {
     EnvironmentUtils.TEST_QUERY_FI_CONTEXT.setQueryDataSourceType(
         QueryDataSourceType.EXTERNAL_TSFILE_SCAN);
     try {
-      Set<String> allSensors = new HashSet<>(Arrays.asList("", "s1", "s2"));
+      Set<String> allSensors = new HashSet<>(present);
+      allSensors.add(absent);
+      AtomicLong actualMetadataBytes =
+          EnvironmentUtils.TEST_QUERY_FI_CONTEXT
+              .getQueryStatistics()
+              .getLoadTimeSeriesMetadataActualIOSize();
+      long bytesBefore = actualMetadataBytes.get();
       Map<String, TimeseriesMetadata> result =
           cache.getTimeseriesMetadata(
               filePath,
@@ -1200,10 +1215,13 @@ public class TimeSeriesMetadataCacheTest {
               EnvironmentUtils.TEST_QUERY_FI_CONTEXT,
               offset);
       assertEquals(allSensors.size(), result.size());
-      for (String measurement : allSensors) {
+      for (String measurement : present) {
         assertNotNull(measurement, result.get(measurement));
         assertEquals(measurement, result.get(measurement).getMeasurementId());
       }
+      assertNull(result.get(absent));
+      // Filtering before the offset read avoids the entire extra leaf group for the absent name.
+      assertEquals(expectedMetadataBytes.get(), actualMetadataBytes.get() - bytesBefore);
       long lookupsBefore =
           EnvironmentUtils.TEST_QUERY_FI_CONTEXT
               .getQueryStatistics()
@@ -1213,7 +1231,7 @@ public class TimeSeriesMetadataCacheTest {
           cache.getTimeseriesMetadata(
               filePath,
               resource.getTsFileID(),
-              Factory.DEFAULT_FACTORY.create("root.external.missing"),
+              missingDevice,
               allSensors,
               true,
               false,
