@@ -363,19 +363,23 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     final AtomicInteger safeFrontierSnapshots = new AtomicInteger();
     doAnswer(
             invocation -> {
-              final Object snapshot = invocation.callRealMethod();
-              if (safeFrontierSnapshots.getAndIncrement() == 0) {
+              final int snapshot = safeFrontierSnapshots.getAndIncrement();
+              final Object result = invocation.callRealMethod();
+              if (snapshot == 0) {
+                tracker.recordAppliedProgress(5000, 1, 0);
+              } else if (snapshot == 1) {
                 tracker.recordAppliedProgress(0, 5, 1);
               }
-              return snapshot;
+              return result;
             })
         .when(tracker)
         .snapshotSafeFrontiers();
+    tracker.recordAppliedProgress(4000, 1, 0);
 
     for (int round = 0; round < 10; round++) {
       assertEquals(PrefetchRoundResult.Type.RESCHEDULE_LATER, queue.drivePrefetchOnce().getType());
     }
-    assertTrue(safeFrontierSnapshots.get() >= 20);
+    assertEquals(3, safeFrontierSnapshots.get());
     assertEquals(0, conversions.get());
     assertEquals(0L, queue.getRetainedTabletBytes());
     assertNull(queue.poll("consumer"));

@@ -40,12 +40,15 @@ public class WriterSafeFrontierTracker {
 
   private final Map<Integer, WriterFrontierState> states = new HashMap<>();
   private volatile long effectiveSafePtVersion;
+  private volatile long safeFrontierVersion;
 
   public synchronized void recordAppliedProgress(
       final long physicalTime, final int writerNodeId, final long appliedLocalSeq) {
-    final WriterFrontierState state =
-        states.computeIfAbsent(writerNodeId, ignored -> new WriterFrontierState());
-    state.appliedLocalSeq = Math.max(state.appliedLocalSeq, appliedLocalSeq);
+    final WriterFrontierState state = getOrCreateWriterState(writerNodeId);
+    if (appliedLocalSeq > state.appliedLocalSeq) {
+      state.appliedLocalSeq = appliedLocalSeq;
+      safeFrontierVersion++;
+    }
     long effectiveSafePt = Math.max(state.effectiveSafePt, physicalTime);
     if (state.hasPendingSafeTime() && state.appliedLocalSeq >= state.pendingSafeLocalSeq) {
       effectiveSafePt = Math.max(effectiveSafePt, state.pendingSafePhysicalTime);
@@ -59,8 +62,7 @@ public class WriterSafeFrontierTracker {
     if (safePhysicalTime <= 0) {
       return;
     }
-    final WriterFrontierState state =
-        states.computeIfAbsent(writerNodeId, ignored -> new WriterFrontierState());
+    final WriterFrontierState state = getOrCreateWriterState(writerNodeId);
     if (state.appliedLocalSeq >= barrierLocalSeq) {
       advanceEffectiveSafePt(state, safePhysicalTime);
       state.clearPendingSafeTime();
@@ -122,11 +124,26 @@ public class WriterSafeFrontierTracker {
     return effectiveSafePtVersion;
   }
 
+  public long getSafeFrontierVersion() {
+    return safeFrontierVersion;
+  }
+
+  private WriterFrontierState getOrCreateWriterState(final int writerNodeId) {
+    WriterFrontierState state = states.get(writerNodeId);
+    if (state == null) {
+      state = new WriterFrontierState();
+      states.put(writerNodeId, state);
+      safeFrontierVersion++;
+    }
+    return state;
+  }
+
   private void advanceEffectiveSafePt(
       final WriterFrontierState state, final long safePhysicalTime) {
     if (safePhysicalTime > state.effectiveSafePt) {
       state.effectiveSafePt = safePhysicalTime;
       effectiveSafePtVersion++;
+      safeFrontierVersion++;
     }
   }
 

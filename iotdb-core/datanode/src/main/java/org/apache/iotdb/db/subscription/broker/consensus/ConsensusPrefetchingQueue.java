@@ -410,6 +410,8 @@ public class ConsensusPrefetchingQueue {
   // converting or retaining their Tablets, so a long writer prefix cannot exhaust the memory
   // needed to find an older record from another writer.
   private final Map<Integer, WriterReplayState> orderedWriterReplay = new ConcurrentHashMap<>();
+  private Map<Integer, SafeFrontier> safeFrontierSnapshot;
+  private long safeFrontierSnapshotVersion = Long.MIN_VALUE;
   private long orderedReplayStartSearchIndex = Long.MIN_VALUE;
   private int orderedWriterRoundRobinStart;
   private final AtomicLong orderedRequestBytes = new AtomicLong();
@@ -2111,8 +2113,7 @@ public class ConsensusPrefetchingQueue {
         lingerBatch.reset();
       }
     }
-    final Map<Integer, SafeFrontier> initialSafeFrontiers =
-        serverImpl.getWriterSafeFrontierTracker().snapshotSafeFrontiers();
+    final Map<Integer, SafeFrontier> initialSafeFrontiers = refreshSafeFrontierSnapshot();
     replayActiveWriterNodeIds.forEach(this::getOrCreateWriterReplay);
     initialSafeFrontiers.keySet().forEach(this::getOrCreateWriterReplay);
     recoveryWriterProgressByWriter.keySet().forEach(id -> getOrCreateWriterReplay(id.getNodeId()));
@@ -2148,8 +2149,7 @@ public class ConsensusPrefetchingQueue {
       if (orderedWriterReplay.size() != writerCount && remainingEntryBudget[0] > 0) {
         continue;
       }
-      final Map<Integer, SafeFrontier> safeFrontiers =
-          serverImpl.getWriterSafeFrontierTracker().snapshotSafeFrontiers();
+      final Map<Integer, SafeFrontier> safeFrontiers = refreshSafeFrontierSnapshot();
       final int writerCountBeforeFrontierRefresh = orderedWriterReplay.size();
       safeFrontiers.keySet().forEach(this::getOrCreateWriterReplay);
       if (orderedWriterReplay.size() != writerCountBeforeFrontierRefresh
@@ -2190,6 +2190,10 @@ public class ConsensusPrefetchingQueue {
                   : Long.MIN_VALUE;
           frontiers.add(WriterFrontier.forBarrier(writerNodeId, safePt));
         }
+      }
+      if (safeFrontierSnapshotVersion
+          != serverImpl.getWriterSafeFrontierTracker().getSafeFrontierVersion()) {
+        return PrefetchRoundResult.rescheduleAfter(WRITER_BARRIER_RETRY_SLEEP_MS);
       }
       final WriterFrontier next = frontiers.peek();
       if (Objects.isNull(next) || next.isBarrier) {
@@ -2316,6 +2320,16 @@ public class ConsensusPrefetchingQueue {
                   Objects.nonNull(recovered) ? recovered.getLocalSeq() : 0L,
                   Objects.nonNull(materialized) ? materialized.getLocalSeq() : 0L));
         });
+  }
+
+  private Map<Integer, SafeFrontier> refreshSafeFrontierSnapshot() {
+    final WriterSafeFrontierTracker tracker = serverImpl.getWriterSafeFrontierTracker();
+    final long version = tracker.getSafeFrontierVersion();
+    if (Objects.isNull(safeFrontierSnapshot) || safeFrontierSnapshotVersion != version) {
+      safeFrontierSnapshot = tracker.snapshotSafeFrontiers();
+      safeFrontierSnapshotVersion = version;
+    }
+    return safeFrontierSnapshot;
   }
 
   private boolean fillOrderedWriterHead(
