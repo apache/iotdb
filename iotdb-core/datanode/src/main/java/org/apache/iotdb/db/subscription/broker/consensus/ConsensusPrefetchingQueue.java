@@ -30,6 +30,7 @@ import org.apache.iotdb.consensus.iot.IoTConsensusServerImpl;
 import org.apache.iotdb.consensus.iot.SubscriptionWalRetentionPolicy;
 import org.apache.iotdb.consensus.iot.WriterSafeFrontierTracker;
 import org.apache.iotdb.consensus.iot.WriterSafeFrontierTracker.SafeFrontier;
+import org.apache.iotdb.consensus.iot.WriterSafeFrontierTracker.SafeFrontierSnapshot;
 import org.apache.iotdb.consensus.iot.log.ConsensusReqReader;
 import org.apache.iotdb.consensus.iot.logdispatcher.IoTConsensusMemoryManager;
 import org.apache.iotdb.consensus.iot.subscription.SubscriptionQueueAdmission;
@@ -2161,6 +2162,7 @@ public class ConsensusPrefetchingQueue {
       }
 
       final PriorityQueue<WriterFrontier> frontiers = new PriorityQueue<>();
+      boolean releasedRetiredWriter = false;
       for (final Map.Entry<Integer, WriterReplayState> writer : orderedWriterReplay.entrySet()) {
         final int writerNodeId = writer.getKey();
         final WriterReplayState state = writer.getValue();
@@ -2182,6 +2184,7 @@ public class ConsensusPrefetchingQueue {
           if (!isWriterRuntimeActive(replayActiveWriterNodeIds, writerNodeId)
               && state.caughtUp
               && !hasUnreadAppliedProgress) {
+            releasedRetiredWriter = true;
             continue;
           }
           final long safePt =
@@ -2191,9 +2194,11 @@ public class ConsensusPrefetchingQueue {
           frontiers.add(WriterFrontier.forBarrier(writerNodeId, safePt));
         }
       }
-      if (safeFrontierSnapshotVersion
-          != serverImpl.getWriterSafeFrontierTracker().getSafeFrontierVersion()) {
-        return PrefetchRoundResult.rescheduleAfter(WRITER_BARRIER_RETRY_SLEEP_MS);
+      if (releasedRetiredWriter
+          && safeFrontierSnapshotVersion
+              != serverImpl.getWriterSafeFrontierTracker().getSafeFrontierVersion()) {
+        refreshSafeFrontierSnapshot();
+        continue;
       }
       final WriterFrontier next = frontiers.peek();
       if (Objects.isNull(next) || next.isBarrier) {
@@ -2326,8 +2331,9 @@ public class ConsensusPrefetchingQueue {
     final WriterSafeFrontierTracker tracker = serverImpl.getWriterSafeFrontierTracker();
     final long version = tracker.getSafeFrontierVersion();
     if (Objects.isNull(safeFrontierSnapshot) || safeFrontierSnapshotVersion != version) {
-      safeFrontierSnapshot = tracker.snapshotSafeFrontiers();
-      safeFrontierSnapshotVersion = version;
+      final SafeFrontierSnapshot snapshot = tracker.snapshotSafeFrontiersWithVersion();
+      safeFrontierSnapshot = snapshot.getSafeFrontiers();
+      safeFrontierSnapshotVersion = snapshot.getVersion();
     }
     return safeFrontierSnapshot;
   }

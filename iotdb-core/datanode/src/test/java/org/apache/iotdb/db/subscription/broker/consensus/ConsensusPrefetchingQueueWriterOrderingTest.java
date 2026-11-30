@@ -344,6 +344,36 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
   }
 
   @Test
+  public void testLeaderOnlyReplayContinuesAfterProgressWithoutRetiredWriterRelease()
+      throws Exception {
+    newQueue(
+        mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(ConsensusRegionRuntimeState.leaderOnly(2, 1, true));
+    assertTrue(pending().offer(request(1, 1, 2000)));
+
+    final AtomicInteger safeFrontierSnapshots = new AtomicInteger();
+    doAnswer(
+            invocation -> {
+              final int snapshot = safeFrontierSnapshots.getAndIncrement();
+              final Object result = invocation.callRealMethod();
+              if (snapshot == 0) {
+                tracker.recordAppliedProgress(1000, 1, 1);
+              } else if (snapshot == 1) {
+                tracker.recordAppliedProgress(1000, 1, 2);
+              }
+              return result;
+            })
+        .when(tracker)
+        .snapshotSafeFrontiersWithVersion();
+
+    queue.drivePrefetchOnce();
+
+    assertEvent(1, 2000);
+    assertNull(queue.poll("consumer"));
+    assertEquals(1, conversions.get());
+  }
+
+  @Test
   public void testLeaderOnlyReplayWaitsForUnreadRetiredWriterUntilWalVisibility() throws Exception {
     final File directory = temporaryFolder.newFolder("leader-only-unseen-writer-wal");
     newQueue(walNode(directory, 1), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
@@ -373,7 +403,7 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
               return result;
             })
         .when(tracker)
-        .snapshotSafeFrontiers();
+        .snapshotSafeFrontiersWithVersion();
     tracker.recordAppliedProgress(4000, 1, 0);
 
     for (int round = 0; round < 10; round++) {

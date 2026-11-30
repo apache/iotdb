@@ -180,6 +180,16 @@ public class WriterSafeFrontierTracker {
     return Collections.unmodifiableMap(snapshot);
   }
 
+  public synchronized SafeFrontierSnapshot snapshotSafeFrontiersWithVersion() {
+    final Map<Integer, SafeFrontier> snapshot = new HashMap<>();
+    for (final Map.Entry<Integer, WriterFrontierState> entry : states.entrySet()) {
+      snapshot.put(
+          entry.getKey(),
+          new SafeFrontier(entry.getValue().effectiveSafePt, entry.getValue().appliedLocalSeq));
+    }
+    return new SafeFrontierSnapshot(safeFrontierVersion, Collections.unmodifiableMap(snapshot));
+  }
+
   public static final class SafeFrontier {
     private final long physicalTime;
     private final long localSeq;
@@ -195,6 +205,25 @@ public class WriterSafeFrontierTracker {
 
     public long getLocalSeq() {
       return localSeq;
+    }
+  }
+
+  public static final class SafeFrontierSnapshot {
+    private final long version;
+    private final Map<Integer, SafeFrontier> safeFrontiers;
+
+    private SafeFrontierSnapshot(
+        final long version, final Map<Integer, SafeFrontier> safeFrontiers) {
+      this.version = version;
+      this.safeFrontiers = safeFrontiers;
+    }
+
+    public long getVersion() {
+      return version;
+    }
+
+    public Map<Integer, SafeFrontier> getSafeFrontiers() {
+      return safeFrontiers;
     }
   }
 

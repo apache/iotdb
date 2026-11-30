@@ -47,6 +47,20 @@ public class WriterSafeFrontierTrackerTest {
   }
 
   @Test
+  public void testSafeFrontierSnapshotIncludesAtomicVersion() {
+    final WriterSafeFrontierTracker tracker = new WriterSafeFrontierTracker();
+    tracker.recordAppliedProgress(100L, 7, 10L);
+
+    final WriterSafeFrontierTracker.SafeFrontierSnapshot snapshot =
+        tracker.snapshotSafeFrontiersWithVersion();
+    assertEquals(tracker.getSafeFrontierVersion(), snapshot.getVersion());
+    assertEquals(10L, snapshot.getSafeFrontiers().get(7).getLocalSeq());
+
+    tracker.recordAppliedProgress(125L, 7, 20L);
+    assertEquals(10L, snapshot.getSafeFrontiers().get(7).getLocalSeq());
+  }
+
+  @Test
   public void testPendingWriterSafeTimeBarrierPromotesWhenBarrierIsApplied() {
     final WriterSafeFrontierTracker tracker = new WriterSafeFrontierTracker();
 
