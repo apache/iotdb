@@ -103,7 +103,7 @@ public enum TopicProperty {
         (key, value) -> {
           final TopicProperty property = fromKey(key);
           return value != null
-                  && TopicConstant.NOW_TIME_VALUE.equals(value.trim())
+                  && TopicConstant.NOW_TIME_VALUE.equalsIgnoreCase(value.trim())
                   && (property == START_TIME || property == END_TIME)
               ? currentTime
               : value;

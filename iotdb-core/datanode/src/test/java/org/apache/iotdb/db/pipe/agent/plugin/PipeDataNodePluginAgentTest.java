@@ -218,6 +218,10 @@ public class PipeDataNodePluginAgentTest {
     Assert.assertEquals(" CUSTOM-PLUGIN ", normalizedCustomParameters.getString("source"));
     Assert.assertEquals(
         " Mixed Value ", normalizedCustomParameters.getAttribute().get(" Custom.Option "));
+    final PipeParameters renormalizedCustomParameters =
+        PipePluginAgent.normalizeSourceParameters(normalizedCustomParameters);
+    Assert.assertEquals(
+        normalizedCustomParameters.getAttribute(), renormalizedCustomParameters.getAttribute());
     final PipeParameters existingBuiltInSourceParameters =
         new PipeParameters(Map.of("source", "iotdb-extractor"));
     final PipeParameters updatedBuiltInSourceParameters =
