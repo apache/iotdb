@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.consensus.DataRegionId;
 import org.apache.iotdb.commons.service.metric.MetricService;
 import org.apache.iotdb.commons.service.metric.enums.Metric;
 import org.apache.iotdb.commons.service.metric.enums.Tag;
+import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.iotdb.db.storageengine.dataregion.flush.FlushManager;
@@ -482,9 +483,6 @@ public class WritingMetrics implements IMetricSet {
   private Counter manualFlushMemtableCounter = DoNothingMetricManager.DO_NOTHING_COUNTER;
   private Counter memControlFlushMemtableCounter = DoNothingMetricManager.DO_NOTHING_COUNTER;
 
-  /** Weight of the newest sample of the decaying mean used as a pre-allocation hint. */
-  private static final double RECENT_MEAN_WEIGHT = 0.25d;
-
   // Node-wide mean for observability; the pre-allocation hint uses the decaying mean below.
   private final DoubleAdder avgSeriesPointNumSum = new DoubleAdder();
   private final LongAdder flushedMemTableCount = new LongAdder();
@@ -915,13 +913,13 @@ public class WritingMetrics implements IMetricSet {
 
   /** Lock-free exponential moving average update. */
   private static void updateRecentMean(AtomicLong targetBits, double sample) {
+    // Read the weight once per update, so a hot reload cannot mix two weights in one step.
+    double alpha = IoTDBDescriptor.getInstance().getConfig().getTvListPreallocationEwmaWeight();
+    double beta = 1.0d - alpha;
     while (true) {
       long previousBits = targetBits.get();
       double previous = Double.longBitsToDouble(previousBits);
-      double next =
-          previousBits == 0L
-              ? sample
-              : RECENT_MEAN_WEIGHT * sample + (1.0d - RECENT_MEAN_WEIGHT) * previous;
+      double next = previousBits == 0L ? sample : alpha * sample + beta * previous;
       if (targetBits.compareAndSet(previousBits, Double.doubleToRawLongBits(next))) {
         return;
       }

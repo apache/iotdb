@@ -118,6 +118,29 @@ public class WritingMetricsTest {
     }
   }
 
+  /** The EWMA weight is read per update, so a hot reload changes the following samples. */
+  @Test
+  public void testPreallocationEwmaWeightIsHotReloadable() {
+    double originalWeight =
+        IoTDBDescriptor.getInstance().getConfig().getTvListPreallocationEwmaWeight();
+    DataRegionId region = new DataRegionId(41);
+    WRITING_METRICS.createFlushingMemTableStatusMetrics(region);
+    try {
+      IoTDBDescriptor.getInstance().getConfig().setTvListPreallocationEwmaWeight(1.0d);
+      WRITING_METRICS.recordFlushingMemTableStatus(region, 100, 1, 100, 100);
+      assertEquals(100, WRITING_METRICS.getRecentAvgSeriesPointNum(region.getId()), 1e-9);
+      WRITING_METRICS.recordFlushingMemTableStatus(region, 100, 1, 300, 300);
+      assertEquals(300, WRITING_METRICS.getRecentAvgSeriesPointNum(region.getId()), 1e-9);
+
+      IoTDBDescriptor.getInstance().getConfig().setTvListPreallocationEwmaWeight(0.25d);
+      WRITING_METRICS.recordFlushingMemTableStatus(region, 100, 1, 100, 100);
+      assertEquals(250, WRITING_METRICS.getRecentAvgSeriesPointNum(region.getId()), 1e-9);
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setTvListPreallocationEwmaWeight(originalWeight);
+      WRITING_METRICS.removeFlushingMemTableStatusMetrics(region);
+    }
+  }
+
   private Histogram getAverageSeriesPointHistogram(DataRegionId dataRegionId) {
     return METRIC_SERVICE.getOrCreateHistogram(
         Metric.FLUSHING_MEM_TABLE_STATUS.toString(),

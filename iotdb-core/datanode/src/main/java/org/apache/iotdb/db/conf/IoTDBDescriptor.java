@@ -2138,6 +2138,10 @@ public class IoTDBDescriptor {
     if (enableBlockPreallocation != null) {
       conf.setEnableTVListBlockPreallocation(Boolean.parseBoolean(enableBlockPreallocation.trim()));
     }
+    String ewmaWeight = properties.getProperty("tvlist_preallocation_ewma_weight");
+    if (ewmaWeight != null) {
+      conf.setTvListPreallocationEwmaWeight(Double.parseDouble(ewmaWeight.trim()));
+    }
   }
 
   // timed flush memtable
