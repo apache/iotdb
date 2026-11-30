@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeType;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
+import org.apache.iotdb.consensus.common.request.IndexedConsensusRequest;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertRowNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.RelationalInsertRowNode;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALByteBufferForTest;
@@ -39,8 +40,55 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 
 public class InsertRowNodeSerdeTest {
+
+  // The pre-lock snapshot is consumed once, while later serialization observes the current node.
+  @Test
+  public void testInsertRequestUsesPreSerializedBuffer() throws IllegalPathException {
+    InsertRowNode insertRowNode = getInsertRowNodeWithStringValue();
+    InsertRowNode expectedRequest =
+        (InsertRowNode) PlanNodeType.deserialize(insertRowNode.serializeToByteBuffer());
+    long sourceMemorySize = insertRowNode.getMemorySize();
+    insertRowNode.prepareForConsensusWrite();
+    long queuedMemorySize = insertRowNode.getMemorySize();
+    IndexedConsensusRequest request =
+        new IndexedConsensusRequest(1L, 1L, Collections.singletonList(insertRowNode));
+
+    Assert.assertFalse(request.hasDeferredRequests());
+    Assert.assertTrue(request.getSerializedRequests().isEmpty());
+    Assert.assertTrue(queuedMemorySize > sourceMemorySize);
+    Assert.assertEquals(queuedMemorySize, request.getQueueReservedMemorySize());
+
+    insertRowNode.setDataTypes(
+        new TSDataType[] {
+          TSDataType.DOUBLE,
+          TSDataType.FLOAT,
+          TSDataType.INT64,
+          TSDataType.INT32,
+          TSDataType.BOOLEAN,
+        });
+    insertRowNode.setValues(new Object[] {1.0, 2.0f, 10000L, 100, false});
+    insertRowNode.setNeedInferType(false);
+    request.buildSerializedRequests();
+
+    Assert.assertEquals(
+        expectedRequest,
+        PlanNodeType.deserialize(request.getSerializedRequests().get(0).duplicate()));
+    Assert.assertEquals(
+        insertRowNode, PlanNodeType.deserialize(insertRowNode.serializeToByteBuffer()));
+    Assert.assertEquals(queuedMemorySize, request.getRetainedMemorySize());
+    Assert.assertEquals(queuedMemorySize, request.getQueueReservedMemorySize());
+
+    insertRowNode.finishConsensusWrite();
+
+    Assert.assertTrue(insertRowNode.isSerializationDeferred());
+    Assert.assertEquals(queuedMemorySize, request.getQueueReservedMemorySize());
+    Assert.assertEquals(
+        expectedRequest,
+        PlanNodeType.deserialize(request.getSerializedRequests().get(0).duplicate()));
+  }
 
   @Test
   public void testSerializeAndDeserialize() throws IllegalPathException {

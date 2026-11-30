@@ -93,6 +93,9 @@ public abstract class InsertNode extends SearchNode {
 
   protected long memorySize;
 
+  private ByteBuffer preSerializedBuffer;
+  private boolean preparedForConsensusWrite;
+
   private static final DeviceIDFactory deviceIDFactory = DeviceIDFactory.getInstance();
 
   protected InsertNode(PlanNodeId id) {
@@ -298,7 +301,16 @@ public abstract class InsertNode extends SearchNode {
   }
 
   @Override
-  public ByteBuffer serializeToByteBuffer() {
+  public synchronized ByteBuffer serializeToByteBuffer() {
+    if (preSerializedBuffer != null) {
+      final ByteBuffer buffer = preSerializedBuffer;
+      preSerializedBuffer = null;
+      return buffer;
+    }
+    return serializeToByteBufferUncached();
+  }
+
+  private ByteBuffer serializeToByteBufferUncached() {
     try (final PublicBAOS byteArrayOutputStream = new PublicBAOS(serializeToByteBufferSize());
         final DataOutputStream outputStream = new DataOutputStream(byteArrayOutputStream)) {
       serialize(outputStream);
@@ -562,7 +574,33 @@ public abstract class InsertNode extends SearchNode {
     if (memorySize == 0) {
       memorySize = InsertNodeMemoryEstimator.sizeOf(this);
     }
-    return memorySize;
+    return memorySize + getPreSerializedBufferMemorySize();
+  }
+
+  protected long getPreSerializedBufferMemorySize() {
+    return preSerializedBuffer == null ? 0 : preSerializedBuffer.capacity();
+  }
+
+  @Override
+  public synchronized void prepareForConsensusWrite() {
+    if (!preparedForConsensusWrite) {
+      // Cache the source request's size before the pre-serialized buffer is retained by this node.
+      getMemorySize();
+      preSerializedBuffer = serializeToByteBufferUncached();
+      preparedForConsensusWrite = true;
+    }
+  }
+
+  @Override
+  public synchronized void finishConsensusWrite() {
+    preSerializedBuffer = null;
+    preparedForConsensusWrite = false;
+  }
+
+  /** IoTConsensus prepares insert bytes before acquiring its per-region state machine lock. */
+  @Override
+  public boolean isSerializationDeferred() {
+    return !preparedForConsensusWrite;
   }
 
   public abstract void checkDataType(AbstractMemTable memTable)

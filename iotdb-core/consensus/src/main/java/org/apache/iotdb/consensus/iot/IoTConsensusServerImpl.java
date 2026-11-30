@@ -290,12 +290,16 @@ public class IoTConsensusServerImpl {
    */
   public TSStatus write(IConsensusRequest request) {
     long consensusWriteStartTime = System.nanoTime();
+    request.prepareForConsensusWrite();
+    long stateMachineLockWaitStartTime = System.nanoTime();
     stateMachineLock.lock();
+    IndexedConsensusRequest requestToSerialize = null;
+    boolean recordConsensusWriteTime = false;
     try {
       long getStateMachineLockTime = System.nanoTime();
       // statistic the time of acquiring stateMachine lock
       ioTConsensusServerMetrics.recordGetStateMachineLockTime(
-          getStateMachineLockTime - consensusWriteStartTime);
+          getStateMachineLockTime - stateMachineLockWaitStartTime);
       if (needBlockWrite()) {
         logger.info(IoTConsensusMessages.THROTTLE_DOWN, getSearchIndex(), getMinSyncIndex());
         try {
@@ -345,6 +349,7 @@ public class IoTConsensusServerImpl {
             indexedConsensusRequest.getPhysicalTime(),
             thisNode.getNodeId(),
             indexedConsensusRequest.getLocalSeq());
+        requestToSerialize = indexedConsensusRequest;
         // The index is used when constructing batch in LogDispatcher. If its value
         // increases but the corresponding request does not exist or is not put into
         // the queue, the dispatcher will try to find the request in WAL. This behavior
@@ -388,13 +393,27 @@ public class IoTConsensusServerImpl {
             subscriptionQueueRegistry.size(),
             System.identityHashCode(this));
       }
-      // statistic the time of total write process
-      ioTConsensusServerMetrics.recordConsensusWriteTime(
-          System.nanoTime() - consensusWriteStartTime);
+      recordConsensusWriteTime = true;
       return result;
     } finally {
       stateMachineLock.unlock();
-      persistLatestWriterMeta(false);
+      try {
+        // Request bytes are prepared before acquiring the per-region lock. This call only drains
+        // any requests that still require deferred serialization and preserves caller ownership.
+        if (requestToSerialize != null) {
+          requestToSerialize.buildSerializedRequests();
+        }
+        if (recordConsensusWriteTime) {
+          ioTConsensusServerMetrics.recordConsensusWriteTime(
+              System.nanoTime() - consensusWriteStartTime);
+        }
+      } finally {
+        try {
+          persistLatestWriterMeta(false);
+        } finally {
+          request.finishConsensusWrite();
+        }
+      }
     }
   }
 

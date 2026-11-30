@@ -33,6 +33,24 @@ import org.junit.Test;
 import java.nio.ByteBuffer;
 
 public class PipeEnrichedInsertNodeSerdeTest {
+
+  // Pre-serialization memory accounting includes the pipe wrapper and its cached buffer.
+  @Test
+  public void testPreSerializedRequestKeepsWrappedInsertMemoryEstimate()
+      throws IllegalPathException {
+    InsertRowNode insertRowNode = getInsertRowNode();
+    PipeEnrichedInsertNode pipeEnrichedInsertNode = new PipeEnrichedInsertNode(insertRowNode);
+    long sourceMemorySize = pipeEnrichedInsertNode.getMemorySize();
+
+    Assert.assertTrue(pipeEnrichedInsertNode.isSerializationDeferred());
+    Assert.assertTrue(pipeEnrichedInsertNode.getMemorySize() > insertRowNode.getMemorySize());
+
+    pipeEnrichedInsertNode.prepareForConsensusWrite();
+
+    Assert.assertFalse(pipeEnrichedInsertNode.isSerializationDeferred());
+    Assert.assertTrue(pipeEnrichedInsertNode.getMemorySize() > sourceMemorySize);
+  }
+
   @Test
   public void testSerializeAndDeserialize() throws IllegalPathException {
     InsertRowNode insertRowNode = getInsertRowNode();
