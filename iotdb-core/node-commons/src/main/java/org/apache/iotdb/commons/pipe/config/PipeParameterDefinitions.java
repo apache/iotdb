@@ -306,12 +306,8 @@ public final class PipeParameterDefinitions {
         "single-mode");
     add(definitions, OPTIONAL_LIMIT, "watermark-interval-ms", "watermark.interval-ms");
     add(definitions, POSITIVE_INT, "parallelism");
-    add(
-        definitions,
-        NON_NEGATIVE_INT,
-        "consensus.group-id",
-        "consensus.sender-dn-id",
-        "consensus.receiver-dn-id");
+    add(definitions, TEXT, "consensus.group-id");
+    add(definitions, NON_NEGATIVE_INT, "consensus.sender-dn-id", "consensus.receiver-dn-id");
     add(
         definitions,
         parameter(STRING, oneOf(true, "query", "snapshot", "subscribe", "live")),

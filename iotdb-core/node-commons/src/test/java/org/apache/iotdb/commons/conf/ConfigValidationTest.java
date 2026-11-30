@@ -174,6 +174,22 @@ public class ConfigValidationTest {
   }
 
   @Test
+  public void testConsensusSourceParameters() {
+    final Map<String, String> attributes =
+        Map.of(
+            "extractor",
+            BuiltinPipePlugin.IOTDB_EXTRACTOR.getPipePluginName(),
+            "extractor.consensus.group-id",
+            "DataRegion[1]",
+            "extractor.consensus.sender-dn-id",
+            "1",
+            "extractor.consensus.receiver-dn-id",
+            "2");
+
+    assertEquals(attributes, PipeParameterDefinitions.validateSource(attributes));
+  }
+
+  @Test
   public void testConsensusSinkParameters() {
     for (final BuiltinPipePlugin plugin :
         new BuiltinPipePlugin[] {
