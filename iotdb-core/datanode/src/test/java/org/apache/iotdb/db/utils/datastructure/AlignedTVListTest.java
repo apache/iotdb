@@ -425,8 +425,7 @@ public class AlignedTVListTest {
             + RamUsageEstimator.sizeOfObjectArray(2)
             + AlignedTVList.bitmapRamCost()
             + LazyBlockList.instanceRamCost()
-            + RamUsageEstimator.sizeOfObjectArray(2)
-            + LazyBlockList.instanceRamCost(),
+            + RamUsageEstimator.sizeOfObjectArray(2),
         tvList.calculateRamSize().getRamSize() - ramSizeBeforeExtendedColumnMaterialization);
   }
 
@@ -449,8 +448,7 @@ public class AlignedTVListTest {
             + AlignedTVList.bitmapRamCost()
             + AlignedTVList.listRamCostWithReferences(tvList.getBitMaps())
             + LazyBlockList.instanceRamCost()
-            + RamUsageEstimator.sizeOfObjectArray(2)
-            + LazyBlockList.instanceRamCost(),
+            + RamUsageEstimator.sizeOfObjectArray(2),
         tvList.calculateRamSize().getRamSize() - ramSizeBeforeMaterialization);
 
     Assert.assertEquals(
@@ -832,8 +830,8 @@ public class AlignedTVListTest {
     partialClonePlan.commit();
 
     Assert.assertNull(tvList.getValues().get(0));
-    // A never-written column keeps the shared view instead of a materialized container.
-    Assert.assertNull(tvList.getValues().get(2).get(0));
+    // Both non-retained columns were moved out of the source, including the never-written one.
+    Assert.assertNull(tvList.getValues().get(2));
     Assert.assertTrue(tvList.isNullValue(0, 0));
     Assert.assertTrue(tvList.isNullValue(0, 2));
     Assert.assertEquals(1L, clonedTvList.getLongByValueIndex(0, 0));
@@ -1183,7 +1181,7 @@ public class AlignedTVListTest {
             + new BitMap(columns).ramBytesUsed()
             + AlignedTVList.listRamCostWithoutReferences(tvList.getTimestamps())
             + AlignedTVList.listRamCostWithReferences(tvList.getValues())
-            + AlignedTVList.emptyViewRamCost();
+            + (long) columns * LazyBlockList.instanceRamCost();
     Assert.assertEquals(expected, tvList.getStructureRamSize());
     tvList.clear();
   }
@@ -1244,7 +1242,7 @@ public class AlignedTVListTest {
             + (RamUsageEstimator.sizeOfIntArray(columnsAfterExtension)
                 - RamUsageEstimator.sizeOfIntArray(1))
             + (new BitMap(columnsAfterExtension).ramBytesUsed() - new BitMap(1).ramBytesUsed())
-            + AlignedTVList.emptyViewRamCost();
+            + (long) extended * LazyBlockList.instanceRamCost();
     // Each lazy column also carries one null slot for the open block, so allow a small per-column
     // slack instead of pinning the exact wrapper capacity.
     long extensionGrowth = afterExtension - beforeExtension;
@@ -1375,21 +1373,20 @@ public class AlignedTVListTest {
         AlignedTVList.newAlignedList(
             new ArrayList<>(Collections.nCopies(wideColumns, TSDataType.INT64)));
 
-    List<Object> sharedView = wideList.getValues().get(0);
     for (int column = 0; column < wideColumns; column += 997) {
-      // Every unwritten column is the same shared, empty view: no container and no slot array.
-      Assert.assertSame(sharedView, wideList.getValues().get(column));
-      Assert.assertTrue(wideList.getValues().get(column).isEmpty());
+      // A column that was never written is an empty container that allocated no slot array.
+      List<Object> columnValues = wideList.getValues().get(column);
+      Assert.assertTrue(columnValues instanceof LazyBlockList);
+      Assert.assertEquals(
+          LazyBlockList.instanceRamCost(), ((LazyBlockList<?>) columnValues).ramCost());
+      Assert.assertEquals(0, columnValues.size());
     }
-    // The reported cost only charges the references of the outer list plus the one shared view.
+    // The wrapper of every column is charged, but not a single slot array.
     long perColumnCost =
         (wideList.calculateContainerRamCost(null) - emptyList.calculateContainerRamCost(null))
             / wideColumns;
-    // Only the outer references and the small per-column bookkeeping arrays remain; no container
-    // object per column.
-    Assert.assertTrue(
-        "reported per-column container cost: " + perColumnCost,
-        perColumnCost < LazyBlockList.instanceRamCost());
+    // One wrapper per column plus the small per-column bookkeeping arrays, and no slot array.
+    Assert.assertTrue("reported per-column container cost: " + perColumnCost, perColumnCost <= 64);
     emptyList.clear();
     wideList.clear();
   }
@@ -1407,8 +1404,10 @@ public class AlignedTVListTest {
       for (int block = 0; block < 3; block++) {
         Assert.assertNull(tvList.getValues().get(column).get(block));
       }
-      // The column shares the read-only view, so it owns no container and no slot array.
-      Assert.assertSame(tvList.getValues().get(1), tvList.getValues().get(column));
+      // The untouched column is an empty container that allocated no slot array.
+      Assert.assertEquals(
+          LazyBlockList.instanceRamCost(),
+          ((LazyBlockList<?>) tvList.getValues().get(column)).ramCost());
     }
     Assert.assertTrue(tvList.isNullValue(ARRAY_SIZE * 2 + 5, 1));
     assertStructureRamCostMatches(tvList);
@@ -1420,8 +1419,9 @@ public class AlignedTVListTest {
     Assert.assertEquals(
         LazyBlockList.instanceRamCost() + RamUsageEstimator.sizeOfObjectArray(4),
         ((LazyBlockList<?>) tvList.getValues().get(1)).ramCost());
-    // The untouched column is still the shared view.
-    Assert.assertSame(tvList.getValues().get(2), tvList.getValues().get(2));
+    // The untouched column is still an empty container with no slot array.
+    Assert.assertEquals(
+        LazyBlockList.instanceRamCost(), ((LazyBlockList<?>) tvList.getValues().get(2)).ramCost());
     Assert.assertNull(tvList.getValues().get(2).get(3));
     assertStructureRamCostMatches(tvList);
     Assert.assertEquals(tvList.getRamSize(null), tvList.getRamSize());
@@ -1441,7 +1441,7 @@ public class AlignedTVListTest {
               new ArrayList<>(Collections.singletonList(TSDataType.INT64)));
       // With the switch off the column keeps the shared, empty view.
       Assert.assertTrue(lazyList.getValues().get(0).isEmpty());
-      Assert.assertEquals(AlignedTVList.emptyViewRamCost(), AlignedTVList.emptyViewRamCost());
+      Assert.assertTrue(lazyList.getValues().get(0) instanceof LazyBlockList);
 
       IoTDBDescriptor.getInstance().getConfig().setEnableTVListBlockPreallocation(true);
       // Cold start (fewer than MIN_PREALLOCATION_SAMPLES flushed memtables) falls back to the
