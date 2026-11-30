@@ -19,16 +19,9 @@
 package org.apache.iotdb.db.it.query;
 
 import org.apache.iotdb.it.env.EnvFactory;
-import org.apache.iotdb.it.framework.IoTDBTestRunner;
-import org.apache.iotdb.itbase.category.ClusterIT;
-import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 
-import org.junit.AfterClass;
 import org.junit.Assert;
-import org.junit.BeforeClass;
 import org.junit.Test;
-import org.junit.experimental.categories.Category;
-import org.junit.runner.RunWith;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -36,21 +29,13 @@ import java.sql.Statement;
 
 import static org.junit.Assert.fail;
 
-@RunWith(IoTDBTestRunner.class)
-@Category({LocalStandaloneIT.class, ClusterIT.class})
-public class IoTDBQueryWithComplexValueFilterIT {
+public abstract class IoTDBQueryWithComplexValueFilterTestBase {
 
-  @BeforeClass
-  public static void setUp() throws Exception {
-    EnvFactory.getEnv().initClusterEnvironment();
+  protected static void prepareComplexValueFilterData() {
     prepareData();
   }
 
-  @AfterClass
-  public static void tearDown() throws Exception {
-    EnvFactory.getEnv().cleanClusterEnvironment();
-  }
-
+  // OR combines time and value predicates across independent measurements.
   @Test
   public void testRawQuery1() {
     try (Connection connection = EnvFactory.getEnv().getConnection();
@@ -70,6 +55,7 @@ public class IoTDBQueryWithComplexValueFilterIT {
     }
   }
 
+  // AND requires both the time and value predicate groups to match.
   @Test
   public void testRawQuery2() {
     try (Connection connection = EnvFactory.getEnv().getConnection();
@@ -89,6 +75,7 @@ public class IoTDBQueryWithComplexValueFilterIT {
     }
   }
 
+  // Equality and inequality compare STRING, DATE, and TIMESTAMP measurements.
   @Test
   public void testRawQuery3() {
     try (Connection connection = EnvFactory.getEnv().getConnection();
@@ -153,6 +140,7 @@ public class IoTDBQueryWithComplexValueFilterIT {
     }
   }
 
+  // Ordered comparisons cover STRING, DATE, and TIMESTAMP value filters.
   @Test
   public void testRawQuery4() {
     try (Connection connection = EnvFactory.getEnv().getConnection();
@@ -270,6 +258,7 @@ public class IoTDBQueryWithComplexValueFilterIT {
     }
   }
 
+  // Combined value-filter forms return only rows satisfying the complete predicate.
   @Test
   public void testRawQuery5() {
     try (Connection connection = EnvFactory.getEnv().getConnection();

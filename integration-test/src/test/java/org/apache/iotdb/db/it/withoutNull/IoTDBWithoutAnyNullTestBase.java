@@ -20,15 +20,8 @@
 package org.apache.iotdb.db.it.withoutNull;
 
 import org.apache.iotdb.it.env.EnvFactory;
-import org.apache.iotdb.it.framework.IoTDBTestRunner;
-import org.apache.iotdb.itbase.category.ClusterIT;
-import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 
-import org.junit.AfterClass;
-import org.junit.BeforeClass;
 import org.junit.Test;
-import org.junit.experimental.categories.Category;
-import org.junit.runner.RunWith;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -38,9 +31,7 @@ import static org.apache.iotdb.db.utils.constant.TestConstant.TIMESTAMP_STR;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.fail;
 
-@RunWith(IoTDBTestRunner.class)
-@Category({LocalStandaloneIT.class, ClusterIT.class})
-public class IoTDBWithoutAnyNullIT {
+public abstract class IoTDBWithoutAnyNullTestBase {
 
   private static final String[] dataSet =
       new String[] {
@@ -70,17 +61,7 @@ public class IoTDBWithoutAnyNullIT {
         "INSERT INTO root.test.d1(timestamp,s1,s2,s3) " + "values(19, 29, true, 99.9)"
       };
 
-  @BeforeClass
-  public static void setUp() throws Exception {
-    EnvFactory.getEnv().initClusterEnvironment();
-    prepareData();
-  }
-
-  @AfterClass
-  public static void tearDown() throws Exception {
-    EnvFactory.getEnv().cleanClusterEnvironment();
-  }
-
+  // A row qualifies only when every selected measurement has a value.
   @Test
   public void withoutAnyNullTest1() {
     String[] retArray1 =
@@ -121,6 +102,7 @@ public class IoTDBWithoutAnyNullIT {
     }
   }
 
+  // Rows with a null in any selected measurement are excluded from the result.
   @Test
   public void withoutAnyNullTest2() {
     String[] retArray =
@@ -153,6 +135,7 @@ public class IoTDBWithoutAnyNullIT {
     }
   }
 
+  // NOT NULL predicates require all listed measurements to be present.
   @Test
   public void withoutAnyNullTest3() {
     String[] retArray1 =
@@ -191,6 +174,7 @@ public class IoTDBWithoutAnyNullIT {
     }
   }
 
+  // Value filtering combines with all-measurements-non-null selection.
   @Test
   public void withoutAnyNull_withValueFilterQueryTest() {
     String[] retArray1 = new String[] {"9,29,true,99.9", "10,20,true,10.0", "19,29,true,99.9"};
@@ -222,7 +206,7 @@ public class IoTDBWithoutAnyNullIT {
     }
   }
 
-  private static void prepareData() {
+  protected static void prepareAnyNullData() {
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {
 

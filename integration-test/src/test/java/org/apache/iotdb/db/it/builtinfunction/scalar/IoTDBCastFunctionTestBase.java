@@ -20,15 +20,9 @@
 package org.apache.iotdb.db.it.builtinfunction.scalar;
 
 import org.apache.iotdb.it.env.EnvFactory;
-import org.apache.iotdb.it.framework.IoTDBTestRunner;
-import org.apache.iotdb.itbase.category.ClusterIT;
-import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 
 import org.junit.AfterClass;
-import org.junit.BeforeClass;
 import org.junit.Test;
-import org.junit.experimental.categories.Category;
-import org.junit.runner.RunWith;
 
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -39,10 +33,8 @@ import static org.apache.iotdb.db.it.utils.TestUtils.resultSetEqualTest;
 import static org.apache.iotdb.itbase.constant.TestConstant.TIMESTAMP_STR;
 import static org.junit.Assert.fail;
 
-@RunWith(IoTDBTestRunner.class)
-@Category({LocalStandaloneIT.class, ClusterIT.class})
-public class IoTDBCastFunctionIT {
-  private static final String[] SQLs =
+public abstract class IoTDBCastFunctionTestBase {
+  private static final String[] CAST_SQLS =
       new String[] {
         // normal cases
         "CREATE DATABASE root.sg",
@@ -102,10 +94,8 @@ public class IoTDBCastFunctionIT {
         "INSERT INTO root.sg1.d1(timestamp,s6) values(4, \"4e60000\")",
       };
 
-  @BeforeClass
-  public static void setUp() throws Exception {
-    EnvFactory.getEnv().initClusterEnvironment();
-    prepareData(SQLs);
+  protected static void prepareCastFunctionTestData() throws Exception {
+    prepareData(CAST_SQLS);
     registerUDF();
   }
 
@@ -125,6 +115,7 @@ public class IoTDBCastFunctionIT {
   }
 
   // region ================== New Transformer ==================
+  // INT32 inputs cast to each supported target type with the expected values.
   @Test
   public void testNewTransformerWithIntSource() {
     // cast to int
@@ -180,6 +171,7 @@ public class IoTDBCastFunctionIT {
     resultSetEqualTest("select CAST(s1 AS TEXT) from root.sg.d1", textExpectedHeader, textRetArray);
   }
 
+  // INT64 inputs cast to each supported target type with the expected values.
   @Test
   public void testNewTransformerWithLongSource() {
     // cast to int
@@ -235,6 +227,7 @@ public class IoTDBCastFunctionIT {
     resultSetEqualTest("select CAST(s2 AS TEXT) from root.sg.d1", textExpectedHeader, textRetArray);
   }
 
+  // FLOAT inputs cast to each supported target type with the expected values.
   @Test
   public void testNewTransformerWithFloatSource() {
     // cast to int
@@ -290,6 +283,7 @@ public class IoTDBCastFunctionIT {
     resultSetEqualTest("select CAST(s3 AS TEXT) from root.sg.d1", textExpectedHeader, textRetArray);
   }
 
+  // DOUBLE inputs cast to each supported target type with the expected values.
   @Test
   public void testNewTransformerWithDoubleSource() {
     // cast to int
@@ -345,6 +339,7 @@ public class IoTDBCastFunctionIT {
     resultSetEqualTest("select CAST(s4 AS TEXT) from root.sg.d1", textExpectedHeader, textRetArray);
   }
 
+  // BOOLEAN inputs cast to each supported target type with the expected values.
   @Test
   public void testNewTransformerWithBooleanSource() {
     // cast to int
@@ -400,6 +395,7 @@ public class IoTDBCastFunctionIT {
     resultSetEqualTest("select CAST(s5 AS TEXT) from root.sg.d1", textExpectedHeader, textRetArray);
   }
 
+  // TEXT inputs cast to each supported target type with the expected values.
   @Test
   public void testNewTransformerWithTextSource() {
     // cast to int
@@ -468,6 +464,7 @@ public class IoTDBCastFunctionIT {
 
   // region ================== Old Transformer ==================
 
+  // INT32 inputs produce the same defined conversions through the old transformer.
   @Test
   public void testOldTransformerWithIntSource() {
     // cast to int
@@ -539,6 +536,7 @@ public class IoTDBCastFunctionIT {
         "select constvalue(s1),CAST(s1 AS TEXT) from root.sg.d1", textExpectedHeader, textRetArray);
   }
 
+  // INT64 inputs produce the same defined conversions through the old transformer.
   @Test
   public void testOldTransformerWithLongSource() {
     // cast to int
@@ -610,6 +608,7 @@ public class IoTDBCastFunctionIT {
         "select constvalue(s2),CAST(s2 AS TEXT) from root.sg.d1", textExpectedHeader, textRetArray);
   }
 
+  // FLOAT inputs produce the same defined conversions through the old transformer.
   @Test
   public void testOldTransformerWithFloatSource() {
     // cast to int
@@ -681,6 +680,7 @@ public class IoTDBCastFunctionIT {
         "select constvalue(s3),CAST(s3 AS TEXT) from root.sg.d1", textExpectedHeader, textRetArray);
   }
 
+  // DOUBLE inputs produce the same defined conversions through the old transformer.
   @Test
   public void testOldTransformerWithDoubleSource() {
     // cast to int
@@ -752,6 +752,7 @@ public class IoTDBCastFunctionIT {
         "select constvalue(s4),CAST(s4 AS TEXT) from root.sg.d1", textExpectedHeader, textRetArray);
   }
 
+  // BOOLEAN inputs produce the same defined conversions through the old transformer.
   @Test
   public void testOldTransformerWithBooleanSource() {
     // cast to int
@@ -823,6 +824,7 @@ public class IoTDBCastFunctionIT {
         "select constvalue(s5),CAST(s5 AS TEXT) from root.sg.d1", textExpectedHeader, textRetArray);
   }
 
+  // TEXT inputs produce the same defined conversions through the old transformer.
   @Test
   public void testOldTransformerWithTextSource() {
     // cast to int
@@ -900,6 +902,7 @@ public class IoTDBCastFunctionIT {
 
   // region special cases
 
+  // INT64 casts retain their expected behavior for the supported destination types.
   @Test
   public void testCastWithLongSource() {
     try (Connection connection = EnvFactory.getEnv().getConnection();
@@ -915,6 +918,7 @@ public class IoTDBCastFunctionIT {
     }
   }
 
+  // FLOAT casts retain their expected behavior for the supported destination types.
   @Test
   public void testCastWithFloatSource() {
     try (Connection connection = EnvFactory.getEnv().getConnection();
@@ -936,6 +940,7 @@ public class IoTDBCastFunctionIT {
     }
   }
 
+  // DOUBLE casts retain their expected behavior for the supported destination types.
   @Test
   public void testCastWithDoubleSource() {
     try (Connection connection = EnvFactory.getEnv().getConnection();
@@ -963,6 +968,7 @@ public class IoTDBCastFunctionIT {
     }
   }
 
+  // TEXT casts cover numeric and boolean-like inputs with the expected results.
   @Test
   public void testCastWithTextSource() {
     try (Connection connection = EnvFactory.getEnv().getConnection();

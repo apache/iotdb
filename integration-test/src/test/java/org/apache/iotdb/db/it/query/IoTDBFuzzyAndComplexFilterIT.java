@@ -46,12 +46,13 @@ import static org.junit.Assert.fail;
 
 @RunWith(IoTDBTestRunner.class)
 @Category({LocalStandaloneIT.class, ClusterIT.class})
-public class IoTDBFuzzyQueryIT {
+public class IoTDBFuzzyAndComplexFilterIT extends IoTDBQueryWithComplexValueFilterTestBase {
   private static List<String> sqls = new ArrayList<>();
 
   @BeforeClass
   public static void setUp() throws Exception {
     EnvFactory.getEnv().initClusterEnvironment();
+    IoTDBQueryWithComplexValueFilterTestBase.prepareComplexValueFilterData();
     initCreateSQLStatement();
     insertData();
   }
@@ -101,6 +102,7 @@ public class IoTDBFuzzyQueryIT {
     statement.close();
   }
 
+  // LIKE handles wildcards, escaped percent signs, underscores, and backslashes in TEXT values.
   @Test
   public void testLike() throws SQLException {
     Connection connection = EnvFactory.getEnv().getConnection();
@@ -160,6 +162,7 @@ public class IoTDBFuzzyQueryIT {
     Assert.assertEquals("\\\\\\\\", outputResultStr(resultSet));
   }
 
+  // LIKE rejects a FLOAT measurement as a pattern-matching input.
   @Test(expected = Exception.class)
   public void testLikeNonTextCloumn() throws SQLException {
     Connection connection = EnvFactory.getEnv().getConnection();
@@ -195,6 +198,7 @@ public class IoTDBFuzzyQueryIT {
     return actualIndexToExpectedIndexList;
   }
 
+  // Fuzzy device matching combines a path wildcard with a LIKE predicate.
   @Test
   public void selectLikeAlignByDevice() throws ClassNotFoundException {
     String[] retArray =
@@ -234,6 +238,7 @@ public class IoTDBFuzzyQueryIT {
     }
   }
 
+  // Fuzzy device matching combines a path wildcard with a regular-expression predicate.
   @Test
   public void selectRegexpAlignByDevice() throws ClassNotFoundException {
     String[] retArray =

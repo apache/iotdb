@@ -45,7 +45,7 @@ import static org.junit.Assert.fail;
 
 @RunWith(IoTDBTestRunner.class)
 @Category({LocalStandaloneIT.class, ClusterIT.class})
-public class IoTDBArithmeticIT {
+public abstract class IoTDBArithmeticTestBase {
 
   private static final double E = 0.0001;
 

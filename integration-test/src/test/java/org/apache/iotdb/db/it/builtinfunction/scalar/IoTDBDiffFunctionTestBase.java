@@ -20,24 +20,15 @@
 package org.apache.iotdb.db.it.builtinfunction.scalar;
 
 import org.apache.iotdb.it.env.EnvFactory;
-import org.apache.iotdb.it.framework.IoTDBTestRunner;
-import org.apache.iotdb.itbase.category.ClusterIT;
-import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 
 import org.junit.AfterClass;
-import org.junit.BeforeClass;
 import org.junit.Test;
-import org.junit.experimental.categories.Category;
-import org.junit.runner.RunWith;
 
-import static org.apache.iotdb.db.it.utils.TestUtils.prepareData;
 import static org.apache.iotdb.db.it.utils.TestUtils.resultSetEqualTest;
 import static org.apache.iotdb.itbase.constant.TestConstant.DEVICE;
 import static org.apache.iotdb.itbase.constant.TestConstant.TIMESTAMP_STR;
 
-@RunWith(IoTDBTestRunner.class)
-@Category({LocalStandaloneIT.class, ClusterIT.class})
-public class IoTDBDiffFunctionIT {
+public abstract class IoTDBDiffFunctionTestBase {
   protected static final String[] SQLs =
       new String[] {
         "CREATE DATABASE root.db",
@@ -60,18 +51,12 @@ public class IoTDBDiffFunctionIT {
         "flush"
       };
 
-  @BeforeClass
-  public static void setUp() throws Exception {
-    EnvFactory.getEnv().getConfig().getCommonConfig().setPartitionInterval(1000);
-    EnvFactory.getEnv().initClusterEnvironment();
-    prepareData(SQLs);
-  }
-
   @AfterClass
   public static void tearDown() throws Exception {
     EnvFactory.getEnv().cleanClusterEnvironment();
   }
 
+  // DIFF skips null points and calculates differences between the remaining values.
   @Test
   public void testNewTransformerIgnoreNull() {
     String[] expectedHeader =
@@ -133,6 +118,7 @@ public class IoTDBDiffFunctionIT {
         retArray);
   }
 
+  // DIFF returns null when either point in a consecutive pair is null.
   @Test
   public void testNewTransformerRespectNull() {
     String[] expectedHeader =
@@ -208,6 +194,7 @@ public class IoTDBDiffFunctionIT {
   }
 
   // [change_points] is not mappable function, so this calculation use old transformer
+  // The legacy transformer skips null points while calculating DIFF values.
   @Test
   public void testOldTransformerIgnoreNull() {
     String[] expectedHeader =
@@ -271,6 +258,7 @@ public class IoTDBDiffFunctionIT {
         retArray);
   }
 
+  // The legacy transformer preserves nulls between consecutive DIFF inputs.
   @Test
   public void testOldTransformerRespectNull() {
     String[] expectedHeader =
@@ -343,6 +331,7 @@ public class IoTDBDiffFunctionIT {
         retArray);
   }
 
+  // DIFF function names resolve case-insensitively for the same input series.
   @Test
   public void testCaseInSensitive() {
     String[] expectedHeader = new String[] {TIMESTAMP_STR, "root.db.d1.s1", "root.db.d1.s2"};

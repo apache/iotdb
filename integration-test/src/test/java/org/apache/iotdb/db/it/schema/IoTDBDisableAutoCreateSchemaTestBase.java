@@ -20,36 +20,18 @@
 package org.apache.iotdb.db.it.schema;
 
 import org.apache.iotdb.it.env.EnvFactory;
-import org.apache.iotdb.itbase.category.ClusterIT;
-import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 
-import org.junit.AfterClass;
 import org.junit.Assert;
-import org.junit.BeforeClass;
 import org.junit.Test;
-import org.junit.experimental.categories.Category;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 
-@Category({LocalStandaloneIT.class, ClusterIT.class})
-public class IoTDBDisableAutoCreateSchemaIT {
+public abstract class IoTDBDisableAutoCreateSchemaTestBase {
 
-  @BeforeClass
-  public static void setUp() throws Exception {
-    EnvFactory.getEnv().getConfig().getCommonConfig().setAutoCreateSchemaEnabled(false);
-
-    // Init 1C1D environment
-    EnvFactory.getEnv().initClusterEnvironment(1, 1);
-  }
-
-  @AfterClass
-  public static void tearDown() {
-    EnvFactory.getEnv().cleanClusterEnvironment();
-  }
-
+  // An INSERT into an unknown device fails and does not create a database or timeseries.
   @Test
   public void disableAutoCreateSchemaTest() throws SQLException {
     try (Connection connection = EnvFactory.getEnv().getConnection();

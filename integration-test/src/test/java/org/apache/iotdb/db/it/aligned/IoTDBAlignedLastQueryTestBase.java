@@ -21,15 +21,8 @@ package org.apache.iotdb.db.it.aligned;
 import org.apache.iotdb.commons.schema.column.ColumnHeaderConstant;
 import org.apache.iotdb.db.it.utils.AlignedWriteUtil;
 import org.apache.iotdb.it.env.EnvFactory;
-import org.apache.iotdb.it.framework.IoTDBTestRunner;
-import org.apache.iotdb.itbase.category.ClusterIT;
-import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 
-import org.junit.AfterClass;
-import org.junit.BeforeClass;
 import org.junit.Test;
-import org.junit.experimental.categories.Category;
-import org.junit.runner.RunWith;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -48,29 +41,14 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-@RunWith(IoTDBTestRunner.class)
-@Category({LocalStandaloneIT.class, ClusterIT.class})
-public class IoTDBAlignedLastQueryIT {
+public abstract class IoTDBAlignedLastQueryTestBase {
 
-  @BeforeClass
-  public static void setUp() throws Exception {
-    EnvFactory.getEnv()
-        .getConfig()
-        .getCommonConfig()
-        .setEnableSeqSpaceCompaction(false)
-        .setEnableUnseqSpaceCompaction(false)
-        .setEnableCrossSpaceCompaction(false)
-        .setMaxTsBlockLineNumber(3);
-    EnvFactory.getEnv().initClusterEnvironment();
+  protected static void prepareAlignedLastQueryData() {
     AlignedWriteUtil.insertData();
   }
 
-  @AfterClass
-  public static void tearDown() throws Exception {
-    EnvFactory.getEnv().cleanClusterEnvironment();
-  }
-
   // ----------------------------------------Last Query-----------------------------------------
+  // Last-value output covers all aligned columns, including nulls and different data types.
   @Test
   public void selectAllAlignedLastTest() {
     Set<String> retSet =
@@ -109,6 +87,7 @@ public class IoTDBAlignedLastQueryIT {
     }
   }
 
+  // Last-value output combines aligned and non-aligned measurements by device.
   @Test
   public void selectAllAlignedAndNonAlignedLastTest() {
 
@@ -154,6 +133,7 @@ public class IoTDBAlignedLastQueryIT {
     }
   }
 
+  // A time predicate filters each aligned measurement's last-value timestamp.
   @Test
   public void selectAllAlignedLastWithTimeFilterTest() {
 
@@ -189,6 +169,7 @@ public class IoTDBAlignedLastQueryIT {
     }
   }
 
+  // Selecting a subset of aligned measurements preserves their latest values.
   @Test
   public void selectSomeAlignedLastTest1() {
     Set<String> retSet =
@@ -226,6 +207,7 @@ public class IoTDBAlignedLastQueryIT {
     }
   }
 
+  // Selecting two aligned measurements returns their independent last values.
   @Test
   public void selectSomeAlignedLastTest2() {
     Set<String> retSet =
@@ -259,6 +241,7 @@ public class IoTDBAlignedLastQueryIT {
     }
   }
 
+  // The time predicate applies when only a subset of aligned measurements is selected.
   @Test
   public void selectSomeAlignedLastWithTimeFilterTest() {
 
@@ -293,6 +276,7 @@ public class IoTDBAlignedLastQueryIT {
     }
   }
 
+  // Selected aligned and non-aligned measurements respect a shared time predicate.
   @Test
   public void selectSomeAlignedAndNonAlignedLastWithTimeFilterTest() {
 
@@ -331,6 +315,7 @@ public class IoTDBAlignedLastQueryIT {
     }
   }
 
+  // Repeated last queries exercise cached values after the aligned fixture is loaded.
   @Test
   public void cacheHitTest() {
     selectAllAlignedLastTest();
@@ -342,6 +327,7 @@ public class IoTDBAlignedLastQueryIT {
     selectSomeAlignedAndNonAlignedLastWithTimeFilterTest();
   }
 
+  // A null value in the memtable does not replace the last non-null value.
   @Test
   public void testNullInMemtable() {
     String[] sqls =

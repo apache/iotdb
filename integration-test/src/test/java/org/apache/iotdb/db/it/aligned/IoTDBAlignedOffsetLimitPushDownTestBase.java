@@ -20,15 +20,8 @@
 package org.apache.iotdb.db.it.aligned;
 
 import org.apache.iotdb.it.env.EnvFactory;
-import org.apache.iotdb.it.framework.IoTDBTestRunner;
-import org.apache.iotdb.itbase.category.ClusterIT;
-import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 
-import org.junit.AfterClass;
-import org.junit.BeforeClass;
 import org.junit.Test;
-import org.junit.experimental.categories.Category;
-import org.junit.runner.RunWith;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -41,13 +34,9 @@ import java.util.Map;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.fail;
 
-@RunWith(IoTDBTestRunner.class)
-@Category({LocalStandaloneIT.class, ClusterIT.class})
-public class IoTDBAlignedOffsetLimitPushDownIT {
+public abstract class IoTDBAlignedOffsetLimitPushDownTestBase {
 
-  @BeforeClass
-  public static void setUp() throws Exception {
-    EnvFactory.getEnv().initClusterEnvironment();
+  protected static void prepareAlignedOffsetLimitData() {
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {
 
@@ -68,11 +57,7 @@ public class IoTDBAlignedOffsetLimitPushDownIT {
     }
   }
 
-  @AfterClass
-  public static void tearDown() throws Exception {
-    EnvFactory.getEnv().cleanClusterEnvironment();
-  }
-
+  // LIMIT pushdown returns the first two rows after the time predicate.
   @Test
   public void selectWithLimitPushDownTest1() {
 
@@ -86,9 +71,10 @@ public class IoTDBAlignedOffsetLimitPushDownIT {
       try (ResultSet resultSet =
           statement.executeQuery("select s1 from root.db.d1 where time >= 3 limit 2;")) {
         ResultSetMetaData resultSetMetaData = resultSet.getMetaData();
-        Map<String, Integer> map = new HashMap<>();
+        // The keys are result column names and the values are their JDBC column indexes.
+        Map<String, Integer> columnIndexes = new HashMap<>();
         for (int i = 1; i <= resultSetMetaData.getColumnCount(); i++) {
-          map.put(resultSetMetaData.getColumnName(i), i);
+          columnIndexes.put(resultSetMetaData.getColumnName(i), i);
         }
         assertEquals(columnNames.length + 1, resultSetMetaData.getColumnCount());
         int cnt = 0;
@@ -96,7 +82,7 @@ public class IoTDBAlignedOffsetLimitPushDownIT {
           StringBuilder builder = new StringBuilder();
           builder.append(resultSet.getString(1));
           for (String columnName : columnNames) {
-            int index = map.get(columnName);
+            int index = columnIndexes.get(columnName);
             builder.append(",").append(resultSet.getString(index));
           }
           assertEquals(retArray[cnt], builder.toString());
@@ -111,6 +97,7 @@ public class IoTDBAlignedOffsetLimitPushDownIT {
     }
   }
 
+  // OFFSET pushdown skips the first five rows while retaining the aligned null value.
   @Test
   public void selectWithLimitPushDownTest2() {
 
@@ -124,9 +111,10 @@ public class IoTDBAlignedOffsetLimitPushDownIT {
       try (ResultSet resultSet =
           statement.executeQuery("select * from root.db.d1 where time >= 1 offset 5;")) {
         ResultSetMetaData resultSetMetaData = resultSet.getMetaData();
-        Map<String, Integer> map = new HashMap<>();
+        // The keys are result column names and the values are their JDBC column indexes.
+        Map<String, Integer> columnIndexes = new HashMap<>();
         for (int i = 1; i <= resultSetMetaData.getColumnCount(); i++) {
-          map.put(resultSetMetaData.getColumnName(i), i);
+          columnIndexes.put(resultSetMetaData.getColumnName(i), i);
         }
         assertEquals(columnNames.length + 1, resultSetMetaData.getColumnCount());
         int cnt = 0;
@@ -134,7 +122,7 @@ public class IoTDBAlignedOffsetLimitPushDownIT {
           StringBuilder builder = new StringBuilder();
           builder.append(resultSet.getString(1));
           for (String columnName : columnNames) {
-            int index = map.get(columnName);
+            int index = columnIndexes.get(columnName);
             builder.append(",").append(resultSet.getString(index));
           }
           assertEquals(retArray[cnt], builder.toString());
