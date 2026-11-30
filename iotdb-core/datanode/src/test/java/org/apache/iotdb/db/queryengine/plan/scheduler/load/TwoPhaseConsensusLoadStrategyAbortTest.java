@@ -458,6 +458,7 @@ public class TwoPhaseConsensusLoadStrategyAbortTest {
             pieceCounts());
 
     assertFalse(prepareAndCommit(strategy));
+    assertTrue(strategy.shouldSkipTabletFallback());
     assertEquals(
         Arrays.asList("PREPARE@1", "PREPARE@2", "COMMIT@1", "COMMIT@2", "ABORT@2"), submitted);
   }

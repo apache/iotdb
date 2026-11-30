@@ -563,6 +563,7 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
    * that did commit answers it with success as well, see {@code LoadTsFileManager#deleteAll}.
    */
   private void resolveTheCommitOutcomeOf(final TConsensusGroupId regionId, final String loadId) {
+    unresolvedLoadTransaction = true;
     final LoadTsFileConsensusNode abort =
         LoadTsFileConsensusNode.abort(
             new PlanNodeId("load-abort-unresolved-commit-" + loadId),
@@ -571,7 +572,6 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
             regionExpectedDataEnd.getOrDefault(regionId, Collections.emptyMap()));
     final TSStatus abortStatus = submitTerminalCommandWithRetry(regionId, abort);
     if (abortStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-      unresolvedLoadTransaction = true;
       LOGGER.warn(
           DataNodeQueryMessages
               .LOG_THE_COMMIT_OUTCOME_OF_LOAD_TASK_ARG_IN_REGION_ARG_COULD_NOT_BE_RESOLVED_ARG_89B6F261,
