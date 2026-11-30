@@ -290,8 +290,8 @@ public class PipeTsFileInsertionEvent extends EnrichedEvent
       return true;
     }
 
-    if (isTsFileSealed) {
-      return !resource.isEmpty();
+    if (isTsFileSealed && !resource.isEmpty()) {
+      return true;
     }
 
     if (!isClosed.get()) {
@@ -533,7 +533,7 @@ public class PipeTsFileInsertionEvent extends EnrichedEvent
    * memTable becomes immutable.
    */
   public ProgressIndex forceGetProgressIndex() {
-    if (resource.isEmpty()) {
+    if (resource.isClosed() && resource.isEmpty()) {
       LOGGER.warn(
           "Skipping temporary TsFile {}'s progressIndex, will report MinimumProgressIndex", tsFile);
       return MinimumProgressIndex.INSTANCE;

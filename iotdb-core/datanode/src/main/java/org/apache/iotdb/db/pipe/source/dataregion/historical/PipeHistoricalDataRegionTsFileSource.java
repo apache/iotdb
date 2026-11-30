@@ -470,13 +470,22 @@ public class PipeHistoricalDataRegionTsFileSource implements PipeHistoricalDataR
           partitionStatistics = new HistoricalTsFileExtractionStatistics();
           extractTsFilesInPartition(snapshot, partitionStatistics);
           if (!isTsFilePartitionSnapshotCurrent(tsFileManager, timePartition, snapshot)) {
-            LOGGER.warn(
+            final String snapshotChangedMessage =
                 String.format(
                     DataNodePipeMessages
                         .LOG_PIPE_ARG_ARG_TIME_PARTITION_ARG_CHANGED_DURING_HISTORICAL_TSFILE_EXTRACTION_AFTER_ONE_REFRESH_AF060BD3,
                     pipeName,
                     creationTime,
-                    timePartition));
+                    timePartition);
+            if (partitionStatistics.pinFailedCount > 0
+                || partitionStatistics.skippedDeletedCount > 0) {
+              final Exception retryUnpinException = unpinTsFilesInPartition(snapshot);
+              if (retryUnpinException != null) {
+                throw new PipeException(retryUnpinException.getMessage(), retryUnpinException);
+              }
+              throw new PipeException(snapshotChangedMessage);
+            }
+            LOGGER.warn(snapshotChangedMessage);
           }
         }
         finalSnapshotsByPartition.put(timePartition, snapshot);
@@ -1120,6 +1129,81 @@ public class PipeHistoricalDataRegionTsFileSource implements PipeHistoricalDataR
   }
 
   private Event supplyTsFileEvent(final TsFileResource resource) {
+    if (!resourcesWithPinnedTsFile.contains(resource)) {
+      boolean resourceReadLockAcquired = false;
+      try {
+        resource.readLock();
+        resourceReadLockAcquired = true;
+        if (!resourcesWithPinnedTsFile.contains(resource)) {
+          final boolean modFilePinned =
+              PipeDataNodeResourceManager.tsfile()
+                  .pinTsFileResource(
+                      resource,
+                      shouldTransferModFile && !resourcesWithPinnedModFile.contains(resource),
+                      pipeNameWithCreationTime);
+          resourcesWithPinnedTsFile.add(resource);
+          if (modFilePinned) {
+            resourcesWithPinnedModFile.add(resource);
+          }
+        }
+      } catch (final IOException e) {
+        throw new PipeException(e.getMessage(), e);
+      } finally {
+        if (resourceReadLockAcquired) {
+          resource.readUnlock();
+        }
+      }
+    }
+
+    boolean isEventReferenceAcquired = false;
+    boolean shouldUnpinResource = false;
+    PipeTsFileInsertionEvent event = null;
+    try {
+      event = createTsFileInsertionEvent(resource);
+      if (shouldUseHistoricalTsFileQueryPriorityOrder()) {
+        event.skipReportOnCommitAndGeneratedEvents();
+      }
+
+      if (sloppyPattern || isDbNameCoveredByPattern || isTsFileResourceCoveredByPattern(resource)) {
+        event.skipParsingPattern();
+      }
+
+      if (sloppyTimeRange || isTsFileResourceCoveredByTimeRange(resource)) {
+        event.skipParsingTime();
+      }
+
+      final boolean isReferenceCountIncreased =
+          event.increaseReferenceCount(PipeHistoricalDataRegionTsFileSource.class.getName());
+      if (!isReferenceCountIncreased) {
+        throw new PipeException(
+            String.format(
+                DataNodePipeMessages
+                    .EXCEPTION_INCREASE_REFERENCE_COUNT_ERROR_HOLDER_MESSAGE_ARG_7E1D032D,
+                event.coreReportMessage()));
+      }
+      isEventReferenceAcquired = true;
+      filteredTsFileResources.remove(resource);
+      shouldUnpinResource = true;
+      return event;
+    } finally {
+      if (event != null && !isEventReferenceAcquired) {
+        event.close();
+      }
+      if (shouldUnpinResource) {
+        try {
+          unpinHistoricalTsFileResource(resource);
+        } catch (final IOException | RuntimeException e) {
+          LOGGER.warn(
+              "Pipe {}@{}: failed to unpin TsFileResource after creating event, original path: {}",
+              pipeName,
+              dataRegionId,
+              resource.getTsFilePath());
+        }
+      }
+    }
+  }
+
+  PipeTsFileInsertionEvent createTsFileInsertionEvent(final TsFileResource resource) {
     final PipeTsFileInsertionEvent event =
         new PipeTsFileInsertionEvent(
             resource,
@@ -1133,46 +1217,8 @@ public class PipeHistoricalDataRegionTsFileSource implements PipeHistoricalDataR
             pipePattern,
             historicalDataExtractionStartTime,
             historicalDataExtractionEndTime);
-    if (shouldUseHistoricalTsFileQueryPriorityOrder()) {
-      event.skipReportOnCommitAndGeneratedEvents();
-    }
-
     event.setTsFileParser(tsFileParser);
-    if (sloppyPattern || isDbNameCoveredByPattern || isTsFileResourceCoveredByPattern(resource)) {
-      event.skipParsingPattern();
-    }
-
-    if (sloppyTimeRange || isTsFileResourceCoveredByTimeRange(resource)) {
-      event.skipParsingTime();
-    }
-
-    final boolean isReferenceCountIncreased =
-        event.increaseReferenceCount(PipeHistoricalDataRegionTsFileSource.class.getName());
-    if (!isReferenceCountIncreased) {
-      // Unlike realtime supply, which already holds a queued event reference, this is the
-      // event's first reference acquisition. The source's pin keeps the file available for retry.
-      // Keep the queue entry and pin until an event owns the resource. A failed reference
-      // acquisition must not advance historical progress past this file.
-      throw new PipeException(
-          String.format(
-              DataNodePipeMessages
-                  .EXCEPTION_INCREASE_REFERENCE_COUNT_ERROR_HOLDER_MESSAGE_ARG_7E1D032D,
-              event.coreReportMessage()));
-    }
-    filteredTsFileResources.remove(resource);
-    try {
-      return event;
-    } finally {
-      try {
-        unpinHistoricalTsFileResource(resource);
-      } catch (final IOException | RuntimeException e) {
-        LOGGER.warn(
-            "Pipe {}@{}: failed to unpin TsFileResource after creating event, original path: {}",
-            pipeName,
-            dataRegionId,
-            resource.getTsFilePath());
-      }
-    }
+    return event;
   }
 
   @Override
