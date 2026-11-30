@@ -155,12 +155,6 @@ public abstract class TVList implements WALEntryValue {
 
   protected TSDataType dataType;
 
-  /**
-   * Number of blocks a memtable container pre-allocates when block pre-allocation is enabled. The
-   * number is deliberately small: it only avoids the first few container growths.
-   */
-  static final int PREALLOCATED_BLOCK_NUM = 16; // legacy default, kept for tests
-
   /** Flushed memtables required before the recent mean is trusted for pre-allocation. */
   static final int MIN_PREALLOCATION_SAMPLES = 3;
 
