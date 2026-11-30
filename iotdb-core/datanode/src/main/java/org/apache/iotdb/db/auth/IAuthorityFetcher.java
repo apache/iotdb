@@ -87,4 +87,9 @@ public interface IAuthorityFetcher {
   IAuthorCache getAuthorCache();
 
   User getUser(String username, final boolean force);
+
+  UserLookupResult lookupUserForLogin(
+      String username, String password, boolean useEncryptedPassword);
+
+  record UserLookupResult(User user, TSStatus status) {}
 }

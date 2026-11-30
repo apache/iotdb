@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.auth;
 
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.auth.entity.ModelType;
 import org.apache.iotdb.commons.auth.entity.PathPrivilege;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
@@ -29,12 +30,15 @@ import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.commons.utils.AuthUtils;
+import org.apache.iotdb.confignode.rpc.thrift.TLoginReq;
 import org.apache.iotdb.confignode.rpc.thrift.TPermissionInfoResp;
 import org.apache.iotdb.confignode.rpc.thrift.TUserResp;
+import org.apache.iotdb.db.auth.IAuthorityFetcher.UserLookupResult;
 import org.apache.iotdb.db.protocol.session.InternalClientSession;
 import org.apache.iotdb.db.protocol.session.SessionManager;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.apache.thrift.TException;
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
@@ -50,6 +54,54 @@ import java.util.Set;
 public class AuthorizerManagerTest {
 
   ClusterAuthorityFetcher authorityFetcher = new ClusterAuthorityFetcher(new BasicAuthorityCache());
+
+  @Test
+  public void testLookupUserDistinguishesMissingUserFromUnavailableConfigNode() throws Exception {
+    final ClusterAuthorityFetcher fetcher = Mockito.spy(authorityFetcher);
+    final TSStatus missingUser = new TSStatus(TSStatusCode.USER_NOT_EXIST.getStatusCode());
+    final TPermissionInfoResp response = new TPermissionInfoResp();
+    response.setStatus(missingUser);
+    Mockito.doReturn(response).when(fetcher).fetchUserFromConfigNode("missing_user");
+    Mockito.doThrow(new TException()).when(fetcher).fetchUserFromConfigNode("existing_user");
+
+    final UserLookupResult missing = fetcher.lookupUser("missing_user");
+    Assert.assertNull(missing.user());
+    Assert.assertSame(missingUser, missing.status());
+
+    final UserLookupResult unavailable = fetcher.lookupUser("existing_user");
+    Assert.assertNull(unavailable.user());
+    Assert.assertEquals(
+        TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode(), unavailable.status().getCode());
+  }
+
+  @Test
+  public void testLoginFallbackVerifiesReturnedUserRecord() throws Exception {
+    final String username = "fallback_user";
+    final String password = "FallbackPassword!123";
+    final long userId = User.INTERNAL_USER_END_ID + 1;
+    final ClusterAuthorityFetcher fetcher = Mockito.spy(authorityFetcher);
+    fetcher.setAcceptCache(false);
+    Mockito.doThrow(new TException()).when(fetcher).fetchUserFromConfigNode(username);
+    final TPermissionInfoResp response = new TPermissionInfoResp();
+    response.setStatus(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()));
+    response.setUserInfo(
+        new User(username, AuthUtils.encryptPassword(password), userId).getUserInfo(ModelType.ALL));
+    Mockito.doReturn(response).when(fetcher).loginFromConfigNode(Mockito.any(TLoginReq.class));
+
+    final UserLookupResult verified = fetcher.lookupUserForLogin(username, password, false);
+    Assert.assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), verified.status().getCode());
+    Assert.assertEquals(userId, verified.user().getUserId());
+
+    final UserLookupResult rejected =
+        fetcher.lookupUserForLogin(username, "DifferentPassword!123", false);
+    Assert.assertEquals(
+        TSStatusCode.WRONG_LOGIN_PASSWORD.getStatusCode(), rejected.status().getCode());
+    Assert.assertNull(rejected.user());
+
+    final TSStatus unavailable = new TSStatus(TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode());
+    response.setStatus(unavailable);
+    Assert.assertSame(unavailable, fetcher.lookupUserForLogin(username, password, false).status());
+  }
 
   @Test
   public void loginUsesTheSameUserRecordForCredentialsAndSessionId() {

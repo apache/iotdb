@@ -244,22 +244,21 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
   public static List<MeasurementPath> getIntersectedPaths4Pipe(
       final List<MeasurementPath> paths, final TreeAccessCheckContext context) {
     context.setAuditLogOperation(AuditLogOperation.QUERY).setPrivilegeType(PrivilegeType.READ_DATA);
-    if (AuthorityChecker.isSuperUser(context.getUserId())) {
-      AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
-          context.setResult(true),
-          () -> paths.stream().distinct().collect(Collectors.toList()).toString());
-      return paths;
-    }
     try {
       final PathPatternTree originalTree = new PathPatternTree();
       paths.forEach(originalTree::appendPathPattern);
       originalTree.constructTree();
       final PathPatternTree tree =
           AuthorityChecker.getAuthorizedPathTree(context.getUsername(), PrivilegeType.READ_DATA);
+      final PathPatternTree intersection = originalTree.intersectWithFullPathPrefixTree(tree);
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setResult(true),
           () -> paths.stream().distinct().collect(Collectors.toList()).toString());
-      return originalTree.intersectWithFullPathPrefixTree(tree).getAllPathPatterns(true);
+      if (intersection.isEmpty()) {
+        return Collections.emptyList();
+      }
+      // Preserve the input order when all paths are authorized.
+      return originalTree.equals(intersection) ? paths : intersection.getAllPathPatterns(true);
     } catch (AuthException e) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setResult(false),
@@ -2010,7 +2009,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
       TSStatus result =
           AuthorityChecker.getTSStatus(
               AuthorityChecker.checkUserMissingSystemPermissions(
-                  context.getUsername(), relatedPrivileges));
+                  context.getUsername(), context.getUserId(), relatedPrivileges));
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context
               .setResult(result.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode())

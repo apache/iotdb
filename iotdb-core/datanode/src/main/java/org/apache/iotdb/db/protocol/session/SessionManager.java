@@ -37,6 +37,7 @@ import org.apache.iotdb.commons.service.metric.enums.Tag;
 import org.apache.iotdb.commons.utils.CommonDateTimeUtils;
 import org.apache.iotdb.db.audit.DNAuditLogger;
 import org.apache.iotdb.db.auth.AuthorityChecker;
+import org.apache.iotdb.db.auth.IAuthorityFetcher.UserLookupResult;
 import org.apache.iotdb.db.auth.LoginLockManager;
 import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
@@ -139,7 +140,9 @@ public class SessionManager implements SessionManagerMBean {
       final boolean useEncryptedPassword) {
     final BasicOpenSessionResp openSessionResp = new BasicOpenSessionResp();
 
-    final User user = AuthorityChecker.getUser(username);
+    final UserLookupResult lookup =
+        AuthorityChecker.lookupUserForLogin(username, password, useEncryptedPassword);
+    final User user = lookup.user();
     final long userId = user == null ? -1L : user.getUserId();
 
     // Pipe/CQ/Select-Into use InternalClientSession for password validation and should not
@@ -156,7 +159,7 @@ public class SessionManager implements SessionManagerMBean {
       return openSessionResp;
     }
 
-    final TSStatus loginStatus = AuthorityChecker.checkUser(user, password, useEncryptedPassword);
+    final TSStatus loginStatus = AuthorityChecker.checkUser(lookup, password, useEncryptedPassword);
     if (loginStatus.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       // check the version compatibility
       if (!tsProtocolVersion.equals(CURRENT_RPC_VERSION)) {

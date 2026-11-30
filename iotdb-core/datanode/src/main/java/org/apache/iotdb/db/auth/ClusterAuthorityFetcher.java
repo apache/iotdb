@@ -528,31 +528,26 @@ public class ClusterAuthorityFetcher implements IAuthorityFetcher {
     final User user = iAuthorCache.getUserCache(username);
     if (user != null) {
       return checkPassword(user, password, useEncryptedPassword);
-    } else {
-      TLoginReq req =
-          new TLoginReq(username, password).setUseEncryptedPassword(useEncryptedPassword);
-      TPermissionInfoResp status = null;
-      try (ConfigNodeClient configNodeClient =
-          CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
-        // Send request to some API server
-        status = configNodeClient.login(req);
-      } catch (ClientManagerException | TException e) {
-        LOGGER.error(CONNECTERROR);
-        status = new TPermissionInfoResp();
-        status.setStatus(RpcUtils.getStatus(TSStatusCode.EXECUTE_STATEMENT_ERROR, CONNECTERROR));
-      } finally {
-        if (status == null) {
-          status = new TPermissionInfoResp();
-        }
-      }
-      if (status.getStatus().getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-        if (acceptCache) {
-          iAuthorCache.putUserCache(username, cacheUser(status));
-        }
-        return status.getStatus();
-      } else {
-        return status.getStatus();
-      }
+    }
+    final TPermissionInfoResp response =
+        loginFromConfigNode(
+            new TLoginReq(username, password).setUseEncryptedPassword(useEncryptedPassword));
+    if (acceptCache
+        && response.getStatus().getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      iAuthorCache.putUserCache(username, cacheUser(response));
+    }
+    return response.getStatus();
+  }
+
+  TPermissionInfoResp loginFromConfigNode(TLoginReq request) {
+    try (ConfigNodeClient configNodeClient =
+        CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+      return configNodeClient.login(request);
+    } catch (ClientManagerException | TException e) {
+      LOGGER.error(CONNECTERROR);
+      final TPermissionInfoResp response = new TPermissionInfoResp();
+      response.setStatus(RpcUtils.getStatus(TSStatusCode.EXECUTE_STATEMENT_ERROR, CONNECTERROR));
+      return response;
     }
   }
 
@@ -566,8 +561,13 @@ public class ClusterAuthorityFetcher implements IAuthorityFetcher {
     if (user.isOpenIdUser()) {
       return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
     }
-    if (password != null) {
-      final String storedPassword = user.getPassword();
+    return checkPasswordHash(user, password, useEncryptedPassword);
+  }
+
+  private static TSStatus checkPasswordHash(
+      User user, String password, boolean useEncryptedPassword) {
+    final String storedPassword = user.getPassword();
+    if (password != null && storedPassword != null) {
       final boolean matches =
           useEncryptedPassword
               ? password.equals(storedPassword)
@@ -585,28 +585,7 @@ public class ClusterAuthorityFetcher implements IAuthorityFetcher {
 
   @Override
   public User getUser(String userName, final boolean force) {
-    failIfMetadataLeaseFenced();
-    User user = iAuthorCache.getUserCache(userName);
-    if (user != null) {
-      return user;
-    } else {
-      TPermissionInfoResp permissionInfoResp = null;
-      try (ConfigNodeClient configNodeClient =
-          CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
-        // Send request to some API server
-        permissionInfoResp = configNodeClient.getUser(userName);
-      } catch (ClientManagerException | TException e) {
-        LOGGER.error(CONNECTERROR);
-      }
-      if (permissionInfoResp != null
-          && permissionInfoResp.getStatus().getCode()
-              == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-        user = cacheUser(permissionInfoResp);
-        if (acceptCache) {
-          iAuthorCache.putUserCache(userName, user);
-        }
-      }
-    }
+    final User user = lookupUser(userName).user();
     if (user == null && force) {
       throw new IoTDBRuntimeException(
           String.format(
@@ -614,6 +593,75 @@ public class ClusterAuthorityFetcher implements IAuthorityFetcher {
           TSStatusCode.USER_NOT_EXIST.getStatusCode());
     }
     return user;
+  }
+
+  @Override
+  public UserLookupResult lookupUserForLogin(
+      String userName, String password, boolean useEncryptedPassword) {
+    final UserLookupResult lookup = lookupUser(userName);
+    if (lookup.user() != null && lookup.user().getUserId() >= 0) {
+      return lookup;
+    }
+
+    final TPermissionInfoResp response =
+        loginFromConfigNode(
+            new TLoginReq(userName, password).setUseEncryptedPassword(useEncryptedPassword));
+    final TSStatus status = response.getStatus();
+    if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      return new UserLookupResult(null, status);
+    }
+    if (!response.isSetUserInfo() || response.getUserInfo().getUserId() < 0) {
+      return new UserLookupResult(
+          null,
+          RpcUtils.getStatus(
+              TSStatusCode.EXECUTE_STATEMENT_ERROR,
+              DataNodeMiscMessages.EXCEPTION_AUTHENTICATION_FAILED_802B207B));
+    }
+
+    // ConfigNode may have looked up the account again after checking the password.
+    final User user = cacheUser(response);
+    final TSStatus verification = checkPasswordHash(user, password, useEncryptedPassword);
+    if (verification.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      return new UserLookupResult(null, verification);
+    }
+    if (acceptCache) {
+      iAuthorCache.putUserCache(userName, user);
+    }
+    return new UserLookupResult(user, status);
+  }
+
+  UserLookupResult lookupUser(String userName) {
+    failIfMetadataLeaseFenced();
+    final User cachedUser = iAuthorCache.getUserCache(userName);
+    if (cachedUser != null) {
+      return new UserLookupResult(cachedUser, RpcUtils.SUCCESS_STATUS);
+    }
+
+    final TPermissionInfoResp response;
+    try {
+      response = fetchUserFromConfigNode(userName);
+    } catch (ClientManagerException | TException e) {
+      LOGGER.error(CONNECTERROR);
+      return new UserLookupResult(
+          null, RpcUtils.getStatus(TSStatusCode.EXECUTE_STATEMENT_ERROR, CONNECTERROR));
+    }
+    final TSStatus status = response.getStatus();
+    if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      return new UserLookupResult(null, status);
+    }
+    final User user = cacheUser(response);
+    if (acceptCache) {
+      iAuthorCache.putUserCache(userName, user);
+    }
+    return new UserLookupResult(user, status);
+  }
+
+  TPermissionInfoResp fetchUserFromConfigNode(String userName)
+      throws ClientManagerException, TException {
+    try (ConfigNodeClient configNodeClient =
+        CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+      return configNodeClient.getUser(userName);
+    }
   }
 
   @Override

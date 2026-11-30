@@ -41,6 +41,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TRoleResp;
 import org.apache.iotdb.confignode.rpc.thrift.TTablePrivilege;
 import org.apache.iotdb.confignode.rpc.thrift.TUserResp;
 import org.apache.iotdb.db.audit.DNAuditLogger;
+import org.apache.iotdb.db.auth.IAuthorityFetcher.UserLookupResult;
 import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.lbac.AllowAllLBACAccessControl;
 import org.apache.iotdb.db.lbac.ILBACAccessControl;
@@ -168,6 +169,11 @@ public class AuthorityChecker {
     return authorityFetcher.get().getUser(username, false);
   }
 
+  public static UserLookupResult lookupUserForLogin(
+      String username, String password, boolean useEncryptedPassword) {
+    return authorityFetcher.get().lookupUserForLogin(username, password, useEncryptedPassword);
+  }
+
   public static Optional<Long> getUserId(String username) {
     User user = authorityFetcher.get().getUser(username, false);
     return Optional.ofNullable(user == null ? null : user.getUserId());
@@ -192,7 +198,12 @@ public class AuthorityChecker {
   }
 
   /** Validates the same user record that the caller uses to get the authenticated user ID. */
-  public static TSStatus checkUser(User user, String password, boolean useEncryptedPassword) {
+  public static TSStatus checkUser(
+      UserLookupResult lookup, String password, boolean useEncryptedPassword) {
+    if (lookup.status().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      return lookup.status();
+    }
+    final User user = lookup.user();
     if (user == null || user.getUserId() < 0) {
       return new TSStatus(TSStatusCode.USER_NOT_EXIST.getStatusCode())
           .setMessage(DataNodeMiscMessages.EXCEPTION_AUTHENTICATION_FAILED_802B207B);
@@ -498,8 +509,8 @@ public class AuthorityChecker {
   }
 
   public static Collection<PrivilegeType> checkUserMissingSystemPermissions(
-      String userName, Collection<PrivilegeType> permissions) {
-    if (isSuperUser(userName)) {
+      String userName, long userId, Collection<PrivilegeType> permissions) {
+    if (isSuperUser(userId)) {
       return Collections.emptySet();
     }
     return authorityFetcher.get().checkUserSysPrivileges(userName, permissions);

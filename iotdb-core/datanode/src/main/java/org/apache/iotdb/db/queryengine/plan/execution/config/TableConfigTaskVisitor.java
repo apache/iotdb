@@ -1211,6 +1211,7 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
     Collection<PrivilegeType> missingPrivileges =
         AuthorityChecker.checkUserMissingSystemPermissions(
             context.getSession().getUserName(),
+            context.getUserId(),
             Arrays.asList(PrivilegeType.SYSTEM, PrivilegeType.SECURITY, PrivilegeType.AUDIT));
     showConfigurationStatement.setMissingPrivileges(missingPrivileges);
     return new ShowConfigurationTask(showConfigurationStatement);
