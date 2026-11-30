@@ -1189,6 +1189,32 @@ public class AlignedTVListTest {
   }
 
   @Test
+  public void testTimeDeletionInvalidatesStructureRamCost() {
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(new ArrayList<>(Collections.nCopies(4, TSDataType.INT64)));
+    // Materialize one bitmap per column first, so that deleteTime only marks the existing bitmaps
+    // and cannot invalidate the cached container cost through the bitmap containers.
+    tvList.putAlignedValue(0, new Object[] {1L, 1L, 1L, 1L});
+    tvList.putAlignedValue(1, new Object[] {null, null, null, null});
+
+    long beforeDeletion = tvList.getStructureRamSize();
+    Assert.assertEquals(tvList.calculateContainerRamCost(null), beforeDeletion);
+
+    // Creating the time-deleted map must not leave the cached container cost stale.
+    tvList.deleteTime(0, 1);
+    Assert.assertEquals(tvList.calculateContainerRamCost(null), tvList.getStructureRamSize());
+    Assert.assertTrue(tvList.getStructureRamSize() > beforeDeletion);
+
+    // Appending rows grows the map again; the cached cost must follow.
+    for (int time = 2; time < 8; time++) {
+      tvList.putAlignedValue(time, new Object[] {1L, 1L, 1L, 1L});
+    }
+    tvList.deleteTime(7, 7);
+    Assert.assertEquals(tvList.calculateContainerRamCost(null), tvList.getStructureRamSize());
+    tvList.clear();
+  }
+
+  @Test
   public void testLazyColumnPrefixIsAccountedOnlyWhenMaterialized() {
     // With many blocks the lazy wrapper is cheaper than one reference per block, which is the
     // scenario the representation is meant for.

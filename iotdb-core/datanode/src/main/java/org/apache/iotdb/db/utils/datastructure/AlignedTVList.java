@@ -1501,8 +1501,11 @@ public abstract class AlignedTVList extends TVList {
   private boolean markRowNull(int i) {
     if (timeColDeletedMap == null) {
       timeColDeletedMap = BitMap.createBitMapDynamically(rowCount);
+      // The map is charged by calculateContainerRamCost, so the cached structure cost is stale.
+      invalidateStructureRamCost();
     } else if (timeColDeletedMap.getSize() < rowCount) {
       timeColDeletedMap.extend(rowCount);
+      invalidateStructureRamCost();
     }
     // use value index so that sorts will not change the nullability
     if (timeColDeletedMap.isMarked(getValueIndex(i))) {
