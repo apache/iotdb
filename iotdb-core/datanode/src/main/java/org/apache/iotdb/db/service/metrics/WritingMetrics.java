@@ -485,9 +485,7 @@ public class WritingMetrics implements IMetricSet {
   /** Weight of the newest sample of the decaying mean used as a pre-allocation hint. */
   private static final double RECENT_MEAN_WEIGHT = 0.25d;
 
-  // Process-lifetime, node-wide mean of the points per series of flushed memtables. It is kept for
-  // observability; the pre-allocation hint uses the decaying mean below, so a temporarily dense
-  // workload cannot pin the hint at a high value.
+  // Node-wide mean for observability; the pre-allocation hint uses the decaying mean below.
   private final DoubleAdder avgSeriesPointNumSum = new DoubleAdder();
   private final LongAdder flushedMemTableCount = new LongAdder();
   private final AtomicLong recentAvgSeriesPointNumBits = new AtomicLong(0L);
@@ -847,13 +845,7 @@ public class WritingMetrics implements IMetricSet {
     recordFlushingMemTableStatus(dataRegionId, memSize, seriesNum, totalPointsNum, avgSeriesNum);
   }
 
-  /**
-   * Record the flush of a memtable into the metrics of its DataRegion.
-   *
-   * <p>The flush task knows the region directly, so it does not have to encode the region id into a
-   * storage group string: every sample, including the decaying mean used as the pre-allocation
-   * hint, is then attributed to the correct region.
-   */
+  /** Records a flushed memtable in its DataRegion metrics. */
   public void recordFlushingMemTableStatus(
       DataRegionId dataRegionId,
       long memSize,
@@ -921,9 +913,7 @@ public class WritingMetrics implements IMetricSet {
     return bits == null ? getRecentAvgSeriesPointNum() : Double.longBitsToDouble(bits.get());
   }
 
-  /**
-   * Update a lock-free exponential moving average; a node-global metric is shared by all regions.
-   */
+  /** Lock-free exponential moving average update. */
   private static void updateRecentMean(AtomicLong targetBits, double sample) {
     while (true) {
       long previousBits = targetBits.get();

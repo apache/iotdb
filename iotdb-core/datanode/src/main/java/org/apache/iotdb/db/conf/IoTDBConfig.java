@@ -409,10 +409,7 @@ public class IoTDBConfig implements DefaultEncodingProvider {
   /** Whether to timed flush unsequence tsfiles' memtables. */
   private boolean enableTimedFlushUnseqMemtable = true;
 
-  /**
-   * Whether a memtable TVList pre-allocates the containers of its data blocks. Enabled by default
-   * to keep the historical behaviour; disable it for wide devices whose columns are rarely written.
-   */
+  /** Whether a memtable TVList pre-allocates its block containers (default on). */
   private volatile boolean enableTVListBlockPreallocation = true;
 
   /**

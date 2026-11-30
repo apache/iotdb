@@ -149,10 +149,7 @@ public class AlignedWritableMemChunkTest {
 
   @Test
   public void testWriteScenariosKeepSparseAndConsecutiveNulls() {
-    // One test covering the write patterns users hit in practice: dense rows, a single sparse
-    // measurement, a long run of consecutive nulls for an earlier column, rotating sparse columns,
-    // explicit nulls and a block boundary; then the flush snapshot and both clone flavours must
-    // report exactly the same nulls and values.
+    // Covers dense, sparse, null-run and block-boundary writes, flush and both clones.
     int originalThreshold = IoTDBDescriptor.getInstance().getConfig().getTvListSortThreshold();
     IoTDBDescriptor.getInstance().getConfig().setTVListSortThreshold(0);
     int columns = 9;
@@ -193,8 +190,7 @@ public class AlignedWritableMemChunkTest {
 
       AlignedTVList list = chunk.getWorkingTVList();
       Assert.assertEquals(rows, list.rowCount());
-      // Column 3 is never written: every block must stay a null block instead of a default-value
-      // array, exactly like before the sparse-write rework.
+      // The untouched column stays null in every block.
       Assert.assertNull(list.getValues().get(writtenColumns).get(0));
       Assert.assertNull(list.getValues().get(writtenColumns).get(1));
       assertContent(list, expected);
@@ -281,8 +277,7 @@ public class AlignedWritableMemChunkTest {
     List<IMeasurementSchema> schemas = new ArrayList<>(Arrays.asList(timestamp, status, label));
     AlignedWritableMemChunk chunk = new AlignedWritableMemChunk(schemas);
     Binary text = new Binary("value", TSFileConfig.STRING_CHARSET);
-    // The plan covers every device column, but in a different order, so the values must be routed
-    // by the destination mapping instead of by their position in the plan.
+    // A reordered full-coverage plan must be routed by destination mapping.
     chunk.writeAlignedPoints(
         0, new Object[] {text, 1L, 2}, Arrays.asList(label, timestamp, status));
 

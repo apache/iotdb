@@ -70,9 +70,7 @@ public class PropertiesTest {
     }
   }
 
-  /**
-   * The TVList pre-allocation switch defaults on, is configurable at startup and hot reloadable.
-   */
+  /** The pre-allocation switch defaults on and is hot reloadable. */
 
   @Test
   public void testTVListBlockPreallocationConfiguration() throws Exception {

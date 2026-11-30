@@ -83,16 +83,10 @@ public abstract class AlignedTVList extends TVList {
   // Data types of this aligned tvList
   protected List<TSDataType> dataTypes;
 
-  /**
-   * Capacity reserved by a column container on its first materialization. 0 means no
-   * pre-allocation.
-   */
+  /** Slots reserved on the first materialization; 0 disables it. */
   private int preallocatedBlockNum;
 
-  // Type interfaces of dataTypes, resolved once per column. writeCell resolves the Type of every
-  // written cell, so keeping one reference per column removes an enum switch from that loop. Kept
-  // in sync by the constructor and extendColumns, the only places where dataTypes changes; null
-  // marks a slot whose column does not exist.
+  // Type per column; kept in sync by the constructor and extendColumns.
   private Type[] columnTypes;
 
   // Record total memory size of binary column
@@ -104,34 +98,19 @@ public abstract class AlignedTVList extends TVList {
   private long materializedBitmapMemoryCost;
   private long arrayMemCostWithoutPrimitiveArraysAndIndex;
 
-  // Cached result of calculateContainerRamCost(null). Structural changes are rare (one per block or
-  // per new column) compared with writes, so invalidating this cache on structural changes keeps
-  // the per-write memory reconciliation O(1) instead of re-estimating every column.
+  // Cached calculateContainerRamCost(null); invalidated on structural changes.
   private long structureRamCost;
   private boolean structureRamCostDirty = true;
 
-  // Per-column state of the block that is currently being appended to. Because rows are
-  // append-only,
-  // the last row a column wrote is enough to derive its nulls: every row between two writes of the
-  // same column in the same block is null, and the unwritten tail is materialized when the block
-  // closes or before the block is read. One element per column replaces the previous long epoch
-  // plus the growable column-index array. An int is used instead of a narrower marker because
-  // PrimitiveArrayManager.ARRAY_SIZE is the configurable primitive_array_size with no documented
-  // upper bound, so a row index in the open block does not always fit in a short.
+  // Last row written per column in the open block; rows before it are implicit nulls.
   private int[] blockLastRow;
-  // Columns that have at least one materialized value array in the open block, one bit per column.
-  // This is column-level state, unlike the row-level null markers in bitMaps. touchedColumnCount is
-  // maintained on mark/clear so the write path never has to scan the bitset.
+  // Columns with a value array in the open block; one bit per column.
   private BitMap touchedColumns;
   private int touchedColumnCount;
   // Whether this list may contain a null value at all. When false, readers skip all null handling.
   private boolean hasNull;
 
-  /**
-   * A fully prepared partial clone. All allocations and validations are completed before this plan
-   * is returned, so {@link #commit()} only moves already captured references and updates primitive
-   * accounting fields.
-   */
+  /** A prepared partial clone; commit() only moves captured references. */
   public static final class PartialClonePlan {
     private final AlignedTVList sourceList;
     private final AlignedTVList cloneList;
@@ -212,8 +191,7 @@ public abstract class AlignedTVList extends TVList {
 
     values = new ArrayList<>(types.size());
     for (int i = 0; i < types.size(); i++) {
-      // The container itself keeps the lazy behaviour: it allocates no slot array until the column
-      // receives its first non-null block, so an unwritten column costs only this wrapper.
+      // The container allocates no slot array until the column's first non-null block.
       values.add(initializeValueColumns ? new LazyBlockList<>(0, preallocatedBlockNum) : null);
     }
     // arrayMemCostWithoutPrimitiveArrays depends on per-column value arrays, so values must be
@@ -303,8 +281,7 @@ public abstract class AlignedTVList extends TVList {
     alignedTvList.timeColDeletedMap = this.timeColDeletedMap;
     alignedTvList.timeDeletedCnt = this.timeDeletedCnt;
     alignedTvList.materializedBitmapMemoryCost = calculateBitmapRamCost(bitMaps, null);
-    // Keep the per-column open-block progress so the projected list reports the same nulls as the
-    // source for the block that is still being appended to.
+    // Keep the open-block progress so the projection reports the same nulls.
     alignedTvList.hasNull = hasNull;
     alignedTvList.blockLastRow = new int[columnIndexList.size()];
     alignedTvList.touchedColumns = new BitMap(columnIndexList.size());
@@ -485,8 +462,7 @@ public abstract class AlignedTVList extends TVList {
 
     materializedBitmapMemoryCost = plan.sourceBitmapMemoryCost;
     plan.cloneList.materializedBitmapMemoryCost = plan.cloneBitmapMemoryCost;
-    // Both lists address the same rows, so the open-block progress is identical until the source
-    // releases a moved column.
+    // Both lists share the open-block progress until a column moves.
     plan.cloneList.hasNull = hasNull;
     plan.cloneList.blockLastRow = Arrays.copyOf(blockLastRow, blockLastRow.length);
     plan.cloneList.touchedColumns = touchedColumns.clone();
@@ -593,13 +569,7 @@ public abstract class AlignedTVList extends TVList {
     }
   }
 
-  /**
-   * Write one aligned row whose value array only contains the columns being written.
-   *
-   * @param destColumns {@code destColumns[i]} is the column index in this list that receives {@code
-   *     value[i]}. This avoids allocating and scanning a device-wide array when a write only
-   *     touches a few measurement columns.
-   */
+  /** Writes one row whose arrays only contain the written columns. */
   public synchronized void putAlignedValue(long timestamp, Object[] value, int[] destColumns) {
     checkExpansion();
     int arrayIndex = rowCount / ARRAY_SIZE;
@@ -617,8 +587,7 @@ public abstract class AlignedTVList extends TVList {
       writeCell(columnIndex, arrayIndex, elementIndex, columnValue);
     }
     if (destColumns.length < dataTypes.size()) {
-      // The row leaves at least one column unwritten, so its cell is null even though no bitmap
-      // update happened above (for example an all-null row).
+      // Unwritten columns make the row null without a bitmap update.
       hasNull = true;
     }
     if (indices != null) {
@@ -977,21 +946,13 @@ public abstract class AlignedTVList extends TVList {
     hasNull = true;
   }
 
-  /**
-   * Materialize the unwritten tail of every column that has a value array in the open block. The
-   * tail is the null range [last written row, upToExclusive); it is materialized when the block
-   * closes and before the block is encoded for flush or serialized to WAL.
-   *
-   * <p>This method mutates the bitmap containers, so it must not be called from a query read path:
-   * a concurrent flush or query may release or move columns of this list while a reader runs.
-   */
+  /** Materializes the open block null tails; not safe on the query thread. */
   private void materializeOpenBlockTails(int upToExclusive) {
     int arrayIndex = timestamps.size() - 1;
     if (arrayIndex < 0) {
       return;
     }
-    // Only the rows that already exist in the open block may be marked. Marking rows that will be
-    // appended later would hide the values of the following writes.
+    // Only rows already in the open block may be marked.
     int openBlockRows = Math.min(rowCount - arrayIndex * ARRAY_SIZE, ARRAY_SIZE);
     int limit = Math.min(upToExclusive, openBlockRows);
     for (int columnIndex = 0; columnIndex < dataTypes.size(); columnIndex++) {
@@ -1014,10 +975,7 @@ public abstract class AlignedTVList extends TVList {
     }
   }
 
-  /**
-   * Write one non-null cell and materialize the null rows this column skipped since its previous
-   * write in the same block.
-   */
+  /** Writes one non-null cell and materializes the null rows it skipped. */
   private void writeCell(int columnIndex, int arrayIndex, int elementIndex, Object columnValue) {
     TSDataType dataType = dataTypes.get(columnIndex);
     Object valueArray = getOrCreateValueArray(columnIndex, arrayIndex, elementIndex);
@@ -1037,11 +995,7 @@ public abstract class AlignedTVList extends TVList {
     }
   }
 
-  /**
-   * Record the rows [elementIdx, elementIdx + len) written for the columns of a batch write. Null
-   * cells were already masked by {@link #markNullBitmapRange}, so only the per-column progress and
-   * the gaps before the batch need to be recorded here.
-   */
+  /** Records the column progress of a batch write. */
   private void recordWrittenSegment(int[] destColumns, int arrayIndex, int elementIdx, int len) {
     int columnCount = getColumnCount(destColumns);
     if (columnCount < dataTypes.size()) {
@@ -1065,10 +1019,7 @@ public abstract class AlignedTVList extends TVList {
     return values;
   }
 
-  /**
-   * Materialize the null tails of the open block so that readers which use the raw value and bitmap
-   * containers (e.g. the flush encoder) see the same representation as for closed blocks.
-   */
+  /** Materializes the open block null tails for raw-container readers. */
   public synchronized void materializeOpenBlockForRead() {
     materializeOpenBlockTails(rowCount);
   }
@@ -1079,8 +1030,7 @@ public abstract class AlignedTVList extends TVList {
 
   protected void updateSegmentMovedMap() {
     segmentMovedMap = null;
-    // Sorting may have materialized the lazily created indices container (and this method may
-    // materialize the moved-segment bitmap), both of which are charged by the container cost.
+    // Sorting may materialize indices and the moved-segment bitmap.
     invalidateStructureRamCost();
     if (indices == null) {
       return;
@@ -1237,9 +1187,7 @@ public abstract class AlignedTVList extends TVList {
    */
   public synchronized void deleteColumn(int columnIndex) {
     hasNull = true;
-    // A removed column is null in every row and is never written again: drop its open-block
-    // progress, otherwise readers and encoders keep treating it as a column that is still being
-    // appended to (same bookkeeping as releaseNonQueryColumns).
+    // The removed column is null in every row; drop its open-block progress.
     clearTouched(columnIndex);
     blockLastRow[columnIndex] = 0;
     List<Object> columnValues = values.get(columnIndex);
@@ -1362,9 +1310,7 @@ public abstract class AlignedTVList extends TVList {
   @Override
   protected void checkExpansion() {
     if ((rowCount % ARRAY_SIZE) == 0) {
-      // Closing the previous block materializes its unwritten tails, so the closed block can be
-      // read
-      // with the plain bitmap representation.
+      // Close the previous block before it becomes read-only.
       materializeOpenBlockTails(ARRAY_SIZE);
       resetOpenBlockState();
     }
@@ -1490,13 +1436,7 @@ public abstract class AlignedTVList extends TVList {
     putAlignedValues(time, value, bitMaps, null, start, end, results);
   }
 
-  /**
-   * Write aligned rows whose value and bitmap arrays only contain the columns being written.
-   *
-   * @param destColumns {@code destColumns[i]} is the column index in this list that receives {@code
-   *     value[i]} and {@code bitMaps[i]}. When it is null, the arrays are indexed directly by the
-   *     device-wide column index.
-   */
+  /** Writes rows whose arrays only contain the written columns. */
   @SuppressWarnings("squid:S3776") // Suppress high Cognitive Complexity warning
   public synchronized void putAlignedValues(
       long[] time,
@@ -1835,23 +1775,7 @@ public abstract class AlignedTVList extends TVList {
         + calculateContainerRamCost(columnsToClone);
   }
 
-  /**
-   * Calculate the one-time container memory retained by this list.
-   *
-   * <p>The outer N-wide containers (the {@code values}/{@code bitMaps} ArrayLists, the {@code
-   * dataTypes} list, the {@code columnTypes} array and the accounting arrays kept after a partial
-   * clone) are not charged anywhere else and are counted in full, including all their slot
-   * references.
-   *
-   * <p>For a retained column, the inner container is charged with the slots it allocated, so each
-   * reference is counted exactly once; the materialized primitive array payload and header are
-   * charged once per materialized block by {@code materializedValueArrayMemCost}. A {@link
-   * LazyBlockList} keeps the null placeholders implicit and is charged for the slots it actually
-   * allocated, so a column that holds no value is charged for nothing but its container. The
-   * timestamps/indices inner lists only contribute their list object and backing-array header here,
-   * since their primitive arrays are already charged per block by {@code
-   * alignedTvListArrayMemCostWithoutPrimitiveArrays}.
-   */
+  /** One-time container cost; materialized arrays are charged separately. */
   long calculateContainerRamCost(Set<Integer> retainedColumns) {
     long size = 0;
 
@@ -1909,10 +1833,7 @@ public abstract class AlignedTVList extends TVList {
     return listRamCostWithReferences(container);
   }
 
-  /**
-   * Keep the cached container cost exact after one column slot materialized, without recomputing
-   * the whole list. A stale cache is recomputed later, so only a valid cache is adjusted.
-   */
+  /** Adjusts a valid cached container cost after one slot materialized. */
   private void updateStructureRamCost(long previousContainerCost, List<?> container) {
     if (!structureRamCostDirty) {
       structureRamCost += containerRamCost(container) - previousContainerCost;
@@ -2401,20 +2322,14 @@ public abstract class AlignedTVList extends TVList {
     }
 
     int blockCount = (rowCount + ARRAY_SIZE - 1) / ARRAY_SIZE;
-    // The last allocated block is still append-only, so the rows a column has not written yet are
-    // implicit nulls that are not materialized in its bitmap. This method must not materialize
-    // them: it runs on the query thread while the flush process or another query can release or
-    // move columns of this list (which nulls their value and bitmap containers), so writing
-    // bitmaps here would race with those ownership changes. The implicit tails are derived from
-    // blockLastRow instead, exactly like isNullValue does.
+    // Never materialize implicit tails here: the query thread races with flush and release.
     int openBlockIndex = timestamps.size() - 1;
     int openBlockRows =
         openBlockIndex < 0 || openBlockIndex >= blockCount
             ? 0
             : Math.min(rowCount - openBlockIndex * ARRAY_SIZE, ARRAY_SIZE);
 
-    // Preserve the dense fast path: one column without null blocks, bitmaps or an implicit null
-    // tail proves that every row has at least one value.
+    // One dense column proves every row has a value.
     for (int columnIndex = 0; columnIndex < values.size(); columnIndex++) {
       List<Object> columnValues = values.get(columnIndex);
       if (columnValues == null) {
@@ -2457,8 +2372,7 @@ public abstract class AlignedTVList extends TVList {
 
         List<BitMap> columnBitMaps = bitMaps == null ? null : bitMaps.get(columnIndex);
         BitMap bitMap = columnBitMaps == null ? null : columnBitMaps.get(blockIndex);
-        // A closed block materialized its null tails when it was closed. In the open block only
-        // the rows before blockLastRow are materialized; the rest are implicit nulls.
+        // Closed blocks are fully materialized; the open block only up to blockLastRow.
         int materializedRows =
             openBlock && isTouched(columnIndex)
                 ? Math.min(blockLastRow[columnIndex], rowsInBlock)

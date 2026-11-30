@@ -236,11 +236,7 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
       long insertTime, Object[] objectValue, List<IMeasurementSchema> schemaList) {
     int columnCount = ensureColumnsAndCount(schemaList);
     if (columnCount == list.getTsDataTypes().size() && schemaList.size() == columnCount) {
-      // The plan covers every device column, so the plan index of a measurement is also its value
-      // slot: the values can be passed through unchanged and only the destination columns are
-      // needed. Reordering the caller's array in place would save the destination array too, but
-      // it mutates an array owned by the caller for one int[] allocation, and the destination
-      // mapping does not have to be sorted anyway. The identity mapping skips even that array.
+      // Full coverage: pass the values through with only the destination mapping.
       if (isIdentityColumnMapping(schemaList, columnCount)) {
         list.putAlignedValue(insertTime, objectValue);
       } else {
@@ -251,8 +247,7 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
         list.putAlignedValue(insertTime, objectValue, destColumns);
       }
     } else {
-      // Some device columns are missing from the plan: compact the values so that the sparse
-      // mapping only walks the written columns.
+      // Missing columns: compact the written values.
       int[] destColumns = new int[columnCount];
       Object[] sparseValues = new Object[columnCount];
       int position = 0;
@@ -304,16 +299,7 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     }
   }
 
-  /**
-   * Register missing measurements in insertion order and return the number of columns written by
-   * this insert plan.
-   *
-   * <p>Only the written columns are materialized by the caller, so a single-measurement write to a
-   * wide aligned device no longer allocates device-wide value and bitmap arrays.
-   *
-   * @param schemaListInInsertPlan Contains all existed schema in InsertPlan. If some timeseries
-   *     have been deleted, there will be null in its slot.
-   */
+  /** Registers missing measurements and returns the plan column count. */
   private int ensureColumnsAndCount(List<IMeasurementSchema> schemaListInInsertPlan) {
     for (int i = 0; i < schemaListInInsertPlan.size(); i++) {
       IMeasurementSchema measurementSchema = schemaListInInsertPlan.get(i);
@@ -333,10 +319,7 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     return columnCount;
   }
 
-  /**
-   * Whether every column of the insert plan maps to the device column with the same position. Such
-   * a plan can be written through the dense path without building a column mapping.
-   */
+  /** Whether the plan maps to device columns in the same order. */
   private boolean isIdentityColumnMapping(
       List<IMeasurementSchema> schemaListInInsertPlan, int columnCount) {
     if (schemaListInInsertPlan.size() != columnCount) {
@@ -655,8 +638,7 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     if (activeSchemaList.isEmpty() && ignoreAllNullRows) {
       return;
     }
-    // Flush reads the raw value/bitmap containers, so the null tails of the open block must be
-    // materialized before encoding.
+    // Flush reads raw containers, so materialize the open-block null tails.
     ((AlignedTVList) workingListForFlush).materializeOpenBlockForRead();
 
     BitMap allValueColDeletedMap;

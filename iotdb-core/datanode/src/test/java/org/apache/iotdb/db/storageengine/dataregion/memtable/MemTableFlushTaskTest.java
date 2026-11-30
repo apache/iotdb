@@ -818,11 +818,7 @@ public class MemTableFlushTaskTest {
     }
   }
 
-  /**
-   * End-to-end check of a wide, sparse aligned device: only the written columns materialize block
-   * slots, and the flushed TsFile returns exactly the written values while the untouched columns
-   * stay null.
-   */
+  /** Wide sparse device: only written columns materialize. */
   @Test
   public void testAlignedFlushWideSparseDevice() throws Exception {
     final int columns = 2000;

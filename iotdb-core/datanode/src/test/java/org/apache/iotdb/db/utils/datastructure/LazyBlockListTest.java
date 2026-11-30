@@ -50,7 +50,7 @@ public class LazyBlockListTest {
     Assert.assertEquals(100, container.size());
     Assert.assertEquals(0, container.materializedLength());
     Assert.assertEquals(LazyBlockList.instanceRamCost(), container.ramCost());
-    // The range is still enforced even though no slot is stored.
+    // The range is enforced even without a stored slot.
     Assert.assertThrows(IndexOutOfBoundsException.class, () -> container.get(-1));
     Assert.assertThrows(IndexOutOfBoundsException.class, () -> container.get(100));
   }
@@ -62,7 +62,7 @@ public class LazyBlockListTest {
     Assert.assertTrue(container.ramCost() > LazyBlockList.instanceRamCost());
 
     Assert.assertEquals("value", container.set(3, null));
-    // The column is all null again, so the array is dropped.
+    // All null again, so the array is dropped.
     Assert.assertEquals(LazyBlockList.instanceRamCost(), container.ramCost());
     Assert.assertEquals(0, container.materializedLength());
     Assert.assertNull(container.get(3));
@@ -70,7 +70,7 @@ public class LazyBlockListTest {
 
   @Test
   public void testLeadingNullBlocksAreNotAllocated() {
-    // The leading null blocks stay implicit; only the written block allocates.
+    // Leading null blocks stay implicit; only the written block allocates.
     LazyBlockList<Object> container = new LazyBlockList(1_000, 0);
     container.set(999, "tail");
 

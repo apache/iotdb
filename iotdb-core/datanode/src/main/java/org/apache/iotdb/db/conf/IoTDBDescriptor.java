@@ -2132,10 +2132,7 @@ public class IoTDBDescriptor {
     }
   }
 
-  /**
-   * Load the TVList block container pre-allocation switch. The switch is read on every list
-   * creation, so a hot reload takes effect for the lists created afterwards.
-   */
+  /** Loads the pre-allocation switch; read on every list creation for hot reload. */
   private void loadTVListProps(TrimProperties properties) {
     String enableBlockPreallocation = properties.getProperty("enable_tvlist_block_preallocation");
     if (enableBlockPreallocation != null) {

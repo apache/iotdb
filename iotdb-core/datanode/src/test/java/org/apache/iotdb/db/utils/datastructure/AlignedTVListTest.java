@@ -309,8 +309,7 @@ public class AlignedTVListTest {
         firstColumnBitMaps.get(2).ramBytesUsed() < new BitMap(ARRAY_SIZE).ramBytesUsed());
     Assert.assertTrue(tvList.isNullValue(ARRAY_SIZE * 2 + 1, 0));
     Assert.assertFalse(tvList.isNullValue(ARRAY_SIZE * 2, 0));
-    // Only the lazily allocated bitmap and the slots of its container are charged; no additional
-    // value array is materialized.
+    // Only the bitmap and its container slot are charged.
     Assert.assertEquals(
         AlignedTVList.bitmapRamCost()
             + AlignedTVList.listRamCostWithReferences(tvList.getBitMaps())
@@ -417,9 +416,7 @@ public class AlignedTVListTest {
     Assert.assertTrue(tvList.isNullValue(0, 2));
     Assert.assertFalse(tvList.isNullValue(ARRAY_SIZE + 2, 2));
     Assert.assertEquals(2, tvList.getIntByValueIndex(ARRAY_SIZE + 2, 2));
-    // Materializing the extended column charges its primitive array, the value slot, the bitmap
-    // and the slots of its container. The implicit null prefix before the first value is
-    // represented by the bitmap only, never by an Object[] prefix.
+    // Only the written block's slot array and bitmap are charged.
     Assert.assertEquals(
         AlignedTVList.primitiveArrayMemCost(TSDataType.INT32)
             + RamUsageEstimator.sizeOfObjectArray(2)
@@ -440,8 +437,7 @@ public class AlignedTVListTest {
     long ramSizeBeforeMaterialization = tvList.calculateRamSize().getRamSize();
     tvList.putAlignedValue(ARRAY_SIZE + 1L, new Object[] {1L, 1L});
 
-    // Materializing the second column charges its primitive array, the value slot, the bitmap and
-    // the slots of its container.
+    // Only the second column's slot array and bitmap are charged.
     Assert.assertEquals(
         AlignedTVList.primitiveArrayMemCost(TSDataType.INT64)
             + RamUsageEstimator.sizeOfObjectArray(2)
@@ -1060,8 +1056,7 @@ public class AlignedTVListTest {
 
   @Test
   public void testAllNullRowIsReportedAsNull() {
-    // A single-column list has no "untouched column" that would make hasNull true, so an all-null
-    // row (a row that writes no measurement at all) must still be reported as null.
+    // An all-null row must be null even without an untouched column.
     AlignedTVList tvList =
         AlignedTVList.newAlignedList(new ArrayList<>(Collections.singletonList(TSDataType.INT64)));
     tvList.putAlignedValue(0, new Object[] {1L}, new int[] {0});
@@ -1074,9 +1069,7 @@ public class AlignedTVListTest {
 
   @Test
   public void testNullCellsAreNeverMaterializedAsDefaultValues() {
-    // A block that holds no value for a column must stay "no array at all" so that null is never
-    // confused with a default value such as 0. This is the same representation the list used before
-    // the sparse-write rework.
+    // An unwritten block stays null, not a zero-filled array.
     AlignedTVList tvList =
         AlignedTVList.newAlignedList(
             new ArrayList<>(Arrays.asList(TSDataType.INT64, TSDataType.INT64)));
@@ -1118,8 +1111,7 @@ public class AlignedTVListTest {
   public void testStructureRamCostTracksLazyIndicesAfterSort() {
     AlignedTVList tvList =
         AlignedTVList.newAlignedList(new ArrayList<>(Collections.singletonList(TSDataType.INT64)));
-    // Out-of-order rows force sort() to lazily materialize the indices container and the
-    // moved-segment bitmap, both of which are part of the container cost.
+    // Sorting materializes indices and the moved-segment bitmap.
     long[] times = {5, 3, 4, 1, 2};
     for (long time : times) {
       tvList.putAlignedValue(time, new Object[] {time});
@@ -1169,10 +1161,7 @@ public class AlignedTVListTest {
         AlignedTVList.newAlignedList(
             new ArrayList<>(Collections.nCopies(columns, TSDataType.INT64)));
 
-    // The per-column open-block state (last written row per column and the touched-column bitset)
-    // must be reported by the container cost, not only the pre-existing accounting arrays. The
-    // columnTypes cache is one reference per column; the two int arrays are the materialized-array
-    // counts and blockLastRow.
+    // Charges the per-column write metadata, not only the legacy arrays.
     long expected =
         AlignedTVList.listRamCostWithReferences(tvList.getTsDataTypes())
             + RamUsageEstimator.sizeOfObjectArray(columns)
@@ -1190,8 +1179,7 @@ public class AlignedTVListTest {
   public void testTimeDeletionInvalidatesStructureRamCost() {
     AlignedTVList tvList =
         AlignedTVList.newAlignedList(new ArrayList<>(Collections.nCopies(4, TSDataType.INT64)));
-    // Materialize one bitmap per column first, so that deleteTime only marks the existing bitmaps
-    // and cannot invalidate the cached container cost through the bitmap containers.
+    // Bitmaps already exist, so deleteTime only marks them.
     tvList.putAlignedValue(0, new Object[] {1L, 1L, 1L, 1L});
     tvList.putAlignedValue(1, new Object[] {null, null, null, null});
 
@@ -1214,8 +1202,7 @@ public class AlignedTVListTest {
 
   @Test
   public void testLazyColumnPrefixIsAccountedOnlyWhenMaterialized() {
-    // With many blocks the lazy wrapper is cheaper than one reference per block, which is the
-    // scenario the representation is meant for.
+    // The lazy wrapper is cheaper than one reference per block.
     int blocks = 64;
     int rows = blocks * ARRAY_SIZE - 1;
     AlignedTVList tvList =
@@ -1243,8 +1230,7 @@ public class AlignedTVListTest {
                 - RamUsageEstimator.sizeOfIntArray(1))
             + (new BitMap(columnsAfterExtension).ramBytesUsed() - new BitMap(1).ramBytesUsed())
             + (long) extended * LazyBlockList.instanceRamCost();
-    // Each lazy column also carries one null slot for the open block, so allow a small per-column
-    // slack instead of pinning the exact wrapper capacity.
+    // Allow a small per-column slack for the wrapper capacity.
     long extensionGrowth = afterExtension - beforeExtension;
     Assert.assertTrue(extensionGrowth + 1024 >= expectedExtension);
     Assert.assertTrue(extensionGrowth <= expectedExtension + 16L * extended);
@@ -1256,8 +1242,7 @@ public class AlignedTVListTest {
     tvList.putAlignedValue(rows, new Object[] {7}, new int[] {extended});
     long afterMaterialization = tvList.getStructureRamSize();
 
-    // The implicit null prefix is never materialized; only the bitmap for the written block is
-    // allocated, and the cached cost must be refreshed.
+    // Only the written block's bitmap is allocated.
     Assert.assertNull(tvList.getValues().get(extended).get(0));
     Assert.assertNotNull(tvList.getBitMaps());
     long expectedMaterialization = 0;
@@ -1280,15 +1265,13 @@ public class AlignedTVListTest {
         AlignedTVList.newAlignedList(
             new ArrayList<>(Arrays.asList(TSDataType.INT64, TSDataType.INT64)));
     tvList.putAlignedValue(0, new Object[] {1L, 2L});
-    // The second row only writes the first column, so the open block has an implicit null tail for
-    // the second column that is not materialized in its bitmap yet.
+    // The second column has an unmaterialized null tail in the open block.
     tvList.putAlignedValue(1, new Object[] {3L}, new int[] {0});
     Assert.assertNull(tvList.getBitMaps());
 
     Assert.assertNull(tvList.getAllValueColDeletedMap());
 
-    // Computing the all-null map runs on the query thread and must not materialize the tail: a
-    // concurrent flush or query may move or release columns of this list at the same time.
+    // The all-null map must not materialize the tail on the query thread.
     Assert.assertNull(tvList.getBitMaps());
     Assert.assertTrue(tvList.isNullValue(1, 1));
   }
@@ -1300,8 +1283,7 @@ public class AlignedTVListTest {
             new ArrayList<>(Arrays.asList(TSDataType.INT64, TSDataType.INT64)));
     tvList.putAlignedValue(9, new Object[] {1L, 2L});
     tvList.putAlignedValue(11, new Object[] {3L, 4L});
-    // DELETE TIMESERIES deletes every row of every column and removes the measurements, then the
-    // aligned timeseries are re-created and written again.
+    // DELETE TIMESERIES, then re-create and write again.
     tvList.deleteColumn(0);
     tvList.deleteColumn(1);
     tvList.extendColumns(new ArrayList<>(Arrays.asList(TSDataType.INT64, TSDataType.INT64)));
@@ -1326,8 +1308,7 @@ public class AlignedTVListTest {
     Random random = new Random(20261123L);
     int rowCount = ARRAY_SIZE + 9;
     for (int row = 0; row < rowCount; row++) {
-      // Write a random subset of the columns so that most rows only have implicit nulls for the
-      // columns they do not write.
+      // Write a random subset, so most rows have implicit nulls.
       int[] destColumns = new int[columnCount];
       Object[] values = new Object[columnCount];
       int writtenColumns = 0;

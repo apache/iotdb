@@ -77,11 +77,7 @@ public class WritingMetricsTest {
     assertEquals(20, secondRegionHistogram.takeSnapshot().getSum(), 0.001);
   }
 
-  /**
-   * The decaying mean used as the pre-allocation hint is kept per DataRegion, so a dense region
-   * does not inflate the containers of a sparse one; the global mean stays available for
-   * observability.
-   */
+  /** The decaying mean is per DataRegion; the global mean stays for observability. */
   @Test
   public void testRecentAverageSeriesPointNumIsScopedToTheDataRegion() {
     DataRegionId sparseRegion = new DataRegionId(31);
