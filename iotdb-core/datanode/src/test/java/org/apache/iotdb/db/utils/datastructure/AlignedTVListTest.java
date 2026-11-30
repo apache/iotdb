@@ -1385,7 +1385,7 @@ public class AlignedTVListTest {
     long perColumnCost =
         (wideList.calculateContainerRamCost(null) - emptyList.calculateContainerRamCost(null))
             / wideColumns;
-    // One wrapper per column plus the small per-column bookkeeping arrays, and no slot array.
+    // One wrapper per column plus bookkeeping arrays, no slot array.
     Assert.assertTrue("reported per-column container cost: " + perColumnCost, perColumnCost <= 72);
     emptyList.clear();
     wideList.clear();
@@ -1446,8 +1446,7 @@ public class AlignedTVListTest {
           ((LazyBlockList<?>) lazyList.getValues().get(0)).ramCost());
 
       IoTDBDescriptor.getInstance().getConfig().setEnableTVListBlockPreallocation(true);
-      // A pre-allocated column still allocates nothing before its first value; the first non-null
-      // write reserves the hint in one allocation.
+      // Nothing is reserved before the first value; the first write reserves the hint.
       AlignedTVList preallocatedList =
           AlignedTVList.newAlignedList(
               new ArrayList<>(Collections.singletonList(TSDataType.INT64)), true, 4);

@@ -71,9 +71,9 @@ public class PropertiesTest {
   }
 
   /**
-   * Verifies that the TVList block pre-allocation switch defaults on, can be set at startup, and
-   * is hot reloadable.
+   * The TVList pre-allocation switch defaults on, is configurable at startup and hot reloadable.
    */
+
   @Test
   public void testTVListBlockPreallocationConfiguration() throws Exception {
     final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();

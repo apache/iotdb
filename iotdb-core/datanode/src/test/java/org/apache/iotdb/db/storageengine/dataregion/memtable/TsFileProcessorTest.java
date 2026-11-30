@@ -821,10 +821,7 @@ public class TsFileProcessorTest {
         true,
         new long[5]);
     IMemTable memTable = processor.getWorkMemTable();
-    // The expected values pin the exact memtable accounting. For the 3,000-column device every
-    // written column keeps a 32-byte LazyBlockList container next to its slot array, and the list
-    // is charged the 24-byte shared empty view once, so they must be refreshed whenever the
-    // container layout changes.
+    // Pins the exact container cost: one LazyBlockList per written column plus its slot array.
     Assert.assertEquals(1861168, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNode(100, true),
@@ -1088,8 +1085,7 @@ public class TsFileProcessorTest {
         true,
         new long[5]);
     IMemTable memTable = processor.getWorkMemTable();
-    // Extending the device to 6,000 columns adds value containers and bitmap containers, so the
-    // pinned cost follows both the written columns and the block slots.
+    // The cost follows the value and bitmap containers as the device grows.
     Assert.assertEquals(1861168, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNodeFors3000ToS6000(0, true),

@@ -1302,8 +1302,7 @@ public abstract class AlignedTVList extends TVList {
       }
 
       if (columnValues instanceof LazyBlockList) {
-        // Copy the structure (leading null range and allocated slots) as well, otherwise the deep
-        // clone would materialize one reference per block and retain a different container size.
+        // Copy the stored range and its prefix without materializing null slots.
         LazyBlockList<Object> source = (LazyBlockList<Object>) columnValues;
         LazyBlockList<Object> copy = source.copyStructure();
         int first = source.firstStoredBlock();
@@ -1441,7 +1440,7 @@ public abstract class AlignedTVList extends TVList {
   private boolean markRowNull(int i) {
     if (timeColDeletedMap == null) {
       timeColDeletedMap = BitMap.createBitMapDynamically(rowCount);
-      // The map is charged by calculateContainerRamCost, so the cached structure cost is stale.
+      // The map is charged by the container cost.
       invalidateStructureRamCost();
     } else if (timeColDeletedMap.getSize() < rowCount) {
       timeColDeletedMap.extend(rowCount);

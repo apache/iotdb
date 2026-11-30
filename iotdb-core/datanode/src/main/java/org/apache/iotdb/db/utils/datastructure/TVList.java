@@ -1214,26 +1214,16 @@ public abstract class TVList implements WALEntryValue {
     }
   }
 
-  /**
-   * Initial block capacity when the DataRegion is unknown; see {@link
-   * #getDefaultArrayNum(String)}.
-   */
+  /** See {@link #getDefaultArrayNum(String)}. */
   protected static int getDefaultArrayNum() {
     return getDefaultArrayNum(null);
   }
 
   /**
-   * Initial block capacity reserved by the first write of a column, or {@code 0} when the column
-   * should grow on demand.
+   * Initial block capacity for a column, or {@code 0} to grow on demand. The region's decaying mean
+   * is used after {@link #MIN_PREALLOCATION_SAMPLES} flushes; the switch is read on every call.
    *
-   * <p>Pre-allocation is controlled by {@code enable_tvlist_block_preallocation} (on by default).
-   * When it is enabled, a column reserves the number of blocks an average series of its DataRegion
-   * holds, derived from the decaying mean points per series. Before {@link
-   * #MIN_PREALLOCATION_SAMPLES} memtables have been flushed that mean is not trusted yet, so no
-   * capacity is reserved. The switch is read on every call, so a hot reload only affects the lists
-   * created afterwards.
-   *
-   * @param dataRegionId the region the list belongs to, or {@code null} to use the node-wide mean
+   * @param dataRegionId the region, or {@code null} for the node-wide mean
    */
   public static int getDefaultArrayNum(String dataRegionId) {
     if (!IoTDBDescriptor.getInstance().getConfig().isEnableTVListBlockPreallocation()) {

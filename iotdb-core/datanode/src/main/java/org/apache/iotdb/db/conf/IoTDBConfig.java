@@ -410,11 +410,8 @@ public class IoTDBConfig implements DefaultEncodingProvider {
   private boolean enableTimedFlushUnseqMemtable = true;
 
   /**
-   * Whether a memtable TVList pre-allocates the containers that address its data blocks.
-   *
-   * <p>Enabled by default, which keeps the historical behaviour: a container reserves the number of
-   * blocks an average series of its DataRegion holds. Disable it for wide devices whose columns are
-   * rarely written, so every container grows on demand instead.
+   * Whether a memtable TVList pre-allocates the containers of its data blocks. Enabled by default
+   * to keep the historical behaviour; disable it for wide devices whose columns are rarely written.
    */
   private volatile boolean enableTVListBlockPreallocation = true;
 

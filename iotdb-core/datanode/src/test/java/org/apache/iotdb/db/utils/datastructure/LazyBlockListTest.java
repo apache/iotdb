@@ -62,7 +62,7 @@ public class LazyBlockListTest {
     Assert.assertTrue(container.ramCost() > LazyBlockList.instanceRamCost());
 
     Assert.assertEquals("value", container.set(3, null));
-    // The column is all null again, so the slot table is dropped instead of keeping null entries.
+    // The column is all null again, so the array is dropped.
     Assert.assertEquals(LazyBlockList.instanceRamCost(), container.ramCost());
     Assert.assertEquals(0, container.materializedLength());
     Assert.assertNull(container.get(3));
@@ -70,8 +70,7 @@ public class LazyBlockListTest {
 
   @Test
   public void testLeadingNullBlocksAreNotAllocated() {
-    // A column extended after the device already has open blocks: the leading null blocks stay
-    // implicit, so only the written block allocates a slot.
+    // The leading null blocks stay implicit; only the written block allocates.
     LazyBlockList<Object> container = new LazyBlockList(1_000, 0);
     container.set(999, "tail");
 
@@ -121,12 +120,12 @@ public class LazyBlockListTest {
   public void testPreallocationAppliesToTheFirstWriteOnly() {
     LazyBlockList<Object> container = new LazyBlockList<>(0, 16);
 
-    // A configured pre-allocation is not reserved before the column is written at all.
+    // Nothing is reserved before the first write.
     Assert.assertEquals(0, container.size());
     Assert.assertEquals(0, container.materializedLength());
     Assert.assertEquals(LazyBlockList.instanceRamCost(), container.ramCost());
 
-    // The first write reserves the configured capacity in one allocation.
+    // The first write reserves the configured capacity.
     container.add("v0");
     Assert.assertEquals(1, container.size());
     Assert.assertEquals(16, container.materializedLength());
@@ -134,7 +133,7 @@ public class LazyBlockListTest {
         LazyBlockList.instanceRamCost() + RamUsageEstimator.sizeOfObjectArray(16),
         container.ramCost());
 
-    // Later growth follows the regular policy instead of the configured capacity.
+    // Later growth ignores the configured capacity.
     long oneBlock = container.ramCost();
     container.add("v1");
     Assert.assertEquals(oneBlock, container.ramCost());

@@ -923,10 +923,8 @@ storage_engine_memory_proportion=8:2
 # effectiveMode: restart
 write_memory_proportion=19:1
 
-# Whether a memtable TVList pre-allocates the containers that address its data blocks.
-# It is enabled by default, which keeps the historical behaviour: a container reserves the number of
-# blocks an average series of its DataRegion holds. Disable it for wide devices whose columns are
-# rarely written, so every container grows on demand instead.
+# Whether a memtable TVList pre-allocates the containers of its data blocks. Enabled by default;
+# disable it for wide devices whose columns are rarely written.
 # effectiveMode: hot_reload
 # Datatype: boolean
 enable_tvlist_block_preallocation=true
