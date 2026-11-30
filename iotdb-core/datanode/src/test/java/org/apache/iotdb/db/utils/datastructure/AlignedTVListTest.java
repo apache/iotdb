@@ -315,7 +315,7 @@ public class AlignedTVListTest {
         AlignedTVList.bitmapRamCost()
             + AlignedTVList.listRamCostWithReferences(tvList.getBitMaps())
             + LazyBlockList.instanceRamCost()
-            + RamUsageEstimator.sizeOfObjectArray(3),
+            + RamUsageEstimator.sizeOfObjectArray(1),
         tvList.calculateRamSize().getRamSize() - ramSizeBeforeBitmapAllocation);
   }
 
@@ -1386,7 +1386,7 @@ public class AlignedTVListTest {
         (wideList.calculateContainerRamCost(null) - emptyList.calculateContainerRamCost(null))
             / wideColumns;
     // One wrapper per column plus the small per-column bookkeeping arrays, and no slot array.
-    Assert.assertTrue("reported per-column container cost: " + perColumnCost, perColumnCost <= 64);
+    Assert.assertTrue("reported per-column container cost: " + perColumnCost, perColumnCost <= 72);
     emptyList.clear();
     wideList.clear();
   }
@@ -1417,7 +1417,7 @@ public class AlignedTVListTest {
     Assert.assertNotNull(tvList.getValues().get(1).get(3));
     Assert.assertNull(tvList.getValues().get(2).get(3));
     Assert.assertEquals(
-        LazyBlockList.instanceRamCost() + RamUsageEstimator.sizeOfObjectArray(4),
+        LazyBlockList.instanceRamCost() + RamUsageEstimator.sizeOfObjectArray(1),
         ((LazyBlockList<?>) tvList.getValues().get(1)).ramCost());
     // The untouched column is still an empty container with no slot array.
     Assert.assertEquals(
@@ -1439,36 +1439,28 @@ public class AlignedTVListTest {
       AlignedTVList lazyList =
           AlignedTVList.newAlignedList(
               new ArrayList<>(Collections.singletonList(TSDataType.INT64)));
-      // With the switch off the column keeps the shared, empty view.
-      Assert.assertTrue(lazyList.getValues().get(0).isEmpty());
-      Assert.assertTrue(lazyList.getValues().get(0) instanceof LazyBlockList);
+      lazyList.putAlignedValue(0, new Object[] {1L});
+      // With the switch off the column grows on demand: one slot after the first write.
+      Assert.assertEquals(
+          LazyBlockList.instanceRamCost() + RamUsageEstimator.sizeOfObjectArray(1),
+          ((LazyBlockList<?>) lazyList.getValues().get(0)).ramCost());
 
       IoTDBDescriptor.getInstance().getConfig().setEnableTVListBlockPreallocation(true);
-      // Cold start (fewer than MIN_PREALLOCATION_SAMPLES flushed memtables) falls back to the
-      // configured bound, which is what the memchunk passes to the list.
-      int hint = TVList.getDefaultArrayNum(null);
-      Assert.assertEquals(
-          IoTDBDescriptor.getInstance().getConfig().getTvListMaxPreallocatedBlocks(), hint);
+      // A pre-allocated column still allocates nothing before its first value; the first non-null
+      // write reserves the hint in one allocation.
       AlignedTVList preallocatedList =
           AlignedTVList.newAlignedList(
-              new ArrayList<>(Collections.singletonList(TSDataType.INT64)), true, hint);
-      // Nothing is reserved before the column is written, even with pre-allocation enabled.
+              new ArrayList<>(Collections.singletonList(TSDataType.INT64)), true, 4);
       Assert.assertEquals(0, preallocatedList.getValues().get(0).size());
-      Assert.assertTrue(preallocatedList.getValues().get(0).isEmpty());
-
-      // The first write that materializes a block reserves the hint in one step; a null-only write
-      // materializes nothing.
       preallocatedList.putAlignedValue(0, new Object[] {null});
       Assert.assertTrue(preallocatedList.isNullValue(0, 0));
-      // A null-only write still keeps the shared view: one block, no slot array.
       Assert.assertEquals(1, preallocatedList.getValues().get(0).size());
       Assert.assertNull(preallocatedList.getValues().get(0).get(0));
       preallocatedList.putAlignedValue(1, new Object[] {1L});
       Assert.assertEquals(1L, preallocatedList.getLongByValueIndex(1, 0));
-      long preallocatedCost = ((LazyBlockList<?>) preallocatedList.getValues().get(0)).ramCost();
       Assert.assertEquals(
-          LazyBlockList.instanceRamCost() + RamUsageEstimator.sizeOfObjectArray(hint),
-          preallocatedCost);
+          LazyBlockList.instanceRamCost() + RamUsageEstimator.sizeOfObjectArray(4),
+          ((LazyBlockList<?>) preallocatedList.getValues().get(0)).ramCost());
       assertStructureRamCostMatches(preallocatedList);
       lazyList.clear();
       preallocatedList.clear();

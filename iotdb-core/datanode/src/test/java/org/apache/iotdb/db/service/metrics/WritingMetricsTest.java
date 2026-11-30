@@ -90,7 +90,6 @@ public class WritingMetricsTest {
     WRITING_METRICS.createFlushingMemTableStatusMetrics(denseRegion);
     boolean originalSwitch =
         IoTDBDescriptor.getInstance().getConfig().isEnableTVListBlockPreallocation();
-    int originalMax = IoTDBDescriptor.getInstance().getConfig().getTvListMaxPreallocatedBlocks();
     try {
       for (int sample = 0; sample < 5; sample++) {
         WRITING_METRICS.recordFlushingMemTableStatus(sparseRegion, 100, 2, 20, 10);
@@ -118,7 +117,6 @@ public class WritingMetricsTest {
           0.001);
     } finally {
       IoTDBDescriptor.getInstance().getConfig().setEnableTVListBlockPreallocation(originalSwitch);
-      IoTDBDescriptor.getInstance().getConfig().setTvListMaxPreallocatedBlocks(originalMax);
       WRITING_METRICS.removeFlushingMemTableStatusMetrics(sparseRegion);
       WRITING_METRICS.removeFlushingMemTableStatusMetrics(denseRegion);
     }

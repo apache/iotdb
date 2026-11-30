@@ -825,21 +825,21 @@ public class TsFileProcessorTest {
     // written column keeps a 32-byte LazyBlockList container next to its slot array, and the list
     // is charged the 24-byte shared empty view once, so they must be refreshed whenever the
     // container layout changes.
-    Assert.assertEquals(1837192, memTable.getTVListsRamCost());
+    Assert.assertEquals(1861168, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNode(100, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(1837192, memTable.getTVListsRamCost());
+    Assert.assertEquals(1861168, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNode(200, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(1837192, memTable.getTVListsRamCost());
+    Assert.assertEquals(1861168, memTable.getTVListsRamCost());
     Assert.assertEquals(90000, memTable.getTotalPointsNum());
     Assert.assertEquals(720360, memTable.memSize());
     // Test records
@@ -848,7 +848,7 @@ public class TsFileProcessorTest {
       record.addTuple(DataPoint.getDataPoint(dataType, measurementId, String.valueOf(i)));
       processor.insert(buildInsertRowNodeByTSRecord(record), new long[5]);
     }
-    Assert.assertEquals(1838808, memTable.getTVListsRamCost());
+    Assert.assertEquals(1862784, memTable.getTVListsRamCost());
     Assert.assertEquals(90100, memTable.getTotalPointsNum());
     Assert.assertEquals(721560, memTable.memSize());
   }
@@ -1090,56 +1090,56 @@ public class TsFileProcessorTest {
     IMemTable memTable = processor.getWorkMemTable();
     // Extending the device to 6,000 columns adds value containers and bitmap containers, so the
     // pinned cost follows both the written columns and the block slots.
-    Assert.assertEquals(1837192, memTable.getTVListsRamCost());
+    Assert.assertEquals(1861168, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNodeFors3000ToS6000(0, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4009608, memTable.getTVListsRamCost());
+    Assert.assertEquals(4081584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNode(100, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4321608, memTable.getTVListsRamCost());
+    Assert.assertEquals(4417584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNodeFors3000ToS6000(100, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4321608, memTable.getTVListsRamCost());
+    Assert.assertEquals(4417584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNode(200, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4321608, memTable.getTVListsRamCost());
+    Assert.assertEquals(4417584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNodeFors3000ToS6000(200, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4321608, memTable.getTVListsRamCost());
+    Assert.assertEquals(4417584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNode(300, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(5906160, memTable.getTVListsRamCost());
+    Assert.assertEquals(6002136, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNodeFors3000ToS6000(300, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(7634160, memTable.getTVListsRamCost());
+    Assert.assertEquals(7730136, memTable.getTVListsRamCost());
 
     Assert.assertEquals(240000, memTable.getTotalPointsNum());
     Assert.assertEquals(1920960, memTable.memSize());
@@ -1149,14 +1149,14 @@ public class TsFileProcessorTest {
       record.addTuple(DataPoint.getDataPoint(dataType, measurementId, String.valueOf(i)));
       processor.insert(buildInsertRowNodeByTSRecord(record), new long[5]);
     }
-    Assert.assertEquals(7635776, memTable.getTVListsRamCost());
+    Assert.assertEquals(7731752, memTable.getTVListsRamCost());
     // Test records
     for (int i = 1; i <= 100; i++) {
       TSRecord record = new TSRecord(deviceId, i);
       record.addTuple(DataPoint.getDataPoint(dataType, "s1", String.valueOf(i)));
       processor.insert(buildInsertRowNodeByTSRecord(record), new long[5]);
     }
-    Assert.assertEquals(7637392, memTable.getTVListsRamCost());
+    Assert.assertEquals(7733368, memTable.getTVListsRamCost());
     Assert.assertEquals(240200, memTable.getTotalPointsNum());
     Assert.assertEquals(1923360, memTable.memSize());
   }

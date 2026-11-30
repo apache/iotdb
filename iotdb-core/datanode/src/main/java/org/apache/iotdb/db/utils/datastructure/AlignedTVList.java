@@ -1302,12 +1302,13 @@ public abstract class AlignedTVList extends TVList {
       }
 
       if (columnValues instanceof LazyBlockList) {
-        // Copy the structure (block count and allocated slots) as well, otherwise the deep clone
-        // would materialize one reference per block and retain a different container size.
+        // Copy the structure (leading null range and allocated slots) as well, otherwise the deep
+        // clone would materialize one reference per block and retain a different container size.
         LazyBlockList<Object> source = (LazyBlockList<Object>) columnValues;
         LazyBlockList<Object> copy = source.copyStructure();
-        int blocks = Math.min(source.size(), source.materializedLength());
-        for (int block = 0; block < blocks; block++) {
+        int first = source.firstStoredBlock();
+        int end = Math.min(source.size(), first + source.materializedLength());
+        for (int block = first; block < end; block++) {
           copy.set(block, cloneValue(dataTypes.get(i), source.get(block)));
         }
         cloneList.values.set(i, copy);
@@ -1328,15 +1329,19 @@ public abstract class AlignedTVList extends TVList {
         }
         if (cloneList.bitMaps.get(i) == null) {
           LazyBlockList<BitMap> cloneColumnBitMaps;
-          int blocks;
+          int first;
+          int end;
           if (columnBitMaps instanceof LazyBlockList) {
-            cloneColumnBitMaps = ((LazyBlockList<BitMap>) columnBitMaps).copyStructure();
-            blocks = Math.min(columnBitMaps.size(), cloneColumnBitMaps.materializedLength());
+            LazyBlockList<BitMap> source = (LazyBlockList<BitMap>) columnBitMaps;
+            cloneColumnBitMaps = source.copyStructure();
+            first = source.firstStoredBlock();
+            end = Math.min(source.size(), first + source.materializedLength());
           } else {
             cloneColumnBitMaps = new LazyBlockList<>(columnBitMaps.size(), 0);
-            blocks = columnBitMaps.size();
+            first = 0;
+            end = columnBitMaps.size();
           }
-          for (int block = 0; block < blocks; block++) {
+          for (int block = first; block < end; block++) {
             BitMap bitMap = columnBitMaps.get(block);
             cloneColumnBitMaps.set(block, bitMap == null ? null : bitMap.clone());
           }

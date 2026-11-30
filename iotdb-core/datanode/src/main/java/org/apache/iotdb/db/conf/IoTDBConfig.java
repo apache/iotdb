@@ -412,18 +412,11 @@ public class IoTDBConfig implements DefaultEncodingProvider {
   /**
    * Whether a memtable TVList pre-allocates the containers that address its data blocks.
    *
-   * <p>Disabled by default: the number of blocks a memtable list holds is small and depends on the
-   * workload, while a wide device would reserve a container for every measurement it owns,
-   * including the measurements it never writes. Enable it only for dense devices.
+   * <p>Enabled by default, which keeps the historical behaviour: a container reserves the number of
+   * blocks an average series of its DataRegion holds. Disable it for wide devices whose columns are
+   * rarely written, so every container grows on demand instead.
    */
-  private volatile boolean enableTVListBlockPreallocation = false;
-
-  /**
-   * Upper bound of blocks a memtable container may pre-allocate when block pre-allocation is
-   * enabled. The recent (EWMA) mean points per series is clamped into {@code [1, this value]}, so a
-   * temporarily dense workload cannot inflate the hint.
-   */
-  private volatile int tvListMaxPreallocatedBlocks = 16;
+  private volatile boolean enableTVListBlockPreallocation = true;
 
   /**
    * If a memTable's last update time is older than current time minus this, the memtable will be
@@ -2309,16 +2302,6 @@ public class IoTDBConfig implements DefaultEncodingProvider {
 
   public void setEnableTVListBlockPreallocation(boolean enableTVListBlockPreallocation) {
     this.enableTVListBlockPreallocation = enableTVListBlockPreallocation;
-  }
-
-  public int getTvListMaxPreallocatedBlocks() {
-    return tvListMaxPreallocatedBlocks;
-  }
-
-  public void setTvListMaxPreallocatedBlocks(int tvListMaxPreallocatedBlocks) {
-    if (tvListMaxPreallocatedBlocks >= 0) {
-      this.tvListMaxPreallocatedBlocks = tvListMaxPreallocatedBlocks;
-    }
   }
 
   public boolean isWalFileListCacheEnabled() {

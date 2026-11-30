@@ -21,7 +21,6 @@ package org.apache.iotdb.db.utils.datastructure;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.utils.TestOnly;
-import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.queryengine.execution.fragment.QueryContext;
@@ -159,7 +158,7 @@ public abstract class TVList implements WALEntryValue {
   static final int MIN_PREALLOCATION_SAMPLES = 3;
 
   protected TVList() {
-    timestamps = newBlockList(getDefaultArrayNum());
+    timestamps = new ArrayList<>(getDefaultArrayNum());
     rowCount = 0;
     seqRowCount = 0;
     maxTime = Long.MIN_VALUE;
@@ -372,7 +371,7 @@ public abstract class TVList implements WALEntryValue {
     timestamps.get(arrayIndex)[elementIndex] = timestamp;
     // prepare indices for sorting
     if (indices == null) {
-      indices = newBlockList(Math.max(getDefaultArrayNum(), timestamps.size()));
+      indices = new ArrayList<>(getDefaultArrayNum());
       for (int i = 0; i < timestamps.size(); i++) {
         indices.add((int[]) getPrimitiveArraysByType(TSDataType.INT32));
         int offset = i * ARRAY_SIZE;
@@ -407,7 +406,7 @@ public abstract class TVList implements WALEntryValue {
   protected void markNullValue(int arrayIndex, int elementIndex) {
     // init bitMap if doesn't have
     if (bitMap == null) {
-      List<BitMap> localBitMap = newBlockList(Math.max(getDefaultArrayNum(), timestamps.size()));
+      List<BitMap> localBitMap = new ArrayList<>(getDefaultArrayNum());
       for (int i = 0; i < timestamps.size(); i++) {
         localBitMap.add(new BitMap(ARRAY_SIZE));
       }
@@ -1216,54 +1215,44 @@ public abstract class TVList implements WALEntryValue {
   }
 
   /**
-   * Initial block capacity of a memtable container.
-   *
-   * <p>A memtable list only holds the blocks that are written to it, which is unrelated to the
-   * lifetime length of a series, so containers grow on demand by default. Pre-allocation is opt-in
-   * through {@code enable_tvlist_block_preallocation}, and the switch is read on every call so that
-   * a hot reload affects the lists created afterwards.
+   * Initial block capacity when the DataRegion is unknown; see {@link
+   * #getDefaultArrayNum(String)}.
    */
   protected static int getDefaultArrayNum() {
     return getDefaultArrayNum(null);
   }
 
   /**
-   * Initial block capacity reserved when a column is written for the first time.
+   * Initial block capacity reserved by the first write of a column, or {@code 0} when the column
+   * should grow on demand.
    *
-   * <p>The size follows the original heuristic: the mean points per series divided by the primitive
-   * array size, so a column reserves roughly the number of blocks an average series holds. The mean
-   * is the decaying (recent) one and is scoped to the DataRegion when its id is known, so a dense
-   * region or a temporarily dense workload cannot inflate the containers of another region. The
-   * result is clamped by {@code tvlist_max_preallocated_blocks}; before {@link
-   * #MIN_PREALLOCATION_SAMPLES} memtables have been flushed the configured bound is used instead of
-   * a single cold-start sample, and a disabled switch means "allocate nothing".
+   * <p>Pre-allocation is controlled by {@code enable_tvlist_block_preallocation} (on by default).
+   * When it is enabled, a column reserves the number of blocks an average series of its DataRegion
+   * holds, derived from the decaying mean points per series. Before {@link
+   * #MIN_PREALLOCATION_SAMPLES} memtables have been flushed that mean is not trusted yet, so no
+   * capacity is reserved. The switch is read on every call, so a hot reload only affects the lists
+   * created afterwards.
+   *
+   * @param dataRegionId the region the list belongs to, or {@code null} to use the node-wide mean
    */
   public static int getDefaultArrayNum(String dataRegionId) {
-    IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
-    if (!config.isEnableTVListBlockPreallocation()) {
-      // Default: no pre-allocation at all. A container allocates on the first write and then grows.
-      return 0;
-    }
-    int maxBlocks = config.getTvListMaxPreallocatedBlocks();
-    if (maxBlocks <= 0) {
+    if (!IoTDBDescriptor.getInstance().getConfig().isEnableTVListBlockPreallocation()) {
       return 0;
     }
     WritingMetrics metrics = WritingMetrics.getInstance();
     if (metrics.getFlushedMemTableCount() < MIN_PREALLOCATION_SAMPLES) {
-      // Cold start: there is no trustworthy history yet, so use the configured bound.
-      return maxBlocks;
+      return 0;
     }
-    double recentPoints;
     int regionKey = parseDataRegionId(dataRegionId);
-    recentPoints =
+    double recentPoints =
         regionKey < 0
             ? metrics.getRecentAvgSeriesPointNum()
             : metrics.getRecentAvgSeriesPointNum(regionKey);
     if (recentPoints <= 0.0d) {
-      return maxBlocks;
+      return 0;
     }
     long estimatedBlocks = (long) Math.ceil(recentPoints / ARRAY_SIZE);
-    return (int) Math.max(1L, Math.min(estimatedBlocks, maxBlocks));
+    return (int) Math.max(1L, estimatedBlocks);
   }
 
   private static int parseDataRegionId(String dataRegionId) {
@@ -1275,10 +1264,5 @@ public abstract class TVList implements WALEntryValue {
     } catch (NumberFormatException e) {
       return -1;
     }
-  }
-
-  /** Initial block capacity of a memtable container, avoiding {@code new ArrayList<>(0)}. */
-  private static <E> ArrayList<E> newBlockList(int initialCapacity) {
-    return initialCapacity > 0 ? new ArrayList<>(initialCapacity) : new ArrayList<>();
   }
 }
