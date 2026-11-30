@@ -19,11 +19,15 @@
 
 package org.apache.iotdb.relational.it.db.it;
 
+import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
+import org.apache.iotdb.itbase.env.BaseEnv;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -36,10 +40,12 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.StringJoiner;
 
 import static org.apache.iotdb.db.it.utils.TestUtils.tableAssertTestFail;
 import static org.apache.iotdb.db.it.utils.TestUtils.tableResultSetEqualTest;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 @RunWith(IoTDBTestRunner.class)
@@ -88,44 +94,17 @@ public class IoTDBLTTBTableFunctionIT {
               + "(0, 'd1', 0.0, 1), (1, 'd1', 1.0, 1), (2, 'd1', 2.0, 1),"
               + "(3, 'd1', null, 1), (4, 'd1', null, 1), (5, 'd1', null, 1),"
               + "(6, 'd1', 0.0, 1), (7, 'd1', 0.0, 1), (8, 'd1', 0.0, 1)");
+      statement.execute(
+          "CREATE TABLE observations(observed_at TIMESTAMP FIELD, value INT32 FIELD)");
+      statement.execute(
+          "INSERT INTO observations(time, observed_at, value) VALUES "
+              + "(1, 1970-01-01T00:00:00.000+00:00, 10), (2, null, 20)");
       // Two devices share one site tag; both write t = 0 so the partition has a duplicate
       // timestamp.
       statement.execute("CREATE TABLE shared(site STRING TAG, device STRING TAG, s1 DOUBLE FIELD)");
       statement.execute(
           "INSERT INTO shared(time, site, device, s1) VALUES "
               + "(0, 'a', 'x1', 1.0), (1, 'a', 'x1', 2.0), (0, 'a', 'x2', 3.0), (1, 'a', 'x2', 4.0)");
-      // Eight devices of one query partition, each writing t = 0..3, so every timestamp occurs
-      // eight times in the partition. The eight devices own eight distinct series slots, and the
-      // partition allocator assigns slots to the four DataRegionGroups in order, so the duplicates
-      // are normally spread over several regions. The test does not depend on a particular
-      // distribution: it fails with 701 either way, and catches a lost partition boundary when the
-      // rows do come from more than one fragment.
-      statement.execute(
-          "CREATE TABLE frag_dup(part STRING TAG, device STRING TAG, s1 DOUBLE FIELD)");
-      for (int device = 0; device < 8; device++) {
-        statement.execute(
-            "INSERT INTO frag_dup(time, part, device, s1) VALUES "
-                + "(0, 'p', 'f"
-                + device
-                + "', "
-                + (device + 1)
-                + ".0),"
-                + "(1, 'p', 'f"
-                + device
-                + "', "
-                + (device + 2)
-                + ".0),"
-                + "(2, 'p', 'f"
-                + device
-                + "', "
-                + (device + 3)
-                + ".0),"
-                + "(3, 'p', 'f"
-                + device
-                + "', "
-                + (device + 4)
-                + ".0)");
-      }
       statement.execute("CREATE TABLE integral_values(device STRING TAG, value INT64 FIELD)");
       long baseline = 1L << 60;
       long[] deltas = {0, 1, 8, 2, 0, 0};
@@ -176,9 +155,42 @@ public class IoTDBLTTBTableFunctionIT {
   }
 
   @Test
+  public void testSinglePointInHighlyOverlappingTimeWindows() {
+    tableResultSetEqualTest(
+        "SELECT CAST(window_start AS INT64) AS start_ms, CAST(window_end AS INT64) AS end_ms, "
+            + "CAST(s1_time AS INT64) AS sample_ms, s1 FROM LTTB("
+            + "DATA => (SELECT time, s1 FROM metrics WHERE device = 'd1' AND time = 0) "
+            + "ORDER BY time, TIMECOL => 'time', SIZE => 1h, SLIDE => 10ms)",
+        new String[] {"start_ms", "end_ms", "sample_ms", "s1"},
+        new String[] {"-3599990,10,0,0.0,"},
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testSparseTailInOverlappingCountWindows() throws SQLException {
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE " + DATABASE_NAME);
+      statement.execute("CREATE TABLE sparse_tail(a DOUBLE FIELD, b DOUBLE FIELD)");
+      StringJoiner values = new StringJoiner(",");
+      for (int t = 0; t < 1000; t++) {
+        values.add("(" + t + "," + (t < 2 ? Integer.toString(t) : "NULL") + "," + t + ")");
+      }
+      statement.execute("INSERT INTO sparse_tail(time, a, b) VALUES " + values);
+    }
+    tableResultSetEqualTest(
+        "SELECT count(*) AS rows_sampled, count(a) AS a_points, count(b) AS b_points, "
+            + "max(a_time) AS last_a FROM LTTB(DATA => sparse_tail ORDER BY time, "
+            + "TIMECOL => 'time', SIZE => 3, SLIDE => 2)",
+        new String[] {"rows_sampled", "a_points", "b_points", "last_a"},
+        new String[] {"502,2,502,1970-01-01T00:00:00.001Z,"},
+        DATABASE_NAME);
+  }
+
+  @Test
   public void testTargetCountPreservesEndpointsAndAlignsColumns() {
     tableResultSetEqualTest(
-        "SELECT * FROM LTTB(DATA => metrics PARTITION BY device ORDER BY time, "
+        "SELECT * FROM LTTB(DATA => metrics PARTITION BY metrics.device ORDER BY metrics.time, "
             + "TIMECOL => 'time', N => 3) ORDER BY device, s1_time",
         new String[] {"window_index", "device", "s1_time", "s1", "s2_time", "s2"},
         new String[] {
@@ -186,6 +198,30 @@ public class IoTDBLTTBTableFunctionIT {
           "0,d1,1970-01-01T00:00:00.002Z,8.0,1970-01-01T00:00:00.003Z,9.0,",
           "0,d1,1970-01-01T00:00:00.005Z,0.0,1970-01-01T00:00:00.005Z,0.0,",
           "0,d2,1970-01-01T00:00:00.000Z,0.0,1970-01-01T00:00:00.000Z,0.0,"
+        },
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testTargetCountPadsShorterParticipantColumns() {
+    tableResultSetEqualTest(
+        "SELECT * FROM LTTB(DATA => (SELECT time, s1, "
+            + "CASE WHEN time = 3 THEN s2 END AS sparse_value, CAST(NULL AS DOUBLE) AS empty_value "
+            + "FROM metrics WHERE device = 'd1' AND time <= 3) ORDER BY time, "
+            + "TIMECOL => 'time', N => 3) ORDER BY s1_time",
+        new String[] {
+          "window_index",
+          "s1_time",
+          "s1",
+          "sparse_value_time",
+          "sparse_value",
+          "empty_value_time",
+          "empty_value"
+        },
+        new String[] {
+          "0,1970-01-01T00:00:00.000Z,0.0,1970-01-01T00:00:00.003Z,9.0,null,null,",
+          "0,1970-01-01T00:00:00.002Z,8.0,null,null,null,null,",
+          "0,1970-01-01T00:00:00.003Z,2.0,null,null,null,null,"
         },
         DATABASE_NAME);
   }
@@ -237,6 +273,21 @@ public class IoTDBLTTBTableFunctionIT {
     tableAssertTestFail(
         duplicated + "SIZE => 2ms, ORIGIN => 1970-01-01T00:00:00.000+00:00)",
         expected,
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testNullableTimeColumn() {
+    String query = "SELECT * FROM LTTB(DATA => (SELECT observed_at, value FROM observations";
+    String args = ") ORDER BY observed_at, TIMECOL => 'observed_at', ";
+    for (String mode : new String[] {"N => 3", "SIZE => 2", "SIZE => 2ms"}) {
+      tableAssertTestFail(
+          query + args + mode + ")", "701: Time column should never be null", DATABASE_NAME);
+    }
+    tableResultSetEqualTest(
+        query + " WHERE observed_at IS NOT NULL" + args + "N => 3)",
+        new String[] {"window_index", "value_time", "value"},
+        new String[] {"0,1970-01-01T00:00:00.000Z,10,"},
         DATABASE_NAME);
   }
 
@@ -427,12 +478,43 @@ public class IoTDBLTTBTableFunctionIT {
   }
 
   @Test
-  public void testDuplicateTimestampsAcrossDistributedFragmentsAreRejected() {
-    // Every timestamp of the partition is written by all eight devices, whose series slots the
-    // partition allocator assigns to the four DataRegionGroups of the database, so the duplicates
-    // normally come from several regions. The function runs once over the merged partition, so the
-    // check sees the duplicates regardless of how many fragments supplied them. The
-    // window-function and SESSION inputs are the ones that used to lose the partition boundary.
+  public void testDuplicateTimestampsAcrossDistributedFragmentsAreRejected() throws SQLException {
+    try (Connection connection =
+            EnvFactory.getEnv()
+                .getConnection(
+                    EnvFactory.getEnv().getDataNodeWrapper(0),
+                    SessionConfig.DEFAULT_USER,
+                    SessionConfig.DEFAULT_PASSWORD,
+                    BaseEnv.TABLE_SQL_DIALECT);
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE " + DATABASE_NAME);
+      statement.execute(
+          "CREATE TABLE frag_dup(part STRING TAG, device STRING TAG, s1 DOUBLE FIELD)");
+      // The probe rows have unique timestamps in the same time partition as the duplicate pair.
+      // EXPLAIN identifies each device's actual DataRegion even when all regions use one node.
+      int firstRegion = -1;
+      int otherDevice = -1;
+      for (int device = 0; device < 32; device++) {
+        statement.execute(
+            "INSERT INTO frag_dup(time, part, device, s1) VALUES ("
+                + (device + 1)
+                + ", 'p', 'f"
+                + device
+                + "', 1.0)");
+        int region = fragDupDeviceRegion(statement, device);
+        if (device == 0) {
+          firstRegion = region;
+        } else if (region != firstRegion) {
+          otherDevice = device;
+          break;
+        }
+      }
+      assertTrue("Expected frag_dup devices in two different DataRegions", otherDevice > 0);
+      statement.execute(
+          "INSERT INTO frag_dup(time, part, device, s1) VALUES (0, 'p', 'f0', 1.0), (0, 'p', 'f"
+              + otherDevice
+              + "', 2.0)");
+    }
     String expected =
         "701: LTTB does not support duplicate timestamps, but timestamp 0 appears more than once"
             + " in the same partition.";
@@ -454,6 +536,23 @@ public class IoTDBLTTBTableFunctionIT {
           prefix + "SIZE => 2ms, ORIGIN => 1970-01-01T00:00:00.000+00:00)",
           expected,
           DATABASE_NAME);
+    }
+  }
+
+  private static int fragDupDeviceRegion(Statement statement, int device) throws SQLException {
+    try (ResultSet rs =
+        statement.executeQuery(
+            "EXPLAIN (FORMAT JSON) SELECT time, s1 FROM frag_dup WHERE part = 'p' AND device = 'f"
+                + device
+                + "'")) {
+      assertTrue(rs.next());
+      JsonObject node = JsonParser.parseString(rs.getString(1)).getAsJsonObject();
+      while (node.has("children") && !node.getAsJsonArray("children").isEmpty()) {
+        assertEquals(
+            "Expected a single scan for one device", 1, node.getAsJsonArray("children").size());
+        node = node.getAsJsonArray("children").get(0).getAsJsonObject();
+      }
+      return node.getAsJsonObject("properties").get("RegionId").getAsInt();
     }
   }
 

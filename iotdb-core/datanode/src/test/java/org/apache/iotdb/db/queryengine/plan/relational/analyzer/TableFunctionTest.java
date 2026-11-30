@@ -20,12 +20,14 @@
 package org.apache.iotdb.db.queryengine.plan.relational.analyzer;
 
 import org.apache.iotdb.commons.exception.SemanticException;
+import org.apache.iotdb.commons.i18n.CommonMessages;
 import org.apache.iotdb.commons.queryengine.plan.relational.function.tvf.ForecastTableFunction;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.JoinNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TableFunctionProcessorNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.WindowNode;
 import org.apache.iotdb.commons.udf.builtin.relational.tvf.FFTTableFunction;
 import org.apache.iotdb.commons.udf.builtin.relational.tvf.LTTBTableFunction;
+import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.LogicalQueryPlan;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.PlanTester;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.assertions.PlanMatchPattern;
@@ -33,9 +35,9 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.assertions.TableF
 import org.apache.iotdb.udf.api.relational.EmptyTableFunctionHandle;
 import org.apache.iotdb.udf.api.relational.table.MapTableFunctionHandle;
 
-import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableSet;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet;
 import org.junit.Test;
 
 import java.util.Collections;
@@ -1171,6 +1173,98 @@ public class TableFunctionTest {
         output(
             tableFunctionProcessor(
                 tableFunctionMatcher, mergeSort(exchange(), exchange(), exchange()))));
+  }
+
+  @Test
+  public void testLTTBTargetCountRequiresIntegralSqlType() {
+    String prefix = "SELECT * FROM LTTB(" + LTTB_DATA_ARGUMENT + ", TIMECOL => 'time', N => ";
+    assertAnalyzeFails(
+        prefix + "CAST('2026-01-01T00:00:00.000+00:00' AS TIMESTAMP))",
+        CommonMessages.EXCEPTION_THE_N_ARGUMENT_OF_LTTB_MUST_BE_A_POSITIVE_INTEGER_21795D8E);
+    analyzeSQL(prefix + "CAST(4 AS INT32))", TEST_MATADATA, QUERY_CONTEXT);
+    analyzeSQL(prefix + "CAST(4 AS INT64))", TEST_MATADATA, QUERY_CONTEXT);
+  }
+
+  @Test
+  public void testLTTBQualifiedInputColumns() {
+    String prefix = "SELECT * FROM LTTB(DATA => table1 PARTITION BY (";
+    String suffix = ", TIMECOL => 'time', N => 4)";
+    analyzeSQL(
+        prefix + "tag1, tag2, tag3, attr1, attr2) ORDER BY \"table1\".\"time\"" + suffix,
+        TEST_MATADATA,
+        QUERY_CONTEXT);
+    analyzeSQL(
+        prefix + "\"table1\".\"tag1\", tag2, tag3, attr1, attr2) ORDER BY time" + suffix,
+        TEST_MATADATA,
+        QUERY_CONTEXT);
+  }
+
+  @Test
+  public void testLTTBDateTimeLiteralsRetainTheirType() {
+    String prefix = "SELECT * FROM LTTB(" + LTTB_DATA_ARGUMENT + ", TIMECOL => 'time', ";
+    String timestamp = "1970-01-01T00:00:00.004+00:00";
+    String countError =
+        CommonMessages.EXCEPTION_THE_N_ARGUMENT_OF_LTTB_MUST_BE_A_POSITIVE_INTEGER_21795D8E;
+    assertAnalyzeFails(prefix + "N => " + timestamp + ")", countError);
+    assertAnalyzeFails(prefix + "N => (" + timestamp + " + 1ms))", countError);
+    for (String argument : ImmutableList.of("SIZE", "SLIDE")) {
+      String arguments = argument.equals("SIZE") ? "SIZE => " : "SIZE => 4, SLIDE => ";
+      assertAnalyzeFails(
+          prefix + arguments + timestamp + ")",
+          String.format(
+              DataNodeQueryMessages.INVALID_SCALAR_ARGUMENT_S_EXPECTED_TYPE_S_GOT_S,
+              argument,
+              "INT64",
+              "TIMESTAMP"));
+    }
+    analyzeSQL(prefix + "N => CAST(" + timestamp + " AS INT64))", TEST_MATADATA, QUERY_CONTEXT);
+    analyzeSQL(prefix + "SIZE => 1ms, ORIGIN => " + timestamp + ")", TEST_MATADATA, QUERY_CONTEXT);
+  }
+
+  @Test
+  public void testLTTBWindowArgumentsAcceptIntegerCastsAndDurations() {
+    String prefix = "SELECT * FROM LTTB(" + LTTB_DATA_ARGUMENT + ", TIMECOL => 'time', ";
+    analyzeSQL(
+        prefix + "SIZE => CAST(4 AS INT32), SLIDE => CAST(2 AS INT64))",
+        TEST_MATADATA,
+        QUERY_CONTEXT);
+    analyzeSQL(
+        prefix + "SIZE => CAST(4 AS INT64), SLIDE => CAST(2 AS INT32))",
+        TEST_MATADATA,
+        QUERY_CONTEXT);
+    analyzeSQL(prefix + "SIZE => 4s, SLIDE => 2s)", TEST_MATADATA, QUERY_CONTEXT);
+  }
+
+  @Test
+  public void testLTTBTimeWindowOriginRequiresTimestampInsteadOfDuration() {
+    String prefix =
+        "SELECT * FROM LTTB(" + LTTB_DATA_ARGUMENT + ", TIMECOL => 'time', SIZE => 2s, ORIGIN => ";
+    assertAnalyzeFails(
+        prefix + "1s)",
+        String.format(
+            DataNodeQueryMessages.INVALID_SCALAR_ARGUMENT_S_EXPECTED_TYPE_S_GOT_S,
+            "ORIGIN",
+            "TIMESTAMP",
+            "DURATION"));
+    analyzeSQL(prefix + "CAST(1000 AS TIMESTAMP))", TEST_MATADATA, QUERY_CONTEXT);
+  }
+
+  @Test
+  public void testLTTBWindowArgumentsRejectNonIntegralSqlTypes() {
+    String prefix = "SELECT * FROM LTTB(" + LTTB_DATA_ARGUMENT + ", TIMECOL => 'time', ";
+    for (String type : ImmutableList.of("TIMESTAMP", "DOUBLE")) {
+      String value = "CAST(4 AS " + type + ")";
+      for (String argument : ImmutableList.of("SIZE", "SLIDE")) {
+        String arguments = argument.equals("SIZE") ? "SIZE => " : "SIZE => 4, SLIDE => ";
+        assertAnalyzeFails(
+            prefix + arguments + value + ")",
+            String.format(
+                DataNodeQueryMessages.INVALID_SCALAR_ARGUMENT_S_EXPECTED_TYPE_S_GOT_S,
+                argument,
+                "INT64",
+                type));
+      }
+    }
   }
 
   @Test

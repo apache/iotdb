@@ -41,6 +41,7 @@ import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.common.DeviceContext;
 import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
+import org.apache.iotdb.db.queryengine.execution.schedule.DriverTaskAbortedException;
 import org.apache.iotdb.db.queryengine.metric.DriverSchedulerMetricSet;
 import org.apache.iotdb.db.queryengine.metric.QueryRelatedResourceMetricSet;
 import org.apache.iotdb.db.queryengine.metric.QueryResourceMetricSet;
@@ -161,9 +162,10 @@ public class FragmentInstanceContext extends QueryContext {
   // empty for zero time partitions
   private List<Long> timePartitions;
 
-  // An optimization during restart changes the time index from FILE TIME INDEX
-  // to DEVICE TIME INDEX, which may cause a related validation false positive.
-  private boolean ignoreNotExistsDevice = false;
+  // Queries can start before the data regions finish recovering after a restart. During that
+  // window the time index may still change from FILE TIME INDEX to DEVICE TIME INDEX, so an
+  // absent device must not be treated as corruption or remembered as absent.
+  private boolean isStorageEngineRecovering = false;
 
   private QueryDataSourceType queryDataSourceType = QueryDataSourceType.SERIES_SCAN;
 
@@ -266,6 +268,7 @@ public class FragmentInstanceContext extends QueryContext {
   }
 
   public static FragmentInstanceContext createFragmentInstanceContextForCompaction(long queryId) {
+    // Compaction is scheduled after this region's file resources have recovered.
     return new FragmentInstanceContext(queryId, null, null, null, false, false);
   }
 
@@ -457,7 +460,7 @@ public class FragmentInstanceContext extends QueryContext {
 
   public void start() {
     long now = System.currentTimeMillis();
-    ignoreNotExistsDevice = !StorageEngine.getInstance().isReadyForNonReadWriteFunctions();
+    isStorageEngineRecovering = !StorageEngine.getInstance().isReadyForNonReadWriteFunctions();
     executionStartTime.compareAndSet(null, now);
     startNanos.compareAndSet(0, System.nanoTime());
 
@@ -676,11 +679,20 @@ public class FragmentInstanceContext extends QueryContext {
   }
 
   public Optional<Throwable> getFailureCause() {
-    return Optional.ofNullable(
-        stateMachine.getFailureCauses().stream()
-            .filter(e -> e instanceof IoTDBException || e instanceof IoTDBRuntimeException)
-            .findFirst()
-            .orElse(stateMachine.getFailureCauses().peek()));
+    Throwable firstNonAborted = null;
+    Throwable first = null;
+    for (Throwable cause : stateMachine.getFailureCauses()) {
+      if (first == null) {
+        first = cause;
+      }
+      if (cause instanceof IoTDBException || cause instanceof IoTDBRuntimeException) {
+        return Optional.of(cause);
+      }
+      if (firstNonAborted == null && !(cause instanceof DriverTaskAbortedException)) {
+        firstNonAborted = cause;
+      }
+    }
+    return Optional.ofNullable(firstNonAborted != null ? firstNonAborted : first);
   }
 
   public Filter getGlobalTimeFilter() {
@@ -1655,8 +1667,9 @@ public class FragmentInstanceContext extends QueryContext {
     return unclosedSeqFileNum.get();
   }
 
-  public boolean ignoreNotExistsDevice() {
-    return ignoreNotExistsDevice;
+  @Override
+  public boolean isStorageEngineRecovering() {
+    return isStorageEngineRecovering;
   }
 
   /**

@@ -90,6 +90,17 @@ public final class SessionMessages {
   public static final String INTERRUPTED = "被中断！";
   public static final String CLOSING_SESSION_POOL = "正在关闭 Session 连接池，清理队列...";
 
+  // SessionPool - configuration
+  public static final String SESSION_POOL_MAX_SIZE_ARG_ILLEGAL =
+      "maxSize %d 必须为正数";
+  public static final String SESSION_POOL_CORE_SIZE_ARG_ILLEGAL =
+      "coreSize %d 必须位于 [0, maxSize(%d)] 范围内";
+  public static final String SESSION_POOL_MAX_IDLE_TIME_ARG_ILLEGAL =
+      "maxIdleTimeInMs %d 不能为负数";
+  public static final String EVICT_IDLE_SESSIONS =
+      "回收了 {} 个空闲 Session，剩余 Session 数：{}，coreSize：{}";
+  public static final String EVICT_IDLE_SESSIONS_FAILED = "回收空闲 Session 失败";
+
   // SessionPool - operation failed (warn)
   public static final String INSERT_TABLET_FAILED = "insertTablet 失败";
   public static final String INSERT_ALIGNED_TABLET_FAILED = "insertAlignedTablet 失败";
@@ -308,6 +319,13 @@ public final class SessionMessages {
           "times、measurementsList 和 valuesList 的大小应相等";
 
   public static final String EXCEPTION_SESSION_CAN_NOT_CONNECT_TO_ARG_226FBA66 = "Session 无法连接到 {}";
+
+  public static final String EXCEPTION_INVALID_TABLE_MODEL_DATABASE_NAME_ARG_ARG_BC5566E2 =
+      "表模型数据库名称“%s”无效。名称长度不得超过 %d 个字符，且只能包含字母、数字、中文字符、反引号、下划线或连字符。";
+
+  public static final String
+      EXCEPTION_SERVER_DOES_NOT_SUPPORT_DATABASE_SCOPED_TABLET_INSERTION_01CFFAF8 =
+          "连接的服务器不支持按 database 写入 Tablet。请升级服务器后使用 insert(Tablet, String database)。";
 
   public static final String
       EXCEPTION_ALL_VALUES_ARE_NULL_AND_THIS_SUBMISSION_IS_IGNORED_DEVICEID_IS_ARG_TIME_IS_ARG_MEASUREMENTS_IS_ARG_5524221C =

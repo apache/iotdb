@@ -19,8 +19,11 @@
 
 package org.apache.iotdb.commons.udf.builtin.relational.tvf;
 
+import org.apache.iotdb.commons.conf.CommonConfig;
+import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.i18n.CommonMessages;
+import org.apache.iotdb.commons.i18n.QueryMessages;
 import org.apache.iotdb.udf.api.relational.access.Record;
 import org.apache.iotdb.udf.api.relational.table.MapTableFunctionHandle;
 import org.apache.iotdb.udf.api.relational.table.processor.TableFunctionDataProcessor;
@@ -39,6 +42,7 @@ import java.util.List;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -301,13 +305,35 @@ public class LTTBRegressionTest {
   }
 
   @Test
+  public void testNullTimestampIsRejectedAndEpochZeroIsPreserved() {
+    for (String mode : new String[] {"TARGET_COUNT", "COUNT_WINDOW", "TIME_WINDOW"}) {
+      TableFunctionDataProcessor processor = processor(mode, 3, 3, 0, 1);
+      try {
+        processor.process(record(null, 1.0), Collections.emptyList(), null);
+        fail("Expected a null time column to be rejected in " + mode);
+      } catch (SemanticException expected) {
+        assertEquals(QueryMessages.TIME_COLUMN_SHOULD_NOT_BE_NULL, expected.getMessage());
+      } finally {
+        processor.beforeDestroy();
+      }
+
+      List<ColumnBuilder> output = sample(mode, 3, 3, 0, new Double[][] {{1.0}});
+      int timeIndex = output.size() - 2;
+      assertEquals(1, output.get(timeIndex).getPositionCount());
+      assertEquals(0L, output.get(timeIndex).build().getLong(0));
+    }
+  }
+
+  @Test
   public void testTargetColumnsShareMemoryBudget() {
     TableFunctionDataProcessor processor = processor("TARGET_COUNT", 3, 3, 0, 8);
     try {
       for (int i = 0; i < 350_000; i++) {
         // timestamps must be unique within the partition, so advance the input time
         processor.process(
-            record(i, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0), Collections.emptyList(), null);
+            record((long) i, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0),
+            Collections.emptyList(),
+            null);
       }
       fail(
           "Expected a controlled memory-limit exception before buffering 350000 rows in eight columns");
@@ -321,6 +347,63 @@ public class LTTBRegressionTest {
           expected.getMessage());
     } finally {
       processor.beforeDestroy();
+    }
+  }
+
+  @Test
+  public void testWindowColumnStateCountsTowardMemoryBudget() {
+    CommonConfig config = CommonDescriptor.getInstance().getConfig();
+    long previousBudget = config.getLttbBufferSize();
+    long budget = 32 * 1024L;
+    try {
+      config.setLttbBufferSize(budget);
+      for (String mode : Arrays.asList("COUNT_WINDOW", "TIME_WINDOW")) {
+        SemanticException exception =
+            assertThrows(SemanticException.class, () -> processor(mode, 1, 1, 0, 512));
+        assertEquals(
+            String.format(
+                CommonMessages
+                    .EXCEPTION_LTTB_BUFFERS_EXCEED_LTTB_BUFFER_SIZE_IN_BYTES_ARG_BYTES_26BDE62D,
+                budget),
+            exception.getMessage());
+      }
+    } finally {
+      config.setLttbBufferSize(previousBudget);
+    }
+  }
+
+  @Test
+  public void testOverlappingWindowsWithManyNullColumnsFitMemoryBudget() {
+    CommonConfig config = CommonDescriptor.getInstance().getConfig();
+    long previousBudget = config.getLttbBufferSize();
+    try {
+      config.setLttbBufferSize(4L * 1024 * 1024);
+      Double[][] dense = new Double[120][1];
+      Double[][] sparse = new Double[120][128];
+      for (int i = 0; i < dense.length; i++) {
+        dense[i][0] = (double) i;
+        sparse[i][0] = dense[i][0];
+      }
+      List<ColumnBuilder> expected = sample("COUNT_WINDOW", 120, 1, 0, dense);
+      List<ColumnBuilder> actual = sample("COUNT_WINDOW", 120, 1, 0, sparse);
+      int rows = expected.get(0).getPositionCount();
+      assertEquals(121, rows);
+      for (int i = 0; i < actual.size(); i++) {
+        Column column = actual.get(i).build();
+        assertEquals(rows, column.getPositionCount());
+        Column reference = i < expected.size() ? expected.get(i).build() : null;
+        for (int row = 0; row < rows; row++) {
+          if (reference == null) {
+            assertTrue(column.isNull(row));
+          } else if (i == 2) {
+            assertEquals(reference.getDouble(row), column.getDouble(row), 0.0);
+          } else {
+            assertEquals(reference.getLong(row), column.getLong(row));
+          }
+        }
+      }
+    } finally {
+      config.setLttbBufferSize(previousBudget);
     }
   }
 
@@ -365,7 +448,7 @@ public class LTTBRegressionTest {
     return new LTTBTableFunction().getProcessorProvider(handle).getDataProcessor();
   }
 
-  private static Record record(long time, Double... values) {
+  private static Record record(Long time, Double... values) {
     // A lightweight row avoids Mockito invocation bookkeeping in the memory-limit test.
     return (Record)
         Proxy.newProxyInstance(
@@ -375,11 +458,11 @@ public class LTTBRegressionTest {
               int index = (int) arguments[0];
               switch (method.getName()) {
                 case "getLong":
-                  return time;
+                  return time == null ? 0L : time;
                 case "getDouble":
                   return values[index - 1];
                 case "isNull":
-                  return index != 0 && values[index - 1] == null;
+                  return index == 0 ? time == null : values[index - 1] == null;
                 default:
                   throw new UnsupportedOperationException(method.getName());
               }

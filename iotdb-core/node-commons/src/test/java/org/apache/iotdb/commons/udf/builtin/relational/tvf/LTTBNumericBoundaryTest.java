@@ -44,6 +44,21 @@ import static org.junit.Assert.assertThrows;
 public class LTTBNumericBoundaryTest {
 
   @Test
+  public void testIntegralAreasSurviveCancellation() {
+    // The doubled areas are 1 and 3. Rounding the two cross-products separately gives 1 and 0.
+    // The larger scale also forces the products beyond the range of long.
+    for (long scale : new long[] {1L << 28, 1L << 34}) {
+      long[] times = {0, 1, scale - 2, scale + 1};
+      Long[][] values = {{0L}, {1L}, {scale - 3}, {scale}};
+      long[] expected = {0, scale - 2, scale + 1};
+      assertArrayEquals(expected, longValues(sample("TARGET_COUNT", 3, 3, 0, times, values)[1]));
+      assertArrayEquals(expected, longValues(sample("COUNT_WINDOW", 4, 4, 0, times, values)[1]));
+      assertArrayEquals(
+          expected, longValues(sample("TIME_WINDOW", scale + 2, scale + 2, 0, times, values)[2]));
+    }
+  }
+
+  @Test
   public void testInt64TargetCountPreservesPeakAtLargeBaselines() {
     Long[][] values = {{0L}, {1L}, {8L}, {2L}, {0L}, {0L}};
     for (long offset : new long[] {0, 1L << 60, Long.MIN_VALUE, Long.MAX_VALUE - 8}) {
@@ -115,6 +130,27 @@ public class LTTBNumericBoundaryTest {
       assertArrayEquals(
           new long[] {Long.MIN_VALUE, 0L, Long.MAX_VALUE, Long.MIN_VALUE, Long.MIN_VALUE},
           longValues(output[output.length - 1]));
+    }
+  }
+
+  @Test
+  public void testCollinearDoublesKeepEarliestCandidate() {
+    // The lookahead mean is (25/3, 25). Rounding 25/3 before scoring would select t=5.
+    long[] time = {0, 1, 2, 5, 6, 7, 12, 13};
+    Double[][] values = {{0.0}, {3.0}, {6.0}, {15.0}, {18.0}, {21.0}, {36.0}, {39.0}};
+    for (String mode : new String[] {"TARGET_COUNT", "COUNT_WINDOW"}) {
+      Column[] output = sample(mode, 4, 4, 0, time, values, Type.DOUBLE);
+      assertArrayEquals(new long[] {0, 1, 6, 13}, longValues(output[1]));
+    }
+  }
+
+  @Test
+  public void testFloatingLookaheadSurvivesCancellation() {
+    // The lookahead values sum to 1. Losing that 1 makes the points at t=1,2,3 appear tied.
+    double[] values = {0, 0, 0, 0, 1e16, 1, -1e16, 0};
+    for (String mode : new String[] {"TARGET_COUNT", "COUNT_WINDOW"}) {
+      Column[] output = sampleFloating(mode, 4, values);
+      assertArrayEquals(new long[] {0, 3, 4, 7}, longValues(output[1]));
     }
   }
 
