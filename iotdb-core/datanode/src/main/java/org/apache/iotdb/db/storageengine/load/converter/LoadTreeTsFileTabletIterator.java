@@ -67,12 +67,14 @@ import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.apache.iotdb.db.storageengine.load.LoadTsFilePathUtils.getValidatedDevicePath;
@@ -122,6 +124,7 @@ class LoadTreeTsFileTabletIterator
       new LinkedHashMap<>();
   private final Map<IDeviceID, Map<String, Long>> queryFallbackPointCountsByDevice =
       new LinkedHashMap<>();
+  private final Map<IDeviceID, Set<String>> unverifiedPointCountsByDevice = new LinkedHashMap<>();
 
   LoadTreeTsFileTabletIterator(final File file, final boolean isWithMod) {
     this(
@@ -319,13 +322,25 @@ class LoadTreeTsFileTabletIterator
       throws IOException {
     final ArrayDeque<QueryTask> tasks = new ArrayDeque<>();
     final Map<IDeviceID, Map<String, Long>> metadataPointCounts = readMetadataPointCountsByDevice();
-    final Map<IDeviceID, Map<String, Long>> expectedPointCounts =
-        hasModifications()
-            ? Objects.nonNull(scannedExpectedPointCounts)
-                    && pointCountsMatch(parsedPointCounts, metadataPointCounts)
-                ? scannedExpectedPointCounts
-                : readExpectedPointCountsWithMods(metadataPointCounts)
-            : metadataPointCounts;
+    final Map<IDeviceID, Map<String, Long>> expectedPointCounts;
+    if (!hasModifications()) {
+      expectedPointCounts = metadataPointCounts;
+    } else if (Objects.nonNull(scannedExpectedPointCounts)
+        && pointCountsMatch(parsedPointCounts, metadataPointCounts)) {
+      expectedPointCounts = scannedExpectedPointCounts;
+    } else {
+      Map<IDeviceID, Map<String, Long>> countsWithMods;
+      try {
+        countsWithMods = readExpectedPointCountsWithMods(metadataPointCounts);
+      } catch (final Exception e) {
+        if (shouldRethrow(e)) {
+          throw toRuntimeException(e);
+        }
+        markUnverifiedPointCounts(metadataPointCounts, e);
+        countsWithMods = metadataPointCounts;
+      }
+      expectedPointCounts = countsWithMods;
+    }
 
     appendQueryTasksForIncompleteMeasurements(
         tasks, expectedPointCounts, emittedPointCountsByDevice);
@@ -367,18 +382,22 @@ class LoadTreeTsFileTabletIterator
       final IDeviceID device = deviceEntry.getKey();
       final Map<String, Long> completedPointCounts =
           completedPointCountsByDevice.getOrDefault(device, Collections.emptyMap());
+      final Set<String> unverifiedMeasurements =
+          unverifiedPointCountsByDevice.getOrDefault(device, Collections.emptySet());
       final List<String> fallbackMeasurements = new ArrayList<>();
       final Map<String, Long> fallbackPointCounts = new LinkedHashMap<>();
       for (final Map.Entry<String, Long> measurementEntry : deviceEntry.getValue().entrySet()) {
         final String measurement = measurementEntry.getKey();
         final long expected = measurementEntry.getValue();
         final long completed = completedPointCounts.getOrDefault(measurement, 0L);
-        if (completed > expected) {
+        if (!unverifiedMeasurements.contains(measurement) && completed > expected) {
           throw new IOException("Load point count mismatch");
         }
         if (completed < expected) {
           fallbackMeasurements.add(measurement);
-          fallbackPointCounts.put(measurement, expected - completed);
+          if (!unverifiedMeasurements.contains(measurement)) {
+            fallbackPointCounts.put(measurement, expected - completed);
+          }
         }
       }
       if (!fallbackMeasurements.isEmpty()) {
@@ -396,9 +415,12 @@ class LoadTreeTsFileTabletIterator
         completedPointCountsByDevice.entrySet()) {
       final Map<String, Long> expectedPointCounts =
           expectedPointCountsByDevice.getOrDefault(deviceEntry.getKey(), Collections.emptyMap());
+      final Set<String> unverifiedMeasurements =
+          unverifiedPointCountsByDevice.getOrDefault(deviceEntry.getKey(), Collections.emptySet());
       for (final Map.Entry<String, Long> measurementEntry : deviceEntry.getValue().entrySet()) {
-        if (measurementEntry.getValue()
-            > expectedPointCounts.getOrDefault(measurementEntry.getKey(), 0L)) {
+        if (!unverifiedMeasurements.contains(measurementEntry.getKey())
+            && measurementEntry.getValue()
+                > expectedPointCounts.getOrDefault(measurementEntry.getKey(), 0L)) {
           throw new IOException();
         }
       }
@@ -466,39 +488,71 @@ class LoadTreeTsFileTabletIterator
                         metadataIndexNode, Collections.emptySet(), false)
                     .keySet());
         measurements.removeIf(String::isEmpty);
-        final List<ModsInfo> modsInfos =
-            ModsOperationUtil.initializeMeasurementMods(
-                device.toString(), measurements, modifications);
         final Map<String, Long> parsedPointCounts = new LinkedHashMap<>();
         final Map<String, Long> expectedPointCounts = new LinkedHashMap<>();
 
-        if (Boolean.TRUE.equals(deviceWithAlignment.getRight())) {
-          countAlignedPoints(
-              reader,
-              device,
-              metadataIndexNode,
-              measurements,
-              modsInfos,
-              parsedPointCounts,
-              expectedPointCounts);
-        } else {
-          countNonAlignedPoints(
-              reader, device, measurements, modsInfos, parsedPointCounts, expectedPointCounts);
-        }
+        try {
+          final List<ModsInfo> modsInfos =
+              ModsOperationUtil.initializeMeasurementMods(
+                  ((PlainDeviceID) device).toStringID(), measurements, modifications);
 
-        for (final String measurement : measurements) {
-          if (!Objects.equals(
-              parsedPointCounts.getOrDefault(measurement, 0L),
-              metadataPointCountsByDevice
-                  .getOrDefault(device, Collections.emptyMap())
-                  .getOrDefault(measurement, 0L))) {
-            throw new IOException();
+          if (Boolean.TRUE.equals(deviceWithAlignment.getRight())) {
+            countAlignedPoints(
+                reader,
+                device,
+                metadataIndexNode,
+                measurements,
+                modsInfos,
+                parsedPointCounts,
+                expectedPointCounts);
+          } else {
+            countNonAlignedPoints(
+                reader, device, measurements, modsInfos, parsedPointCounts, expectedPointCounts);
           }
+
+          for (final String measurement : measurements) {
+            if (!Objects.equals(
+                parsedPointCounts.getOrDefault(measurement, 0L),
+                metadataPointCountsByDevice
+                    .getOrDefault(device, Collections.emptyMap())
+                    .getOrDefault(measurement, 0L))) {
+              throw new IOException("Load point count mismatch");
+            }
+          }
+          expectedPointCountsByDevice.put(device, expectedPointCounts);
+        } catch (final Exception e) {
+          if (shouldRethrow(e)) {
+            throw toRuntimeException(e);
+          }
+          markUnverifiedPointCounts(device, measurements, e);
+          expectedPointCountsByDevice.put(
+              device,
+              new LinkedHashMap<>(
+                  metadataPointCountsByDevice.getOrDefault(device, Collections.emptyMap())));
         }
-        expectedPointCountsByDevice.put(device, expectedPointCounts);
       }
     }
     return expectedPointCountsByDevice;
+  }
+
+  private void markUnverifiedPointCounts(
+      final Map<IDeviceID, Map<String, Long>> pointCountsByDevice, final Exception failure) {
+    if (Objects.isNull(unrecoverableQueryFailure)) {
+      unrecoverableQueryFailure = toRuntimeException(failure);
+    }
+    pointCountsByDevice.forEach(
+        (device, pointCounts) ->
+            markUnverifiedPointCounts(device, new ArrayList<>(pointCounts.keySet()), failure));
+  }
+
+  private void markUnverifiedPointCounts(
+      final IDeviceID device, final List<String> measurements, final Exception failure) {
+    unverifiedPointCountsByDevice
+        .computeIfAbsent(device, key -> new HashSet<>())
+        .addAll(measurements);
+    if (Objects.isNull(unrecoverableQueryFailure)) {
+      unrecoverableQueryFailure = toRuntimeException(failure);
+    }
   }
 
   private void countAlignedPoints(
@@ -583,7 +637,7 @@ class LoadTreeTsFileTabletIterator
     for (int index = 0; index < measurements.size(); index++) {
       final String measurement = measurements.get(index);
       for (final ChunkMetadata metadata :
-          reader.getChunkMetadataList(new Path(device.toString(), measurement, false), true)) {
+          reader.getChunkMetadataList(new Path(device, measurement, false), true)) {
         final Chunk chunk = reader.readMemChunk(metadata);
         final IChunkReader chunkReader = new ChunkReader(chunk);
         try {
@@ -800,9 +854,6 @@ class LoadTreeTsFileTabletIterator
   }
 
   private void verifyQueryFallbackMeasurements() {
-    if (Objects.nonNull(unrecoverableQueryFailure)) {
-      return;
-    }
     for (final Map.Entry<IDeviceID, Map<String, Long>> deviceEntry :
         expectedQueryFallbackPointCountsByDevice.entrySet()) {
       final Map<String, Long> queriedPointCounts =
@@ -812,8 +863,9 @@ class LoadTreeTsFileTabletIterator
         if (!Objects.equals(
             measurementEntry.getValue(),
             queriedPointCounts.getOrDefault(measurementEntry.getKey(), 0L))) {
-          unrecoverableQueryFailure = new IllegalStateException(deviceEntry.getKey().toString());
-          return;
+          if (Objects.isNull(unrecoverableQueryFailure)) {
+            unrecoverableQueryFailure = new IllegalStateException(deviceEntry.getKey().toString());
+          }
         }
       }
     }
