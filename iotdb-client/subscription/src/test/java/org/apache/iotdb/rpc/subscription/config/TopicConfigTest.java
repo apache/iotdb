@@ -69,8 +69,8 @@ public class TopicConfigTest {
   @Test
   public void testNowTimeValuesUseNormalizedBuiltinKeysAndValues() {
     final Map<String, String> attributes = new HashMap<>();
-    attributes.put(" START-TIME ", " now ");
-    attributes.put("eNd-TiMe", "now");
+    attributes.put(" START-TIME ", " NoW ");
+    attributes.put("eNd-TiMe", "nOw");
     attributes.put("extension.end-time", " now ");
 
     TopicProperty.replaceNowTimeValues(attributes, "12345");
