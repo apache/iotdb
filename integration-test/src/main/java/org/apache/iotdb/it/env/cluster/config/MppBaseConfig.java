@@ -19,8 +19,7 @@
 
 package org.apache.iotdb.it.env.cluster.config;
 
-import jakarta.validation.constraints.NotNull;
-
+import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 import java.io.FileWriter;
@@ -62,7 +61,7 @@ public abstract class MppBaseConfig {
    *
    * @param properties the properties to update with.
    */
-  public final void updateProperties(@NotNull Properties properties) {
+  public final void updateProperties(@Nonnull Properties properties) {
     properties.forEach((k, v) -> this.setProperty((String) k, (String) v));
   }
 
@@ -72,7 +71,7 @@ public abstract class MppBaseConfig {
    *
    * @param persistentConfig the config instance to update with.
    */
-  public void updateProperties(@NotNull MppBaseConfig persistentConfig) {
+  public void updateProperties(@Nonnull MppBaseConfig persistentConfig) {
     updateProperties(persistentConfig.properties);
   }
 
@@ -112,7 +111,7 @@ public abstract class MppBaseConfig {
    * @param key the key.
    * @param value the value.
    */
-  protected final void setProperty(@NotNull String key, String value) {
+  protected final void setProperty(@Nonnull String key, String value) {
     if (!value.equals(NULL_VALUE)) {
       properties.setProperty(key, value);
     } else {
@@ -120,7 +119,7 @@ public abstract class MppBaseConfig {
     }
   }
 
-  public final String getProperty(@NotNull String key, String defaultValue) {
+  public final String getProperty(@Nonnull String key, String defaultValue) {
     return properties.getProperty(key, defaultValue);
   }
 

@@ -135,7 +135,7 @@ public class AlterConsumerGroupProcedure extends AbstractOperateSubscriptionProc
     executeFromOperateOnDataNodes(env, true);
   }
 
-  private void executeFromOperateOnDataNodes(
+  protected void executeFromOperateOnDataNodes(
       ConfigNodeProcedureEnv env, boolean ignoreOfflineDataNodeTransportFailures)
       throws SubscriptionException, IOException {
     LOGGER.info(
@@ -219,7 +219,7 @@ public class AlterConsumerGroupProcedure extends AbstractOperateSubscriptionProc
     rollbackFromOperateOnDataNodes(env, true);
   }
 
-  private void rollbackFromOperateOnDataNodes(
+  protected void rollbackFromOperateOnDataNodes(
       ConfigNodeProcedureEnv env, boolean ignoreOfflineDataNodeTransportFailures)
       throws SubscriptionException, IOException {
     LOGGER.info(ProcedureMessages.ALTERCONSUMERGROUPPROCEDURE_ROLLBACKFROMOPERATEONDATANODES);
