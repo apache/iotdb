@@ -24,6 +24,7 @@ import org.apache.iotdb.confignode.procedure.impl.subscription.SubscriptionOpera
 import org.apache.iotdb.confignode.procedure.store.ProcedureType;
 import org.apache.iotdb.confignode.rpc.thrift.TCloseConsumerReq;
 import org.apache.iotdb.pipe.api.exception.PipeException;
+import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
 
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 
@@ -48,6 +49,18 @@ public class DropConsumerProcedure extends AlterConsumerGroupProcedure {
   @Override
   protected SubscriptionOperation getOperation() {
     return SubscriptionOperation.DROP_CONSUMER;
+  }
+
+  @Override
+  public void executeFromOperateOnDataNodes(ConfigNodeProcedureEnv env)
+      throws SubscriptionException, IOException {
+    executeFromOperateOnDataNodes(env, true);
+  }
+
+  @Override
+  public void rollbackFromOperateOnDataNodes(ConfigNodeProcedureEnv env)
+      throws SubscriptionException, IOException {
+    rollbackFromOperateOnDataNodes(env, true);
   }
 
   @Override
