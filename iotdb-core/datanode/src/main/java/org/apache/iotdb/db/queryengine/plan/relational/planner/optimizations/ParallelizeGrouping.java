@@ -73,7 +73,8 @@ import static org.apache.iotdb.db.queryengine.plan.relational.planner.optimizati
  *     <li>GroupNode[PK={tag1,tag2}, OK={tag3}] -> SortNode[sort={tag1,tag2,tag3}]
  *     <li>GroupNode[PK={tag1,tag2}, OK={s1}] -> TopKNode[sort={tag1,tag2,tag3}]
  *     <li>GroupNode[PK={tag1,tag2}, OK={}] -> AggregationNode[group={tag1,tag2}]
- *     <li>GroupNode[PK={tag1,tag2}, OK={s1}] -> AggregationNode[group={tag1,tag2,s1}]
+ *     <li>GroupNode[PK={tag1,tag2}, OK={s1}] -> AggregationNode[preGrouped={tag1,tag2},
+ *         group={tag1,tag2,s1}]
  *     <li>GroupNode[PK={tag1}, OK={}] -> TableFunctionNode[partition={tag1,tag2}]
  *   </ul>
  * </ul>
@@ -307,14 +308,37 @@ public class ParallelizeGrouping implements PlanOptimizer {
 
     @Override
     public PlanNode visitAggregation(AggregationNode node, Context context) {
-      checkPrefixMatch(context, node.getGroupingKeys());
+      checkAggregationGrouping(
+          context, node.getGroupingSets(), node.getPreGroupedSymbols(), node.getStep());
       return visitPlan(node, context);
     }
 
     @Override
     public PlanNode visitAggregationTableScan(AggregationTableScanNode node, Context context) {
-      checkPrefixMatch(context, node.getGroupingKeys());
+      checkAggregationGrouping(
+          context, node.getGroupingSets(), node.getPreGroupedSymbols(), node.getStep());
       return node;
+    }
+
+    private void checkAggregationGrouping(
+        Context context,
+        AggregationNode.GroupingSetDescriptor groupingSets,
+        List<Symbol> preGroupedSymbols,
+        AggregationNode.Step step) {
+      if (context.canSkip()) {
+        return;
+      }
+      Set<Symbol> partitionKeys =
+          ImmutableSet.copyOf(context.sortKey.getOrderBy().subList(0, context.partitionKeyCount));
+      // A completed aggregation emits each full grouping key once. A hash aggregation can
+      // interleave rows sharing only part of that key, even when it is a leading GROUP BY column.
+      boolean uniquePartition =
+          !step.isOutputPartial() && partitionKeys.containsAll(groupingSets.getGroupingKeys());
+      boolean alreadyGrouped = partitionKeys.equals(ImmutableSet.copyOf(preGroupedSymbols));
+      context.canOptimized =
+          groupingSets.getGroupingSetCount() == 1 && (uniquePartition || alreadyGrouped)
+              ? ENABLE_PARALLEL
+              : TO_SORT;
     }
   }
 

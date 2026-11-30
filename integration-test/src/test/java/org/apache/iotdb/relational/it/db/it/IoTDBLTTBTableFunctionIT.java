@@ -26,8 +26,8 @@ import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.itbase.env.BaseEnv;
 
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import org.apache.ratis.thirdparty.com.google.gson.JsonObject;
+import org.apache.ratis.thirdparty.com.google.gson.JsonParser;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -184,6 +184,41 @@ public class IoTDBLTTBTableFunctionIT {
             + "TIMECOL => 'time', SIZE => 3, SLIDE => 2)",
         new String[] {"rows_sampled", "a_points", "b_points", "last_a"},
         new String[] {"502,2,502,1970-01-01T00:00:00.001Z,"},
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testPartitionedSamplingAfterHashAggregation() throws SQLException {
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE " + DATABASE_NAME);
+      statement.execute(
+          "CREATE TABLE hash_input(part INT32 FIELD, seq INT32 FIELD, value INT32 FIELD)");
+      // One device and time partition. Each group is distinct, and neither FIELD is a scan key.
+      // The two 1,000-row blocks from hash aggregation both contain interleaved partition keys.
+      StringJoiner values = new StringJoiner(",");
+      for (int t = 0; t < 2000; t++) {
+        int part = t % 3 == 0 ? 1 : 0;
+        int value = 0;
+        if (t == 499 || t == 501) {
+          value = 9;
+        } else if (t == 1499 || t == 1500) {
+          value = -9;
+        }
+        values.add("(" + t + "," + part + "," + t + "," + value + ")");
+      }
+      statement.execute("INSERT INTO hash_input(time, part, seq, value) VALUES " + values);
+    }
+    tableResultSetEqualTest(
+        "SELECT part, CAST(v_time AS INT64) AS sample_ms, v FROM LTTB("
+            + "DATA => (SELECT part, max(time) AS tm, max(value) AS v FROM hash_input "
+            + "GROUP BY part, seq) PARTITION BY part ORDER BY tm, TIMECOL => 'tm', N => 4) "
+            + "ORDER BY part, sample_ms",
+        new String[] {"part", "sample_ms", "v"},
+        new String[] {
+          "0,1,0,", "0,499,9,", "0,1499,-9,", "0,1999,0,",
+          "1,0,0,", "1,501,9,", "1,1500,-9,", "1,1998,0,"
+        },
         DATABASE_NAME);
   }
 
@@ -547,7 +582,7 @@ public class IoTDBLTTBTableFunctionIT {
                 + "'")) {
       assertTrue(rs.next());
       JsonObject node = JsonParser.parseString(rs.getString(1)).getAsJsonObject();
-      while (node.has("children") && !node.getAsJsonArray("children").isEmpty()) {
+      while (node.has("children") && node.getAsJsonArray("children").size() > 0) {
         assertEquals(
             "Expected a single scan for one device", 1, node.getAsJsonArray("children").size());
         node = node.getAsJsonArray("children").get(0).getAsJsonObject();
