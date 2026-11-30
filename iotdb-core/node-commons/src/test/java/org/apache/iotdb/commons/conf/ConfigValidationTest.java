@@ -35,6 +35,7 @@ import static org.apache.iotdb.commons.conf.ConfigValidation.INT;
 import static org.apache.iotdb.commons.conf.ConfigValidation.LONG;
 import static org.apache.iotdb.commons.conf.ConfigValidation.STRING;
 import static org.apache.iotdb.commons.conf.ConfigValidation.database;
+import static org.apache.iotdb.commons.conf.ConfigValidation.databaseAlias;
 import static org.apache.iotdb.commons.conf.ConfigValidation.directories;
 import static org.apache.iotdb.commons.conf.ConfigValidation.directory;
 import static org.apache.iotdb.commons.conf.ConfigValidation.nonNegative;
@@ -73,6 +74,29 @@ public class ConfigValidationTest {
     assertEquals(-1, (int) database(properties, KEY, 8, INT, withUnlimited(nonNegative())));
     properties.setProperty(KEY, "-2");
     assertEquals(8, (int) database(properties, KEY, 8, INT, withUnlimited(nonNegative())));
+  }
+
+  @Test
+  public void testDatabaseAliasFallsBackToLegacyWhenPrimaryValueIsInvalid() {
+    final String key = "default_database_level";
+    final String legacyKey = "default_storage_group_level";
+    final String previousValue = ConfigurationFileUtils.getAppliedProperties().get(key);
+    final TrimProperties properties = new TrimProperties();
+    properties.setProperty(key, "abc");
+    properties.setProperty(legacyKey, "2");
+
+    try {
+      assertEquals(
+          2, (int) databaseAlias(properties, key, legacyKey, 1, INT, range(1, true, 16, false)));
+      assertEquals("2", properties.getEffectiveAppliedValue(key));
+      assertEquals("2", ConfigurationFileUtils.getAppliedProperties().get(key));
+    } finally {
+      if (previousValue == null) {
+        ConfigurationFileUtils.getAppliedProperties().remove(key);
+      } else {
+        ConfigurationFileUtils.getAppliedProperties().put(key, previousValue);
+      }
+    }
   }
 
   @Test

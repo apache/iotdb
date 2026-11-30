@@ -271,9 +271,23 @@ public final class ConfigValidation {
     final String value = properties.getProperty(key, null);
     final String legacyValue = properties.getProperty(legacyKey, null);
     final Definition<T> definition = new Definition<>(type, defaultValue, rule);
-    return value != null
-        ? databaseValue(properties, key, value, definition)
-        : databaseValue(properties, legacyKey, legacyValue, definition);
+    if (value == null) {
+      return databaseValue(properties, legacyKey, legacyValue, definition);
+    }
+    try {
+      final T parsed = definition.parse(value);
+      properties.clearEffectiveAppliedValue(key);
+      return parsed;
+    } catch (final IllegalArgumentException failure) {
+      warnInvalid(Context.DATABASE, key, failure.getMessage());
+      final T fallback = databaseValue(properties, legacyKey, legacyValue, definition);
+      if (fallback != null) {
+        final String effectiveValue = String.valueOf(fallback);
+        properties.setEffectiveAppliedValue(key, effectiveValue);
+        ConfigurationFileUtils.updateAppliedProperties(key, effectiveValue);
+      }
+      return fallback;
+    }
   }
 
   public static Rule<String> weights(final int count) {

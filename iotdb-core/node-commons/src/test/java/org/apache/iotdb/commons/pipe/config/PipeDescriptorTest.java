@@ -28,18 +28,22 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.io.IOException;
+
 public class PipeDescriptorTest {
 
   private final CommonConfig config = CommonDescriptor.getInstance().getConfig();
 
   private int originalRequestSliceThresholdBytes;
   private int originalAirGapUdpSocketBufferSizeInBytes;
+  private int originalPipeSinkTransferTimeoutMs;
 
   @Before
   public void setUp() {
     originalRequestSliceThresholdBytes = config.getPipeSinkRequestSliceThresholdBytes();
     originalAirGapUdpSocketBufferSizeInBytes =
         config.getPipeAirGapReceiverUdpSocketBufferSizeInBytes();
+    originalPipeSinkTransferTimeoutMs = config.getPipeSinkTransferTimeoutMs();
   }
 
   @After
@@ -47,6 +51,7 @@ public class PipeDescriptorTest {
     config.setPipeSinkRequestSliceThresholdBytes(originalRequestSliceThresholdBytes);
     config.setPipeAirGapReceiverUdpSocketBufferSizeInBytes(
         originalAirGapUdpSocketBufferSizeInBytes);
+    config.setPipeSinkTransferTimeoutMs(originalPipeSinkTransferTimeoutMs);
   }
 
   @Test
@@ -77,6 +82,15 @@ public class PipeDescriptorTest {
     PipeDescriptor.loadPipeInternalConfig(config, properties);
 
     Assert.assertEquals(1048576, config.getPipeAirGapReceiverUdpSocketBufferSizeInBytes());
+  }
+
+  @Test
+  public void testHotReloadDoesNotResetMissingPipeExternalSettings() throws IOException {
+    config.setPipeSinkTransferTimeoutMs(1234);
+
+    PipeDescriptor.loadPipeExternalConfig(config, new TrimProperties(), true);
+
+    Assert.assertEquals(1234, config.getPipeSinkTransferTimeoutMs());
   }
 
   @Test

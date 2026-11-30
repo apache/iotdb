@@ -882,7 +882,7 @@ public class PipeDescriptor {
       throws IOException {
     final String value = properties.getProperty(key, null);
     final String legacyValue = legacyKey == null ? null : properties.getProperty(legacyKey, null);
-    if (value == null && legacyValue == null && !hotReload) {
+    if (value == null && legacyValue == null) {
       return;
     }
     String defaultValue =
