@@ -3378,7 +3378,7 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
         resp.setStatus(getNotLoggedInStatus());
         return resp;
       }
-      if (clientSession.getUserId() != AuthorityChecker.SUPER_USER_ID) {
+      if (!AuthorityChecker.isSuperUser(clientSession.getUserId())) {
         resp.setStatus(RpcUtils.getStatus(TSStatusCode.NO_PERMISSION));
         return resp;
       }

@@ -21,10 +21,14 @@ package org.apache.iotdb.db.queryengine.plan.relational.security;
 
 import org.apache.iotdb.commons.audit.AuditEventType;
 import org.apache.iotdb.commons.audit.AuditLogOperation;
+import org.apache.iotdb.commons.audit.UserEntity;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.auth.entity.User;
 import org.apache.iotdb.commons.exception.auth.AccessDeniedException;
+import org.apache.iotdb.commons.path.MeasurementPath;
+import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.db.auth.AuthorityChecker;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.After;
 import org.junit.Before;
@@ -75,6 +79,27 @@ public class AccessControlImplTest {
 
     assertAuditContext(auditContext, true);
     verify(authChecker, never()).checkGlobalPrivileges(anyString(), anyCollection(), any());
+  }
+
+  @Test
+  public void testTreePipeSourceChecksAccountPathGrants() throws Exception {
+    final PartialPath allowedPath = new MeasurementPath("root.pipe.device.allowed");
+    final PartialPath deniedPath = new MeasurementPath("root.pipe.device.denied");
+    final User user = new User(USER_NAME, "password", USER_ID);
+    user.grantPathPrivilege(allowedPath, PrivilegeType.READ_DATA, false);
+    AuthorityChecker.getAuthorityFetcher().getAuthorCache().putUserCache(USER_NAME, user);
+
+    final AccessControlImpl accessControl =
+        new AccessControlImpl(new ITableAuthCheckerImpl(), new TreeAccessCheckVisitor());
+    final UserEntity source = new UserEntity(AuthorityChecker.SUPER_USER_ID, USER_NAME, "");
+    final List<PartialPath> paths = List.of(allowedPath, deniedPath);
+
+    assertEquals(
+        TSStatusCode.NO_PERMISSION.getStatusCode(),
+        accessControl.checkSeriesPrivilege4Pipe(source, paths, PrivilegeType.READ_DATA).getCode());
+    assertEquals(
+        List.of(1),
+        accessControl.checkSeriesPrivilegeWithIndexes4Pipe(source, paths, PrivilegeType.READ_DATA));
   }
 
   @Test

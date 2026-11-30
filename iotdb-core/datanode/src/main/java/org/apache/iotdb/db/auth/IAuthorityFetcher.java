@@ -39,6 +39,8 @@ public interface IAuthorityFetcher {
   TSStatus checkUser(
       final String username, final String password, final boolean useEncryptedPassword);
 
+  TSStatus checkUser(User user, String password, boolean useEncryptedPassword);
+
   boolean checkRole(String username, String roleName);
 
   List<Integer> checkUserPathPrivileges(

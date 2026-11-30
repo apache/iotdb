@@ -50,7 +50,7 @@ public final class PipeReceiverRuntimeSnapshotFilter {
     if (userEntity == null || userEntity.getUsername() == null) {
       return true;
     }
-    if (AuthorityChecker.SUPER_USER_ID == userEntity.getUserId()) {
+    if (AuthorityChecker.isSuperUser(userEntity.getUserId())) {
       return true;
     }
     try {

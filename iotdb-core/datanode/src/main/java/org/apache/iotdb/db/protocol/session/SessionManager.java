@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.audit.AuditEventType;
 import org.apache.iotdb.commons.audit.AuditLogFields;
 import org.apache.iotdb.commons.audit.AuditLogOperation;
 import org.apache.iotdb.commons.audit.UserEntity;
+import org.apache.iotdb.commons.auth.entity.User;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.queryengine.common.ConnectionInfo;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
@@ -138,7 +139,8 @@ public class SessionManager implements SessionManagerMBean {
       final boolean useEncryptedPassword) {
     final BasicOpenSessionResp openSessionResp = new BasicOpenSessionResp();
 
-    final long userId = AuthorityChecker.getUserId(username).orElse(-1L);
+    final User user = AuthorityChecker.getUser(username);
+    final long userId = user == null ? -1L : user.getUserId();
 
     // Pipe/CQ/Select-Into use InternalClientSession for password validation and should not
     // participate in user@ip login lock (empty client address shares one lock bucket).
@@ -154,8 +156,7 @@ public class SessionManager implements SessionManagerMBean {
       return openSessionResp;
     }
 
-    final TSStatus loginStatus =
-        AuthorityChecker.checkUser(username, password, useEncryptedPassword);
+    final TSStatus loginStatus = AuthorityChecker.checkUser(user, password, useEncryptedPassword);
     if (loginStatus.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       // check the version compatibility
       if (!tsProtocolVersion.equals(CURRENT_RPC_VERSION)) {
@@ -167,7 +168,7 @@ public class SessionManager implements SessionManagerMBean {
                     + IoTDBConstant.VERSION);
       } else {
         session.setSqlDialect(sqlDialect);
-        supplySession(session, userId, username, ZoneId.of(zoneId), clientVersion);
+        supplySession(session, userId, user.getName(), ZoneId.of(zoneId), clientVersion);
         String logInMessage = DataNodeMiscMessages.EXCEPTION_LOGIN_SUCCESSFULLY_1C2EF670;
         openSessionResp
             .sessionId(session.getId())

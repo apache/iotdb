@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.auth.AuthException;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.auth.entity.User;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
+import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.path.PathPatternTree;
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
@@ -81,7 +82,7 @@ import static org.apache.iotdb.commons.schema.column.ColumnHeaderConstant.LIST_U
 // It checks permission in local. DCL statement will send to configNode.
 public class AuthorityChecker {
 
-  public static int SUPER_USER_ID = 0;
+  public static final int SUPER_USER_ID = IoTDBConstant.SUPER_USER_ID;
   private static volatile String superUserName =
       CommonDescriptor.getInstance().getConfig().getDefaultAdminName();
   public static String SUPER_USER_ID_IN_STR = "0";
@@ -172,8 +173,12 @@ public class AuthorityChecker {
     return Optional.ofNullable(user == null ? null : user.getUserId());
   }
 
+  public static boolean isSuperUser(long userId) {
+    return userId == SUPER_USER_ID;
+  }
+
   public static boolean isSuperUser(String username) {
-    return username != null && SUPER_USER_ID == getUserId(username).orElse(-1L);
+    return username != null && isSuperUser(getUserId(username).orElse(-1L));
   }
 
   public static TSStatus checkUser(final String userName, final String password) {
@@ -182,8 +187,21 @@ public class AuthorityChecker {
 
   public static TSStatus checkUser(
       final String userName, final String password, final boolean useEncryptedPassword) {
-    final TSStatus status =
-        authorityFetcher.get().checkUser(userName, password, useEncryptedPassword);
+    return checkLoginPolicy(
+        userName, authorityFetcher.get().checkUser(userName, password, useEncryptedPassword));
+  }
+
+  /** Validates the same user record that the caller uses to get the authenticated user ID. */
+  public static TSStatus checkUser(User user, String password, boolean useEncryptedPassword) {
+    if (user == null || user.getUserId() < 0) {
+      return new TSStatus(TSStatusCode.USER_NOT_EXIST.getStatusCode())
+          .setMessage(DataNodeMiscMessages.EXCEPTION_AUTHENTICATION_FAILED_802B207B);
+    }
+    return checkLoginPolicy(
+        user.getName(), authorityFetcher.get().checkUser(user, password, useEncryptedPassword));
+  }
+
+  private static TSStatus checkLoginPolicy(String userName, TSStatus status) {
     if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       return status;
     }

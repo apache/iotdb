@@ -109,8 +109,10 @@ public class MPPPublishHandler extends AbstractInterceptHandler {
           TSProtocolVersion.IOTDB_SERVICE_PROTOCOL_V3,
           ClientVersion.V_1_0,
           useTableInsert ? SqlDialect.TABLE : SqlDialect.TREE);
-      sessionManager.registerSessionForMqtt(session);
-      clientIdToSessionMap.put(msg.getClientID(), session);
+      if (session.isLogin()) {
+        sessionManager.registerSessionForMqtt(session);
+        clientIdToSessionMap.put(msg.getClientID(), session);
+      }
     }
   }
 

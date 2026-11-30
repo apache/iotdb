@@ -19,8 +19,12 @@
 
 package org.apache.iotdb.db.pipe.agent.task.subtask.processor;
 
+import org.apache.iotdb.commons.auth.entity.PrivilegeType;
+import org.apache.iotdb.commons.auth.entity.User;
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
+import org.apache.iotdb.commons.exception.IllegalPathException;
+import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.processor.donothing.DoNothingProcessor;
 import org.apache.iotdb.commons.pipe.agent.task.connection.EventSupplier;
 import org.apache.iotdb.commons.pipe.agent.task.connection.UnboundedBlockingPendingQueue;
@@ -28,6 +32,7 @@ import org.apache.iotdb.commons.pipe.agent.task.execution.PipeSubtaskExecutor;
 import org.apache.iotdb.commons.pipe.agent.task.execution.PipeSubtaskScheduler;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.PrefixTreePattern;
 import org.apache.iotdb.commons.utils.FileUtils;
+import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.pipe.agent.task.connection.PipeEventCollector;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
@@ -44,7 +49,9 @@ import org.apache.iotdb.pipe.api.event.dml.insertion.TsFileInsertionEvent;
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListeningExecutorService;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.utils.TsFileGeneratorUtils;
+import org.junit.After;
 import org.junit.Assert;
+import org.junit.Before;
 import org.junit.Test;
 
 import java.io.File;
@@ -62,6 +69,21 @@ import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.mock;
 
 public class PipeProcessorSubtaskExecutionGuardTest {
+
+  private static final String PIPE_USER = "parser_guard_user";
+  private static final long PIPE_USER_ID = User.INTERNAL_USER_END_ID + 1;
+
+  @Before
+  public void setUp() throws IllegalPathException {
+    final User user = new User(PIPE_USER, "", PIPE_USER_ID);
+    user.grantPathPrivilege(new PartialPath("root.testsg.**"), PrivilegeType.READ_DATA, false);
+    AuthorityChecker.getAuthorityFetcher().getAuthorCache().putUserCache(PIPE_USER, user);
+  }
+
+  @After
+  public void tearDown() {
+    AuthorityChecker.getAuthorityFetcher().getAuthorCache().invalidateCache(PIPE_USER, null);
+  }
 
   @Test
   public void testStopAndImmediateRestartInvalidateCurrentInvocation() {
@@ -503,8 +525,8 @@ public class PipeProcessorSubtaskExecutionGuardTest {
         null,
         new PrefixTreePattern("root"),
         null,
-        null,
-        "root",
+        Long.toString(PIPE_USER_ID),
+        PIPE_USER,
         null,
         true,
         Long.MIN_VALUE,

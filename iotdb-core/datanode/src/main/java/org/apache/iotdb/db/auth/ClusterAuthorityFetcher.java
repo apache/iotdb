@@ -527,29 +527,7 @@ public class ClusterAuthorityFetcher implements IAuthorityFetcher {
     failIfMetadataLeaseFenced();
     final User user = iAuthorCache.getUserCache(username);
     if (user != null) {
-      if (user.isOpenIdUser()) {
-        return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
-      } else if (password != null) {
-        if (useEncryptedPassword) {
-          return password.equals(user.getPassword())
-              ? RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS)
-              : RpcUtils.getStatus(
-                  TSStatusCode.WRONG_LOGIN_PASSWORD,
-                  DataNodeMiscMessages.EXCEPTION_AUTHENTICATION_FAILED_802B207B);
-        } else {
-          return AuthUtils.validatePassword(password, user.getPassword())
-                  || AuthUtils.validatePassword(
-                      password, user.getPassword(), AsymmetricEncrypt.DigestAlgorithm.MD5)
-              ? RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS)
-              : RpcUtils.getStatus(
-                  TSStatusCode.WRONG_LOGIN_PASSWORD,
-                  DataNodeMiscMessages.EXCEPTION_AUTHENTICATION_FAILED_802B207B);
-        }
-      } else {
-        return RpcUtils.getStatus(
-            TSStatusCode.WRONG_LOGIN_PASSWORD,
-            DataNodeMiscMessages.EXCEPTION_AUTHENTICATION_FAILED_802B207B);
-      }
+      return checkPassword(user, password, useEncryptedPassword);
     } else {
       TLoginReq req =
           new TLoginReq(username, password).setUseEncryptedPassword(useEncryptedPassword);
@@ -576,6 +554,33 @@ public class ClusterAuthorityFetcher implements IAuthorityFetcher {
         return status.getStatus();
       }
     }
+  }
+
+  @Override
+  public TSStatus checkUser(User user, String password, boolean useEncryptedPassword) {
+    failIfMetadataLeaseFenced();
+    return checkPassword(user, password, useEncryptedPassword);
+  }
+
+  private static TSStatus checkPassword(User user, String password, boolean useEncryptedPassword) {
+    if (user.isOpenIdUser()) {
+      return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
+    }
+    if (password != null) {
+      final String storedPassword = user.getPassword();
+      final boolean matches =
+          useEncryptedPassword
+              ? password.equals(storedPassword)
+              : AuthUtils.validatePassword(password, storedPassword)
+                  || AuthUtils.validatePassword(
+                      password, storedPassword, AsymmetricEncrypt.DigestAlgorithm.MD5);
+      if (matches) {
+        return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
+      }
+    }
+    return RpcUtils.getStatus(
+        TSStatusCode.WRONG_LOGIN_PASSWORD,
+        DataNodeMiscMessages.EXCEPTION_AUTHENTICATION_FAILED_802B207B);
   }
 
   @Override

@@ -24,15 +24,22 @@ import org.apache.iotdb.commons.auth.entity.PathPrivilege;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.auth.entity.Role;
 import org.apache.iotdb.commons.auth.entity.User;
+import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.queryengine.common.SqlDialect;
+import org.apache.iotdb.commons.utils.AuthUtils;
 import org.apache.iotdb.confignode.rpc.thrift.TPermissionInfoResp;
 import org.apache.iotdb.confignode.rpc.thrift.TUserResp;
+import org.apache.iotdb.db.protocol.session.InternalClientSession;
+import org.apache.iotdb.db.protocol.session.SessionManager;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.Assert;
 import org.junit.Test;
+import org.mockito.Mockito;
 
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -43,6 +50,49 @@ import java.util.Set;
 public class AuthorizerManagerTest {
 
   ClusterAuthorityFetcher authorityFetcher = new ClusterAuthorityFetcher(new BasicAuthorityCache());
+
+  @Test
+  public void loginUsesTheSameUserRecordForCredentialsAndSessionId() {
+    final String username = "login_user";
+    final String password = "TestPassword!123";
+    final long userId = User.INTERNAL_USER_END_ID + 1;
+    final User loginUser =
+        Mockito.spy(new User(username, AuthUtils.encryptPassword(password), userId));
+    final User refreshedUser =
+        new User(username, AuthUtils.encryptPassword("RefreshedPassword!123"), userId + 1);
+    final IAuthorCache cache = AuthorityChecker.getAuthorityFetcher().getAuthorCache();
+    cache.putUserCache(username, loginUser);
+    Mockito.doAnswer(
+            invocation -> {
+              cache.putUserCache(username, refreshedUser);
+              return userId;
+            })
+        .when(loginUser)
+        .getUserId();
+
+    final SessionManager sessionManager = SessionManager.getInstance();
+    final InternalClientSession session = new InternalClientSession(username);
+    Assert.assertTrue(sessionManager.registerSession(session));
+    try {
+      Assert.assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          sessionManager
+              .login(
+                  session,
+                  username,
+                  password,
+                  ZoneOffset.UTC.getId(),
+                  SessionManager.CURRENT_RPC_VERSION,
+                  IoTDBConstant.ClientVersion.V_1_0,
+                  SqlDialect.TREE)
+              .getCode());
+      Assert.assertEquals(userId, session.getUserId());
+      Assert.assertSame(refreshedUser, cache.getUserCache(username));
+    } finally {
+      sessionManager.removeCurrSession();
+      cache.invalidateCache(username, null);
+    }
+  }
 
   @Test
   public void permissionCacheTest() throws IllegalPathException {

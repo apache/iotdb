@@ -142,11 +142,8 @@ public class AuthorizationFilter implements ContainerRequestFilter, ContainerRes
       return null;
     }
 
-    User user = new User();
-    user.setUsername(split[0]);
-    user.setPassword(split[1]);
-    user.setUserId(AuthorityChecker.getUserId(split[0]).orElse(-1L));
-    TSStatus tsStatus = AuthorityChecker.checkUser(split[0], split[1]);
+    final org.apache.iotdb.commons.auth.entity.User loginUser = AuthorityChecker.getUser(split[0]);
+    final TSStatus tsStatus = AuthorityChecker.checkUser(loginUser, split[1], false);
     if (tsStatus.code != 200) {
       Response resp =
           Response.status(Status.UNAUTHORIZED)
@@ -159,6 +156,9 @@ public class AuthorizationFilter implements ContainerRequestFilter, ContainerRes
       containerRequestContext.abortWith(resp);
       return null;
     }
+    User user = new User();
+    user.setUsername(loginUser.getName());
+    user.setUserId(loginUser.getUserId());
     return user;
   }
 
