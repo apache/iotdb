@@ -2111,12 +2111,10 @@ public class ConsensusPrefetchingQueue {
         lingerBatch.reset();
       }
     }
-    final Map<Integer, SafeFrontier> safeFrontiers =
+    final Map<Integer, SafeFrontier> initialSafeFrontiers =
         serverImpl.getWriterSafeFrontierTracker().snapshotSafeFrontiers();
-    for (final int writerNodeId : replayActiveWriterNodeIds) {
-      getOrCreateWriterReplay(writerNodeId).wasRuntimeActive = true;
-    }
-    safeFrontiers.keySet().forEach(this::getOrCreateWriterReplay);
+    replayActiveWriterNodeIds.forEach(this::getOrCreateWriterReplay);
+    initialSafeFrontiers.keySet().forEach(this::getOrCreateWriterReplay);
     recoveryWriterProgressByWriter.keySet().forEach(id -> getOrCreateWriterReplay(id.getNodeId()));
     realtimeEntriesByWriter.keySet().forEach(this::getOrCreateWriterReplay);
     for (final IndexedConsensusRequest request : pendingEntries) {
@@ -2150,6 +2148,14 @@ public class ConsensusPrefetchingQueue {
       if (orderedWriterReplay.size() != writerCount && remainingEntryBudget[0] > 0) {
         continue;
       }
+      final Map<Integer, SafeFrontier> safeFrontiers =
+          serverImpl.getWriterSafeFrontierTracker().snapshotSafeFrontiers();
+      final int writerCountBeforeFrontierRefresh = orderedWriterReplay.size();
+      safeFrontiers.keySet().forEach(this::getOrCreateWriterReplay);
+      if (orderedWriterReplay.size() != writerCountBeforeFrontierRefresh
+          && remainingEntryBudget[0] > 0) {
+        continue;
+      }
       if (replayActiveWriterNodeIds != activeWriterNodeIds) {
         return PrefetchRoundResult.rescheduleNow();
       }
@@ -2175,7 +2181,7 @@ public class ConsensusPrefetchingQueue {
               Objects.nonNull(safe) && state.consumedLocalSeq < safe.getLocalSeq();
           if (!isWriterRuntimeActive(replayActiveWriterNodeIds, writerNodeId)
               && state.caughtUp
-              && !(state.wasRuntimeActive && hasUnreadAppliedProgress)) {
+              && !hasUnreadAppliedProgress) {
             continue;
           }
           final long safePt =
@@ -2460,7 +2466,6 @@ public class ConsensusPrefetchingQueue {
     private IndexedConsensusRequest head;
     private boolean fromPending;
     private boolean caughtUp;
-    private boolean wasRuntimeActive;
 
     private WriterReplayState(final ProgressWALIterator iterator, final long consumedLocalSeq) {
       this.iterator = iterator;
