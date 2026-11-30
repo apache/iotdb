@@ -106,6 +106,49 @@ public class IoTDBRpcDataSetFragmentTest {
   }
 
   @Test
+  public void testCompleteFragmentWithFollowingBlocksAndTrailingFragmentInOneResponse()
+      throws Exception {
+    byte[] first = serializeInt64Block();
+    byte[] second = serializeInt64Block();
+    byte[] third = serializeInt64Block();
+    int firstSplit = first.length / 2;
+    int thirdSplit = third.length / 2;
+
+    IClientRPCService.Iface client = mockClient();
+    when(client.fetchResultsV2(any(TSFetchResultsReq.class)))
+        .thenReturn(
+            fragmentResponse(ByteBuffer.wrap(first, 0, firstSplit), firstSplit, first.length, true),
+            response(
+                List.of(
+                    ByteBuffer.wrap(first, firstSplit, first.length - firstSplit),
+                    ByteBuffer.wrap(second),
+                    ByteBuffer.wrap(third, 0, thirdSplit)),
+                thirdSplit,
+                third.length,
+                true),
+            fragmentResponse(
+                ByteBuffer.wrap(third, thirdSplit, third.length - thirdSplit), -1, -1, false));
+
+    IoTDBRpcDataSet dataSet = newDataSet(client);
+
+    // the response that completes the first fragment also carries the next block, and one
+    // response can end with a new fragment again
+    for (int i = 0; i < 3; i++) {
+      assertTrue(dataSet.next());
+      assertEquals(10L, dataSet.getLong(COLUMN));
+      assertTrue(dataSet.next());
+      assertEquals(20L, dataSet.getLong(COLUMN));
+    }
+    assertFalse(dataSet.next());
+
+    ArgumentCaptor<TSFetchResultsReq> captor = ArgumentCaptor.forClass(TSFetchResultsReq.class);
+    verify(client, times(3)).fetchResultsV2(captor.capture());
+    assertEquals(0, captor.getAllValues().get(0).getOffset());
+    assertEquals(firstSplit, captor.getAllValues().get(1).getOffset());
+    assertEquals(thirdSplit, captor.getAllValues().get(2).getOffset());
+  }
+
+  @Test
   public void testLegacyResponseWithoutOffset() throws Exception {
     byte[] bytes = serializeInt64Block();
     IClientRPCService.Iface client = mockClient();

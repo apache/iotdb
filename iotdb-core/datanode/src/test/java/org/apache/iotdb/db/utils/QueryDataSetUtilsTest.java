@@ -48,6 +48,7 @@ import java.util.Optional;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class QueryDataSetUtilsTest {
@@ -364,7 +365,48 @@ public class QueryDataSetUtilsTest {
   }
 
   @Test
-  public void testContinuationCompletionDoesNotFetchNewBlocks() throws IoTDBException, IOException {
+  public void testContinuationCompletesFragmentAndDeliversFollowingBlocks()
+      throws IoTDBException, IOException {
+    TsBlock tsBlock = buildTsBlock();
+    ByteBuffer serialized = new TsBlockSerde().serialize(tsBlock);
+    int blockSize = serialized.remaining();
+    int payloadSize = blockSize / 2;
+
+    IQueryExecution queryExecution = Mockito.mock(IQueryExecution.class);
+    PendingResultFragment pendingFragment = new PendingResultFragment(null);
+    Mockito.when(queryExecution.getPendingResultFragment()).thenReturn(pendingFragment);
+    Mockito.when(queryExecution.getByteBufferBatchResult())
+        .thenReturn(
+            Optional.of(serialized.duplicate()),
+            Optional.of(serialized.duplicate()),
+            Optional.empty());
+    Mockito.when(queryExecution.hasNextResult()).thenReturn(false);
+
+    QueryDataSetUtils.ResultChunk firstChunk =
+        QueryDataSetUtils.convertQueryResultByFetchSize(queryExecution, 10, 0, payloadSize);
+    assertFalse(firstChunk.isFinished());
+    assertEquals(payloadSize, firstChunk.getNextOffset());
+    assertEquals(tsBlock.getPositionCount(), pendingFragment.getRowCount());
+
+    // The response that completes the fragmented block continues with the following blocks while
+    // the payload and the fetch size still have room, instead of ending here and costing an extra
+    // round trip.
+    QueryDataSetUtils.ResultChunk continuationChunk =
+        QueryDataSetUtils.convertQueryResultByFetchSize(
+            queryExecution, 10, firstChunk.getNextOffset(), 2 * blockSize);
+    assertTrue(continuationChunk.isFinished());
+    assertFalse(continuationChunk.hasNextOffset());
+    assertEquals(2, continuationChunk.getQueryResult().size());
+    // the tail of the fragmented block comes first
+    assertEquals(blockSize - payloadSize, continuationChunk.getQueryResult().get(0).remaining());
+    // then the following block, delivered by the same response
+    assertEquals(blockSize, continuationChunk.getQueryResult().get(1).remaining());
+    assertNull(pendingFragment.getBlock());
+  }
+
+  @Test
+  public void testContinuationCountsPendingRowsAgainstFetchSize()
+      throws IoTDBException, IOException {
     TsBlock tsBlock = buildTsBlock();
     ByteBuffer serialized = new TsBlockSerde().serialize(tsBlock);
     int blockSize = serialized.remaining();
@@ -380,25 +422,28 @@ public class QueryDataSetUtilsTest {
             Optional.empty());
     Mockito.when(queryExecution.hasNextResult()).thenReturn(true, false);
 
+    // fetchSize equals the rows of one block
     QueryDataSetUtils.ResultChunk firstChunk =
-        QueryDataSetUtils.convertQueryResultByFetchSize(queryExecution, 10, 0, payloadSize);
+        QueryDataSetUtils.convertQueryResultByFetchSize(
+            queryExecution, tsBlock.getPositionCount(), 0, payloadSize);
     assertFalse(firstChunk.isFinished());
-    assertEquals(payloadSize, firstChunk.getNextOffset());
+    assertEquals(tsBlock.getPositionCount(), pendingFragment.getRowCount());
 
-    // The response that completes the fragmented block must not fetch new blocks, otherwise its
-    // row count would exceed fetchSize (the tail of the big block is not accounted).
+    // The rows of the completed block already fill the fetch size, so the continuation response
+    // stops after the tail even though the payload still has room.
     QueryDataSetUtils.ResultChunk continuationChunk =
         QueryDataSetUtils.convertQueryResultByFetchSize(
-            queryExecution, 10, firstChunk.getNextOffset(), blockSize);
+            queryExecution, tsBlock.getPositionCount(), firstChunk.getNextOffset(), 2 * blockSize);
     assertFalse(continuationChunk.isFinished());
     assertFalse(continuationChunk.hasNextOffset());
     assertEquals(1, continuationChunk.getQueryResult().size());
     assertEquals(blockSize - payloadSize, continuationChunk.getQueryResult().get(0).remaining());
-    assertTrue(pendingFragment.getBlock() == null);
+    assertNull(pendingFragment.getBlock());
 
-    // New blocks are delivered by the following request only
+    // The following block is delivered by the next request.
     QueryDataSetUtils.ResultChunk nextChunk =
-        QueryDataSetUtils.convertQueryResultByFetchSize(queryExecution, 10, 0, blockSize);
+        QueryDataSetUtils.convertQueryResultByFetchSize(
+            queryExecution, tsBlock.getPositionCount(), 0, 2 * blockSize);
     assertTrue(nextChunk.isFinished());
     assertFalse(nextChunk.hasNextOffset());
     assertEquals(1, nextChunk.getQueryResult().size());
@@ -430,7 +475,7 @@ public class QueryDataSetUtilsTest {
   @Test(expected = IllegalArgumentException.class)
   public void testConvertQueryResultByFetchSizeRejectsMismatchedOffset() throws IoTDBException {
     PendingResultFragment pendingFragment = new PendingResultFragment(null);
-    pendingFragment.reset(ByteBuffer.wrap(new byte[10]), 5);
+    pendingFragment.reset(ByteBuffer.wrap(new byte[10]), 5, 0);
     IQueryExecution queryExecution = Mockito.mock(IQueryExecution.class);
     Mockito.when(queryExecution.getPendingResultFragment()).thenReturn(pendingFragment);
 
