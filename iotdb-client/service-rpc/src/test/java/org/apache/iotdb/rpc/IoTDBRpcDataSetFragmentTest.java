@@ -52,7 +52,7 @@ public class IoTDBRpcDataSetFragmentTest {
 
   @Test
   public void testAssembleOneOversizedTsBlockAcrossResponses() throws Exception {
-    byte[] bytes = serializeInt64Block();
+    byte[] bytes = serializeInt64Block(10L);
     int totalLength = bytes.length;
     int split = totalLength / 2;
 
@@ -78,8 +78,8 @@ public class IoTDBRpcDataSetFragmentTest {
 
   @Test
   public void testCompleteBlocksAndTrailingFragmentInOneResponse() throws Exception {
-    byte[] first = serializeInt64Block();
-    byte[] second = serializeInt64Block();
+    byte[] first = serializeInt64Block(10L);
+    byte[] second = serializeInt64Block(10L);
     int split = second.length / 2;
 
     IClientRPCService.Iface client = mockClient();
@@ -108,11 +108,13 @@ public class IoTDBRpcDataSetFragmentTest {
   @Test
   public void testCompleteFragmentWithFollowingBlocksAndTrailingFragmentInOneResponse()
       throws Exception {
-    byte[] first = serializeInt64Block();
-    byte[] second = serializeInt64Block();
-    byte[] third = serializeInt64Block();
+    byte[] first = serializeInt64Block(10L);
+    byte[] second = serializeInt64Block(30L);
+    byte[] third = serializeInt64Block(50L);
     int firstSplit = first.length / 2;
-    int thirdSplit = third.length / 2;
+    // a different split point, so that reusing the previous offset is caught
+    int thirdSplit = third.length / 3;
+    assertTrue(firstSplit != thirdSplit);
 
     IClientRPCService.Iface client = mockClient();
     when(client.fetchResultsV2(any(TSFetchResultsReq.class)))
@@ -133,11 +135,10 @@ public class IoTDBRpcDataSetFragmentTest {
 
     // the response that completes the first fragment also carries the next block, and one
     // response can end with a new fragment again
-    for (int i = 0; i < 3; i++) {
+    long[] expected = {10L, 20L, 30L, 40L, 50L, 60L};
+    for (long value : expected) {
       assertTrue(dataSet.next());
-      assertEquals(10L, dataSet.getLong(COLUMN));
-      assertTrue(dataSet.next());
-      assertEquals(20L, dataSet.getLong(COLUMN));
+      assertEquals(value, dataSet.getLong(COLUMN));
     }
     assertFalse(dataSet.next());
 
@@ -149,8 +150,40 @@ public class IoTDBRpcDataSetFragmentTest {
   }
 
   @Test
+  public void testFragmentTailThenWholeBlockInNextResponse() throws Exception {
+    byte[] first = serializeInt64Block(10L);
+    byte[] second = serializeInt64Block(30L);
+    int split = first.length / 2;
+
+    IClientRPCService.Iface client = mockClient();
+    when(client.fetchResultsV2(any(TSFetchResultsReq.class)))
+        .thenReturn(
+            fragmentResponse(ByteBuffer.wrap(first, 0, split), split, first.length, true),
+            // the tail completes the fragment without starting a new one: the server held the
+            // following block back for the next response
+            response(List.of(ByteBuffer.wrap(first, split, first.length - split)), -1, -1, true),
+            response(List.of(ByteBuffer.wrap(second)), -1, -1, false));
+
+    IoTDBRpcDataSet dataSet = newDataSet(client);
+
+    long[] expected = {10L, 20L, 30L, 40L};
+    for (long value : expected) {
+      assertTrue(dataSet.next());
+      assertEquals(value, dataSet.getLong(COLUMN));
+    }
+    assertFalse(dataSet.next());
+
+    // nothing is pending on the client after the tail, so the third request starts from offset 0
+    ArgumentCaptor<TSFetchResultsReq> captor = ArgumentCaptor.forClass(TSFetchResultsReq.class);
+    verify(client, times(3)).fetchResultsV2(captor.capture());
+    assertEquals(0, captor.getAllValues().get(0).getOffset());
+    assertEquals(split, captor.getAllValues().get(1).getOffset());
+    assertEquals(0, captor.getAllValues().get(2).getOffset());
+  }
+
+  @Test
   public void testLegacyResponseWithoutOffset() throws Exception {
-    byte[] bytes = serializeInt64Block();
+    byte[] bytes = serializeInt64Block(10L);
     IClientRPCService.Iface client = mockClient();
     when(client.fetchResultsV2(any(TSFetchResultsReq.class)))
         .thenReturn(response(List.of(ByteBuffer.wrap(bytes)), -1, -1, false));
@@ -166,7 +199,7 @@ public class IoTDBRpcDataSetFragmentTest {
 
   @Test
   public void testBlocksInExecuteResponseAreConsumedBeforeFetching() throws Exception {
-    byte[] bytes = serializeInt64Block();
+    byte[] bytes = serializeInt64Block(10L);
     IClientRPCService.Iface client = mockClient();
     IoTDBRpcDataSet dataSet =
         new IoTDBRpcDataSet(
@@ -199,7 +232,7 @@ public class IoTDBRpcDataSetFragmentTest {
 
   @Test(expected = IllegalArgumentException.class)
   public void testRejectMissingTotalLengthForFirstFragment() throws Exception {
-    byte[] bytes = serializeInt64Block();
+    byte[] bytes = serializeInt64Block(10L);
     IClientRPCService.Iface client = mockClient();
     when(client.fetchResultsV2(any(TSFetchResultsReq.class)))
         .thenReturn(
@@ -212,7 +245,7 @@ public class IoTDBRpcDataSetFragmentTest {
 
   @Test(expected = IllegalArgumentException.class)
   public void testRejectNonIncreasingFragmentOffset() throws Exception {
-    byte[] bytes = serializeInt64Block();
+    byte[] bytes = serializeInt64Block(10L);
     int split = bytes.length / 2;
     IClientRPCService.Iface client = mockClient();
     // the offset must equal the accumulated length, otherwise the dataset must refuse to continue
@@ -273,14 +306,14 @@ public class IoTDBRpcDataSetFragmentTest {
     return resp;
   }
 
-  /** [time=1, s1=10], [time=2, s1=20] as an INT64 column. */
-  private static byte[] serializeInt64Block() throws Exception {
+  /** [time=1, s1=valueBase], [time=2, s1=valueBase+10] as an INT64 column. */
+  private static byte[] serializeInt64Block(long valueBase) throws Exception {
     TsBlockBuilder builder = new TsBlockBuilder(Collections.singletonList(TSDataType.INT64));
     builder.getTimeColumnBuilder().writeLong(1L);
-    builder.getColumnBuilder(0).writeLong(10L);
+    builder.getColumnBuilder(0).writeLong(valueBase);
     builder.declarePosition();
     builder.getTimeColumnBuilder().writeLong(2L);
-    builder.getColumnBuilder(0).writeLong(20L);
+    builder.getColumnBuilder(0).writeLong(valueBase + 10L);
     builder.declarePosition();
     TsBlock tsBlock = builder.build();
 

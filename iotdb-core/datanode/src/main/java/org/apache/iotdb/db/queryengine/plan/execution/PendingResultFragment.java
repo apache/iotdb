@@ -28,6 +28,10 @@ import java.nio.ByteBuffer;
  * block's row count is recorded so that the response completing the fragment can keep packing new
  * blocks into the same response while respecting the fetch size.
  *
+ * <p>The fragment also holds a block that has not been sent at all ({@code nextOffset} 0) when the
+ * response that completed another fragment had no room left for it: such a block is delivered whole
+ * by the next response from a fresh payload instead of being fragmented.
+ *
  * <p>The memory of the pending block is reserved from the query memory pool through an {@link
  * Account} owned by the query, and released when the fragment is {@link #clear() cleared}. The
  * account lives with the query rather than with the result handle, so the reservation covers the
