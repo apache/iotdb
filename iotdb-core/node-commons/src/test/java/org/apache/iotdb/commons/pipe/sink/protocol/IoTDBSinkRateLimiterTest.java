@@ -61,6 +61,38 @@ public class IoTDBSinkRateLimiterTest {
   }
 
   @Test
+  public void testSinkCloseDoesNotClearOtherPipeRateLimiters() throws Exception {
+    final long creationTime = System.nanoTime();
+    final String closedPipeName = "closed_pipe_rate_limiter_test";
+    final String activePipeName = "active_pipe_rate_limiter_test";
+    final Pair<String, Long> closedPipeKey = new Pair<>(closedPipeName, creationTime);
+    final Pair<String, Long> activePipeKey = new Pair<>(activePipeName, creationTime);
+    final Map<Pair<String, Long>, PipeEndPointRateLimiter> limiters = getRateLimiterMap();
+    final PipeEndPointRateLimiter closedPipeLimiter =
+        new PipeEndPointRateLimiter(closedPipeName, creationTime, 1.0);
+    final PipeEndPointRateLimiter activePipeLimiter =
+        new PipeEndPointRateLimiter(activePipeName, creationTime, 1.0);
+    final IoTDBSink sink = mock(IoTDBSink.class, CALLS_REAL_METHODS);
+    limiters.put(closedPipeKey, closedPipeLimiter);
+    limiters.put(activePipeKey, activePipeLimiter);
+
+    try {
+      sink.close();
+
+      assertSame(closedPipeLimiter, limiters.get(closedPipeKey));
+      assertSame(activePipeLimiter, limiters.get(activePipeKey));
+
+      IoTDBSink.clearPipeRateLimiter(closedPipeName, creationTime);
+
+      assertFalse(limiters.containsKey(closedPipeKey));
+      assertSame(activePipeLimiter, limiters.get(activePipeKey));
+    } finally {
+      IoTDBSink.clearPipeRateLimiter(closedPipeName, creationTime);
+      IoTDBSink.clearPipeRateLimiter(activePipeName, creationTime);
+    }
+  }
+
+  @Test
   public void testLateTransferDoesNotRecreateRateLimiterAfterDrop() throws Exception {
     final String pipeName = "late_rate_limiter_lifecycle_test";
     final long creationTime = System.nanoTime();
