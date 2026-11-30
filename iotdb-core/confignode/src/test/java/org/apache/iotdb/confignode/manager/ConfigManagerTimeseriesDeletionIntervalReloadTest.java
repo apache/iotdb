@@ -33,7 +33,6 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -99,17 +98,15 @@ public class ConfigManagerTimeseriesDeletionIntervalReloadTest {
   }
 
   @Test
-  public void testInvalidPipeRateLimitFallsBackAndSchedulerStillUpdates() throws IOException {
+  public void testInvalidPipeRateLimitIsRejectedAndSchedulerStillUpdates() {
     final long updatedIntervalMs = originalIntervalMs + 1;
     final String rateLimitKey = "pipe_all_sinks_rate_limit_bytes_per_second";
     final CommonConfig commonConfig = CommonDescriptor.getInstance().getConfig();
     final double originalRateLimit = commonConfig.getPipeAllSinksRateLimitBytesPerSecond();
-    final double defaultRateLimit =
-        Double.parseDouble(ConfigurationFileUtils.getConfigurationDefaultValue(rateLimitKey));
     try {
       commonConfig.setPipeAllSinksRateLimitBytesPerSecond(1024);
       assertEquals(
-          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode(),
           configManager
               .setConfiguration(
                   request(
@@ -119,10 +116,7 @@ public class ConfigManagerTimeseriesDeletionIntervalReloadTest {
                           rateLimitKey,
                           "invalid")))
               .getCode());
-      assertEquals(defaultRateLimit, commonConfig.getPipeAllSinksRateLimitBytesPerSecond(), 0);
-      assertEquals(
-          Double.toString(defaultRateLimit),
-          ConfigurationFileUtils.getAppliedProperties().get(rateLimitKey));
+      assertEquals(1024.0, commonConfig.getPipeAllSinksRateLimitBytesPerSecond(), 0);
       assertEquals(updatedIntervalMs, CONF.getTimeseriesDeletionExecutionIntervalMs());
       verify(procedureManager).updateTimeseriesDeletionExecutionIntervalMs(updatedIntervalMs);
 
