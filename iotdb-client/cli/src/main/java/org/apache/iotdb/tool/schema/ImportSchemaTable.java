@@ -21,6 +21,7 @@ package org.apache.iotdb.tool.schema;
 
 import org.apache.iotdb.cli.i18n.CliMessages;
 import org.apache.iotdb.cli.utils.IoTPrinter;
+import org.apache.iotdb.db.relational.grammar.sql.RelationalSqlLexer;
 import org.apache.iotdb.isession.ITableSession;
 import org.apache.iotdb.isession.SessionDataSet;
 import org.apache.iotdb.isession.pool.ITableSessionPool;
@@ -31,8 +32,10 @@ import org.apache.iotdb.session.pool.TableSessionPoolBuilder;
 import org.apache.iotdb.tool.common.Constants;
 import org.apache.iotdb.tool.data.ImportDataScanTool;
 
+import org.antlr.v4.runtime.CommonTokenFactory;
+import org.antlr.v4.runtime.Token;
+import org.antlr.v4.runtime.UnbufferedCharStream;
 import org.apache.tsfile.external.commons.lang3.ObjectUtils;
-import org.apache.tsfile.external.commons.lang3.StringUtils;
 import org.apache.tsfile.read.common.RowRecord;
 
 import java.io.BufferedReader;
@@ -40,9 +43,11 @@ import java.io.File;
 import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.io.Reader;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Consumer;
 
 public class ImportSchemaTable extends AbstractImportSchema {
 
@@ -108,7 +113,7 @@ public class ImportSchemaTable extends AbstractImportSchema {
 
   @Override
   protected void importSchemaFromSqlFile(File file) {
-    ArrayList<List<Object>> failedRecords = new ArrayList<>();
+    List<String> failedRecords = new ArrayList<>();
     String failedFilePath;
     if (failedFileDirectory == null) {
       failedFilePath = file.getAbsolutePath() + ".failed";
@@ -116,53 +121,15 @@ public class ImportSchemaTable extends AbstractImportSchema {
       failedFilePath = failedFileDirectory + file.getName() + ".failed";
     }
     try (BufferedReader br = new BufferedReader(new FileReader(file.getAbsolutePath()))) {
-      StringBuilder sqlBuilder = new StringBuilder();
-      String sql;
-      while ((sql = br.readLine()) != null) {
-        if (!sql.contains(";")) {
-          sqlBuilder.append(sql);
-        } else {
-          String[] sqls = sql.split(";");
-          boolean addBuilder = false;
-          if (sqls.length > 0) {
-            if (!sql.endsWith(";")) {
-              addBuilder = true;
-            }
-            for (int i = 0; i < sqls.length; i++) {
-              sqlBuilder.append(sqls[i]);
-              if (i == sqls.length - 1 && addBuilder) {
-                break;
-              }
-              String builderString = sqlBuilder.toString();
-              try (ITableSession session = sessionPool.getSession()) {
-                session.executeNonQueryStatement(builderString);
-                sqlBuilder = new StringBuilder();
-              } catch (IoTDBConnectionException | StatementExecutionException e) {
-                failedRecords.add(Collections.singletonList(builderString));
-                sqlBuilder = new StringBuilder();
-              }
-            }
-          } else {
-            String builderString = sqlBuilder.toString();
+      forEachSqlStatement(
+          br,
+          sql -> {
             try (ITableSession session = sessionPool.getSession()) {
-              session.executeNonQueryStatement(builderString);
-              sqlBuilder = new StringBuilder();
+              session.executeNonQueryStatement(sql);
             } catch (IoTDBConnectionException | StatementExecutionException e) {
-              failedRecords.add(Collections.singletonList(builderString));
-              sqlBuilder = new StringBuilder();
+              failedRecords.add(sql);
             }
-          }
-        }
-      }
-      String builderString = sqlBuilder.toString();
-      if (StringUtils.isNotBlank(builderString)) {
-        try (ITableSession session = sessionPool.getSession()) {
-          session.executeNonQueryStatement(sqlBuilder.toString());
-        } catch (IoTDBConnectionException | StatementExecutionException e) {
-          failedRecords.add(Collections.singletonList(builderString));
-          sqlBuilder = new StringBuilder();
-        }
-      }
+          });
       processSuccessFile();
     } catch (IOException e) {
       ioTPrinter.println(
@@ -174,8 +141,8 @@ public class ImportSchemaTable extends AbstractImportSchema {
       FileWriter writer = null;
       try {
         writer = new FileWriter(failedFilePath);
-        for (List<Object> failedRecord : failedRecords) {
-          writer.write(failedRecord.get(0).toString() + ";\n");
+        for (String failedRecord : failedRecords) {
+          writer.write(failedRecord + ";\n");
         }
       } catch (IOException e) {
         ioTPrinter.println(
@@ -192,6 +159,38 @@ public class ImportSchemaTable extends AbstractImportSchema {
           }
         }
       }
+    }
+  }
+
+  static void forEachSqlStatement(Reader reader, Consumer<String> consumer) throws IOException {
+    try {
+      RelationalSqlLexer lexer = new RelationalSqlLexer(new UnbufferedCharStream(reader));
+      // Copy token text before the streaming lexer releases its input buffer.
+      lexer.setTokenFactory(new CommonTokenFactory(true));
+      StringBuilder sql = new StringBuilder();
+      boolean hasStatement = false;
+      while (true) {
+        Token token = lexer.nextToken();
+        if (token.getType() == RelationalSqlLexer.SEMICOLON || token.getType() == Token.EOF) {
+          if (hasStatement) {
+            consumer.accept(sql.toString());
+          }
+          if (token.getType() == Token.EOF) {
+            return;
+          }
+          sql.setLength(0);
+          hasStatement = false;
+        } else {
+          sql.append(token.getText());
+          hasStatement |= token.getChannel() == Token.DEFAULT_CHANNEL;
+        }
+      }
+    } catch (RuntimeException e) {
+      // UnbufferedCharStream wraps IOExceptions from the reader.
+      if (e.getCause() instanceof IOException) {
+        throw (IOException) e.getCause();
+      }
+      throw e;
     }
   }
 
