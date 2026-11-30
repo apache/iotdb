@@ -314,6 +314,7 @@ public class AlignedTVListTest {
         AlignedTVList.bitmapRamCost()
             + AlignedTVList.listRamCostWithReferences(tvList.getBitMaps())
             + LazyBlockList.instanceRamCost()
+            + LazyBlockList.materializedInstanceRamCost()
             + RamUsageEstimator.sizeOfObjectArray(1),
         tvList.calculateRamSize().getRamSize() - ramSizeBeforeBitmapAllocation);
   }
@@ -422,6 +423,7 @@ public class AlignedTVListTest {
             + RamUsageEstimator.sizeOfObjectArray(2)
             + AlignedTVList.bitmapRamCost()
             + LazyBlockList.instanceRamCost()
+            + 2 * LazyBlockList.materializedInstanceRamCost()
             + RamUsageEstimator.sizeOfObjectArray(2),
         tvList.calculateRamSize().getRamSize() - ramSizeBeforeExtendedColumnMaterialization);
   }
@@ -444,6 +446,7 @@ public class AlignedTVListTest {
             + AlignedTVList.bitmapRamCost()
             + AlignedTVList.listRamCostWithReferences(tvList.getBitMaps())
             + LazyBlockList.instanceRamCost()
+            + 2 * LazyBlockList.materializedInstanceRamCost()
             + RamUsageEstimator.sizeOfObjectArray(2),
         tvList.calculateRamSize().getRamSize() - ramSizeBeforeMaterialization);
 
@@ -1398,7 +1401,9 @@ public class AlignedTVListTest {
     Assert.assertNotNull(tvList.getValues().get(1).get(3));
     Assert.assertNull(tvList.getValues().get(2).get(3));
     Assert.assertEquals(
-        LazyBlockList.instanceRamCost() + RamUsageEstimator.sizeOfObjectArray(1),
+        LazyBlockList.instanceRamCost()
+            + LazyBlockList.materializedInstanceRamCost()
+            + RamUsageEstimator.sizeOfObjectArray(1),
         ((LazyBlockList<?>) tvList.getValues().get(1)).ramCost());
     // The untouched column is still an empty container with no slot array.
     Assert.assertEquals(
@@ -1423,7 +1428,9 @@ public class AlignedTVListTest {
       lazyList.putAlignedValue(0, new Object[] {1L});
       // With the switch off the column grows on demand: one slot after the first write.
       Assert.assertEquals(
-          LazyBlockList.instanceRamCost() + RamUsageEstimator.sizeOfObjectArray(1),
+          LazyBlockList.instanceRamCost()
+            + LazyBlockList.materializedInstanceRamCost()
+            + RamUsageEstimator.sizeOfObjectArray(1),
           ((LazyBlockList<?>) lazyList.getValues().get(0)).ramCost());
 
       IoTDBDescriptor.getInstance().getConfig().setEnableTVListBlockPreallocation(true);
@@ -1439,7 +1446,9 @@ public class AlignedTVListTest {
       preallocatedList.putAlignedValue(1, new Object[] {1L});
       Assert.assertEquals(1L, preallocatedList.getLongByValueIndex(1, 0));
       Assert.assertEquals(
-          LazyBlockList.instanceRamCost() + RamUsageEstimator.sizeOfObjectArray(4),
+          LazyBlockList.instanceRamCost()
+              + LazyBlockList.materializedInstanceRamCost()
+              + RamUsageEstimator.sizeOfObjectArray(4),
           ((LazyBlockList<?>) preallocatedList.getValues().get(0)).ramCost());
       assertStructureRamCostMatches(preallocatedList);
       lazyList.clear();

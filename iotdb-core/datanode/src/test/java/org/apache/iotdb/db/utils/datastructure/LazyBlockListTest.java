@@ -35,6 +35,10 @@ public class LazyBlockListTest {
     Assert.assertEquals(100, container.size());
     Assert.assertEquals(0, container.materializedLength());
     Assert.assertEquals(LazyBlockList.instanceRamCost(), container.ramCost());
+    Assert.assertTrue(container.isAllNull());
+    Assert.assertTrue(container.hasNulls());
+    Assert.assertFalse(container.isDense());
+    Assert.assertEquals(0, container.nonNullBlockCount());
     for (int block = 0; block < 100; block++) {
       Assert.assertNull(container.get(block));
     }
@@ -77,8 +81,13 @@ public class LazyBlockListTest {
     Assert.assertEquals(999, container.firstStoredBlock());
     Assert.assertEquals(1, container.materializedLength());
     Assert.assertEquals(
-        LazyBlockList.instanceRamCost() + RamUsageEstimator.sizeOfObjectArray(1),
+        LazyBlockList.instanceRamCost()
+            + LazyBlockList.materializedInstanceRamCost()
+            + RamUsageEstimator.sizeOfObjectArray(1),
         container.ramCost());
+    Assert.assertFalse(container.isAllNull());
+    Assert.assertEquals(1, container.nonNullBlockCount());
+    Assert.assertTrue(container.hasNulls());
     Assert.assertEquals("tail", container.get(999));
     for (int block = 0; block < 999; block++) {
       Assert.assertNull(container.get(block));
@@ -97,7 +106,9 @@ public class LazyBlockListTest {
     Assert.assertNull(container.get(0));
     Assert.assertNull(container.get(9));
     Assert.assertEquals(
-        LazyBlockList.instanceRamCost() + RamUsageEstimator.sizeOfObjectArray(7),
+        LazyBlockList.instanceRamCost()
+            + LazyBlockList.materializedInstanceRamCost()
+            + RamUsageEstimator.sizeOfObjectArray(7),
         container.ramCost());
   }
 
@@ -130,7 +141,9 @@ public class LazyBlockListTest {
     Assert.assertEquals(1, container.size());
     Assert.assertEquals(16, container.materializedLength());
     Assert.assertEquals(
-        LazyBlockList.instanceRamCost() + RamUsageEstimator.sizeOfObjectArray(16),
+        LazyBlockList.instanceRamCost()
+            + LazyBlockList.materializedInstanceRamCost()
+            + RamUsageEstimator.sizeOfObjectArray(16),
         container.ramCost());
 
     // Later growth ignores the configured capacity.
@@ -146,9 +159,9 @@ public class LazyBlockListTest {
 
     LazyBlockList<Object> copy = container.copyStructure();
     Assert.assertEquals(container.size(), copy.size());
-    Assert.assertEquals(container.firstStoredBlock(), copy.firstStoredBlock());
-    Assert.assertEquals(container.materializedLength(), copy.materializedLength());
-    Assert.assertEquals(container.ramCost(), copy.ramCost());
+    Assert.assertTrue(copy.isAllNull());
+    Assert.assertEquals(0, copy.materializedLength());
+    Assert.assertEquals(LazyBlockList.instanceRamCost(), copy.ramCost());
     for (int block = 0; block < container.size(); block++) {
       Assert.assertNull(copy.get(block));
     }
@@ -162,11 +175,15 @@ public class LazyBlockListTest {
     }
 
     Assert.assertEquals(0, container.firstStoredBlock());
+    Assert.assertTrue(container.isDense());
+    Assert.assertFalse(container.hasNulls());
+    Assert.assertEquals(1_000, container.nonNullBlockCount());
     for (int block = 0; block < 1_000; block++) {
       Assert.assertEquals("v" + block, container.get(block));
     }
     Assert.assertEquals(
         LazyBlockList.instanceRamCost()
+            + LazyBlockList.materializedInstanceRamCost()
             + RamUsageEstimator.sizeOfObjectArray(container.materializedLength()),
         container.ramCost());
   }

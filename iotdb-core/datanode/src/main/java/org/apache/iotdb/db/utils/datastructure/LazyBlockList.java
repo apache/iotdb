@@ -28,32 +28,37 @@ import java.util.RandomAccess;
 
 /**
  * Block-indexed column storage that stores only written blocks: leading and appended null blocks
- * allocate nothing, and the array is released when the column is all null. {@link #ramCost()}
- * reports the allocated array; the list is append-only.
+ * allocate nothing, and the array is released as soon as the column becomes all null.
+ *
+ * <p>Delegates to one of two storage states:
+ *
+ * <ul>
+ *   <li>{@link AllNullStorage}: stateless singleton used when every logical block is null;
+ *   <li>{@link MaterializedStorage}: offset-based array storage that always holds at least one
+ *       non-null block.
+ * </ul>
  */
 final class LazyBlockList<T> extends AbstractList<T> implements RandomAccess {
 
   private static final long INSTANCE_SIZE =
       RamUsageEstimator.shallowSizeOfInstance(LazyBlockList.class);
 
-  /** Allocated slots; null when no block is stored. */
-  private Object[] blocks;
+  /** Current storage state: either the all-null singleton or a materialized array. */
+  private BlockStorage<T> storage;
 
-  /** Index of the first stored block; blocks below it are implicit nulls. */
-  private int firstStoredBlock;
-
-  /** Logical block count, including implicit null blocks. */
+  /** Logical block count, including implicit leading and trailing null blocks. */
   private int blockCount;
 
-  /** Stored non-null blocks; the array is released at zero. */
-  private int nonNullBlocks;
-
-  /** Slots reserved by the first materialization. */
+  /** Capacity hint reserved upon the first materialization. */
   private final int initialCapacity;
 
   LazyBlockList(int blockCount, int preallocatedBlockNum) {
+    if (blockCount < 0) {
+      throw new IllegalArgumentException("blockCount must be non-negative: " + blockCount);
+    }
     this.blockCount = blockCount;
     this.initialCapacity = Math.max(0, preallocatedBlockNum);
+    this.storage = AllNullStorage.instance();
   }
 
   @Override
@@ -62,30 +67,41 @@ final class LazyBlockList<T> extends AbstractList<T> implements RandomAccess {
   }
 
   @Override
-  @SuppressWarnings("unchecked")
   public T get(int index) {
     Objects.checkIndex(index, blockCount);
-    if (blocks == null || index < firstStoredBlock) {
-      return null;
-    }
-    int slot = index - firstStoredBlock;
-    return slot < blocks.length ? (T) blocks[slot] : null;
+    return storage.get(index);
   }
 
   @Override
-  @SuppressWarnings("unchecked")
   public T set(int index, T element) {
     Objects.checkIndex(index, blockCount);
     if (element == null) {
-      return clearSlot(index);
+      T previous = storage.clearSlot(index);
+      if (previous != null && storage.isAllNull()) {
+        // Materialized -> AllNull: release the array immediately.
+        storage = AllNullStorage.instance();
+      }
+      return previous;
     }
-    int slot = ensureSlot(index);
-    T previous = (T) blocks[slot];
-    blocks[slot] = element;
-    if (previous == null) {
-      nonNullBlocks++;
+    if (storage.isAllNull()) {
+      // AllNull -> Materialized: blocks before index stay unallocated.
+      storage = MaterializedStorage.fromFirstWrite(index, element, initialCapacity);
+      return null;
     }
-    return previous;
+    return storage.setNonNull(index, element);
+  }
+
+  @Override
+  public boolean add(T element) {
+    int index = blockCount++;
+    if (element != null) {
+      if (storage.isAllNull()) {
+        storage = MaterializedStorage.fromFirstWrite(index, element, initialCapacity);
+      } else {
+        storage.appendNonNull(index, element);
+      }
+    }
+    return true;
   }
 
   @Override
@@ -94,101 +110,274 @@ final class LazyBlockList<T> extends AbstractList<T> implements RandomAccess {
     if (index != blockCount) {
       throw new UnsupportedOperationException("An aligned column is append-only");
     }
-    blockCount++;
-    if (element != null) {
-      set(blockCount - 1, element);
-    }
+    add(element);
   }
 
   @Override
   public void clear() {
-    blocks = null;
-    firstStoredBlock = 0;
+    storage = AllNullStorage.instance();
     blockCount = 0;
-    nonNullBlocks = 0;
   }
 
-  /** Memory retained by the container, excluding the values. */
+  /** True when no non-null block exists and no backing array is allocated. */
+  boolean isAllNull() {
+    return storage.isAllNull();
+  }
+
+  /** True when at least one logical block is null. */
+  boolean hasNulls() {
+    return storage.nonNullCount() < blockCount;
+  }
+
+  /** True when every logical block is non-null. */
+  boolean isDense() {
+    return storage.nonNullCount() == blockCount;
+  }
+
+  /** Number of stored non-null blocks. */
+  int nonNullBlockCount() {
+    return storage.nonNullCount();
+  }
+
+  /** Memory retained by the container, excluding the referenced block values. */
   long ramCost() {
-    return INSTANCE_SIZE
-        + (blocks == null ? 0 : RamUsageEstimator.sizeOfObjectArray(blocks.length));
+    return INSTANCE_SIZE + storage.ramCost();
   }
 
-  /** Retained memory of a container that did not allocate a slot yet. */
+  /** Retained memory of a container that has not materialized an array yet. */
   static long instanceRamCost() {
     return INSTANCE_SIZE;
   }
 
-  /** Number of allocated slot references. */
+  /** Retained memory of the materialized state object, excluding the slot array. */
+  static long materializedInstanceRamCost() {
+    return MaterializedStorage.INSTANCE_SIZE;
+  }
+
+  /** Number of allocated slot references (0 in the all-null state). */
   int materializedLength() {
-    return blocks == null ? 0 : blocks.length;
+    return storage.materializedLength();
   }
 
-  /** First stored block index. */
+  /** First stored block index (0 when all-null). */
   int firstStoredBlock() {
-    return firstStoredBlock;
+    return storage.firstStoredBlock();
   }
 
-  /** Copies the shape (block count, prefix and capacity) without values. */
+  /**
+   * Copies the logical shape (block count and capacity hint) without values. The copy stays
+   * all-null, so it allocates nothing until the first non-null write.
+   */
   LazyBlockList<T> copyStructure() {
-    LazyBlockList<T> copy = new LazyBlockList<>(blockCount, initialCapacity);
-    copy.firstStoredBlock = firstStoredBlock;
-    if (blocks != null) {
-      copy.blocks = new Object[blocks.length];
-    }
-    return copy;
+    int capacityHint = Math.max(initialCapacity, storage.materializedLength());
+    return new LazyBlockList<>(blockCount, capacityHint);
   }
 
-  /** Array length that covers {@code minLength} slots. */
+  /** Array length that covers {@code minLength} slots with geometric growth. */
   static int grownCapacity(int currentLength, int minLength) {
     int grown = currentLength + (currentLength >> 1) + 1;
+    if (grown < 0) {
+      return minLength;
+    }
     return Math.max(grown, minLength);
   }
 
-  /** Clears a slot and releases the array when the column becomes all null. */
-  @SuppressWarnings("unchecked")
-  private T clearSlot(int index) {
-    if (blocks == null || index < firstStoredBlock) {
-      return null;
-    }
-    int slot = index - firstStoredBlock;
-    if (slot >= blocks.length) {
-      return null;
-    }
-    T previous = (T) blocks[slot];
-    if (previous == null) {
-      return null;
-    }
-    blocks[slot] = null;
-    if (--nonNullBlocks == 0) {
-      // The column is all null again: drop the array instead of keeping a table of null slots.
-      blocks = null;
-      firstStoredBlock = 0;
-    }
-    return previous;
+  // ==================== Internal storage strategies ====================
+
+  private interface BlockStorage<T> {
+    T get(int index);
+
+    T setNonNull(int index, T element);
+
+    void appendNonNull(int index, T element);
+
+    T clearSlot(int index);
+
+    boolean isAllNull();
+
+    int nonNullCount();
+
+    int materializedLength();
+
+    int firstStoredBlock();
+
+    long ramCost();
   }
 
-  /** Reserves the slot of {@code index} and returns its offset. */
-  private int ensureSlot(int index) {
-    if (blocks == null) {
-      // The first stored block is the written one.
-      firstStoredBlock = index;
-      blocks = new Object[Math.max(initialCapacity, 1)];
+  /** Stateless singleton: every logical block is null and no heap array is allocated. */
+  private static final class AllNullStorage<T> implements BlockStorage<T> {
+
+    private static final AllNullStorage<?> INSTANCE = new AllNullStorage<>();
+
+    @SuppressWarnings("unchecked")
+    static <T> AllNullStorage<T> instance() {
+      return (AllNullStorage<T>) INSTANCE;
+    }
+
+    @Override
+    public T get(int index) {
+      return null;
+    }
+
+    @Override
+    public T setNonNull(int index, T element) {
+      throw new IllegalStateException("AllNullStorage must transition before writing non-null");
+    }
+
+    @Override
+    public void appendNonNull(int index, T element) {
+      throw new IllegalStateException("AllNullStorage must transition before appending non-null");
+    }
+
+    @Override
+    public T clearSlot(int index) {
+      return null;
+    }
+
+    @Override
+    public boolean isAllNull() {
+      return true;
+    }
+
+    @Override
+    public int nonNullCount() {
       return 0;
     }
-    int slot = index - firstStoredBlock;
-    if (slot < 0) {
-      // A write before the stored range rebases it.
-      int shift = firstStoredBlock - index;
+
+    @Override
+    public int materializedLength() {
+      return 0;
+    }
+
+    @Override
+    public int firstStoredBlock() {
+      return 0;
+    }
+
+    @Override
+    public long ramCost() {
+      return 0L;
+    }
+  }
+
+  /**
+   * Offset-array storage for a column with at least one non-null block.
+   *
+   * <p>Invariant: {@code blocks != null} and {@code nonNullBlocks >= 1}. Indices below {@code
+   * firstStoredBlock} and above {@code firstStoredBlock + blocks.length} are implicit nulls.
+   */
+  private static final class MaterializedStorage<T> implements BlockStorage<T> {
+
+    private static final long INSTANCE_SIZE =
+        RamUsageEstimator.shallowSizeOfInstance(MaterializedStorage.class);
+
+    private Object[] blocks;
+    private int firstStoredBlock;
+    private int nonNullBlocks;
+
+    static <T> MaterializedStorage<T> fromFirstWrite(
+        int index, T element, int initialCapacity) {
+      return new MaterializedStorage<>(index, element, initialCapacity);
+    }
+
+    private MaterializedStorage(int firstStoredBlock, T firstElement, int initialCapacity) {
+      this.firstStoredBlock = firstStoredBlock;
+      this.blocks = new Object[Math.max(initialCapacity, 1)];
+      this.blocks[0] = firstElement;
+      this.nonNullBlocks = 1;
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public T get(int index) {
+      int slot = index - firstStoredBlock;
+      return (slot >= 0 && slot < blocks.length) ? (T) blocks[slot] : null;
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public T setNonNull(int index, T element) {
+      int slot = index - firstStoredBlock;
+      if (slot < 0) {
+        rebaseLeft(index);
+        blocks[0] = element;
+        nonNullBlocks++;
+        return null;
+      }
+      if (slot >= blocks.length) {
+        blocks = Arrays.copyOf(blocks, grownCapacity(blocks.length, slot + 1));
+        blocks[slot] = element;
+        nonNullBlocks++;
+        return null;
+      }
+      T previous = (T) blocks[slot];
+      blocks[slot] = element;
+      if (previous == null) {
+        nonNullBlocks++;
+      }
+      return previous;
+    }
+
+    @Override
+    public void appendNonNull(int index, T element) {
+      int slot = index - firstStoredBlock;
+      if (slot < 0) {
+        throw new IllegalStateException("Cannot append before the first stored block");
+      }
+      if (slot >= blocks.length) {
+        blocks = Arrays.copyOf(blocks, grownCapacity(blocks.length, slot + 1));
+      }
+      blocks[slot] = element;
+      nonNullBlocks++;
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public T clearSlot(int index) {
+      int slot = index - firstStoredBlock;
+      if (slot < 0 || slot >= blocks.length) {
+        return null;
+      }
+      T previous = (T) blocks[slot];
+      if (previous == null) {
+        return null;
+      }
+      blocks[slot] = null;
+      nonNullBlocks--;
+      return previous;
+    }
+
+    @Override
+    public boolean isAllNull() {
+      return nonNullBlocks == 0;
+    }
+
+    @Override
+    public int nonNullCount() {
+      return nonNullBlocks;
+    }
+
+    @Override
+    public int materializedLength() {
+      return blocks.length;
+    }
+
+    @Override
+    public int firstStoredBlock() {
+      return firstStoredBlock;
+    }
+
+    @Override
+    public long ramCost() {
+      return INSTANCE_SIZE + RamUsageEstimator.sizeOfObjectArray(blocks.length);
+    }
+
+    private void rebaseLeft(int newFirstStoredBlock) {
+      int shift = firstStoredBlock - newFirstStoredBlock;
       Object[] rebased = new Object[blocks.length + shift];
       System.arraycopy(blocks, 0, rebased, shift, blocks.length);
       blocks = rebased;
-      firstStoredBlock = index;
-      return 0;
+      firstStoredBlock = newFirstStoredBlock;
     }
-    if (slot >= blocks.length) {
-      blocks = Arrays.copyOf(blocks, grownCapacity(blocks.length, slot + 1));
-    }
-    return slot;
   }
 }
