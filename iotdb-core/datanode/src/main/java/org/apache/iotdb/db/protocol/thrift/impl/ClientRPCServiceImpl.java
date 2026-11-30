@@ -143,6 +143,7 @@ import org.apache.iotdb.db.utils.QueryDataSetUtils;
 import org.apache.iotdb.db.utils.SchemaUtils;
 import org.apache.iotdb.db.utils.SetThreadName;
 import org.apache.iotdb.db.utils.TypeServices;
+import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.stmt.PreparedParameterSerde;
@@ -243,7 +244,6 @@ import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
-import static com.google.common.base.Preconditions.checkState;
 import static org.apache.iotdb.commons.partition.DataPartition.NOT_ASSIGNED;
 import static org.apache.iotdb.db.queryengine.common.DataNodeEndPoints.isSameNode;
 import static org.apache.iotdb.db.queryengine.execution.operator.AggregationUtil.initTimeRangeIterator;
@@ -255,6 +255,7 @@ import static org.apache.iotdb.db.utils.ErrorHandlingUtils.onQueryException;
 import static org.apache.iotdb.db.utils.QueryDataSetUtils.convertTsBlockByFetchSize;
 import static org.apache.iotdb.rpc.RpcUtils.TIME_PRECISION;
 import static org.apache.iotdb.rpc.TSStatusCode.QUERY_WAS_KILLED;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkState;
 
 public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
 
@@ -1815,6 +1816,7 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
     Map<String, String> configuration = new HashMap<>();
     configuration.put(
         TIME_PRECISION, CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
+    configuration.put(SessionConfig.SUPPORTS_DATABASE_SCOPED_TABLET, Boolean.TRUE.toString());
     return resp.setSessionId(openSessionResp.getSessionId()).setConfiguration(configuration);
   }
 

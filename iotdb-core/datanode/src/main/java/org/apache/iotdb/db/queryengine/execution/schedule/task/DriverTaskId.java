@@ -24,7 +24,7 @@ import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
 import org.apache.iotdb.db.queryengine.common.PlanFragmentId;
 import org.apache.iotdb.db.queryengine.common.QueryId;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 import java.util.Objects;
 
@@ -82,7 +82,7 @@ public class DriverTaskId implements ID, Comparable<DriverTaskId> {
 
   // This is the default comparator of FragmentInstanceID
   @Override
-  public int compareTo(@NotNull DriverTaskId o) {
+  public int compareTo(@Nonnull DriverTaskId o) {
     return String.CASE_INSENSITIVE_ORDER.compare(this.toString(), o.toString());
   }
 }
