@@ -270,15 +270,25 @@ public abstract class AbstractSeriesAggregationScanOperator extends AbstractData
     for (int i = 0; i < subSensorSize; i++) {
       valueStatistics[i] = getValueStatistics.apply(i);
     }
-    // An aligned time column can retain a timestamp after its last non-null value is deleted.
-    // A measurement covering every timestamp proves that COUNT_TIME can use the physical count.
-    if (usesTimeStatistics
-        && Arrays.stream(valueStatistics)
-            .noneMatch(s -> s != null && s.getCount() == timeStatistics.getCount())) {
+    if (!canUseTimeStatistics(usesTimeStatistics, timeStatistics, valueStatistics)) {
       return false;
     }
     calcFromStatistics(timeStatistics, valueStatistics);
     return true;
+  }
+
+  /**
+   * Whether the time-column count of {@code timeStatistics} provably equals the number of visible
+   * timestamps, so it may be used directly. An aligned time column can retain a physical timestamp
+   * after its last non-null value is deleted, so the time count can over-count; a measurement whose
+   * count equals the time count is non-null at every timestamp and proves the two counts agree.
+   * Aggregations that do not consume the time column never depend on this.
+   */
+  static boolean canUseTimeStatistics(
+      boolean usesTimeStatistics, Statistics timeStatistics, Statistics[] valueStatistics) {
+    return !usesTimeStatistics
+        || Arrays.stream(valueStatistics)
+            .anyMatch(s -> s != null && s.getCount() == timeStatistics.getCount());
   }
 
   protected void calcFromStatistics(Statistics timeStatistics, Statistics[] valueStatistics) {
