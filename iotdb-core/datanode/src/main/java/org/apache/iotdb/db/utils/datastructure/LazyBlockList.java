@@ -275,8 +275,7 @@ final class LazyBlockList<T> extends AbstractList<T> implements RandomAccess {
     private int firstStoredBlock;
     private int nonNullBlocks;
 
-    static <T> MaterializedStorage<T> fromFirstWrite(
-        int index, T element, int initialCapacity) {
+    static <T> MaterializedStorage<T> fromFirstWrite(int index, T element, int initialCapacity) {
       return new MaterializedStorage<>(index, element, initialCapacity);
     }
 

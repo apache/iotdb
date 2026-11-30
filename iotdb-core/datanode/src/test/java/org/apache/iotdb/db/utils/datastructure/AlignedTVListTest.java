@@ -1429,8 +1429,8 @@ public class AlignedTVListTest {
       // With the switch off the column grows on demand: one slot after the first write.
       Assert.assertEquals(
           LazyBlockList.instanceRamCost()
-            + LazyBlockList.materializedInstanceRamCost()
-            + RamUsageEstimator.sizeOfObjectArray(1),
+              + LazyBlockList.materializedInstanceRamCost()
+              + RamUsageEstimator.sizeOfObjectArray(1),
           ((LazyBlockList<?>) lazyList.getValues().get(0)).ramCost());
 
       IoTDBDescriptor.getInstance().getConfig().setEnableTVListBlockPreallocation(true);

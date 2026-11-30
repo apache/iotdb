@@ -71,7 +71,6 @@ public class PropertiesTest {
   }
 
   /** The pre-allocation switch defaults on and is hot reloadable. */
-
   @Test
   public void testTVListBlockPreallocationConfiguration() throws Exception {
     final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
