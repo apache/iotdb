@@ -989,10 +989,6 @@ public abstract class AlignedTVList extends TVList {
     }
     blockLastRow[columnIndex] = elementIndex + 1;
     markTouched(columnIndex);
-    if (touchedColumnCount < dataTypes.size()) {
-      // A column without a value array in this block is entirely null.
-      hasNull = true;
-    }
   }
 
   /** Records the column progress of a batch write. */
@@ -2214,7 +2210,6 @@ public abstract class AlignedTVList extends TVList {
 
   @Override
   public void serializeToWAL(IWALByteBufferView buffer) {
-    materializeOpenBlockTails(rowCount);
     WALWriteUtils.write(TSDataType.VECTOR, buffer);
     buffer.putInt(dataTypes.size());
     for (TSDataType dataType : dataTypes) {

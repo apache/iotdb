@@ -937,8 +937,7 @@ public class WritingMetrics implements IMetricSet {
     return count == 0 ? 0.0d : avgSeriesPointNumSum.sum() / count;
   }
 
-  public void recordFlushTsFileSize(String storageGroup, long size) {
-    DataRegionId dataRegionId = getDataRegionIdFromStorageGroupStr(storageGroup);
+  public void recordFlushTsFileSize(DataRegionId dataRegionId, long size) {
     if (dataRegionId == null) {
       return;
     }

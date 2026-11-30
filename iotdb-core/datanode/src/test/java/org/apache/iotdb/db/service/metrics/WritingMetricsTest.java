@@ -34,6 +34,7 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 
 import static org.apache.iotdb.db.service.metrics.WritingMetrics.AVG_SERIES_POINT_NUM;
+import static org.apache.iotdb.db.service.metrics.WritingMetrics.FLUSH_TSFILE_SIZE;
 import static org.junit.Assert.assertEquals;
 
 public class WritingMetricsTest {
@@ -137,6 +138,29 @@ public class WritingMetricsTest {
       assertEquals(250, WRITING_METRICS.getRecentAvgSeriesPointNum(region.getId()), 1e-9);
     } finally {
       IoTDBDescriptor.getInstance().getConfig().setTvListPreallocationEwmaWeight(originalWeight);
+      WRITING_METRICS.removeFlushingMemTableStatusMetrics(region);
+    }
+  }
+
+  /** The flushed TsFile size is attributed to the region, and a null region is ignored. */
+  @Test
+  public void testFlushTsFileSizeIsRecordedByDataRegion() {
+    DataRegionId region = new DataRegionId(42);
+    WRITING_METRICS.createFlushingMemTableStatusMetrics(region);
+    try {
+      WRITING_METRICS.recordFlushTsFileSize(region, 1024);
+      WRITING_METRICS.recordFlushTsFileSize(null, 1024);
+      Histogram histogram =
+          METRIC_SERVICE.getOrCreateHistogram(
+              Metric.FLUSHING_MEM_TABLE_STATUS.toString(),
+              MetricLevel.IMPORTANT,
+              Tag.NAME.toString(),
+              FLUSH_TSFILE_SIZE,
+              Tag.REGION.toString(),
+              region.toString());
+      assertEquals(1, histogram.getCount());
+      assertEquals(1024, histogram.takeSnapshot().getSum(), 0.001);
+    } finally {
       WRITING_METRICS.removeFlushingMemTableStatusMetrics(region);
     }
   }

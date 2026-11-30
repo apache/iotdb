@@ -1051,10 +1051,6 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     if (activeSchemaList.isEmpty() && ignoreAllNullRows) {
       return;
     }
-    // Flush reads the raw value/bitmap containers, so the null tails of the open block must be
-    // materialized before encoding.
-    ((AlignedTVList) workingListForFlush).materializeOpenBlockForRead();
-
     AlignedChunkWriterImpl alignedChunkWriter =
         new AlignedChunkWriterImpl(activeSchemaList, encryptParameter);
 
