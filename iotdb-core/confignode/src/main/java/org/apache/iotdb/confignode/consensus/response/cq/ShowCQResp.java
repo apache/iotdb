@@ -25,7 +25,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TCQEntry;
 import org.apache.iotdb.confignode.rpc.thrift.TShowCQResp;
 import org.apache.iotdb.consensus.common.DataSet;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 import java.util.Comparator;
 import java.util.List;
@@ -36,7 +36,7 @@ public class ShowCQResp implements DataSet {
   private final TSStatus status;
   private final List<CQInfo.CQEntry> cqList;
 
-  public ShowCQResp(@NotNull TSStatus status, @NotNull List<CQInfo.CQEntry> cqList) {
+  public ShowCQResp(@Nonnull TSStatus status, @Nonnull List<CQInfo.CQEntry> cqList) {
     this.status = status;
     this.cqList = cqList;
   }

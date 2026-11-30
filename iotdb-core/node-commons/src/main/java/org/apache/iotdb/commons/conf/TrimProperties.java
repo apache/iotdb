@@ -27,6 +27,7 @@ import java.util.Set;
 
 public class TrimProperties extends Properties {
   private final Set<Object> accessedKeys;
+  private final Set<Object> strictlyValidatedKeys = new HashSet<>();
   private final Map<Object, String> effectiveAppliedValues = new HashMap<>();
 
   public TrimProperties() {
@@ -84,6 +85,14 @@ public class TrimProperties extends Properties {
 
   synchronized boolean wasAccessed(final Object key) {
     return accessedKeys != null && accessedKeys.contains(key);
+  }
+
+  public synchronized void markStrictlyValidated(final Object key) {
+    strictlyValidatedKeys.add(key);
+  }
+
+  public synchronized boolean isStrictlyValidated(final Object key) {
+    return strictlyValidatedKeys.contains(key);
   }
 
   synchronized void setEffectiveAppliedValue(final Object key, final String value) {

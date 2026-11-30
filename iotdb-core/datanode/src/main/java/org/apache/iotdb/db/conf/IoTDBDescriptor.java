@@ -2027,16 +2027,24 @@ public class IoTDBDescriptor {
             ConfigurationFileUtils.getConfigurationDefaultValue("nan_string_infer_type"),
             enumType(TSDataType.class),
             unrestricted()));
-    conf.setDefaultDatabaseLevel(
-        databaseAlias(
-            properties,
-            "default_database_level",
-            "default_storage_group_level",
-            Integer.valueOf(
-                ConfigurationFileUtils.getConfigurationDefaultValue("default_database_level")),
-            INT,
-            positive()),
-        startUp);
+    int defaultDatabaseLevel;
+    if (properties.isStrictlyValidated("default_database_level")) {
+      defaultDatabaseLevel = Integer.parseInt(properties.getProperty("default_database_level"));
+    } else if (properties.isStrictlyValidated("default_storage_group_level")) {
+      defaultDatabaseLevel =
+          Integer.parseInt(properties.getProperty("default_storage_group_level"));
+    } else {
+      defaultDatabaseLevel =
+          databaseAlias(
+              properties,
+              "default_database_level",
+              "default_storage_group_level",
+              Integer.valueOf(
+                  ConfigurationFileUtils.getConfigurationDefaultValue("default_database_level")),
+              INT,
+              positive());
+    }
+    conf.setDefaultDatabaseLevel(defaultDatabaseLevel, startUp);
     conf.setDefaultBooleanEncoding(
         databaseText(
             properties,

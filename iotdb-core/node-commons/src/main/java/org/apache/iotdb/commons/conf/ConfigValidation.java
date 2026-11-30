@@ -271,6 +271,12 @@ public final class ConfigValidation {
     final String value = properties.getProperty(key, null);
     final String legacyValue = properties.getProperty(legacyKey, null);
     final Definition<T> definition = new Definition<>(type, defaultValue, rule);
+    if (value != null && properties.isStrictlyValidated(key)) {
+      require(Context.DATABASE, key, value, definition);
+    }
+    if (legacyValue != null && properties.isStrictlyValidated(legacyKey)) {
+      require(Context.DATABASE, legacyKey, legacyValue, definition);
+    }
     if (value == null) {
       return databaseValue(properties, legacyKey, legacyValue, definition);
     }
@@ -349,6 +355,11 @@ public final class ConfigValidation {
       final String value,
       final Definition<T> definition) {
     if (value != null) {
+      if (properties.isStrictlyValidated(key)) {
+        final T parsed = require(Context.DATABASE, key, value, definition);
+        properties.clearEffectiveAppliedValue(key);
+        return parsed;
+      }
       try {
         final T parsed = definition.parse(value);
         properties.clearEffectiveAppliedValue(key);

@@ -368,6 +368,7 @@ public class ConfigurationFileUtils {
       // overwrite old configuration with new value
       for (String key : newConfigItems.stringPropertyNames()) {
         mergedProps.put(key, newConfigItems.getProperty(key));
+        mergedProps.markStrictlyValidated(key);
       }
 
       // load hot modified properties

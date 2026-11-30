@@ -24,10 +24,16 @@ import org.apache.iotdb.commons.subscription.meta.topic.TopicParameterDefinition
 import org.apache.iotdb.pipe.api.exception.PipeParameterNotValidException;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
 
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
+import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Map;
+import java.util.Properties;
 
 import static org.apache.iotdb.commons.conf.ConfigValidation.BOOLEAN;
 import static org.apache.iotdb.commons.conf.ConfigValidation.DOUBLE;
@@ -54,6 +60,7 @@ import static org.junit.Assert.assertTrue;
 public class ConfigValidationTest {
 
   private static final String KEY = "setting";
+  @Rule public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
   @Test
   public void testDatabaseUsesDefaultOnMalformedOrOutOfRangeValues() {
@@ -74,6 +81,51 @@ public class ConfigValidationTest {
     assertEquals(-1, (int) database(properties, KEY, 8, INT, withUnlimited(nonNegative())));
     properties.setProperty(KEY, "-2");
     assertEquals(8, (int) database(properties, KEY, 8, INT, withUnlimited(nonNegative())));
+  }
+
+  @Test
+  public void testHotModifiedDatabaseValuesAreStrictlyValidated() throws Exception {
+    final File configFile = temporaryFolder.newFile();
+    Files.writeString(configFile.toPath(), KEY + "=8\n", StandardCharsets.UTF_8);
+    final Properties requestedProperties = new Properties();
+    requestedProperties.setProperty(KEY, "0");
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            ConfigurationFileUtils.updateConfiguration(
+                configFile,
+                requestedProperties,
+                properties -> database(properties, KEY, 8, INT, positive())));
+
+    assertEquals(KEY + "=8\n", Files.readString(configFile.toPath(), StandardCharsets.UTF_8));
+  }
+
+  @Test
+  public void testHotModifiedDatabaseAliasIsStrictlyValidated() throws Exception {
+    final File configFile = temporaryFolder.newFile();
+    Files.writeString(configFile.toPath(), "default_database_level=3\n", StandardCharsets.UTF_8);
+    final Properties requestedProperties = new Properties();
+    requestedProperties.setProperty("default_database_level", "-1");
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            ConfigurationFileUtils.updateConfiguration(
+                configFile,
+                requestedProperties,
+                properties ->
+                    databaseAlias(
+                        properties,
+                        "default_database_level",
+                        "default_storage_group_level",
+                        1,
+                        INT,
+                        positive())));
+
+    assertEquals(
+        "default_database_level=3\n",
+        Files.readString(configFile.toPath(), StandardCharsets.UTF_8));
   }
 
   @Test
