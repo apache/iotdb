@@ -23,6 +23,7 @@ import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 import org.apache.iotdb.itbase.env.BaseEnv;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.After;
 import org.junit.Assert;
@@ -61,6 +62,25 @@ public class IoTDBUserRenameIT {
   @Test
   public void userRenameTestInTableModel() throws SQLException {
     userRenameTest(BaseEnv.TABLE_SQL_DIALECT);
+  }
+
+  @Test
+  public void renamedUserDoesNotInheritSuperuserPrivileges() throws SQLException {
+    String password = "IoTDB@2026abc";
+    try (Connection adminCon = EnvFactory.getEnv().getConnection();
+        Statement adminStmt = adminCon.createStatement()) {
+      adminStmt.execute("CREATE USER user1 '" + password + "'");
+      adminStmt.execute("ALTER USER root RENAME TO admin");
+      adminStmt.execute("ALTER USER user1 RENAME TO root");
+    }
+
+    try (Connection userCon = EnvFactory.getEnv().getConnection("root", password);
+        Statement userStmt = userCon.createStatement()) {
+      SQLException exception =
+          Assert.assertThrows(
+              SQLException.class, () -> userStmt.execute("CREATE DATABASE root.impostor"));
+      Assert.assertEquals(TSStatusCode.NO_PERMISSION.getStatusCode(), exception.getErrorCode());
+    }
   }
 
   private void userRenameTest(String dialect) throws SQLException {

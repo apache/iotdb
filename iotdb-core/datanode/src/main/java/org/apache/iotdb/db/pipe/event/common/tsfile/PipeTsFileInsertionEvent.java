@@ -861,7 +861,7 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
   @Override
   public void throwIfNoPrivilege() {
     try {
-      if (AuthorityChecker.SUPER_USER.equals(userName)) {
+      if (AuthorityChecker.isSuperUser(userName)) {
         return;
       }
       if (!waitForTsFileClose()) {

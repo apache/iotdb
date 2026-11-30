@@ -100,7 +100,7 @@ public class IoTDBInternalLocalReporter extends IoTDBInternalReporter {
                 0,
                 new UserEntity(
                     AuthorityChecker.SUPER_USER_ID,
-                    AuthorityChecker.SUPER_USER,
+                    AuthorityChecker.getSuperUserName(),
                     IoTDBDescriptor.getInstance().getConfig().getInternalAddress()),
                 ZoneId.systemDefault())
             .setInternalDatabaseSession(true),

@@ -82,7 +82,7 @@ import static org.apache.iotdb.commons.schema.column.ColumnHeaderConstant.LIST_U
 public class AuthorityChecker {
 
   public static int SUPER_USER_ID = 0;
-  public static String SUPER_USER =
+  private static volatile String superUserName =
       CommonDescriptor.getInstance().getConfig().getDefaultAdminName();
   public static String SUPER_USER_ID_IN_STR = "0";
 
@@ -140,7 +140,11 @@ public class AuthorityChecker {
   }
 
   public static void setSuperUser(String superUser) {
-    SUPER_USER = superUser;
+    superUserName = superUser;
+  }
+
+  public static String getSuperUserName() {
+    return superUserName;
   }
 
   public static IAuthorityFetcher getAuthorityFetcher() {
@@ -166,6 +170,10 @@ public class AuthorityChecker {
   public static Optional<Long> getUserId(String username) {
     User user = authorityFetcher.get().getUser(username, false);
     return Optional.ofNullable(user == null ? null : user.getUserId());
+  }
+
+  public static boolean isSuperUser(String username) {
+    return username != null && SUPER_USER_ID == getUserId(username).orElse(-1L);
   }
 
   public static TSStatus checkUser(final String userName, final String password) {
@@ -473,7 +481,7 @@ public class AuthorityChecker {
 
   public static Collection<PrivilegeType> checkUserMissingSystemPermissions(
       String userName, Collection<PrivilegeType> permissions) {
-    if (SUPER_USER.equals(userName)) {
+    if (isSuperUser(userName)) {
       return Collections.emptySet();
     }
     return authorityFetcher.get().checkUserSysPrivileges(userName, permissions);

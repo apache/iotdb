@@ -393,7 +393,8 @@ public class InformationSchemaReceiversSupplierTest {
   }
 
   private static UserEntity rootUser() {
-    return new UserEntity(AuthorityChecker.SUPER_USER_ID, AuthorityChecker.SUPER_USER, "127.0.0.1");
+    return new UserEntity(
+        AuthorityChecker.SUPER_USER_ID, AuthorityChecker.getSuperUserName(), "127.0.0.1");
   }
 
   private static String getText(final TsBlock tsBlock, final int columnIndex) {

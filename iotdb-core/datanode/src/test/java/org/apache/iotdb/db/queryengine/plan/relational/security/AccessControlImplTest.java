@@ -67,10 +67,11 @@ public class AccessControlImplTest {
     AccessControlImpl accessControl =
         new AccessControlImpl(authChecker, new TreeAccessCheckVisitor());
     TreeAccessCheckContext auditContext =
-        new TreeAccessCheckContext(AuthorityChecker.SUPER_USER_ID, AuthorityChecker.SUPER_USER, "");
+        new TreeAccessCheckContext(
+            AuthorityChecker.SUPER_USER_ID, AuthorityChecker.getSuperUserName(), "");
 
     accessControl.checkMissingPrivileges(
-        AuthorityChecker.SUPER_USER, AUDIT_PRIVILEGE, auditContext);
+        AuthorityChecker.getSuperUserName(), AUDIT_PRIVILEGE, auditContext);
 
     assertAuditContext(auditContext, true);
     verify(authChecker, never()).checkGlobalPrivileges(anyString(), anyCollection(), any());

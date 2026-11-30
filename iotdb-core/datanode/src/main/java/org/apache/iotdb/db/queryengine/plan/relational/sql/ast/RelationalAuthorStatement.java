@@ -318,7 +318,7 @@ public class RelationalAuthorStatement extends Statement {
       case ACCOUNT_UNLOCK:
         break;
       case CREATE_USER:
-        if (AuthorityChecker.SUPER_USER.equals(userName)) {
+        if (AuthorityChecker.isSuperUser(userName)) {
           return AuthorityChecker.getTSStatus(
               false,
               DataNodeQueryMessages
@@ -326,7 +326,7 @@ public class RelationalAuthorStatement extends Statement {
         }
         break;
       case CREATE_ROLE:
-        if (AuthorityChecker.SUPER_USER.equals(roleName)) {
+        if (AuthorityChecker.isSuperUser(roleName)) {
           return AuthorityChecker.getTSStatus(
               false,
               DataNodeQueryMessages
@@ -334,13 +334,13 @@ public class RelationalAuthorStatement extends Statement {
         }
         break;
       case DROP_USER:
-        if (AuthorityChecker.SUPER_USER.equals(userName) || userName.equals(currentUser)) {
+        if (AuthorityChecker.isSuperUser(userName) || userName.equals(currentUser)) {
           return AuthorityChecker.getTSStatus(
               false, DataNodeQueryMessages.EXCEPTION_CANNOT_DROP_ADMIN_USER_OR_YOURSELF_9D34698F);
         }
         break;
       case DROP_ROLE:
-        if (AuthorityChecker.SUPER_USER.equals(roleName)) {
+        if (AuthorityChecker.isSuperUser(roleName)) {
           return AuthorityChecker.getTSStatus(
               false, DataNodeQueryMessages.EXCEPTION_CANNOT_DROP_ROLE_WITH_ADMIN_NAME_BB13543F);
         }
@@ -352,7 +352,7 @@ public class RelationalAuthorStatement extends Statement {
       case GRANT_USER_SYS:
       case GRANT_ROLE_SYS:
       case REVOKE_USER_SYS:
-        if (AuthorityChecker.SUPER_USER.equals(userName)) {
+        if (AuthorityChecker.isSuperUser(userName)) {
           return AuthorityChecker.getTSStatus(
               false,
               DataNodeQueryMessages
@@ -360,13 +360,13 @@ public class RelationalAuthorStatement extends Statement {
         }
         break;
       case GRANT_USER_ROLE:
-        if (AuthorityChecker.SUPER_USER.equals(userName)) {
+        if (AuthorityChecker.isSuperUser(userName)) {
           return AuthorityChecker.getTSStatus(
               false, DataNodeQueryMessages.EXCEPTION_CANNOT_GRANT_ROLE_TO_ADMIN_C98C3A7A);
         }
         break;
       case REVOKE_USER_ROLE:
-        if (AuthorityChecker.SUPER_USER.equals(userName)) {
+        if (AuthorityChecker.isSuperUser(userName)) {
           return AuthorityChecker.getTSStatus(
               false, DataNodeQueryMessages.EXCEPTION_CANNOT_REVOKE_ROLE_FROM_ADMIN_249835A2);
         }
@@ -375,7 +375,7 @@ public class RelationalAuthorStatement extends Statement {
       case REVOKE_ROLE_ALL:
       case GRANT_USER_ALL:
       case REVOKE_USER_ALL:
-        if (AuthorityChecker.SUPER_USER.equals(userName)) {
+        if (AuthorityChecker.isSuperUser(userName)) {
           return AuthorityChecker.getTSStatus(
               false,
               DataNodeQueryMessages
@@ -386,7 +386,7 @@ public class RelationalAuthorStatement extends Statement {
       case GRANT_ROLE_DB:
       case REVOKE_USER_DB:
       case REVOKE_ROLE_DB:
-        if (AuthorityChecker.SUPER_USER.equals(userName)) {
+        if (AuthorityChecker.isSuperUser(userName)) {
           return AuthorityChecker.getTSStatus(
               false,
               DataNodeQueryMessages
@@ -411,7 +411,7 @@ public class RelationalAuthorStatement extends Statement {
       case GRANT_ROLE_TB:
       case REVOKE_USER_TB:
       case REVOKE_ROLE_TB:
-        if (AuthorityChecker.SUPER_USER.equals(userName)) {
+        if (AuthorityChecker.isSuperUser(userName)) {
           return AuthorityChecker.getTSStatus(
               false,
               DataNodeQueryMessages

@@ -177,14 +177,14 @@ public class PartitionCacheTest {
     for (List<IDeviceID> searchDevices : existedDevicesInOneStorageGroup) {
       storageGroupToDeviceMap =
           partitionCache.getDatabaseToDevice(
-              searchDevices, false, false, AuthorityChecker.SUPER_USER);
+              searchDevices, false, false, AuthorityChecker.getSuperUserName());
       assertEquals(1, storageGroupToDeviceMap.size());
       for (List<IDeviceID> devices : storageGroupToDeviceMap.values()) {
         assertEquals(2, devices.size());
       }
       deviceToStorageGroupMap =
           partitionCache.getDeviceToDatabase(
-              searchDevices, false, false, AuthorityChecker.SUPER_USER);
+              searchDevices, false, false, AuthorityChecker.getSuperUserName());
       assertEquals(2, deviceToStorageGroupMap.size());
     }
     // test devices in two database
@@ -199,14 +199,14 @@ public class PartitionCacheTest {
     for (List<IDeviceID> searchDevices : existedDevicesInMultiStorageGroup) {
       storageGroupToDeviceMap =
           partitionCache.getDatabaseToDevice(
-              searchDevices, false, false, AuthorityChecker.SUPER_USER);
+              searchDevices, false, false, AuthorityChecker.getSuperUserName());
       assertEquals(2, storageGroupToDeviceMap.size());
       for (List<IDeviceID> devices : storageGroupToDeviceMap.values()) {
         assertEquals(1, devices.size());
       }
       deviceToStorageGroupMap =
           partitionCache.getDeviceToDatabase(
-              searchDevices, false, false, AuthorityChecker.SUPER_USER);
+              searchDevices, false, false, AuthorityChecker.getSuperUserName());
       assertEquals(2, deviceToStorageGroupMap.size());
     }
     // test missed devices in storageGroupCache
@@ -224,11 +224,11 @@ public class PartitionCacheTest {
     for (List<IDeviceID> searchDevices : nonExistedDevices) {
       storageGroupToDeviceMap =
           partitionCache.getDatabaseToDevice(
-              searchDevices, false, false, AuthorityChecker.SUPER_USER);
+              searchDevices, false, false, AuthorityChecker.getSuperUserName());
       assertEquals(0, storageGroupToDeviceMap.size());
       deviceToStorageGroupMap =
           partitionCache.getDeviceToDatabase(
-              searchDevices, false, false, AuthorityChecker.SUPER_USER);
+              searchDevices, false, false, AuthorityChecker.getSuperUserName());
       assertEquals(0, deviceToStorageGroupMap.size());
     }
     // test invalid all cache
@@ -237,11 +237,11 @@ public class PartitionCacheTest {
         Collections.singletonList(Factory.DEFAULT_FACTORY.create("root.sg1.d1"));
     storageGroupToDeviceMap =
         partitionCache.getDatabaseToDevice(
-            oneDeviceList, false, false, AuthorityChecker.SUPER_USER);
+            oneDeviceList, false, false, AuthorityChecker.getSuperUserName());
     assertEquals(0, storageGroupToDeviceMap.size());
     deviceToStorageGroupMap =
         partitionCache.getDeviceToDatabase(
-            oneDeviceList, false, false, AuthorityChecker.SUPER_USER);
+            oneDeviceList, false, false, AuthorityChecker.getSuperUserName());
     assertEquals(0, deviceToStorageGroupMap.size());
   }
 

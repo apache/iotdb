@@ -317,7 +317,7 @@ public class LoadUtilTest {
     final File loadedTsFile = findTsFile(targetDir);
     Assert.assertNotNull(loadedTsFile);
     Assert.assertEquals(
-        AuthorityChecker.SUPER_USER,
+        AuthorityChecker.getSuperUserName(),
         ActiveLoadPathHelper.parseAttributes(loadedTsFile, targetDir)
             .get(ActiveLoadPathHelper.USER_KEY));
   }

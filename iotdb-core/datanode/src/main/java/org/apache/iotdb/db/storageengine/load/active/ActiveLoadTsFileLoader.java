@@ -245,7 +245,7 @@ public class ActiveLoadTsFileLoader {
             String.format(
                 "%s_%s",
                 ActiveLoadTsFileLoader.class.getSimpleName(), Thread.currentThread().getName()));
-    session.setUsername(AuthorityChecker.SUPER_USER);
+    session.setUsername(AuthorityChecker.getSuperUserName());
     session.setClientVersion(IoTDBConstant.ClientVersion.V_1_0);
     session.setZoneId(ZoneId.systemDefault());
 
@@ -330,7 +330,8 @@ public class ActiveLoadTsFileLoader {
     try {
       ActiveLoadPathHelper.applyAttributesToStatement(attributes, statement, isVerify);
       final String userName =
-          attributes.getOrDefault(ActiveLoadPathHelper.USER_KEY, AuthorityChecker.SUPER_USER);
+          attributes.getOrDefault(
+              ActiveLoadPathHelper.USER_KEY, AuthorityChecker.getSuperUserName());
       final Optional<Long> userId = AuthorityChecker.getUserId(userName);
       if (!userId.isPresent()) {
         PipeTsFileConversionTaskManager.markFailed(
