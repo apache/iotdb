@@ -119,13 +119,21 @@ public class SubscriptionTopicAgent {
   private void handleSingleTopicMetaChangesInternal(final TopicMeta metaFromCoordinator) {
     final String topicName = metaFromCoordinator.getTopicName();
     final boolean isTableModel = metaFromCoordinator.visibleUnderTableModel();
-    final TopicMeta oldMeta = topicMetaKeeper.getTopicMeta(topicName, isTableModel);
+    final TopicMeta currentMeta = topicMetaKeeper.getTopicMeta(topicName, isTableModel);
+    final boolean isNewTopicInstance =
+        Objects.nonNull(currentMeta)
+            && metaFromCoordinator.getCreationTime() > currentMeta.getCreationTime();
+    final TopicMeta oldMeta = isNewTopicInstance ? null : currentMeta;
     TopicMeta.validateOwnerProgression(oldMeta, metaFromCoordinator);
     metaFromCoordinator
         .getConfig()
         .inheritFilterVersion(Objects.isNull(oldMeta) ? null : oldMeta.getConfig());
     final Long recycleIntervalMs =
         metaFromCoordinator.getConfig().getRecycleUncommittedEventIntervalMs();
+    if (isNewTopicInstance) {
+      ConsensusSubscriptionSetupHandler.cleanupRetainedProgressForDroppedTopic(
+          topicName, isTableModel);
+    }
     topicMetaKeeper.removeTopicMeta(topicName, isTableModel);
     topicMetaKeeper.addTopicMeta(topicName, metaFromCoordinator);
     final Pair<String, Boolean> topicKey = new Pair<>(topicName, isTableModel);
@@ -263,12 +271,34 @@ public class SubscriptionTopicAgent {
       }
       // Remove absent topics only after applying the full snapshot. Clearing first would let queue
       // operations temporarily use the global timeout and could recycle an event prematurely.
+      final Set<Pair<String, Boolean>> absentTopics = new HashSet<>();
+      for (final TopicMeta topicMeta : topicMetaKeeper.getAllTopicMeta()) {
+        final Pair<String, Boolean> topicKey =
+            new Pair<>(topicMeta.getTopicName(), topicMeta.visibleUnderTableModel());
+        if (!currentTopics.contains(topicKey)) {
+          absentTopics.add(topicKey);
+        }
+      }
+      final Set<Pair<String, Boolean>> absentTopicRecycleIntervals = new HashSet<>();
       for (final Pair<String, Boolean> topicKey : topicRecycleIntervalsMs.keySet()) {
         if (!currentTopics.contains(topicKey)) {
-          topicRecycleIntervalsMs.remove(topicKey);
+          absentTopicRecycleIntervals.add(topicKey);
+        }
+      }
+      for (final Pair<String, Boolean> topicKey : absentTopics) {
+        final TPushTopicMetaRespExceptionMessage exceptionMessage =
+            handleDropTopic(topicKey.left, topicKey.right);
+        if (Objects.nonNull(exceptionMessage)) {
+          return exceptionMessage;
+        }
+        if (absentTopicRecycleIntervals.remove(topicKey)) {
           SubscriptionAgent.broker()
               .wakeUpConsensusPrefetchingQueues(topicKey.left, topicKey.right);
         }
+      }
+      for (final Pair<String, Boolean> topicKey : absentTopicRecycleIntervals) {
+        topicRecycleIntervalsMs.remove(topicKey);
+        SubscriptionAgent.broker().wakeUpConsensusPrefetchingQueues(topicKey.left, topicKey.right);
       }
       return null;
     } finally {

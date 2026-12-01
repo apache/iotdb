@@ -20,9 +20,12 @@
 package org.apache.iotdb.confignode.procedure.impl.subscription.consumer.runtime;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.cluster.NodeStatus;
+import org.apache.iotdb.confignode.client.async.DataNodeTransportFailureUtils;
 import org.apache.iotdb.confignode.consensus.request.write.subscription.consumer.runtime.CommitProgressHandleMetaChangePlan;
 import org.apache.iotdb.confignode.manager.ConfigManager;
 import org.apache.iotdb.confignode.manager.consensus.ConsensusManager;
+import org.apache.iotdb.confignode.manager.load.LoadManager;
 import org.apache.iotdb.confignode.persistence.subscription.SubscriptionInfo;
 import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
 import org.apache.iotdb.mpp.rpc.thrift.TPullCommitProgressResp;
@@ -72,6 +75,33 @@ public class CommitProgressSyncProcedureTest {
     }
 
     Mockito.verify(env, Mockito.never()).getConfigManager();
+  }
+
+  @Test
+  public void requiredSyncShouldIgnoreOfflineTransportFailure() throws Exception {
+    final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
+    final ConfigManager configManager = Mockito.mock(ConfigManager.class);
+    final LoadManager loadManager = Mockito.mock(LoadManager.class);
+    final ConsensusManager consensusManager = Mockito.mock(ConsensusManager.class);
+    final Map<Integer, TPullCommitProgressResp> responses = new LinkedHashMap<>();
+    responses.put(
+        2,
+        new TPullCommitProgressResp(
+            DataNodeTransportFailureUtils.markTransportFailure(
+                new TSStatus(TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode())
+                    .setMessage("Connection refused"))));
+    Mockito.when(env.pullCommitProgressFromDataNodes()).thenReturn(responses);
+    Mockito.when(env.getConfigManager()).thenReturn(configManager);
+    Mockito.when(configManager.getLoadManager()).thenReturn(loadManager);
+    Mockito.when(loadManager.getNodeStatus(2)).thenReturn(NodeStatus.Unknown);
+    Mockito.when(configManager.getConsensusManager()).thenReturn(consensusManager);
+    Mockito.when(consensusManager.write(Mockito.any()))
+        .thenReturn(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()));
+
+    CommitProgressSyncProcedure.syncCommitProgressFromDataNodesRequired(
+        env, new SubscriptionInfo());
+
+    Mockito.verify(consensusManager).write(Mockito.any());
   }
 
   @Test
