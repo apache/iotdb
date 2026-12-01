@@ -2513,34 +2513,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
               .setIfNotExistsCondition(createPipeStatement.hasIfNotExistsCondition())
               // Use source parameters for historical data
               .setExtractorAttributes(
-                  sourcePipeParameters
-                      .addOrReplaceEquivalentAttributesWithClone(
-                          new PipeParameters(
-                              ImmutableMap.of(
-                                  SystemConstant.SQL_DIALECT_KEY,
-                                  sourcePipeParameters.getStringOrDefault(
-                                      SystemConstant.SQL_DIALECT_KEY,
-                                      SystemConstant.SQL_DIALECT_TREE_VALUE),
-                                  PipeSourceConstant.EXTRACTOR_REALTIME_ENABLE_KEY,
-                                  Boolean.toString(false),
-                                  PipeSourceConstant.EXTRACTOR_HISTORY_ENABLE_KEY,
-                                  Boolean.toString(true),
-                                  PipeSourceConstant.EXTRACTOR_MODE_KEY,
-                                  PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_VALUE,
-                                  // We force the historical pipe to transfer data (and maybe
-                                  // deletion) only
-                                  // Thus we can transfer schema only once
-                                  // And may drop the historical pipe on successfully transferred
-                                  PipeSourceConstant.SOURCE_INCLUSION_KEY,
-                                  DataRegionListeningFilter
-                                          .parseInsertionDeletionListeningOptionPair(
-                                              sourcePipeParameters)
-                                          .getRight()
-                                      ? "data"
-                                      : PipeSourceConstant.EXTRACTOR_INCLUSION_DEFAULT_VALUE,
-                                  PipeSourceConstant.SOURCE_EXCLUSION_KEY,
-                                  PipeSourceConstant.EXTRACTOR_EXCLUSION_DEFAULT_VALUE)))
-                      .getAttribute())
+                  createHistorySourceParameters(sourcePipeParameters).getAttribute())
               .setProcessorAttributes(createPipeStatement.getProcessorAttributes())
               .setConnectorAttributes(historySinkAttributes);
 
@@ -2574,6 +2547,57 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
             .setProcessorAttributes(createPipeStatement.getProcessorAttributes())
             .setConnectorAttributes(createPipeStatement.getSinkAttributes());
     return configNodeClient.createPipe(req);
+  }
+
+  static PipeParameters createHistorySourceParameters(final PipeParameters sourcePipeParameters)
+      throws IllegalPathException {
+    final Map<String, String> historySourceAttributes =
+        new HashMap<>(sourcePipeParameters.getAttribute());
+    final String modeSnapshotKey =
+        PipeParameters.KeyReducer.reduce(PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY);
+    final Map<String, String> nonSourceModeSnapshotAttributes = new HashMap<>();
+    historySourceAttributes
+        .keySet()
+        .removeIf(
+            key -> {
+              if (!modeSnapshotKey.equalsIgnoreCase(PipeParameters.KeyReducer.reduce(key))) {
+                return false;
+              }
+              if (modeSnapshotKey.equalsIgnoreCase(key)
+                  || PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY.equalsIgnoreCase(key)
+                  || PipeSourceConstant.SOURCE_MODE_SNAPSHOT_KEY.equalsIgnoreCase(key)) {
+                return true;
+              }
+              nonSourceModeSnapshotAttributes.put(key, historySourceAttributes.get(key));
+              return true;
+            });
+
+    final PipeParameters historySourceParameters =
+        new PipeParameters(historySourceAttributes)
+            .addOrReplaceEquivalentAttributesWithClone(
+                new PipeParameters(
+                    ImmutableMap.of(
+                        SystemConstant.SQL_DIALECT_KEY,
+                        sourcePipeParameters.getStringOrDefault(
+                            SystemConstant.SQL_DIALECT_KEY, SystemConstant.SQL_DIALECT_TREE_VALUE),
+                        PipeSourceConstant.EXTRACTOR_REALTIME_ENABLE_KEY,
+                        Boolean.toString(false),
+                        PipeSourceConstant.EXTRACTOR_HISTORY_ENABLE_KEY,
+                        Boolean.toString(true),
+                        PipeSourceConstant.EXTRACTOR_MODE_KEY,
+                        PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_VALUE,
+                        PipeSourceConstant.SOURCE_INCLUSION_KEY,
+                        DataRegionListeningFilter.parseInsertionDeletionListeningOptionPair(
+                                    sourcePipeParameters)
+                                .getRight()
+                            ? "data"
+                            : PipeSourceConstant.EXTRACTOR_INCLUSION_DEFAULT_VALUE,
+                        PipeSourceConstant.SOURCE_EXCLUSION_KEY,
+                        PipeSourceConstant.EXTRACTOR_EXCLUSION_DEFAULT_VALUE)));
+    final Map<String, String> historySourceAttributesWithPreservedParameters =
+        new HashMap<>(historySourceParameters.getAttribute());
+    historySourceAttributesWithPreservedParameters.putAll(nonSourceModeSnapshotAttributes);
+    return new PipeParameters(historySourceAttributesWithPreservedParameters);
   }
 
   private boolean isTableModelPipe(final PipeParameters sourcePipeParameters) {
