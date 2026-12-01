@@ -149,7 +149,7 @@ public class PipeDataRegionSinkMetricsTest {
     when(firstSubtask.getMetricName()).thenReturn(PipeSinkSubtask.SINK_METRIC_NAME);
     when(firstSubtask.getMetricRegionId()).thenReturn(10);
     when(firstSubtask.getCreationTime()).thenReturn(1L);
-    when(firstSubtask.getSinkIndex()).thenReturn(0);
+    when(firstSubtask.getConnectorIndex()).thenReturn(0);
 
     final PipeSinkSubtask secondSubtask = Mockito.mock(PipeSinkSubtask.class);
     when(secondSubtask.getTaskID()).thenReturn("region-11-task");
@@ -157,7 +157,7 @@ public class PipeDataRegionSinkMetricsTest {
     when(secondSubtask.getMetricName()).thenReturn(PipeSinkSubtask.SINK_METRIC_NAME);
     when(secondSubtask.getMetricRegionId()).thenReturn(11);
     when(secondSubtask.getCreationTime()).thenReturn(1L);
-    when(secondSubtask.getSinkIndex()).thenReturn(0);
+    when(secondSubtask.getConnectorIndex()).thenReturn(0);
 
     final AbstractMetricService metricService =
         Mockito.mock(AbstractMetricService.class, Mockito.RETURNS_MOCKS);
