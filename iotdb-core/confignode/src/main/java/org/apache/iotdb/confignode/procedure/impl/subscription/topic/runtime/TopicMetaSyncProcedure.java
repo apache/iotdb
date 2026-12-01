@@ -132,7 +132,14 @@ public class TopicMetaSyncProcedure extends AbstractOperateSubscriptionProcedure
       throws SubscriptionException, IOException {
     LOGGER.info(ProcedureMessages.TOPICMETASYNCPROCEDURE_EXECUTEFROMOPERATEONDATANODES);
 
-    Map<Integer, TPushTopicMetaResp> respMap = pushTopicMetaToDataNodesBestEffort(env);
+    Map<Integer, TPushTopicMetaResp> respMap =
+        filterOfflineDataNodeTransportFailures(
+            env,
+            pushTopicMetaToDataNodesBestEffort(env),
+            TSStatusCode.TOPIC_PUSH_META_ERROR.getStatusCode(),
+            TPushTopicMetaResp::getStatus,
+            response ->
+                response.isSetExceptionMessages() && !response.getExceptionMessages().isEmpty());
     if (pushTopicMetaHasException(respMap)) {
       throw new SubscriptionException(
           String.format(ProcedureMessages.FAILED_TO_PUSH_TOPIC_META_TO_DATANODES_DETAILS, respMap));

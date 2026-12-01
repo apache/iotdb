@@ -20,6 +20,7 @@
 package org.apache.iotdb.confignode.procedure.impl.subscription.topic;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.cluster.NodeStatus;
 import org.apache.iotdb.commons.consensus.index.impl.SimpleProgressIndex;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
@@ -31,6 +32,7 @@ import org.apache.iotdb.commons.subscription.meta.consumer.CommitProgressKeeper;
 import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerGroupMeta;
 import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerMeta;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
+import org.apache.iotdb.confignode.client.async.DataNodeTransportFailureUtils;
 import org.apache.iotdb.confignode.consensus.request.ConfigPhysicalPlan;
 import org.apache.iotdb.confignode.consensus.request.write.pipe.task.CreatePipePlanV2;
 import org.apache.iotdb.confignode.consensus.request.write.pipe.task.OperateMultiplePipesPlanV2;
@@ -41,13 +43,16 @@ import org.apache.iotdb.confignode.consensus.request.write.subscription.topic.Cr
 import org.apache.iotdb.confignode.consensus.request.write.subscription.topic.DropTopicPlan;
 import org.apache.iotdb.confignode.manager.ConfigManager;
 import org.apache.iotdb.confignode.manager.consensus.ConsensusManager;
+import org.apache.iotdb.confignode.manager.load.LoadManager;
 import org.apache.iotdb.confignode.persistence.pipe.PipeTaskInfo;
 import org.apache.iotdb.confignode.persistence.subscription.SubscriptionInfo;
 import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
 import org.apache.iotdb.confignode.procedure.store.ProcedureFactory;
+import org.apache.iotdb.mpp.rpc.thrift.TPushTopicMetaResp;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.config.ConsumerConstant;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
+import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
 
 import org.apache.tsfile.utils.PublicBAOS;
 import org.junit.Test;
@@ -284,6 +289,48 @@ public class DropTopicProcedureTest {
     } catch (Exception e) {
       fail();
     }
+  }
+
+  @Test
+  public void dropTopicShouldIgnoreOfflineTransportFailure() throws Exception {
+    final DropTopicProcedure procedure = new DropTopicProcedure("topic");
+    final ConfigNodeProcedureEnv env = mockEnvWithNodeStatus(NodeStatus.Unknown);
+    Mockito.when(env.dropSingleTopicMetaFromDataNodes("topic"))
+        .thenReturn(Collections.singletonMap(1, new TPushTopicMetaResp(transportFailureStatus())));
+
+    procedure.executeFromOperateOnDataNodes(env);
+  }
+
+  @Test
+  public void dropTopicShouldNotIgnoreOnlineTransportFailure() throws Exception {
+    final DropTopicProcedure procedure = new DropTopicProcedure("topic");
+    final ConfigNodeProcedureEnv env = mockEnvWithNodeStatus(NodeStatus.Running);
+    final TSStatus failedStatus = transportFailureStatus();
+    Mockito.when(env.dropSingleTopicMetaFromDataNodes("topic"))
+        .thenReturn(Collections.singletonMap(1, new TPushTopicMetaResp(failedStatus)));
+
+    try {
+      procedure.executeFromOperateOnDataNodes(env);
+      fail("Expected the topic drop failure to be reported");
+    } catch (SubscriptionException e) {
+      assertTrue(e.getMessage().contains(failedStatus.getMessage()));
+    }
+  }
+
+  private static ConfigNodeProcedureEnv mockEnvWithNodeStatus(final NodeStatus nodeStatus) {
+    final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
+    final ConfigManager configManager = Mockito.mock(ConfigManager.class);
+    final LoadManager loadManager = Mockito.mock(LoadManager.class);
+    Mockito.when(env.getConfigManager()).thenReturn(configManager);
+    Mockito.when(configManager.getLoadManager()).thenReturn(loadManager);
+    Mockito.when(loadManager.getNodeStatus(1)).thenReturn(nodeStatus);
+    return env;
+  }
+
+  private static TSStatus transportFailureStatus() {
+    return DataNodeTransportFailureUtils.markTransportFailure(
+        new TSStatus(TSStatusCode.TOPIC_PUSH_META_ERROR.getStatusCode())
+            .setMessage("Connection refused"));
   }
 
   @Test
