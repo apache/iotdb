@@ -636,6 +636,10 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
             cause = cause.getCause();
           }
           Assert.assertTrue(cause instanceof PipeException);
+          final String message = cause.getMessage();
+          Assert.assertNotNull(message);
+          Assert.assertTrue(message.contains(pipeName));
+          Assert.assertFalse(message.contains("{}"));
         }
         failPathResolution.set(false);
       } else {
