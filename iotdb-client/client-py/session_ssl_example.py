@@ -16,16 +16,14 @@
 # under the License.
 #
 
-from os import environ
-
 from iotdb.SessionPool import PoolConfig, SessionPool
 from iotdb.Session import Session
 from iotdb.table_session import TableSession, TableSessionConfig
 
 ip = "127.0.0.1"
 port_ = "6667"
-username_ = environ.get("IOTDB_USER", Session.DEFAULT_USER)
-password_ = environ.get("IOTDB_PASSWORD", Session.DEFAULT_PASSWORD)
+username_ = "root"
+password_ = "root"
 # Configure SSL enabled
 use_ssl = True
 # Configure certificate path

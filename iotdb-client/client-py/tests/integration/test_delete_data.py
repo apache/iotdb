@@ -43,9 +43,7 @@ def print_message(message):
 def test_delete_date():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
-        session = Session(
-            db.get_container_host_ip(), db.get_exposed_port(6667), *db.credentials
-        )
+        session = Session(db.get_container_host_ip(), db.get_exposed_port(6667))
         session.open()
         session.execute_non_query_statement("CREATE DATABASE root.str_test_01")
 

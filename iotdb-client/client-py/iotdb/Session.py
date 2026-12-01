@@ -62,7 +62,6 @@ from .thrift.rpc.ttypes import (
     TSRawDataQueryReq,
     TSSetTimeZoneReq,
 )
-from . import _connection_defaults
 from .tsfile.utils.date_utils import parse_date_to_int
 from .utils import rpc_utils
 from .utils.exception import IoTDBConnectionException, RedirectException
@@ -116,8 +115,8 @@ def _is_wildcard_address(host):
 
 class Session(object):
     DEFAULT_FETCH_SIZE = 5000
-    DEFAULT_USER = _connection_defaults.DEFAULT_USER
-    DEFAULT_PASSWORD = _connection_defaults.DEFAULT_PASSWORD
+    DEFAULT_USER = "root"
+    DEFAULT_PASSWORD = "root"
     DEFAULT_ZONE_ID = get_localzone_name()
     RETRY_NUM = 3
     SQL_DIALECT = "tree"

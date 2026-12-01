@@ -40,9 +40,7 @@ def print_message(message):
 def test_connection():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
-        conn = connect(
-            db.get_container_host_ip(), db.get_exposed_port(6667), *db.credentials
-        )
+        conn = connect(db.get_container_host_ip(), db.get_exposed_port(6667))
         if conn.is_close:
             print("can't create connect")
             exit(1)

@@ -39,17 +39,13 @@ def session_test(use_session_pool=False):
         db: IoTDBContainer
         if use_session_pool:
             config = TableSessionPoolConfig(
-                node_urls=[f"{db.get_container_host_ip()}:{db.get_exposed_port(6667)}"],
-                username=db.username,
-                password=db.password,
+                node_urls=[f"{db.get_container_host_ip()}:{db.get_exposed_port(6667)}"]
             )
             session_pool = TableSessionPool(config)
             session = session_pool.get_session()
         else:
             config = TableSessionConfig(
-                node_urls=[f"{db.get_container_host_ip()}:{db.get_exposed_port(6667)}"],
-                username=db.username,
-                password=db.password,
+                node_urls=[f"{db.get_container_host_ip()}:{db.get_exposed_port(6667)}"]
             )
             session = TableSession(config)
 

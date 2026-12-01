@@ -22,10 +22,7 @@ from typing import List, Union
 
 from iotdb.tsfile.utils.date_utils import parse_date_to_int
 from iotdb.utils.BitMap import BitMap
-from iotdb.utils.IoTDBConstants import (
-    TSDataType,
-    TS_TABLET_LENGTH_PREFIXED,
-)
+from iotdb.utils.IoTDBConstants import TSDataType
 from iotdb.utils.object_column import encode_object_cell
 
 
@@ -183,7 +180,7 @@ class Tablet(object):
             bitmaps.append(bitmap)
             data_type = self.__data_types[i]
             # BOOLEAN
-            if data_type == TSDataType.BOOLEAN:
+            if data_type == 0:
                 format_str_list.append(str(self.__row_number))
                 format_str_list.append("?")
                 for j in range(self.__row_number):
@@ -194,7 +191,7 @@ class Tablet(object):
                         self.__mark_none_value(bitmaps, i, j)
                         has_none = True
             # INT32
-            elif data_type == TSDataType.INT32:
+            elif data_type == 1:
                 format_str_list.append(str(self.__row_number))
                 format_str_list.append("i")
                 for j in range(self.__row_number):
@@ -205,7 +202,7 @@ class Tablet(object):
                         self.__mark_none_value(bitmaps, i, j)
                         has_none = True
             # INT64 or TIMESTAMP
-            elif data_type in (TSDataType.INT64, TSDataType.TIMESTAMP):
+            elif data_type == 2 or data_type == 8:
                 format_str_list.append(str(self.__row_number))
                 format_str_list.append("q")
                 for j in range(self.__row_number):
@@ -216,7 +213,7 @@ class Tablet(object):
                         self.__mark_none_value(bitmaps, i, j)
                         has_none = True
             # FLOAT
-            elif data_type == TSDataType.FLOAT:
+            elif data_type == 3:
                 format_str_list.append(str(self.__row_number))
                 format_str_list.append("f")
                 for j in range(self.__row_number):
@@ -227,7 +224,7 @@ class Tablet(object):
                         self.__mark_none_value(bitmaps, i, j)
                         has_none = True
             # DOUBLE
-            elif data_type == TSDataType.DOUBLE:
+            elif data_type == 4:
                 format_str_list.append(str(self.__row_number))
                 format_str_list.append("d")
                 for j in range(self.__row_number):
@@ -237,8 +234,8 @@ class Tablet(object):
                         values_tobe_packed.append(0)
                         self.__mark_none_value(bitmaps, i, j)
                         has_none = True
-            # TEXT, STRING, BLOB, OBJECT (OBJECT cells are already encoded bytes)
-            elif data_type in TS_TABLET_LENGTH_PREFIXED:
+            # TEXT, STRING, BLOB, OBJECT
+            elif data_type in (5, 11, 10, TSDataType.OBJECT):
                 for j in range(self.__row_number):
                     if self.__values[j][i] is not None:
                         if data_type == TSDataType.OBJECT:
@@ -267,7 +264,7 @@ class Tablet(object):
                         self.__mark_none_value(bitmaps, i, j)
                         has_none = True
             # DATE
-            elif data_type == TSDataType.DATE:
+            elif data_type == 9:
                 format_str_list.append(str(self.__row_number))
                 format_str_list.append("i")
                 for j in range(self.__row_number):

@@ -45,9 +45,7 @@ def print_message(message):
 def test_aligned_timeseries():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
-        session = Session(
-            db.get_container_host_ip(), db.get_exposed_port(6667), *db.credentials
-        )
+        session = Session(db.get_container_host_ip(), db.get_exposed_port(6667))
         session.open(False)
 
         if not session.is_open():

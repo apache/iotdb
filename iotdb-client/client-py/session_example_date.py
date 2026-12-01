@@ -19,8 +19,6 @@
 # Uncomment the following line to use apache-iotdb module installed by pip3
 import numpy as np
 from datetime import date
-from os import environ
-
 from iotdb.Session import Session
 from iotdb.utils.BitMap import BitMap
 from iotdb.utils.IoTDBConstants import TSDataType, TSEncoding, Compressor
@@ -30,13 +28,13 @@ from iotdb.utils.NumpyTablet import NumpyTablet
 # creating session connection.
 ip = "127.0.0.1"
 port_ = "6667"
-username_ = environ.get("IOTDB_USER", Session.DEFAULT_USER)
-password_ = environ.get("IOTDB_PASSWORD", Session.DEFAULT_PASSWORD)
+username_ = "root"
+password_ = "root"
 # session = Session(ip, port_, username_, password_, fetch_size=1024, zone_id="Asia/Shanghai", enable_redirection=True)
 session = Session.init_from_node_urls(
     node_urls=["127.0.0.1:6667", "127.0.0.1:6668", "127.0.0.1:6669"],
-    user=username_,
-    password=password_,
+    user="root",
+    password="root",
     fetch_size=1024,
     zone_id="Asia/Shanghai",
     enable_redirection=True,

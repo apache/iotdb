@@ -22,8 +22,6 @@ import time
 import numpy as np
 import pandas as pd
 
-from os import environ
-
 from iotdb.Session import Session
 from iotdb.utils.IoTDBConstants import TSDataType
 from iotdb.utils.NumpyTablet import NumpyTablet
@@ -113,8 +111,8 @@ def create_open_session():
     """
     ip = "127.0.0.1"
     port_ = "6667"
-    username_ = environ.get("IOTDB_USER", Session.DEFAULT_USER)
-    password_ = environ.get("IOTDB_PASSWORD", Session.DEFAULT_PASSWORD)
+    username_ = "root"
+    password_ = "root"
     session = Session(
         ip, port_, username_, password_, fetch_size=1024, zone_id="Asia/Shanghai"
     )

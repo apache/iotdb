@@ -19,9 +19,6 @@ import threading
 
 import numpy as np
 
-from os import environ
-
-from iotdb.Session import Session
 from iotdb.table_session_pool import TableSessionPool, TableSessionPoolConfig
 from iotdb.utils.IoTDBConstants import TSDataType
 from iotdb.utils.NumpyTablet import NumpyTablet
@@ -127,8 +124,8 @@ def delete_data():
 
 
 # Create a session pool
-username = environ.get("IOTDB_USER", Session.DEFAULT_USER)
-password = environ.get("IOTDB_PASSWORD", Session.DEFAULT_PASSWORD)
+username = "root"
+password = "root"
 node_urls = ["127.0.0.1:6667", "127.0.0.1:6668", "127.0.0.1:6669"]
 fetch_size = 1024
 database = "db1"

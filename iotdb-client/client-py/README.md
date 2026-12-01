@@ -56,14 +56,12 @@ An example of aligned timeseries: [Aligned Timeseries Session Example](https://g
 Or:
 
 ```python
-from os import environ
-
 from iotdb.Session import Session
 
 ip = "127.0.0.1"
 port_ = "6667"
-username_ = environ.get("IOTDB_USER", Session.DEFAULT_USER)
-password_ = environ.get("IOTDB_PASSWORD", Session.DEFAULT_PASSWORD)
+username_ = "root"
+password_ = "root"
 session = Session(ip, port_, username_, password_)
 session.open(False)
 zone = session.get_time_zone()
@@ -367,14 +365,12 @@ the SessionDataSet has a method `.todf()` which consumes the dataset and transfo
 Example:
 
 ```python
-from os import environ
-
 from iotdb.Session import Session
 
 ip = "127.0.0.1"
 port_ = "6667"
-username_ = environ.get("IOTDB_USER", Session.DEFAULT_USER)
-password_ = environ.get("IOTDB_PASSWORD", Session.DEFAULT_PASSWORD)
+username_ = "root"
+password_ = "root"
 session = Session(ip, port_, username_, password_)
 session.open(False)
 result = session.execute_query_statement("SELECT * FROM root.*")
@@ -389,29 +385,17 @@ df = ...
 ```
 
 
-For servers with table-model OBJECT support, use `TSDataType.OBJECT` and
-`Tablet.add_value_object()` or `NumpyTablet.add_value_object()` to put a
-payload segment in a tablet. Direct queries of an OBJECT column return its
-formatted size. Use `READ_OBJECT(column)` to query the payload as BLOB.
-
 ### IoTDB Testcontainer
 
 The Test Support is based on the lib `testcontainers` (https://testcontainers-python.readthedocs.io/en/latest/index.html) which you need to install in your project if you want to use the feature.
 
-Set `IOTDB_IMAGE` to select the server image for integration tests. Set
-`IOTDB_USER` and `IOTDB_PASSWORD` to the server credentials to override the
-SDK defaults used by the tests and examples. Set `IOTDB_TEST_OBJECT=1` to
-include the OBJECT integration test when the server supports OBJECT.
-
-To start (and stop) an IoTDB database in a Docker container:
+To start (and stop) an IoTDB Database in a Docker container simply do:
 ```python
 class MyTestCase(unittest.TestCase):
 
     def test_something(self):
         with IoTDBContainer() as c:
-            session = Session(
-                c.get_container_host_ip(), c.get_exposed_port(6667), *c.credentials
-            )
+            session = Session("localhost", c.get_exposed_port(6667), "root", "root")
             session.open(False)
             result = session.execute_query_statement("SHOW TIMESERIES")
             print(result)
@@ -431,15 +415,12 @@ interface for accessing databases in Python.
 
 The initialized parameters are consistent with the session part (except for the sqlalchemy_mode).
 ```python
-from os import environ
-
-from iotdb.Session import Session
 from iotdb.dbapi import connect
 
 ip = "127.0.0.1"
 port_ = "6667"
-username_ = environ.get("IOTDB_USER", Session.DEFAULT_USER)
-password_ = environ.get("IOTDB_PASSWORD", Session.DEFAULT_PASSWORD)
+username_ = "root"
+password_ = "root"
 conn = connect(ip, port_, username_, password_,fetch_size=1024,zone_id="Asia/Shanghai",sqlalchemy_mode=False)
 cursor = conn.cursor()
 ```
@@ -613,14 +594,12 @@ We packed up the Thrift interface in `client-py/iotdb/Session.py` (similar with 
 Or, another simple example:
 
 ```python
-from os import environ
-
 from iotdb.Session import Session
 
 ip = "127.0.0.1"
 port_ = "6667"
-username_ = environ.get("IOTDB_USER", Session.DEFAULT_USER)
-password_ = environ.get("IOTDB_PASSWORD", Session.DEFAULT_PASSWORD)
+username_ = "root"
+password_ = "root"
 session = Session(ip, port_, username_, password_)
 session.open(False)
 zone = session.get_time_zone()

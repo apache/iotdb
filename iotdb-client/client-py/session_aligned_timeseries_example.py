@@ -18,8 +18,6 @@
 
 # Uncomment the following line to use apache-iotdb module installed by pip3
 
-from os import environ
-
 from iotdb.Session import Session
 from iotdb.utils.IoTDBConstants import TSDataType, TSEncoding, Compressor
 from iotdb.utils.Tablet import Tablet
@@ -27,8 +25,8 @@ from iotdb.utils.Tablet import Tablet
 # creating session connection.
 ip = "127.0.0.1"
 port_ = "6667"
-username_ = environ.get("IOTDB_USER", Session.DEFAULT_USER)
-password_ = environ.get("IOTDB_PASSWORD", Session.DEFAULT_PASSWORD)
+username_ = "root"
+password_ = "root"
 session = Session(
     ip, port_, username_, password_, fetch_size=1024, zone_id="Asia/Shanghai"
 )

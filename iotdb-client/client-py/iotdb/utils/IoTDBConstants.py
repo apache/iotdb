@@ -50,69 +50,6 @@ class TSDataType(IntEnum):
         }[self]
 
 
-# --- Groupings for tablet serialization and TsBlock / RPC result handling (protocol type bytes) ---
-
-TS_TABLET_NUMERIC_FIXED = frozenset(
-    {
-        TSDataType.BOOLEAN,
-        TSDataType.INT32,
-        TSDataType.INT64,
-        TSDataType.FLOAT,
-        TSDataType.DOUBLE,
-        TSDataType.TIMESTAMP,
-    }
-)
-
-TS_TABLET_LENGTH_PREFIXED = frozenset(
-    {
-        TSDataType.TEXT,
-        TSDataType.STRING,
-        TSDataType.BLOB,
-        TSDataType.OBJECT,
-    }
-)
-
-TS_BLOCK_VALUE_TYPES = frozenset(
-    {
-        TSDataType.BOOLEAN,
-        TSDataType.INT32,
-        TSDataType.INT64,
-        TSDataType.FLOAT,
-        TSDataType.DOUBLE,
-        TSDataType.TEXT,
-        TSDataType.TIMESTAMP,
-        TSDataType.DATE,
-        TSDataType.BLOB,
-        TSDataType.STRING,
-        TSDataType.OBJECT,
-    }
-)
-
-TS_RPC_BUFFER_AS_NUMPY = frozenset(
-    {
-        TSDataType.BOOLEAN,
-        TSDataType.INT32,
-        TSDataType.INT64,
-        TSDataType.FLOAT,
-        TSDataType.DOUBLE,
-        TSDataType.BLOB,
-    }
-)
-
-TS_RPC_BUFFER_UTF8_STRING = frozenset({TSDataType.TEXT, TSDataType.STRING})
-
-TS_RPC_NULLABLE_OBJECT_COLUMNS = frozenset(
-    {
-        TSDataType.TEXT,
-        TSDataType.STRING,
-        TSDataType.BLOB,
-        TSDataType.OBJECT,
-        TSDataType.DATE,
-        TSDataType.TIMESTAMP,
-    }
-)
-
-
 @unique
 class TSEncoding(IntEnum):
     PLAIN = 0

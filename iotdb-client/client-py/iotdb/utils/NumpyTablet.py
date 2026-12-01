@@ -23,11 +23,7 @@ from numpy import ndarray
 from typing import List
 
 from iotdb.tsfile.utils.date_utils import parse_date_to_int
-from iotdb.utils.IoTDBConstants import (
-    TSDataType,
-    TS_TABLET_LENGTH_PREFIXED,
-    TS_TABLET_NUMERIC_FIXED,
-)
+from iotdb.utils.IoTDBConstants import TSDataType
 from iotdb.utils.BitMap import BitMap
 from iotdb.utils.object_column import encode_object_cell
 from iotdb.utils.Tablet import ColumnType
@@ -207,9 +203,18 @@ class NumpyTablet(object):
         bs_len = 0
         bs_list = []
         for i, (data_type, value) in enumerate(zip(self.__data_types, self.__values)):
-            if data_type in TS_TABLET_NUMERIC_FIXED:
+            # BOOLEAN, INT32, INT64, FLOAT, DOUBLE, TIMESTAMP
+            if (
+                data_type == 0
+                or data_type == 1
+                or data_type == 2
+                or data_type == 3
+                or data_type == 4
+                or data_type == 8
+            ):
                 bs = value.tobytes()
-            elif data_type in TS_TABLET_LENGTH_PREFIXED:
+            # TEXT, STRING, BLOB, OBJECT
+            elif data_type in (5, 11, 10, TSDataType.OBJECT):
                 format_str_list = [">"]
                 values_tobe_packed = []
                 if data_type == TSDataType.OBJECT:
@@ -238,7 +243,8 @@ class NumpyTablet(object):
                     values_tobe_packed.append(value_bytes)
                 format_str = "".join(format_str_list)
                 bs = struct.pack(format_str, *values_tobe_packed)
-            elif data_type == TSDataType.DATE:
+            # DATE
+            elif data_type == 9:
                 bs = (
                     np.vectorize(parse_date_to_int)(value)
                     .astype(np.dtype(">i4"))

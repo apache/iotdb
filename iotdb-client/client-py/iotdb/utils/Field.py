@@ -155,7 +155,7 @@ class Field(object):
             raise Exception("Null Field Exception!")
         if self.__data_type == TSDataType.OBJECT:
             raise RuntimeError(
-                "OBJECT type only supports get_string_value / get_object_value, not get_binary_value"
+                "Use get_string_value or get_object_value for OBJECT metadata"
             )
         if (
             self.__data_type != TSDataType.TEXT
@@ -192,13 +192,16 @@ class Field(object):
     def get_string_value(self):
         if self.__data_type is None or self.value is None or self.value is pd.NA:
             return "None"
-        if self.__data_type in (TSDataType.TEXT, TSDataType.STRING):
+        # TEXT, STRING
+        if self.__data_type == 5 or self.__data_type == 11:
             return self.value.decode("utf-8")
         elif self.__data_type == TSDataType.OBJECT:
             return format_object_size(self.value)
-        elif self.__data_type == TSDataType.BLOB:
+        # BLOB
+        elif self.__data_type == 10:
             return str(hex(int.from_bytes(self.value, byteorder="big")))
-        elif self.__data_type == TSDataType.TIMESTAMP:
+        # TIMESTAMP
+        elif self.__data_type == 8:
             return isoformat(
                 convert_to_timestamp(self.value, self.__precision, self.__timezone),
                 self.__precision,
@@ -216,23 +219,23 @@ class Field(object):
         """
         if self.__data_type is None or self.value is None or self.value is pd.NA:
             return None
-        if data_type == TSDataType.BOOLEAN:
+        if data_type == 0:
             return bool(self.value)
-        elif data_type == TSDataType.INT32:
+        elif data_type == 1:
             return np.int32(self.value)
-        elif data_type == TSDataType.INT64:
+        elif data_type == 2:
             return np.int64(self.value)
-        elif data_type == TSDataType.FLOAT:
+        elif data_type == 3:
             return np.float32(self.value)
-        elif data_type == TSDataType.DOUBLE:
+        elif data_type == 4:
             return np.float64(self.value)
-        elif data_type == TSDataType.TIMESTAMP:
+        elif data_type == 8:
             return convert_to_timestamp(self.value, self.__precision, self.__timezone)
-        elif data_type == TSDataType.DATE:
+        elif data_type == 9:
             return parse_int_to_date(self.value)
-        elif data_type in (TSDataType.TEXT, TSDataType.STRING):
+        elif data_type == 5 or data_type == 11:
             return self.value.decode("utf-8")
-        elif data_type == TSDataType.BLOB:
+        elif data_type == 10:
             return self.value
         elif data_type == TSDataType.OBJECT:
             return format_object_size(self.value)

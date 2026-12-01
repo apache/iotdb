@@ -17,9 +17,6 @@
 #
 import numpy as np
 
-from os import environ
-
-from iotdb.Session import Session
 from iotdb.table_session import TableSession, TableSessionConfig
 from iotdb.utils.IoTDBConstants import TSDataType
 from iotdb.utils.NumpyTablet import NumpyTablet
@@ -29,8 +26,8 @@ from iotdb.utils.Tablet import ColumnType, Tablet
 # don't specify database in constructor
 config = TableSessionConfig(
     node_urls=["localhost:6667"],
-    username=environ.get("IOTDB_USER", Session.DEFAULT_USER),
-    password=environ.get("IOTDB_PASSWORD", Session.DEFAULT_PASSWORD),
+    username="root",
+    password="root",
     time_zone="Asia/Shanghai",
 )
 session = TableSession(config)
@@ -69,8 +66,8 @@ session.close()
 # specify database in constructor
 config = TableSessionConfig(
     node_urls=["localhost:6667"],
-    username=environ.get("IOTDB_USER", Session.DEFAULT_USER),
-    password=environ.get("IOTDB_PASSWORD", Session.DEFAULT_PASSWORD),
+    username="root",
+    password="root",
     database="test1",
     time_zone="Asia/Shanghai",
 )
@@ -97,8 +94,8 @@ session.close()
 # insert data by tablet
 config = TableSessionConfig(
     node_urls=["localhost:6667"],
-    username=environ.get("IOTDB_USER", Session.DEFAULT_USER),
-    password=environ.get("IOTDB_PASSWORD", Session.DEFAULT_PASSWORD),
+    username="root",
+    password="root",
 )
 session = TableSession(config)
 session.execute_non_query_statement("CREATE DATABASE IF NOT EXISTS db1")
