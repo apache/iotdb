@@ -538,7 +538,7 @@ public class IrTypeAnalyzer {
     private void coerceType(
         Context context, Expression expression, Type expectedType, Function<Type, String> message) {
       Type actualType = process(expression, context);
-      coerceType(expression, expectedType, actualType, message);
+      coerceType(expression, actualType, expectedType, message);
     }
 
     private Type coerceToSingleType(
@@ -560,9 +560,9 @@ public class IrTypeAnalyzer {
         if (TypeCoercionUtils.canCoerceTo(current, superType)) {
           continue;
         }
-        if (TypeCoercionUtils.canCoerceTo(superType, current)) {
-          superType = current;
-        }
+        // Report the pair being compared as-is: superType must not be overwritten before the
+        // message is built, otherwise an INT32-widenable pair such as (INT32, INT64) is reported
+        // as "INT64 vs INT64".
         throw new SemanticException(
             String.format(description + DataNodeQueryMessages.COLON_S_VS_S, superType, current));
       }

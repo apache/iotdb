@@ -830,6 +830,7 @@ public final class DataNodeQueryMessages {
       "Unknown sign: ";
   public static final String DECIMALLITERAL_IS_NOT_SUPPORTED_YET =
       "DecimalLiteral is not supported yet.";
+  public static final String NULLIF_IS_NOT_SUPPORTED_YET = "NULLIF is not supported yet.";
   public static final String GENERICLITERAL_IS_NOT_SUPPORTED_YET =
       "GenericLiteral is not supported yet.";
   public static final String DISTINCT_IS_NOT_SUPPORTED_FOR_NON_AGGREGATION_FUNCTIONS =

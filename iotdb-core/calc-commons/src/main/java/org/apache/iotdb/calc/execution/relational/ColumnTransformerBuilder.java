@@ -1526,9 +1526,31 @@ public class ColumnTransformerBuilder
 
   private static InMultiColumnTransformer constructInColumnTransformer(
       Type childType, List<ColumnTransformer> valueColumnTransformerList, List<Literal> values) {
-    return TypeServices.IN_MULTI_COLUMN_TRANSFORMER_SERVICE
-        .call(childType)
-        .create(valueColumnTransformerList, values);
+    try {
+      return TypeServices.IN_MULTI_COLUMN_TRANSFORMER_SERVICE
+          .call(childType)
+          .create(valueColumnTransformerList, values);
+    } catch (ClassCastException e) {
+      // The IN transformers cast each literal to the value column's type; a literal of an
+      // incompatible kind surfaces here as a raw ClassCastException. Report the offending
+      // types instead of leaking the cast failure.
+      throw new SemanticException(
+          String.format(
+              CalcMessages.IN_VALUE_AND_LIST_ITEMS_MUST_BE_THE_SAME_TYPE,
+              childType,
+              describeLiteralTypes(values)));
+    }
+  }
+
+  private static String describeLiteralTypes(List<Literal> values) {
+    StringBuilder builder = new StringBuilder();
+    for (Literal value : values) {
+      if (builder.length() > 0) {
+        builder.append(',');
+      }
+      builder.append(value.getLiteralTypeName());
+    }
+    return builder.toString();
   }
 
   @Override

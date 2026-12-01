@@ -810,6 +810,7 @@ public final class DataNodeQueryMessages {
       "未知的符号：";
   public static final String DECIMALLITERAL_IS_NOT_SUPPORTED_YET =
       "暂不支持 DecimalLiteral。";
+  public static final String NULLIF_IS_NOT_SUPPORTED_YET = "暂不支持 NULLIF 函数。";
   public static final String GENERICLITERAL_IS_NOT_SUPPORTED_YET =
       "暂不支持 GenericLiteral。";
   public static final String DISTINCT_IS_NOT_SUPPORTED_FOR_NON_AGGREGATION_FUNCTIONS =

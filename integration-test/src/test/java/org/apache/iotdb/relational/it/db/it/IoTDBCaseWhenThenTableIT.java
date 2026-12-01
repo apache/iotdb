@@ -99,6 +99,20 @@ public class IoTDBCaseWhenThenTableIT {
   }
 
   @Test
+  public void testNullIfNotSupported() {
+    // Originally reported: NULLIF(CAST(status AS STRING), CAST('normal' AS STRING)) fails with
+    // "301: Unsupported expression". It is unsupported, so report a clear semantic error during
+    // analysis instead of an execution-time failure.
+    String msg = "701: NULLIF is not supported yet.";
+    tableAssertTestFail(
+        "select nullif(cast(s6 as string), cast('text100' as string)) from table1", msg, DATABASE);
+    tableAssertTestFail(
+        "select device_id, sum(case when s6 = 'a' then 1 else 0 end) / nullif(cast(count(case when s6 = 'a' then 1 end) as double), cast(0 as double)) from table1 group by device_id",
+        msg,
+        DATABASE);
+  }
+
+  @Test
   public void testKind1Basic() {
     String[] retArray = new String[] {"99,", "9999,", "9999,", "999,"};
     tableResultSetEqualTest(

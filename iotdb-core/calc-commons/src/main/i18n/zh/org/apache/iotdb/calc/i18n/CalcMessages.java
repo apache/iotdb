@@ -74,6 +74,8 @@ public final class CalcMessages {
       "InputRowUtils 不应被实例化。";
   public static final String IN_LIST_LITERAL_FOR_TIMESTAMP_TYPE_RESTRICTION =
       "TIMESTAMP 的 InList 字面量只能是 LongLiteral、DoubleLiteral 和 GenericLiteral，当前为 %s";
+  public static final String IN_VALUE_AND_LIST_ITEMS_MUST_BE_THE_SAME_TYPE =
+      "IN 的值和列表项必须为相同类型：%s vs %s";
   public static final String INVALID_AGGREGATION_FUNCTION = "无效的聚合函数：";
   public static final String INVALID_TEXT_INPUT_FOR_BOOLEAN =
       "布尔类型的文本输入无效：%s";

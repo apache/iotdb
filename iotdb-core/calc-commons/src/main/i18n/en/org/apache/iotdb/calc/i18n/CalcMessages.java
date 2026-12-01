@@ -76,6 +76,8 @@ public final class CalcMessages {
       "InputRowUtils should not be instantiated.";
   public static final String IN_LIST_LITERAL_FOR_TIMESTAMP_TYPE_RESTRICTION =
       "InList Literal for TIMESTAMP can only be LongLiteral, DoubleLiteral and GenericLiteral, current is %s";
+  public static final String IN_VALUE_AND_LIST_ITEMS_MUST_BE_THE_SAME_TYPE =
+      "IN value and list items must be the same type: %s vs %s";
   public static final String INVALID_AGGREGATION_FUNCTION = "Invalid Aggregation function: ";
   public static final String INVALID_TEXT_INPUT_FOR_BOOLEAN =
       "Invalid text input for boolean type: %s";

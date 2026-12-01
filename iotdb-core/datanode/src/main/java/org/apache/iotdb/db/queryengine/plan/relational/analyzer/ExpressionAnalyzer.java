@@ -787,18 +787,7 @@ public class ExpressionAnalyzer {
     @Override
     public Type visitNullIfExpression(
         NullIfExpression node, StackableAstVisitorContext<Context> context) {
-      Type firstType = process(node.getFirst(), context);
-      Type secondType = process(node.getSecond(), context);
-
-      if (!firstType.equals(secondType)) {
-        throw new SemanticException(
-            String.format(
-                DataNodeQueryMessages.TYPES_ARE_NOT_COMPARABLE_WITH_NULLIF_S_VS_S,
-                firstType,
-                secondType));
-      }
-
-      return setExpressionType(node, firstType);
+      throw new SemanticException(DataNodeQueryMessages.NULLIF_IS_NOT_SUPPORTED_YET);
     }
 
     @Override

@@ -72,6 +72,9 @@ public class IoTDBInTableIT {
         "insert into sg(time,device1,device2,qrcode,date_v,blob_v,timestamp_v) values(1509465900000,'d2','s1','qrcode004', '2024-08-11', X'abca',1509465900000)",
         "insert into sg(time,device1,device2,qrcode,date_v,blob_v,timestamp_v) values(1509465960000,'d2','s1','qrcode005', '2024-08-12', X'abcb',1509465960000)",
         "CREATE TABLE table1(device STRING TAG, s1 INT32 FIELD, s2 INT64 FIELD, s3 FLOAT FIELD, s4 DOUBLE FIELD, s5 BOOLEAN FIELD)",
+        "insert into table1(time, device, s1, s2, s3, s4, s5) values(1, 'd1', 10, 100, 10.5, 10.5, true)",
+        "insert into table1(time, device, s1, s2, s3, s4, s5) values(2, 'd2', 20, 200, 20.5, 20.5, false)",
+        "insert into table1(time, device, s1, s2, s3, s4, s5) values(3, 'd3', 30, 300, 30.5, 30.5, true)",
       };
 
   @BeforeClass
@@ -112,6 +115,40 @@ public class IoTDBInTableIT {
         "select * from table1 where s5 in ('test')",
         TSStatusCode.SEMANTIC_ERROR.getStatusCode()
             + ": IN value and list items must be the same type or coercible to a common type.",
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testInExpressionTypeMismatch() {
+    // In expression context (not pushed down into the table scan filter) the IN transformer
+    // casts every list item to the column type. Items of a different literal kind cannot be
+    // converted there and must be reported as a semantic error instead of a raw
+    // ClassCastException. Shapes follow the originally reported failures:
+    //   CASE WHEN temperature = 18 OR temperature = 27 THEN ... (normalized to IN (18, 27))
+    //   COUNT(DISTINCT CASE WHEN temperature = 18 OR temperature = 27 THEN ...)
+    //   SUM(CASE WHEN temperature = 21 OR temperature = 30 THEN ...)
+    String msg =
+        TSStatusCode.SEMANTIC_ERROR.getStatusCode()
+            + ": IN value and list items must be the same type";
+    tableAssertTestFail(
+        "select case when s3 = 18 or s3 = 27 then 1 else 0 end from table1", msg, DATABASE_NAME);
+    tableAssertTestFail(
+        "select case when s3 in (18, 27) then 1 else 0 end from table1", msg, DATABASE_NAME);
+    tableAssertTestFail(
+        "select count(device), sum(case when s4 = 21 or s4 = 30 then 1 else 0 end) from table1 group by device",
+        msg,
+        DATABASE_NAME);
+    tableAssertTestFail(
+        "select s3 in (18, 27) from table1", msg, DATABASE_NAME);
+    tableAssertTestFail(
+        "select s3 in (18, 27.5) from table1", msg, DATABASE_NAME);
+    tableAssertTestFail(
+        "select case when s2 in (1.5, 2.5) then 1 else 0 end from table1", msg, DATABASE_NAME);
+    // Pushed down as a table scan filter, the items are converted by column type. Unchanged.
+    tableResultSetEqualTest(
+        "select count(*) from table1 where s3 in (18, 27)",
+        new String[] {"_col0"},
+        new String[] {"0,"},
         DATABASE_NAME);
   }
 
