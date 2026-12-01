@@ -266,6 +266,7 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
               (long) (req.getBody().length * entry.getValue()));
           if (!PipeEndPointRateLimiter.isPipeAlive(
               entry.getKey().getLeft(), entry.getKey().getRight())) {
+            discardBeforeTransfer(client);
             return;
           }
         }
@@ -297,6 +298,7 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
           (long) (req.getBody().length * entry.getValue()));
       if (!PipeEndPointRateLimiter.isPipeAlive(
           entry.getKey().getLeft(), entry.getKey().getRight())) {
+        discardBeforeTransfer(client);
         return;
       }
     }

@@ -25,9 +25,12 @@ import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeSinkNonReportTimeConfigurableException;
+import org.apache.iotdb.commons.pipe.agent.task.PipeTaskAgent;
+import org.apache.iotdb.commons.pipe.sink.limiter.PipeEndPointRateLimiter;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.IoTDBSinkRequestVersion;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeRequestType;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferSliceReq;
+import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.sink.protocol.thrift.async.IoTDBDataRegionAsyncSink;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -44,12 +47,18 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mockito;
 
+import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 public class PipeTransferTrackableHandlerTest {
 
@@ -378,6 +387,36 @@ public class PipeTransferTrackableHandlerTest {
     sink.recordReceiverStatus(
         endPoint, new TSStatus().setCode(TSStatusCode.SUCCESS_STATUS.getStatusCode()));
     sink.waitIfReceiverRetryIsBackedOff(endPoint);
+  }
+
+  @Test
+  public void testDroppedRateLimitedTransferReleasesHandlerAndClient() throws Exception {
+    final IoTDBDataRegionAsyncSink sink = new IoTDBDataRegionAsyncSink();
+    final PipeRawTabletInsertionEvent event = mock(PipeRawTabletInsertionEvent.class);
+    final AsyncPipeDataTransferServiceClient client =
+        mock(AsyncPipeDataTransferServiceClient.class);
+    when(client.getEndPoint()).thenReturn(new TEndPoint("127.0.0.1", 6667));
+    final PipeTaskAgent taskAgent = mock(PipeTaskAgent.class);
+    when(taskAgent.isPipeAlive(null, 0)).thenReturn(false);
+    final Field taskAgentField = PipeEndPointRateLimiter.class.getDeclaredField("taskAgent");
+    taskAgentField.setAccessible(true);
+    final PipeTaskAgent originalTaskAgent = (PipeTaskAgent) taskAgentField.get(null);
+    final PipeTransferTabletRawEventHandler handler =
+        new PipeTransferTabletRawEventHandler(event, createReq(1), sink);
+
+    PipeEndPointRateLimiter.setTaskAgent(taskAgent);
+    try {
+      handler.transfer(client);
+
+      Assert.assertFalse(sink.hasPendingHandlers());
+      verify(event).clearReferenceCount(PipeTransferTabletInsertionEventHandler.class.getName());
+      verify(client).setShouldReturnSelf(true);
+      verify(client).returnSelf(any());
+      Mockito.verify(client, Mockito.never())
+          .pipeTransfer(Mockito.any(TPipeTransferReq.class), Mockito.any());
+    } finally {
+      PipeEndPointRateLimiter.setTaskAgent(originalTaskAgent);
+    }
   }
 
   private static TSStatus temporarilyUnavailableStatus() {

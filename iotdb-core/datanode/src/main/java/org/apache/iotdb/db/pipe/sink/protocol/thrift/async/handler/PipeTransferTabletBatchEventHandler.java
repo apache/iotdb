@@ -78,6 +78,7 @@ public class PipeTransferTabletBatchEventHandler extends PipeTransferTrackableHa
           (long) (entry.getValue() * reqCompressionRatio));
       if (!PipeEndPointRateLimiter.isPipeAlive(
           entry.getKey().getLeft(), entry.getKey().getRight())) {
+        discardBeforeTransfer(client);
         return;
       }
     }

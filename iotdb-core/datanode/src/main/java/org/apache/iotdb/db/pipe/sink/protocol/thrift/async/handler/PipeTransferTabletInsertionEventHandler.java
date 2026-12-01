@@ -57,6 +57,7 @@ public abstract class PipeTransferTabletInsertionEventHandler extends PipeTransf
     sink.rateLimitIfNeeded(
         event.getPipeName(), event.getCreationTime(), client.getEndPoint(), req.getBody().length);
     if (!PipeEndPointRateLimiter.isPipeAlive(event.getPipeName(), event.getCreationTime())) {
+      discardBeforeTransfer(client);
       return;
     }
 
