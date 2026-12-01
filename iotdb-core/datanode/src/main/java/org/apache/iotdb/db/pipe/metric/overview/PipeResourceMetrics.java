@@ -19,9 +19,11 @@
 
 package org.apache.iotdb.db.pipe.metric.overview;
 
+import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.resource.ref.PipePhantomReferenceManager;
 import org.apache.iotdb.commons.service.metric.enums.Metric;
 import org.apache.iotdb.commons.service.metric.enums.Tag;
+import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.resource.PipeDataNodeResourceManager;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryManager;
@@ -33,9 +35,19 @@ import org.apache.iotdb.metrics.type.Timer;
 import org.apache.iotdb.metrics.utils.MetricLevel;
 import org.apache.iotdb.metrics.utils.MetricType;
 
+import org.apache.tsfile.common.constant.TsFileConstant;
+
+import java.io.IOException;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -49,6 +61,13 @@ public class PipeResourceMetrics implements IMetricSet {
   private static final String PIPE_TS_FILE_USED_MEMORY = "PipeTsFileUsedMemory";
 
   private static final String PIPE_TOTAL_MEMORY = "PipeTotalMemory";
+
+  private static final long PENDING_TSFILE_SIZE_REFRESH_INTERVAL_NANOS =
+      TimeUnit.MINUTES.toNanos(1);
+
+  private long pendingTsFileSizeCache;
+  private long pendingTsFileSizeCacheUpdatedAtNanos;
+  private boolean pendingTsFileSizeCacheInitialized;
 
   private Counter diskIOCounter = DoNothingMetricManager.DO_NOTHING_COUNTER;
   private volatile Counter tsFileParserAdmissionRejectCounter =
@@ -78,6 +97,7 @@ public class PipeResourceMetrics implements IMetricSet {
 
   @Override
   public void bindTo(final AbstractMetricService metricService) {
+    resetPendingTsFileSizeCache();
     // pipe memory related
     metricService.createAutoGauge(
         Metric.PIPE_MEM.toString(),
@@ -127,6 +147,11 @@ public class PipeResourceMetrics implements IMetricSet {
         MetricLevel.IMPORTANT,
         PipeDataNodeResourceManager.ref(),
         PipePhantomReferenceManager::getPhantomReferenceCount);
+    metricService.createAutoGauge(
+        Metric.PIPE_PENDING_TSFILE_SIZE.toString(),
+        MetricLevel.IMPORTANT,
+        PipeDataNodeResourceManager.tsfile(),
+        ignored -> getPendingTsFileSize());
     // tsFile send rate
     diskIOCounter =
         metricService.getOrCreateCounter(
@@ -197,6 +222,7 @@ public class PipeResourceMetrics implements IMetricSet {
     metricService.remove(MetricType.AUTO_GAUGE, Metric.PIPE_LINKED_TSFILE_SIZE.toString());
     // phantom reference count
     metricService.remove(MetricType.AUTO_GAUGE, Metric.PIPE_PHANTOM_REFERENCE_COUNT.toString());
+    metricService.remove(MetricType.AUTO_GAUGE, Metric.PIPE_PENDING_TSFILE_SIZE.toString());
 
     metricService.remove(MetricType.COUNTER, Metric.PIPE_TSFILE_SEND_DISK_IO.toString());
     metricService.remove(MetricType.COUNTER, Metric.PIPE_TSFILE_PARSER_ADMISSION_REJECT.toString());
@@ -236,6 +262,69 @@ public class PipeResourceMetrics implements IMetricSet {
 
   public void recordTsFileParserAdmissionWait(final long waitTimeInNanos) {
     tsFileParserAdmissionWaitTimer.update(waitTimeInNanos, TimeUnit.NANOSECONDS);
+  }
+
+  private synchronized long getPendingTsFileSize() {
+    final long currentTimeNanos = System.nanoTime();
+    if (pendingTsFileSizeCacheInitialized
+        && currentTimeNanos - pendingTsFileSizeCacheUpdatedAtNanos
+            < PENDING_TSFILE_SIZE_REFRESH_INTERVAL_NANOS) {
+      return pendingTsFileSizeCache;
+    }
+
+    pendingTsFileSizeCache =
+        calculatePendingTsFileSize(
+            IoTDBDescriptor.getInstance().getConfig().getLocalDataDirs(),
+            PipeConfig.getInstance().getPipeHardlinkBaseDirName(),
+            PipeConfig.getInstance().getPipeHardlinkTsFileDirName());
+    pendingTsFileSizeCacheUpdatedAtNanos = System.nanoTime();
+    pendingTsFileSizeCacheInitialized = true;
+    return pendingTsFileSizeCache;
+  }
+
+  private synchronized void resetPendingTsFileSizeCache() {
+    pendingTsFileSizeCacheInitialized = false;
+  }
+
+  static long calculatePendingTsFileSize(
+      final String[] localDataDirs,
+      final String pipeHardlinkBaseDirName,
+      final String pipeHardlinkTsFileDirName) {
+    final long[] pendingTsFileSize = {0};
+    final Set<Path> visitedPipeTsFileDirs = new HashSet<>();
+    for (final String localDataDir : localDataDirs) {
+      final Path pipeTsFileDir =
+          Path.of(localDataDir, pipeHardlinkBaseDirName, pipeHardlinkTsFileDirName);
+      if (!Files.isDirectory(pipeTsFileDir)) {
+        continue;
+      }
+      try {
+        if (!visitedPipeTsFileDirs.add(pipeTsFileDir.toRealPath())) {
+          continue;
+        }
+        Files.walkFileTree(
+            pipeTsFileDir,
+            new SimpleFileVisitor<Path>() {
+              @Override
+              public FileVisitResult visitFile(
+                  final Path file, final BasicFileAttributes attributes) {
+                if (attributes.isRegularFile()
+                    && file.getFileName().toString().endsWith(TsFileConstant.TSFILE_SUFFIX)) {
+                  pendingTsFileSize[0] += attributes.size();
+                }
+                return FileVisitResult.CONTINUE;
+              }
+
+              @Override
+              public FileVisitResult visitFileFailed(final Path file, final IOException exception) {
+                return FileVisitResult.CONTINUE;
+              }
+            });
+      } catch (final IOException ignored) {
+        continue;
+      }
+    }
+    return pendingTsFileSize[0];
   }
 
   //////////////////////////// singleton ////////////////////////////
