@@ -75,6 +75,7 @@ import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.utils.Pair;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.helpers.MessageFormatter;
 
 import java.io.File;
 import java.io.IOException;
@@ -849,12 +850,11 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
           }
           if (currentResult.snapshotInvalid) {
             final String snapshotChangedMessage =
-                String.format(
-                    DataNodePipeMessages
-                        .EXCEPTION_PIPE_ARG_ARG_TIME_PARTITION_ARG_CHANGED_DURING_HISTORICAL_TSFILE_EXTRACTION_AFTER_ONE_REFRESH_AF060BD3,
-                    pipeName,
-                    creationTime,
-                    timePartition);
+                MessageFormatter.arrayFormat(
+                        DataNodePipeMessages
+                            .EXCEPTION_PIPE_ARG_ARG_TIME_PARTITION_ARG_CHANGED_DURING_HISTORICAL_TSFILE_EXTRACTION_AFTER_ONE_REFRESH_AF060BD3,
+                        new Object[] {pipeName, creationTime, timePartition})
+                    .getMessage();
             if (currentResult.statistics.pinFailedCount > 0
                 || currentResult.statistics.skippedDeletedCount > 0) {
               final Exception retryUnpinException = unpinTsFilesInPartition(currentResult);
