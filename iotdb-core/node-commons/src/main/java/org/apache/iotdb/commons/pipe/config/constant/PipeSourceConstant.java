@@ -177,6 +177,9 @@ public class PipeSourceConstant {
   public static final String SOURCE_END_TIME_KEY = "source.end-time";
   public static final String NOW_TIME_VALUE = "now";
 
+  public static final String EXTRACTOR_LOOSE_RANGE_KEY = "extractor.loose-range";
+  public static final String SOURCE_LOOSE_RANGE_KEY = "source.loose-range";
+
   public static final String _EXTRACTOR_WATERMARK_INTERVAL_KEY = "extractor.watermark-interval-ms";
   public static final String _SOURCE_WATERMARK_INTERVAL_KEY = "source.watermark-interval-ms";
   public static final long EXTRACTOR_WATERMARK_INTERVAL_DEFAULT_VALUE = -1; // -1 means no watermark

@@ -217,6 +217,19 @@ public class TopicConfigTest {
   }
 
   @Test
+  public void testTrueLooseRangeMapsToAllSourceLooseRanges() {
+    final TopicConfig topicConfig =
+        new TopicConfig(Collections.singletonMap(TopicConstant.LOOSE_RANGE_KEY, " TRUE "));
+    final Map<String, String> sourceAttributes =
+        topicConfig.getAttributesWithSourceLooseRangeOrStrict();
+
+    Assert.assertEquals(
+        TopicConstant.LOOSE_RANGE_ALL_VALUE, sourceAttributes.get("history.loose-range"));
+    Assert.assertEquals(
+        TopicConstant.LOOSE_RANGE_ALL_VALUE, sourceAttributes.get("realtime.loose-range"));
+  }
+
+  @Test
   public void testColumnFilterKeyIsCaseInsensitive() {
     final TopicConfig topicConfig =
         new TopicConfig(Collections.singletonMap("Column-Filter", "column_name = \"s1\""));
