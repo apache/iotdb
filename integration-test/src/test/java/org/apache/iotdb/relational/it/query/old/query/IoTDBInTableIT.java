@@ -138,10 +138,8 @@ public class IoTDBInTableIT {
         "select count(device), sum(case when s4 = 21 or s4 = 30 then 1 else 0 end) from table1 group by device",
         msg,
         DATABASE_NAME);
-    tableAssertTestFail(
-        "select s3 in (18, 27) from table1", msg, DATABASE_NAME);
-    tableAssertTestFail(
-        "select s3 in (18, 27.5) from table1", msg, DATABASE_NAME);
+    tableAssertTestFail("select s3 in (18, 27) from table1", msg, DATABASE_NAME);
+    tableAssertTestFail("select s3 in (18, 27.5) from table1", msg, DATABASE_NAME);
     tableAssertTestFail(
         "select case when s2 in (1.5, 2.5) then 1 else 0 end from table1", msg, DATABASE_NAME);
     // Pushed down as a table scan filter, the items are converted by column type. Unchanged.
