@@ -56,6 +56,23 @@ public class ImportSchemaTableTest {
     assertEquals(List.of(), splitStatements("-- first; comment\n; /* second; comment */"));
   }
 
+  @Test
+  public void testStatementsAcrossIntegerIndexLimit() {
+    String drop = "DROP TABLE t";
+    String create = "CREATE TABLE t (v INT64 FIELD COMMENT 'intake; exhaust')";
+    class NearLimitStream extends ImportSchemaTable.SqlStatementStream {
+      NearLimitStream() {
+        super(new StringReader(drop + ";" + create));
+        // Leave room for the first delimiter and lookahead, but not the second statement.
+        currentCharIndex = Integer.MAX_VALUE - drop.length() - 8;
+      }
+    }
+
+    List<String> statements = new ArrayList<>();
+    new NearLimitStream().forEachStatement(statements::add);
+    assertEquals(List.of(drop, create), statements);
+  }
+
   private List<String> splitStatements(String sql) throws IOException {
     List<String> statements = new ArrayList<>();
     ImportSchemaTable.forEachSqlStatement(new StringReader(sql), statements::add);

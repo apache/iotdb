@@ -164,7 +164,23 @@ public class ImportSchemaTable extends AbstractImportSchema {
 
   static void forEachSqlStatement(Reader reader, Consumer<String> consumer) throws IOException {
     try {
-      RelationalSqlLexer lexer = new RelationalSqlLexer(new UnbufferedCharStream(reader));
+      new SqlStatementStream(reader).forEachStatement(consumer);
+    } catch (RuntimeException e) {
+      // UnbufferedCharStream wraps IOExceptions from the reader.
+      if (e.getCause() instanceof IOException) {
+        throw (IOException) e.getCause();
+      }
+      throw e;
+    }
+  }
+
+  static class SqlStatementStream extends UnbufferedCharStream {
+    SqlStatementStream(Reader reader) {
+      super(reader);
+    }
+
+    void forEachStatement(Consumer<String> consumer) {
+      RelationalSqlLexer lexer = new RelationalSqlLexer(this);
       // Copy token text before the streaming lexer releases its input buffer.
       lexer.setTokenFactory(new CommonTokenFactory(true));
       StringBuilder sql = new StringBuilder();
@@ -178,6 +194,8 @@ public class ImportSchemaTable extends AbstractImportSchema {
           if (token.getType() == Token.EOF) {
             return;
           }
+          // nextToken() released its marks. Rebase ANTLR's int index but keep buffered lookahead.
+          currentCharIndex = 0;
           sql.setLength(0);
           hasStatement = false;
         } else {
@@ -185,12 +203,6 @@ public class ImportSchemaTable extends AbstractImportSchema {
           hasStatement |= token.getChannel() == Token.DEFAULT_CHANNEL;
         }
       }
-    } catch (RuntimeException e) {
-      // UnbufferedCharStream wraps IOExceptions from the reader.
-      if (e.getCause() instanceof IOException) {
-        throw (IOException) e.getCause();
-      }
-      throw e;
     }
   }
 
