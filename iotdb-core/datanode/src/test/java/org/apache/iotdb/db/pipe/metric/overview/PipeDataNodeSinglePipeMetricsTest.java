@@ -128,6 +128,7 @@ public class PipeDataNodeSinglePipeMetricsTest {
     when(outerSource.getCreationTime()).thenReturn(creationTime);
     when(outerSource.getRealtimeSourceForCompletion()).thenReturn(realtimeSource);
     when(outerSource.getHistoricalTsFileInsertionEventCount()).thenReturn(1);
+    when(outerSource.getHistoricalEventCount()).thenReturn(1);
 
     final PipeDataNodeSinglePipeMetrics metrics = PipeDataNodeSinglePipeMetrics.getInstance();
     final Field metricServiceField =
