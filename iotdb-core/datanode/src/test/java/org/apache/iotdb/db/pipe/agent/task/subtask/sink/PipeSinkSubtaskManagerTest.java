@@ -98,6 +98,46 @@ public class PipeSinkSubtaskManagerTest {
     }
   }
 
+  @Test
+  public void testFailedRegistrationDoesNotRegisterEventCommitter() throws Exception {
+    PipeDataNodeAgent.task();
+
+    final String pipeName = "failed_register_" + System.nanoTime();
+    final long creationTime = System.nanoTime();
+    final int regionId = -1;
+    final Map<String, String> attributes = new HashMap<>();
+    attributes.put(
+        PipeSinkConstant.CONNECTOR_KEY, BuiltinPipePlugin.WRITE_BACK_CONNECTOR.getPipePluginName());
+    attributes.put("connector.database", "a.b");
+    final PipeParameters parameters = new PipeParameters(attributes);
+    final PipeSinkSubtaskManager manager = PipeSinkSubtaskManager.instance();
+    final PipeEventCommitManager commitManager = PipeEventCommitManager.getInstance();
+    final String attributeSortedString =
+        PipeSinkSubtaskManager.generateAttributeSortedString(parameters, regionId);
+    final CommitterKey committerKey =
+        commitManager.getCommitterKey(pipeName, creationTime, regionId);
+
+    try {
+      Assert.assertThrows(
+          PipeException.class,
+          () ->
+              manager.register(
+                  PipeSinkSubtaskExecutor::new,
+                  parameters,
+                  new PipeTaskSinkRuntimeEnvironment(pipeName, creationTime, regionId)));
+
+      Assert.assertNull(getEventCommitter(commitManager, committerKey));
+      Assert.assertFalse(hasRegionRegistrationCountForPipe(manager, pipeName));
+    } finally {
+      if (manager.hasRegisteredSubtasks(pipeName, creationTime, parameters, regionId)) {
+        manager.deregister(pipeName, creationTime, regionId, attributeSortedString);
+      } else if (getEventCommitter(commitManager, committerKey) != null) {
+        commitManager.deregister(pipeName, creationTime, regionId);
+      }
+      removeRegionRegistrationCountForPipe(manager, pipeName);
+    }
+  }
+
   private Object getEventCommitter(
       final PipeEventCommitManager commitManager, final CommitterKey committerKey)
       throws ReflectiveOperationException {
@@ -105,6 +145,40 @@ public class PipeSinkSubtaskManagerTest {
         PipeEventCommitManager.class.getDeclaredField("eventCommitterMap");
     eventCommitterMapField.setAccessible(true);
     return ((Map<?, ?>) eventCommitterMapField.get(commitManager)).get(committerKey);
+  }
+
+  private boolean hasRegionRegistrationCountForPipe(
+      final PipeSinkSubtaskManager manager, final String pipeName)
+      throws ReflectiveOperationException {
+    return getRegionRegistrationCountMap(manager).keySet().stream()
+        .anyMatch(key -> pipeName.equals(getPipeName(key)));
+  }
+
+  private void removeRegionRegistrationCountForPipe(
+      final PipeSinkSubtaskManager manager, final String pipeName)
+      throws ReflectiveOperationException {
+    getRegionRegistrationCountMap(manager)
+        .keySet()
+        .removeIf(key -> pipeName.equals(getPipeName(key)));
+  }
+
+  private Map<?, ?> getRegionRegistrationCountMap(final PipeSinkSubtaskManager manager)
+      throws ReflectiveOperationException {
+    final Field registrationCountMapField =
+        PipeSinkSubtaskManager.class.getDeclaredField(
+            "pipeSinkSubtaskKey2RegionRegistrationCountMap");
+    registrationCountMapField.setAccessible(true);
+    return (Map<?, ?>) registrationCountMapField.get(manager);
+  }
+
+  private String getPipeName(final Object pipeSinkSubtaskKey) {
+    try {
+      final Field pipeNameField = pipeSinkSubtaskKey.getClass().getDeclaredField("pipeName");
+      pipeNameField.setAccessible(true);
+      return (String) pipeNameField.get(pipeSinkSubtaskKey);
+    } catch (final ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   @Test

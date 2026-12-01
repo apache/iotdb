@@ -128,8 +128,6 @@ public class PipeSinkSubtaskManager {
             : "schema_" + attributeDisplayString;
     environment.setAttributeSortedString(attributeDisplayStringWithPrefix);
 
-    registerPipeEventCommitter(pipeSinkSubtaskKey, environment.getRegionId(), connectorKey);
-
     List<PipeSinkSubtaskLifeCycle> lifeCycles = getLifeCycles(pipeSinkSubtaskKey);
     if (lifeCycles == null) {
       final PipeSinkSubtaskExecutor executor = executorSupplier.get();
@@ -214,6 +212,8 @@ public class PipeSinkSubtaskManager {
     for (final PipeSinkSubtaskLifeCycle lifeCycle : lifeCycles) {
       lifeCycle.register();
     }
+
+    registerPipeEventCommitter(pipeSinkSubtaskKey, environment.getRegionId(), connectorKey);
 
     return attributeSortedString;
   }
