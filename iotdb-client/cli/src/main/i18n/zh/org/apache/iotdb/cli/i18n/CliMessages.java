@@ -110,6 +110,8 @@ public final class CliMessages {
   public static final String EXCEPTION_UNEXPECTED_ERROR_OCCURRED_ARG_402FA331 = "发生意外错误：%s";
   public static final String EXCEPTION_UNTERMINATED_BLOCK_COMMENT_STARTING_AT_LINE_ARG_E08CEA95 =
       "从第 %d 行开始的块注释未闭合";
+  public static final String EXCEPTION_UNTERMINATED_QUOTE_ARG_AT_LINE_ARG_D26DE017 =
+      "引号 %s 在第 %d 行未闭合";
   public static final String MESSAGE_ARG_EMPTY_FILE_4366EB0C = "%s : 空文件！";
   public static final String MESSAGE_ARG_IMPORT_COMPLETELY_FAIL_9B6F42FD = "%s : 导入全部失败！";
   public static final String MESSAGE_ARG_IMPORT_COMPLETELY_SUCCESSFUL_BB17250E = "%s : 导入全部成功！";

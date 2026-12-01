@@ -52,7 +52,13 @@ import java.util.function.Consumer;
 public class ImportSchemaTable extends AbstractImportSchema {
 
   private static final IoTPrinter ioTPrinter = new IoTPrinter(System.out);
-  private static ITableSessionPool sessionPool;
+  private ITableSessionPool sessionPool;
+
+  public ImportSchemaTable() {}
+
+  ImportSchemaTable(ITableSessionPool sessionPool) {
+    this.sessionPool = sessionPool;
+  }
 
   public void init() throws InterruptedException {
     TableSessionPoolBuilder tableSessionPoolBuilder =
@@ -107,11 +113,6 @@ public class ImportSchemaTable extends AbstractImportSchema {
   }
 
   @Override
-  protected Runnable getAsyncImportRunnable() {
-    return new ImportSchemaTable();
-  }
-
-  @Override
   protected void importSchemaFromSqlFile(File file) {
     List<String> failedRecords = new ArrayList<>();
     String failedFilePath;
@@ -120,6 +121,7 @@ public class ImportSchemaTable extends AbstractImportSchema {
     } else {
       failedFilePath = failedFileDirectory + file.getName() + ".failed";
     }
+    boolean readFailed = false;
     try (BufferedReader br = new BufferedReader(new FileReader(file.getAbsolutePath()))) {
       forEachSqlStatement(
           br,
@@ -130,17 +132,22 @@ public class ImportSchemaTable extends AbstractImportSchema {
               failedRecords.add(sql);
             }
           });
-      processSuccessFile();
     } catch (IOException e) {
+      readFailed = true;
       ioTPrinter.println(
           String.format(
               CliMessages.EXCEPTION_SQL_FILE_READ_EXCEPTION_BECAUSE_ARG_1626B867,
               String.valueOf(e.getMessage())));
     }
+    if (!readFailed && failedRecords.isEmpty()) {
+      processSuccessFile();
+      return;
+    }
+    importFailed = true;
     if (!failedRecords.isEmpty()) {
-      FileWriter writer = null;
-      try {
-        writer = new FileWriter(failedFilePath);
+      ioTPrinter.println(
+          String.format(CliMessages.MESSAGE_ARG_IMPORT_COMPLETELY_FAIL_9B6F42FD, file.getPath()));
+      try (FileWriter writer = new FileWriter(failedFilePath)) {
         for (String failedRecord : failedRecords) {
           writer.write(failedRecord + ";\n");
         }
@@ -149,15 +156,6 @@ public class ImportSchemaTable extends AbstractImportSchema {
             String.format(
                 CliMessages.EXCEPTION_CANNOT_DUMP_FAIL_RESULT_BECAUSE_ARG_5C6E82E0,
                 String.valueOf(e.getMessage())));
-      } finally {
-        if (ObjectUtils.isNotEmpty(writer)) {
-          try {
-            writer.flush();
-            writer.close();
-          } catch (IOException e) {
-            ;
-          }
-        }
       }
     }
   }
@@ -207,7 +205,17 @@ public class ImportSchemaTable extends AbstractImportSchema {
           sql.setLength(0);
           hasStatement = false;
         } else {
-          sql.append(token.getText());
+          String text = token.getText();
+          // A matched string or identifier includes both quotes in a single token.
+          if (token.getType() == RelationalSqlLexer.UNRECOGNIZED
+              && ("'".equals(text) || "\"".equals(text) || "`".equals(text))) {
+            throw new IOException(
+                String.format(
+                    CliMessages.EXCEPTION_UNTERMINATED_QUOTE_ARG_AT_LINE_ARG_D26DE017,
+                    text,
+                    token.getLine()));
+          }
+          sql.append(text);
           hasStatement |= token.getChannel() == Token.DEFAULT_CHANNEL;
         }
       }

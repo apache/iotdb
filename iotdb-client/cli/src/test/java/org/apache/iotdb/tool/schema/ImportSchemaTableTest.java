@@ -49,6 +49,41 @@ public class ImportSchemaTableTest {
   }
 
   @Test
+  public void testPrefixedLiteralsAndBackquotedIdentifiersStayIntact() throws IOException {
+    String sql = "SELECT U&'a'';b', X'AB', `a``;b`";
+    assertEquals(List.of(sql), splitStatements(sql + ";"));
+  }
+
+  @Test
+  public void testUnterminatedQuotesEmitNoStatements() {
+    for (String opener : List.of("'", "U&'", "X'", "\"", "`")) {
+      StringReader input = new StringReader("\n" + opener + "one; two");
+      List<String> statements = new ArrayList<>();
+      IOException error =
+          assertThrows(
+              IOException.class,
+              () -> ImportSchemaTable.forEachSqlStatement(input, statements::add));
+      assertEquals(
+          String.format(
+              CliMessages.EXCEPTION_UNTERMINATED_QUOTE_ARG_AT_LINE_ARG_D26DE017,
+              opener.charAt(opener.length() - 1),
+              2),
+          error.getMessage());
+      assertEquals(List.of(), statements);
+    }
+  }
+
+  @Test
+  public void testUnterminatedQuoteDiscardsOnlyIncompleteStatement() {
+    String complete = "SELECT 'one; two'";
+    StringReader input = new StringReader(complete + "; SELECT 'three''; four");
+    List<String> statements = new ArrayList<>();
+    assertThrows(
+        IOException.class, () -> ImportSchemaTable.forEachSqlStatement(input, statements::add));
+    assertEquals(List.of(complete), statements);
+  }
+
+  @Test
   public void testLineAndBlockCommentsKeepSemicolons() throws IOException {
     String create = "-- input; units\nCREATE TABLE t (v /* unit; scale */ INT64 FIELD)";
     assertEquals(List.of(create), splitStatements(create + ";"));
