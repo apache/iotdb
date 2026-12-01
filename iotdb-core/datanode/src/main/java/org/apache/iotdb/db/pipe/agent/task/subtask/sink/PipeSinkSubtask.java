@@ -58,6 +58,8 @@ import org.slf4j.LoggerFactory;
 import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.Queue;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -92,6 +94,12 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
   public static final PipeHeartbeatEvent CRON_HEARTBEAT_EVENT = new PipeHeartbeatEvent(-1, false);
   private final ReentrantLock outputPipeSinkOperationLock = new ReentrantLock();
   private final Queue<CommitterKey> pendingDiscardCommitterKeys = new ConcurrentLinkedQueue<>();
+  private final Queue<ReceiverRuntimeSessionDisposal> pendingReceiverRuntimeSessionDisposals =
+      new ConcurrentLinkedQueue<>();
+  private final Set<ReceiverRuntimeSessionDisposal> queuedReceiverRuntimeSessionDisposals =
+      ConcurrentHashMap.newKeySet();
+  private final AtomicBoolean receiverRuntimeSessionCleanupScheduled = new AtomicBoolean();
+  private final AtomicBoolean outputPipeSinkCloseScheduled = new AtomicBoolean();
 
   public PipeSinkSubtask(
       final String taskID,
@@ -495,9 +503,25 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
   }
 
   private boolean closeOutputPipeSink() throws Exception {
+    if (!outputPipeSinkCloseScheduled.compareAndSet(false, true)) {
+      return false;
+    }
+
+    if (!outputPipeSinkOperationLock.tryLock()) {
+      scheduleOutputPipeSinkClose();
+      return false;
+    }
+
+    if (receiverRuntimeSessionCleanupScheduled.get()
+        || !pendingReceiverRuntimeSessionDisposals.isEmpty()) {
+      outputPipeSinkOperationLock.unlock();
+      scheduleOutputPipeSinkClose();
+      return false;
+    }
+
     if (!isExternalSink) {
-      outputPipeSinkOperationLock.lock();
       try {
+        discardPendingReceiverRuntimeSessionDisposalsUnderLock();
         discardPendingEventsOfPipeUnderLock();
         outputPipeSink.close();
       } finally {
@@ -513,6 +537,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
             () -> {
               outputPipeSinkOperationLock.lock();
               try {
+                discardPendingReceiverRuntimeSessionDisposalsUnderLock();
                 discardPendingEventsOfPipeUnderLock();
                 closeStarted.set(true);
                 outputPipeSink.close();
@@ -524,6 +549,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
             },
             "PipeSinkSubtaskClose-" + getDisplayTaskID());
     closeThread.setDaemon(true);
+    outputPipeSinkOperationLock.unlock();
     closeThread.start();
 
     final long timeoutInMs =
@@ -555,6 +581,38 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
       throw exception.get();
     }
     return true;
+  }
+
+  private void scheduleOutputPipeSinkClose() {
+    final Thread closeThread =
+        new Thread(
+            () -> {
+              outputPipeSinkOperationLock.lock();
+              try {
+                closeOutputPipeSinkUnderLock();
+              } catch (final Exception e) {
+                logOutputPipeSinkCloseFailure(e);
+              } finally {
+                outputPipeSinkOperationLock.unlock();
+              }
+            },
+            "PipeSinkSubtaskClose-" + getDisplayTaskID());
+    closeThread.setDaemon(true);
+    closeThread.start();
+  }
+
+  private void closeOutputPipeSinkUnderLock() throws Exception {
+    discardPendingReceiverRuntimeSessionDisposalsUnderLock();
+    discardPendingEventsOfPipeUnderLock();
+    outputPipeSink.close();
+  }
+
+  private void logOutputPipeSinkCloseFailure(final Exception exception) {
+    LOGGER.info(
+        DataNodePipeMessages.EXCEPTION_OCCURRED_WHEN_CLOSING_PIPE_CONNECTOR_SUBTASK,
+        getDisplayTaskID(),
+        ErrorHandlingCommonUtils.getRootCause(exception).getMessage(),
+        exception);
   }
 
   /**
@@ -615,12 +673,8 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
     }
 
     pendingDiscardCommitterKeys.offer(committerKey);
-    if (isExternalSink) {
-      if (!outputPipeSinkOperationLock.tryLock()) {
-        return;
-      }
-    } else {
-      outputPipeSinkOperationLock.lock();
+    if (!outputPipeSinkOperationLock.tryLock()) {
+      return;
     }
     try {
       discardPendingEventsOfPipeUnderLock();
@@ -637,11 +691,57 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
 
   public void discardReceiverRuntimeSessions(final String pipeName, final long creationTime) {
     if (outputPipeSink instanceof IoTDBSink) {
-      outputPipeSinkOperationLock.lock();
+      final ReceiverRuntimeSessionDisposal disposal =
+          new ReceiverRuntimeSessionDisposal(pipeName, creationTime);
+      if (queuedReceiverRuntimeSessionDisposals.add(disposal)) {
+        pendingReceiverRuntimeSessionDisposals.offer(disposal);
+      }
+      schedulePendingReceiverRuntimeSessionDisposals();
+    }
+  }
+
+  private void schedulePendingReceiverRuntimeSessionDisposals() {
+    if (!receiverRuntimeSessionCleanupScheduled.compareAndSet(false, true)) {
+      return;
+    }
+
+    final Thread cleanupThread =
+        new Thread(
+            () -> {
+              try {
+                outputPipeSinkOperationLock.lock();
+                try {
+                  discardPendingReceiverRuntimeSessionDisposalsUnderLock();
+                } finally {
+                  outputPipeSinkOperationLock.unlock();
+                }
+              } finally {
+                receiverRuntimeSessionCleanupScheduled.set(false);
+                if (!pendingReceiverRuntimeSessionDisposals.isEmpty()) {
+                  schedulePendingReceiverRuntimeSessionDisposals();
+                }
+              }
+            },
+            "PipeSinkSubtaskReceiverSessionCleanup-" + getDisplayTaskID());
+    cleanupThread.setDaemon(true);
+    cleanupThread.start();
+  }
+
+  private void discardPendingReceiverRuntimeSessionDisposalsUnderLock() {
+    ReceiverRuntimeSessionDisposal disposal;
+    while ((disposal = pendingReceiverRuntimeSessionDisposals.poll()) != null) {
       try {
-        ((IoTDBSink) outputPipeSink).discardReceiverRuntimeSessions(pipeName, creationTime);
+        ((IoTDBSink) outputPipeSink)
+            .discardReceiverRuntimeSessions(disposal.pipeName(), disposal.creationTime());
+      } catch (final RuntimeException e) {
+        LOGGER.warn(
+            DataNodePipeMessages
+                .LOG_FAILED_TO_DISCARD_RECEIVER_RUNTIME_SESSIONS_OF_PIPE_ARG_IN_CONNECTOR_SUBTASK_ARG_7C172003,
+            disposal.pipeName(),
+            getDisplayTaskID(),
+            e);
       } finally {
-        outputPipeSinkOperationLock.unlock();
+        queuedReceiverRuntimeSessionDisposals.remove(disposal);
       }
     }
   }
@@ -650,6 +750,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
     if (outputPipeSink instanceof IoTDBSink) {
       outputPipeSinkOperationLock.lock();
       try {
+        discardPendingReceiverRuntimeSessionDisposalsUnderLock();
         ((IoTDBSink) outputPipeSink).registerReceiverRuntimeSessions(pipeName, creationTime);
       } finally {
         outputPipeSinkOperationLock.unlock();
@@ -664,6 +765,8 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
         && committerKey.getRegionId() == event.getRegionId()
         && (committerKey.getRestartTimes() < 0 || committerKey.equals(event.getCommitterKey()));
   }
+
+  private record ReceiverRuntimeSessionDisposal(String pipeName, long creationTime) {}
 
   //////////////////////////// APIs provided for metric framework ////////////////////////////
 

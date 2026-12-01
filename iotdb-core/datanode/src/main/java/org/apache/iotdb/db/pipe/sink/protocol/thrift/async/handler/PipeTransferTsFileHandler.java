@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
+import org.apache.iotdb.commons.pipe.sink.limiter.PipeEndPointRateLimiter;
 import org.apache.iotdb.commons.pipe.sink.limiter.TsFileSendRateLimiter;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.response.PipeTransferFilePieceResp;
 import org.apache.iotdb.commons.utils.RetryUtils;
@@ -257,13 +258,17 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
                         conversionTaskId, sink.shouldAsyncLoadTsFileOnTypeMismatch());
         final TPipeTransferReq req = sink.compressIfNeeded(uncompressedReq);
 
-        pipeName2WeightMap.forEach(
-            (pipePair, weight) ->
-                sink.rateLimitIfNeeded(
-                    pipePair.getLeft(),
-                    pipePair.getRight(),
-                    client.getEndPoint(),
-                    (long) (req.getBody().length * weight)));
+        for (final Map.Entry<Pair<String, Long>, Double> entry : pipeName2WeightMap.entrySet()) {
+          sink.rateLimitIfNeeded(
+              entry.getKey().getLeft(),
+              entry.getKey().getRight(),
+              client.getEndPoint(),
+              (long) (req.getBody().length * entry.getValue()));
+          if (!PipeEndPointRateLimiter.isPipeAlive(
+              entry.getKey().getLeft(), entry.getKey().getRight())) {
+            return;
+          }
+        }
 
         if (!tryTransfer(client, req)) {
           return;
@@ -284,13 +289,17 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
                 currentFile.getName(), position, payload);
     final TPipeTransferReq req = sink.compressIfNeeded(uncompressedReq);
 
-    pipeName2WeightMap.forEach(
-        (pipePair, weight) ->
-            sink.rateLimitIfNeeded(
-                pipePair.getLeft(),
-                pipePair.getRight(),
-                client.getEndPoint(),
-                (long) (req.getBody().length * weight)));
+    for (final Map.Entry<Pair<String, Long>, Double> entry : pipeName2WeightMap.entrySet()) {
+      sink.rateLimitIfNeeded(
+          entry.getKey().getLeft(),
+          entry.getKey().getRight(),
+          client.getEndPoint(),
+          (long) (req.getBody().length * entry.getValue()));
+      if (!PipeEndPointRateLimiter.isPipeAlive(
+          entry.getKey().getLeft(), entry.getKey().getRight())) {
+        return;
+      }
+    }
 
     if (!tryTransfer(client, req)) {
       return;

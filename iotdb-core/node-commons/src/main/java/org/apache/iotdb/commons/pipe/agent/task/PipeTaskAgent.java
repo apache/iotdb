@@ -898,6 +898,23 @@ public abstract class PipeTaskAgent {
   protected abstract Map<Integer, PipeTask> buildPipeTasks(final PipeMeta pipeMetaFromCoordinator)
       throws IllegalPathException;
 
+  protected void dropPipeTasks(
+      final Collection<PipeTask> pipeTasks,
+      final PipeStaticMeta pipeStaticMeta,
+      final long startTime) {
+    final String pipeName = pipeStaticMeta.getPipeName();
+    final long creationTime = pipeStaticMeta.getCreationTime();
+    runPipeTasks(pipeTasks, PipeTask::stop);
+    runPipeTasks(
+        pipeTasks, pipeTask -> pipeTask.discardReceiverRuntimeSessions(pipeName, creationTime));
+    runPipeTasks(pipeTasks, PipeTask::drop);
+    afterDroppedPipeTasks(pipeStaticMeta, !pipeTasks.isEmpty());
+    LOGGER.info(PipeMessages.DROP_ALL_PIPE_TASKS, pipeName, System.currentTimeMillis() - startTime);
+  }
+
+  protected void afterDroppedPipeTasks(
+      final PipeStaticMeta pipeStaticMeta, final boolean hasPipeTasks) {}
+
   /**
    * @return {@code true} if a pipe has indeed been dropped, otherwise {@code false}.
    */
@@ -921,19 +938,11 @@ public abstract class PipeTaskAgent {
       return false;
     }
 
-    // Stop all tasks before discarding receiver runtime sessions. A single pipe task may be
-    // dropped when its region leader changes, while the other tasks of the same pipe are still
-    // running. Receiver runtime sessions can only be discarded after the whole pipe is stopped.
+    final List<PipeTask> droppedPipeTasks = new ArrayList<>(pipeTasks.values());
+
     final long startTime = System.currentTimeMillis();
     runPipeTaskLifecycleWithoutWriteLock(
-        () -> {
-          runPipeTasks(pipeTasks.values(), PipeTask::stop);
-          runPipeTasks(
-              pipeTasks.values(),
-              pipeTask -> pipeTask.discardReceiverRuntimeSessions(pipeName, creationTime));
-          runPipeTasks(pipeTasks.values(), PipeTask::drop);
-        });
-    LOGGER.info(PipeMessages.DROP_ALL_PIPE_TASKS, pipeName, System.currentTimeMillis() - startTime);
+        () -> dropPipeTasks(droppedPipeTasks, existedPipeMeta.getStaticMeta(), startTime));
 
     // Remove pipe meta from pipe meta keeper
     pipeMetaKeeper.removePipeMeta(existedPipeMeta.getStaticMeta());
@@ -966,21 +975,11 @@ public abstract class PipeTaskAgent {
       return false;
     }
 
-    // Stop all tasks before discarding receiver runtime sessions. A single pipe task may be
-    // dropped when its region leader changes, while the other tasks of the same pipe are still
-    // running. Receiver runtime sessions can only be discarded after the whole pipe is stopped.
+    final List<PipeTask> droppedPipeTasks = new ArrayList<>(pipeTasks.values());
+
     final long startTime = System.currentTimeMillis();
     runPipeTaskLifecycleWithoutWriteLock(
-        () -> {
-          runPipeTasks(pipeTasks.values(), PipeTask::stop);
-          runPipeTasks(
-              pipeTasks.values(),
-              pipeTask ->
-                  pipeTask.discardReceiverRuntimeSessions(
-                      pipeName, existedPipeMeta.getStaticMeta().getCreationTime()));
-          runPipeTasks(pipeTasks.values(), PipeTask::drop);
-        });
-    LOGGER.info(PipeMessages.DROP_ALL_PIPE_TASKS, pipeName, System.currentTimeMillis() - startTime);
+        () -> dropPipeTasks(droppedPipeTasks, existedPipeMeta.getStaticMeta(), startTime));
 
     // Remove pipe meta from pipe meta keeper
     pipeMetaKeeper.removePipeMeta(existedPipeMeta.getStaticMeta());
