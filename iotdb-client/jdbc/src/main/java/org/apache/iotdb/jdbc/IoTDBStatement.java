@@ -438,6 +438,9 @@ public class IoTDBStatement implements Statement {
       throw new IoTDBSQLException(e.getMessage(), execResp.getStatus());
     }
 
+    connection.setLastStatementMessage(
+        execResp.getStatus() == null ? null : execResp.getStatus().getMessage());
+
     if (execResp.isSetDatabase()) {
       connection.changeDefaultDatabase(execResp.getDatabase());
     }
