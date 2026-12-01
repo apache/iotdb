@@ -128,6 +128,30 @@ public class PipeHeartbeatParserTest {
   }
 
   @Test
+  public void testParseHeartbeatQueuesRoundEndWithoutPendingMetaChange() {
+    CommonDescriptor.getInstance().getConfig().setSeperatedPipeHeartbeatEnabled(false);
+
+    final ParserTestContext context = createParserTestContext(2);
+    final List<Runnable> pendingProcedures = new ArrayList<>();
+    Mockito.doAnswer(
+            invocation -> {
+              pendingProcedures.add(invocation.getArgument(0));
+              return CompletableFuture.completedFuture(null);
+            })
+        .when(context.procedureSubmitter)
+        .submit(any(Runnable.class));
+
+    context.parser.parseHeartbeat(1, emptyHeartbeat());
+    Assert.assertTrue(pendingProcedures.isEmpty());
+
+    context.parser.parseHeartbeat(2, emptyHeartbeat());
+    Assert.assertEquals(1, pendingProcedures.size());
+    pendingProcedures.get(0).run();
+
+    verify(context.procedureManager, never()).pipeHandleMetaChange(anyBoolean(), anyBoolean());
+  }
+
+  @Test
   public void testParseHeartbeatDoesNotDropRoundEndWhenPreviousMetaChangeIsPending()
       throws Exception {
     CommonDescriptor.getInstance().getConfig().setSeperatedPipeHeartbeatEnabled(false);
