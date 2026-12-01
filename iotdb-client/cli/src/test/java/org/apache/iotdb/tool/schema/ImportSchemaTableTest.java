@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.tool.schema;
 
+import org.apache.iotdb.cli.i18n.CliMessages;
+
 import org.junit.Test;
 
 import java.io.IOException;
@@ -27,6 +29,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 
 public class ImportSchemaTableTest {
 
@@ -57,7 +60,31 @@ public class ImportSchemaTableTest {
   }
 
   @Test
-  public void testStatementsAcrossIntegerIndexLimit() {
+  public void testUnterminatedBlockCommentEmitsNoStatements() {
+    StringReader input = new StringReader("/* paused;\nSELECT 1;");
+    List<String> statements = new ArrayList<>();
+    assertThrows(
+        IOException.class, () -> ImportSchemaTable.forEachSqlStatement(input, statements::add));
+    assertEquals(List.of(), statements);
+  }
+
+  @Test
+  public void testUnterminatedBlockCommentDiscardsIncompleteStatement() {
+    String complete = "SELECT 6 / 2, '/*'";
+    StringReader input = new StringReader(complete + ";\nSELECT 3 /* unfinished");
+    List<String> statements = new ArrayList<>();
+    IOException error =
+        assertThrows(
+            IOException.class, () -> ImportSchemaTable.forEachSqlStatement(input, statements::add));
+    assertEquals(
+        String.format(
+            CliMessages.EXCEPTION_UNTERMINATED_BLOCK_COMMENT_STARTING_AT_LINE_ARG_E08CEA95, 2),
+        error.getMessage());
+    assertEquals(List.of(complete), statements);
+  }
+
+  @Test
+  public void testStatementsAcrossIntegerIndexLimit() throws IOException {
     String drop = "DROP TABLE t";
     String create = "CREATE TABLE t (v INT64 FIELD COMMENT 'intake; exhaust')";
     class NearLimitStream extends ImportSchemaTable.SqlStatementStream {

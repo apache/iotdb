@@ -179,7 +179,7 @@ public class ImportSchemaTable extends AbstractImportSchema {
       super(reader);
     }
 
-    void forEachStatement(Consumer<String> consumer) {
+    void forEachStatement(Consumer<String> consumer) throws IOException {
       RelationalSqlLexer lexer = new RelationalSqlLexer(this);
       // Copy token text before the streaming lexer releases its input buffer.
       lexer.setTokenFactory(new CommonTokenFactory(true));
@@ -187,6 +187,14 @@ public class ImportSchemaTable extends AbstractImportSchema {
       boolean hasStatement = false;
       while (true) {
         Token token = lexer.nextToken();
+        // A closed block comment is a single token. A slash followed by '*' means EOF
+        // was reached without finding its closing delimiter.
+        if (token.getType() == RelationalSqlLexer.SLASH && LA(1) == '*') {
+          throw new IOException(
+              String.format(
+                  CliMessages.EXCEPTION_UNTERMINATED_BLOCK_COMMENT_STARTING_AT_LINE_ARG_E08CEA95,
+                  token.getLine()));
+        }
         if (token.getType() == RelationalSqlLexer.SEMICOLON || token.getType() == Token.EOF) {
           if (hasStatement) {
             consumer.accept(sql.toString());
