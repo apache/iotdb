@@ -579,10 +579,7 @@ public abstract class IoTDBSink implements PipeConnector, PipeConnectorWithEvent
   }
 
   @Override
-  public void close() {
-    // TODO: Not all the limiters should be closed here, but it's fine for now.
-    PIPE_END_POINT_RATE_LIMITER_MAP.clear();
-  }
+  public void close() {}
 
   public TPipeTransferReq compressIfNeeded(TPipeTransferReq req) throws IOException {
     // Explanation for +3: version 1 byte, type 2 bytes
