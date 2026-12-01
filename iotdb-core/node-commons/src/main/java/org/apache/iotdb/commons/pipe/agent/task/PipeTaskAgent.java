@@ -1050,8 +1050,8 @@ public abstract class PipeTaskAgent {
       // task meta so that the meta sync creates and starts the task again instead of keeping it
       // "RUNNING" but dead until the node restarts.
       rollbackPipeTask(consensusGroupId, pipeStaticMeta, e);
-      if (e instanceof Error) {
-        throw (Error) e;
+      if (e instanceof Error error) {
+        throw error;
       }
       return;
     }

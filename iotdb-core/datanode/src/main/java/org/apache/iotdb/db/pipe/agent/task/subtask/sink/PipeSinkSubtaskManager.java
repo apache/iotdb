@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.pipe.agent.task.connection.UnboundedBlockingPend
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.progress.CommitterKey;
 import org.apache.iotdb.commons.pipe.agent.task.progress.PipeEventCommitManager;
+import org.apache.iotdb.commons.pipe.agent.task.subtask.PipeSubtask;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.pipe.config.plugin.configuraion.PipeTaskRuntimeConfiguration;
@@ -53,6 +54,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
@@ -264,8 +266,12 @@ public class PipeSinkSubtaskManager {
 
   private void awaitFirstExecution(final List<PipeSinkSubtaskLifeCycle> lifeCycles) {
     try {
+      final long deadlineNanos =
+          System.nanoTime()
+              + TimeUnit.MILLISECONDS.toNanos(PipeSubtask.getFirstExecutionTimeoutInMs());
       for (final PipeSinkSubtaskLifeCycle lifeCycle : lifeCycles) {
-        lifeCycle.awaitFirstExecution();
+        lifeCycle.awaitFirstExecution(
+            Math.max(0L, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
       }
     } catch (final InterruptedException e) {
       Thread.currentThread().interrupt();

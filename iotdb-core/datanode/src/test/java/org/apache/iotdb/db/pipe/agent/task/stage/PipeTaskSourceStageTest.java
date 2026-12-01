@@ -121,7 +121,7 @@ public class PipeTaskSourceStageTest {
   }
 
   @Test
-  public void testSourceStartErrorRemainsPrimaryWhenCloseAlsoFails() throws Exception {
+  public void testSourceStartErrorRemainsPrimaryAndDropRetriesFailedClose() throws Exception {
     final AssertionError startError = new AssertionError("start failed");
     final AssertionError closeError = new AssertionError("close failed");
     final TestExtractor extractor = new TestExtractor(startError, closeError);
@@ -134,7 +134,7 @@ public class PipeTaskSourceStageTest {
     Assert.assertNull(stage.getEventSupplier().supply());
 
     stage.drop();
-    Assert.assertEquals(1, extractor.closeCount);
+    Assert.assertEquals(2, extractor.closeCount);
   }
 
   @Test
@@ -228,7 +228,7 @@ public class PipeTaskSourceStageTest {
     @Override
     public void close() {
       closeCount++;
-      if (closeError != null) {
+      if (closeError != null && closeCount == 1) {
         throw closeError;
       }
     }

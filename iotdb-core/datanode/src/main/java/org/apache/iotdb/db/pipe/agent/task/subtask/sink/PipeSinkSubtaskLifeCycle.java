@@ -29,6 +29,8 @@ import org.apache.iotdb.pipe.api.event.Event;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.concurrent.TimeUnit;
+
 public class PipeSinkSubtaskLifeCycle implements AutoCloseable {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeSinkSubtaskLifeCycle.class);
@@ -143,6 +145,11 @@ public class PipeSinkSubtaskLifeCycle implements AutoCloseable {
 
   public void awaitFirstExecution() throws InterruptedException {
     subtask.awaitFirstExecution();
+  }
+
+  public void awaitFirstExecution(final long timeout, final TimeUnit timeUnit)
+      throws InterruptedException {
+    subtask.awaitFirstExecution(timeout, timeUnit);
   }
 
   public synchronized void stop() {

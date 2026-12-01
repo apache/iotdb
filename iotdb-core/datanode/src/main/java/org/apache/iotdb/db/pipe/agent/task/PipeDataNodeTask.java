@@ -58,10 +58,9 @@ public class PipeDataNodeTask implements PipeTask {
     this.processorStage = processorStage;
     this.sinkStage = sinkStage;
 
-    if (sourceStage instanceof PipeTaskSourceStage
-        && processorStage instanceof PipeTaskProcessorStage) {
-      ((PipeTaskSourceStage) sourceStage)
-          .setSourceStartedCallback(((PipeTaskProcessorStage) processorStage)::wakeUpWorker);
+    if (sourceStage instanceof PipeTaskSourceStage pipeTaskSourceStage
+        && processorStage instanceof PipeTaskProcessorStage pipeTaskProcessorStage) {
+      pipeTaskSourceStage.setSourceStartedCallback(pipeTaskProcessorStage::wakeUpWorker);
     }
   }
 

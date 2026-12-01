@@ -18,6 +18,7 @@
 
 package org.apache.iotdb.commons.pipe.agent.task.subtask;
 
+import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.pipe.agent.task.execution.PipeSubtaskScheduler;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
@@ -36,6 +37,18 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 public class PipeSubtaskTest {
+
+  @Test
+  public void testFirstExecutionTimeoutTracksDataNodeConnectionTimeout() {
+    final int previousTimeout =
+        CommonDescriptor.getInstance().getConfig().getDnConnectionTimeoutInMS();
+    try {
+      CommonDescriptor.getInstance().getConfig().setDnConnectionTimeoutInMS(12_000);
+      Assert.assertEquals(2_000L, PipeSubtask.getFirstExecutionTimeoutInMs());
+    } finally {
+      CommonDescriptor.getInstance().getConfig().setDnConnectionTimeoutInMS(previousTimeout);
+    }
+  }
 
   @Test
   public void testFirstExecutionSignalIsResetForEachStart() throws Exception {
