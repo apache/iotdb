@@ -40,8 +40,7 @@ public class SubscriptionInfoTopicValidationTest {
 
     try {
       new SubscriptionInfo()
-          .validateBeforeCreatingTopic(
-              new TCreateTopicReq("topic").setTopicAttributes(attributes));
+          .validateBeforeCreatingTopic(new TCreateTopicReq("topic").setTopicAttributes(attributes));
       Assert.fail("Expected duplicate topic attributes to be rejected");
     } catch (final SubscriptionException e) {
       Assert.assertEquals(

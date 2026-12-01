@@ -44,7 +44,8 @@ public class TopicMetaTest {
 
     final TopicMeta topicMeta = new TopicMeta("topic", 1L, attributes);
 
-    Assert.assertEquals("Root.SG.**", topicMeta.getConfig().getAttribute().get(TopicConstant.PATH_KEY));
+    Assert.assertEquals(
+        "Root.SG.**", topicMeta.getConfig().getAttribute().get(TopicConstant.PATH_KEY));
     Assert.assertEquals(
         " Mixed Value ", topicMeta.getConfig().getAttribute().get(" Extension.Option "));
   }
@@ -56,8 +57,7 @@ public class TopicMetaTest {
     final TopicMeta fromByteBuffer = TopicMeta.deserialize(ByteBuffer.wrap(serialized));
 
     Assert.assertEquals(
-        "Root.SG.**",
-        fromInputStream.getConfig().getAttribute().get(TopicConstant.PATH_KEY));
+        "Root.SG.**", fromInputStream.getConfig().getAttribute().get(TopicConstant.PATH_KEY));
     Assert.assertEquals(
         "Root.SG.**", fromByteBuffer.getConfig().getAttribute().get(TopicConstant.PATH_KEY));
   }

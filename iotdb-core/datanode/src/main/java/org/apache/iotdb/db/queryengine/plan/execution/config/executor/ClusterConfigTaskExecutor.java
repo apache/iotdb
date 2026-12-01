@@ -46,6 +46,7 @@ import org.apache.iotdb.commons.executable.ExecutableResource;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.path.PathPatternTree;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.plugin.service.PipePluginClassLoader;
 import org.apache.iotdb.commons.pipe.agent.plugin.service.PipePluginExecutableManager;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
@@ -2116,11 +2117,9 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
                 : new PipeParameters(new HashMap<>(existingConnectorParameters.getAttribute()))
                     .addOrReplaceEquivalentAttributes(updatedConnectorParameters);
         if (alterPipeStatement.isReplaceAllConnectorAttributes()) {
-          PipeDataNodeAgent.plugin()
-              .validateSource(pipeName, connectorParameters.getAttribute());
+          PipeDataNodeAgent.plugin().validateSource(pipeName, connectorParameters.getAttribute());
         } else {
-          PipeDataNodeAgent.plugin()
-              .validateSource(pipeName, connectorParameters.getAttribute());
+          PipeDataNodeAgent.plugin().validateSource(pipeName, connectorParameters.getAttribute());
         }
       }
     } catch (final Exception e) {

@@ -29,7 +29,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -97,7 +96,7 @@ public class PipeSinkConstant {
           return entry.getValue().trim();
         }
       }
-      final String reducedKey = PipeParameters.KeyReducer.reduce(key.toLowerCase(Locale.ROOT));
+      final String reducedKey = reduceParameterKey(key);
       for (final Map.Entry<String, String> entry : parameters.getAttribute().entrySet()) {
         if (entry.getKey() != null
             && reducedKey.equalsIgnoreCase(entry.getKey().trim())
@@ -108,6 +107,16 @@ public class PipeSinkConstant {
       }
     }
     return defaultValue;
+  }
+
+  private static String reduceParameterKey(final String key) {
+    for (final String prefix :
+        Arrays.asList("extractor.", "source.", "processor.", "connector.", "sink.")) {
+      if (key.regionMatches(true, 0, prefix, 0, prefix.length())) {
+        return key.substring(prefix.length());
+      }
+    }
+    return key;
   }
 
   private static String getDefaultConnectorOrSinkName(final PipeParameters parameters) {

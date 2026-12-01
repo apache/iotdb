@@ -48,7 +48,6 @@ import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.DataOutputStream;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.HashMap;
@@ -257,20 +256,36 @@ public class PipeMetaDeSerTest {
   public void testBuiltinParametersAreNormalizedAfterLegacyDeserialization() throws IOException {
     final PipeStaticMeta legacyStaticMeta =
         new PipeStaticMeta("pipe", 1L, new HashMap<>(), new HashMap<>(), new HashMap<>());
-    legacyStaticMeta.getExtractorParameters().getAttribute().put(" EXTRACTOR ", " IOTDB-EXTRACTOR ");
-    legacyStaticMeta.getExtractorParameters().getAttribute().put(" Extractor.Path ", " Root.SG.** ");
+    legacyStaticMeta
+        .getExtractorParameters()
+        .getAttribute()
+        .put(" EXTRACTOR ", " IOTDB-EXTRACTOR ");
+    legacyStaticMeta
+        .getExtractorParameters()
+        .getAttribute()
+        .put(" Extractor.Path ", " Root.SG.** ");
     legacyStaticMeta
         .getProcessorParameters()
         .getAttribute()
-        .put(" PROCESSOR ", BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName().toUpperCase());
+        .put(
+            " PROCESSOR ",
+            BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName().toUpperCase());
     legacyStaticMeta.getProcessorParameters().getAttribute().put(" Processor.Mode ", " ON ");
     legacyStaticMeta
         .getConnectorParameters()
         .getAttribute()
-        .put(" CONNECTOR ", BuiltinPipePlugin.IOTDB_THRIFT_CONNECTOR.getPipePluginName().toUpperCase());
+        .put(
+            " CONNECTOR ",
+            BuiltinPipePlugin.IOTDB_THRIFT_CONNECTOR.getPipePluginName().toUpperCase());
     legacyStaticMeta.getConnectorParameters().getAttribute().put(" Connector.User ", " ROOT ");
-    legacyStaticMeta.getConnectorParameters().getAttribute().put(" Connector.Host ", " NODE.EXAMPLE ");
-    legacyStaticMeta.getConnectorParameters().getAttribute().put(" Connector.Custom.Option ", " Mixed Value ");
+    legacyStaticMeta
+        .getConnectorParameters()
+        .getAttribute()
+        .put(" Connector.Host ", " NODE.EXAMPLE ");
+    legacyStaticMeta
+        .getConnectorParameters()
+        .getAttribute()
+        .put(" Connector.Custom.Option ", " Mixed Value ");
 
     final ByteBuffer serialized = legacyStaticMeta.serialize();
     final PipeStaticMeta fromByteBuffer = PipeStaticMeta.deserialize(serialized.duplicate());
@@ -279,13 +294,15 @@ public class PipeMetaDeSerTest {
     final PipeStaticMeta fromInputStream =
         PipeStaticMeta.deserialize(new ByteArrayInputStream(bytes));
 
-    for (final PipeStaticMeta deserialized : new PipeStaticMeta[] {fromByteBuffer, fromInputStream}) {
+    for (final PipeStaticMeta deserialized :
+        new PipeStaticMeta[] {fromByteBuffer, fromInputStream}) {
       Assert.assertEquals(
           "iotdb-extractor", deserialized.getExtractorParameters().getString("extractor"));
       Assert.assertEquals(
           " Root.SG.** ", deserialized.getExtractorParameters().getString("extractor.path"));
       Assert.assertEquals("on", deserialized.getProcessorParameters().getString("processor.mode"));
-      Assert.assertEquals(" ROOT ", deserialized.getConnectorParameters().getString("connector.user"));
+      Assert.assertEquals(
+          " ROOT ", deserialized.getConnectorParameters().getString("connector.user"));
       Assert.assertEquals(
           " NODE.EXAMPLE ", deserialized.getConnectorParameters().getString("connector.host"));
       Assert.assertEquals(
