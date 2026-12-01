@@ -85,6 +85,9 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
   /** Capacity reserved by a column container on its first materialization. */
   private int preallocatedBlockNum;
 
+  /** Region of this memchunk, used to recompute the pre-allocation hint on every handover. */
+  private final String dataRegionId;
+
   public AlignedWritableMemChunk(List<IMeasurementSchema> schemaList) {
     this(schemaList, EncryptUtils.getEncryptParameter(), null);
   }
@@ -103,6 +106,7 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
       measurementIndexMap.put(schemaList.get(i).getMeasurementName(), i);
       dataTypes.add(schemaList.get(i).getType());
     }
+    this.dataRegionId = dataRegionId;
     this.preallocatedBlockNum = TVList.getDefaultArrayNum(dataRegionId);
     this.list = AlignedTVList.newAlignedList(dataTypes, true, preallocatedBlockNum);
     this.sortedList = new ArrayList<>();
@@ -115,6 +119,7 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
 
   private AlignedWritableMemChunk(
       List<IMeasurementSchema> schemaList, AlignedTVList list, EncryptParameter encryptParameter) {
+    this.dataRegionId = null;
     this.measurementIndexMap = new LinkedHashMap<>();
     this.schemaList = schemaList;
     for (int i = 0; i < schemaList.size(); i++) {
@@ -226,6 +231,8 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     }
     sortedList.add(list);
     this.sortedRowCount += list.rowCount();
+    // Re-resolve the hint for the new list, so a hot reload and the cold-start guard apply here.
+    this.preallocatedBlockNum = TVList.getDefaultArrayNum(dataRegionId);
     this.list =
         AlignedTVList.newAlignedList(new ArrayList<>(dataTypes), true, preallocatedBlockNum);
     this.dataTypes = list.getTsDataTypes();
