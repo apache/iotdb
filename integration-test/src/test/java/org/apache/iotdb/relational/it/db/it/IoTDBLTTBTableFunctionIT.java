@@ -209,16 +209,33 @@ public class IoTDBLTTBTableFunctionIT {
       }
       statement.execute("INSERT INTO hash_input(time, part, seq, value) VALUES " + values);
     }
+    String aggregated =
+        "SELECT part, seq, max(time) AS tm, max(value) AS v FROM hash_input "
+            + "GROUP BY part, seq";
+    // Each window partition contains one row. Adding row_number preserves every (tm, v) point.
+    String ranked =
+        "SELECT part, tm, v, row_number() OVER (PARTITION BY part, seq, v ORDER BY tm) "
+            + "AS rn FROM ("
+            + aggregated
+            + ")";
+    for (String input : new String[] {"SELECT part, tm, v FROM (" + aggregated + ")", ranked}) {
+      tableResultSetEqualTest(
+          "SELECT part, CAST(v_time AS INT64) AS sample_ms, v FROM LTTB(DATA => ("
+              + input
+              + ") PARTITION BY part ORDER BY tm, TIMECOL => 'tm', N => 4) ORDER BY part, sample_ms",
+          new String[] {"part", "sample_ms", "v"},
+          new String[] {
+            "0,1,0,", "0,499,9,", "0,1499,-9,", "0,1999,0,",
+            "1,0,0,", "1,501,9,", "1,1500,-9,", "1,1998,0,"
+          },
+          DATABASE_NAME);
+    }
     tableResultSetEqualTest(
-        "SELECT part, CAST(v_time AS INT64) AS sample_ms, v FROM LTTB("
-            + "DATA => (SELECT part, max(time) AS tm, max(value) AS v FROM hash_input "
-            + "GROUP BY part, seq) PARTITION BY part ORDER BY tm, TIMECOL => 'tm', N => 4) "
-            + "ORDER BY part, sample_ms",
-        new String[] {"part", "sample_ms", "v"},
-        new String[] {
-          "0,1,0,", "0,499,9,", "0,1499,-9,", "0,1999,0,",
-          "1,0,0,", "1,501,9,", "1,1500,-9,", "1,1998,0,"
-        },
+        "SELECT part, count(*) AS samples FROM SAMPLE(DATA => ("
+            + ranked
+            + ") PARTITION BY part ORDER BY tm, N => 4) GROUP BY part ORDER BY part",
+        new String[] {"part", "samples"},
+        new String[] {"0,4,", "1,4,"},
         DATABASE_NAME);
   }
 

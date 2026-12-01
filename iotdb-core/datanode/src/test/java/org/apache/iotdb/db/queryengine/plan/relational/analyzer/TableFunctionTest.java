@@ -1310,34 +1310,31 @@ public class TableFunctionTest {
                 tableFunctionMatcher, group(tableScan("testdb.table1", TABLE1_COLUMNS)))));
   }
 
-  /**
-   * A window partitioned by every tag is planned per region, so each branch below the LTTB ends in
-   * a GroupNode. The branch therefore does not hold a complete partition, and the function has to
-   * run once over the branches merged in order: a CollectNode would interleave the partitions of
-   * different regions, and an LTTB inside the region fragments would sample each region on its own.
-   */
   @Test
   public void testLTTBOverWindowFunctionInputIsMergedInOrder() {
-    PlanTester planTester = new PlanTester();
-    String sql =
+    // The outer partition is a strict subset of the window keys. Sort each branch before merging.
+    assertLttbOverWindowPlan(
         "SELECT * FROM LTTB(DATA => (SELECT time, tag3, s1, row_number() OVER "
             + "(PARTITION BY tag3, tag1, tag2 ORDER BY time) AS rn FROM table1 WHERE time < 100) "
-            + "PARTITION BY tag3 ORDER BY time, TIMECOL => 'time', N => 4)";
-    planTester.createPlan(sql);
+            + "PARTITION BY tag3 ORDER BY time, TIMECOL => 'time', N => 4)",
+        sort(project(node(WindowNode.class, tableScan("testdb.table1")))));
 
-    /*
-     *   fragment 0:   Output - TableFunctionProcessor (lttb) - MergeSort - Exchange, Exchange
-     *   fragments 1-2: Group - Project - Window - DeviceTableScan (one region each)
-     */
+    // Identical partition keys allow a local Group, but LTTB still needs a single merged input.
+    assertLttbOverWindowPlan(
+        "SELECT * FROM LTTB(DATA => (SELECT time, tag1, tag2, tag3, s1, row_number() OVER "
+            + "(PARTITION BY tag3, tag1, tag2 ORDER BY s1) AS rn FROM table1 WHERE time < 100) "
+            + "PARTITION BY (tag3, tag1, tag2) ORDER BY time, TIMECOL => 'time', N => 4)",
+        group(node(WindowNode.class, group(tableScan("testdb.table1")))));
+  }
+
+  private void assertLttbOverWindowPlan(String sql, PlanMatchPattern regionPlan) {
+    PlanTester planTester = new PlanTester();
+    planTester.createPlan(sql);
     assertPlan(
         planTester.getFragmentPlan(0),
         output(node(TableFunctionProcessorNode.class, mergeSort(exchange(), exchange()))));
-    assertPlan(
-        planTester.getFragmentPlan(1),
-        group(project(node(WindowNode.class, tableScan("testdb.table1")))));
-    assertPlan(
-        planTester.getFragmentPlan(2),
-        group(project(node(WindowNode.class, tableScan("testdb.table1")))));
+    assertPlan(planTester.getFragmentPlan(1), regionPlan);
+    assertPlan(planTester.getFragmentPlan(2), regionPlan);
   }
 
   @Test

@@ -75,7 +75,7 @@ import static org.apache.iotdb.db.queryengine.plan.relational.planner.optimizati
  *     <li>GroupNode[PK={tag1,tag2}, OK={}] -> AggregationNode[group={tag1,tag2}]
  *     <li>GroupNode[PK={tag1,tag2}, OK={s1}] -> AggregationNode[preGrouped={tag1,tag2},
  *         group={tag1,tag2,s1}]
- *     <li>GroupNode[PK={tag1}, OK={}] -> TableFunctionNode[partition={tag1,tag2}]
+ *     <li>GroupNode[PK={tag1,tag2}, OK={}] -> TableFunctionNode[partition={tag2,tag1}]
  *   </ul>
  * </ul>
  *
@@ -121,83 +121,57 @@ public class ParallelizeGrouping implements PlanOptimizer {
               .collect(Collectors.toList()));
     }
 
-    /**
-     * We need to make sure: context#partitionKey can be satisfied by the prefix of childOrder.
-     *
-     * <p>When the child exposes exactly the partition keys, the prefix is compared as a column set:
-     * partition columns are identified by their values, so a different writing order still produces
-     * the same partitions. This lets nested set-semantic table functions reuse their input
-     * clustering when the same PARTITION BY columns are listed in a different order. The set
-     * comparison is deliberately limited to this case: for a strict subset the child's partitions
-     * are only a refinement of the required ones, and after a fan-in over unordered sources
-     * (multiple DataRegions, hash aggregation) the subset need not be contiguous in the input.
-     *
-     * <p>Otherwise the prefix is compared positionally, as before.
-     *
-     * <p>The ORDER BY part of the requirement needs no check here. A group node sorts within every
-     * partition run by its full ordering scheme, so the input only has to be clustered; whatever
-     * order rows have inside a partition is re-established locally by the group's own sort.
-     */
-    private void checkPrefixMatch(Context context, List<Symbol> childOrder) {
+    /** A global sort clusters rows by any leading set of its keys. */
+    private void checkSortedPrefix(Context context, List<Symbol> childOrder) {
       if (context.canSkip()) {
         return;
       }
-      int partitionKeyCount = context.partitionKeyCount;
-      if (partitionKeyCount > childOrder.size()) {
-        context.canOptimized = TO_SORT;
-        return;
+      checkPartitioning(
+          context, childOrder.subList(0, Math.min(context.partitionKeyCount, childOrder.size())));
+    }
+
+    /** A stream grouped by (a, b) may contain several disjoint runs of a. */
+    private void checkPartitioning(Context context, List<Symbol> childPartitionKeys) {
+      if (!context.canSkip()) {
+        context.canOptimized =
+            context.getPartitionKeys().equals(ImmutableSet.copyOf(childPartitionKeys))
+                ? ENABLE_PARALLEL
+                : TO_SORT;
       }
-      List<Symbol> requiredPrefix = context.sortKey.getOrderBy().subList(0, partitionKeyCount);
-      List<Symbol> actualPrefix = childOrder.subList(0, partitionKeyCount);
-      boolean sameKeySet =
-          partitionKeyCount == childOrder.size()
-              && ImmutableSet.copyOf(requiredPrefix).equals(ImmutableSet.copyOf(actualPrefix));
-      context.canOptimized =
-          sameKeySet || requiredPrefix.equals(actualPrefix) ? ENABLE_PARALLEL : TO_SORT;
     }
 
     @Override
     public PlanNode visitGroup(GroupNode node, Context context) {
-      // A GroupNode without partition keys is a pure global ordering requirement.
-      if (node.getPartitionKeyCount() == 0) {
-        return new SortNode(
-            node.getPlanNodeId(),
-            node.getChild().accept(this, new Context(null, 0)),
-            node.getOrderingScheme(),
-            false,
-            false);
-      }
-
-      checkPrefixMatch(
-          context, node.getOrderingScheme().getOrderBy().subList(0, node.getPartitionKeyCount()));
-      Context newContext = new Context(node.getOrderingScheme(), node.getPartitionKeyCount());
+      int partitionKeyCount = node.getPartitionKeyCount();
+      Context newContext =
+          new Context(partitionKeyCount == 0 ? null : node.getOrderingScheme(), partitionKeyCount);
       PlanNode child = node.getChild().accept(this, newContext);
-      switch (newContext.canOptimized) {
-        case ENABLE_PARALLEL:
-          GroupNode newNode = (GroupNode) node.clone();
-          newNode.addChild(child);
-          return newNode;
-        case TO_SORT:
-        default:
-          return new SortNode(node.getPlanNodeId(), child, node.getOrderingScheme(), false, false);
+      List<Symbol> orderBy = node.getOrderingScheme().getOrderBy();
+      if (newContext.canOptimized == ENABLE_PARALLEL) {
+        checkPartitioning(context, orderBy.subList(0, partitionKeyCount));
+        GroupNode newNode = (GroupNode) node.clone();
+        newNode.addChild(child);
+        return newNode;
       }
+      checkSortedPrefix(context, orderBy);
+      return new SortNode(node.getPlanNodeId(), child, node.getOrderingScheme(), false, false);
     }
 
     @Override
     public PlanNode visitSort(SortNode node, Context context) {
-      checkPrefixMatch(context, node.getOrderingScheme().getOrderBy());
+      checkSortedPrefix(context, node.getOrderingScheme().getOrderBy());
       return visitPlan(node, context);
     }
 
     @Override
     public PlanNode visitStreamSort(StreamSortNode node, Context context) {
-      checkPrefixMatch(context, node.getOrderingScheme().getOrderBy());
+      checkSortedPrefix(context, node.getOrderingScheme().getOrderBy());
       return visitPlan(node, context);
     }
 
     @Override
     public PlanNode visitTopK(TopKNode node, Context context) {
-      checkPrefixMatch(context, node.getOrderingScheme().getOrderBy());
+      checkSortedPrefix(context, node.getOrderingScheme().getOrderBy());
       return visitPlan(node, context);
     }
 
@@ -232,7 +206,7 @@ public class ParallelizeGrouping implements PlanOptimizer {
         if (!dataOrganizationSpecification.isPresent()) {
           context.canOptimized = TO_SORT;
         } else {
-          checkPrefixMatch(context, dataOrganizationSpecification.get().getPartitionBy());
+          checkPartitioning(context, dataOrganizationSpecification.get().getPartitionBy());
         }
       }
       return visitPlan(node, context);
@@ -253,7 +227,7 @@ public class ParallelizeGrouping implements PlanOptimizer {
         if (!orderingScheme.isPresent()) {
           context.canOptimized = TO_SORT;
         } else {
-          checkPrefixMatch(context, partitionBy);
+          checkPartitioning(context, partitionBy);
         }
       }
       return visitPlan(node, context);
@@ -328,8 +302,7 @@ public class ParallelizeGrouping implements PlanOptimizer {
       if (context.canSkip()) {
         return;
       }
-      Set<Symbol> partitionKeys =
-          ImmutableSet.copyOf(context.sortKey.getOrderBy().subList(0, context.partitionKeyCount));
+      Set<Symbol> partitionKeys = context.getPartitionKeys();
       // A completed aggregation emits each full grouping key once. A hash aggregation can
       // interleave rows sharing only part of that key, even when it is a leading GROUP BY column.
       boolean uniquePartition =
@@ -354,6 +327,10 @@ public class ParallelizeGrouping implements PlanOptimizer {
 
     private boolean canSkip() {
       return sortKey == null || canOptimized != PENDING;
+    }
+
+    private Set<Symbol> getPartitionKeys() {
+      return ImmutableSet.copyOf(sortKey.getOrderBy().subList(0, partitionKeyCount));
     }
   }
 

@@ -172,6 +172,18 @@ public class ParallelizeGroupingTest {
     GroupNode byBothKeys = new GroupNode(new PlanNodeId("groupBoth"), aggregation, ordering, 2);
     assertTrue(optimizeGroup(byBothKeys) instanceof GroupNode);
 
+    // Hash output can visit (A, 1), (B, 1), (A, 2). Grouping each pair leaves A in two runs.
+    GroupNode byKeyAfterPairs =
+        new GroupNode(new PlanNodeId("groupPrefix"), byBothKeys, ordering, 1);
+    assertSame(SortNode.class, optimizeGroup(byKeyAfterPairs).getClass());
+
+    // A full sort of the same pairs does make all rows for A contiguous.
+    SortNode sortedPairs =
+        new SortNode(new PlanNodeId("sortPairs"), aggregation, ordering, false, false);
+    assertTrue(
+        optimizeGroup(new GroupNode(new PlanNodeId("groupSortedPrefix"), sortedPairs, ordering, 1))
+            instanceof GroupNode);
+
     aggregation.setPreGroupedSymbols(ImmutableList.of(key));
     assertTrue(optimizeGroup(byKey) instanceof GroupNode);
   }
