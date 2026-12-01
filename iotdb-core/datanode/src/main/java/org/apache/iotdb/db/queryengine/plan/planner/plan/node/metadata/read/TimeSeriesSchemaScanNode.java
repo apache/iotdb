@@ -35,7 +35,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.component.Ordering;
 import org.apache.ratis.thirdparty.com.google.common.collect.Maps;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -65,8 +65,8 @@ public class TimeSeriesSchemaScanNode extends SchemaQueryScanNode {
       long offset,
       boolean orderByHeat,
       boolean isPrefixPath,
-      @NotNull Map<Integer, Template> templateMap,
-      @NotNull PathPatternTree scope) {
+      @Nonnull Map<Integer, Template> templateMap,
+      @Nonnull PathPatternTree scope) {
     super(id, partialPath, limit, offset, isPrefixPath, scope);
     this.schemaFilter = schemaFilter;
     this.orderByHeat = orderByHeat;
@@ -82,8 +82,8 @@ public class TimeSeriesSchemaScanNode extends SchemaQueryScanNode {
       long offset,
       boolean orderByHeat,
       boolean isPrefixPath,
-      @NotNull Map<Integer, Template> templateMap,
-      @NotNull PathPatternTree scope,
+      @Nonnull Map<Integer, Template> templateMap,
+      @Nonnull PathPatternTree scope,
       Ordering timeseriesOrdering) {
     super(id, partialPath, limit, offset, isPrefixPath, scope);
     this.schemaFilter = schemaFilter;
