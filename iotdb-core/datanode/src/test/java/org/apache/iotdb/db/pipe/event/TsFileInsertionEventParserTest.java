@@ -41,6 +41,10 @@ import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.io.CompactionTsFileWriter;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.constant.CompactionType;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.utils.CompactionTestFileWriter;
+import org.apache.iotdb.db.storageengine.dataregion.modification.DeletionPredicate;
+import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
+import org.apache.iotdb.db.storageengine.dataregion.modification.TableDeletionEntry;
+import org.apache.iotdb.db.storageengine.dataregion.modification.TagPredicate;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResourceStatus;
 import org.apache.iotdb.db.storageengine.load.converter.LoadTsFileDataTypeConverter;
@@ -89,6 +93,8 @@ import java.lang.reflect.Field;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
@@ -119,6 +125,9 @@ public class TsFileInsertionEventParserTest {
   private static final String MANUAL_TABLE_PARSER_PERFORMANCE_TEST =
       "iotdb.table.parser.performance.enabled";
   private static final long BITMAP_TEST_PIPE_MAX_READER_CHUNK_SIZE = 1024 * 1024L;
+
+  private static final int PRUNE_DEVICE_COUNT = 2;
+  private static final int PRUNE_ROW_COUNT = 2000;
 
   private File alignedTsFile;
   private File nonalignedTsFile;
@@ -1171,6 +1180,678 @@ public class TsFileInsertionEventParserTest {
       CommonDescriptor.getInstance()
           .getConfig()
           .setPipeDataStructureTabletRowSize(originalPipeDataStructureTabletRowSize);
+    }
+  }
+
+  @Test
+  public void testTableParserPrunesPagesAndFillsTypedColumns() throws Exception {
+    final int originalPageSizeInByte =
+        TSFileDescriptor.getInstance().getConfig().getPageSizeInByte();
+    final long originalPipeMaxReaderChunkSize =
+        PipeConfig.getInstance().getPipeMaxReaderChunkSize();
+    TSFileDescriptor.getInstance().getConfig().setPageSizeInByte(8 * 1024);
+    CommonDescriptor.getInstance().getConfig().setPipeMaxReaderChunkSize(1024 * 1024L);
+
+    try {
+      generatePruneTableTsFile();
+
+      // The whole file, which means no page is pruned
+      assertTableParserParsedRows(0, PRUNE_ROW_COUNT - 1);
+
+      // A range that only covers the tail of every device, the pages before it should be pruned
+      assertTableParserParsedRows(PRUNE_ROW_COUNT - 200, PRUNE_ROW_COUNT - 1);
+
+      // A range that is in the middle of a page
+      assertTableParserParsedRows(PRUNE_ROW_COUNT / 2, PRUNE_ROW_COUNT / 2 + 10);
+    } finally {
+      TSFileDescriptor.getInstance().getConfig().setPageSizeInByte(originalPageSizeInByte);
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setPipeMaxReaderChunkSize(originalPipeMaxReaderChunkSize);
+    }
+  }
+
+  @Test
+  public void testTableParserAppliesModsWhileCopyingSegments() throws Exception {
+    final int originalPageSizeInByte =
+        TSFileDescriptor.getInstance().getConfig().getPageSizeInByte();
+    final long originalPipeMaxReaderChunkSize =
+        PipeConfig.getInstance().getPipeMaxReaderChunkSize();
+    TSFileDescriptor.getInstance().getConfig().setPageSizeInByte(8 * 1024);
+    CommonDescriptor.getInstance().getConfig().setPipeMaxReaderChunkSize(1024 * 1024L);
+
+    // The mods file must be named after the tsfile, so it can only be written once the tsfile
+    // exists
+    final long deletedFrom = 1000;
+    final long deletedTo = 1200;
+    try {
+      generatePruneTableTsFile();
+      try (final ModificationFile modificationFile =
+          new ModificationFile(ModificationFile.getExclusiveMods(alignedTsFile), false)) {
+        modificationFile.write(
+            new TableDeletionEntry(
+                new DeletionPredicate(
+                    "prune_table",
+                    new TagPredicate.SegmentExactMatch("d0", 1),
+                    Collections.singletonList("s1")),
+                new TimeRange(deletedFrom, deletedTo)));
+      }
+
+      // The s1 column of the first device is deleted in [deletedFrom, deletedTo], but the rows are
+      // kept because s0 is never null
+      assertTableParserParsedRows(0, PRUNE_ROW_COUNT - 1, true, deletedFrom, deletedTo);
+      assertTableParserParsedRows(
+          PRUNE_ROW_COUNT - 400, PRUNE_ROW_COUNT - 1, true, deletedFrom, deletedTo);
+    } finally {
+      TSFileDescriptor.getInstance().getConfig().setPageSizeInByte(originalPageSizeInByte);
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setPipeMaxReaderChunkSize(originalPipeMaxReaderChunkSize);
+    }
+  }
+
+  @Test
+  public void testTableParserCopiesColumnsWhenEveryFieldContainsNulls() throws Exception {
+    final int originalPageSizeInByte =
+        TSFileDescriptor.getInstance().getConfig().getPageSizeInByte();
+    final long originalPipeMaxReaderChunkSize =
+        PipeConfig.getInstance().getPipeMaxReaderChunkSize();
+    TSFileDescriptor.getInstance().getConfig().setPageSizeInByte(8 * 1024);
+    CommonDescriptor.getInstance().getConfig().setPipeMaxReaderChunkSize(1024 * 1024L);
+
+    // Every field of the table may be null, and some rows have no value at all. No row may be
+    // dropped, because a row of a table without mods is kept even when all of its fields are null
+    final int rowCount = 1000;
+    try {
+      alignedTsFile = new File("table-parser-null-fields.tsfile");
+      if (alignedTsFile.exists()) {
+        Assert.assertTrue(alignedTsFile.delete());
+      }
+
+      final List<IMeasurementSchema> schemaList =
+          Arrays.asList(
+              new MeasurementSchema(
+                  "tag0", TSDataType.STRING, TSEncoding.PLAIN, CompressionType.LZ4),
+              new MeasurementSchema("s0", TSDataType.INT64, TSEncoding.PLAIN, CompressionType.LZ4),
+              new MeasurementSchema("s1", TSDataType.INT32, TSEncoding.PLAIN, CompressionType.LZ4),
+              new MeasurementSchema("s2", TSDataType.DOUBLE, TSEncoding.PLAIN, CompressionType.LZ4),
+              new MeasurementSchema("s3", TSDataType.TEXT, TSEncoding.PLAIN, CompressionType.LZ4));
+      final List<String> columnNameList = Arrays.asList("tag0", "s0", "s1", "s2", "s3");
+      final List<TSDataType> dataTypeList =
+          Arrays.asList(
+              TSDataType.STRING,
+              TSDataType.INT64,
+              TSDataType.INT32,
+              TSDataType.DOUBLE,
+              TSDataType.TEXT);
+      final List<ColumnCategory> columnCategoryList =
+          Arrays.asList(
+              ColumnCategory.TAG,
+              ColumnCategory.FIELD,
+              ColumnCategory.FIELD,
+              ColumnCategory.FIELD,
+              ColumnCategory.FIELD);
+
+      try (final TsFileWriter writer = new TsFileWriter(alignedTsFile)) {
+        writer.registerTableSchema(new TableSchema("null_table", schemaList, columnCategoryList));
+        final Tablet tablet =
+            new Tablet("null_table", columnNameList, dataTypeList, columnCategoryList, 128);
+        for (int row = 0; row < rowCount; ++row) {
+          int rowIndex = tablet.getRowSize();
+          if (rowIndex == tablet.getMaxRowNumber()) {
+            writer.writeTable(tablet);
+            tablet.reset();
+            rowIndex = 0;
+          }
+          tablet.addTimestamp(rowIndex, row);
+          tablet.addValue(rowIndex, 0, "d0");
+          tablet.addValue(rowIndex, 1, (long) row);
+          tablet.addValue(rowIndex, 2, row);
+          tablet.addValue(rowIndex, 3, row / 2.0);
+          tablet.addValue(rowIndex, 4, "v" + row);
+          for (int fieldIndex = 0; fieldIndex < 4; ++fieldIndex) {
+            if (isNullCell(row, fieldIndex)) {
+              markNullValue(tablet, rowIndex, fieldIndex + 1);
+            }
+          }
+        }
+        if (tablet.getRowSize() > 0) {
+          writer.writeTable(tablet);
+        }
+      }
+
+      try (final TsFileInsertionEventTableParser parser =
+          new TsFileInsertionEventTableParser(
+              alignedTsFile,
+              new TablePattern(true, null, null),
+              0,
+              rowCount - 1,
+              null,
+              null,
+              null,
+              false)) {
+        final Set<Long> times = new HashSet<>();
+        final Map<String, Map<Long, Boolean>> cells = new HashMap<>();
+        for (final TabletInsertionEvent event : parser.toTabletInsertionEvents()) {
+          final Tablet tablet = ((PipeRawTabletInsertionEvent) event).convertToTablet();
+          final List<String> columnNames = new ArrayList<>();
+          for (final IMeasurementSchema schema : tablet.getSchemas()) {
+            columnNames.add(schema.getMeasurementName());
+          }
+          Assert.assertEquals("tag0", columnNames.get(0));
+
+          for (int rowIndex = 0; rowIndex < tablet.getRowSize(); ++rowIndex) {
+            final long time = tablet.getTimestamp(rowIndex);
+            times.add(time);
+            for (int columnIndex = 1; columnIndex < columnNames.size(); ++columnIndex) {
+              final String columnName = columnNames.get(columnIndex);
+              final int fieldIndex = Integer.parseInt(columnName.substring(1));
+              final Boolean parsedNull = tablet.isNull(rowIndex, columnIndex);
+              Assert.assertNull(
+                  "Every cell must be parsed exactly once.",
+                  cells.computeIfAbsent(columnName, name -> new HashMap<>()).put(time, parsedNull));
+              if (parsedNull) {
+                continue;
+              }
+              switch (fieldIndex) {
+                case 0:
+                  Assert.assertEquals(time, ((long[]) tablet.getValues()[columnIndex])[rowIndex]);
+                  break;
+                case 1:
+                  Assert.assertEquals(
+                      (int) time, ((int[]) tablet.getValues()[columnIndex])[rowIndex]);
+                  break;
+                case 2:
+                  Assert.assertEquals(
+                      time / 2.0, ((double[]) tablet.getValues()[columnIndex])[rowIndex], 0.0);
+                  break;
+                default:
+                  Assert.assertEquals(
+                      "v" + time, String.valueOf(tablet.getValue(rowIndex, columnIndex)));
+                  break;
+              }
+            }
+          }
+        }
+
+        // The rows that have no value at all still reach the tablet
+        Assert.assertEquals(rowCount, times.size());
+        for (int row = 0; row < rowCount; ++row) {
+          Assert.assertTrue(times.contains((long) row));
+        }
+
+        for (final String columnName : Arrays.asList("s0", "s1", "s2", "s3")) {
+          final int fieldIndex = Integer.parseInt(columnName.substring(1));
+          final Map<Long, Boolean> column = cells.get(columnName);
+          Assert.assertNotNull(column);
+          Assert.assertEquals(rowCount, column.size());
+          for (int row = 0; row < rowCount; ++row) {
+            Assert.assertEquals(
+                "Unexpected null mark of " + columnName + " at " + row,
+                Boolean.valueOf(isNullCell(row, fieldIndex)),
+                column.get((long) row));
+          }
+        }
+      }
+    } finally {
+      TSFileDescriptor.getInstance().getConfig().setPageSizeInByte(originalPageSizeInByte);
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setPipeMaxReaderChunkSize(originalPipeMaxReaderChunkSize);
+    }
+  }
+
+  @Test
+  public void testTableParserDropsRowsDeletedByEveryField() throws Exception {
+    final int originalPageSizeInByte =
+        TSFileDescriptor.getInstance().getConfig().getPageSizeInByte();
+    final long originalPipeMaxReaderChunkSize =
+        PipeConfig.getInstance().getPipeMaxReaderChunkSize();
+    TSFileDescriptor.getInstance().getConfig().setPageSizeInByte(8 * 1024);
+    CommonDescriptor.getInstance().getConfig().setPipeMaxReaderChunkSize(1024 * 1024L);
+
+    final int rowCount = 1000;
+    final long allDeletedFrom = 300;
+    final long allDeletedTo = 400;
+    final long oneDeletedFrom = 600;
+    final long oneDeletedTo = 700;
+    try {
+      alignedTsFile = new File("table-parser-mods-all-fields.tsfile");
+      if (alignedTsFile.exists()) {
+        Assert.assertTrue(alignedTsFile.delete());
+      }
+
+      final List<IMeasurementSchema> schemaList =
+          Arrays.asList(
+              new MeasurementSchema(
+                  "tag0", TSDataType.STRING, TSEncoding.PLAIN, CompressionType.LZ4),
+              new MeasurementSchema("s0", TSDataType.INT64, TSEncoding.PLAIN, CompressionType.LZ4),
+              new MeasurementSchema("s1", TSDataType.INT64, TSEncoding.PLAIN, CompressionType.LZ4));
+      final List<String> columnNameList = Arrays.asList("tag0", "s0", "s1");
+      final List<TSDataType> dataTypeList =
+          Arrays.asList(TSDataType.STRING, TSDataType.INT64, TSDataType.INT64);
+      final List<ColumnCategory> columnCategoryList =
+          Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD, ColumnCategory.FIELD);
+
+      try (final TsFileWriter writer = new TsFileWriter(alignedTsFile)) {
+        writer.registerTableSchema(new TableSchema("mods_table", schemaList, columnCategoryList));
+        final Tablet tablet =
+            new Tablet("mods_table", columnNameList, dataTypeList, columnCategoryList, 128);
+        for (int row = 0; row < rowCount; ++row) {
+          int rowIndex = tablet.getRowSize();
+          if (rowIndex == tablet.getMaxRowNumber()) {
+            writer.writeTable(tablet);
+            tablet.reset();
+            rowIndex = 0;
+          }
+          tablet.addTimestamp(rowIndex, row);
+          tablet.addValue(rowIndex, 0, "d0");
+          tablet.addValue(rowIndex, 1, (long) row);
+          tablet.addValue(rowIndex, 2, (long) row * 2);
+        }
+        if (tablet.getRowSize() > 0) {
+          writer.writeTable(tablet);
+        }
+      }
+
+      try (final ModificationFile modificationFile =
+          new ModificationFile(ModificationFile.getExclusiveMods(alignedTsFile), false)) {
+        // Every field of [allDeletedFrom, allDeletedTo] is deleted, so those rows have to be
+        // dropped
+        for (final String measurement : Arrays.asList("s0", "s1")) {
+          modificationFile.write(
+              new TableDeletionEntry(
+                  new DeletionPredicate(
+                      "mods_table",
+                      new TagPredicate.SegmentExactMatch("d0", 1),
+                      Collections.singletonList(measurement)),
+                  new TimeRange(allDeletedFrom, allDeletedTo)));
+        }
+        // Only one field of [oneDeletedFrom, oneDeletedTo] is deleted, so those rows are kept with
+        // a null in that field
+        modificationFile.write(
+            new TableDeletionEntry(
+                new DeletionPredicate(
+                    "mods_table",
+                    new TagPredicate.SegmentExactMatch("d0", 1),
+                    Collections.singletonList("s0")),
+                new TimeRange(oneDeletedFrom, oneDeletedTo)));
+      }
+
+      try (final TsFileInsertionEventTableParser parser =
+          new TsFileInsertionEventTableParser(
+              alignedTsFile,
+              new TablePattern(true, null, null),
+              0,
+              rowCount - 1,
+              null,
+              null,
+              null,
+              true)) {
+        final Set<Long> times = new HashSet<>();
+        final Set<Long> firstFieldTimes = new HashSet<>();
+        final Set<Long> secondFieldTimes = new HashSet<>();
+        for (final TabletInsertionEvent event : parser.toTabletInsertionEvents()) {
+          final Tablet tablet = ((PipeRawTabletInsertionEvent) event).convertToTablet();
+          final List<String> columnNames = new ArrayList<>();
+          for (final IMeasurementSchema schema : tablet.getSchemas()) {
+            columnNames.add(schema.getMeasurementName());
+          }
+          final int firstFieldIndex = columnNames.indexOf("s0");
+          final int secondFieldIndex = columnNames.indexOf("s1");
+
+          for (int rowIndex = 0; rowIndex < tablet.getRowSize(); ++rowIndex) {
+            final long time = tablet.getTimestamp(rowIndex);
+            Assert.assertFalse(
+                "A row deleted by every field must be dropped.",
+                time >= allDeletedFrom && time <= allDeletedTo);
+            times.add(time);
+
+            if (firstFieldIndex >= 0) {
+              if (time >= oneDeletedFrom && time <= oneDeletedTo) {
+                Assert.assertTrue(tablet.isNull(rowIndex, firstFieldIndex));
+              } else {
+                Assert.assertFalse(tablet.isNull(rowIndex, firstFieldIndex));
+                Assert.assertEquals(time, ((long[]) tablet.getValues()[firstFieldIndex])[rowIndex]);
+                Assert.assertTrue(firstFieldTimes.add(time));
+              }
+            }
+            if (secondFieldIndex >= 0) {
+              Assert.assertFalse(tablet.isNull(rowIndex, secondFieldIndex));
+              Assert.assertEquals(
+                  time * 2, ((long[]) tablet.getValues()[secondFieldIndex])[rowIndex]);
+              Assert.assertTrue(secondFieldTimes.add(time));
+            }
+          }
+        }
+
+        Assert.assertEquals(rowCount - (int) (allDeletedTo - allDeletedFrom + 1), times.size());
+        for (int row = 0; row < rowCount; ++row) {
+          Assert.assertEquals(
+              "Unexpected row " + row,
+              row < allDeletedFrom || row > allDeletedTo,
+              times.contains((long) row));
+        }
+        Assert.assertEquals(
+            rowCount
+                - (int) (allDeletedTo - allDeletedFrom + 1)
+                - (int) (oneDeletedTo - oneDeletedFrom + 1),
+            firstFieldTimes.size());
+        Assert.assertEquals(
+            rowCount - (int) (allDeletedTo - allDeletedFrom + 1), secondFieldTimes.size());
+      }
+    } finally {
+      TSFileDescriptor.getInstance().getConfig().setPageSizeInByte(originalPageSizeInByte);
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setPipeMaxReaderChunkSize(originalPipeMaxReaderChunkSize);
+    }
+  }
+
+  /** Every field of the table is null on every tenth row, and one field in seven is null. */
+  private static boolean isNullCell(final int time, final int fieldIndex) {
+    return time % 10 == 0 || (time + fieldIndex) % 7 == 0;
+  }
+
+  @Test
+  public void testTableParserParsesRowsWhenEveryFieldMayBeNull() throws Exception {
+    final long originalPipeMaxReaderChunkSize =
+        PipeConfig.getInstance().getPipeMaxReaderChunkSize();
+    CommonDescriptor.getInstance().getConfig().setPipeMaxReaderChunkSize(1024 * 1024L);
+
+    // Every row has exactly one non-null field. The rows of a table without mods are never dropped,
+    // not even when all of their fields are null, so every cell has to reach the tablet exactly
+    // once
+    final int rowCount = 1000;
+    try {
+      alignedTsFile = new File("table-parser-sparse-fields.tsfile");
+      if (alignedTsFile.exists()) {
+        Assert.assertTrue(alignedTsFile.delete());
+      }
+
+      final List<IMeasurementSchema> schemaList =
+          Arrays.asList(
+              new MeasurementSchema(
+                  "tag0", TSDataType.STRING, TSEncoding.PLAIN, CompressionType.LZ4),
+              new MeasurementSchema("s0", TSDataType.INT64, TSEncoding.PLAIN, CompressionType.LZ4),
+              new MeasurementSchema("s1", TSDataType.INT64, TSEncoding.PLAIN, CompressionType.LZ4));
+      final List<String> columnNameList = Arrays.asList("tag0", "s0", "s1");
+      final List<TSDataType> dataTypeList =
+          Arrays.asList(TSDataType.STRING, TSDataType.INT64, TSDataType.INT64);
+      final List<ColumnCategory> columnCategoryList =
+          Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD, ColumnCategory.FIELD);
+
+      try (final TsFileWriter writer = new TsFileWriter(alignedTsFile)) {
+        writer.registerTableSchema(new TableSchema("sparse_table", schemaList, columnCategoryList));
+        final Tablet tablet =
+            new Tablet("sparse_table", columnNameList, dataTypeList, columnCategoryList, 256);
+        for (int row = 0; row < rowCount; ++row) {
+          int rowIndex = tablet.getRowSize();
+          if (rowIndex == tablet.getMaxRowNumber()) {
+            writer.writeTable(tablet);
+            tablet.reset();
+            rowIndex = 0;
+          }
+          tablet.addTimestamp(rowIndex, row);
+          tablet.addValue(rowIndex, 0, "d0");
+          tablet.addValue(rowIndex, 1, (long) row);
+          tablet.addValue(rowIndex, 2, (long) row);
+          markNullValue(tablet, rowIndex, row % 2 == 0 ? 1 : 2);
+        }
+        if (tablet.getRowSize() > 0) {
+          writer.writeTable(tablet);
+        }
+      }
+
+      try (final TsFileInsertionEventTableParser parser =
+          new TsFileInsertionEventTableParser(
+              alignedTsFile,
+              new TablePattern(true, null, null),
+              0,
+              rowCount - 1,
+              null,
+              null,
+              null,
+              false)) {
+        // The parser may split the fields of one chunk group into tablets that only contain a
+        // subset
+        // of them, and a row is kept as soon as one of its fields is not deleted by the mods, even
+        // when that field is null. Therefore the values are collected per field and per time
+        final Set<Long> firstFieldTimes = new HashSet<>();
+        final Set<Long> secondFieldTimes = new HashSet<>();
+        final Iterator<TabletInsertionEvent> iterator = parser.toTabletInsertionEvents().iterator();
+        while (iterator.hasNext()) {
+          final Tablet tablet = ((PipeRawTabletInsertionEvent) iterator.next()).convertToTablet();
+          final List<String> columnNames = new ArrayList<>();
+          for (final IMeasurementSchema schema : tablet.getSchemas()) {
+            columnNames.add(schema.getMeasurementName());
+          }
+          final int longColumnIndex = columnNames.indexOf("s0");
+          final int secondLongColumnIndex = columnNames.indexOf("s1");
+          Assert.assertTrue(longColumnIndex >= 0 || secondLongColumnIndex >= 0);
+
+          for (int rowIndex = 0; rowIndex < tablet.getRowSize(); ++rowIndex) {
+            final long time = tablet.getTimestamp(rowIndex);
+            if (longColumnIndex >= 0 && !tablet.isNull(rowIndex, longColumnIndex)) {
+              // s0 is only filled on the odd rows
+              Assert.assertEquals(time, ((long[]) tablet.getValues()[longColumnIndex])[rowIndex]);
+              Assert.assertTrue(firstFieldTimes.add(time));
+            }
+            if (secondLongColumnIndex >= 0 && !tablet.isNull(rowIndex, secondLongColumnIndex)) {
+              // s1 is only filled on the even rows
+              Assert.assertEquals(
+                  time, ((long[]) tablet.getValues()[secondLongColumnIndex])[rowIndex]);
+              Assert.assertTrue(secondFieldTimes.add(time));
+            }
+          }
+        }
+
+        // Every value of the file must be parsed exactly once, in its own column
+        Assert.assertEquals(rowCount / 2, firstFieldTimes.size());
+        Assert.assertEquals(rowCount / 2, secondFieldTimes.size());
+        for (long time = 0; time < rowCount; ++time) {
+          Assert.assertEquals(time % 2 == 1, firstFieldTimes.contains(time));
+          Assert.assertEquals(time % 2 == 0, secondFieldTimes.contains(time));
+        }
+      }
+    } finally {
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setPipeMaxReaderChunkSize(originalPipeMaxReaderChunkSize);
+    }
+  }
+
+  /**
+   * Generates a tsfile whose pages are small enough to be pruned, with one tag column, one field
+   * that is never null and three fields that are null every 3, 7 and 5 rows.
+   */
+  private void generatePruneTableTsFile() throws Exception {
+    alignedTsFile = new File("table-parser-page-pruning.tsfile");
+    if (alignedTsFile.exists()) {
+      Assert.assertTrue(alignedTsFile.delete());
+    }
+
+    final List<IMeasurementSchema> schemaList =
+        Arrays.asList(
+            new MeasurementSchema("tag0", TSDataType.STRING, TSEncoding.PLAIN, CompressionType.LZ4),
+            new MeasurementSchema("s0", TSDataType.INT64, TSEncoding.PLAIN, CompressionType.LZ4),
+            new MeasurementSchema("s1", TSDataType.INT32, TSEncoding.PLAIN, CompressionType.LZ4),
+            new MeasurementSchema("s2", TSDataType.DOUBLE, TSEncoding.PLAIN, CompressionType.LZ4),
+            new MeasurementSchema("s3", TSDataType.TEXT, TSEncoding.PLAIN, CompressionType.LZ4));
+    final List<String> columnNameList = Arrays.asList("tag0", "s0", "s1", "s2", "s3");
+    final List<TSDataType> dataTypeList =
+        Arrays.asList(
+            TSDataType.STRING,
+            TSDataType.INT64,
+            TSDataType.INT32,
+            TSDataType.DOUBLE,
+            TSDataType.TEXT);
+    final List<ColumnCategory> columnCategoryList =
+        Arrays.asList(
+            ColumnCategory.TAG,
+            ColumnCategory.FIELD,
+            ColumnCategory.FIELD,
+            ColumnCategory.FIELD,
+            ColumnCategory.FIELD);
+
+    try (final TsFileWriter writer = new TsFileWriter(alignedTsFile)) {
+      writer.registerTableSchema(new TableSchema("prune_table", schemaList, columnCategoryList));
+      for (int deviceIndex = 0; deviceIndex < PRUNE_DEVICE_COUNT; ++deviceIndex) {
+        final Tablet tablet =
+            new Tablet("prune_table", columnNameList, dataTypeList, columnCategoryList, 512);
+        for (int row = 0; row < PRUNE_ROW_COUNT; ++row) {
+          int rowIndex = tablet.getRowSize();
+          if (rowIndex == tablet.getMaxRowNumber()) {
+            writer.writeTable(tablet);
+            tablet.reset();
+            rowIndex = 0;
+          }
+          tablet.addTimestamp(rowIndex, row);
+          tablet.addValue(rowIndex, 0, "d" + deviceIndex);
+          tablet.addValue(rowIndex, 1, (long) deviceIndex * 1000000L + row);
+          tablet.addValue(rowIndex, 2, row);
+          tablet.addValue(rowIndex, 3, row / 2.0);
+          tablet.addValue(rowIndex, 4, "text-" + deviceIndex + "-" + row);
+          if (row % 3 == 0) {
+            markNullValue(tablet, rowIndex, 2);
+          }
+          if (row % 7 == 0) {
+            markNullValue(tablet, rowIndex, 3);
+          }
+          if (row % 5 == 0) {
+            markNullValue(tablet, rowIndex, 4);
+          }
+        }
+        if (tablet.getRowSize() > 0) {
+          writer.writeTable(tablet);
+        }
+      }
+    }
+  }
+
+  private static void markNullValue(
+      final Tablet tablet, final int rowIndex, final int columnIndex) {
+    BitMap[] bitMaps = tablet.getBitMaps();
+    if (Objects.isNull(bitMaps)) {
+      bitMaps = new BitMap[tablet.getSchemas().size()];
+      tablet.setBitMaps(bitMaps);
+    }
+    if (Objects.isNull(bitMaps[columnIndex])) {
+      bitMaps[columnIndex] = new BitMap(tablet.getMaxRowNumber());
+    }
+    bitMaps[columnIndex].mark(rowIndex);
+  }
+
+  private void assertTableParserParsedRows(final long startTime, final long endTime)
+      throws Exception {
+    assertTableParserParsedRows(startTime, endTime, false, -1, -1);
+  }
+
+  /**
+   * Parses the tsfile of {@link #generatePruneTableTsFile()} and checks every cell of every tablet.
+   *
+   * @param isWithMod whether the mods of the tsfile are applied
+   * @param deletedFrom the first time of the range deleted on the s1 column of the first device, or
+   *     a negative value if nothing is deleted
+   * @param deletedTo the last time of the range deleted on the s1 column of the first device
+   */
+  private void assertTableParserParsedRows(
+      final long startTime,
+      final long endTime,
+      final boolean isWithMod,
+      final long deletedFrom,
+      final long deletedTo)
+      throws Exception {
+    final Map<Integer, Set<Long>> denseFieldTimes = new HashMap<>();
+    try (final TsFileInsertionEventTableParser parser =
+        new TsFileInsertionEventTableParser(
+            alignedTsFile,
+            new TablePattern(true, null, null),
+            startTime,
+            endTime,
+            null,
+            null,
+            null,
+            isWithMod)) {
+      final Iterator<TabletInsertionEvent> iterator = parser.toTabletInsertionEvents().iterator();
+      while (iterator.hasNext()) {
+        final Tablet tablet = ((PipeRawTabletInsertionEvent) iterator.next()).convertToTablet();
+        Assert.assertTrue(tablet.getRowSize() > 0);
+        Assert.assertTrue(tablet.getRowSize() <= tablet.getMaxRowNumber());
+
+        // The parser may split one table into tablets that only contain a subset of the fields
+        final List<String> columnNames = new ArrayList<>();
+        for (final IMeasurementSchema schema : tablet.getSchemas()) {
+          columnNames.add(schema.getMeasurementName());
+        }
+        final int tagColumnIndex = columnNames.indexOf("tag0");
+        final int longColumnIndex = columnNames.indexOf("s0");
+        final int intColumnIndex = columnNames.indexOf("s1");
+        final int doubleColumnIndex = columnNames.indexOf("s2");
+        final int textColumnIndex = columnNames.indexOf("s3");
+        Assert.assertEquals(0, tagColumnIndex);
+        Assert.assertTrue(
+            longColumnIndex >= 0
+                || intColumnIndex >= 0
+                || doubleColumnIndex >= 0
+                || textColumnIndex >= 0);
+
+        for (int rowIndex = 0; rowIndex < tablet.getRowSize(); ++rowIndex) {
+          final long time = tablet.getTimestamp(rowIndex);
+          Assert.assertTrue(time >= startTime);
+          Assert.assertTrue(time <= endTime);
+
+          final int deviceIndex =
+              Integer.parseInt(
+                  String.valueOf(tablet.getValue(rowIndex, tagColumnIndex)).substring(1));
+
+          if (longColumnIndex >= 0) {
+            Assert.assertFalse(tablet.isNull(rowIndex, longColumnIndex));
+            Assert.assertEquals(
+                deviceIndex * 1000000L + time,
+                ((long[]) tablet.getValues()[longColumnIndex])[rowIndex]);
+            denseFieldTimes.computeIfAbsent(deviceIndex, index -> new HashSet<>()).add(time);
+          }
+          if (intColumnIndex >= 0) {
+            if (deviceIndex == 0 && deletedFrom >= 0 && time >= deletedFrom && time <= deletedTo) {
+              Assert.assertTrue(tablet.isNull(rowIndex, intColumnIndex));
+            } else if (time % 3 == 0) {
+              Assert.assertTrue(tablet.isNull(rowIndex, intColumnIndex));
+            } else {
+              Assert.assertEquals(time, ((int[]) tablet.getValues()[intColumnIndex])[rowIndex]);
+            }
+          }
+          if (doubleColumnIndex >= 0) {
+            if (time % 7 == 0) {
+              Assert.assertTrue(tablet.isNull(rowIndex, doubleColumnIndex));
+            } else {
+              Assert.assertEquals(
+                  time / 2.0, ((double[]) tablet.getValues()[doubleColumnIndex])[rowIndex], 0.0);
+            }
+          }
+          if (textColumnIndex >= 0) {
+            if (time % 5 == 0) {
+              Assert.assertTrue(tablet.isNull(rowIndex, textColumnIndex));
+            } else {
+              Assert.assertEquals(
+                  "text-" + deviceIndex + "-" + time,
+                  String.valueOf(tablet.getValue(rowIndex, textColumnIndex)));
+            }
+          }
+        }
+      }
+    }
+
+    // The field that is never null must report every requested row of every device exactly once
+    final long expectedRowCountPerDevice = Math.min(endTime, PRUNE_ROW_COUNT - 1) - startTime + 1;
+    Assert.assertEquals(PRUNE_DEVICE_COUNT, denseFieldTimes.size());
+    for (int deviceIndex = 0; deviceIndex < PRUNE_DEVICE_COUNT; ++deviceIndex) {
+      final Set<Long> times = denseFieldTimes.get(deviceIndex);
+      Assert.assertNotNull(times);
+      Assert.assertEquals(expectedRowCountPerDevice, times.size());
+      for (long time = startTime; time < startTime + expectedRowCountPerDevice; ++time) {
+        Assert.assertTrue(times.contains(time));
+      }
     }
   }
 

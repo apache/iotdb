@@ -19,7 +19,6 @@
 
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.table;
 
-import org.apache.iotdb.calc.utils.TypeServices;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
 import org.apache.iotdb.commons.path.PatternTreeMap;
 import org.apache.iotdb.db.exception.load.LoadRuntimeOutOfMemoryException;
@@ -27,6 +26,7 @@ import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils.TabletStringInternPool;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.table.TableTabletColumnWriter.ColumnCopier;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
@@ -43,16 +43,15 @@ import org.apache.tsfile.file.metadata.MetadataIndexNode;
 import org.apache.tsfile.file.metadata.TableSchema;
 import org.apache.tsfile.file.metadata.TsFileMetadata;
 import org.apache.tsfile.read.TsFileSequenceReader;
-import org.apache.tsfile.read.common.BatchData;
 import org.apache.tsfile.read.common.Chunk;
-import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.controller.IMetadataQuerier;
 import org.apache.tsfile.read.controller.MetadataQuerierByFileImpl;
+import org.apache.tsfile.read.filter.basic.Filter;
+import org.apache.tsfile.read.filter.factory.TimeFilterApi;
 import org.apache.tsfile.read.reader.IChunkReader;
 import org.apache.tsfile.read.reader.chunk.TableChunkReader;
-import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.Pair;
-import org.apache.tsfile.utils.TsPrimitiveType;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
@@ -67,6 +66,14 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Predicate;
 
+/**
+ * Iterates over the tablets of the tables of a TsFile, one tablet at a time.
+ *
+ * <p>The iterator only drives the traversal: it walks the table schemas, the devices and the chunk
+ * groups, reserves the memory of the chunks and of the decoded pages, and creates a tablet whenever
+ * the table, the device or the chunk group changes. Reading the pages is delegated to {@link
+ * TablePageCursor} and filling the tablets to {@link TableTabletColumnWriter}.
+ */
 public class TsFileInsertionEventTableParserTabletIterator
     implements Iterator<Tablet>, AutoCloseable {
 
@@ -90,15 +97,20 @@ public class TsFileInsertionEventTableParserTabletIterator
   // mods entry
   private final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications;
 
-  // Used to read tsfile data
+  // Reads the pages of the current chunk group and fills the tablets column by column
   private IChunkReader chunkReader;
-  private BatchData batchData;
+  private final TablePageCursor pageCursor;
+  private final TableTabletColumnWriter columnWriter = new TableTabletColumnWriter();
   private Tablet pendingTabletAfterMemoryPressure;
+
+  // Pushes the time range down to the chunk reader, so that pages that do not overlap with the
+  // time range are never decompressed
+  private final Filter timeFilter;
+  private final boolean hasMods;
 
   // Record the metadata information of the currently read Table
   private Iterator<Pair<IDeviceID, MetadataIndexNode>> deviceMetaIterator;
   private Iterator<AbstractAlignedChunkMetadata> chunkMetadataList;
-  private Iterator<IChunkMetadata> chunkMetadata;
   private IDeviceID pendingDeviceID;
   private List<AbstractAlignedChunkMetadata> pendingAlignedChunkMetadataList;
   private AbstractAlignedChunkMetadata currentChunkMetadata;
@@ -138,6 +150,12 @@ public class TsFileInsertionEventTableParserTabletIterator
     this.startTime = startTime;
     this.endTime = endTime;
     this.modifications = modifications;
+    this.hasMods = modifications != null && !modifications.isEmpty();
+    this.timeFilter =
+        startTime == Long.MIN_VALUE && endTime == Long.MAX_VALUE
+            ? null
+            : TimeFilterApi.between(startTime, endTime);
+    this.pageCursor = new TablePageCursor(startTime, endTime);
 
     this.reader = tsFileSequenceReader;
     this.metadataQuerier = new MetadataQuerierByFileImpl(reader);
@@ -176,16 +194,11 @@ public class TsFileInsertionEventTableParserTabletIterator
       while (true) {
         switch (state) {
           case CHECK_DATA:
-            if (batchData != null && batchData.hasCurrent()) {
+            if (pageCursor.hasCurrentRow()) {
               return true;
             }
           case INIT_DATA:
-            if (chunkReader != null && chunkReader.hasNextSatisfiedPage()) {
-              batchData = chunkReader.nextPageData();
-              final long size = PipeMemoryWeightUtil.calculateBatchDataRamBytesUsed(batchData);
-              if (allocatedMemoryBlockForBatchData.getMemoryUsageInBytes() < size) {
-                allocatedMemoryBlockForBatchData.forceResize(size);
-              }
+            if (chunkReader != null && loadNextBlock()) {
               state = State.CHECK_DATA;
               break;
             }
@@ -317,47 +330,59 @@ public class TsFileInsertionEventTableParserTabletIterator
     Tablet tablet = pendingTabletAfterMemoryPressure;
     pendingTabletAfterMemoryPressure = null;
 
+    ColumnCopier[] copiers = tablet == null ? null : columnWriter.resolveCopiers(tablet);
+
     boolean isFirstRow = tablet == null;
     while (hasNext() && (isFirstRow || (isSameTableName && isSameDeviceID))) {
-      if (batchData.currentTime() >= startTime && batchData.currentTime() <= endTime) {
-        if (isFirstRow) {
-          // Record the name of the table when the tablet is started. Different table data cannot be
-          // in the same tablet.
-          isSameTableName = true;
-          isSameDeviceID = true;
+      if (isFirstRow) {
+        // Record the name of the table when the tablet is started. Different table data cannot be
+        // in the same tablet.
+        isSameTableName = true;
+        isSameDeviceID = true;
 
-          // Calculate row count and memory size of the tablet based on the first row
-          final Pair<Integer, Integer> rowCountAndMemorySize =
-              PipeMemoryWeightUtil.calculateTabletRowCountAndMemory(batchData);
-          if (allocatedMemoryBlockForTablet.getMemoryUsageInBytes()
-              < rowCountAndMemorySize.getRight()) {
-            allocatedMemoryBlockForTablet.forceResize(rowCountAndMemorySize.getRight());
-          }
-
-          tablet =
-              new Tablet(
-                  tableName,
-                  new ArrayList<>(measurementList),
-                  new ArrayList<>(dataTypeList),
-                  new ArrayList<>(columnTypes),
-                  rowCountAndMemorySize.getLeft());
-          pendingTabletAfterMemoryPressure = tablet;
-          isFirstRow = false;
-        }
-        final int rowIndex = tablet.getRowSize();
-        if (rowIndex >= tablet.getMaxRowNumber()) {
-          break;
+        // Calculate row count and memory size of the tablet based on the row being parsed
+        final Pair<Integer, Integer> rowCountAndMemorySize =
+            PipeMemoryWeightUtil.calculateTabletRowCountAndMemory(
+                pageCursor.valueColumns(), pageCursor.currentIndex(), pageCursor.remainingRows());
+        if (allocatedMemoryBlockForTablet.getMemoryUsageInBytes()
+            < rowCountAndMemorySize.getRight()) {
+          allocatedMemoryBlockForTablet.forceResize(rowCountAndMemorySize.getRight());
         }
 
-        if (fillMeasurementValueColumns(batchData, tablet, rowIndex)) {
-          fillDeviceIdColumns(deviceID, tablet, rowIndex);
-          PipeTabletUtils.putTimestamp(tablet, rowIndex, batchData.currentTime());
-        }
+        tablet =
+            new Tablet(
+                tableName,
+                new ArrayList<>(measurementList),
+                new ArrayList<>(dataTypeList),
+                new ArrayList<>(columnTypes),
+                rowCountAndMemorySize.getLeft());
+        copiers = columnWriter.resolveCopiers(tablet);
+        // The device id columns are identical for all the rows of the tablet, so they are filled
+        // once instead of row by row
+        columnWriter.fillDeviceIdColumns(deviceID, tablet, dataTypeList, deviceIdSize);
+        pendingTabletAfterMemoryPressure = tablet;
+        isFirstRow = false;
       }
 
-      if (batchData != null) {
-        batchData.next();
+      final int rowIndex = tablet.getRowSize();
+      if (rowIndex >= tablet.getMaxRowNumber()) {
+        break;
       }
+
+      // The rows of a segment are copied column by column in one sequential pass whenever they
+      // cannot be dropped, no matter whether they contain nulls
+      final int segmentSize =
+          Math.min(pageCursor.remainingRows(), tablet.getMaxRowNumber() - rowIndex);
+      pageCursor.advance(
+          columnWriter.appendSegment(
+              pageCursor,
+              tablet,
+              copiers,
+              deviceIdSize,
+              hasMods,
+              modsInfoList,
+              rowIndex,
+              segmentSize));
     }
 
     if (isFirstRow) {
@@ -367,6 +392,18 @@ public class TsFileInsertionEventTableParserTabletIterator
     PipeTabletUtils.compactBitMaps(tablet);
     pendingTabletAfterMemoryPressure = null;
     return tablet;
+  }
+
+  private boolean loadNextBlock() throws IOException {
+    final TsBlock block = pageCursor.loadNextBlock(chunkReader, dataTypeList, deviceIdSize);
+    if (block == null) {
+      return false;
+    }
+    final long size = PipeMemoryWeightUtil.calculateTsBlockRamBytesUsed(block);
+    if (allocatedMemoryBlockForBatchData.getMemoryUsageInBytes() < size) {
+      allocatedMemoryBlockForBatchData.forceResize(size);
+    }
+    return true;
   }
 
   private void initChunkReader(final AbstractAlignedChunkMetadata alignedChunkMetadata)
@@ -455,12 +492,7 @@ public class TsFileInsertionEventTableParserTabletIterator
         hasSelectedField = true;
       }
     } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
-      valueChunkList.forEach(
-          chunk -> {
-            if (chunk != null) {
-              chunk.close();
-            }
-          });
+      closeChunks(valueChunkList);
       // The current field subset has not been published to a chunk reader yet. Restart that subset
       // from the same offset after memory pressure is relieved. Remove fields appended before the
       // failed reservation as well; otherwise the retry would expose duplicate columns in the
@@ -471,12 +503,7 @@ public class TsFileInsertionEventTableParserTabletIterator
       offset = initialOffset;
       throw e;
     } catch (IOException | RuntimeException | Error failure) {
-      valueChunkList.forEach(
-          chunk -> {
-            if (chunk != null) {
-              chunk.close();
-            }
-          });
+      closeChunks(valueChunkList);
       throw failure;
     }
 
@@ -486,7 +513,7 @@ public class TsFileInsertionEventTableParserTabletIterator
 
     if (!hasSelectedField) {
       this.chunkReader = null;
-      this.batchData = null;
+      pageCursor.reset();
       return;
     }
 
@@ -497,14 +524,25 @@ public class TsFileInsertionEventTableParserTabletIterator
             timeChunk.getDeleteIntervalList(),
             timeChunk.getChunkStatistic(),
             timeChunk.getEncryptParam());
-    this.chunkReader = new TableChunkReader(retainedTimeChunk, valueChunkList, null);
+    // The time filter lets the chunk reader skip the pages that do not overlap the time range
+    this.chunkReader = new TableChunkReader(retainedTimeChunk, valueChunkList, timeFilter);
+    pageCursor.reset();
     this.modsInfoList =
         ModsOperationUtil.initializeMeasurementMods(deviceID, measurementList, modifications, true);
+  }
+
+  private static void closeChunks(final List<Chunk> chunks) {
+    for (final Chunk chunk : chunks) {
+      if (chunk != null) {
+        chunk.close();
+      }
+    }
   }
 
   private void closeChunkReader() throws IOException {
     IChunkReader previous = chunkReader;
     chunkReader = null;
+    pageCursor.reset();
     if (previous != null) {
       previous.close();
     }
@@ -556,63 +594,5 @@ public class TsFileInsertionEventTableParserTabletIterator
       tabletStringInternPool.intern((MeasurementSchema) schema);
     }
     return tabletStringInternPool.intern(schema.getMeasurementName());
-  }
-
-  private boolean fillMeasurementValueColumns(
-      final BatchData data, final Tablet tablet, final int rowIndex) {
-    final TsPrimitiveType[] primitiveTypes =
-        Objects.nonNull(data.getVector()) ? data.getVector() : new TsPrimitiveType[0];
-    boolean needFillTime = false;
-    boolean hasNonDeletedField = dataTypeList.size() == deviceIdSize;
-
-    for (int i = deviceIdSize, size = dataTypeList.size(); i < size; i++) {
-      final TSDataType dataType = dataTypeList.get(i);
-      final TsPrimitiveType primitiveType =
-          i - deviceIdSize < primitiveTypes.length ? primitiveTypes[i - deviceIdSize] : null;
-      final boolean isDeleted = ModsOperationUtil.isDelete(data.currentTime(), modsInfoList.get(i));
-      if (!isDeleted) {
-        hasNonDeletedField = true;
-      }
-      if (primitiveType == null || isDeleted) {
-        if (dataType.isTextStringOrBlob()) {
-          PipeTabletUtils.putValue(tablet, rowIndex, i, dataType, Binary.EMPTY_VALUE);
-        }
-        PipeTabletUtils.markNullValue(tablet, rowIndex, i);
-        continue;
-      }
-      needFillTime = true;
-      PipeTabletUtils.putValue(
-          tablet,
-          rowIndex,
-          i,
-          dataType,
-          TypeServices.PRIMITIVE_TYPE_VALUE_EXTRACTOR_SERVICE
-              .call(Type.fromTsDataType(dataType))
-              .apply(primitiveType));
-    }
-    return needFillTime || hasNonDeletedField;
-  }
-
-  private void fillDeviceIdColumns(
-      final IDeviceID deviceID, final Tablet tablet, final int rowIndex) {
-    final String[] deviceIdSegments = (String[]) deviceID.getSegments();
-    int i = 1;
-    for (int totalColumns = deviceIdSegments.length; i < totalColumns; i++) {
-      if (deviceIdSegments[i] == null) {
-        PipeTabletUtils.putValue(
-            tablet, rowIndex, i - 1, dataTypeList.get(i - 1), Binary.EMPTY_VALUE);
-        PipeTabletUtils.markNullValue(tablet, rowIndex, i - 1);
-        continue;
-      }
-      PipeTabletUtils.putValue(
-          tablet, rowIndex, i - 1, dataTypeList.get(i - 1), deviceIdSegments[i]);
-    }
-
-    while (i <= deviceIdSize) {
-      PipeTabletUtils.putValue(
-          tablet, rowIndex, i - 1, dataTypeList.get(i - 1), Binary.EMPTY_VALUE);
-      PipeTabletUtils.markNullValue(tablet, rowIndex, i - 1);
-      i++;
-    }
   }
 }
