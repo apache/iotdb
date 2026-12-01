@@ -325,11 +325,10 @@ class LoadTreeTsFileTabletIterator
     final Map<IDeviceID, Map<String, Long>> metadataPointCounts = readMetadataPointCountsByDevice();
     final Map<IDeviceID, Map<String, Long>> expectedPointCounts;
     if (!hasModifications()) {
-      expectedPointCounts =
-          Objects.nonNull(scannedExpectedPointCounts)
-                  && pointCountsMatch(parsedPointCounts, metadataPointCounts)
-              ? scannedExpectedPointCounts
-              : metadataPointCounts;
+      expectedPointCounts = metadataPointCounts;
+    } else if (Objects.nonNull(scannedExpectedPointCounts)
+        && pointCountsMatch(parsedPointCounts, metadataPointCounts)) {
+      expectedPointCounts = scannedExpectedPointCounts;
     } else {
       Map<IDeviceID, Map<String, Long>> countsWithMods;
       try {
