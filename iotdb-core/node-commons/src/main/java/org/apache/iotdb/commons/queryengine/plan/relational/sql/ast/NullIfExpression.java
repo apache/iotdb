@@ -40,13 +40,13 @@ public class NullIfExpression extends Expression {
   public NullIfExpression(Expression first, Expression second) {
     super(null);
     this.first = requireNonNull(first, QueryMessages.EXCEPTION_FIRST_IS_NULL_DC679129);
-    this.second = requireNonNull(first, QueryMessages.EXCEPTION_SECOND_IS_NULL_989FAA15);
+    this.second = requireNonNull(second, QueryMessages.EXCEPTION_SECOND_IS_NULL_989FAA15);
   }
 
   public NullIfExpression(NodeLocation location, Expression first, Expression second) {
     super(requireNonNull(location, QueryMessages.EXCEPTION_LOCATION_IS_NULL_F134D388));
     this.first = requireNonNull(first, QueryMessages.EXCEPTION_FIRST_IS_NULL_DC679129);
-    this.second = requireNonNull(first, QueryMessages.EXCEPTION_SECOND_IS_NULL_989FAA15);
+    this.second = requireNonNull(second, QueryMessages.EXCEPTION_SECOND_IS_NULL_989FAA15);
   }
 
   public Expression getFirst() {
