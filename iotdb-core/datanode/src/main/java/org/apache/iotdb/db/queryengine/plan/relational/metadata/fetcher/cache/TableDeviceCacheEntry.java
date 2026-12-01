@@ -131,40 +131,6 @@ public class TableDeviceCacheEntry {
     }
   }
 
-  /**
-   * Set the schemas of the measurements into the device schema.
-   *
-   * <p>The writing execution stage and the LAST query execution stage shall NOT call this: the
-   * device schema may only be put by the analysis stage (see {@link #setDeviceSchema}), otherwise a
-   * query or a write analyzed before a deletion may restore a stale schema into the cache.
-   */
-  int setMeasurementSchema(
-      final String database,
-      final boolean isAligned,
-      final String[] measurements,
-      final IMeasurementSchema[] schemas) {
-    if (schemas == null) {
-      return 0;
-    }
-    // Safe here because tree schema is invalidated by the whole entry
-    IDeviceSchema schema = deviceSchema.get();
-    int result = 0;
-    if (schema == null) {
-      final TreeDeviceNormalSchema newSchema = new TreeDeviceNormalSchema(database, isAligned);
-      if (deviceSchema.compareAndSet(null, newSchema)) {
-        schema = newSchema;
-        result = TreeDeviceNormalSchema.INSTANCE_SIZE;
-      } else {
-        schema = deviceSchema.get();
-      }
-    }
-    if (!(schema instanceof TreeDeviceNormalSchema)) {
-      return 0;
-    }
-    result += ((TreeDeviceNormalSchema) schema).update(measurements, schemas);
-    return deviceSchema.get() == schema ? result : 0;
-  }
-
   IDeviceSchema getDeviceSchema() {
     return deviceSchema.get();
   }
@@ -215,7 +181,7 @@ public class TableDeviceCacheEntry {
     return Objects.nonNull(lastCache.get()) ? result : 0;
   }
 
-  int update0rDeleteLastCache(
+  int updateOrDeleteLastCache(
       final String[] measurements,
       final IMeasurementSchema[] measurementSchemas,
       final TimeValuePair[] timeValuePairs) {
@@ -236,14 +202,6 @@ public class TableDeviceCacheEntry {
         Objects.nonNull(cache)
             ? cache.tryUpdate(measurements, measurementSchemas, updateSource)
             : 0;
-    return Objects.nonNull(lastCache.get()) ? result : 0;
-  }
-
-  int tryUpdateLastCacheFromTableQuery(
-      final String[] measurements, final TimeValuePair[] timeValuePairs) {
-    final TableDeviceLastCache cache = lastCache.get();
-    final int result =
-        Objects.nonNull(cache) ? cache.tryUpdateFromTableQuery(measurements, timeValuePairs) : 0;
     return Objects.nonNull(lastCache.get()) ? result : 0;
   }
 

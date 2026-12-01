@@ -431,16 +431,12 @@ public final class ProcedureMessages {
       "Failed to init CQ {} because such cq already exists";
   public static final String FAILED_TO_INVALIDATE_COLUMN_S_CACHE_OF_TABLE =
       "Failed to invalidate {} column {}'s cache of table {}.{}";
-  public static final String FAILED_TO_INVALIDATE_SCHEMAENGINE_CACHE_OF_DEVICES_IN_TABLE =
-      "Failed to invalidate schemaEngine cache of devices in table {}.{}";
   public static final String
       FAILED_TO_INVALIDATE_SCHEMAENGINE_CACHE_OF_DEVICES_IN_TABLE_FIRST_TIME =
           "Failed to invalidate schemaEngine cache of devices in table {}.{} for the first time";
   public static final String
       FAILED_TO_INVALIDATE_SCHEMAENGINE_CACHE_OF_DEVICES_IN_TABLE_SECOND_TIME =
           "Failed to invalidate schemaEngine cache of devices in table {}.{} for the second time";
-  public static final String FAILED_TO_INVALIDATE_SCHEMAENGINE_CACHE_OF_TABLE =
-      "Failed to invalidate schemaEngine cache of table {}.{}";
   public static final String FAILED_TO_INVALIDATE_SCHEMAENGINE_CACHE_OF_TABLE_FIRST_TIME =
       "Failed to invalidate schemaEngine cache of table {}.{} for the first time";
   public static final String FAILED_TO_INVALIDATE_SCHEMAENGINE_CACHE_OF_TABLE_SECOND_TIME =
@@ -589,16 +585,12 @@ public final class ProcedureMessages {
       "[%s] for %s.%s failed when [%s] because failed to execute in all replicaset of %s %s. Failure nodes: %s";
   public static final String FOR_FAILED_WHEN_CONSTRUCT_BLACK_LIST_FOR_TABLE_BECAUSE_FAILED =
       "[%s] for %s.%s failed when construct black list for table because failed to execute in all replicaset of %s %s. Failures: %s";
-  public static final String INVALIDATE_CACHE_OF_DEVICES_IN =
-      "Invalidate cache of devices in {}.{}";
   public static final String INVALIDATE_CACHE_OF_DEVICES_IN_FIRST_TIME =
       "Invalidate cache of devices in {}.{} for the first time";
   public static final String INVALIDATE_CACHE_OF_DEVICES_IN_SECOND_TIME =
       "Invalidate cache of devices in {}.{} for the second time";
   public static final String INVALIDATE_CACHE_OF_TEMPLATE_SET_ON =
       "Invalidate cache of template {} set on {}";
-  public static final String INVALIDATE_CACHE_OF_TEMPLATE_TIMESERIES =
-      "Invalidate cache of template timeSeries {}";
   public static final String INVALIDATE_CACHE_OF_TEMPLATE_TIMESERIES_FIRST_TIME =
       "Invalidate cache of template timeSeries {} for the first time";
   public static final String INVALIDATE_CACHE_OF_TEMPLATE_TIMESERIES_SECOND_TIME =

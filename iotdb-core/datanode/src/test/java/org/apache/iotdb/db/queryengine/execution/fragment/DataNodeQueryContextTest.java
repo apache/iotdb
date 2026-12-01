@@ -30,6 +30,8 @@ import org.apache.tsfile.utils.TsPrimitiveType;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.util.Collections;
+
 public class DataNodeQueryContextTest {
 
   @Test
@@ -53,7 +55,9 @@ public class DataNodeQueryContextTest {
       Assert.assertTrue(context.isLastCacheInvalidationStarted());
       Assert.assertNull(cache.getLastEntry(null, device, "s1"));
     } finally {
-      cache.invalidateDeviceEntry(new TableId(null, device.getTableName()), device);
+      cache.invalidateDeviceEntries(
+          Collections.singletonMap(
+              new TableId(null, device.getTableName()), Collections.singleton(device)));
     }
   }
 }

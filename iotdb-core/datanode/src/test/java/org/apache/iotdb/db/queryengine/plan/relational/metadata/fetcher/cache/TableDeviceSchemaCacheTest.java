@@ -738,7 +738,7 @@ public class TableDeviceSchemaCacheTest {
       final String[] measurement,
       final TimeValuePair[] data) {
     cache.declareLastCache(database, deviceID, measurement, true);
-    cache.updateLastCacheIfExists(database, deviceID, measurement, data);
+    cache.putBackLastCache(database, deviceID, measurement, null, data, true);
   }
 
   @Test

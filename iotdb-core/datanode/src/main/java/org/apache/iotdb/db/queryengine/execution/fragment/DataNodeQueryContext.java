@@ -120,11 +120,10 @@ public class DataNodeQueryContext {
   public void invalidateDeclaredLastCaches() {
     synchronized (declaredDevicesLock) {
       lastCacheInvalidationStarted = true;
-      declaredDevices.forEach(
-          (tableId, deviceIDs) ->
-              deviceIDs.forEach(
-                  deviceID -> TABLE_DEVICE_SCHEMA_CACHE.invalidateDeviceEntry(tableId, deviceID)));
-      declaredDevices.clear();
+      if (!declaredDevices.isEmpty()) {
+        TABLE_DEVICE_SCHEMA_CACHE.invalidateDeviceEntries(declaredDevices);
+        declaredDevices.clear();
+      }
     }
   }
 

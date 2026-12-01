@@ -157,13 +157,6 @@ public class TableDeviceLastCache {
     return tryUpdate(measurements, measurementSchemas, timeValuePairs, invalidateNull, true);
   }
 
-  int tryUpdateFromTableQuery(
-      final @Nonnull String[] measurements, final @Nonnull TimeValuePair[] timeValuePairs) {
-    // A FIELD's last non-NULL value can be older than the device's latest row. Queries must
-    // provide an explicit time entry when they can establish the actual last-row time.
-    return tryUpdate(measurements, null, timeValuePairs, false, false);
-  }
-
   private int tryUpdate(
       final @Nonnull String[] measurements,
       final @Nullable IMeasurementSchema[] measurementSchemas,

@@ -19,10 +19,20 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache;
 
+import org.apache.iotdb.commons.schema.table.TsTable;
+import org.apache.iotdb.commons.schema.table.column.FieldColumnSchema;
+import org.apache.iotdb.commons.schema.table.column.TimeColumnSchema;
+import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
+
+import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.enums.CompressionType;
+import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.read.TimeValuePair;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.TsPrimitiveType;
+import org.junit.AfterClass;
 import org.junit.Assert;
+import org.junit.BeforeClass;
 import org.junit.Test;
 
 import java.util.Collections;
@@ -32,20 +42,39 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public class TableDeviceLastCacheTest {
 
+  private static final String DATABASE = "sg_last_cache_test";
+  private static final String TABLE = "t_last_cache_test";
+
+  @BeforeClass
+  public static void prepareTableCache() {
+    final TsTable table = new TsTable(TABLE);
+    table.addColumnSchema(new TimeColumnSchema("time", TSDataType.INT64));
+    table.addColumnSchema(
+        new FieldColumnSchema("s1", TSDataType.INT32, TSEncoding.RLE, CompressionType.GZIP));
+    DataNodeTableCache.getInstance().preUpdateTable(DATABASE, table, null);
+    DataNodeTableCache.getInstance().commitUpdateTable(DATABASE, TABLE, null, null);
+  }
+
+  @AfterClass
+  public static void clearTableCache() {
+    DataNodeTableCache.getInstance().invalid(DATABASE);
+  }
+
   @Test
   public void testQueryFieldTimesDoNotInitializeAlignedTime() {
-    final TableDeviceLastCache cache = new TableDeviceLastCache(false);
-    cache.initOrInvalidateLastCache(null, null, new String[] {"", "s1"}, false);
+    final TableDeviceLastCache cache = new TableDeviceLastCache(true);
+    cache.initOrInvalidateLastCache(DATABASE, TABLE, new String[] {"", "s1"}, false);
     final TimeValuePair historicalValue = new TimeValuePair(2L, new TsPrimitiveType.TsInt(20));
 
-    cache.tryUpdateFromTableQuery(new String[] {"s1"}, new TimeValuePair[] {historicalValue});
+    cache.updateOrDelete(new String[] {"s1"}, null, new TimeValuePair[] {historicalValue});
 
     Assert.assertEquals(historicalValue, cache.getTimeValuePair("s1"));
     Assert.assertNull(cache.getTimeValuePair(""));
     Assert.assertFalse(cache.getLastRow("", Collections.singletonList("s1")).isPresent());
 
-    cache.tryUpdateFromTableQuery(
+    cache.updateOrDelete(
         new String[] {"", "s1"},
+        null,
         new TimeValuePair[] {
           new TimeValuePair(7L, TableDeviceLastCache.PLACEHOLDER_NO_VALUE),
           new TimeValuePair(7L, TableDeviceLastCache.PLACEHOLDER_NO_VALUE)
@@ -60,7 +89,7 @@ public class TableDeviceLastCacheTest {
         new TsPrimitiveType[] {TableDeviceLastCache.PLACEHOLDER_NO_VALUE}, result.get().getRight());
 
     final TimeValuePair newerFieldValue = new TimeValuePair(8L, new TsPrimitiveType.TsInt(80));
-    cache.tryUpdateFromTableQuery(new String[] {"s1"}, new TimeValuePair[] {newerFieldValue});
+    cache.updateOrDelete(new String[] {"s1"}, null, new TimeValuePair[] {newerFieldValue});
     Assert.assertEquals(newerFieldValue, cache.getTimeValuePair("s1"));
     Assert.assertEquals(7L, cache.getTimeValuePair("").getTimestamp());
   }

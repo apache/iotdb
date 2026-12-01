@@ -64,6 +64,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.ToIntFunction;
@@ -171,11 +172,11 @@ public class TableDeviceSchemaCache {
   // The input deviceId shall have its tailing nulls trimmed
   public void putAttributes(
       final String database, final IDeviceID deviceId, final Map<String, Binary> attributeMap) {
-    if (isDataNodeFenced()) {
-      return;
-    }
     readWriteLock.readLock().lock();
     try {
+      if (isDataNodeFenced()) {
+        return;
+      }
       // Avoid stale table
       if (Objects.isNull(
           DataNodeTableCache.getInstance().getTable(database, deviceId.getTableName(), false))) {
@@ -503,13 +504,16 @@ public class TableDeviceSchemaCache {
   }
 
   /**
-   * Remove the whole TableDeviceCacheEntry of the device, including its device schema, attributes
-   * and last cache. Used when a LAST query ends abnormally after declaring the cache.
+   * Remove the whole TableDeviceCacheEntry of the devices, including their device schemas,
+   * attributes and last caches, under a single acquisition of the cache write lock. Used when a
+   * LAST query ends abnormally after declaring the caches.
    */
-  public void invalidateDeviceEntry(final TableId tableId, final IDeviceID deviceID) {
+  public void invalidateDeviceEntries(final Map<TableId, Set<IDeviceID>> tableIdToDeviceIDs) {
     readWriteLock.writeLock().lock();
     try {
-      dualKeyCache.invalidate(tableId, deviceID);
+      tableIdToDeviceIDs.forEach(
+          (tableId, deviceIDs) ->
+              deviceIDs.forEach(deviceID -> dualKeyCache.invalidate(tableId, deviceID)));
     } finally {
       readWriteLock.writeLock().unlock();
     }
@@ -557,7 +561,7 @@ public class TableDeviceSchemaCache {
         new TableId(isTableModel ? database : null, deviceId.getTableName()),
         deviceId,
         null,
-        entry -> entry.update0rDeleteLastCache(measurements, measurementSchemas, timeValuePairs),
+        entry -> entry.updateOrDeleteLastCache(measurements, measurementSchemas, timeValuePairs),
         false);
   }
 
