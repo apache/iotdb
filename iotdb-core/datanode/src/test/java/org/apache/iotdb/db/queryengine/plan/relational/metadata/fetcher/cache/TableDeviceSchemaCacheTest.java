@@ -20,6 +20,10 @@
 package org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache;
 
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
+import org.apache.iotdb.commons.schema.filter.impl.DeviceFilterUtil;
+import org.apache.iotdb.commons.schema.filter.impl.singlechild.TagFilter;
+import org.apache.iotdb.commons.schema.filter.impl.values.LikeFilter;
+import org.apache.iotdb.commons.schema.filter.impl.values.PreciseFilter;
 import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.commons.schema.table.column.AttributeColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.FieldColumnSchema;
@@ -54,6 +58,11 @@ import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.TableDeviceSchemaFetcher.convertTagValuesToDeviceID;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 public class TableDeviceSchemaCacheTest {
 
@@ -274,6 +283,65 @@ public class TableDeviceSchemaCacheTest {
 
     cache.invalidateAll();
     Assert.assertEquals(0, cache.getMemoryUsage());
+  }
+
+  @Test
+  public void testInvalidateAllDevicesWithoutReadingTags() {
+    final TableDeviceSchemaCache cache = createTestCache();
+    final IDeviceID device = mock(IDeviceID.class);
+    when(device.getTableName()).thenReturn(table1);
+    cache.putAttributes(database1, device, Collections.emptyMap());
+    cache.putAttributes(database2, device, Collections.emptyMap());
+    Assert.assertNotNull(cache.getDeviceAttribute(database1, device));
+
+    cache.invalidate(
+        database1,
+        table1,
+        DeviceFilterUtil.convertToDevicePattern(
+            new String[] {"root", database1, table1},
+            3,
+            Collections.singletonList(Collections.emptyList()),
+            true));
+
+    verify(device, never()).segment(anyInt());
+    Assert.assertNull(cache.getDeviceAttribute(database1, device));
+    Assert.assertNotNull(cache.getDeviceAttribute(database2, device));
+  }
+
+  @Test
+  public void testInvalidateDevicesWithSparseTagPredicates() {
+    final TableDeviceSchemaCache cache = TableDeviceSchemaCache.createForTest(10_000L);
+    final IDeviceID literalStar = mock(IDeviceID.class);
+    when(literalStar.getTableName()).thenReturn(table1);
+    when(literalStar.segment(2)).thenReturn("*");
+    final IDeviceID otherValue = convertTagValuesToDeviceID(table1, new String[] {"a", "plain"});
+    final IDeviceID nonNullTail =
+        convertTagValuesToDeviceID(table1, new String[] {"b", "*", "zone"});
+    final IDeviceID likeMatch = convertTagValuesToDeviceID(table1, new String[] {"c", "rack-1"});
+    for (final IDeviceID device : Arrays.asList(literalStar, otherValue, nonNullTail, likeMatch)) {
+      cache.putAttributes(database1, device, Collections.emptyMap());
+      Assert.assertNotNull(cache.getDeviceAttribute(database1, device));
+    }
+
+    cache.invalidate(
+        database1,
+        table1,
+        DeviceFilterUtil.convertToDevicePattern(
+            new String[] {"root", database1, table1},
+            3,
+            Arrays.asList(
+                Arrays.asList(
+                    new TagFilter(new PreciseFilter("*"), 1),
+                    new TagFilter(new PreciseFilter((String) null), 2)),
+                Collections.singletonList(
+                    new TagFilter(new LikeFilter("rack-%", Optional.empty()), 1))),
+            true));
+
+    verify(literalStar, never()).segment(1);
+    Assert.assertNull(cache.getDeviceAttribute(database1, literalStar));
+    Assert.assertNull(cache.getDeviceAttribute(database1, likeMatch));
+    Assert.assertNotNull(cache.getDeviceAttribute(database1, otherValue));
+    Assert.assertNotNull(cache.getDeviceAttribute(database1, nonNullTail));
   }
 
   @Test
