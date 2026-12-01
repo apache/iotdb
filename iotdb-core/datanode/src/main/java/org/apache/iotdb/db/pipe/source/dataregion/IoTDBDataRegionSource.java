@@ -99,6 +99,7 @@ public class IoTDBDataRegionSource extends IoTDBSource {
 
   private boolean hasNoExtractionNeed = true;
   private boolean shouldExtractDeletion = false;
+  private boolean hasBeenClosed = false;
 
   @Override
   public void validate(final PipeParameterValidator validator) throws Exception {
@@ -342,8 +343,8 @@ public class IoTDBDataRegionSource extends IoTDBSource {
   }
 
   @Override
-  public void start() throws Exception {
-    if (hasNoExtractionNeed || hasBeenStarted.get()) {
+  public synchronized void start() throws Exception {
+    if (hasBeenClosed || hasNoExtractionNeed || hasBeenStarted.get()) {
       return;
     }
 
@@ -455,7 +456,12 @@ public class IoTDBDataRegionSource extends IoTDBSource {
   }
 
   @Override
-  public void close() throws Exception {
+  public synchronized void close() throws Exception {
+    if (hasBeenClosed) {
+      return;
+    }
+    hasBeenClosed = true;
+    PipeDataNodeSinglePipeMetrics.getInstance().deregister(this);
     if (hasNoExtractionNeed || !hasBeenStarted.get()) {
       return;
     }
@@ -470,6 +476,12 @@ public class IoTDBDataRegionSource extends IoTDBSource {
   //////////////////////////// APIs provided for metric framework ////////////////////////////
 
   public int getHistoricalTsFileInsertionEventCount() {
+    return hasBeenStarted.get() && Objects.nonNull(historicalExtractor)
+        ? historicalExtractor.getPendingTsFileInsertionEventCount()
+        : 0;
+  }
+
+  public int getHistoricalEventCount() {
     return hasBeenStarted.get() && Objects.nonNull(historicalExtractor)
         ? historicalExtractor.getPendingQueueSize()
         : 0;

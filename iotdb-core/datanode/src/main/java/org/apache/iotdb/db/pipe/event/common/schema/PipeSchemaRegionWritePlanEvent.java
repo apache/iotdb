@@ -23,8 +23,10 @@ import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.PipePattern;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.event.PipeWritePlanEvent;
+import org.apache.iotdb.db.pipe.metric.overview.PipeDataNodeSinglePipeMetrics;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanNodeType;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.DeleteDataNode;
 
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 
@@ -56,6 +58,24 @@ public class PipeSchemaRegionWritePlanEvent extends PipeWritePlanEvent {
 
   public PlanNode getPlanNode() {
     return planNode;
+  }
+
+  @Override
+  public boolean internallyIncreaseResourceReferenceCount(final String holderMessage) {
+    if (planNode instanceof DeleteDataNode && getPipeName() != null) {
+      PipeDataNodeSinglePipeMetrics.getInstance()
+          .increaseDeletionEventCount(getPipeName(), getCreationTime());
+    }
+    return super.internallyIncreaseResourceReferenceCount(holderMessage);
+  }
+
+  @Override
+  public boolean internallyDecreaseResourceReferenceCount(final String holderMessage) {
+    if (planNode instanceof DeleteDataNode && getPipeName() != null) {
+      PipeDataNodeSinglePipeMetrics.getInstance()
+          .decreaseDeletionEventCount(getPipeName(), getCreationTime());
+    }
+    return super.internallyDecreaseResourceReferenceCount(holderMessage);
   }
 
   @Override
