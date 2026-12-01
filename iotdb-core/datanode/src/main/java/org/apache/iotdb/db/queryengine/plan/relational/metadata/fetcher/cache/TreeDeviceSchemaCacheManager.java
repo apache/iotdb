@@ -373,6 +373,11 @@ public class TreeDeviceSchemaCacheManager {
         deviceID, measurements, updateSource, measurementSchemas);
   }
 
+  /** Whether the last cache of the given database shall be maintained. */
+  public boolean isLastCacheEnabled(final String database) {
+    return ClusterPartitionFetcher.getInstance().needLastCache(database);
+  }
+
   /**
    * Update the {@link TableDeviceLastCache} on query in tree model.
    *
@@ -389,7 +394,7 @@ public class TreeDeviceSchemaCacheManager {
    * @param measurementPath the fetched {@link MeasurementPath}
    */
   public void declareLastCache(final String database, final MeasurementPath measurementPath) {
-    if (!ClusterPartitionFetcher.getInstance().needLastCache(database)) {
+    if (!isLastCacheEnabled(database)) {
       return;
     }
 

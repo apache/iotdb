@@ -1952,16 +1952,17 @@ public class DataNodeTableOperatorGenerator
               for (int j = 1; j < updateColumns.length; j++) {
                 updateColumns[j] = parameter.getMeasurementColumnNames().get(j - 1);
               }
-              if (context.dataNodeQueryContext != null) {
+              final String databaseName = node.getQualifiedObjectName().getDatabaseName();
+              if (context.dataNodeQueryContext != null
+                  && TableDeviceSchemaCache.getInstance()
+                      .isLastCacheEnabled(
+                          databaseName, deviceEntry.getDeviceID().getTableName())) {
                 context.dataNodeQueryContext.addDeclaredDevice(
-                    node.getQualifiedObjectName().getDatabaseName(), deviceEntry.getDeviceID());
+                    databaseName, deviceEntry.getDeviceID());
               }
               TableDeviceSchemaCache.getInstance()
-                .declareLastCache(
-                  node.getQualifiedObjectName().getDatabaseName(),
-                  deviceEntry.getDeviceID(),
-                  updateColumns,
-                  true);
+                  .declareLastCache(
+                      databaseName, deviceEntry.getDeviceID(), updateColumns, true);
             } else {
               hitCachesIndexes.add(i);
               lastRowCacheResults.add(lastByResult.get());
@@ -2050,13 +2051,17 @@ public class DataNodeTableOperatorGenerator
               unCachedDeviceEntries.add(deviceEntry);
               addUncachedDeviceToContext(node, context, deviceEntry);
 
-              if (context.dataNodeQueryContext != null) {
+              final String databaseName = node.getQualifiedObjectName().getDatabaseName();
+              if (context.dataNodeQueryContext != null
+                  && TableDeviceSchemaCache.getInstance()
+                      .isLastCacheEnabled(
+                          databaseName, deviceEntry.getDeviceID().getTableName())) {
                 context.dataNodeQueryContext.addDeclaredDevice(
-                  node.getQualifiedObjectName().getDatabaseName(), deviceEntry.getDeviceID());
+                    databaseName, deviceEntry.getDeviceID());
               }
               TableDeviceSchemaCache.getInstance()
                   .declareLastCache(
-                      node.getQualifiedObjectName().getDatabaseName(),
+                      databaseName,
                       deviceEntry.getDeviceID(),
                       needInitTime || node.getGroupingKeys().isEmpty()
                           ? targetColumns

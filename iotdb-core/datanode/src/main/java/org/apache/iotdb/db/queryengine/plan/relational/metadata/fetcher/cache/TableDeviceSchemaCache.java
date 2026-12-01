@@ -229,6 +229,16 @@ public class TableDeviceSchemaCache {
   /////////////////////////////// Last Cache ///////////////////////////////
 
   /**
+   * Whether the last cache of the given table shall be maintained, i.e. whether {@link
+   * #declareLastCache} would touch the cache. The result is only advisory: the table may be
+   * dropped between this check and {@link #declareLastCache}.
+   */
+  public boolean isLastCacheEnabled(final String database, final String tableName) {
+    final TsTable table = DataNodeTableCache.getInstance().getTable(database, tableName, false);
+    return Objects.nonNull(table) && table.getCachedNeedLastCache();
+  }
+
+  /**
    * Declare the last cache of the fetched measurements before a LAST and LAST BY query accesses
    * data.
    *
@@ -261,9 +271,7 @@ public class TableDeviceSchemaCache {
     readWriteLock.readLock().lock();
     try {
       // Avoid stale table
-      final TsTable table =
-          DataNodeTableCache.getInstance().getTable(database, deviceId.getTableName(), false);
-      if (Objects.isNull(table) || Boolean.FALSE.equals(table.getCachedNeedLastCache())) {
+      if (!isLastCacheEnabled(database, deviceId.getTableName())) {
         return;
       }
       declareLastCacheInternal(database, deviceId, measurements, true);

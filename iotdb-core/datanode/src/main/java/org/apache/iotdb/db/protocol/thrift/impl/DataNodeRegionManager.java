@@ -217,7 +217,13 @@ public class DataNodeRegionManager {
       }
       return status;
     } finally {
-      TreeDeviceSchemaCacheManager.getInstance().cleanUp();
+      final TreeDeviceSchemaCacheManager cacheManager = TreeDeviceSchemaCacheManager.getInstance();
+      cacheManager.takeWriteLock();
+      try {
+        cacheManager.cleanUp();
+      } finally {
+        cacheManager.releaseWriteLock();
+      }
     }
   }
 
