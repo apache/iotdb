@@ -375,8 +375,12 @@ public class TopicConfig extends PipeParameters {
       final String looseRangeValue =
           attributes.getOrDefault(
               TopicConstant.LOOSE_RANGE_KEY, TopicConstant.LOOSE_RANGE_DEFAULT_VALUE);
+      final String pipeLooseRangeValue =
+          looseRangeValue != null && Boolean.parseBoolean(looseRangeValue.trim())
+              ? TopicConstant.LOOSE_RANGE_ALL_VALUE
+              : looseRangeValue;
       return LOOSE_RANGE_KEY_SET.stream()
-          .collect(Collectors.toMap(key -> key, key -> looseRangeValue));
+          .collect(Collectors.toMap(key -> key, key -> pipeLooseRangeValue));
     } else {
       // only consider strict
       return Collections.singletonMap(
