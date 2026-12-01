@@ -62,8 +62,10 @@ public class DeviceFilterUtil {
         compactNonLeadingPreciseFilters(tagColumnNum, tagDeterminedFilterList)) {
       final String[] nodes = new String[length];
       Arrays.fill(nodes, ONE_LEVEL_PATH_WILDCARD);
-      System.arraycopy(prefix, 0, nodes, 0, prefix.length);
       final ExtendedPartialPath partialPath = new ExtendedPartialPath(nodes, isRestrict);
+      for (int i = 0; i < prefix.length; i++) {
+        setExactNode(partialPath, i, prefix[i]);
+      }
       for (final SchemaFilter schemaFilter : tagFilterList) {
         if (schemaFilter.getSchemaFilterType().equals(SchemaFilterType.TAG)) {
           final int index = ((TagFilter) schemaFilter).getIndex() + prefix.length;
@@ -71,13 +73,7 @@ public class DeviceFilterUtil {
           if (childFilter.getSchemaFilterType().equals(SchemaFilterType.PRECISE)) {
             // If there is a precise filter, other filters on the same id are processed and thus
             // not exist here
-            final String value = ((PreciseFilter) childFilter).getValue();
-            if (PathPatternUtil.hasWildcard(value)) {
-              // Keep literal tag values out of the path wildcard syntax.
-              partialPath.addMultiExactMatch(index, Collections.singleton(value));
-            } else {
-              nodes[index] = value;
-            }
+            setExactNode(partialPath, index, ((PreciseFilter) childFilter).getValue());
           } else if (childFilter.getSchemaFilterType().equals(SchemaFilterType.IN)) {
             partialPath.addMultiExactMatch(index, ((InFilter) childFilter).getValues());
           } else {
@@ -95,6 +91,16 @@ public class DeviceFilterUtil {
       pathList.add(partialPath);
     }
     return pathList;
+  }
+
+  private static void setExactNode(
+      final ExtendedPartialPath path, final int index, final String value) {
+    if (PathPatternUtil.hasWildcard(value)) {
+      // Keep literal identifiers and TAG values out of the path wildcard syntax.
+      path.addMultiExactMatch(index, Collections.singleton(value));
+    } else {
+      path.getNodes()[index] = value;
+    }
   }
 
   /**

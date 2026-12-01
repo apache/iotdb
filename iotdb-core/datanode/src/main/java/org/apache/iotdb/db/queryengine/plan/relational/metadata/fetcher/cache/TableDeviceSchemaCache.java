@@ -756,8 +756,9 @@ public class TableDeviceSchemaCache {
               for (int i = 1; i < segments.length; ++i) {
                 for (final PartialPath path : multiMatchList) {
                   final int pathIndex = i + 2;
-                  if (path.getNodes()[pathIndex].equals(segments[i])
-                      || path.getNodes()[pathIndex].equals(ONE_LEVEL_PATH_WILDCARD)
+                  final String patternNode = path.getNodes()[pathIndex];
+                  if (Objects.equals(patternNode, segments[i])
+                      || ONE_LEVEL_PATH_WILDCARD.equals(patternNode)
                           && ((ExtendedPartialPath) path).match(pathIndex, segments[i])) {
                     return true;
                   }

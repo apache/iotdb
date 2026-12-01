@@ -2026,7 +2026,8 @@ public class MTreeBelowSGMemoryImpl {
     }
   }
 
-  public void rollbackTableDeviceBlackList(final PartialPath pattern) throws MetadataException {
+  public void rollbackTableDeviceBlackList(final String tableName, final PartialPath pattern)
+      throws MetadataException {
     try (final EntityUpdater<IMemMNode> updater =
         new EntityUpdater<IMemMNode>(
             rootNode, pattern, store, false, SchemaConstant.ALL_MATCH_SCOPE) {
@@ -2034,7 +2035,7 @@ public class MTreeBelowSGMemoryImpl {
           @Override
           protected void updateEntity(final IDeviceMNode<IMemMNode> node) {
             if (node.isPreDeactivateSelfOrTemplate()) {
-              regionStatistics.addTableDevice(pattern.getNodes()[2]);
+              regionStatistics.addTableDevice(tableName);
               node.rollbackPreDeactivateSelfOrTemplate();
             }
           }
