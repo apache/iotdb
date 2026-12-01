@@ -21,12 +21,17 @@ package org.apache.iotdb.db.pipe.metric.sink;
 
 import org.apache.iotdb.db.pipe.agent.task.subtask.sink.PipeSinkSubtask;
 import org.apache.iotdb.metrics.AbstractMetricService;
+import org.apache.iotdb.metrics.type.Counter;
+import org.apache.iotdb.metrics.type.Rate;
 
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
 
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.util.Map;
+import java.util.OptionalLong;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -39,6 +44,57 @@ import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.when;
 
 public class PipeDataRegionSinkMetricsTest {
+
+  @Test
+  public void testMarkTransferPointCountAndTsFileSize() throws Exception {
+    final String taskId = "data-region-sink-task";
+    final PipeSinkSubtask subtask = Mockito.mock(PipeSinkSubtask.class);
+    when(subtask.getTaskID()).thenReturn(taskId);
+    when(subtask.getPipeName()).thenReturn("pipe");
+    when(subtask.getAttributeSortedString()).thenReturn("sink");
+    when(subtask.getCreationTime()).thenReturn(1L);
+    when(subtask.getSinkIndex()).thenReturn(0);
+
+    final AbstractMetricService metricService =
+        Mockito.mock(AbstractMetricService.class, Mockito.RETURNS_MOCKS);
+
+    final Constructor<PipeDataRegionSinkMetrics> constructor =
+        PipeDataRegionSinkMetrics.class.getDeclaredConstructor();
+    constructor.setAccessible(true);
+    final PipeDataRegionSinkMetrics metrics = constructor.newInstance();
+    metrics.register(subtask);
+    metrics.bindTo(metricService);
+
+    final Counter tabletPointCountCounter =
+        getCounter(metrics, "tabletPointCountCounterMap", taskId);
+    final Counter tsFileTransferSizeCounter =
+        getCounter(metrics, "tsFileTransferSizeCounterMap", taskId);
+    final Rate tabletRate = getRate(metrics, taskId);
+    metrics.markTabletEvent(taskId, OptionalLong.of(42));
+    metrics.markTabletEvent(taskId, OptionalLong.empty());
+    metrics.markTsFileEvent(taskId, 1024);
+
+    Mockito.verify(tabletPointCountCounter).inc(42);
+    Mockito.verify(tabletPointCountCounter, Mockito.times(1)).inc(Mockito.anyLong());
+    Mockito.verify(tabletRate, Mockito.times(2)).mark();
+    Mockito.verify(tsFileTransferSizeCounter).inc(1024);
+    metrics.deregister(taskId);
+  }
+
+  private Rate getRate(final PipeDataRegionSinkMetrics metrics, final String taskId)
+      throws Exception {
+    final Field rateMapField = PipeDataRegionSinkMetrics.class.getDeclaredField("tabletRateMap");
+    rateMapField.setAccessible(true);
+    return (Rate) ((Map<?, ?>) rateMapField.get(metrics)).get(taskId);
+  }
+
+  private Counter getCounter(
+      final PipeDataRegionSinkMetrics metrics, final String fieldName, final String taskId)
+      throws Exception {
+    final Field counterMapField = PipeDataRegionSinkMetrics.class.getDeclaredField(fieldName);
+    counterMapField.setAccessible(true);
+    return (Counter) ((Map<?, ?>) counterMapField.get(metrics)).get(taskId);
+  }
 
   @Test
   public void testDeregisterWaitsForBind() throws Exception {

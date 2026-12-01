@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.client.sync.SyncDataNodeInternalServiceClient;
 import org.apache.iotdb.db.exception.load.LoadFileException;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
+import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.common.PlanFragmentId;
 import org.apache.iotdb.db.queryengine.execution.QueryStateMachine;
@@ -431,6 +432,11 @@ public class LoadTsFileScheduler implements IScheduler {
                 filePath));
       }
       lockAcquired = true;
+
+      LOGGER.info(
+          StorageEngineMessages.LOG_LOADING_ORIGINAL_TSFILE_WITH_SIZE_ARG_ARG_62F1F677,
+          filePath,
+          node.getTsFileResource().getTsFile().length());
 
       if (node.isTsFileEmpty()) {
         LOGGER.info(DataNodeQueryMessages.LOAD_SKIP_TSFILE_BECAUSE_IT_HAS_NO_DATA, filePath);

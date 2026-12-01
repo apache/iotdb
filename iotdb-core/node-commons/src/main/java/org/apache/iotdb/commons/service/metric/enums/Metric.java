@@ -179,6 +179,8 @@ public enum Metric {
   PIPE_CONNECTOR_TABLET_TRANSFER("pipe_connector_tablet_transfer"),
   PIPE_CONNECTOR_TSFILE_TRANSFER("pipe_connector_tsfile_transfer"),
   PIPE_CONNECTOR_HEARTBEAT_TRANSFER("pipe_connector_heartbeat_transfer"),
+  PIPE_CONNECTOR_TABLET_POINT_COUNT("pipe_connector_tablet_point_count"),
+  PIPE_CONNECTOR_TSFILE_TRANSFER_SIZE("pipe_connector_tsfile_transfer_size"),
   PIPE_HEARTBEAT_EVENT("pipe_heartbeat_event"),
   PIPE_EXTRACTOR_TSFILE_EPOCH_STATE("pipe_extractor_tsfile_epoch_state"),
   PIPE_MEM("pipe_mem"),
