@@ -32,7 +32,9 @@ import org.apache.iotdb.commons.consensus.DataRegionId;
 import org.apache.iotdb.commons.consensus.index.ProgressIndex;
 import org.apache.iotdb.commons.exception.DiskSpaceInsufficientException;
 import org.apache.iotdb.commons.exception.MetadataException;
+import org.apache.iotdb.commons.exception.MetadataLeaseFencedException;
 import org.apache.iotdb.commons.exception.MetadataLeaseFencedException.LeaseFencedRetryPolicy;
+import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.external.caffeine.cache.Cache;
 import org.apache.iotdb.commons.external.caffeine.cache.Caffeine;
 import org.apache.iotdb.commons.file.SystemFileFactory;
@@ -371,6 +373,8 @@ public class DataRegion implements IDataRegionForQuery {
                           (PipeMemoryWeightUtil.calculateTableSchemaBytesUsed(v.getRight())
                               + 2 * Long.BYTES))
               .build();
+
+  private static final int TABLE_SCHEMA_RESOLUTION_MAX_ATTEMPTS = 3;
 
   /** database info for mem control. */
   private final DataRegionInfo dataRegionInfo;
@@ -1731,8 +1735,14 @@ public class DataRegion implements IDataRegionForQuery {
     }
 
     try {
-      // register TableSchema (and maybe more) for table insertion
       registerToTsFile(insertTabletNode, tsFileProcessor);
+    } catch (SemanticException | TableLostRuntimeException e) {
+      markInsertTabletRangesFailed(
+          rangeList, results, RpcUtils.getStatus(e.getErrorCode(), e.getMessage()));
+      return false;
+    }
+
+    try {
       tsFileProcessor.insertTablet(insertTabletNode, rangeList, results, noFailure, infoForMetrics);
     } catch (DataTypeInconsistentException e) {
       // flush all MemTables so that the new type can be inserted into a new MemTable
@@ -1843,68 +1853,141 @@ public class DataRegion implements IDataRegionForQuery {
     return tsFileProcessor;
   }
 
+  TableSchema resolveTableSchemaForTsFileWrite(
+      final String database,
+      final String tableName,
+      final ITableCache tableCache,
+      final boolean generatedByRemoteConsensusLeader) {
+    for (int attempt = 0; attempt < TABLE_SCHEMA_RESOLUTION_MAX_ATTEMPTS; attempt++) {
+      TsTable tsTable =
+          tableCache.getTable(
+              database, tableName, false, LeaseFencedRetryPolicy.RETRY_UNTIL_SUCCESS);
+      if (tsTable == null) {
+        final TableSchema schema;
+        try {
+          schema =
+              fetchTableSchemaFromConfigNode(database, tableName, generatedByRemoteConsensusLeader);
+        } catch (SemanticException | TableLostRuntimeException e) {
+          if (tableCache.getTableInCache(database, tableName) != null) {
+            continue;
+          }
+          throw e;
+        }
+        tsTable = tableCache.getTableInCache(database, tableName);
+        if (tsTable == null) {
+          return schema;
+        }
+      }
+
+      final Pair<Long, Long> tableVersion = tsTable.getInstanceVersion();
+      final TableSchema schema = resolveSchemaFromCache(database, tableName, tsTable);
+      if (schema != null
+          && tableVersion.equals(tsTable.getInstanceVersion())
+          && tsTable == tableCache.getTableInCache(database, tableName)) {
+        return schema;
+      }
+    }
+
+    throw new MetadataLeaseFencedException(
+        StorageEngineMessages
+            .EXCEPTION_FAILED_TO_OBTAIN_A_STABLE_TABLE_SCHEMA_FOR_TSFILE_REGISTRATION_24F0C44B,
+        LeaseFencedRetryPolicy.RETRY_UNTIL_SUCCESS);
+  }
+
+  TableSchema resolveSchemaFromCache(
+      final String database, final String tableName, final TsTable tsTable) {
+    for (int attempt = 0; attempt < TABLE_SCHEMA_RESOLUTION_MAX_ATTEMPTS; attempt++) {
+      final Pair<Long, Long> currentVersion = tsTable.getInstanceVersion();
+      final TableSchema cachedSchema = getTableSchemaFromCache(database, tableName, currentVersion);
+      if (cachedSchema != null) {
+        if (currentVersion.equals(tsTable.getInstanceVersion())) {
+          return cachedSchema;
+        }
+        continue;
+      }
+
+      final TableSchema schema = TsFileTableSchemaUtil.toTsFileTableSchemaNoAttribute(tsTable);
+      if (!currentVersion.equals(tsTable.getInstanceVersion())) {
+        continue;
+      }
+      cacheTableSchema(database, tableName, currentVersion, schema);
+      if (currentVersion.equals(tsTable.getInstanceVersion())) {
+        return schema;
+      }
+    }
+    return null;
+  }
+
+  TableSchema fetchTableSchemaFromConfigNode(
+      final String database,
+      final String tableName,
+      final boolean generatedByRemoteConsensusLeader) {
+    try (ConfigNodeClient client =
+        ConfigNodeClientManager.getInstance().borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+      final TDescTableResp resp = client.describeTable(database, tableName, false);
+      return tableSchemaFromConfigNodeResponse(
+          database, tableName, resp, generatedByRemoteConsensusLeader);
+    } catch (TException | ClientManagerException e) {
+      logger.error(
+          StorageEngineMessages
+              .STORAGE_LOG_REMOTE_REQUEST_CONFIG_NODE_FAILED_THAT_JUDGMENT_IF_TABLE_25FE3602,
+          e.getMessage(),
+          e);
+      throw new SemanticException(e, TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode());
+    }
+  }
+
+  TableSchema tableSchemaFromConfigNodeResponse(
+      final String database, final String tableName, final TDescTableResp resp) {
+    return tableSchemaFromConfigNodeResponse(database, tableName, resp, true);
+  }
+
+  TableSchema tableSchemaFromConfigNodeResponse(
+      final String database,
+      final String tableName,
+      final TDescTableResp resp,
+      final boolean generatedByRemoteConsensusLeader) {
+    if (resp == null || resp.getStatus() == null) {
+      throw new SemanticException(
+          String.format(
+              StorageEngineMessages
+                  .EXCEPTION_FAILED_TO_DESCRIBE_TABLE_ARG_ARG_FROM_CONFIGNODE_BFBC7FBC,
+              database,
+              tableName),
+          TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode());
+    }
+    if (resp.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      if (resp.getStatus().getCode() == TSStatusCode.TABLE_NOT_EXISTS.getStatusCode()) {
+        if (generatedByRemoteConsensusLeader) {
+          CommonMetadataUtils.throwTableNotExistsException(database, tableName);
+        }
+        throw new TableLostRuntimeException(database, tableName);
+      }
+      throw new SemanticException(resp.getStatus().getMessage(), resp.getStatus().getCode());
+    }
+    if (resp.getTableInfo() == null) {
+      throw new SemanticException(
+          String.format(
+              StorageEngineMessages
+                  .EXCEPTION_FAILED_TO_DESCRIBE_TABLE_ARG_ARG_FROM_CONFIGNODE_BFBC7FBC,
+              database,
+              tableName),
+          TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode());
+    }
+    return TsFileTableSchemaUtil.tsTableBufferToTableSchemaNoAttribute(
+        ByteBuffer.wrap(resp.getTableInfo()));
+  }
+
   private void registerToTsFile(InsertNode node, TsFileProcessor tsFileProcessor) {
     final String tableName = node.getTableName();
     if (tableName != null) {
       final ITableCache tableCache = DataNodeTableCache.getInstance();
       tsFileProcessor.registerToTsFile(
           tableName,
-          tableCache.getInstanceVersion(),
-          t -> {
-            final String database = getDatabaseName();
-
-            TsTable tsTable =
-                tableCache.getTable(database, t, false, LeaseFencedRetryPolicy.RETRY_UNTIL_SUCCESS);
-            if (tsTable == null) {
-              // There is a high probability that the leader node has been executed and is currently
-              // located in the follower node.
-              if (node.isGeneratedByRemoteConsensusLeader()) {
-                // If current node is follower, after request config node and get the answer that
-                // table is exist or not, then tell leader node when table is not exist.
-                TDescTableResp resp;
-                try (ConfigNodeClient client =
-                    ConfigNodeClientManager.getInstance()
-                        .borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
-                  resp = client.describeTable(getDatabaseName(), tableName, false);
-                  if (resp == null || resp.tableInfo == null) {
-                    CommonMetadataUtils.throwTableNotExistsException(getDatabaseName(), tableName);
-                  }
-                  // For table schema from ConfigNode, we cannot get version info,
-                  // so we don't cache it to avoid version mismatch
-                  final TableSchema schema =
-                      TsFileTableSchemaUtil.tsTableBufferToTableSchemaNoAttribute(
-                          ByteBuffer.wrap(resp.getTableInfo()));
-                  return schema;
-                } catch (TException | ClientManagerException e) {
-                  logger.error(
-                      StorageEngineMessages
-                          .STORAGE_LOG_REMOTE_REQUEST_CONFIG_NODE_FAILED_THAT_JUDGMENT_IF_TABLE_25FE3602,
-                      e.getMessage(),
-                      e);
-                  CommonMetadataUtils.throwTableNotExistsException(getDatabaseName(), tableName);
-                  return null; // unreachable, throwTableNotExistsException always throws
-                }
-              } else {
-                // Here may be invoked by leader node, the table is very unexpected not exist in the
-                // DataNodeTableCache
-                logger.error(
-                    StorageEngineMessages
-                        .STORAGE_LOG_DUE_TSTABLE_IS_NULL_TABLE_SCHEMA_CAN_T_BE_GOT_LEADER_NODE_C3EF524D);
-                throw new TableLostRuntimeException(getDatabaseName(), tableName);
-              }
-            }
-
-            final Pair<Long, Long> currentVersion = tsTable.getInstanceVersion();
-            final TableSchema cachedSchema = getTableSchemaFromCache(database, t, currentVersion);
-            if (cachedSchema != null) {
-              return cachedSchema;
-            }
-
-            final TableSchema schema =
-                TsFileTableSchemaUtil.toTsFileTableSchemaNoAttribute(tsTable);
-            cacheTableSchema(database, t, currentVersion, schema);
-            return schema;
-          });
+          tableCache::getInstanceVersion,
+          t ->
+              resolveTableSchemaForTsFileWrite(
+                  getDatabaseName(), t, tableCache, node.isGeneratedByRemoteConsensusLeader()));
     }
   }
 
@@ -1988,7 +2071,8 @@ public class DataRegion implements IDataRegionForQuery {
           }
         }
       } catch (WriteProcessException e) {
-        recordInsertRowsFailure(insertRowsNode, subInsertRowsNode, e);
+        recordInsertRowsFailure(
+            insertRowsNode.getResults(), subInsertRowsNode, e.getErrorCode(), e.getMessage());
       }
     }
     return executedInsertRowNodeList;
@@ -1998,8 +2082,14 @@ public class DataRegion implements IDataRegionForQuery {
       TsFileProcessor tsFileProcessor, InsertRowsNode subInsertRowsNode, long[] infoForMetrics)
       throws WriteProcessException {
     try {
-      // register TableSchema (and maybe more) for table insertion
       registerToTsFile(subInsertRowsNode, tsFileProcessor);
+    } catch (SemanticException | TableLostRuntimeException e) {
+      final InsertRowsExecutionResult executionResult = new InsertRowsExecutionResult();
+      executionResult.recordFailure(subInsertRowsNode, e.getErrorCode(), e.getMessage());
+      return executionResult;
+    }
+
+    try {
       tsFileProcessor.insertRows(subInsertRowsNode, infoForMetrics);
       InsertRowsExecutionResult executionResult = new InsertRowsExecutionResult();
       executionResult.recordSuccess(tsFileProcessor, subInsertRowsNode);
@@ -2119,6 +2209,11 @@ public class DataRegion implements IDataRegionForQuery {
           subInsertRowsNode.isLastFragment() && --remainingRetriedFragments == 0);
       try {
         registerToTsFile(retriedInsertRowsNode, retriedProcessor);
+      } catch (SemanticException | TableLostRuntimeException e) {
+        executionResult.recordFailure(retriedInsertRowsNode, e.getErrorCode(), e.getMessage());
+        continue;
+      }
+      try {
         retriedProcessor.insertRows(retriedInsertRowsNode, infoForMetrics);
         executionResult.recordSuccess(retriedProcessor, retriedInsertRowsNode);
       } catch (WriteProcessException e) {
@@ -2141,8 +2236,12 @@ public class DataRegion implements IDataRegionForQuery {
 
     private void recordFailure(
         final InsertRowsNode insertRowsNode, final WriteProcessException exception) {
-      final TSStatus failureStatus =
-          RpcUtils.getStatus(exception.getErrorCode(), exception.getMessage());
+      recordFailure(insertRowsNode, exception.getErrorCode(), exception.getMessage());
+    }
+
+    private void recordFailure(
+        final InsertRowsNode insertRowsNode, final int errorCode, final String errorMessage) {
+      final TSStatus failureStatus = RpcUtils.getStatus(errorCode, errorMessage);
       for (final int failedIndex : insertRowsNode.getInsertRowNodeIndexList()) {
         failedResults.put(failedIndex, failureStatus);
       }
@@ -2155,24 +2254,13 @@ public class DataRegion implements IDataRegionForQuery {
   }
 
   private void recordInsertRowsFailure(
-      final InsertRowsNode sourceInsertRowsNode,
+      final Map<Integer, TSStatus> results,
       final InsertRowsNode failedInsertRowsNode,
-      final WriteProcessException exception) {
-    final TSStatus failureStatus =
-        RpcUtils.getStatus(exception.getErrorCode(), exception.getMessage());
+      final int errorCode,
+      final String errorMessage) {
+    final TSStatus failureStatus = RpcUtils.getStatus(errorCode, errorMessage);
     for (Integer failedIndex : failedInsertRowsNode.getInsertRowNodeIndexList()) {
-      sourceInsertRowsNode.getResults().put(failedIndex, failureStatus);
-    }
-  }
-
-  private void recordInsertRowsFailure(
-      final InsertRowsOfOneDeviceNode sourceInsertRowsNode,
-      final InsertRowsNode failedInsertRowsNode,
-      final WriteProcessException exception) {
-    final TSStatus failureStatus =
-        RpcUtils.getStatus(exception.getErrorCode(), exception.getMessage());
-    for (Integer failedIndex : failedInsertRowsNode.getInsertRowNodeIndexList()) {
-      sourceInsertRowsNode.getResults().put(failedIndex, failureStatus);
+      results.put(failedIndex, failureStatus);
     }
   }
 
@@ -5326,7 +5414,11 @@ public class DataRegion implements IDataRegionForQuery {
             }
           }
         } catch (WriteProcessException e) {
-          recordInsertRowsFailure(insertRowsOfOneDeviceNode, subInsertRowsNode, e);
+          recordInsertRowsFailure(
+              insertRowsOfOneDeviceNode.getResults(),
+              subInsertRowsNode,
+              e.getErrorCode(),
+              e.getMessage());
         }
       }
 
