@@ -62,9 +62,11 @@ from .thrift.rpc.ttypes import (
     TSRawDataQueryReq,
     TSSetTimeZoneReq,
 )
+from . import _connection_defaults
 from .tsfile.utils.date_utils import parse_date_to_int
 from .utils import rpc_utils
 from .utils.exception import IoTDBConnectionException, RedirectException
+from .utils.IoTDBConstants import TSDataType
 
 logger = logging.getLogger("IoTDB")
 warnings.simplefilter("always", DeprecationWarning)
@@ -114,8 +116,8 @@ def _is_wildcard_address(host):
 
 class Session(object):
     DEFAULT_FETCH_SIZE = 5000
-    DEFAULT_USER = "root"
-    DEFAULT_PASSWORD = "root"
+    DEFAULT_USER = _connection_defaults.DEFAULT_USER
+    DEFAULT_PASSWORD = _connection_defaults.DEFAULT_PASSWORD
     DEFAULT_ZONE_ID = get_localzone_name()
     RETRY_NUM = 3
     SQL_DIALECT = "tree"
@@ -1788,6 +1790,14 @@ class Session(object):
                 format_str_list.append(str(len(value_bytes)))
                 format_str_list.append("s")
                 values_tobe_packed.append(b"\x0b")
+                values_tobe_packed.append(len(value_bytes))
+                values_tobe_packed.append(value_bytes)
+            elif data_type == TSDataType.OBJECT:
+                value_bytes = value if isinstance(value, bytes) else bytes(value)
+                format_str_list.append("ci")
+                format_str_list.append(str(len(value_bytes)))
+                format_str_list.append("s")
+                values_tobe_packed.append(bytes([TSDataType.OBJECT]))
                 values_tobe_packed.append(len(value_bytes))
                 values_tobe_packed.append(value_bytes)
             else:

@@ -30,7 +30,9 @@ from iotdb.utils.NumpyTablet import NumpyTablet
 def test_insert_tablet():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
-        session = Session(db.get_container_host_ip(), db.get_exposed_port(6667))
+        session = Session(
+            db.get_container_host_ip(), db.get_exposed_port(6667), *db.credentials
+        )
         session.open()
 
         # Preparation before testing
@@ -719,7 +721,9 @@ def test_insert_tablet():
 def test_insert_aligned_tablet():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
-        session = Session(db.get_container_host_ip(), db.get_exposed_port(6667))
+        session = Session(
+            db.get_container_host_ip(), db.get_exposed_port(6667), *db.credentials
+        )
         session.open()
 
         # Preparation before testing
@@ -1426,7 +1430,9 @@ def test_insert_aligned_tablet():
 def test_insert_tablets():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
-        session = Session(db.get_container_host_ip(), db.get_exposed_port(6667))
+        session = Session(
+            db.get_container_host_ip(), db.get_exposed_port(6667), *db.credentials
+        )
         session.open()
 
         # Preparation before testing
@@ -2085,7 +2091,9 @@ def test_insert_tablets():
 def test_insert_aligned_tablets():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
-        session = Session(db.get_container_host_ip(), db.get_exposed_port(6667))
+        session = Session(
+            db.get_container_host_ip(), db.get_exposed_port(6667), *db.credentials
+        )
         session.open()
 
         # Preparation before testing
@@ -2560,7 +2568,9 @@ def test_insert_aligned_tablets():
 def test_insert_record():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
-        session = Session(db.get_container_host_ip(), db.get_exposed_port(6667))
+        session = Session(
+            db.get_container_host_ip(), db.get_exposed_port(6667), *db.credentials
+        )
         session.open()
 
         # Preparation before testing
@@ -3005,7 +3015,9 @@ def test_insert_record():
 def test_insert_aligned_record():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
-        session = Session(db.get_container_host_ip(), db.get_exposed_port(6667))
+        session = Session(
+            db.get_container_host_ip(), db.get_exposed_port(6667), *db.credentials
+        )
         session.open()
 
         # Preparation before testing
@@ -3444,7 +3456,9 @@ def test_insert_aligned_record():
 def test_insert_records():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
-        session = Session(db.get_container_host_ip(), db.get_exposed_port(6667))
+        session = Session(
+            db.get_container_host_ip(), db.get_exposed_port(6667), *db.credentials
+        )
         session.open()
 
         # Preparation before testing
@@ -3967,7 +3981,9 @@ def test_insert_records():
 def test_insert_aligned_records():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
-        session = Session(db.get_container_host_ip(), db.get_exposed_port(6667))
+        session = Session(
+            db.get_container_host_ip(), db.get_exposed_port(6667), *db.credentials
+        )
         session.open()
 
         # Preparation before testing
@@ -4412,7 +4428,9 @@ def test_insert_aligned_records():
 def test_insert_records_of_one_device():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
-        session = Session(db.get_container_host_ip(), db.get_exposed_port(6667))
+        session = Session(
+            db.get_container_host_ip(), db.get_exposed_port(6667), *db.credentials
+        )
         session.open()
 
         # Preparation before testing
@@ -4831,7 +4849,9 @@ def test_insert_records_of_one_device():
 def test_insert_aligned_records_of_one_device():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
-        session = Session(db.get_container_host_ip(), db.get_exposed_port(6667))
+        session = Session(
+            db.get_container_host_ip(), db.get_exposed_port(6667), *db.credentials
+        )
         session.open()
 
         # Preparation before testing
@@ -5243,7 +5263,9 @@ def test_insert_aligned_records_of_one_device():
 def test_insert_str_record():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
-        session = Session(db.get_container_host_ip(), db.get_exposed_port(6667))
+        session = Session(
+            db.get_container_host_ip(), db.get_exposed_port(6667), *db.credentials
+        )
         session.open()
 
         # Preparation before testing
@@ -5355,7 +5377,9 @@ def test_insert_str_record():
 def test_insert_auto_create():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
-        session = Session(db.get_container_host_ip(), db.get_exposed_port(6667))
+        session = Session(
+            db.get_container_host_ip(), db.get_exposed_port(6667), *db.credentials
+        )
         session.open()
 
         expect = 360

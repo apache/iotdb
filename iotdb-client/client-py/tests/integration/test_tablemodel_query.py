@@ -34,7 +34,9 @@ def test_query_data():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
         config = TableSessionConfig(
-            node_urls=[f"{db.get_container_host_ip()}:{db.get_exposed_port(6667)}"]
+            node_urls=[f"{db.get_container_host_ip()}:{db.get_exposed_port(6667)}"],
+            username=db.username,
+            password=db.password,
         )
         session = TableSession(config)
 

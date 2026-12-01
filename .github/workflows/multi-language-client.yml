@@ -9,6 +9,7 @@ on:
       - 'pom.xml'
       - 'iotdb-client/pom.xml'
       - 'iotdb-client/client-py/**'
+      - 'docker/src/main/Dockerfile-1c1d'
       - 'iotdb-client/client-cpp/**'
       - 'iotdb-protocol/thrift-datanode/src/main/thrift/client.thrift'
       - 'iotdb-protocol/thrift-commons/src/main/thrift/common.thrift'
@@ -24,6 +25,7 @@ on:
       - 'pom.xml'
       - 'iotdb-client/pom.xml'
       - 'iotdb-client/client-py/**'
+      - 'docker/src/main/Dockerfile-1c1d'
       - 'iotdb-client/client-cpp/**'
       - 'iotdb-protocol/thrift-datanode/src/main/thrift/client.thrift'
       - 'iotdb-protocol/thrift-commons/src/main/thrift/common.thrift'
@@ -302,8 +304,10 @@ jobs:
         if: ${{ matrix.python == '3.x'}}
         shell: bash
         run: black iotdb-client/client-py/ --check --diff
-      - name: Integration test and test make package
+      - name: Build and test the Python wheel
         shell: bash
+        working-directory: iotdb-client/client-py
         run: |
-          cd iotdb-client/client-py/ && pytest .
           ./release.sh
+          python3 -m pip install --no-deps --force-reinstall dist/*.whl
+          python3 -I -c 'import iotdb, pytest; raise SystemExit(pytest.main(["."]))'

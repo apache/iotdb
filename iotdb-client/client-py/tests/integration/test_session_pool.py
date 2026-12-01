@@ -30,8 +30,7 @@ def test_session_pool():
         pool_config = PoolConfig(
             db.get_container_host_ip(),
             db.get_exposed_port(6667),
-            "root",
-            "root",
+            *db.credentials,
             [],
             1024,
             "Asia/Shanghai",
@@ -85,7 +84,7 @@ def test_session_pool_by_node_urls():
         node_url = db.get_container_host_ip() + ":" + str(db.get_exposed_port(6667))
         max_pool_size = 1
         pool_config = PoolConfig(
-            node_urls=[node_url], user_name="root", password="root"
+            node_urls=[node_url], user_name=db.username, password=db.password
         )
         session_pool = create_session_pool(pool_config, max_pool_size, 3000)
 

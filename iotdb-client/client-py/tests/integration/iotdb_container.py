@@ -30,9 +30,6 @@ logger = setup_logger(__name__)
 
 
 class IoTDBContainer(DockerContainer):
-    IOTDB_USER = environ.get("IOTDB_USER", "root")
-    IOTDB_PASSWORD = environ.get("IOTDB_PASSWORD", "root")
-
     def _configure(self):
         pass
 
@@ -41,21 +38,25 @@ class IoTDBContainer(DockerContainer):
         session = Session(
             self.get_container_host_ip(),
             self.get_exposed_port(6667),
-            "root",
-            "root",
+            *self.credentials,
         )
         session.open(False)
-        with session.execute_statement("SHOW CLUSTER") as session_data_set:
-            while session_data_set.has_next():
-                if (
-                    session_data_set.next().get_fields()[2].get_string_value()
-                    != "Running"
-                ):
-                    raise ContainerStartException("IoTDB is not started")
-        session.close()
+        try:
+            with session.execute_statement("SHOW CLUSTER") as session_data_set:
+                while session_data_set.has_next():
+                    if (
+                        session_data_set.next().get_fields()[2].get_string_value()
+                        != "Running"
+                    ):
+                        raise ContainerStartException("IoTDB is not started")
+        finally:
+            session.close()
 
     def __init__(self, image="apache/iotdb:latest", **kwargs):
-        super(IoTDBContainer, self).__init__(image)
+        super(IoTDBContainer, self).__init__(environ.get("IOTDB_IMAGE", image))
+        self.username = environ.get("IOTDB_USER", Session.DEFAULT_USER)
+        self.password = environ.get("IOTDB_PASSWORD", Session.DEFAULT_PASSWORD)
+        self.credentials = (self.username, self.password)
         self.port_to_expose = 6667
         self.with_exposed_ports(self.port_to_expose)
 

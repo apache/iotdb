@@ -17,6 +17,9 @@
 #
 import threading
 
+from os import environ
+
+from iotdb.Session import Session
 from iotdb.SessionPool import PoolConfig, SessionPool
 from iotdb.utils.IoTDBConstants import TSDataType, TSEncoding, Compressor
 
@@ -113,8 +116,8 @@ def delete_data():
 
 ip = "127.0.0.1"
 port = "6667"
-username = "root"
-password = "root"
+username = environ.get("IOTDB_USER", Session.DEFAULT_USER)
+password = environ.get("IOTDB_PASSWORD", Session.DEFAULT_PASSWORD)
 pool_config = PoolConfig(
     node_urls=["127.0.0.1:6667", "127.0.0.1:6668", "127.0.0.1:6669"],
     user_name=username,

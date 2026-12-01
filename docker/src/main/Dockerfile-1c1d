@@ -21,14 +21,15 @@
 
 FROM eclipse-temurin:17-jre-jammy
 
-ADD distribution/target/apache-iotdb-*-all-bin.zip /
+ARG SERVER_PACKAGE=apache-iotdb-*-all-bin.zip
+COPY distribution/target/${SERVER_PACKAGE} /tmp/iotdb.zip
 ADD docker/src/main/DockerCompose/start-1c1d.sh /
 
 RUN apt update \
   && apt install lsof dos2unix procps unzip -y \
-  && unzip /apache-iotdb-*-bin.zip -d / \
-  && rm /apache-iotdb-*-bin.zip \
-  && mv /apache-iotdb-* /iotdb \
+  && unzip /tmp/iotdb.zip -d /tmp/iotdb-package \
+  && rm /tmp/iotdb.zip \
+  && mv /tmp/iotdb-package/* /iotdb \
   && mv /start-1c1d.sh /iotdb/sbin \
   && sed -i 's/dn_internal_address=127.0.0.1/dn_internal_address=0.0.0.0/g' /iotdb/conf/iotdb-system.properties \
   && sed -i 's/cn_internal_address=127.0.0.1/cn_internal_address=0.0.0.0/g' /iotdb/conf/iotdb-system.properties \

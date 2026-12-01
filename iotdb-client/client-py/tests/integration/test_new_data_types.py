@@ -45,8 +45,7 @@ def session_test(use_session_pool=False):
             pool_config = PoolConfig(
                 db.get_container_host_ip(),
                 db.get_exposed_port(6667),
-                "root",
-                "root",
+                *db.credentials,
                 None,
                 1024,
                 max_retry=3,
@@ -54,7 +53,9 @@ def session_test(use_session_pool=False):
             session_pool = create_session_pool(pool_config, 1, 3000)
             session = session_pool.get_session()
         else:
-            session = Session(db.get_container_host_ip(), db.get_exposed_port(6667))
+            session = Session(
+                db.get_container_host_ip(), db.get_exposed_port(6667), *db.credentials
+            )
         session.open(False)
 
         if not session.is_open():

@@ -28,7 +28,9 @@ from iotdb.utils.Tablet import Tablet
 def test_tablet_insertion():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
-        session = Session(db.get_container_host_ip(), db.get_exposed_port(6667))
+        session = Session(
+            db.get_container_host_ip(), db.get_exposed_port(6667), *db.credentials
+        )
         session.open(False)
         session.execute_non_query_statement("CREATE DATABASE root.sg_test_01")
 
@@ -73,7 +75,9 @@ def test_tablet_insertion():
 def test_nullable_tablet_insertion():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
-        session = Session(db.get_container_host_ip(), db.get_exposed_port(6667))
+        session = Session(
+            db.get_container_host_ip(), db.get_exposed_port(6667), *db.credentials
+        )
         session.open(False)
         session.execute_non_query_statement("CREATE DATABASE root.sg_test_01")
 

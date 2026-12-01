@@ -31,7 +31,9 @@ def test_insert_use_tablet():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
         config = TableSessionConfig(
-            node_urls=[f"{db.get_container_host_ip()}:{db.get_exposed_port(6667)}"]
+            node_urls=[f"{db.get_container_host_ip()}:{db.get_exposed_port(6667)}"],
+            username=db.username,
+            password=db.password,
         )
         session = TableSession(config)
 
@@ -621,7 +623,9 @@ def test_insert_relational_tablet_use_numpy_tablet():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
         config = TableSessionConfig(
-            node_urls=[f"{db.get_container_host_ip()}:{db.get_exposed_port(6667)}"]
+            node_urls=[f"{db.get_container_host_ip()}:{db.get_exposed_port(6667)}"],
+            username=db.username,
+            password=db.password,
         )
         session = TableSession(config)
 
@@ -1103,7 +1107,9 @@ def test_insert_relational_tablet_auto_create():
     with IoTDBContainer("iotdb:dev") as db:
         db: IoTDBContainer
         config = TableSessionConfig(
-            node_urls=[f"{db.get_container_host_ip()}:{db.get_exposed_port(6667)}"]
+            node_urls=[f"{db.get_container_host_ip()}:{db.get_exposed_port(6667)}"],
+            username=db.username,
+            password=db.password,
         )
         session = TableSession(config)
 
