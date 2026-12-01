@@ -2744,10 +2744,10 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
           ((DataDriverContext) operatorContext.getDriverContext())
               .getDataRegion()
               .getDatabaseName();
-      TreeDeviceSchemaCacheManager.getInstance().declareLastCache(databaseName, fullPath);
       if (context.dataNodeQueryContext != null) {
         context.dataNodeQueryContext.addDeclaredDevice(null, fullPath.getIDeviceID());
       }
+      TreeDeviceSchemaCacheManager.getInstance().declareLastCache(databaseName, fullPath);
     }
 
     return Objects.isNull(node.getOutputPaths())
@@ -2797,6 +2797,9 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
               .getDataRegion()
               .getDatabaseName();
 
+      if (context.dataNodeQueryContext != null) {
+        context.dataNodeQueryContext.addDeclaredDevice(null, devicePath.getIDeviceID());
+      }
       for (int i = 0; i < size; ++i) {
         TreeDeviceSchemaCacheManager.getInstance()
             .declareLastCache(
@@ -2805,9 +2808,6 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
                     devicePath.concatNode(unCachedPath.getMeasurementList().get(i)),
                     unCachedPath.getSchemaList().get(i),
                     true));
-      }
-      if (context.dataNodeQueryContext != null) {
-        context.dataNodeQueryContext.addDeclaredDevice(null, devicePath.getIDeviceID());
       }
     }
 

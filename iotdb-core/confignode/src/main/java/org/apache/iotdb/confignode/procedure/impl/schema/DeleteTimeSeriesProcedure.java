@@ -399,7 +399,7 @@ public class DeleteTimeSeriesProcedure
     modProgress.finish(
         () -> {
           if (!isFailed()) {
-            setNextState(DeleteTimeSeriesState.DELETE_TIMESERIES_SCHEMA);
+            setNextState(DeleteTimeSeriesState.DOUBLE_CLEAN_DATANODE_SCHEMA_CACHE);
           }
         });
   }

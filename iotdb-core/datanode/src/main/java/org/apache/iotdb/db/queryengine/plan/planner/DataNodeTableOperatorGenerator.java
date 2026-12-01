@@ -1952,16 +1952,16 @@ public class DataNodeTableOperatorGenerator
               for (int j = 1; j < updateColumns.length; j++) {
                 updateColumns[j] = parameter.getMeasurementColumnNames().get(j - 1);
               }
-              TableDeviceSchemaCache.getInstance()
-                  .declareLastCache(
-                      node.getQualifiedObjectName().getDatabaseName(),
-                      deviceEntry.getDeviceID(),
-                      updateColumns,
-                      true);
               if (context.dataNodeQueryContext != null) {
                 context.dataNodeQueryContext.addDeclaredDevice(
                     node.getQualifiedObjectName().getDatabaseName(), deviceEntry.getDeviceID());
               }
+              TableDeviceSchemaCache.getInstance()
+                .declareLastCache(
+                  node.getQualifiedObjectName().getDatabaseName(),
+                  deviceEntry.getDeviceID(),
+                  updateColumns,
+                  true);
             } else {
               hitCachesIndexes.add(i);
               lastRowCacheResults.add(lastByResult.get());
@@ -2050,6 +2050,10 @@ public class DataNodeTableOperatorGenerator
               unCachedDeviceEntries.add(deviceEntry);
               addUncachedDeviceToContext(node, context, deviceEntry);
 
+              if (context.dataNodeQueryContext != null) {
+                context.dataNodeQueryContext.addDeclaredDevice(
+                  node.getQualifiedObjectName().getDatabaseName(), deviceEntry.getDeviceID());
+              }
               TableDeviceSchemaCache.getInstance()
                   .declareLastCache(
                       node.getQualifiedObjectName().getDatabaseName(),
@@ -2058,10 +2062,6 @@ public class DataNodeTableOperatorGenerator
                           ? targetColumns
                           : Arrays.copyOfRange(targetColumns, 0, targetColumns.length - 1),
                       true);
-              if (context.dataNodeQueryContext != null) {
-                context.dataNodeQueryContext.addDeclaredDevice(
-                    node.getQualifiedObjectName().getDatabaseName(), deviceEntry.getDeviceID());
-              }
             } else {
               hitCachesIndexes.add(i);
               lastValuesCacheResults.add(lastResult);
