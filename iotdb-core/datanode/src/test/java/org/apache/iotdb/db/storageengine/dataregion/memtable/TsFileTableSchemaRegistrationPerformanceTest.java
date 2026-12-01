@@ -191,7 +191,7 @@ public class TsFileTableSchemaRegistrationPerformanceTest {
 
   private static void cachedRegister(
       TsFileProcessor processor, Function<String, TableSchema> tableSchemaFunction) {
-    processor.registerToTsFile("cached_table", 1, tableSchemaFunction);
+    processor.registerToTsFile("cached_table", () -> 1L, tableSchemaFunction);
     benchmarkBlackhole = processor.getWriter().getSchema().getTableSchemaMap().size();
   }
 

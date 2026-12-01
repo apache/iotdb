@@ -112,6 +112,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static junit.framework.TestCase.assertTrue;
 import static org.apache.iotdb.db.storageengine.dataregion.DataRegionTest.buildInsertRowNodeByTSRecord;
@@ -184,26 +185,50 @@ public class TsFileProcessorTest {
 
     final AtomicInteger supplierCalls = new AtomicInteger();
     final AtomicInteger secondTableSupplierCalls = new AtomicInteger();
+    final AtomicLong tableCacheVersion = new AtomicLong(1);
     final TableSchema firstSchema = new TableSchema("table1");
     final TableSchema updatedSchema = new TableSchema("table1");
     final TableSchema secondTableSchema = new TableSchema("table2");
 
     processor.registerToTsFile(
         "table1",
-        1,
-        tableName -> supplierCalls.incrementAndGet() == 1 ? firstSchema : updatedSchema);
+        tableCacheVersion::get,
+        tableName -> {
+          if (supplierCalls.incrementAndGet() == 1) {
+            tableCacheVersion.incrementAndGet();
+            return firstSchema;
+          }
+          return updatedSchema;
+        });
     processor.registerToTsFile(
         "table1",
-        1,
+        tableCacheVersion::get,
         tableName -> supplierCalls.incrementAndGet() == 1 ? firstSchema : updatedSchema);
 
-    Assert.assertEquals(1, supplierCalls.get());
+    Assert.assertEquals(2, supplierCalls.get());
     Assert.assertSame(
-        firstSchema, processor.getWriter().getSchema().getTableSchemaMap().get("table1"));
+        updatedSchema, processor.getWriter().getSchema().getTableSchemaMap().get("table1"));
+
+    final AtomicInteger registrationVersionReads = new AtomicInteger();
+    final AtomicInteger racingSchemaCalls = new AtomicInteger();
+    final AtomicLong racingCacheVersion = new AtomicLong(10);
+    final TableSchema staleSchema = new TableSchema("race_table");
+    final TableSchema currentSchema = new TableSchema("race_table");
+    processor.registerToTsFile(
+        "race_table",
+        () ->
+            registrationVersionReads.incrementAndGet() == 4
+                ? racingCacheVersion.incrementAndGet()
+                : racingCacheVersion.get(),
+        tableName -> racingSchemaCalls.incrementAndGet() == 1 ? staleSchema : currentSchema);
+
+    Assert.assertEquals(2, racingSchemaCalls.get());
+    Assert.assertSame(
+        currentSchema, processor.getWriter().getSchema().getTableSchemaMap().get("race_table"));
 
     processor.registerToTsFile(
         "table2",
-        1,
+        tableCacheVersion::get,
         tableName -> {
           secondTableSupplierCalls.incrementAndGet();
           return secondTableSchema;
@@ -213,12 +238,13 @@ public class TsFileProcessorTest {
     Assert.assertSame(
         secondTableSchema, processor.getWriter().getSchema().getTableSchemaMap().get("table2"));
 
+    tableCacheVersion.incrementAndGet();
     processor.registerToTsFile(
         "table1",
-        2,
+        tableCacheVersion::get,
         tableName -> supplierCalls.incrementAndGet() == 1 ? firstSchema : updatedSchema);
 
-    Assert.assertEquals(2, supplierCalls.get());
+    Assert.assertEquals(3, supplierCalls.get());
     Assert.assertSame(
         updatedSchema, processor.getWriter().getSchema().getTableSchemaMap().get("table1"));
   }
