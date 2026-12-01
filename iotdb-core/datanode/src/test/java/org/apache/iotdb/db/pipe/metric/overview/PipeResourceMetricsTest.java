@@ -27,16 +27,65 @@ import org.apache.iotdb.metrics.type.Counter;
 import org.apache.iotdb.metrics.utils.MetricLevel;
 import org.apache.iotdb.metrics.utils.MetricType;
 
+import org.apache.tsfile.common.constant.TsFileConstant;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
+import java.io.File;
 import java.lang.reflect.Constructor;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
+import static org.junit.Assert.assertEquals;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class PipeResourceMetricsTest {
+
+  @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
+
+  @Test
+  public void testPendingTsFileSizeCountsTsFilesAcrossDataDirectories() throws Exception {
+    final File dataDir1 = temporaryFolder.newFolder("data1");
+    final File dataDir2 = temporaryFolder.newFolder("data2");
+    final Path tsFileDir1 = Path.of(dataDir1.getAbsolutePath(), "pipe", "tsfile", "pipeA");
+    final Path tsFileDir2 =
+        Path.of(dataDir2.getAbsolutePath(), "pipe", "tsfile", "pipeB", "nested");
+    Files.createDirectories(tsFileDir1);
+    Files.createDirectories(tsFileDir2);
+    Files.write(tsFileDir1.resolve("first" + TsFileConstant.TSFILE_SUFFIX), new byte[11]);
+    Files.write(tsFileDir1.resolve("second" + TsFileConstant.TSFILE_SUFFIX), new byte[13]);
+    Files.write(tsFileDir1.resolve("first.resource"), new byte[101]);
+    Files.write(tsFileDir2.resolve("third" + TsFileConstant.TSFILE_SUFFIX), new byte[17]);
+    Files.write(
+        Path.of(dataDir1.getAbsolutePath(), "outside" + TsFileConstant.TSFILE_SUFFIX),
+        new byte[103]);
+
+    assertEquals(
+        41L,
+        PipeResourceMetrics.calculatePendingTsFileSize(
+            new String[] {dataDir1.getAbsolutePath(), dataDir2.getAbsolutePath()},
+            "pipe",
+            "tsfile"));
+  }
+
+  @Test
+  public void testPendingTsFileSizeDeduplicatesAliasedDataDirectories() throws Exception {
+    final File dataDir = temporaryFolder.newFolder("data");
+    final Path tsFileDir = Path.of(dataDir.getAbsolutePath(), "pipe", "tsfile", "pipeA");
+    Files.createDirectories(tsFileDir);
+    Files.write(tsFileDir.resolve("first" + TsFileConstant.TSFILE_SUFFIX), new byte[11]);
+    final String aliasedDataDir =
+        dataDir.toPath().getParent().resolve(".").resolve(dataDir.getName()).toString();
+
+    assertEquals(
+        11L,
+        PipeResourceMetrics.calculatePendingTsFileSize(
+            new String[] {dataDir.getAbsolutePath(), aliasedDataDir}, "pipe", "tsfile"));
+  }
 
   @Test
   public void testAdmissionRejectReasonsAreBoundAndRemoved() throws Exception {
@@ -68,6 +117,7 @@ public class PipeResourceMetricsTest {
     metrics.recordTsFileParserAdmissionReject(TsFileParserAdmissionRejectReason.FAIRNESS);
     metrics.unbindFrom(service);
     verify(service).remove(MetricType.COUNTER, name);
+    verify(service).remove(MetricType.AUTO_GAUGE, Metric.PIPE_PENDING_TSFILE_SIZE.toString());
     for (final String reason : new String[] {"cap", "memory", "fairness"}) {
       verify(service).remove(MetricType.COUNTER, reasonMetricName, Tag.REASON.toString(), reason);
     }

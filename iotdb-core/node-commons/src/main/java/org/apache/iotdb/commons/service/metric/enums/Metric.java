@@ -192,6 +192,7 @@ public enum Metric {
   PIPE_TSFILE_PARSER_WAITING("pipe_tsfile_parser_waiting"),
   PIPE_LINKED_TSFILE_COUNT("pipe_linked_tsfile_count"),
   PIPE_LINKED_TSFILE_SIZE("pipe_linked_tsfile_size"),
+  PIPE_PENDING_TSFILE_SIZE("pipe_pending_tsfile_size"),
   PIPE_PHANTOM_REFERENCE_COUNT("pipe_phantom_reference_count"),
   PIPE_TSFILE_SEND_DISK_IO("pipe_tsfile_send_disk_io"),
   PIPE_ASYNC_CONNECTOR_RETRY_EVENT_QUEUE_SIZE("pipe_async_connector_retry_event_queue_size"),
