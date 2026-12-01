@@ -26,7 +26,6 @@ import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils.TabletStringInternPool;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
-import org.apache.iotdb.db.pipe.event.common.tsfile.parser.table.TableTabletColumnWriter.ColumnCopier;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
@@ -44,20 +43,14 @@ import org.apache.tsfile.file.metadata.TableSchema;
 import org.apache.tsfile.file.metadata.TsFileMetadata;
 import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.common.Chunk;
-import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.controller.IMetadataQuerier;
 import org.apache.tsfile.read.controller.MetadataQuerierByFileImpl;
-import org.apache.tsfile.read.filter.basic.Filter;
-import org.apache.tsfile.read.filter.factory.TimeFilterApi;
-import org.apache.tsfile.read.reader.IChunkReader;
-import org.apache.tsfile.read.reader.chunk.TableChunkReader;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -71,8 +64,8 @@ import java.util.function.Predicate;
  *
  * <p>The iterator only drives the traversal: it walks the table schemas, the devices and the chunk
  * groups, reserves the memory of the chunks and of the decoded pages, and creates a tablet whenever
- * the table, the device or the chunk group changes. Reading the pages is delegated to {@link
- * TablePageCursor} and filling the tablets to {@link TableTabletColumnWriter}.
+ * the table, the device or the chunk group changes. Reading the pages and filling the tablets is
+ * delegated to {@link TableChunkDirectTabletReader}.
  */
 public class TsFileInsertionEventTableParserTabletIterator
     implements Iterator<Tablet>, AutoCloseable {
@@ -97,15 +90,9 @@ public class TsFileInsertionEventTableParserTabletIterator
   // mods entry
   private final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications;
 
-  // Reads the pages of the current chunk group and fills the tablets column by column
-  private IChunkReader chunkReader;
-  private final TablePageCursor pageCursor;
-  private final TableTabletColumnWriter columnWriter = new TableTabletColumnWriter();
-  private Tablet pendingTabletAfterMemoryPressure;
+  // Reads the pages of the current chunk group and decodes them straight into the tablet arrays
+  private TableChunkDirectTabletReader directReader;
 
-  // Pushes the time range down to the chunk reader, so that pages that do not overlap with the
-  // time range are never decompressed
-  private final Filter timeFilter;
   private final boolean hasMods;
 
   // Record the metadata information of the currently read Table
@@ -151,12 +138,6 @@ public class TsFileInsertionEventTableParserTabletIterator
     this.endTime = endTime;
     this.modifications = modifications;
     this.hasMods = modifications != null && !modifications.isEmpty();
-    this.timeFilter =
-        startTime == Long.MIN_VALUE && endTime == Long.MAX_VALUE
-            ? null
-            : TimeFilterApi.between(startTime, endTime);
-    this.pageCursor = new TablePageCursor(startTime, endTime);
-
     this.reader = tsFileSequenceReader;
     this.metadataQuerier = new MetadataQuerierByFileImpl(reader);
     fileMetadata = this.metadataQuerier.getWholeFileMetadata();
@@ -194,16 +175,16 @@ public class TsFileInsertionEventTableParserTabletIterator
       while (true) {
         switch (state) {
           case CHECK_DATA:
-            if (pageCursor.hasCurrentRow()) {
+            if (directReader != null && directReader.hasCurrentRow()) {
               return true;
             }
           case INIT_DATA:
-            if (chunkReader != null && loadNextBlock()) {
+            if (directReader != null && loadNextPage()) {
               state = State.CHECK_DATA;
               break;
             }
           case INIT_CHUNK_READER:
-            closeChunkReader();
+            closeDirectReader();
             if (currentChunkMetadata != null
                 || (chunkMetadataList != null && chunkMetadataList.hasNext())) {
               if (currentChunkMetadata == null) {
@@ -327,23 +308,22 @@ public class TsFileInsertionEventTableParserTabletIterator
   }
 
   private Tablet buildNextTablet() {
-    Tablet tablet = pendingTabletAfterMemoryPressure;
-    pendingTabletAfterMemoryPressure = null;
-
-    ColumnCopier[] copiers = tablet == null ? null : columnWriter.resolveCopiers(tablet);
-
-    boolean isFirstRow = tablet == null;
-    while (hasNext() && (isFirstRow || (isSameTableName && isSameDeviceID))) {
-      if (isFirstRow) {
+    Tablet tablet = null;
+    while (hasNext() && (tablet == null || (isSameTableName && isSameDeviceID))) {
+      if (tablet == null) {
         // Record the name of the table when the tablet is started. Different table data cannot be
         // in the same tablet.
         isSameTableName = true;
         isSameDeviceID = true;
 
-        // Calculate row count and memory size of the tablet based on the row being parsed
+        // Calculate row count and memory size of the tablet based on the page being decoded
         final Pair<Integer, Integer> rowCountAndMemorySize =
             PipeMemoryWeightUtil.calculateTabletRowCountAndMemory(
-                pageCursor.valueColumns(), pageCursor.currentIndex(), pageCursor.remainingRows());
+                dataTypeList,
+                deviceIdSize,
+                directReader.binaryValueBytes(),
+                directReader.pageRowCount(),
+                directReader.remainingRows());
         if (allocatedMemoryBlockForTablet.getMemoryUsageInBytes()
             < rowCountAndMemorySize.getRight()) {
           allocatedMemoryBlockForTablet.forceResize(rowCountAndMemorySize.getRight());
@@ -356,50 +336,35 @@ public class TsFileInsertionEventTableParserTabletIterator
                 new ArrayList<>(dataTypeList),
                 new ArrayList<>(columnTypes),
                 rowCountAndMemorySize.getLeft());
-        copiers = columnWriter.resolveCopiers(tablet);
         // The device id columns are identical for all the rows of the tablet, so they are filled
         // once instead of row by row
-        columnWriter.fillDeviceIdColumns(deviceID, tablet, dataTypeList, deviceIdSize);
-        pendingTabletAfterMemoryPressure = tablet;
-        isFirstRow = false;
+        TableChunkDirectTabletReader.fillDeviceIdColumns(
+            deviceID, tablet, dataTypeList, deviceIdSize);
       }
 
-      final int rowIndex = tablet.getRowSize();
-      if (rowIndex >= tablet.getMaxRowNumber()) {
+      final int capacity = tablet.getMaxRowNumber() - tablet.getRowSize();
+      if (capacity <= 0) {
+        // The tablet is full, the remaining rows of the page go to the next one
         break;
       }
 
-      // The rows of a segment are copied column by column in one sequential pass whenever they
-      // cannot be dropped, no matter whether they contain nulls
-      final int segmentSize =
-          Math.min(pageCursor.remainingRows(), tablet.getMaxRowNumber() - rowIndex);
-      pageCursor.advance(
-          columnWriter.appendSegment(
-              pageCursor,
-              tablet,
-              copiers,
-              deviceIdSize,
-              hasMods,
-              modsInfoList,
-              rowIndex,
-              segmentSize));
+      // The rows of the page are decoded column by column straight into the arrays of the tablet
+      directReader.fillTablet(tablet, capacity);
     }
 
-    if (isFirstRow) {
+    if (tablet == null) {
       tablet = new Tablet(tableName, measurementList, dataTypeList, columnTypes, 0);
     }
 
     PipeTabletUtils.compactBitMaps(tablet);
-    pendingTabletAfterMemoryPressure = null;
     return tablet;
   }
 
-  private boolean loadNextBlock() throws IOException {
-    final TsBlock block = pageCursor.loadNextBlock(chunkReader, dataTypeList, deviceIdSize);
-    if (block == null) {
+  private boolean loadNextPage() throws IOException {
+    if (!directReader.loadNextPage()) {
       return false;
     }
-    final long size = PipeMemoryWeightUtil.calculateTsBlockRamBytesUsed(block);
+    final long size = directReader.currentPageRamBytes();
     if (allocatedMemoryBlockForBatchData.getMemoryUsageInBytes() < size) {
       allocatedMemoryBlockForBatchData.forceResize(size);
     }
@@ -512,23 +477,31 @@ public class TsFileInsertionEventTableParserTabletIterator
     }
 
     if (!hasSelectedField) {
-      this.chunkReader = null;
-      pageCursor.reset();
+      this.directReader = null;
       return;
     }
 
-    Chunk retainedTimeChunk =
+    final Chunk retainedTimeChunk =
         new Chunk(
             timeChunk.getHeader(),
             timeChunk.getData().duplicate(),
             timeChunk.getDeleteIntervalList(),
             timeChunk.getChunkStatistic(),
             timeChunk.getEncryptParam());
-    // The time filter lets the chunk reader skip the pages that do not overlap the time range
-    this.chunkReader = new TableChunkReader(retainedTimeChunk, valueChunkList, timeFilter);
-    pageCursor.reset();
     this.modsInfoList =
         ModsOperationUtil.initializeMeasurementMods(deviceID, measurementList, modifications, true);
+    // The reader prunes the pages that do not overlap the time range before decompressing them,
+    // and decodes the pages that are kept straight into the tablet arrays
+    this.directReader =
+        new TableChunkDirectTabletReader(
+            retainedTimeChunk,
+            valueChunkList,
+            new ArrayList<>(dataTypeList.subList(deviceIdSize, dataTypeList.size())),
+            deviceIdSize,
+            startTime,
+            endTime,
+            hasMods,
+            modsInfoList);
   }
 
   private static void closeChunks(final List<Chunk> chunks) {
@@ -539,10 +512,9 @@ public class TsFileInsertionEventTableParserTabletIterator
     }
   }
 
-  private void closeChunkReader() throws IOException {
-    IChunkReader previous = chunkReader;
-    chunkReader = null;
-    pageCursor.reset();
+  private void closeDirectReader() {
+    final TableChunkDirectTabletReader previous = directReader;
+    directReader = null;
     if (previous != null) {
       previous.close();
     }
@@ -551,9 +523,7 @@ public class TsFileInsertionEventTableParserTabletIterator
   @Override
   public void close() {
     try {
-      closeChunkReader();
-    } catch (IOException e) {
-      throw new UncheckedIOException(e);
+      closeDirectReader();
     } finally {
       if (timeChunk != null) {
         timeChunk.close();

@@ -25,7 +25,6 @@ import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.row.PipeRow;
 import org.apache.iotdb.db.utils.MemUtils;
 
-import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.AbstractAlignedChunkMetadata;
@@ -37,7 +36,6 @@ import org.apache.tsfile.read.common.BatchData;
 import org.apache.tsfile.read.common.Chunk;
 import org.apache.tsfile.read.common.Field;
 import org.apache.tsfile.read.common.RowRecord;
-import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.Pair;
@@ -178,55 +176,56 @@ public class PipeMemoryWeightUtil {
   }
 
   /**
-   * Given the decoded value columns of a page, calculate the row count and memory cost of the pipe
-   * tablet that will be constructed according to config.
+   * Given the page that is going to be decoded into a tablet, calculate the row count and memory
+   * cost of the pipe tablet that will be constructed according to config.
    *
-   * @param sampleRowIndex the index of the first row that will be put into the tablet, which is
-   *     used to estimate the size of the variable length values
+   * @param dataTypeList the data types of the columns of the tablet, the device id columns first
+   * @param deviceIdSize the number of device id columns, whose values are shared by the rows
+   * @param binaryValueBytes the uncompressed size of the variable length values of the page, which
+   *     is the only sample of their size that is available before they are decoded
+   * @param pageRowCount the number of rows the page holds
+   * @param inputNum the number of rows that are available for the tablet
    * @return left is the row count of tablet, right is the memory cost of tablet in bytes
    */
   public static Pair<Integer, Integer> calculateTabletRowCountAndMemory(
-      final Column[] columns, final int sampleRowIndex, final int inputNum) {
+      final List<TSDataType> dataTypeList,
+      final int deviceIdSize,
+      final long binaryValueBytes,
+      final int pageRowCount,
+      final int inputNum) {
     int totalSizeInBytes = 0;
 
     // timestamp
     totalSizeInBytes += 8;
 
     // values
-    final int schemaCount = columns == null ? 0 : columns.length;
+    final int schemaCount = dataTypeList == null ? 0 : dataTypeList.size();
+    int binaryColumnCount = 0;
     for (int i = 0; i < schemaCount; ++i) {
-      final Column column = columns[i];
-      if (column == null || column.getDataType() == null) {
+      final TSDataType dataType = dataTypeList.get(i);
+      if (dataType == null) {
         continue;
       }
 
-      if (column.getDataType().isBinary()) {
-        final Binary binary = sampleBinary(column, sampleRowIndex);
-        totalSizeInBytes += binary == null ? 8 : binary.ramBytesUsed();
+      if (i < deviceIdSize) {
+        // A device id column holds the same reference in every row of the tablet
+        totalSizeInBytes += 8;
+      } else if (dataType.isBinary()) {
+        // The size of a variable length value is unknown before it is decoded, so the average size
+        // of the page is used. A page may hold nulls, hence the floor of one reference.
+        ++binaryColumnCount;
       } else {
         totalSizeInBytes +=
-            roundUpToMultiple(
-                Type.fromTsDataType(column.getDataType()).getTsPrimitiveType().getSize() + 8, 8);
+            roundUpToMultiple(Type.fromTsDataType(dataType).getTsPrimitiveType().getSize() + 8, 8);
       }
+    }
+    if (binaryColumnCount > 0) {
+      final long averageBinaryBytes =
+          pageRowCount > 0 ? Math.max(8L, binaryValueBytes / pageRowCount) : 8L;
+      totalSizeInBytes += (int) Math.min(Integer.MAX_VALUE, averageBinaryBytes) * binaryColumnCount;
     }
 
     return calculateTabletRowCountAndMemoryBySize(totalSizeInBytes, schemaCount, inputNum);
-  }
-
-  /**
-   * Takes a binary value of the page that starts at the given row to estimate the size of the
-   * variable length values of the tablet. The value of the first row may be null, and the rows of
-   * the page may be out of the range that is going to be parsed, so the following rows are checked
-   * as well instead of reading a fixed row index.
-   */
-  private static Binary sampleBinary(final Column column, final int sampleRowIndex) {
-    final int rowEnd = Math.min(column.getPositionCount(), Math.max(0, sampleRowIndex) + 64);
-    for (int rowIndex = Math.max(0, sampleRowIndex); rowIndex < rowEnd; ++rowIndex) {
-      if (!column.isNull(rowIndex)) {
-        return column.getBinary(rowIndex);
-      }
-    }
-    return null;
   }
 
   /**
@@ -343,10 +342,6 @@ public class PipeMemoryWeightUtil {
     }
 
     return batchData.length() * totalSizeInBytes;
-  }
-
-  public static long calculateTsBlockRamBytesUsed(TsBlock tsBlock) {
-    return tsBlock != null ? tsBlock.getRetainedSizeInBytes() : 0L;
   }
 
   public static long calculateChunkRamBytesUsed(Chunk chunk) {
