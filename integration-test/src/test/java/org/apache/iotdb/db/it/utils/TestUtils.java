@@ -35,6 +35,7 @@ import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.env.cluster.env.AbstractEnv;
 import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.itbase.env.BaseEnv;
+import org.apache.iotdb.itbase.exception.InconsistentDataException;
 import org.apache.iotdb.itbase.runtime.ClusterTestConnection;
 import org.apache.iotdb.itbase.runtime.ClusterTestResultSet;
 import org.apache.iotdb.rpc.IoTDBConnectionException;
@@ -248,6 +249,8 @@ public class TestUtils {
         .atMost(60, TimeUnit.SECONDS)
         .pollInSameThread()
         .pollInterval(20, TimeUnit.MILLISECONDS)
+        // DESCRIBE may disagree across DataNodes while the asynchronous column drop propagates.
+        .ignoreException(InconsistentDataException.class)
         .until(
             () -> {
               try (final ResultSet result =
