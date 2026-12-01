@@ -71,8 +71,6 @@ public class PipeSinkSubtaskManager {
   private final Map<PipeSinkSubtaskKey, List<PipeSinkSubtaskLifeCycle>>
       pipeSinkSubtaskKey2SubtaskLifeCycleMap = new HashMap<>();
 
-  private final Map<PipeSinkSubtaskKey, String> pipeSinkSubtaskKey2DisplayString = new HashMap<>();
-
   private final Map<PipeSinkSubtaskKey, Map<Integer, Integer>>
       pipeSinkSubtaskKey2RegionRegistrationCountMap = new HashMap<>();
 
@@ -112,6 +110,10 @@ public class PipeSinkSubtaskManager {
     final int sinkNum = calculateSinkSubtaskNum(pipeSinkParameters, isDataRegionSink, connectorKey);
     boolean realTimeFirst = false;
     final String attributeDisplayString = generateAttributeDisplayString(pipeSinkParameters);
+    final Integer metricRegionId =
+        isDataRegionSink && PipeSinkConstant.isSerializeByRegionEnabled(pipeSinkParameters)
+            ? environment.getRegionId()
+            : null;
     if (isDataRegionSink) {
       realTimeFirst =
           pipeSinkParameters.getBooleanOrDefault(
@@ -187,6 +189,8 @@ public class PipeSinkSubtaskManager {
                 environment.getCreationTime(),
                 attributeSortedString,
                 attributeDisplayStringWithPrefix,
+                PipeSinkSubtask.SINK_METRIC_NAME,
+                metricRegionId,
                 sinkIndex,
                 pendingQueue,
                 pipeSink,
@@ -198,13 +202,12 @@ public class PipeSinkSubtaskManager {
 
       LOGGER.info(
           DataNodePipeMessages.PIPE_SINK_SUBTASKS_WITH_ATTRIBUTES_IS_BOUNDED,
-          attributeDisplayStringWithPrefix,
+          PipeSinkSubtask.SINK_METRIC_NAME,
           executor.getWorkingThreadName(),
           executor.getCallbackThreadName());
       synchronized (pipeSinkSubtaskMapLock) {
         pipeSinkSubtaskKey2SubtaskLifeCycleMap.put(
             pipeSinkSubtaskKey, pipeSinkSubtaskLifeCycleList);
-        pipeSinkSubtaskKey2DisplayString.put(pipeSinkSubtaskKey, attributeDisplayStringWithPrefix);
       }
       lifeCycles = pipeSinkSubtaskLifeCycleList;
     }
@@ -244,7 +247,6 @@ public class PipeSinkSubtaskManager {
       if (lifeCycles.isEmpty()) {
         synchronized (pipeSinkSubtaskMapLock) {
           pipeSinkSubtaskKey2SubtaskLifeCycleMap.remove(pipeSinkSubtaskKey);
-          pipeSinkSubtaskKey2DisplayString.remove(pipeSinkSubtaskKey);
         }
         // The IoTConsensusV2 executor is owned by the node-wide global component container and is
         // shared by all consensus pipes. A single pipe must not shut it down for the others.
@@ -390,7 +392,7 @@ public class PipeSinkSubtaskManager {
       if (lifeCycles == null) {
         throw new PipeException(
             DataNodePipeMessages.FAILED_TO_GET_PENDINGQUEUE_NO_SUCH_SUBTASK
-                + getDisplayStringForException(pipeSinkSubtaskKey));
+                + PipeSinkSubtask.SINK_METRIC_NAME);
       }
 
       // All subtasks share the same pending queue
@@ -410,21 +412,20 @@ public class PipeSinkSubtaskManager {
     if (pipeSinkSubtaskKey == null) {
       throw new PipeException(
           DataNodePipeMessages.FAILED_TO_GET_PENDINGQUEUE_NO_SUCH_SUBTASK
-              + getDisplayStringForException(
-                  new PipeSinkSubtaskKey(null, Long.MIN_VALUE, attributeSortedString)));
+              + PipeSinkSubtask.SINK_METRIC_NAME);
     }
 
     try (final PipeSinkSubtaskKeyLock ignored = lockPipeSinkSubtaskKey(pipeSinkSubtaskKey)) {
       if (!pipeSinkSubtaskKey.equals(getUniquePipeSinkSubtaskKey(attributeSortedString))) {
         throw new PipeException(
             DataNodePipeMessages.FAILED_TO_GET_PENDINGQUEUE_NO_SUCH_SUBTASK
-                + getDisplayStringForException(pipeSinkSubtaskKey));
+                + PipeSinkSubtask.SINK_METRIC_NAME);
       }
       final List<PipeSinkSubtaskLifeCycle> lifeCycles = getLifeCycles(pipeSinkSubtaskKey);
       if (lifeCycles == null) {
         throw new PipeException(
             DataNodePipeMessages.FAILED_TO_GET_PENDINGQUEUE_NO_SUCH_SUBTASK
-                + getDisplayStringForException(pipeSinkSubtaskKey));
+                + PipeSinkSubtask.SINK_METRIC_NAME);
       }
 
       return lifeCycles.get(0).getPendingQueue();
@@ -520,9 +521,7 @@ public class PipeSinkSubtaskManager {
     return sortedStringSourceMap.toString();
   }
 
-  /**
-   * Attribute string for logs, metrics and exception messages with sensitive attributes removed.
-   */
+  /** Attribute string for the sink runtime environment with known sensitive attributes removed. */
   static String generateAttributeDisplayString(final PipeParameters pipeConnectorParameters) {
     final TreeMap<String, String> filteredAttributes =
         new TreeMap<>(pipeConnectorParameters.getAttribute());
@@ -629,13 +628,7 @@ public class PipeSinkSubtaskManager {
 
   private void throwNoSuchSubtaskException(final PipeSinkSubtaskKey pipeSinkSubtaskKey) {
     throw new PipeException(
-        FAILED_TO_DEREGISTER_EXCEPTION_MESSAGE + getDisplayStringForException(pipeSinkSubtaskKey));
-  }
-
-  private String getDisplayStringForException(final PipeSinkSubtaskKey pipeSinkSubtaskKey) {
-    synchronized (pipeSinkSubtaskMapLock) {
-      return pipeSinkSubtaskKey2DisplayString.getOrDefault(pipeSinkSubtaskKey, "unknown");
-    }
+        FAILED_TO_DEREGISTER_EXCEPTION_MESSAGE + PipeSinkSubtask.SINK_METRIC_NAME);
   }
 
   private PipeSinkSubtaskKey getUniquePipeSinkSubtaskKey(final String attributeSortedString) {

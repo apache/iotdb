@@ -950,6 +950,11 @@ public final class StorageEngineMessages {
       "Fail to recover unsealed TsFile {}, skip it.";
   public static final String STORAGE_LOG_REMOTE_REQUEST_CONFIG_NODE_FAILED_THAT_JUDGMENT_IF_TABLE_25FE3602 =
       "Remote request config node failed that judgment if table is exist, occur exception. {}";
+  public static final String EXCEPTION_FAILED_TO_DESCRIBE_TABLE_ARG_ARG_FROM_CONFIGNODE_BFBC7FBC =
+      "Failed to describe table %s.%s from ConfigNode";
+  public static final String
+      EXCEPTION_FAILED_TO_OBTAIN_A_STABLE_TABLE_SCHEMA_FOR_TSFILE_REGISTRATION_24F0C44B =
+          "Failed to obtain a stable table schema for TsFile registration";
   public static final String STORAGE_LOG_DUE_TSTABLE_IS_NULL_TABLE_SCHEMA_CAN_T_BE_GOT_LEADER_NODE_C3EF524D =
       "Due tsTable is null, table schema can't be got, leader node occur special situation need to "
           + "resolve.";
