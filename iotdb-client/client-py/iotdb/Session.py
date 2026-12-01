@@ -31,6 +31,7 @@ from tzlocal import get_localzone_name
 
 from .template.Template import Template
 from .template.TemplateQueryType import TemplateQueryType
+from . import _connection_defaults
 from .thrift.common.ttypes import TEndPoint
 from .thrift.rpc.IClientRPCService import (
     Client,
@@ -115,8 +116,8 @@ def _is_wildcard_address(host):
 
 class Session(object):
     DEFAULT_FETCH_SIZE = 5000
-    DEFAULT_USER = "root"
-    DEFAULT_PASSWORD = "root"
+    DEFAULT_USER = _connection_defaults.DEFAULT_USER
+    DEFAULT_PASSWORD = _connection_defaults.DEFAULT_PASSWORD
     DEFAULT_ZONE_ID = get_localzone_name()
     RETRY_NUM = 3
     SQL_DIALECT = "tree"
