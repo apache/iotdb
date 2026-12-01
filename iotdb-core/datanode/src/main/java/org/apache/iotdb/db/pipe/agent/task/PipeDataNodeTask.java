@@ -21,9 +21,14 @@ package org.apache.iotdb.db.pipe.agent.task;
 
 import org.apache.iotdb.commons.pipe.agent.task.PipeTask;
 import org.apache.iotdb.commons.pipe.agent.task.stage.PipeTaskStage;
+import org.apache.iotdb.db.pipe.agent.task.stage.PipeTaskProcessorStage;
+import org.apache.iotdb.db.pipe.agent.task.stage.PipeTaskSourceStage;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import java.util.ArrayList;
+import java.util.List;
 
 public class PipeDataNodeTask implements PipeTask {
 
@@ -50,10 +55,15 @@ public class PipeDataNodeTask implements PipeTask {
     this.sourceStage = sourceStage;
     this.processorStage = processorStage;
     this.sinkStage = sinkStage;
+
+    if (sourceStage instanceof PipeTaskSourceStage pipeTaskSourceStage
+        && processorStage instanceof PipeTaskProcessorStage pipeTaskProcessorStage) {
+      pipeTaskSourceStage.setSourceStartedCallback(pipeTaskProcessorStage::wakeUpWorker);
+    }
   }
 
   @Override
-  public void create() {
+  public synchronized void create() {
     final long startTime = System.currentTimeMillis();
     sourceStage.create();
     processorStage.create();
@@ -65,7 +75,7 @@ public class PipeDataNodeTask implements PipeTask {
   }
 
   @Override
-  public void drop() {
+  public synchronized void drop() {
     final long startTime = System.currentTimeMillis();
     sourceStage.drop();
     processorStage.drop();
@@ -77,11 +87,28 @@ public class PipeDataNodeTask implements PipeTask {
   }
 
   @Override
-  public void start() {
+  public synchronized void start() {
     final long startTime = System.currentTimeMillis();
-    sourceStage.start();
-    processorStage.start();
-    sinkStage.start();
+    final List<PipeTaskStage> startedStages = new ArrayList<>(3);
+    try {
+      sinkStage.start();
+      startedStages.add(sinkStage);
+      processorStage.start();
+      startedStages.add(processorStage);
+      sourceStage.start();
+      startedStages.add(sourceStage);
+    } catch (final RuntimeException | Error e) {
+      for (int i = startedStages.size() - 1; i >= 0; --i) {
+        try {
+          startedStages.get(i).stop();
+        } catch (final RuntimeException | Error stopException) {
+          if (stopException != e) {
+            e.addSuppressed(stopException);
+          }
+        }
+      }
+      throw e;
+    }
     LOGGER.info(
         "Start pipe DN task {} successfully within {} ms",
         this,
@@ -89,7 +116,7 @@ public class PipeDataNodeTask implements PipeTask {
   }
 
   @Override
-  public void stop() {
+  public synchronized void stop() {
     final long startTime = System.currentTimeMillis();
     sourceStage.stop();
     processorStage.stop();

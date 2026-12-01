@@ -24,4 +24,13 @@ public final class UtilMessages {
 
   public static final String EXCEPTION_FILE_CHANNEL_WRITE_MADE_NO_PROGRESS_B0F24ACD =
       "文件通道写入未取得进展";
+  public static final String
+      EXCEPTION_TIMED_OUT_AFTER_ARG_MS_WAITING_FOR_THE_FIRST_EXECUTION_OF_SUBTASK_ARG_71E546A8 =
+          "等待子任务 %2$s 首次执行超时，已等待 %1$d 毫秒";
+  public static final String
+      LOG_FAILED_TO_START_THE_TASK_OF_CONSENSUS_GROUP_ARG_FOR_PIPE_ARG_THE_TASK_IS_DROPPED_AND_WILL_BE_RECREATED_BY_THE_FOLLOWING_META_SYNC_7594577C =
+          "启动共识组 {} 的 Pipe {} 任务失败。该任务已被丢弃，将由下一次元数据同步重新创建。";
+  public static final String
+      LOG_FAILED_TO_DROP_THE_TASK_OF_CONSENSUS_GROUP_ARG_FOR_PIPE_ARG_AFTER_IT_FAILED_TO_START_394297EC =
+          "启动失败后，丢弃共识组 {} 的 Pipe {} 任务时出错。";
 }

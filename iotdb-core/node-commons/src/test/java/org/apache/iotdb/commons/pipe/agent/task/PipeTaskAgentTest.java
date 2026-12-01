@@ -20,21 +20,27 @@
 package org.apache.iotdb.commons.pipe.agent.task;
 
 import org.apache.iotdb.common.rpc.thrift.TPipeHeartbeatResp;
+import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
+import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStatus;
+import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.agent.task.progress.CommitterKey;
 import org.apache.iotdb.commons.pipe.agent.task.progress.PipeEventCommitManager;
 import org.apache.iotdb.commons.pipe.sink.limiter.PipeEndPointRateLimiter;
 import org.apache.iotdb.commons.pipe.sink.protocol.IoTDBSink;
 import org.apache.iotdb.mpp.rpc.thrift.TPipeHeartbeatReq;
+import org.apache.iotdb.pipe.api.exception.PipeException;
 
 import org.apache.thrift.TException;
 import org.apache.tsfile.utils.Pair;
 import org.junit.Assert;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
@@ -49,6 +55,63 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 public class PipeTaskAgentTest {
+
+  private static final int TEST_REGION_ID = 7;
+
+  @Test
+  public void testFailedTaskStartIsRolledBackForRetry() throws Exception {
+    final DummyPipeTaskAgent agent = new DummyPipeTaskAgent();
+    final PipeMeta pipeMeta = generatePipeMeta("failedStartPipe", 1L);
+    pipeMeta.getRuntimeMeta().getStatus().set(PipeStatus.RUNNING);
+    pipeMeta
+        .getRuntimeMeta()
+        .getConsensusGroupId2TaskMetaMap()
+        .put(TEST_REGION_ID, new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1));
+    agent.createPipeForTest(pipeMeta);
+
+    final PipeException startFailure = new PipeException("failed to start the task");
+    final IllegalStateException dropFailure = new IllegalStateException("failed to drop");
+    final PipeTask failedTask = Mockito.mock(PipeTask.class);
+    Mockito.doThrow(startFailure).when(failedTask).start();
+    Mockito.doThrow(dropFailure).when(failedTask).drop();
+    agent.pipeTaskManager.addPipeTask(pipeMeta.getStaticMeta(), TEST_REGION_ID, failedTask);
+
+    final Method startPipeTask =
+        PipeTaskAgent.class.getDeclaredMethod("startPipeTask", int.class, PipeStaticMeta.class);
+    startPipeTask.setAccessible(true);
+    startPipeTask.invoke(agent, TEST_REGION_ID, pipeMeta.getStaticMeta());
+
+    Mockito.verify(failedTask).drop();
+    Assert.assertNull(agent.pipeTaskManager.getPipeTask(pipeMeta.getStaticMeta(), TEST_REGION_ID));
+    Assert.assertNull(
+        pipeMeta.getRuntimeMeta().getConsensusGroupId2TaskMetaMap().get(TEST_REGION_ID));
+    Assert.assertEquals(PipeStatus.RUNNING, pipeMeta.getRuntimeMeta().getStatus().get());
+    Assert.assertArrayEquals(new Throwable[] {dropFailure}, startFailure.getSuppressed());
+  }
+
+  @Test
+  public void testFailedTaskStartFromPipeStartIsRemovedForMetaSyncRetry() {
+    final DummyPipeTaskAgent agent = new DummyPipeTaskAgent();
+    final PipeMeta pipeMeta = generatePipeMeta("failedStartPipe", 1L);
+    pipeMeta.getRuntimeMeta().getStatus().set(PipeStatus.STOPPED);
+    pipeMeta
+        .getRuntimeMeta()
+        .getConsensusGroupId2TaskMetaMap()
+        .put(TEST_REGION_ID, new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1));
+    agent.createPipeForTest(pipeMeta);
+
+    final PipeTask failedTask = Mockito.mock(PipeTask.class);
+    Mockito.doThrow(new PipeException("failed to start the task")).when(failedTask).start();
+    agent.pipeTaskManager.addPipeTask(pipeMeta.getStaticMeta(), TEST_REGION_ID, failedTask);
+
+    Assert.assertThrows(PipeException.class, () -> agent.startPipeForTest("failedStartPipe", 1L));
+
+    Mockito.verify(failedTask).drop();
+    Assert.assertNull(agent.pipeTaskManager.getPipeTask(pipeMeta.getStaticMeta(), TEST_REGION_ID));
+    Assert.assertNull(
+        pipeMeta.getRuntimeMeta().getConsensusGroupId2TaskMetaMap().get(TEST_REGION_ID));
+    Assert.assertEquals(PipeStatus.STOPPED, pipeMeta.getRuntimeMeta().getStatus().get());
+  }
 
   @Test
   public void testFloatingMemoryUsageSurvivesDropUntilLateRelease() {
@@ -303,6 +366,10 @@ public class PipeTaskAgentTest {
   }
 
   private static class DummyPipeTaskAgent extends PipeTaskAgent {
+
+    private void startPipeForTest(final String pipeName, final long creationTime) {
+      startPipe(pipeName, creationTime);
+    }
 
     private void createPipeForTest(final PipeMeta pipeMeta) {
       pipeTaskManager.addPipeTasks(pipeMeta.getStaticMeta(), new HashMap<>());
