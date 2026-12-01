@@ -670,6 +670,7 @@ public abstract class PipeTaskAgent {
     final Map<Integer, PipeTask> pipeTasks =
         pipeTaskManager.removePipeTasks(existedPipeMeta.getStaticMeta());
     if (pipeTasks == null) {
+      IoTDBSink.clearPipeRateLimiter(pipeName, creationTime);
       LOGGER.info(PipeMessages.PIPE_ALREADY_DROPPED_OR_NOT_CREATED_SKIP, pipeName, creationTime);
       return false;
     }
@@ -678,17 +679,21 @@ public abstract class PipeTaskAgent {
     // dropped when its region leader changes, while the other tasks of the same pipe are still
     // running. Receiver runtime sessions can only be discarded after the whole pipe is stopped.
     final long startTime = System.currentTimeMillis();
-    runPipeTasks(pipeTasks.values(), PipeTask::stop);
-    runPipeTasks(
-        pipeTasks.values(),
-        pipeTask -> pipeTask.discardReceiverRuntimeSessions(pipeName, creationTime));
-    runPipeTasks(pipeTasks.values(), PipeTask::drop);
+    try {
+      runPipeTasks(pipeTasks.values(), PipeTask::stop);
+      runPipeTasks(
+          pipeTasks.values(),
+          pipeTask -> pipeTask.discardReceiverRuntimeSessions(pipeName, creationTime));
+      runPipeTasks(pipeTasks.values(), PipeTask::drop);
+    } finally {
+      IoTDBSink.clearPipeRateLimiter(pipeName, creationTime);
+    }
     LOGGER.info(PipeMessages.DROP_ALL_PIPE_TASKS, pipeName, System.currentTimeMillis() - startTime);
 
     // Remove pipe meta from pipe meta keeper
     pipeMetaKeeper.removePipeMeta(existedPipeMeta.getStaticMeta());
     cleanupFloatingMemoryUsageCounterIfNecessary(pipeName, creationTime);
-    clearPipeRuntimeState(pipeName, creationTime);
+    clearPipeEventCommitState(pipeName, creationTime);
 
     return true;
   }
@@ -712,6 +717,7 @@ public abstract class PipeTaskAgent {
     final Map<Integer, PipeTask> pipeTasks =
         pipeTaskManager.removePipeTasks(existedPipeMeta.getStaticMeta());
     if (pipeTasks == null) {
+      IoTDBSink.clearPipeRateLimiter(pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
       LOGGER.info(PipeMessages.PIPE_ALREADY_DROPPED_SKIP_NO_CREATION_TIME, pipeName);
       return false;
     }
@@ -720,20 +726,24 @@ public abstract class PipeTaskAgent {
     // dropped when its region leader changes, while the other tasks of the same pipe are still
     // running. Receiver runtime sessions can only be discarded after the whole pipe is stopped.
     final long startTime = System.currentTimeMillis();
-    runPipeTasks(pipeTasks.values(), PipeTask::stop);
-    runPipeTasks(
-        pipeTasks.values(),
-        pipeTask ->
-            pipeTask.discardReceiverRuntimeSessions(
-                pipeName, existedPipeMeta.getStaticMeta().getCreationTime()));
-    runPipeTasks(pipeTasks.values(), PipeTask::drop);
+    try {
+      runPipeTasks(pipeTasks.values(), PipeTask::stop);
+      runPipeTasks(
+          pipeTasks.values(),
+          pipeTask ->
+              pipeTask.discardReceiverRuntimeSessions(
+                  pipeName, existedPipeMeta.getStaticMeta().getCreationTime()));
+      runPipeTasks(pipeTasks.values(), PipeTask::drop);
+    } finally {
+      IoTDBSink.clearPipeRateLimiter(pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
+    }
     LOGGER.info(PipeMessages.DROP_ALL_PIPE_TASKS, pipeName, System.currentTimeMillis() - startTime);
 
     // Remove pipe meta from pipe meta keeper
     pipeMetaKeeper.removePipeMeta(existedPipeMeta.getStaticMeta());
     cleanupFloatingMemoryUsageCounterIfNecessary(
         pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
-    clearPipeRuntimeState(pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
+    clearPipeEventCommitState(pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
 
     return true;
   }
@@ -1381,9 +1391,8 @@ public abstract class PipeTaskAgent {
             cleanupFloatingMemoryUsageCounterIfUnused(pipeName, creationTime, counter));
   }
 
-  private void clearPipeRuntimeState(final String pipeName, final long creationTime) {
+  private void clearPipeEventCommitState(final String pipeName, final long creationTime) {
     PipeEventCommitManager.getInstance().clear(pipeName, creationTime);
-    IoTDBSink.clearPipeRateLimiter(pipeName, creationTime);
   }
 
   public long getPipeCreationTime(final String pipeName) {
