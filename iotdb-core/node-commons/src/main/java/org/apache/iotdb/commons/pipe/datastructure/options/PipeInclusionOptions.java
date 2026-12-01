@@ -32,7 +32,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
@@ -223,7 +222,7 @@ public class PipeInclusionOptions {
           return entry.getValue().trim();
         }
       }
-      final String reducedKey = PipeParameters.KeyReducer.reduce(key.toLowerCase(Locale.ROOT));
+      final String reducedKey = reduceParameterKey(key);
       for (final Map.Entry<String, String> entry : parameters.getAttribute().entrySet()) {
         if (entry.getKey() != null
             && reducedKey.equalsIgnoreCase(entry.getKey().trim())
@@ -234,6 +233,16 @@ public class PipeInclusionOptions {
       }
     }
     return defaultValue;
+  }
+
+  private static String reduceParameterKey(final String key) {
+    for (final String prefix :
+        Arrays.asList("extractor.", "source.", "processor.", "connector.", "sink.")) {
+      if (key.regionMatches(true, 0, prefix, 0, prefix.length())) {
+        return key.substring(prefix.length());
+      }
+    }
+    return key;
   }
 
   public static boolean isDataInsertionIncluded(final PipeParameters parameters)

@@ -52,7 +52,7 @@ public class TopicConfigTest {
     TopicProperty.replaceNowTimeValues(attributes, "12345");
 
     Assert.assertEquals("12345", attributes.get(" START-TIME "));
-    Assert.assertEquals("12345", attributes.get("end-time"));
+    Assert.assertEquals("12345", attributes.get("eNd-TiMe"));
     Assert.assertEquals(" now ", attributes.get("extension.end-time"));
   }
 
@@ -65,10 +65,12 @@ public class TopicConfigTest {
 
     final TopicConfig topicConfig = new TopicConfig(attributes);
 
-    Assert.assertTrue(topicConfig.getAttributesWithSourcePrefix().containsKey(" Source.Custom.Option "));
+    Assert.assertTrue(
+        topicConfig.getAttributesWithSourcePrefix().containsKey(" Source.Custom.Option "));
     Assert.assertTrue(
         topicConfig.getAttributesWithProcessorPrefix().containsKey(" Processor.Custom.Option "));
-    Assert.assertTrue(topicConfig.getAttributesWithSinkPrefix().containsKey(" Sink.Custom.Option "));
+    Assert.assertTrue(
+        topicConfig.getAttributesWithSinkPrefix().containsKey(" Sink.Custom.Option "));
   }
 
   @Test

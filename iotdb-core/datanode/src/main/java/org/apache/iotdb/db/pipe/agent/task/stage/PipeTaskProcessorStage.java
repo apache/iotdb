@@ -79,23 +79,19 @@ public class PipeTaskProcessorStage extends PipeTaskStage {
             new PipeTaskProcessorRuntimeEnvironment(
                 pipeName, creationTime, regionId, pipeTaskMeta, sourceUserEntity, sourcePassword));
     final boolean isDataRegionSource =
-        StorageEngine.getInstance().getAllDataRegionIds().contains(new DataRegionId(regionId))
-            ? PipeDataNodeAgent.plugin()
-                .dataRegion()
-                .getConfiguredProcessor(
-                    pipeProcessorParameters.getStringOrDefault(
-                        PipeProcessorConstant.PROCESSOR_KEY,
-                        BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName()),
-                    pipeProcessorParameters,
-                    runtimeConfiguration)
-            : PipeDataNodeAgent.plugin()
-                .schemaRegion()
-                .getConfiguredProcessor(
-                    pipeProcessorParameters.getStringOrDefault(
-                        PipeProcessorConstant.PROCESSOR_KEY,
-                        BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName()),
-                    pipeProcessorParameters,
-                    runtimeConfiguration);
+        StorageEngine.getInstance().getAllDataRegionIds().contains(new DataRegionId(regionId));
+    final PipeParameters normalizedProcessorParameters =
+        PipePluginAgent.normalizeProcessorParameters(pipeProcessorParameters);
+    final PipeProcessor pipeProcessor =
+        (isDataRegionSource
+                ? PipeDataNodeAgent.plugin().dataRegion()
+                : PipeDataNodeAgent.plugin().schemaRegion())
+            .getConfiguredProcessor(
+                normalizedProcessorParameters.getStringOrDefault(
+                    PipeProcessorConstant.PROCESSOR_KEY,
+                    BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName()),
+                normalizedProcessorParameters,
+                runtimeConfiguration);
 
     // Should add creation time in taskID, because subtasks are stored in the hashmap
     // PipeProcessorSubtaskWorker.subtasks, and deleted subtasks will be removed by

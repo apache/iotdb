@@ -169,14 +169,15 @@ public class PipeDataNodePluginAgentTest {
     Assert.assertEquals("iotdb-extractor", normalizedSourceParameters.getString("source"));
     Assert.assertEquals(" Root.SG.** ", normalizedSourceParameters.getString("source.path"));
     Assert.assertEquals("query", normalizedSourceParameters.getString("source.mode"));
-    Assert.assertEquals("mixed value", normalizedSourceParameters.getString("source.custom.option"));
+    Assert.assertEquals(
+        "mixed value", normalizedSourceParameters.getString("source.custom.option"));
 
     final PipeParameters customSourceParameters =
-        new PipeParameters(Map.of(" SOURCE ", " CUSTOM-PLUGIN ", " Custom.Option ", " Mixed Value "));
+        new PipeParameters(
+            Map.of(" SOURCE ", " CUSTOM-PLUGIN ", " Custom.Option ", " Mixed Value "));
     final PipeParameters normalizedCustomSourceParameters =
         PipePluginAgent.normalizeSourceParameters(customSourceParameters);
-    Assert.assertEquals(
-        " CUSTOM-PLUGIN ", normalizedCustomSourceParameters.getAttribute().get(" SOURCE "));
+    Assert.assertEquals(" CUSTOM-PLUGIN ", normalizedCustomSourceParameters.getString("source"));
     Assert.assertEquals(
         " Mixed Value ", normalizedCustomSourceParameters.getAttribute().get(" Custom.Option "));
     Assert.assertEquals(
@@ -250,12 +251,7 @@ public class PipeDataNodePluginAgentTest {
   @Test
   public void testNormalizeLegacyStaticMetaParameters() {
     final PipeStaticMeta pipeStaticMeta =
-        new PipeStaticMeta(
-            "pipe",
-            1L,
-            new HashMap<>(),
-            new HashMap<>(),
-            new HashMap<>());
+        new PipeStaticMeta("pipe", 1L, new HashMap<>(), new HashMap<>(), new HashMap<>());
     pipeStaticMeta
         .getExtractorParameters()
         .getAttribute()

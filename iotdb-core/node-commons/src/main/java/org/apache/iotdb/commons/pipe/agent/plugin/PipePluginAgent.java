@@ -41,6 +41,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -279,7 +280,17 @@ public abstract class PipePluginAgent {
 
   private static boolean shouldPreserveParameterValue(final String normalizedKey) {
     return PARAMETER_VALUE_PRESERVATION_KEYS.contains(
-        PipeParameters.KeyReducer.reduce(normalizedKey).toLowerCase(Locale.ROOT));
+        reduceParameterKey(normalizedKey).toLowerCase(Locale.ROOT));
+  }
+
+  private static String reduceParameterKey(final String key) {
+    for (final String prefix :
+        Arrays.asList("extractor.", "source.", "processor.", "connector.", "sink.")) {
+      if (key.regionMatches(true, 0, prefix, 0, prefix.length())) {
+        return key.substring(prefix.length());
+      }
+    }
+    return key;
   }
 
   public void validate(
