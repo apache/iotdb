@@ -480,7 +480,7 @@ public class LoadTreeStatementDataTypeConvertExecutionVisitorTest {
   }
 
   @Test
-  public void testScanParserFailureWithModsUsesParsedPointCounts() throws Exception {
+  public void testScanParserFailureWithModsRecountsExpectedPointCounts() throws Exception {
     tsFile = new File("load-tree-query-fallback-aligned-mods.tsfile");
     writeAlignedBooleanTsFile(tsFile);
     try (final ModificationFile modificationFile =
@@ -500,8 +500,8 @@ public class LoadTreeStatementDataTypeConvertExecutionVisitorTest {
 
     final Map<IDeviceID, Map<String, Long>> parsedPointCounts =
         Collections.singletonMap(new PlainDeviceID(ALIGNED_DEVICE), Map.of("s0", 4L, "s1", 4L));
-    final Map<IDeviceID, Map<String, Long>> expectedPointCounts =
-        Collections.singletonMap(new PlainDeviceID(ALIGNED_DEVICE), Map.of("s0", 3L, "s1", 4L));
+    final Map<IDeviceID, Map<String, Long>> scannedExpectedPointCounts =
+        Collections.singletonMap(new PlainDeviceID(ALIGNED_DEVICE), Map.of("s0", 4L, "s1", 4L));
     final Map<String, Integer> pointCountByTimeseries = new HashMap<>();
     final LoadTreeStatementDataTypeConvertExecutionVisitor visitor =
         new LoadTreeStatementDataTypeConvertExecutionVisitor(
@@ -561,7 +561,7 @@ public class LoadTreeStatementDataTypeConvertExecutionVisitorTest {
                           public Map<IDeviceID, Map<String, Long>> getExpectedPointCounts() {
                             Assert.assertFalse(closed);
                             expectedPointCountsRead = true;
-                            return expectedPointCounts;
+                            return scannedExpectedPointCounts;
                           }
 
                           @Override
@@ -585,6 +585,71 @@ public class LoadTreeStatementDataTypeConvertExecutionVisitorTest {
     Assert.assertEquals(
         4, pointCountByTimeseries.getOrDefault(ALIGNED_DEVICE + ".s1", 0).intValue());
     Assert.assertFalse("Successfully loaded TsFile should be deleted.", tsFile.exists());
+  }
+
+  @Test
+  public void testPointCountMismatchReportsExpectedAndActualCounts() throws Exception {
+    tsFile = new File("load-tree-query-fallback-count-mismatch.tsfile");
+    writeAlignedBooleanTsFile(tsFile);
+
+    final List<MeasurementSchema> schemas =
+        Arrays.asList(
+            new MeasurementSchema("s0", TSDataType.BOOLEAN, TSEncoding.PLAIN),
+            new MeasurementSchema("s1", TSDataType.BOOLEAN, TSEncoding.PLAIN));
+    final Tablet partialTablet =
+        new Tablet(ALIGNED_DEVICE, Collections.singletonList(schemas.get(0)), 3);
+    for (int row = 0; row < 3; row++) {
+      partialTablet.addTimestamp(row, row);
+      partialTablet.addValue("s0", row, row % 2 == 0);
+    }
+    partialTablet.rowSize = 3;
+
+    final Map<IDeviceID, Map<String, Long>> parsedPointCounts =
+        Collections.singletonMap(new PlainDeviceID(ALIGNED_DEVICE), Map.of("s0", 4L, "s1", 4L));
+    final LoadTreeStatementDataTypeConvertExecutionVisitor visitor =
+        new LoadTreeStatementDataTypeConvertExecutionVisitor(
+            statement -> new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()),
+            file ->
+                new LoadTreeTsFileTabletIterator(
+                    file,
+                    false,
+                    sourceFile ->
+                        new TsFileInsertionScanDataContainer(
+                            sourceFile,
+                            new IoTDBPipePattern(null),
+                            Long.MIN_VALUE,
+                            Long.MAX_VALUE,
+                            null,
+                            null,
+                            false,
+                            LoadTsFileParserMemoryManager.getInstance(),
+                            true) {
+                          @Override
+                          public Iterable<Pair<Tablet, Boolean>> toTabletWithIsAligneds() {
+                            return Collections.singletonList(new Pair<>(partialTablet, true));
+                          }
+
+                          @Override
+                          public Map<IDeviceID, Map<String, Long>> getParsedPointCounts() {
+                            return parsedPointCounts;
+                          }
+
+                          @Override
+                          public Map<IDeviceID, Map<String, Long>> getExpectedPointCounts() {
+                            return Collections.emptyMap();
+                          }
+                        }));
+
+    final Optional<TSStatus> status =
+        visitor.visitLoadFile(
+            LoadTsFileStatement.createUnchecked(tsFile.getAbsolutePath()).setDeleteAfterLoad(true),
+            null);
+
+    Assert.assertTrue(status.isPresent());
+    Assert.assertEquals(TSStatusCode.LOAD_FILE_ERROR.getStatusCode(), status.get().getCode());
+    Assert.assertTrue(status.get().getMessage().contains(ALIGNED_DEVICE));
+    Assert.assertTrue(status.get().getMessage().contains("s0"));
+    Assert.assertTrue(status.get().getMessage().contains("expected 0, actual 3"));
   }
 
   @Test

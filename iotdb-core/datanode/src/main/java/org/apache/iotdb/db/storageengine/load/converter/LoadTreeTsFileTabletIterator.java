@@ -27,6 +27,7 @@ import org.apache.iotdb.commons.pipe.datastructure.pattern.PipePattern;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.exception.LoadAnalyzeInvalidPathException;
 import org.apache.iotdb.db.exception.load.LoadRuntimeOutOfMemoryException;
+import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.container.query.TsFileInsertionQueryDataContainer;
 import org.apache.iotdb.db.pipe.event.common.tsfile.container.scan.TsFileInsertionScanDataContainer;
@@ -324,10 +325,11 @@ class LoadTreeTsFileTabletIterator
     final Map<IDeviceID, Map<String, Long>> metadataPointCounts = readMetadataPointCountsByDevice();
     final Map<IDeviceID, Map<String, Long>> expectedPointCounts;
     if (!hasModifications()) {
-      expectedPointCounts = metadataPointCounts;
-    } else if (Objects.nonNull(scannedExpectedPointCounts)
-        && pointCountsMatch(parsedPointCounts, metadataPointCounts)) {
-      expectedPointCounts = scannedExpectedPointCounts;
+      expectedPointCounts =
+          Objects.nonNull(scannedExpectedPointCounts)
+                  && pointCountsMatch(parsedPointCounts, metadataPointCounts)
+              ? scannedExpectedPointCounts
+              : metadataPointCounts;
     } else {
       Map<IDeviceID, Map<String, Long>> countsWithMods;
       try {
@@ -391,7 +393,8 @@ class LoadTreeTsFileTabletIterator
         final long expected = measurementEntry.getValue();
         final long completed = completedPointCounts.getOrDefault(measurement, 0L);
         if (!unverifiedMeasurements.contains(measurement) && completed > expected) {
-          throw new IOException("Load point count mismatch");
+          throw new IllegalStateException(
+              buildPointCountMismatchMessage(device, measurement, expected, completed));
         }
         if (completed < expected) {
           fallbackMeasurements.add(measurement);
@@ -409,8 +412,7 @@ class LoadTreeTsFileTabletIterator
 
   private void verifyCompletedPointCounts(
       final Map<IDeviceID, Map<String, Long>> completedPointCountsByDevice,
-      final Map<IDeviceID, Map<String, Long>> expectedPointCountsByDevice)
-      throws IOException {
+      final Map<IDeviceID, Map<String, Long>> expectedPointCountsByDevice) {
     for (final Map.Entry<IDeviceID, Map<String, Long>> deviceEntry :
         completedPointCountsByDevice.entrySet()) {
       final Map<String, Long> expectedPointCounts =
@@ -418,13 +420,26 @@ class LoadTreeTsFileTabletIterator
       final Set<String> unverifiedMeasurements =
           unverifiedPointCountsByDevice.getOrDefault(deviceEntry.getKey(), Collections.emptySet());
       for (final Map.Entry<String, Long> measurementEntry : deviceEntry.getValue().entrySet()) {
-        if (!unverifiedMeasurements.contains(measurementEntry.getKey())
-            && measurementEntry.getValue()
-                > expectedPointCounts.getOrDefault(measurementEntry.getKey(), 0L)) {
-          throw new IOException();
+        final String measurement = measurementEntry.getKey();
+        final long expected = expectedPointCounts.getOrDefault(measurement, 0L);
+        final long actual = measurementEntry.getValue();
+        if (!unverifiedMeasurements.contains(measurementEntry.getKey()) && actual > expected) {
+          throw new IllegalStateException(
+              buildPointCountMismatchMessage(deviceEntry.getKey(), measurement, expected, actual));
         }
       }
     }
+  }
+
+  private static String buildPointCountMismatchMessage(
+      final IDeviceID device, final String measurement, final long expected, final long actual) {
+    return String.format(
+        DataNodeQueryMessages
+            .EXCEPTION_LOAD_POINT_COUNT_MISMATCH_FOR_DEVICE_ARG_MEASUREMENT_ARG_EXPECTED_ARG_ACTUAL_ARG_F6331FAB,
+        device,
+        measurement,
+        expected,
+        actual);
   }
 
   private boolean pointCountsMatch(
@@ -511,12 +526,14 @@ class LoadTreeTsFileTabletIterator
           }
 
           for (final String measurement : measurements) {
-            if (!Objects.equals(
-                parsedPointCounts.getOrDefault(measurement, 0L),
+            final long actual = parsedPointCounts.getOrDefault(measurement, 0L);
+            final long expected =
                 metadataPointCountsByDevice
                     .getOrDefault(device, Collections.emptyMap())
-                    .getOrDefault(measurement, 0L))) {
-              throw new IOException("Load point count mismatch");
+                    .getOrDefault(measurement, 0L);
+            if (!Objects.equals(actual, expected)) {
+              throw new IOException(
+                  buildPointCountMismatchMessage(device, measurement, expected, actual));
             }
           }
           expectedPointCountsByDevice.put(device, expectedPointCounts);
@@ -860,11 +877,15 @@ class LoadTreeTsFileTabletIterator
           queryFallbackPointCountsByDevice.getOrDefault(
               deviceEntry.getKey(), Collections.emptyMap());
       for (final Map.Entry<String, Long> measurementEntry : deviceEntry.getValue().entrySet()) {
-        if (!Objects.equals(
-            measurementEntry.getValue(),
-            queriedPointCounts.getOrDefault(measurementEntry.getKey(), 0L))) {
+        final String measurement = measurementEntry.getKey();
+        final long expected = measurementEntry.getValue();
+        final long actual = queriedPointCounts.getOrDefault(measurement, 0L);
+        if (!Objects.equals(expected, actual)) {
           if (Objects.isNull(unrecoverableQueryFailure)) {
-            unrecoverableQueryFailure = new IllegalStateException(deviceEntry.getKey().toString());
+            unrecoverableQueryFailure =
+                new IllegalStateException(
+                    buildPointCountMismatchMessage(
+                        deviceEntry.getKey(), measurement, expected, actual));
           }
         }
       }
