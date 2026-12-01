@@ -56,6 +56,7 @@ import org.junit.Test;
 import org.mockito.Mockito;
 
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -124,6 +125,37 @@ public class PipeHeartbeatParserTest {
 
     context.parser.parseHeartbeat(3, emptyHeartbeat());
     verify(context.procedureManager, times(1)).pipeHandleMetaChange(true, false);
+  }
+
+  @Test
+  public void testParseHeartbeatDoesNotDropRoundEndWhenPreviousMetaChangeIsPending()
+      throws Exception {
+    CommonDescriptor.getInstance().getConfig().setSeperatedPipeHeartbeatEnabled(false);
+
+    final PipeMeta pipeMeta = createHistoryOnlyPipeMeta(1);
+    final PipeTaskInfo pipeTaskInfo = new PipeTaskInfo();
+    pipeTaskInfo.createPipe(
+        new CreatePipePlanV2(pipeMeta.getStaticMeta(), pipeMeta.getRuntimeMeta()));
+
+    final ParserTestContext context = createParserTestContext(2, pipeTaskInfo);
+    final List<Runnable> pendingProcedures = new ArrayList<>();
+    Mockito.doAnswer(
+            invocation -> {
+              pendingProcedures.add(invocation.getArgument(0));
+              return CompletableFuture.completedFuture(null);
+            })
+        .when(context.procedureSubmitter)
+        .submit(any(Runnable.class));
+
+    context.parser.parseHeartbeat(
+        1, createPipeHeartbeatWithCompletedRegions(pipeMeta, false, Collections.singletonList(1)));
+    context.parser.parseHeartbeat(2, emptyHeartbeat());
+
+    Assert.assertEquals(2, pendingProcedures.size());
+    pendingProcedures.forEach(Runnable::run);
+
+    Assert.assertNull(pipeTaskInfo.getPipeMetaByPipeName("test_pipe"));
+    verify(context.procedureManager, times(1)).pipeHandleMetaChange(true, true);
   }
 
   @Test
@@ -814,7 +846,10 @@ public class PipeHeartbeatParserTest {
         .submit(any(Runnable.class));
 
     return new ParserTestContext(
-        new PipeHeartbeatParser(configManager), procedureManager, subscriptionInfo);
+        new PipeHeartbeatParser(configManager),
+        procedureManager,
+        subscriptionInfo,
+        procedureSubmitter);
   }
 
   private void createPipe(
@@ -948,14 +983,17 @@ public class PipeHeartbeatParserTest {
     private final PipeHeartbeatParser parser;
     private final ProcedureManager procedureManager;
     private final SubscriptionInfo subscriptionInfo;
+    private final ExecutorService procedureSubmitter;
 
     private ParserTestContext(
         final PipeHeartbeatParser parser,
         final ProcedureManager procedureManager,
-        final SubscriptionInfo subscriptionInfo) {
+        final SubscriptionInfo subscriptionInfo,
+        final ExecutorService procedureSubmitter) {
       this.parser = parser;
       this.procedureManager = procedureManager;
       this.subscriptionInfo = subscriptionInfo;
+      this.procedureSubmitter = procedureSubmitter;
     }
   }
 }

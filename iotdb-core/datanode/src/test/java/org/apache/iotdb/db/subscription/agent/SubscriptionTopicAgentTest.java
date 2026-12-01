@@ -130,6 +130,18 @@ public class SubscriptionTopicAgentTest {
         agent.handleTopicMetaChanges(List.of(createRecycleTopicMeta(false, "invalid"))));
     Assert.assertEquals(
         1200000L, agent.getTopicRecycleUncommittedEventIntervalMs("recycle_topic", false));
+    Assert.assertTrue(agent.isTopicExisted("recycle_topic"));
+  }
+
+  @Test
+  public void testFullSnapshotRemovesAbsentTopicWithoutRecycleOverride() {
+    final SubscriptionTopicAgent agent = new SubscriptionTopicAgent();
+    Assert.assertNull(agent.handleTopicMetaChanges(List.of(createRecycleTopicMeta(false, null))));
+    Assert.assertTrue(agent.isTopicExisted("recycle_topic"));
+
+    Assert.assertNull(agent.handleTopicMetaChanges(List.of()));
+
+    Assert.assertFalse(agent.isTopicExisted("recycle_topic"));
   }
 
   private static TopicMeta createRecycleTopicMeta(
