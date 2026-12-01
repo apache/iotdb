@@ -40,11 +40,21 @@ import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.concurrent.atomic.AtomicReference;
+
 public class PipeTaskSourceStage extends PipeTaskStage {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeTaskSourceStage.class);
 
   private final PipeExtractor pipeExtractor;
+  private volatile boolean isStarted;
+  private boolean isClosed;
+  private final AtomicReference<Throwable> startFailure = new AtomicReference<>();
+  private final AtomicReference<Runnable> sourceStartedCallback = new AtomicReference<>();
+
+  PipeTaskSourceStage(final PipeExtractor pipeExtractor) {
+    this.pipeExtractor = pipeExtractor;
+  }
 
   public PipeTaskSourceStage(
       String pipeName,
@@ -73,11 +83,17 @@ public class PipeTaskSourceStage extends PipeTaskStage {
           new PipeTaskRuntimeConfiguration(
               new PipeTaskSourceRuntimeEnvironment(pipeName, creationTime, regionId, pipeTaskMeta));
       pipeExtractor.customize(normalizedSourceParameters, runtimeConfiguration);
-    } catch (Exception e) {
+    } catch (Exception | Error e) {
       try {
         pipeExtractor.close();
-      } catch (Exception closeException) {
+      } catch (Exception | Error closeException) {
+        if (closeException != e) {
+          e.addSuppressed(closeException);
+        }
         LOGGER.warn(DataNodePipeMessages.FAILED_TO_CLOSE_SOURCE_AFTER_FAILED_TO, closeException);
+      }
+      if (e instanceof Error) {
+        throw (Error) e;
       }
       throw new PipeException(e.getMessage(), e);
     }
@@ -90,29 +106,67 @@ public class PipeTaskSourceStage extends PipeTaskStage {
 
   @Override
   public void startSubtask() throws PipeException {
+    final Throwable previousStartFailure = startFailure.get();
+    if (previousStartFailure != null) {
+      if (previousStartFailure instanceof Error error) {
+        throw error;
+      }
+      throw (PipeException) previousStartFailure;
+    }
     try {
       pipeExtractor.start();
-    } catch (Exception e) {
-      throw new PipeException(e.getMessage(), e);
+      isStarted = true;
+      final Runnable callback = sourceStartedCallback.get();
+      if (callback != null) {
+        callback.run();
+      }
+    } catch (Exception | Error e) {
+      isStarted = false;
+      try {
+        closeExtractor();
+      } catch (Exception | Error closeException) {
+        if (closeException != e) {
+          e.addSuppressed(closeException);
+        }
+      }
+      if (e instanceof Error error) {
+        startFailure.set(error);
+        throw error;
+      }
+      final PipeException pipeException = new PipeException(e.getMessage(), e);
+      startFailure.set(pipeException);
+      throw pipeException;
     }
   }
 
   @Override
   public void stopSubtask() throws PipeException {
-    // Extractor continuously extracts data, so do nothing in stop
+    isStarted = false;
   }
 
   @Override
   public void dropSubtask() throws PipeException {
     try {
-      pipeExtractor.close();
+      closeExtractor();
     } catch (Exception e) {
       throw new PipeException(e.getMessage(), e);
     }
   }
 
+  private synchronized void closeExtractor() throws Exception {
+    isStarted = false;
+    if (!isClosed) {
+      pipeExtractor.close();
+      isClosed = true;
+    }
+  }
+
+  public void setSourceStartedCallback(final Runnable sourceStartedCallback) {
+    this.sourceStartedCallback.set(sourceStartedCallback);
+  }
+
   public EventSupplier getEventSupplier() {
-    return pipeExtractor::supply;
+    return () -> isStarted ? pipeExtractor.supply() : null;
   }
 
   public PipeExtractor getPipeExtractor() {

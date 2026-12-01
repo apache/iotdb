@@ -55,6 +55,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
@@ -934,6 +935,7 @@ public abstract class PipeTaskAgent {
     final Map<Integer, PipeTask> pipeTasks =
         pipeTaskManager.removePipeTasks(existedPipeMeta.getStaticMeta());
     if (pipeTasks == null) {
+      IoTDBSink.clearPipeRateLimiter(pipeName, creationTime);
       LOGGER.info(PipeMessages.PIPE_ALREADY_DROPPED_OR_NOT_CREATED_SKIP, pipeName, creationTime);
       return false;
     }
@@ -941,13 +943,17 @@ public abstract class PipeTaskAgent {
     final List<PipeTask> droppedPipeTasks = new ArrayList<>(pipeTasks.values());
 
     final long startTime = System.currentTimeMillis();
-    runPipeTaskLifecycleWithoutWriteLock(
-        () -> dropPipeTasks(droppedPipeTasks, existedPipeMeta.getStaticMeta(), startTime));
+    try {
+      runPipeTaskLifecycleWithoutWriteLock(
+          () -> dropPipeTasks(droppedPipeTasks, existedPipeMeta.getStaticMeta(), startTime));
+    } finally {
+      IoTDBSink.clearPipeRateLimiter(pipeName, creationTime);
+    }
 
     // Remove pipe meta from pipe meta keeper
     pipeMetaKeeper.removePipeMeta(existedPipeMeta.getStaticMeta());
     cleanupFloatingMemoryUsageCounterIfNecessary(pipeName, creationTime);
-    clearPipeRuntimeState(pipeName, creationTime);
+    clearPipeEventCommitState(pipeName, creationTime);
 
     return true;
   }
@@ -971,6 +977,7 @@ public abstract class PipeTaskAgent {
     final Map<Integer, PipeTask> pipeTasks =
         pipeTaskManager.removePipeTasks(existedPipeMeta.getStaticMeta());
     if (pipeTasks == null) {
+      IoTDBSink.clearPipeRateLimiter(pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
       LOGGER.info(PipeMessages.PIPE_ALREADY_DROPPED_SKIP_NO_CREATION_TIME, pipeName);
       return false;
     }
@@ -978,14 +985,18 @@ public abstract class PipeTaskAgent {
     final List<PipeTask> droppedPipeTasks = new ArrayList<>(pipeTasks.values());
 
     final long startTime = System.currentTimeMillis();
-    runPipeTaskLifecycleWithoutWriteLock(
-        () -> dropPipeTasks(droppedPipeTasks, existedPipeMeta.getStaticMeta(), startTime));
+    try {
+      runPipeTaskLifecycleWithoutWriteLock(
+          () -> dropPipeTasks(droppedPipeTasks, existedPipeMeta.getStaticMeta(), startTime));
+    } finally {
+      IoTDBSink.clearPipeRateLimiter(pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
+    }
 
     // Remove pipe meta from pipe meta keeper
     pipeMetaKeeper.removePipeMeta(existedPipeMeta.getStaticMeta());
     cleanupFloatingMemoryUsageCounterIfNecessary(
         pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
-    clearPipeRuntimeState(pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
+    clearPipeEventCommitState(pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
 
     return true;
   }
@@ -1005,15 +1016,42 @@ public abstract class PipeTaskAgent {
       return;
     }
 
-    // Register receiver sessions and start each pipe task by parallel stream
-    final long startTime = System.currentTimeMillis();
-    runPipeTaskLifecycleWithoutWriteLock(
-        () -> {
-          runPipeTasks(
-              pipeTasks.values(),
-              pipeTask -> pipeTask.registerReceiverRuntimeSessions(pipeName, creationTime));
-          runPipeTasks(pipeTasks.values(), PipeTask::start);
+    final List<PipeTask> tasksToStart = new ArrayList<>(pipeTasks.size());
+    final Map<PipeTask, Integer> taskToRegionId = new IdentityHashMap<>();
+    pipeTasks.forEach(
+        (regionId, pipeTask) -> {
+          tasksToStart.add(pipeTask);
+          taskToRegionId.put(pipeTask, regionId);
         });
+
+    final long startTime = System.currentTimeMillis();
+    final Map<Integer, Throwable> failedStartByRegionId = new ConcurrentHashMap<>();
+    try {
+      runPipeTaskLifecycleWithoutWriteLock(
+          () -> {
+            runPipeTasks(
+                tasksToStart,
+                pipeTask -> pipeTask.registerReceiverRuntimeSessions(pipeName, creationTime));
+            runPipeTasks(
+                tasksToStart,
+                pipeTask -> {
+                  try {
+                    pipeTask.start();
+                  } catch (final RuntimeException | Error e) {
+                    final Integer regionId = taskToRegionId.get(pipeTask);
+                    if (regionId != null) {
+                      failedStartByRegionId.put(regionId, e);
+                    }
+                    throw e;
+                  }
+                });
+          });
+    } catch (final RuntimeException | Error e) {
+      failedStartByRegionId.forEach(
+          (regionId, failure) ->
+              rollbackPipeTask(regionId, existedPipeMeta.getStaticMeta(), failure));
+      throw e;
+    }
     LOGGER.info(
         PipeMessages.START_ALL_PIPE_TASKS, pipeName, System.currentTimeMillis() - startTime);
 
@@ -1276,7 +1314,7 @@ public abstract class PipeTaskAgent {
 
     try {
       runPipeTaskLifecycleWithoutWriteLock(pipeTask::start);
-    } catch (final Exception e) {
+    } catch (final RuntimeException | Error e) {
       LOGGER.error(
           PipeMessages
               .LOG_FAILED_TO_START_THE_TASK_OF_CONSENSUS_GROUP_ARG_FOR_PIPE_ARG_THE_TASK_IS_DROPPED_AND_WILL_BE_RECREATED_BY_THE_FOLLOWING_META_SYNC_7594577C,
@@ -1287,17 +1325,24 @@ public abstract class PipeTaskAgent {
       // A created task is never started again by the following meta sync. Drop it and remove its
       // task meta so that the meta sync creates and starts the task again instead of keeping it
       // "RUNNING" but dead until the node restarts.
-      rollbackPipeTask(consensusGroupId, pipeStaticMeta);
+      rollbackPipeTask(consensusGroupId, pipeStaticMeta, e);
+      if (e instanceof Error error) {
+        throw error;
+      }
       return;
     }
 
     thawRate(pipeStaticMeta.getPipeName(), pipeStaticMeta.getCreationTime());
   }
 
-  private void rollbackPipeTask(final int consensusGroupId, final PipeStaticMeta pipeStaticMeta) {
+  private void rollbackPipeTask(
+      final int consensusGroupId, final PipeStaticMeta pipeStaticMeta, final Throwable failure) {
     try {
       dropPipeTask(consensusGroupId, pipeStaticMeta);
-    } catch (final Exception e) {
+    } catch (final RuntimeException | Error e) {
+      if (e != failure) {
+        failure.addSuppressed(e);
+      }
       LOGGER.warn(
           PipeMessages
               .LOG_FAILED_TO_DROP_THE_TASK_OF_CONSENSUS_GROUP_ARG_FOR_PIPE_ARG_AFTER_IT_FAILED_TO_START_394297EC,
@@ -1640,9 +1685,8 @@ public abstract class PipeTaskAgent {
             cleanupFloatingMemoryUsageCounterIfUnused(pipeName, creationTime, counter));
   }
 
-  private void clearPipeRuntimeState(final String pipeName, final long creationTime) {
+  private void clearPipeEventCommitState(final String pipeName, final long creationTime) {
     PipeEventCommitManager.getInstance().clear(pipeName, creationTime);
-    IoTDBSink.clearPipeRateLimiter(pipeName, creationTime);
   }
 
   public long getPipeCreationTime(final String pipeName) {

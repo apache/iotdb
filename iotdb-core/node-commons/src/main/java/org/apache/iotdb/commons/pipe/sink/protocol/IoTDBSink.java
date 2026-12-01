@@ -616,9 +616,7 @@ public abstract class IoTDBSink implements PipeConnector, PipeConnectorWithEvent
   }
 
   @Override
-  public void close() {
-    clearPipeRateLimiter(pipeName, creationTime);
-  }
+  public void close() {}
 
   public void discardReceiverRuntimeSessions() {
     // Do nothing by default.

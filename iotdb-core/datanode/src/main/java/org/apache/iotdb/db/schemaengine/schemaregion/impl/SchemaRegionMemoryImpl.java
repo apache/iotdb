@@ -1761,13 +1761,14 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
   public void rollbackTableDevicesBlackList(
       final RollbackTableDevicesBlackListNode rollbackTableDevicesBlackListNode)
       throws MetadataException {
+    final String tableName = rollbackTableDevicesBlackListNode.getTableName();
     final List<PartialPath> paths =
         DeleteDevice.constructPaths(
             PathUtils.unQualifyDatabaseName(databaseFullPath),
-            rollbackTableDevicesBlackListNode.getTableName(),
+            tableName,
             rollbackTableDevicesBlackListNode.getPatternInfo());
     for (final PartialPath pattern : paths) {
-      mTree.rollbackTableDeviceBlackList(pattern);
+      mTree.rollbackTableDeviceBlackList(tableName, pattern);
     }
     writeToMLog(rollbackTableDevicesBlackListNode);
   }

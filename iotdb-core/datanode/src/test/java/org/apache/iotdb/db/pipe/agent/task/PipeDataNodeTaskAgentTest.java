@@ -55,6 +55,7 @@ import org.powermock.reflect.Whitebox;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.Collections;
@@ -777,7 +778,10 @@ public class PipeDataNodeTaskAgentTest {
     keeper.addPipeMeta(pipeMeta);
 
     final PipeTask failedTask = Mockito.mock(PipeTask.class);
-    Mockito.doThrow(new PipeException("failed to start the sink")).when(failedTask).start();
+    final PipeException startFailure = new PipeException("failed to start the sink");
+    final IllegalStateException dropFailure = new IllegalStateException("failed to drop");
+    Mockito.doThrow(startFailure).when(failedTask).start();
+    Mockito.doThrow(dropFailure).when(failedTask).drop();
     manager.addPipeTask(pipeMeta.getStaticMeta(), REGION_ID, failedTask);
 
     final Method startPipeTask =
@@ -789,6 +793,42 @@ public class PipeDataNodeTaskAgentTest {
     Assert.assertNull(manager.getPipeTask(pipeMeta.getStaticMeta(), REGION_ID));
     Assert.assertNull(pipeMeta.getRuntimeMeta().getConsensusGroupId2TaskMetaMap().get(REGION_ID));
     Assert.assertEquals(PipeStatus.RUNNING, pipeMeta.getRuntimeMeta().getStatus().get());
+    Assert.assertArrayEquals(new Throwable[] {dropFailure}, startFailure.getSuppressed());
+  }
+
+  @Test
+  public void testFailedTaskStartFromPipeStartIsRemovedForMetaSyncRetry() throws Exception {
+    final PipeDataNodeTaskAgent agent = newActiveTaskAgent();
+    final PipeMetaKeeper keeper = getField(agent, "pipeMetaKeeper");
+    final PipeTaskManager manager = getField(agent, "pipeTaskManager");
+
+    final int localNodeId = IoTDBDescriptor.getInstance().getConfig().getDataNodeId();
+    final PipeTaskMeta taskMeta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, localNodeId);
+    final ConcurrentMap<Integer, PipeTaskMeta> taskMetaMap = new ConcurrentHashMap<>();
+    taskMetaMap.put(REGION_ID, taskMeta);
+    final PipeMeta pipeMeta =
+        new PipeMeta(
+            new PipeStaticMeta(
+                "failedStartPipe", 1L, new HashMap<>(), new HashMap<>(), new HashMap<>()),
+            new PipeRuntimeMeta(taskMetaMap));
+    keeper.addPipeMeta(pipeMeta);
+
+    final PipeTask failedTask = Mockito.mock(PipeTask.class);
+    Mockito.doThrow(new PipeException("failed to start the source")).when(failedTask).start();
+    manager.addPipeTask(pipeMeta.getStaticMeta(), REGION_ID, failedTask);
+
+    final Method startPipe =
+        PipeTaskAgent.class.getDeclaredMethod("startPipe", String.class, long.class);
+    startPipe.setAccessible(true);
+    final InvocationTargetException startFailure =
+        Assert.assertThrows(
+            InvocationTargetException.class, () -> startPipe.invoke(agent, "failedStartPipe", 1L));
+
+    Assert.assertTrue(startFailure.getCause() instanceof PipeException);
+    Mockito.verify(failedTask).drop();
+    Assert.assertNull(manager.getPipeTask(pipeMeta.getStaticMeta(), REGION_ID));
+    Assert.assertNull(pipeMeta.getRuntimeMeta().getConsensusGroupId2TaskMetaMap().get(REGION_ID));
+    Assert.assertEquals(PipeStatus.STOPPED, pipeMeta.getRuntimeMeta().getStatus().get());
   }
 
   @Test

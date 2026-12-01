@@ -76,6 +76,7 @@ import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.E
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_HISTORY_LOOSE_RANGE_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_HISTORY_START_TIME_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_HISTORY_TSFILE_ORDER_BY_QUERY_PRIORITY_KEY;
+import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_LOOSE_RANGE_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_MODE_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_MODE_STREAMING_DEFAULT_VALUE;
@@ -112,6 +113,7 @@ import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.S
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_HISTORY_LOOSE_RANGE_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_HISTORY_START_TIME_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_HISTORY_TSFILE_ORDER_BY_QUERY_PRIORITY_KEY;
+import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_LOOSE_RANGE_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_MODE_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_MODE_SNAPSHOT_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_MODE_STREAMING_KEY;
@@ -144,6 +146,7 @@ public class IoTDBDataRegionSource extends IoTDBSource {
   private boolean hasNoExtractionNeed = true;
   private boolean shouldExtractDeletion = false;
   private final AtomicBoolean completionSourceStarted = new AtomicBoolean(false);
+  private boolean hasBeenClosed = false;
 
   @Override
   public void validate(final PipeParameterValidator validator) throws Exception {
@@ -325,14 +328,16 @@ public class IoTDBDataRegionSource extends IoTDBSource {
         Arrays.asList(EXTRACTOR_REALTIME_MODE_KEY, SOURCE_REALTIME_MODE_KEY),
         false);
 
-    // Check coexistence of mode.strict, history.loose-range and realtime.loose-range
+    // Check coexistence of mode.strict and loose-range options
     validator.validateSynonymAttributes(
         Arrays.asList(EXTRACTOR_MODE_STRICT_KEY, SOURCE_MODE_STRICT_KEY),
         Arrays.asList(
             EXTRACTOR_HISTORY_LOOSE_RANGE_KEY,
             SOURCE_HISTORY_LOOSE_RANGE_KEY,
             EXTRACTOR_REALTIME_LOOSE_RANGE_KEY,
-            SOURCE_REALTIME_LOOSE_RANGE_KEY),
+            SOURCE_REALTIME_LOOSE_RANGE_KEY,
+            EXTRACTOR_LOOSE_RANGE_KEY,
+            SOURCE_LOOSE_RANGE_KEY),
         false);
 
     // Check coexistence of mods and mods.enable
@@ -527,8 +532,8 @@ public class IoTDBDataRegionSource extends IoTDBSource {
   }
 
   @Override
-  public void start() throws Exception {
-    if (hasNoExtractionNeed || hasBeenStarted.get()) {
+  public synchronized void start() throws Exception {
+    if (hasBeenClosed || hasNoExtractionNeed || hasBeenStarted.get()) {
       return;
     }
 
@@ -647,7 +652,11 @@ public class IoTDBDataRegionSource extends IoTDBSource {
   }
 
   @Override
-  public void close() throws Exception {
+  public synchronized void close() throws Exception {
+    if (hasBeenClosed) {
+      return;
+    }
+    hasBeenClosed = true;
     completionSourceStarted.set(false);
     PipeDataNodeSinglePipeMetrics.getInstance().deregister(this);
     if (hasNoExtractionNeed || !hasBeenStarted.get()) {
@@ -674,6 +683,12 @@ public class IoTDBDataRegionSource extends IoTDBSource {
   //////////////////////////// APIs provided for metric framework ////////////////////////////
 
   public int getHistoricalTsFileInsertionEventCount() {
+    return hasBeenStarted.get() && Objects.nonNull(historicalSource)
+        ? historicalSource.getPendingTsFileInsertionEventCount()
+        : 0;
+  }
+
+  public int getHistoricalEventCount() {
     return hasBeenStarted.get() && Objects.nonNull(historicalSource)
         ? historicalSource.getPendingQueueSize()
         : 0;

@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.pipe.agent.task.connection.UnboundedBlockingPend
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.progress.CommitterKey;
 import org.apache.iotdb.commons.pipe.agent.task.progress.PipeEventCommitManager;
+import org.apache.iotdb.commons.pipe.agent.task.subtask.PipeSubtask;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.pipe.config.plugin.configuraion.PipeTaskRuntimeConfiguration;
@@ -54,6 +55,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
@@ -269,14 +271,84 @@ public class PipeSinkSubtaskManager {
       final String pipeName, final long creationTime, final String attributeSortedString) {
     final PipeSinkSubtaskKey pipeSinkSubtaskKey =
         new PipeSinkSubtaskKey(pipeName, creationTime, attributeSortedString);
+    final List<PipeSinkSubtaskLifeCycle> lifeCycles;
     try (final PipeSinkSubtaskKeyLock ignored = lockPipeSinkSubtaskKey(pipeSinkSubtaskKey)) {
-      final List<PipeSinkSubtaskLifeCycle> lifeCycles = getLifeCycles(pipeSinkSubtaskKey);
-      if (lifeCycles == null) {
+      final List<PipeSinkSubtaskLifeCycle> registeredLifeCycles = getLifeCycles(pipeSinkSubtaskKey);
+      if (registeredLifeCycles == null) {
         throwNoSuchSubtaskException(pipeSinkSubtaskKey);
       }
 
+      lifeCycles = new ArrayList<>(registeredLifeCycles);
+      startLifeCycles(lifeCycles);
+    }
+
+    awaitFirstExecution(pipeSinkSubtaskKey, lifeCycles);
+  }
+
+  private void startLifeCycles(final List<PipeSinkSubtaskLifeCycle> lifeCycles) {
+    final List<PipeSinkSubtaskLifeCycle> startedLifeCycles = new ArrayList<>();
+    try {
       for (final PipeSinkSubtaskLifeCycle lifeCycle : lifeCycles) {
         lifeCycle.start();
+        startedLifeCycles.add(lifeCycle);
+      }
+    } catch (final RuntimeException | Error e) {
+      stopLifeCycles(startedLifeCycles, e);
+      throw e;
+    }
+  }
+
+  private void awaitFirstExecution(
+      final PipeSinkSubtaskKey pipeSinkSubtaskKey,
+      final List<PipeSinkSubtaskLifeCycle> lifeCycles) {
+    try {
+      final long deadlineNanos =
+          System.nanoTime()
+              + TimeUnit.MILLISECONDS.toNanos(PipeSubtask.getFirstExecutionTimeoutInMs());
+      for (final PipeSinkSubtaskLifeCycle lifeCycle : lifeCycles) {
+        lifeCycle.awaitFirstExecution(
+            Math.max(0L, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
+      }
+    } catch (final InterruptedException e) {
+      Thread.currentThread().interrupt();
+      final PipeException failure = new PipeException(e.getMessage(), e);
+      stopLifeCycles(pipeSinkSubtaskKey, lifeCycles, failure);
+      throw failure;
+    } catch (final RuntimeException | Error e) {
+      stopLifeCycles(pipeSinkSubtaskKey, lifeCycles, e);
+      throw e;
+    }
+  }
+
+  private void stopLifeCycles(
+      final PipeSinkSubtaskKey pipeSinkSubtaskKey,
+      final List<PipeSinkSubtaskLifeCycle> lifeCycles,
+      final Throwable failure) {
+    try (final PipeSinkSubtaskKeyLock ignored = lockPipeSinkSubtaskKey(pipeSinkSubtaskKey)) {
+      final List<PipeSinkSubtaskLifeCycle> registeredLifeCycles = getLifeCycles(pipeSinkSubtaskKey);
+      if (registeredLifeCycles == null) {
+        return;
+      }
+
+      final List<PipeSinkSubtaskLifeCycle> activeLifeCycles = new ArrayList<>();
+      for (final PipeSinkSubtaskLifeCycle lifeCycle : lifeCycles) {
+        if (registeredLifeCycles.contains(lifeCycle)) {
+          activeLifeCycles.add(lifeCycle);
+        }
+      }
+      stopLifeCycles(activeLifeCycles, failure);
+    }
+  }
+
+  private void stopLifeCycles(
+      final List<PipeSinkSubtaskLifeCycle> lifeCycles, final Throwable failure) {
+    for (int i = lifeCycles.size() - 1; i >= 0; --i) {
+      try {
+        lifeCycles.get(i).stop();
+      } catch (final RuntimeException | Error stopException) {
+        if (stopException != failure) {
+          failure.addSuppressed(stopException);
+        }
       }
     }
   }
@@ -293,19 +365,20 @@ public class PipeSinkSubtaskManager {
           new PipeSinkSubtaskKey(null, Long.MIN_VALUE, attributeSortedString));
     }
 
+    final List<PipeSinkSubtaskLifeCycle> lifeCycles;
     try (final PipeSinkSubtaskKeyLock ignored = lockPipeSinkSubtaskKey(pipeSinkSubtaskKey)) {
       if (!pipeSinkSubtaskKey.equals(getUniquePipeSinkSubtaskKey(attributeSortedString))) {
         throwNoSuchSubtaskException(pipeSinkSubtaskKey);
       }
-      final List<PipeSinkSubtaskLifeCycle> lifeCycles = getLifeCycles(pipeSinkSubtaskKey);
-      if (lifeCycles == null) {
+      final List<PipeSinkSubtaskLifeCycle> registeredLifeCycles = getLifeCycles(pipeSinkSubtaskKey);
+      if (registeredLifeCycles == null) {
         throwNoSuchSubtaskException(pipeSinkSubtaskKey);
       }
 
-      for (final PipeSinkSubtaskLifeCycle lifeCycle : lifeCycles) {
-        lifeCycle.start();
-      }
+      lifeCycles = new ArrayList<>(registeredLifeCycles);
+      startLifeCycles(lifeCycles);
     }
+    awaitFirstExecution(pipeSinkSubtaskKey, lifeCycles);
   }
 
   public void stop(
