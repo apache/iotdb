@@ -185,7 +185,9 @@ public class IoTDBSchemaLogRecoveryIT extends AbstractSchemaIT {
               + ".s,new_alias,"
               + database
               + ",INT64,PLAIN,SNAPPY,{\"site\":\"after_recovery\"},{\"owner\":\"carol\"},null,null,BASE,");
-      execute(recovered, "DELETE TIMESERIES " + device + ".s");
+      try (Statement delete = recovered.createStatement()) {
+        TestUtils.deleteTimeSeries(delete, "DELETE TIMESERIES " + device + ".s");
+      }
       assertRows(
           recovered,
           "SHOW TIMESERIES " + database + ".** WHERE TAGS(site)='after_recovery'",
