@@ -144,6 +144,33 @@ public class SubscriptionTopicAgentTest {
     Assert.assertFalse(agent.isTopicExisted("recycle_topic"));
   }
 
+  @Test
+  public void testSnapshotReplacesRecreatedTopicBeforeOwnerProgressionValidation() {
+    final SubscriptionTopicAgent agent = new SubscriptionTopicAgent();
+    Assert.assertNull(agent.handleSingleTopicMetaChanges(createOwnedTopicMeta(1L, "owner-1", 10L)));
+
+    Assert.assertNull(
+        agent.handleTopicMetaChanges(List.of(createOwnedTopicMeta(2L, "owner-2", 1L))));
+    Assert.assertNull(
+        agent.handleTopicMetaChanges(List.of(createOwnedTopicMeta(2L, "owner-2", 2L))));
+  }
+
+  @Test
+  public void testSnapshotRejectsOwnerEpochRollbackForSameTopicInstance() {
+    final SubscriptionTopicAgent agent = new SubscriptionTopicAgent();
+    Assert.assertNull(agent.handleSingleTopicMetaChanges(createOwnedTopicMeta(1L, "owner-1", 10L)));
+
+    Assert.assertNotNull(
+        agent.handleTopicMetaChanges(List.of(createOwnedTopicMeta(1L, "owner-2", 1L))));
+  }
+
+  private static TopicMeta createOwnedTopicMeta(
+      final long creationTime, final String ownerId, final long ownerEpoch) {
+    final TopicMeta topicMeta = new TopicMeta("owned_topic", creationTime, Map.of());
+    topicMeta.transferOwner(ownerId, ownerEpoch);
+    return topicMeta;
+  }
+
   private static TopicMeta createRecycleTopicMeta(
       final boolean tableModel, final String intervalMs) {
     final Map<String, String> attributes = new HashMap<>();

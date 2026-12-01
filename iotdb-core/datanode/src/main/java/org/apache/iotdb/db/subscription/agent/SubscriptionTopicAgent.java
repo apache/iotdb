@@ -119,13 +119,21 @@ public class SubscriptionTopicAgent {
   private void handleSingleTopicMetaChangesInternal(final TopicMeta metaFromCoordinator) {
     final String topicName = metaFromCoordinator.getTopicName();
     final boolean isTableModel = metaFromCoordinator.visibleUnderTableModel();
-    final TopicMeta oldMeta = topicMetaKeeper.getTopicMeta(topicName, isTableModel);
+    final TopicMeta currentMeta = topicMetaKeeper.getTopicMeta(topicName, isTableModel);
+    final boolean isNewTopicInstance =
+        Objects.nonNull(currentMeta)
+            && metaFromCoordinator.getCreationTime() > currentMeta.getCreationTime();
+    final TopicMeta oldMeta = isNewTopicInstance ? null : currentMeta;
     TopicMeta.validateOwnerProgression(oldMeta, metaFromCoordinator);
     metaFromCoordinator
         .getConfig()
         .inheritFilterVersion(Objects.isNull(oldMeta) ? null : oldMeta.getConfig());
     final Long recycleIntervalMs =
         metaFromCoordinator.getConfig().getRecycleUncommittedEventIntervalMs();
+    if (isNewTopicInstance) {
+      ConsensusSubscriptionSetupHandler.cleanupRetainedProgressForDroppedTopic(
+          topicName, isTableModel);
+    }
     topicMetaKeeper.removeTopicMeta(topicName, isTableModel);
     topicMetaKeeper.addTopicMeta(topicName, metaFromCoordinator);
     final Pair<String, Boolean> topicKey = new Pair<>(topicName, isTableModel);
