@@ -168,6 +168,31 @@ public class IoTDBDeviceIT {
     }
   }
 
+  @Test
+  public void testDeleteCachedDeviceWithAllNullTagsInQuotedTable() throws SQLException {
+    final String database = "cached_all_null_tag_test";
+    final String select = "select model, v from \"**\" where name is null";
+    final String show = "show devices from \"**\" where name is null";
+    try (final Connection connection = EnvFactory.getEnv().getAvailableTableConnection();
+        final Statement statement = connection.createStatement()) {
+      statement.execute("create database " + database);
+      statement.execute("use " + database);
+      statement.execute(
+          "create table \"**\"(name string tag, model string attribute, v int32 field)");
+      statement.execute("insert into \"**\"(time, name, model, v) values (1, null, 'old', 10)");
+
+      TestUtils.tableResultSetEqualTestUnordered(
+          select, new String[] {"model", "v"}, new String[] {"old,10,"}, database);
+      assertDeletedDeviceCount(statement, "delete devices from \"**\" where name is null", 1);
+      TestUtils.tableResultSetEqualTestUnordered(
+          show, new String[] {"name", "model"}, new String[0], database);
+
+      statement.execute("insert into \"**\"(time, name, v) values (2, null, 20)");
+      TestUtils.tableResultSetEqualTestUnordered(
+          select, new String[] {"model", "v"}, new String[] {"null,20,"}, database);
+    }
+  }
+
   private static void assertDeletedDeviceCount(Statement statement, String sql, int expected)
       throws SQLException {
     try (ResultSet deleted = statement.executeQuery(sql)) {

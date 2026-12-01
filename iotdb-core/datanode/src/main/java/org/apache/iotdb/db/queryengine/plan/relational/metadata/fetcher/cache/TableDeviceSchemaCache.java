@@ -749,27 +749,40 @@ public class TableDeviceSchemaCache {
                     })
                 .collect(Collectors.toList());
 
-        dualKeyCache.invalidate(
-            firstKey,
-            deviceId -> {
-              final String[] segments = (String[]) deviceId.getSegments();
-              for (int i = 1; i < segments.length; ++i) {
+        if (!multiMatchList.isEmpty()) {
+          dualKeyCache.invalidate(
+              firstKey,
+              deviceId -> {
                 for (final PartialPath path : multiMatchList) {
-                  final int pathIndex = i + 2;
-                  final String patternNode = path.getNodes()[pathIndex];
-                  if (Objects.equals(patternNode, segments[i])
-                      || ONE_LEVEL_PATH_WILDCARD.equals(patternNode)
-                          && ((ExtendedPartialPath) path).match(pathIndex, segments[i])) {
+                  if (matchesDeviceTags((ExtendedPartialPath) path, deviceId)) {
                     return true;
                   }
                 }
-              }
-              return false;
-            });
+                return false;
+              });
+        }
       }
     } finally {
       readWriteLock.writeLock().unlock();
     }
+  }
+
+  private static boolean matchesDeviceTags(
+      final ExtendedPartialPath path, final IDeviceID deviceId) {
+    // A pattern starts with root.database.table. Device IDs start with the table and omit trailing
+    // null TAGs, which segment() returns as null.
+    for (int i = 3; i < path.getNodeLength(); i++) {
+      final String tag = (String) deviceId.segment(i - 2);
+      final String patternNode = path.getNodes()[i];
+      final boolean matches =
+          ONE_LEVEL_PATH_WILDCARD.equals(patternNode)
+              ? path.match(i, tag)
+              : Objects.equals(patternNode, tag);
+      if (!matches) {
+        return false;
+      }
+    }
+    return true;
   }
 
   @TableModel
