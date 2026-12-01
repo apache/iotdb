@@ -32,6 +32,7 @@ import org.apache.iotdb.commons.pipe.resource.PipeResourceFailureType;
 import org.apache.iotdb.commons.pipe.sink.protocol.PipeConnectorWithEventDiscard;
 import org.apache.iotdb.commons.utils.ErrorHandlingCommonUtils;
 import org.apache.iotdb.db.pipe.event.common.heartbeat.PipeHeartbeatEvent;
+import org.apache.iotdb.db.subscription.task.subtask.SubscriptionSinkSubtask;
 import org.apache.iotdb.pipe.api.PipeConnector;
 import org.apache.iotdb.pipe.api.customizer.configuration.PipeConnectorRuntimeConfiguration;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameterValidator;
@@ -64,6 +65,134 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
 public class PipeSinkSubtaskTest {
+
+  @Test
+  public void testLegacyConstructorDoesNotUseRawAttributesAsDisplayString() {
+    final PipeConnector connector = mock(PipeConnector.class);
+    final String rawAttributes = "data_connector.token=synthetic-token-value";
+    final long creationTime = System.currentTimeMillis();
+    final PipeSinkSubtask subtask =
+        new PipeSinkSubtask(
+            "PipeSinkSubtaskDisplayTest" + System.nanoTime(),
+            creationTime,
+            rawAttributes,
+            0,
+            mock(UnboundedBlockingPendingQueue.class),
+            connector);
+    final PipeSinkSubtask pipeSpecificSubtask =
+        new PipeSinkSubtask(
+            "pipe",
+            "PipeSinkSubtaskDisplayTestWithPipe" + System.nanoTime(),
+            creationTime,
+            rawAttributes,
+            0,
+            mock(UnboundedBlockingPendingQueue.class),
+            connector);
+    final PipeSinkSubtask explicitDisplaySubtask =
+        new PipeSinkSubtask(
+            null,
+            "PipeSinkSubtaskExplicitDisplayTest" + System.nanoTime(),
+            creationTime,
+            rawAttributes,
+            rawAttributes,
+            0,
+            mock(UnboundedBlockingPendingQueue.class),
+            connector);
+
+    try {
+      Assert.assertEquals(PipeSinkSubtask.SINK_METRIC_NAME, subtask.getAttributeDisplayString());
+      Assert.assertFalse(subtask.getAttributeDisplayString().contains("synthetic-token-value"));
+      Assert.assertEquals(PipeSinkSubtask.SINK_METRIC_NAME, subtask.getMetricName());
+      Assert.assertEquals(
+          PipeSinkSubtask.SINK_METRIC_NAME, pipeSpecificSubtask.getAttributeDisplayString());
+      Assert.assertFalse(
+          pipeSpecificSubtask.getAttributeDisplayString().contains("synthetic-token-value"));
+      Assert.assertTrue(
+          explicitDisplaySubtask.getAttributeDisplayString().contains("synthetic-token-value"));
+      Assert.assertFalse(
+          explicitDisplaySubtask.getDisplayTaskID().contains("synthetic-token-value"));
+      Assert.assertNotEquals(subtask.getDisplayTaskID(), explicitDisplaySubtask.getDisplayTaskID());
+      Assert.assertEquals(PipeSinkSubtask.SINK_METRIC_NAME, explicitDisplaySubtask.getMetricName());
+    } finally {
+      subtask.close();
+      pipeSpecificSubtask.close();
+      explicitDisplaySubtask.close();
+    }
+  }
+
+  @Test
+  public void testSubscriptionMetricNameDoesNotExposeConfigurationAndStaysUnique() {
+    final long creationTime = System.currentTimeMillis();
+    final UnboundedBlockingPendingQueue<Event> pendingQueue =
+        mock(UnboundedBlockingPendingQueue.class);
+    final SubscriptionSinkSubtask firstSubtask =
+        new SubscriptionSinkSubtask(
+            "subscription-first-token=first-secret",
+            creationTime,
+            "subscription.token=first-secret",
+            0,
+            pendingQueue,
+            mock(PipeConnector.class),
+            "topic-one",
+            "group-one");
+    final SubscriptionSinkSubtask secondSubtask =
+        new SubscriptionSinkSubtask(
+            "subscription-second-token=second-secret",
+            creationTime,
+            "subscription.token=second-secret",
+            0,
+            pendingQueue,
+            mock(PipeConnector.class),
+            "topic-two",
+            "group-two");
+
+    try {
+      Assert.assertNotEquals(firstSubtask.getMetricName(), secondSubtask.getMetricName());
+      Assert.assertTrue(firstSubtask.getMetricName().startsWith("subscription_sink_"));
+      Assert.assertFalse(firstSubtask.getMetricName().contains("first-secret"));
+      Assert.assertFalse(firstSubtask.getDisplayTaskID().contains("first-secret"));
+      Assert.assertNotEquals(firstSubtask.getDisplayTaskID(), secondSubtask.getDisplayTaskID());
+    } finally {
+      firstSubtask.close();
+      secondSubtask.close();
+    }
+  }
+
+  @Test
+  public void testTransferExceptionUsesDisplayTaskID() throws Exception {
+    final PipeConnector connector = mock(PipeConnector.class);
+    final UnboundedBlockingPendingQueue<Event> pendingQueue =
+        mock(UnboundedBlockingPendingQueue.class);
+    final Event event = mock(Event.class);
+
+    when(pendingQueue.waitedPoll()).thenReturn(event);
+    doThrow(new RuntimeException("No more authentication methods available"))
+        .when(connector)
+        .transfer(any(Event.class));
+
+    final PipeSinkSubtask subtask =
+        new PipeSinkSubtask(
+            "data_{sink=TSFILE_REMOTE_SINK, sink.token=test-token}_1701687309493_0",
+            1701687309493L,
+            "data_{sink=TSFILE_REMOTE_SINK, sink.token=test-token}",
+            "data_{sink=TSFILE_REMOTE_SINK, sink.endpoint=test-endpoint}",
+            0,
+            pendingQueue,
+            connector);
+
+    try {
+      subtask.executeOnce();
+      Assert.fail();
+    } catch (final PipeException e) {
+      Assert.assertTrue(e.getMessage().contains("Exception in pipe transfer, subtask: sink_"));
+      Assert.assertTrue(e.getMessage().contains("No more authentication methods available"));
+      Assert.assertFalse(e.getMessage().contains("sink.token"));
+      Assert.assertFalse(e.getMessage().contains("test-token"));
+      Assert.assertFalse(e.getMessage().contains("test-endpoint"));
+    } finally {
+      subtask.close();
+    }
+  }
 
   @Test
   public void testDiscardEventsOfPipeDelegatesToConnector() {
