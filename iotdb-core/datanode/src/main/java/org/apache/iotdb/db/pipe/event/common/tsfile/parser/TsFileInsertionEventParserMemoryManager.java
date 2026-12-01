@@ -127,6 +127,11 @@ public interface TsFileInsertionEventParserMemoryManager {
     }
 
     @Override
+    public boolean tryResize(final long newSizeInBytes) {
+      return PipeDataNodeResourceManager.memory().tryResize(delegate, newSizeInBytes);
+    }
+
+    @Override
     public void close() {
       delegate.close();
     }

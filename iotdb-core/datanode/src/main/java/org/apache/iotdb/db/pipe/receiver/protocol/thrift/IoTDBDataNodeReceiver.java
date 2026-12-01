@@ -657,13 +657,17 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
   }
 
   private TPipeTransferResp handleTransferTabletBatchV2(final PipeTransferTabletBatchReqV2 req) {
-    final List<InsertBaseStatement> statementSet = req.constructStatements();
+    final List<InsertBaseStatement> statementSet = new ArrayList<>();
+    req.forEachStatement(statementSet::add);
+
+    final List<TSStatus> statuses = new ArrayList<>();
+    statementSet.forEach(
+        statement -> statuses.add(executeBatchStatementAndAddRedirectInfo(statement)));
     return new TPipeTransferResp(
         PipeReceiverStatusHandler.getPriorStatus(
-            (statementSet.isEmpty()
-                    ? Stream.of(RpcUtils.SUCCESS_STATUS)
-                    : statementSet.stream().map(this::executeBatchStatementAndAddRedirectInfo))
-                .collect(Collectors.toList())));
+            statuses.isEmpty()
+                ? Stream.of(RpcUtils.SUCCESS_STATUS).collect(Collectors.toList())
+                : statuses));
   }
 
   @Override

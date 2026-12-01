@@ -32,6 +32,10 @@ public interface TsFileInsertionEventParserMemoryBlock extends AutoCloseable {
 
   void forceResize(long newSizeInBytes);
 
+  default boolean tryResize(long newSizeInBytes) {
+    return false;
+  }
+
   @Override
   void close();
 }

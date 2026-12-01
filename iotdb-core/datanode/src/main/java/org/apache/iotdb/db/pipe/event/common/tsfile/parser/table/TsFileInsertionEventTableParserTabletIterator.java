@@ -89,6 +89,7 @@ public class TsFileInsertionEventTableParserTabletIterator
 
   // mods entry
   private final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications;
+  private final boolean hasModifications;
 
   // Used to read tsfile data
   private IChunkReader chunkReader;
@@ -138,6 +139,7 @@ public class TsFileInsertionEventTableParserTabletIterator
     this.startTime = startTime;
     this.endTime = endTime;
     this.modifications = modifications;
+    this.hasModifications = !modifications.isEmpty();
 
     this.reader = tsFileSequenceReader;
     this.metadataQuerier = new MetadataQuerierByFileImpl(reader);
@@ -432,7 +434,9 @@ public class TsFileInsertionEventTableParserTabletIterator
           valueChunkList.add(chunk);
           final long newSize = size + PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk);
           if (newSize > allocatedMemoryBlockForChunk.getMemoryUsageInBytes()) {
-            if (!hasSelectedNonNullChunk) {
+            if (allocatedMemoryBlockForChunk.tryResize(newSize)) {
+              size = newSize;
+            } else if (!hasSelectedNonNullChunk) {
               // If the first chunk exceeds the memory limit, we need to allocate more memory
               size = newSize;
               allocatedMemoryBlockForChunk.forceResize(size);
@@ -526,7 +530,7 @@ public class TsFileInsertionEventTableParserTabletIterator
 
   private boolean areAllFieldsDeletedByMods(
       final IDeviceID currentDeviceID, final AbstractAlignedChunkMetadata alignedChunkMetadata) {
-    if (modifications.isEmpty() || fieldSchemaList.isEmpty()) {
+    if (!hasModifications || fieldSchemaList.isEmpty()) {
       return false;
     }
 
@@ -546,7 +550,7 @@ public class TsFileInsertionEventTableParserTabletIterator
 
   private boolean isFieldDeletedByMods(
       final String measurementID, final long startTime, final long endTime) {
-    return !modifications.isEmpty()
+    return hasModifications
         && ModsOperationUtil.isAllDeletedByMods(
             deviceID, measurementID, startTime, endTime, modifications, true);
   }

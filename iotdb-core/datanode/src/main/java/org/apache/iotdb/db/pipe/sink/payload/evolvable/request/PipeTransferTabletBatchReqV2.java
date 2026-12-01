@@ -44,6 +44,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 public class PipeTransferTabletBatchReqV2 extends TPipeTransferReq {
 
@@ -55,6 +56,10 @@ public class PipeTransferTabletBatchReqV2 extends TPipeTransferReq {
   private final transient List<PipeTransferTabletInsertNodeReqV2> insertNodeReqs =
       new ArrayList<>();
   private final transient List<PipeTransferTabletRawReqV2> tabletReqs = new ArrayList<>();
+  private transient ByteBuffer rawTabletBuffer;
+  private transient int rawTabletCount;
+  private transient TabletStringInternPool rawTabletStringInternPool;
+  private transient ByteBuffer bodyForEquality;
 
   private PipeTransferTabletBatchReqV2() {
     // Empty constructor
@@ -63,7 +68,11 @@ public class PipeTransferTabletBatchReqV2 extends TPipeTransferReq {
   public List<InsertBaseStatement> constructStatements() {
     final List<InsertBaseStatement> statements =
         new ArrayList<>(insertNodeReqs.size() + tabletReqs.size());
+    forEachStatement(statements::add);
+    return statements;
+  }
 
+  public void forEachStatement(final Consumer<InsertBaseStatement> statementConsumer) {
     // Keep permission checks, schema validation, and redirect metadata scoped to one table.
     final Map<String, Map<String, List<InsertRowStatement>>>
         tableModelDatabaseInsertRowStatementMap = new LinkedHashMap<>();
@@ -71,9 +80,16 @@ public class PipeTransferTabletBatchReqV2 extends TPipeTransferReq {
         new LinkedHashMap<>();
     final Map<String, List<InsertTabletStatement>> treeModelDatabaseInsertTabletStatementMap =
         new LinkedHashMap<>();
+    final List<InsertTabletStatement> tableModelInsertTabletStatements = new ArrayList<>();
 
+    final List<InsertBaseStatement> insertNodeStatements = new ArrayList<>(insertNodeReqs.size());
     for (final PipeTransferTabletInsertNodeReqV2 insertNodeReq : insertNodeReqs) {
-      final InsertBaseStatement statement = insertNodeReq.constructStatement();
+      insertNodeStatements.add(insertNodeReq.constructStatement());
+    }
+
+    for (int i = 0; i < insertNodeReqs.size(); ++i) {
+      final PipeTransferTabletInsertNodeReqV2 insertNodeReq = insertNodeReqs.get(i);
+      final InsertBaseStatement statement = insertNodeStatements.get(i);
       if (statement.isEmpty()) {
         continue;
       }
@@ -82,7 +98,7 @@ public class PipeTransferTabletBatchReqV2 extends TPipeTransferReq {
           addTableModelInsertRowStatement(
               tableModelDatabaseInsertRowStatementMap, (InsertRowStatement) statement);
         } else if (statement instanceof InsertTabletStatement) {
-          statements.add(statement);
+          tableModelInsertTabletStatements.add((InsertTabletStatement) statement);
         } else if (statement instanceof InsertRowsStatement) {
           for (final InsertRowStatement insertRowStatement :
               ((InsertRowsStatement) statement).getInsertRowStatementList()) {
@@ -123,23 +139,27 @@ public class PipeTransferTabletBatchReqV2 extends TPipeTransferReq {
       }
     }
 
-    for (final PipeTransferTabletRawReqV2 tabletReq : tabletReqs) {
-      final InsertTabletStatement statement = tabletReq.constructStatement();
-      if (statement.isEmpty()) {
-        continue;
-      }
-      if (statement.isWriteToTable()) {
-        statements.add(statement);
-        continue;
-      }
-      treeModelDatabaseInsertTabletStatementMap
-          .computeIfAbsent(statement.getDatabaseName().orElse(null), k -> new ArrayList<>())
-          .add(statement);
-    }
+    forEachRawTabletReq(
+        tabletReq -> {
+          final InsertTabletStatement statement = tabletReq.constructStatement();
+          if (statement.isEmpty()) {
+            return;
+          }
+          if (statement.isWriteToTable()) {
+            tableModelInsertTabletStatements.add(statement);
+            return;
+          }
+          treeModelDatabaseInsertTabletStatementMap
+              .computeIfAbsent(statement.getDatabaseName().orElse(null), k -> new ArrayList<>())
+              .add(statement);
+        });
 
-    addTreeModelInsertRowsStatements(statements, treeModelDatabaseInsertRowStatementMap);
-    addTreeModelInsertTabletsStatements(statements, treeModelDatabaseInsertTabletStatementMap);
+    final List<InsertBaseStatement> treeModelStatements = new ArrayList<>();
+    addTreeModelInsertRowsStatements(treeModelStatements, treeModelDatabaseInsertRowStatementMap);
+    addTreeModelInsertTabletsStatements(
+        treeModelStatements, treeModelDatabaseInsertTabletStatementMap);
 
+    final List<InsertRowsStatement> tableModelInsertRowStatements = new ArrayList<>();
     for (final Map.Entry<String, Map<String, List<InsertRowStatement>>> insertRows :
         tableModelDatabaseInsertRowStatementMap.entrySet()) {
       for (final Map.Entry<String, List<InsertRowStatement>> tableInsertRows :
@@ -151,11 +171,41 @@ public class PipeTransferTabletBatchReqV2 extends TPipeTransferReq {
         // Rows merged into this batch share the table but may come from different source inserts
         // with different column sets, so the statement is intentionally left non-uniform and
         // analysis traverses every row.
-        statements.add(statement);
+        tableModelInsertRowStatements.add(statement);
       }
     }
 
-    return statements;
+    tableModelInsertTabletStatements.forEach(statementConsumer);
+    treeModelStatements.forEach(statementConsumer);
+    tableModelInsertRowStatements.forEach(statementConsumer);
+  }
+
+  private void forEachRawTabletReq(final Consumer<PipeTransferTabletRawReqV2> consumer) {
+    tabletReqs.forEach(consumer);
+    if (rawTabletBuffer == null || rawTabletCount <= 0) {
+      return;
+    }
+
+    final ByteBuffer buffer = rawTabletBuffer.duplicate();
+    for (int tabletIndex = 0; tabletIndex < rawTabletCount; ++tabletIndex) {
+      consumer.accept(
+          PipeTransferTabletRawReqV2.toTPipeTransferRawReq(buffer, rawTabletStringInternPool));
+    }
+  }
+
+  private void materializeRawTabletReqs() {
+    if (rawTabletBuffer == null || rawTabletCount <= 0) {
+      return;
+    }
+
+    final ByteBuffer buffer = rawTabletBuffer.duplicate();
+    for (int tabletIndex = 0; tabletIndex < rawTabletCount; ++tabletIndex) {
+      tabletReqs.add(
+          PipeTransferTabletRawReqV2.toTPipeTransferRawReq(buffer, rawTabletStringInternPool));
+    }
+    rawTabletBuffer = null;
+    rawTabletCount = 0;
+    rawTabletStringInternPool = null;
   }
 
   private static void addTableModelInsertRowStatement(
@@ -239,6 +289,7 @@ public class PipeTransferTabletBatchReqV2 extends TPipeTransferReq {
 
       batchReq.body =
           ByteBuffer.wrap(byteArrayOutputStream.getBuf(), 0, byteArrayOutputStream.size());
+      batchReq.bodyForEquality = batchReq.body.slice();
     }
 
     return batchReq;
@@ -264,6 +315,7 @@ public class PipeTransferTabletBatchReqV2 extends TPipeTransferReq {
   public static PipeTransferTabletBatchReqV2 fromTPipeTransferReq(
       final org.apache.iotdb.service.rpc.thrift.TPipeTransferReq transferReq) {
     final PipeTransferTabletBatchReqV2 batchReq = new PipeTransferTabletBatchReqV2();
+    batchReq.bodyForEquality = transferReq.body.slice();
 
     // Binary req, for rolling upgrade
     ReadWriteIOUtils.readInt(transferReq.body);
@@ -276,14 +328,11 @@ public class PipeTransferTabletBatchReqV2 extends TPipeTransferReq {
               ReadWriteIOUtils.readString(transferReq.body)));
     }
 
-    final int rawTabletCount = ReadWriteIOUtils.readInt(transferReq.body);
-    final TabletStringInternPool tabletStringInternPool =
-        rawTabletCount > 1 ? new TabletStringInternPool() : null;
-    for (int i = 0; i < rawTabletCount; ++i) {
-      batchReq.tabletReqs.add(
-          PipeTransferTabletRawReqV2.toTPipeTransferRawReq(
-              transferReq.body, tabletStringInternPool));
-    }
+    batchReq.rawTabletCount = ReadWriteIOUtils.readInt(transferReq.body);
+    batchReq.rawTabletBuffer = transferReq.body.slice();
+    batchReq.rawTabletStringInternPool =
+        batchReq.rawTabletCount > 1 ? new TabletStringInternPool() : null;
+    transferReq.body.position(transferReq.body.limit());
 
     batchReq.version = transferReq.version;
     batchReq.type = transferReq.type;
@@ -301,6 +350,7 @@ public class PipeTransferTabletBatchReqV2 extends TPipeTransferReq {
 
   @TestOnly
   public List<PipeTransferTabletRawReqV2> getTabletReqs() {
+    materializeRawTabletReqs();
     return tabletReqs;
   }
 
@@ -316,14 +366,42 @@ public class PipeTransferTabletBatchReqV2 extends TPipeTransferReq {
     }
     final PipeTransferTabletBatchReqV2 that = (PipeTransferTabletBatchReqV2) obj;
     return Objects.equals(insertNodeReqs, that.insertNodeReqs)
-        && Objects.equals(tabletReqs, that.tabletReqs)
         && version == that.version
         && type == that.type
-        && Objects.equals(body, that.body);
+        && areBuffersEqual(getBodyForEquality(), that.getBodyForEquality());
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(insertNodeReqs, tabletReqs, version, type, body);
+    return Objects.hash(insertNodeReqs, version, type, bufferHashCode(getBodyForEquality()));
+  }
+
+  private ByteBuffer getBodyForEquality() {
+    return bodyForEquality == null ? body : bodyForEquality;
+  }
+
+  private static boolean areBuffersEqual(final ByteBuffer left, final ByteBuffer right) {
+    if (left == right) {
+      return true;
+    }
+    if (left == null || right == null) {
+      return false;
+    }
+
+    final ByteBuffer leftDuplicate = left.duplicate();
+    final ByteBuffer rightDuplicate = right.duplicate();
+    leftDuplicate.position(0);
+    rightDuplicate.position(0);
+    return leftDuplicate.equals(rightDuplicate);
+  }
+
+  private static int bufferHashCode(final ByteBuffer buffer) {
+    if (buffer == null) {
+      return 0;
+    }
+
+    final ByteBuffer duplicate = buffer.duplicate();
+    duplicate.position(0);
+    return duplicate.hashCode();
   }
 }

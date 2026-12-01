@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.db.pipe.sink.payload.evolvable.request;
 
+import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertBaseStatement;
+
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.PublicBAOS;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
@@ -52,10 +54,10 @@ public class PipeTransferTabletBatchReqV2PerformanceTest {
   private static volatile PipeTransferTabletBatchReqV2 benchmarkBlackhole;
 
   @Test
-  public void singleWideRawTabletDeserializationBenchmark() throws IOException {
+  public void singleWideRawTabletBatchProcessingBenchmark() throws IOException {
     Assume.assumeTrue(
         String.format(
-            "Manual performance UT. Enable with -D%s=true, optionally tune -D%s, -D%s and -D%s.",
+            "Manual batch processing UT. Enable with -D%s=true, optionally tune -D%s, -D%s and -D%s.",
             ENABLED_PROPERTY, COLUMNS_PROPERTY, WARMUP_ITERATIONS_PROPERTY, ITERATIONS_PROPERTY),
         Boolean.getBoolean(ENABLED_PROPERTY));
 
@@ -67,25 +69,29 @@ public class PipeTransferTabletBatchReqV2PerformanceTest {
     Assert.assertTrue(iterations > 0);
 
     final PipeTransferTabletBatchReqV2 request = createSingleWideRawTabletBatch(columnCount);
-    final PipeTransferTabletBatchReqV2 verificationResult = deserialize(request);
+    final PipeTransferTabletBatchReqV2 verificationResult = processBatch(request);
+    final List<InsertBaseStatement> statements = new ArrayList<>();
+    verificationResult.forEachStatement(statements::add);
+    Assert.assertEquals(1, statements.size());
+    Assert.assertTrue(statements.get(0).isWriteToTable());
     Assert.assertEquals(1, verificationResult.getTabletReqs().size());
     Assert.assertEquals(
         columnCount, verificationResult.getTabletReqs().get(0).getTablet().getSchemas().size());
 
     for (int i = 0; i < warmupIterations; ++i) {
-      deserialize(request);
+      processBatch(request);
     }
 
     final long[] elapsedNanos = new long[iterations];
     for (int i = 0; i < iterations; ++i) {
       final long startTime = System.nanoTime();
-      deserialize(request);
+      processBatch(request);
       elapsedNanos[i] = System.nanoTime() - startTime;
     }
 
     System.out.printf(
         Locale.ROOT,
-        "Batch V2 single raw tablet deserialization benchmark: columns=%d, warmups=%d, iterations=%d, median=%.3f ms/op%n",
+        "Batch V2 single raw tablet processing benchmark: columns=%d, warmups=%d, iterations=%d, median=%.3f ms/op%n",
         columnCount,
         warmupIterations,
         iterations,
@@ -99,12 +105,14 @@ public class PipeTransferTabletBatchReqV2PerformanceTest {
       schemas.add(new MeasurementSchema("s" + i, TSDataType.INT32));
     }
 
-    final Tablet tablet = new Tablet("root.sg.d", schemas, 1);
+    final Tablet tablet = new Tablet("t", schemas, 1);
+    tablet.addTimestamp(0, 1);
+    tablet.addValue("s0", 0, 1);
     return PipeTransferTabletBatchReqV2.toTPipeTransferReq(
         Collections.emptyList(),
         Collections.singletonList(serializeTablet(tablet)),
         Collections.emptyList(),
-        Collections.singletonList("root.sg"));
+        Collections.singletonList("test"));
   }
 
   private static ByteBuffer serializeTablet(final Tablet tablet) throws IOException {
@@ -116,10 +124,11 @@ public class PipeTransferTabletBatchReqV2PerformanceTest {
     }
   }
 
-  private static PipeTransferTabletBatchReqV2 deserialize(
+  private static PipeTransferTabletBatchReqV2 processBatch(
       final PipeTransferTabletBatchReqV2 request) {
     request.body.position(0);
     benchmarkBlackhole = PipeTransferTabletBatchReqV2.fromTPipeTransferReq(request);
+    benchmarkBlackhole.forEachStatement(statement -> {});
     return benchmarkBlackhole;
   }
 

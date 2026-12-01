@@ -52,8 +52,10 @@ import org.apache.iotdb.db.pipe.sink.payload.evolvable.request.PipeTransferTsFil
 import org.apache.iotdb.db.pipe.sink.payload.evolvable.request.PipeTransferTsFileSealReq;
 import org.apache.iotdb.db.pipe.sink.payload.evolvable.request.PipeTransferTsFileSealWithModReq;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metadata.write.CreateAlignedTimeSeriesNode;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertMultiTabletsNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertRowNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertRowsNode;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertTabletNode;
 import org.apache.iotdb.db.queryengine.plan.statement.Statement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertBaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertMultiTabletsStatement;
@@ -914,12 +916,204 @@ public class PipeDataNodeThriftRequestTest {
     final PipeTransferTabletBatchReqV2 deserializedReq =
         PipeTransferTabletBatchReqV2.fromTPipeTransferReq(req);
 
+    final PipeTransferTabletBatchReqV2 copiedReq =
+        PipeTransferTabletBatchReqV2.fromTPipeTransferReq(copyTransferReq(req));
+    Assert.assertEquals(deserializedReq, copiedReq);
+    Assert.assertEquals(deserializedReq.hashCode(), copiedReq.hashCode());
+
+    final List<InsertBaseStatement> statements = new ArrayList<>();
+    deserializedReq.forEachStatement(statements::add);
+    Assert.assertEquals(2, statements.size());
+    Assert.assertTrue(statements.stream().allMatch(InsertBaseStatement::isWriteToTable));
+    Assert.assertEquals(deserializedReq, copiedReq);
+
     Assert.assertEquals(node, deserializedReq.getInsertNodeReqs().get(0).getInsertNode());
     Assert.assertEquals(t, deserializedReq.getTabletReqs().get(0).getTablet());
     Assert.assertTrue(deserializedReq.getTabletReqs().get(0).getIsAligned());
 
     Assert.assertEquals("test", deserializedReq.getTabletReqs().get(0).getDataBaseName());
     Assert.assertEquals("test", deserializedReq.getInsertNodeReqs().get(0).getDataBaseName());
+    Assert.assertEquals(deserializedReq, copiedReq);
+  }
+
+  @Test
+  public void testPipeTransferTabletBatchReqV2EmitsMixedTableAndTreeStatementsInOrder()
+      throws IOException {
+    final List<ByteBuffer> insertNodeBuffers = new ArrayList<>();
+    final List<String> insertDataBaseNames = new ArrayList<>();
+    final InsertTabletNode tableModelInsertTabletNode =
+        new InsertTabletNode(
+            new PlanNodeId(""),
+            new PartialPath(new String[] {"root", "test", "node_tablet"}),
+            false,
+            new String[] {"s"},
+            new TSDataType[] {TSDataType.INT32},
+            new long[] {1},
+            null,
+            new Object[] {new int[] {1}},
+            1);
+    insertNodeBuffers.add(tableModelInsertTabletNode.serializeToByteBuffer());
+    insertDataBaseNames.add("test");
+
+    for (int rowIndex = 0; rowIndex < 2; ++rowIndex) {
+      insertNodeBuffers.add(
+          new InsertRowNode(
+                  new PlanNodeId(""),
+                  new PartialPath(new String[] {"root", "db", "tree_row_" + rowIndex}),
+                  false,
+                  new String[] {"s"},
+                  new TSDataType[] {TSDataType.INT32},
+                  rowIndex,
+                  new Object[] {rowIndex},
+                  false)
+              .serializeToByteBuffer());
+      insertDataBaseNames.add("root.db");
+      insertNodeBuffers.add(
+          new InsertRowNode(
+                  new PlanNodeId(""),
+                  new PartialPath(new String[] {"root", "test", "table_row"}),
+                  false,
+                  new String[] {"s"},
+                  new TSDataType[] {TSDataType.INT32},
+                  rowIndex,
+                  new Object[] {rowIndex},
+                  false)
+              .serializeToByteBuffer());
+      insertDataBaseNames.add("test");
+    }
+
+    final List<ByteBuffer> tabletBuffers = new ArrayList<>();
+    final List<String> tabletDataBaseNames = new ArrayList<>();
+    tabletBuffers.add(serializeTablet(createSingleValueTablet("raw_tablet", "s"), false));
+    tabletDataBaseNames.add("test");
+    for (int tabletIndex = 0; tabletIndex < 2; ++tabletIndex) {
+      tabletBuffers.add(
+          serializeTablet(
+              createSingleValueTablet("root.db.tree_tablet_" + tabletIndex, "s"), false));
+      tabletDataBaseNames.add("root.db");
+    }
+
+    final PipeTransferTabletBatchReqV2 req =
+        PipeTransferTabletBatchReqV2.fromTPipeTransferReq(
+            PipeTransferTabletBatchReqV2.toTPipeTransferReq(
+                insertNodeBuffers, tabletBuffers, insertDataBaseNames, tabletDataBaseNames));
+    final List<InsertBaseStatement> statements = new ArrayList<>();
+    req.forEachStatement(statements::add);
+
+    Assert.assertEquals(5, statements.size());
+
+    Assert.assertTrue(statements.get(0) instanceof InsertTabletStatement);
+    Assert.assertTrue(statements.get(0).isWriteToTable());
+    Assert.assertEquals("test", statements.get(0).getDatabaseName().get());
+    Assert.assertEquals(
+        "root.test.node_tablet",
+        ((InsertTabletStatement) statements.get(0)).getDevicePath().getFullPath());
+
+    Assert.assertTrue(statements.get(1) instanceof InsertTabletStatement);
+    Assert.assertTrue(statements.get(1).isWriteToTable());
+    Assert.assertEquals("test", statements.get(1).getDatabaseName().get());
+    Assert.assertEquals(
+        "raw_tablet", ((InsertTabletStatement) statements.get(1)).getDevicePath().getFullPath());
+
+    Assert.assertTrue(statements.get(2) instanceof InsertRowsStatement);
+    Assert.assertFalse(statements.get(2).isWriteToTable());
+    Assert.assertEquals("root.db", statements.get(2).getDatabaseName().get());
+    Assert.assertEquals(
+        2, ((InsertRowsStatement) statements.get(2)).getInsertRowStatementList().size());
+
+    Assert.assertTrue(statements.get(3) instanceof InsertMultiTabletsStatement);
+    Assert.assertFalse(statements.get(3).isWriteToTable());
+    Assert.assertEquals("root.db", statements.get(3).getDatabaseName().get());
+    Assert.assertEquals(
+        2, ((InsertMultiTabletsStatement) statements.get(3)).getInsertTabletStatementList().size());
+
+    Assert.assertTrue(statements.get(4) instanceof InsertRowsStatement);
+    Assert.assertTrue(statements.get(4).isWriteToTable());
+    Assert.assertEquals("test", statements.get(4).getDatabaseName().get());
+    Assert.assertEquals(
+        2, ((InsertRowsStatement) statements.get(4)).getInsertRowStatementList().size());
+  }
+
+  @Test
+  public void testPipeTransferTabletBatchReqV2EqualsUsesBodySliceFromCurrentPosition()
+      throws IOException {
+    final PipeTransferTabletBatchReqV2 req =
+        PipeTransferTabletBatchReqV2.toTPipeTransferReq(
+            Collections.emptyList(),
+            Collections.singletonList(serializeTablet(createSingleValueTablet("t", "s1"), false)),
+            Collections.emptyList(),
+            Collections.singletonList("test"));
+
+    final PipeTransferTabletBatchReqV2 deserializedReq =
+        PipeTransferTabletBatchReqV2.fromTPipeTransferReq(req);
+    final PipeTransferTabletBatchReqV2 offsetReq =
+        PipeTransferTabletBatchReqV2.fromTPipeTransferReq(
+            copyTransferReqWithNonZeroBodyPosition(req));
+
+    Assert.assertEquals(deserializedReq, offsetReq);
+    Assert.assertEquals(offsetReq, deserializedReq);
+    Assert.assertEquals(deserializedReq.hashCode(), offsetReq.hashCode());
+  }
+
+  @Test
+  public void testPipeTransferTabletBatchReqV2ConstructsInsertNodesBeforeIteration()
+      throws IOException {
+    final InsertTabletNode tableModelInsertTabletNode =
+        new InsertTabletNode(
+            new PlanNodeId(""),
+            new PartialPath(new String[] {"root", "db", "t"}),
+            false,
+            new String[] {"s"},
+            new TSDataType[] {TSDataType.INT32},
+            new long[] {1},
+            null,
+            new Object[] {new int[] {1}},
+            1);
+    final InsertMultiTabletsNode unsupportedInsertNode =
+        new InsertMultiTabletsNode(new PlanNodeId(""));
+    final PipeTransferTabletBatchReqV2 req =
+        PipeTransferTabletBatchReqV2.fromTPipeTransferReq(
+            PipeTransferTabletBatchReqV2.toTPipeTransferReq(
+                Arrays.asList(
+                    tableModelInsertTabletNode.serializeToByteBuffer(),
+                    unsupportedInsertNode.serializeToByteBuffer()),
+                Collections.emptyList(),
+                Arrays.asList("test", "test"),
+                Collections.emptyList()));
+    final List<InsertBaseStatement> statements = new ArrayList<>();
+
+    Assert.assertThrows(
+        UnsupportedOperationException.class, () -> req.forEachStatement(statements::add));
+    Assert.assertTrue(statements.isEmpty());
+  }
+
+  @Test
+  public void testPipeTransferTabletBatchReqV2ConstructsRawTabletsBeforeIteration()
+      throws IOException {
+    final ByteBuffer validTabletBuffer =
+        serializeTablet(createSingleValueTablet("raw_tablet", "s"), false);
+    final PipeTransferTabletBatchReqV2 validReq =
+        PipeTransferTabletBatchReqV2.fromTPipeTransferReq(
+            PipeTransferTabletBatchReqV2.toTPipeTransferReq(
+                Collections.emptyList(),
+                Collections.singletonList(validTabletBuffer),
+                Collections.emptyList(),
+                Collections.singletonList("test")));
+    final List<InsertBaseStatement> validStatements = new ArrayList<>();
+    validReq.forEachStatement(validStatements::add);
+    Assert.assertEquals(1, validStatements.size());
+
+    final PipeTransferTabletBatchReqV2 req =
+        PipeTransferTabletBatchReqV2.fromTPipeTransferReq(
+            PipeTransferTabletBatchReqV2.toTPipeTransferReq(
+                Collections.emptyList(),
+                Arrays.asList(validTabletBuffer, ByteBuffer.allocate(0)),
+                Collections.emptyList(),
+                Arrays.asList("test", "test")));
+    final List<InsertBaseStatement> statements = new ArrayList<>();
+
+    Assert.assertThrows(RuntimeException.class, () -> req.forEachStatement(statements::add));
+    Assert.assertTrue(statements.isEmpty());
   }
 
   @Test
@@ -1516,6 +1710,41 @@ public class PipeDataNodeThriftRequestTest {
     req.type = requestType.getType();
     req.body = body;
     return req;
+  }
+
+  private static TPipeTransferReq copyTransferReq(final TPipeTransferReq request) {
+    final TPipeTransferReq copiedRequest = new TPipeTransferReq();
+    copiedRequest.version = request.version;
+    copiedRequest.type = request.type;
+
+    final ByteBuffer body = request.body.duplicate();
+    body.position(0);
+    final byte[] bodyBytes = new byte[body.remaining()];
+    body.get(bodyBytes);
+    copiedRequest.body = ByteBuffer.wrap(bodyBytes);
+    return copiedRequest;
+  }
+
+  private static TPipeTransferReq copyTransferReqWithNonZeroBodyPosition(
+      final TPipeTransferReq request) {
+    final TPipeTransferReq copiedRequest = new TPipeTransferReq();
+    copiedRequest.version = request.version;
+    copiedRequest.type = request.type;
+
+    final ByteBuffer sourceBody = request.body.duplicate();
+    sourceBody.position(0);
+    final byte[] bodyBytes = new byte[sourceBody.remaining()];
+    sourceBody.get(bodyBytes);
+
+    final ByteBuffer body = ByteBuffer.allocate(bodyBytes.length + 2);
+    body.put((byte) 0x55);
+    body.put(bodyBytes);
+    body.put((byte) 0x66);
+    body.flip();
+    body.position(1);
+    body.limit(bodyBytes.length + 1);
+    copiedRequest.body = body;
+    return copiedRequest;
   }
 
   private static ByteBuffer serializeLegacyFileSealV2Body(
