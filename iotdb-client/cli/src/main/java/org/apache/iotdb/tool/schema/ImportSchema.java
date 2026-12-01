@@ -160,8 +160,7 @@ public class ImportSchema extends AbstractSchemaTool {
         importSchema = new ImportSchemaTable();
       }
       importSchema.init();
-      AbstractImportSchema.init(importSchema);
-      return Constants.CODE_OK;
+      return importSchema.importFiles();
     } catch (InterruptedException e) {
       ioTPrinter.println(
           String.format(CliMessages.MESSAGE_IMPORT_SCHEMA_FAIL_ARG_609A6D30, e.getMessage()));
