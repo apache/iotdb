@@ -32,6 +32,9 @@ public final class DataNodeQueryMessages {
   public static final String LOG_RELEASEMEMORY_RELEASE_ARG_CURRENT_REMAINING_MEMORY_ARG_4E7B461E =
       "[ReleaseMemory] 释放：{}，当前剩余内存：{}";
 
+  public static final String
+      EXCEPTION_LOAD_POINT_COUNT_MISMATCH_FOR_DEVICE_ARG_MEASUREMENT_ARG_EXPECTED_ARG_ACTUAL_ARG_F6331FAB =
+          "Load 点数不匹配，设备 %s，测点 %s：期望 %d，实际 %d";
   public static final String EXCEPTION_FAILED_TO_CONVERT_TSFILE_ARG_TO_TABLETS_STATUS_ARG_E7C9F477 =
       "将 TsFile %s 转换为 tablet 失败。状态：%s";
   public static final String EXCEPTION_FAILED_TO_CONVERT_TSFILE_ARG_TO_TABLETS_ARG_96358FDD =
