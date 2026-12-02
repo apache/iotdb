@@ -48,11 +48,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -373,8 +376,6 @@ public class TimeSeriesMetadataCache {
 
     try {
       if (CACHE_ENABLE && !externalTsFile) {
-        String deviceName = null;
-        String devicePrefix = null;
         BloomFilter bloomFilter = null;
         // an aligned device always has its time column, so check it before the per-column cache
         // pass: a file without data for this device then costs one lookup and at most one
@@ -394,13 +395,9 @@ public class TimeSeriesMetadataCache {
                   filePath, tsFileID, queryContext, debug, bloomFilterIoSizeRecorder, false);
           bloomFilterTimeBeforeCachePhase = nanoTime() - bloomFilterStartTime;
           loadBloomFilterTime += bloomFilterTimeBeforeCachePhase;
-          if (bloomFilter != null) {
-            deviceName = device.toString();
-            devicePrefix = deviceName + IoTDBConstant.PATH_SEPARATOR;
-            if (!bloomFilter.contains(devicePrefix)) {
-              lookupCount = 1;
-              return null;
-            }
+          if (bloomFilter != null && !mightContainTimeColumn(bloomFilter, device)) {
+            lookupCount = 1;
+            return null;
           }
         }
         collectCachedMetadata(
@@ -410,9 +407,6 @@ public class TimeSeriesMetadataCache {
         if (pending.isEmpty()) {
           return result;
         }
-        if (deviceName == null) {
-          deviceName = device.toString();
-        }
         if (cachedTime != null) {
           long bloomFilterStartTime = nanoTime();
           bloomFilter =
@@ -420,20 +414,16 @@ public class TimeSeriesMetadataCache {
                   filePath, tsFileID, queryContext, debug, bloomFilterIoSizeRecorder, false);
           bloomFilterTimeAfterCachePhase = nanoTime() - bloomFilterStartTime;
           loadBloomFilterTime += bloomFilterTimeAfterCachePhase;
-          if (bloomFilter != null) {
-            devicePrefix = deviceName + IoTDBConstant.PATH_SEPARATOR;
-          }
         }
         // the filter and the cache are thread-safe, so a rejected measurement never enters the
         // device lock; only the survivors need the locked recheck and the reader
-        bloomAbsentMeasurements(
-            tsFileID, device, pending, result, bloomFilter, devicePrefix, debug);
+        bloomAbsentMeasurements(tsFileID, device, pending, result, bloomFilter, debug);
         if (pending.isEmpty()) {
           return result;
         }
         // serialize reads of the same device+file (same lock key as get) so threads don't each
         // walk the device metadata index and race on the shared reader
-        synchronized (deviceLock(deviceName, filePath)) {
+        synchronized (deviceLock(device.toString(), filePath)) {
           // another thread may have loaded some of the survivors while this one waited
           Iterator<String> pendingIterator = pending.iterator();
           while (pendingIterator.hasNext()) {
@@ -489,13 +479,11 @@ public class TimeSeriesMetadataCache {
               filePath, tsFileID, queryContext, debug, bloomFilterIoSizeRecorder, externalTsFile);
       loadBloomFilterTime = nanoTime() - bloomFilterStartTime;
       if (bloomFilter != null) {
-        String devicePrefix = device.toString() + IoTDBConstant.PATH_SEPARATOR;
-        if (!bloomFilter.contains(devicePrefix)) {
+        if (!mightContainTimeColumn(bloomFilter, device)) {
           lookupCount = 1;
           return null;
         }
-        bloomAbsentMeasurements(
-            tsFileID, device, pending, result, bloomFilter, devicePrefix, debug);
+        bloomAbsentMeasurements(tsFileID, device, pending, result, bloomFilter, debug);
       }
       if (pending.isEmpty()) {
         return null;
@@ -564,6 +552,13 @@ public class TimeSeriesMetadataCache {
             externalTsFile);
   }
 
+  private static boolean mightContainTimeColumn(BloomFilter bloomFilter, IDeviceID device) {
+    String deviceName = device.toString();
+    // TsFile accepts time-column paths both with and without the separator for an empty device.
+    return bloomFilter.contains(deviceName + IoTDBConstant.PATH_SEPARATOR)
+        || (deviceName.isEmpty() && bloomFilter.contains(""));
+  }
+
   /**
    * Removes the pending measurements the bloom filter proves absent and answers them with null.
    * They are not remembered: a later query probes the filter again instead of keeping a negative
@@ -575,19 +570,22 @@ public class TimeSeriesMetadataCache {
       Set<String> pending,
       Map<String, TimeseriesMetadata> result,
       BloomFilter bloomFilter,
-      String devicePrefix,
       boolean debug) {
     if (bloomFilter == null || pending.isEmpty()) {
       return;
     }
-    Iterator<String> iterator = pending.iterator();
-    while (iterator.hasNext()) {
-      String measurement = iterator.next();
-      // the device gate already probed the time column
-      if (measurement.isEmpty() || bloomFilter.contains(devicePrefix + measurement)) {
-        continue;
-      }
-      iterator.remove();
+    // The device gate already checked the time column. Keep a stable order for the result bits.
+    List<String> measurements = new ArrayList<>(pending);
+    measurements.remove("");
+    if (measurements.isEmpty()) {
+      return;
+    }
+    BitSet matches = bloomFilter.mightContainBatch(device, measurements);
+    for (int i = matches.nextClearBit(0);
+        i < measurements.size();
+        i = matches.nextClearBit(i + 1)) {
+      String measurement = measurements.get(i);
+      pending.remove(measurement);
       if (debug) {
         DEBUG_LOGGER.info(
             StorageEngineMessages.TS_METADATA_FILTERED_BY_BLOOM_FILTER,

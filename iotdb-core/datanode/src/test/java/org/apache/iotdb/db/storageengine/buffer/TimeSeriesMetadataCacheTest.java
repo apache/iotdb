@@ -924,15 +924,16 @@ public class TimeSeriesMetadataCacheTest {
     bloomFilterCache.clear();
     try {
       String filePath = "target/batch-confirmed-absent.tsfile";
-      IDeviceID deviceID = Factory.DEFAULT_FACTORY.create("root.device");
+      IDeviceID deviceID = Factory.DEFAULT_FACTORY.create("");
       Set<String> allSensors = new HashSet<>(Arrays.asList("", "s1", "s2"));
 
       TsFileSequenceReader reader = Mockito.mock(TsFileSequenceReader.class);
       fileReaderManager.setReaderForTest(tsFileID, true, reader);
       BloomFilter bloomFilter = BloomFilter.getEmptyBloomFilter(0.05, 3);
-      bloomFilter.add(deviceID.toString() + ".");
-      bloomFilter.add(deviceID.toString() + ".s1");
-      bloomFilter.add(deviceID.toString() + ".s2");
+      // TsFile can store paths without a leading separator for an empty device.
+      bloomFilter.add("");
+      bloomFilter.add("s1");
+      bloomFilter.add("s2");
       Mockito.when(reader.readBloomFilter(Mockito.any(LongConsumer.class))).thenReturn(bloomFilter);
 
       Statistics<?> timeStatistics = Statistics.getStatsByType(TSDataType.INT64);
@@ -989,12 +990,14 @@ public class TimeSeriesMetadataCacheTest {
     try {
       String filePath = "target/batch-bloom-excluded.tsfile";
       IDeviceID deviceID = Factory.DEFAULT_FACTORY.create("root.device");
-      Set<String> allSensors = new HashSet<>(Arrays.asList("", "s1"));
+      Set<String> valueColumns = new HashSet<>(Arrays.asList("s1", "s2"));
+      Set<String> allSensors = new HashSet<>(valueColumns);
+      allSensors.add("");
 
       TsFileSequenceReader reader = Mockito.mock(TsFileSequenceReader.class);
       fileReaderManager.setReaderForTest(tsFileID, true, reader);
-      // the device exists, but s1 is not in the file
-      BloomFilter bloomFilter = BloomFilter.getEmptyBloomFilter(0.05, 1);
+      // Only the time column is present.
+      BloomFilter bloomFilter = Mockito.spy(BloomFilter.getEmptyBloomFilter(0.05, 1));
       bloomFilter.add(deviceID.toString() + ".");
       Mockito.when(reader.readBloomFilter(Mockito.any(LongConsumer.class))).thenReturn(bloomFilter);
 
@@ -1012,12 +1015,16 @@ public class TimeSeriesMetadataCacheTest {
           getTimeseriesMetadata(cache, filePath, tsFileID, deviceID, allSensors, false);
       assertNull(first.get("s1"));
 
-      // s1 was excluded by the bloom filter, not read, so it is probed again instead of being
-      // remembered; the second query still needs no reader call
+      // Both queries probe the missing value columns together. Only the first reads metadata.
       Map<String, TimeseriesMetadata> second =
           getTimeseriesMetadata(cache, filePath, tsFileID, deviceID, allSensors, false);
       assertEquals(allSensors, second.keySet());
       assertNull(second.get("s1"));
+      assertNull(second.get("s2"));
+      Mockito.verify(bloomFilter, Mockito.times(2))
+          .mightContainBatch(
+              Mockito.eq(deviceID),
+              Mockito.argThat(names -> valueColumns.equals(new HashSet<>(names))));
       Mockito.verify(reader, Mockito.times(1))
           .readTimeseriesMetadataForMeasurements(
               Mockito.eq(deviceID),
@@ -1122,10 +1129,11 @@ public class TimeSeriesMetadataCacheTest {
                     new HashSet<>(Arrays.asList("", "s1")),
                     false);
                 now.addAndGet(valueCheckNanos);
-                return false;
+                return invocation.callRealMethod();
               })
           .when(bloomFilter)
-          .contains(deviceID + ".absent");
+          .mightContainBatch(
+              Mockito.eq(deviceID), Mockito.argThat(names -> names.contains("absent")));
       allSensors.add("absent");
       QueryContext mixedQuery = new QueryContext(false, false);
       result =
