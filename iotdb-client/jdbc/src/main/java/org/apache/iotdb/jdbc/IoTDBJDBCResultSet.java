@@ -378,18 +378,15 @@ public class IoTDBJDBCResultSet implements ResultSet {
 
   @Override
   public BigDecimal getBigDecimal(int columnIndex) throws SQLException {
-    checkOpen();
-    try {
-      return getBigDecimal(ioTDBRpcDataSet.findColumnNameByIndex(columnIndex));
-    } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
-      throw new SQLException(e.getMessage());
-    }
+    return parseBigDecimal(getString(columnIndex));
   }
 
   @Override
   public BigDecimal getBigDecimal(String columnName) throws SQLException {
-    checkOpen();
-    String value = getValueByName(columnName);
+    return parseBigDecimal(getString(columnName));
+  }
+
+  private static BigDecimal parseBigDecimal(String value) throws SQLException {
     if (value == null) {
       return null;
     }
@@ -608,7 +605,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
       if (TSDataType.FLOAT == ioTDBRpcDataSet.getDataType(columnIndex)) {
         return ioTDBRpcDataSet.getFloat(columnIndex);
       }
-      return getDouble(ioTDBRpcDataSet.findColumnNameByIndex(columnIndex));
+      return ioTDBRpcDataSet.getDouble(columnIndex);
     } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
       throw new SQLException(e.getMessage());
     }
@@ -779,7 +776,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
   public Object getObject(int columnIndex) throws SQLException {
     checkOpen();
     try {
-      return getObject(ioTDBRpcDataSet.findColumnNameByIndex(columnIndex));
+      return ioTDBRpcDataSet.getObject(columnIndex);
     } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
       throw new SQLException(e.getMessage());
     }

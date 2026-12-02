@@ -668,6 +668,37 @@ public class IoTDBJDBCResultSetTest {
 
   @SuppressWarnings("resource")
   @Test
+  public void testGettersByIndexWithDuplicateColumnLabels() throws Exception {
+    List<String> columns = Arrays.asList("reading", "reading", "voltage", "voltage", "reading");
+    List<TSDataType> types =
+        Arrays.asList(
+            TSDataType.INT32,
+            TSDataType.INT32,
+            TSDataType.DOUBLE,
+            TSDataType.DOUBLE,
+            TSDataType.INT32);
+    try (ResultSet resultSet =
+        executeTableModelQuery(columns, types, 1_000, new Object[] {11, 22, 1.25D, 2.5D, null})) {
+      Assert.assertTrue(resultSet.next());
+      Assert.assertEquals(22, resultSet.getInt(2));
+      Assert.assertEquals(22, resultSet.getObject(2));
+      Assert.assertEquals(BigDecimal.valueOf(22), resultSet.getBigDecimal(2));
+      Assert.assertEquals(2.5D, resultSet.getDouble(4), 0.0D);
+
+      Assert.assertNull(resultSet.getObject(5));
+      Assert.assertTrue(resultSet.wasNull());
+      Assert.assertNull(resultSet.getBigDecimal(5));
+      Assert.assertTrue(resultSet.wasNull());
+
+      Assert.assertEquals(11, resultSet.getObject("reading"));
+      Assert.assertFalse(resultSet.wasNull());
+      Assert.assertEquals(BigDecimal.valueOf(11), resultSet.getBigDecimal("reading"));
+      Assert.assertEquals(1.25D, resultSet.getDouble("voltage"), 0.0D);
+    }
+  }
+
+  @SuppressWarnings("resource")
+  @Test
   public void testGetObjectConvertsToRequestedClass() throws Exception {
     try (ResultSet resultSet = executeTableModelQueryWithAllTypes(1_000_000, allTypesRow())) {
       Assert.assertTrue(resultSet.next());
@@ -801,16 +832,22 @@ public class IoTDBJDBCResultSetTest {
   /** Runs a table-model query whose single row holds one column of each type in ALL_TYPES. */
   private ResultSet executeTableModelQueryWithAllTypes(int timeFactor, Object[] row)
       throws Exception {
-    TsBlockBuilder tsBlockBuilder = new TsBlockBuilder(ALL_TYPES);
+    List<String> columns = Arrays.asList("b", "i", "l", "f", "d", "s", "blob", "ts", "dt");
+    return executeTableModelQuery(columns, ALL_TYPES, timeFactor, row);
+  }
+
+  private ResultSet executeTableModelQuery(
+      List<String> columns, List<TSDataType> types, int timeFactor, Object[] row) throws Exception {
+    TsBlockBuilder tsBlockBuilder = new TsBlockBuilder(types);
     tsBlockBuilder.getTimeColumnBuilder().writeLong(0);
-    for (int i = 0; i < ALL_TYPES.size(); i++) {
+    for (int i = 0; i < types.size(); i++) {
       ColumnBuilder columnBuilder = tsBlockBuilder.getColumnBuilder(i);
       Object value = row[i];
       if (value == null) {
         columnBuilder.appendNull();
         continue;
       }
-      switch (ALL_TYPES.get(i)) {
+      switch (types.get(i)) {
         case BOOLEAN:
           columnBuilder.writeBoolean((Boolean) value);
           break;
@@ -838,11 +875,10 @@ public class IoTDBJDBCResultSetTest {
     }
     tsBlockBuilder.declarePosition();
 
-    List<String> columns = Arrays.asList("b", "i", "l", "f", "d", "s", "blob", "ts", "dt");
     TSExecuteStatementResp resp = new TSExecuteStatementResp(successStatus);
     resp.setQueryId(queryId);
     resp.setColumns(columns);
-    resp.setDataTypeList(ALL_TYPES.stream().map(TSDataType::name).collect(Collectors.toList()));
+    resp.setDataTypeList(types.stream().map(TSDataType::name).collect(Collectors.toList()));
     resp.setIgnoreTimeStamp(true);
     resp.setTableModel(true);
     resp.setMoreData(false);
