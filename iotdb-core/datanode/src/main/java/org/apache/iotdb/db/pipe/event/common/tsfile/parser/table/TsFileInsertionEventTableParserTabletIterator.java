@@ -19,7 +19,6 @@
 
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.table;
 
-import org.apache.iotdb.calc.utils.TypeServices;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
 import org.apache.iotdb.commons.path.PatternTreeMap;
 import org.apache.iotdb.db.exception.load.LoadRuntimeOutOfMemoryException;
@@ -45,7 +44,6 @@ import org.apache.tsfile.file.metadata.TsFileMetadata;
 import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.common.BatchData;
 import org.apache.tsfile.read.common.Chunk;
-import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.controller.IMetadataQuerier;
 import org.apache.tsfile.read.controller.MetadataQuerierByFileImpl;
 import org.apache.tsfile.read.reader.IChunkReader;
@@ -581,14 +579,7 @@ public class TsFileInsertionEventTableParserTabletIterator
         continue;
       }
       needFillTime = true;
-      PipeTabletUtils.putValue(
-          tablet,
-          rowIndex,
-          i,
-          dataType,
-          TypeServices.PRIMITIVE_TYPE_VALUE_EXTRACTOR_SERVICE
-              .call(Type.fromTsDataType(dataType))
-              .apply(primitiveType));
+      PipeTabletUtils.putValue(tablet, rowIndex, i, primitiveType);
     }
     return needFillTime || hasNonDeletedField;
   }

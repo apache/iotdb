@@ -29,10 +29,14 @@ import org.apache.tsfile.read.common.Field;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
+import org.apache.tsfile.utils.DateUtils;
+import org.apache.tsfile.utils.TsPrimitiveType;
+import org.apache.tsfile.write.UnSupportedDataTypeException;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 
+import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -170,6 +174,34 @@ public final class PipeTabletUtils {
       final Object value) {
     Type type = Type.fromTsDataType(dataType);
     type.addValue(rowIndex, value, tablet.getValues()[columnIndex]);
+    unmarkNullValue(tablet, rowIndex, columnIndex);
+  }
+
+  public static void putValue(
+      final Tablet tablet, final int rowIndex, final int columnIndex, final TsPrimitiveType value) {
+    final Object columnValues = tablet.getValues()[columnIndex];
+    if (columnValues instanceof boolean[]) {
+      ((boolean[]) columnValues)[rowIndex] = value.getBoolean();
+    } else if (columnValues instanceof int[]) {
+      ((int[]) columnValues)[rowIndex] = value.getInt();
+    } else if (columnValues instanceof LocalDate[]) {
+      ((LocalDate[]) columnValues)[rowIndex] = DateUtils.parseIntToLocalDate(value.getInt());
+    } else if (columnValues instanceof long[]) {
+      ((long[]) columnValues)[rowIndex] = value.getLong();
+    } else if (columnValues instanceof float[]) {
+      ((float[]) columnValues)[rowIndex] = value.getFloat();
+    } else if (columnValues instanceof double[]) {
+      ((double[]) columnValues)[rowIndex] = value.getDouble();
+    } else if (columnValues instanceof Binary[]) {
+      final Binary binaryValue = value.getBinary();
+      ((Binary[]) columnValues)[rowIndex] =
+          Objects.isNull(binaryValue) || Objects.isNull(binaryValue.getValues())
+              ? Binary.EMPTY_VALUE
+              : binaryValue;
+    } else {
+      throw new UnSupportedDataTypeException(DataNodePipeMessages.UNSUPPORTED + value.getDataType())
+          .setChecked(true);
+    }
     unmarkNullValue(tablet, rowIndex, columnIndex);
   }
 
