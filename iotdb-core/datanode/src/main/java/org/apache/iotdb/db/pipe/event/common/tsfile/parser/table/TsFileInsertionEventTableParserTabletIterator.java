@@ -579,7 +579,7 @@ public class TsFileInsertionEventTableParserTabletIterator
         continue;
       }
       needFillTime = true;
-      PipeTabletUtils.putValue(tablet, rowIndex, i, primitiveType);
+      PipeTabletUtils.putTsPrimitiveValue(tablet, rowIndex, i, dataType, primitiveType);
     }
     return needFillTime || hasNonDeletedField;
   }

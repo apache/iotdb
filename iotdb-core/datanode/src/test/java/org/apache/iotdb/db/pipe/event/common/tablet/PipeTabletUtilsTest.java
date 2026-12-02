@@ -132,8 +132,7 @@ public class PipeTabletUtilsTest {
             new MeasurementSchema("double", TSDataType.DOUBLE),
             new MeasurementSchema("text", TSDataType.TEXT),
             new MeasurementSchema("blob", TSDataType.BLOB),
-            new MeasurementSchema("string", TSDataType.STRING),
-            new MeasurementSchema("object", TSDataType.OBJECT));
+            new MeasurementSchema("string", TSDataType.STRING));
     final Tablet tablet = new Tablet("root.sg.d1", schemas, 1);
     final int dateValue = DateUtils.parseDateExpressionToInt("2024-01-02");
     final Binary binaryValue = new Binary(new byte[] {1, 2, 3});
@@ -148,7 +147,6 @@ public class PipeTabletUtilsTest {
     putTsPrimitiveValue(tablet, 7, TSDataType.TEXT, binaryValue);
     putTsPrimitiveValue(tablet, 8, TSDataType.BLOB, binaryValue);
     putTsPrimitiveValue(tablet, 9, TSDataType.STRING, binaryValue);
-    putTsPrimitiveValue(tablet, 10, TSDataType.OBJECT, binaryValue);
 
     Assert.assertTrue(((boolean[]) tablet.getValues()[0])[0]);
     Assert.assertEquals(17, ((int[]) tablet.getValues()[1])[0]);
@@ -159,7 +157,7 @@ public class PipeTabletUtilsTest {
     Assert.assertEquals(23L, ((long[]) tablet.getValues()[4])[0]);
     Assert.assertEquals(1.5F, ((float[]) tablet.getValues()[5])[0], 0.0F);
     Assert.assertEquals(2.5D, ((double[]) tablet.getValues()[6])[0], 0.0D);
-    for (int columnIndex = 7; columnIndex < 11; columnIndex++) {
+    for (int columnIndex = 7; columnIndex < 10; columnIndex++) {
       Assert.assertSame(binaryValue, ((Binary[]) tablet.getValues()[columnIndex])[0]);
       Assert.assertArrayEquals(
           binaryValue.getValues(), ((Binary[]) tablet.getValues()[columnIndex])[0].getValues());
@@ -169,13 +167,12 @@ public class PipeTabletUtilsTest {
   @Test
   public void testPutTsPrimitiveBinaryBoundaries() {
     final List<TSDataType> dataTypes =
-        Arrays.asList(TSDataType.TEXT, TSDataType.BLOB, TSDataType.STRING, TSDataType.OBJECT);
+        Arrays.asList(TSDataType.TEXT, TSDataType.BLOB, TSDataType.STRING);
     final List<IMeasurementSchema> schemas =
         Arrays.asList(
             new MeasurementSchema("text", TSDataType.TEXT),
             new MeasurementSchema("blob", TSDataType.BLOB),
-            new MeasurementSchema("string", TSDataType.STRING),
-            new MeasurementSchema("object", TSDataType.OBJECT));
+            new MeasurementSchema("string", TSDataType.STRING));
     final Tablet tablet = new Tablet("root.sg.d1", schemas, 1);
 
     for (int columnIndex = 0; columnIndex < dataTypes.size(); columnIndex++) {
@@ -193,6 +190,32 @@ public class PipeTabletUtilsTest {
     putTsPrimitiveValue(tablet, 1, TSDataType.BLOB, nullValueBinary);
     Assert.assertSame(Binary.EMPTY_VALUE, ((Binary[]) tablet.getValues()[1])[0]);
     Assert.assertFalse(tablet.isNull(0, 1));
+  }
+
+  @Test
+  public void testPutTsPrimitiveObjectRemainsUnsupported() {
+    final Tablet tablet =
+        new Tablet(
+            "root.sg.d1", Arrays.asList(new MeasurementSchema("object", TSDataType.OBJECT)), 1);
+    final Binary binaryValue = new Binary(new byte[] {1, 2, 3});
+
+    for (final Object value : Arrays.asList(binaryValue, null)) {
+      PipeTabletUtils.markNullValue(tablet, 0, 0);
+
+      final UnSupportedDataTypeException exception =
+          Assert.assertThrows(
+              UnSupportedDataTypeException.class,
+              () ->
+                  PipeTabletUtils.putTsPrimitiveValue(
+                      tablet,
+                      0,
+                      0,
+                      TSDataType.OBJECT,
+                      Type.fromTsDataType(TSDataType.OBJECT).getTsPrimitiveType(value)));
+
+      Assert.assertTrue(exception.isChecked());
+      Assert.assertTrue(tablet.isNull(0, 0));
+    }
   }
 
   @Test
@@ -217,8 +240,8 @@ public class PipeTabletUtilsTest {
   private void putTsPrimitiveValue(
       final Tablet tablet, final int columnIndex, final TSDataType dataType, final Object value) {
     PipeTabletUtils.markNullValue(tablet, 0, columnIndex);
-    PipeTabletUtils.putValue(
-        tablet, 0, columnIndex, Type.fromTsDataType(dataType).getTsPrimitiveType(value));
+    PipeTabletUtils.putTsPrimitiveValue(
+        tablet, 0, columnIndex, dataType, Type.fromTsDataType(dataType).getTsPrimitiveType(value));
     Assert.assertFalse(tablet.isNull(0, columnIndex));
   }
 }

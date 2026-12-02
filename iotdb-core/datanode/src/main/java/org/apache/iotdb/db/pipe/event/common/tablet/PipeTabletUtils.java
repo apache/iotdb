@@ -177,6 +177,26 @@ public final class PipeTabletUtils {
     unmarkNullValue(tablet, rowIndex, columnIndex);
   }
 
+  public static void putTsPrimitiveValue(
+      final Tablet tablet,
+      final int rowIndex,
+      final int columnIndex,
+      final TSDataType dataType,
+      final TsPrimitiveType value) {
+    if (dataType == TSDataType.OBJECT
+        || dataType == TSDataType.UNKNOWN
+        || dataType == TSDataType.VECTOR) {
+      final Object objectValue =
+          org.apache.iotdb.calc.utils.TypeServices.PRIMITIVE_TYPE_VALUE_EXTRACTOR_SERVICE
+              .call(Type.fromTsDataType(dataType))
+              .apply(value);
+      putValue(tablet, rowIndex, columnIndex, dataType, objectValue);
+      return;
+    }
+
+    putValue(tablet, rowIndex, columnIndex, value);
+  }
+
   public static void putValue(
       final Tablet tablet, final int rowIndex, final int columnIndex, final TsPrimitiveType value) {
     final Object columnValues = tablet.getValues()[columnIndex];
