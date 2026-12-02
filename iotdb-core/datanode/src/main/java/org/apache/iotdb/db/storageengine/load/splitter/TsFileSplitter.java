@@ -28,6 +28,7 @@ import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
+import org.apache.iotdb.db.storageengine.load.util.LoadProgressLog;
 
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
@@ -108,6 +109,18 @@ public class TsFileSplitter {
   @SuppressWarnings({"squid:S3776", "squid:S6541"})
   public void splitTsFileByDataPartition()
       throws IOException, LoadFileException, IllegalStateException {
+    final long fileLength = tsFile.length();
+    // The split of one file is per-file detail, so its progress is debug: at most one line per
+    // tenth of the file.
+    final long progressStep = Math.max(1L, fileLength / LoadProgressLog.DEFAULT_BUCKETS);
+    long nextProgressOffset = progressStep;
+    if (logger.isDebugEnabled()) {
+      logger.debug(
+          StorageEngineMessages.LOG_LOAD_SPLIT_STAGE_SPLITTING_TSFILE_ARG_ARG_BYTES_651D7C32,
+          tsFile.getPath(),
+          fileLength);
+    }
+
     try (TsFileSequenceReader reader =
         new TsFileSequenceReader(new BufferedTsFileInput(tsFile.toPath()), true, false, null)) {
       getAllModification(deletions);
@@ -159,6 +172,22 @@ public class TsFileSplitter {
             break;
           default:
             MetaMarker.handleUnexpectedMarker(marker);
+        }
+
+        if (logger.isDebugEnabled()) {
+          final long position = reader.position();
+          if (position >= nextProgressOffset) {
+            logger.debug(
+                StorageEngineMessages
+                    .LOG_LOAD_SPLIT_STAGE_TSFILE_ARG_PARSED_ARG_ARG_BYTES_PROGRESS_ARG_PERCENT_3469A493,
+                tsFile.getPath(),
+                position,
+                fileLength,
+                LoadProgressLog.formatPercent(fileLength, position));
+            while (nextProgressOffset <= position) {
+              nextProgressOffset += progressStep;
+            }
+          }
         }
       }
 

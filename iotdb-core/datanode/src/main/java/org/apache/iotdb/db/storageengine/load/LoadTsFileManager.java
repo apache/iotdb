@@ -350,6 +350,13 @@ public class LoadTsFileManager {
     } finally {
       readLock.unlock();
     }
+    if (LOGGER.isDebugEnabled()) {
+      LOGGER.debug(
+          StorageEngineMessages.LOG_STAGED_PIECE_ARG_OF_LOAD_TASK_ARG_ARG_BYTES_8F1C2D7F,
+          node.getPieceIndex(),
+          node.getLoadId(),
+          node.getDataSize());
+    }
     if (node.getPieceRefs().isEmpty()) {
       // The chunks of this piece have just been written into the staged file, which recorded where
       // the payload of each of them landed. The WAL entry keeps everything the leader received -

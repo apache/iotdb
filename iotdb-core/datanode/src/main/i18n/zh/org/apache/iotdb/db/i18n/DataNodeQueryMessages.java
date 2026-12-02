@@ -3210,6 +3210,12 @@ public final class DataNodeQueryMessages {
   public static final String LOAD_ANALYSIS_STAGE_ARG_ARG_TSFILES_HAVE_BEEN_ANALYZED_PROGRESS_ARG_PERCENT =
 
       "加载 - 分析阶段：已分析 {}/{} 个 TsFile，进度：{}%";
+  public static final String LOG_LOAD_ANALYSIS_STAGE_ANALYZING_ARG_TSFILES_ARG_BYTES_IN_TOTAL_066251CF =
+      "加载 - 分析阶段：开始分析 {} 个 TsFile（共 {} 字节）。";
+  public static final String LOG_LOAD_ANALYSIS_STAGE_TSFILE_ARG_ARG_ARG_ANALYZED_IN_ARG_MS_PROGRESS_ARG_PERCENT_318700FB =
+      "加载 - 分析阶段：TsFile [{}/{}] {} 分析完成，耗时 {} ms，进度：{}%。";
+  public static final String LOG_LOAD_ANALYSIS_STAGE_FINISHED_ARG_TSFILES_ARG_BYTES_ANALYZED_IN_ARG_MS_31066597 =
+      "加载 - 分析阶段：分析完成，共 {} 个 TsFile（{} 字节），耗时 {} ms。";
   public static final String THE_FILE_ARG_IS_NOT_A_VALID_TSFILE_PLEASE_CHECK_THE_INPUT_FILE =
 
       "文件 {} 不是有效的 TsFile，请检查输入文件。";
@@ -3367,6 +3373,14 @@ public final class DataNodeQueryMessages {
       "LoadTsFileScheduler：加载 TsFile {} 期间检测到 Region 迁移，将转换为 insertion 以避免数据丢失。";
   public static final String LOAD_TSFILE_ARG_SUCCESSFULLY_LOAD_PROCESS_ARG_ARG =
       "成功加载 TsFile {}，加载进度 [{}/{}]";
+  public static final String LOG_LOAD_LOADING_STAGE_LOADING_ARG_TSFILES_ARG_BYTES_IN_TOTAL_0B0317B1 =
+      "加载 - 加载阶段：开始加载 {} 个 TsFile（共 {} 字节）。";
+  public static final String LOG_LOAD_LOADING_STAGE_ARG_ARG_TSFILES_HAVE_BEEN_LOADED_PROGRESS_ARG_PERCENT_FA6CACB5 =
+      "加载 - 加载阶段：已加载 {}/{} 个 TsFile，进度：{}%。";
+  public static final String LOG_LOAD_LOADING_STAGE_TSFILE_ARG_ARG_ARG_LOADED_IN_ARG_MS_D207F667 =
+      "加载 - 加载阶段：TsFile [{}/{}] {} 加载完成，耗时 {} ms。";
+  public static final String LOG_LOAD_LOADING_STAGE_FINISHED_ARG_ARG_TSFILES_LOADED_IN_ARG_MS_ARG_FAILED_49B3F59A =
+      "加载 - 加载阶段：加载完成，{}/{} 个 TsFile 已加载，耗时 {} ms，失败 {} 个。";
   public static final String
       LOG_LOAD_BATCH_FINISHED_DELETING_ARG_SOURCE_TSFILES_AFTER_LOAD_3A9E4F5B =
           "LOAD 批次结束，加载完成后删除 {} 个源 TsFile";

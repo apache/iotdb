@@ -37,6 +37,7 @@ import org.apache.iotdb.db.storageengine.load.metrics.LoadTsFileCostMetricsSet;
 import org.apache.iotdb.db.storageengine.load.splitter.ChunkData;
 import org.apache.iotdb.db.storageengine.load.splitter.TsFileData;
 import org.apache.iotdb.db.storageengine.load.splitter.TsFileSplitter;
+import org.apache.iotdb.db.storageengine.load.util.LoadProgressLog;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.slf4j.Logger;
@@ -49,6 +50,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Two-phase consensus LOAD strategy for files that need decoding.
@@ -88,6 +90,16 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
 
   private static final long LOAD_CONSENSUS_SUBMIT_RETRY_BACKOFF_MS = 100L;
 
+  /**
+   * How many progress buckets the split/dispatch stage of one source TsFile reports, and how long
+   * it may stay inside one bucket before reporting again. Both the per-file detail and this
+   * progress are debug: the stage log of the whole file list carries the user-visible progress.
+   */
+  static final int LOAD_DISPATCH_PROGRESS_BUCKETS = LoadProgressLog.DEFAULT_BUCKETS;
+
+  static final long LOAD_DISPATCH_PROGRESS_LOG_INTERVAL_NANOS =
+      LoadProgressLog.DEFAULT_LOG_INTERVAL_NANOS;
+
   private final LoadTsFileDispatcherImpl dispatcher;
 
   /** Resolves the data partitions of the file, reusing the ones the judgement already resolved. */
@@ -101,6 +113,13 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
 
   /** The source file being loaded, kept for the phase-two commands. */
   private LoadSingleTsFileNode currentNode;
+
+  // Progress of the split/dispatch stage of the file being loaded: debug only.
+  private long sourceFileLength;
+  private long dispatchedBytes;
+  private long dispatchedPieces;
+  private int lastDispatchProgressBucket;
+  private long lastDispatchProgressLogNanos;
 
   /**
    * The route of every touched region, replaced by a fresher one when a command fails and the route
@@ -157,6 +176,12 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
     regionExpectedDataEnd.clear();
     timePartitionSlotToProgressIndex.clear();
 
+    sourceFileLength = node.getTsFileResource().getTsFile().length();
+    dispatchedBytes = 0L;
+    dispatchedPieces = 0L;
+    lastDispatchProgressBucket = -1;
+    lastDispatchProgressLogNanos = System.nanoTime();
+
     long startTime = System.nanoTime();
     final boolean isFirstPhaseSuccess;
     try {
@@ -164,6 +189,7 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
     } finally {
       LOAD_TSFILE_COST_METRICS_SET.recordPhaseTimeCost(
           LoadTsFileCostMetricsSet.FIRST_PHASE, System.nanoTime() - startTime);
+      logSplitFinished(node, System.nanoTime() - startTime);
     }
 
     startTime = System.nanoTime();
@@ -397,6 +423,9 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
         regionId,
         pieceIndex,
         piece.getDataSize());
+    dispatchedPieces++;
+    dispatchedBytes += piece.getDataSize();
+    logDispatchProgress();
     regionPieceCounts.merge(regionId, 1L, Long::sum);
     regionTotalBytes.merge(regionId, piece.getDataSize(), Long::sum);
     final Map<TTimePartitionSlot, Long> expectedDataEnd =
@@ -411,6 +440,67 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
       }
     }
     return true;
+  }
+
+  /** Reports the split/dispatch progress of the current file at debug, at most once per bucket. */
+  private void logDispatchProgress() {
+    if (!LOGGER.isDebugEnabled()) {
+      return;
+    }
+    final long nowNanos = System.nanoTime();
+    if (!shouldLogDispatchProgress(
+        sourceFileLength,
+        dispatchedBytes,
+        lastDispatchProgressBucket,
+        lastDispatchProgressLogNanos,
+        nowNanos)) {
+      return;
+    }
+    lastDispatchProgressBucket = progressBucket(sourceFileLength, dispatchedBytes);
+    lastDispatchProgressLogNanos = nowNanos;
+    LOGGER.debug(
+        StorageEngineMessages
+            .LOG_LOAD_SPLIT_STAGE_TSFILE_ARG_DISPATCHED_ARG_ARG_BYTES_IN_ARG_PIECES_PROGRESS_ARG_PERCENT_9BCD218E,
+        currentNode.getTsFileResource().getTsFile().getPath(),
+        dispatchedBytes,
+        sourceFileLength,
+        dispatchedPieces,
+        LoadProgressLog.formatPercent(sourceFileLength, dispatchedBytes));
+  }
+
+  private void logSplitFinished(final LoadSingleTsFileNode node, final long costNanos) {
+    if (!LOGGER.isDebugEnabled()) {
+      return;
+    }
+    LOGGER.debug(
+        StorageEngineMessages
+            .LOG_LOAD_SPLIT_STAGE_TSFILE_ARG_FINISHED_ARG_PIECES_ARG_BYTES_ARG_REGIONS_IN_ARG_MS_B2F8219C,
+        node.getTsFileResource().getTsFile().getPath(),
+        dispatchedPieces,
+        dispatchedBytes,
+        regionRoutes.size(),
+        TimeUnit.NANOSECONDS.toMillis(costNanos));
+  }
+
+  /** The progress bucket of a dispatched byte count, see {@link LoadProgressLog}. */
+  static int progressBucket(final long fileLength, final long dispatchedBytes) {
+    return LoadProgressLog.progressBucket(
+        fileLength, dispatchedBytes, LOAD_DISPATCH_PROGRESS_BUCKETS);
+  }
+
+  static boolean shouldLogDispatchProgress(
+      final long fileLength,
+      final long dispatchedBytes,
+      final int lastLoggedBucket,
+      final long lastLogNanos,
+      final long nowNanos) {
+    return LoadProgressLog.shouldLogProgress(
+        fileLength,
+        dispatchedBytes,
+        lastLoggedBucket,
+        lastLogNanos,
+        nowNanos,
+        LOAD_DISPATCH_PROGRESS_LOG_INTERVAL_NANOS);
   }
 
   private boolean secondPhase(boolean isFirstPhaseSuccess) {
