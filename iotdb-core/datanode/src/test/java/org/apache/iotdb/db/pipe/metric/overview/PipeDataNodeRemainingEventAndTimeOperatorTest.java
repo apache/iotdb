@@ -59,6 +59,7 @@ public class PipeDataNodeRemainingEventAndTimeOperatorTest {
     final PipeSchemaRegionWritePlanEvent event =
         new PipeSchemaRegionWritePlanEvent(
             mock(DeleteDataNode.class), pipeName, creationTime, null, null, false);
+    assertTrue(event.isDataRegionEvent());
     final PipeDataNodeSinglePipeMetrics metrics = PipeDataNodeSinglePipeMetrics.getInstance();
     final IoTDBDataRegionSource source = mock(IoTDBDataRegionSource.class);
     when(source.getPipeName()).thenReturn(pipeName);

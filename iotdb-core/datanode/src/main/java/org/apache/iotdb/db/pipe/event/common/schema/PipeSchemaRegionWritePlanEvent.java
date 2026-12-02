@@ -61,6 +61,11 @@ public class PipeSchemaRegionWritePlanEvent extends PipeWritePlanEvent {
   }
 
   @Override
+  public boolean isDataRegionEvent() {
+    return planNode instanceof DeleteDataNode || super.isDataRegionEvent();
+  }
+
+  @Override
   public boolean internallyIncreaseResourceReferenceCount(final String holderMessage) {
     if (planNode instanceof DeleteDataNode && getPipeName() != null) {
       PipeDataNodeSinglePipeMetrics.getInstance()
