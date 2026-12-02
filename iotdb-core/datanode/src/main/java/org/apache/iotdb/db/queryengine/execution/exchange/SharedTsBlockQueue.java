@@ -80,6 +80,10 @@ public class SharedTsBlockQueue {
   private ListenableFuture<Void> blockedOnMemory;
 
   private volatile boolean closed = false;
+  // Tracks whether abort() was invoked (distinct from closed, which is set on both close and
+  // abort), so neither LocalSinkChannel nor LocalSourceHandle mistakes an aborted empty queue for
+  // normal end-of-stream completion.
+  private volatile boolean aborted = false;
   private boolean alreadyRegistered = false;
 
   private LocalSourceHandle sourceHandle;
@@ -169,6 +173,10 @@ public class SharedTsBlockQueue {
 
   public boolean isClosed() {
     return closed;
+  }
+
+  public boolean isAborted() {
+    return aborted;
   }
 
   public int getNumOfBufferedTsBlocks() {
@@ -329,7 +337,12 @@ public class SharedTsBlockQueue {
 
   /** Destroy the queue and complete the future. Should only be called in normal case */
   public void close() {
-    if (closed) {
+    if (aborted) {
+      return;
+    }
+    // Only short-circuit once buffered reservations have actually been released; if an earlier
+    // MemoryPool.free() threw, allow a retry to finish releasing bufferRetainedSizeInBytes.
+    if (closed && bufferRetainedSizeInBytes == 0L && blockedOnMemory == null) {
       return;
     }
     closed = true;
@@ -339,20 +352,7 @@ public class SharedTsBlockQueue {
     if (!canAddTsBlock.isDone()) {
       canAddTsBlock.set(null);
     }
-    if (blockedOnMemory != null) {
-      bufferRetainedSizeInBytes -= localMemoryManager.getQueryPool().tryCancel(blockedOnMemory);
-    }
-    queue.clear();
-    if (bufferRetainedSizeInBytes > 0L) {
-      localMemoryManager
-          .getQueryPool()
-          .free(
-              localFragmentInstanceId.getQueryId(),
-              fullFragmentInstanceId,
-              localPlanNodeId,
-              bufferRetainedSizeInBytes);
-      bufferRetainedSizeInBytes = 0;
-    }
+    releaseBufferedMemory();
     if (sinkChannel != null) {
       // attention: LocalSinkChannel of this SharedTsBlockQueue could be null when we
       // close
@@ -373,9 +373,10 @@ public class SharedTsBlockQueue {
 
   /** Destroy the queue and cancel the future. Should only be called in abnormal case */
   public void abort() {
-    if (closed) {
+    if (closed && bufferRetainedSizeInBytes == 0L && blockedOnMemory == null) {
       return;
     }
+    aborted = true;
     closed = true;
     if (!blocked.isDone()) {
       blocked.cancel(true);
@@ -383,28 +384,18 @@ public class SharedTsBlockQueue {
     if (!canAddTsBlock.isDone()) {
       canAddTsBlock.set(null);
     }
-    if (blockedOnMemory != null) {
-      bufferRetainedSizeInBytes -= localMemoryManager.getQueryPool().tryCancel(blockedOnMemory);
-    }
-    queue.clear();
-    if (bufferRetainedSizeInBytes > 0L) {
-      localMemoryManager
-          .getQueryPool()
-          .free(
-              localFragmentInstanceId.getQueryId(),
-              fullFragmentInstanceId,
-              localPlanNodeId,
-              bufferRetainedSizeInBytes);
-      bufferRetainedSizeInBytes = 0;
-    }
+    releaseBufferedMemory();
   }
 
   /** Destroy the queue and cancel the future. Should only be called in abnormal case */
   public void abort(Throwable t) {
-    if (closed) {
+    if (closed && bufferRetainedSizeInBytes == 0L && blockedOnMemory == null) {
       return;
     }
-    abortedCause = t;
+    if (abortedCause == null) {
+      abortedCause = t;
+    }
+    aborted = true;
     closed = true;
     if (!blocked.isDone()) {
       blocked.setException(t);
@@ -412,8 +403,13 @@ public class SharedTsBlockQueue {
     if (!canAddTsBlock.isDone()) {
       canAddTsBlock.set(null);
     }
+    releaseBufferedMemory();
+  }
+
+  private void releaseBufferedMemory() {
     if (blockedOnMemory != null) {
       bufferRetainedSizeInBytes -= localMemoryManager.getQueryPool().tryCancel(blockedOnMemory);
+      blockedOnMemory = null;
     }
     queue.clear();
     if (bufferRetainedSizeInBytes > 0L) {
@@ -424,7 +420,7 @@ public class SharedTsBlockQueue {
               fullFragmentInstanceId,
               localPlanNodeId,
               bufferRetainedSizeInBytes);
-      bufferRetainedSizeInBytes = 0;
+      bufferRetainedSizeInBytes = 0L;
     }
   }
 

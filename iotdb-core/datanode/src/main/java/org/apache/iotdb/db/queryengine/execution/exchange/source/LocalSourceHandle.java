@@ -178,7 +178,7 @@ public class LocalSourceHandle implements ISourceHandle {
   public boolean isFinished() {
     synchronized (queue) {
       checkSharedQueueIfAborted();
-      return queue.hasNoMoreTsBlocks() && queue.isEmpty();
+      return !aborted && !queue.isAborted() && queue.hasNoMoreTsBlocks() && queue.isEmpty();
     }
   }
 

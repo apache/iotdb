@@ -52,9 +52,16 @@ public class LocalSinkChannel implements ISinkChannel {
   private volatile ListenableFuture<Void> blocked;
 
   private volatile boolean aborted = false;
+  // True only after close() has completed queue.close() (including MemoryPool cleanup).
   private volatile boolean closed = false;
+  // Re-entry guard while close() -> queue.close() -> sinkChannel.close() is on the call stack,
+  // kept separate from closed so a failed MemoryPool.free() can be retried before reporting
+  // isClosedNormally() == true.
+  private boolean closing = false;
 
   private boolean invokedOnFinished = false;
+  private boolean invokedOnAborted = false;
+  private Optional<Throwable> abortCause = Optional.empty();
 
   private static final DataExchangeCostMetricSet DATA_EXCHANGE_COST_METRIC_SET =
       DataExchangeCostMetricSet.getInstance();
@@ -123,28 +130,27 @@ public class LocalSinkChannel implements ISinkChannel {
   @Override
   public boolean isFinished() {
     synchronized (queue) {
-      return queue.hasNoMoreTsBlocks() && queue.isEmpty();
+      return !queue.isAborted() && queue.hasNoMoreTsBlocks() && queue.isEmpty();
     }
   }
 
   public void checkAndInvokeOnFinished() {
-    boolean shouldInvokeOnFinish = false;
     synchronized (queue) {
-      if (isFinished()) {
-        synchronized (this) {
-          // Claim invokedOnFinished before releasing locks so a re-entrant close() triggered by
-          // sinkListener.onFinish(this) -> ShuffleSinkHandle.close() cannot fire onFinish twice.
-          if (!aborted && !invokedOnFinished) {
-            invokedOnFinished = true;
-            shouldInvokeOnFinish = true;
-          }
+      boolean shouldInvokeOnFinish = false;
+      synchronized (this) {
+        // Claim invokedOnFinished before calling onFinish so a re-entrant close() triggered by
+        // sinkListener.onFinish(this) -> ShuffleSinkHandle.close() cannot fire onFinish twice.
+        if (!aborted && isFinished() && !invokedOnFinished) {
+          invokedOnFinished = true;
+          shouldInvokeOnFinish = true;
         }
       }
-    }
-    // Invoke outside synchronized(this) (and synchronized(queue) when not held by an outer frame)
-    // because onFinish may close the owning ShuffleSinkHandle and other sibling channels.
-    if (shouldInvokeOnFinish) {
-      sinkListener.onFinish(this);
+      // Keep synchronized(queue) held across onFinish so a consumer calling
+      // LocalSourceHandle.isFinished()/close() cannot observe completion and return to the client
+      // before ShuffleSinkHandle.close() releases the fragment's operator memory reservation.
+      if (shouldInvokeOnFinish) {
+        sinkListener.onFinish(this);
+      }
     }
   }
 
@@ -182,8 +188,8 @@ public class LocalSinkChannel implements ISinkChannel {
 
   @Override
   public void setNoMoreTsBlocks() {
-    boolean shouldInvokeOnFinish = false;
     synchronized (queue) {
+      boolean shouldInvokeOnFinish = false;
       synchronized (this) {
         if (LOGGER.isDebugEnabled()) {
           LOGGER.debug(DataNodeQueryMessages.START_SET_NO_MORE_TSBLOCKS_ON_LOCAL);
@@ -193,19 +199,21 @@ public class LocalSinkChannel implements ISinkChannel {
         }
         queue.setNoMoreTsBlocks(true);
         sinkListener.onEndOfBlocks(this);
-        // Check queue.isEmpty() and claim invokedOnFinished inside the same synchronized(queue)
-        // block: queue.setNoMoreTsBlocks(true) completes blocked and immediately wakes up the
-        // downstream consumer (e.g. ClientRPC). Releasing synchronized(queue) before checking
-        // finish creates a race window where the awakened consumer sees isFinished() == true and
-        // calls LocalSourceHandle.close() -> LocalSinkChannel.close() first.
-        if (queue.isEmpty() && !invokedOnFinished) {
+        // Check the full isFinished() predicate (!queue.isAborted() && queue.hasNoMoreTsBlocks() &&
+        // queue.isEmpty()): if LocalSourceHandle.abort() already closed the queue,
+        // queue.setNoMoreTsBlocks(true) returns early without setting noMoreTsBlocks, so an empty
+        // aborted queue must not claim normal finish.
+        if (isFinished() && !invokedOnFinished) {
           invokedOnFinished = true;
           shouldInvokeOnFinish = true;
         }
       }
-    }
-    if (shouldInvokeOnFinish) {
-      sinkListener.onFinish(this);
+      // Keep synchronized(queue) held across onFinish so an awakened consumer cannot return from
+      // LocalSourceHandle.isFinished()/close() before ShuffleSinkHandle.close() releases the
+      // fragment's operator memory reservation.
+      if (shouldInvokeOnFinish) {
+        sinkListener.onFinish(this);
+      }
     }
     if (LOGGER.isDebugEnabled()) {
       LOGGER.debug(DataNodeQueryMessages.END_SET_NO_MORE_TSBLOCKS_ON_LOCAL);
@@ -222,13 +230,16 @@ public class LocalSinkChannel implements ISinkChannel {
         if (aborted || closed) {
           return false;
         }
-        aborted = true;
-        Optional<Throwable> t = sinkListener.onAborted(this);
-        if (t.isPresent()) {
-          queue.abort(t.get());
+        if (!invokedOnAborted) {
+          abortCause = sinkListener.onAborted(this);
+          invokedOnAborted = true;
+        }
+        if (abortCause.isPresent()) {
+          queue.abort(abortCause.get());
         } else {
           queue.abort();
         }
+        aborted = true;
       }
     }
     if (LOGGER.isDebugEnabled()) {
@@ -242,30 +253,33 @@ public class LocalSinkChannel implements ISinkChannel {
     if (LOGGER.isDebugEnabled()) {
       LOGGER.debug(DataNodeQueryMessages.START_CLOSE_LOCAL_SINK_CHANNEL);
     }
-    boolean shouldInvokeOnFinish = false;
     synchronized (queue) {
+      boolean shouldInvokeOnFinish = false;
       synchronized (this) {
-        if (aborted || closed) {
+        if (aborted || closed || closing || queue.isAborted()) {
           return false;
         }
-        // Complete queue.close() (releasing all MemoryPool reservations) and set closed = true +
-        // invokedOnFinished = true under the monitor before firing onFinish:
-        // 1. Any other thread entering close()/abort() on synchronized(queue) cannot return until
-        //    MemoryPool cleanup has finished.
-        // 2. When downstream LocalSourceHandle.close() -> queue.close() triggers this method,
-        //    onFinish re-enters ShuffleSinkHandle.close() -> LocalSinkChannel.close() on the same
-        //    thread; the re-entrant call safely returns false without firing onFinish twice, while
-        //    isClosedNormally() reports true so ShuffleSinkHandle still transitions to FINISHED.
-        closed = true;
-        queue.close();
-        if (!invokedOnFinished) {
-          invokedOnFinished = true;
-          shouldInvokeOnFinish = true;
+        // Keep the mutual-recursion guard (closing) separate from completed cleanup (closed):
+        // 1. queue.close() re-enters sinkChannel.close() on the same thread; closing == true makes
+        //    that inner call a safe no-op.
+        // 2. closed (read by isClosedNormally()) is only set after queue.close() has released all
+        //    MemoryPool reservations without throwing, so a failed free() can be retried on a
+        //    subsequent close() before ShuffleSinkHandle reports FINISHED.
+        closing = true;
+        try {
+          queue.close();
+          closed = true;
+          if (!invokedOnFinished) {
+            invokedOnFinished = true;
+            shouldInvokeOnFinish = true;
+          }
+        } finally {
+          closing = false;
         }
       }
-    }
-    if (shouldInvokeOnFinish) {
-      sinkListener.onFinish(this);
+      if (shouldInvokeOnFinish) {
+        sinkListener.onFinish(this);
+      }
     }
     if (LOGGER.isDebugEnabled()) {
       LOGGER.debug(DataNodeQueryMessages.END_CLOSE_LOCAL_SINK_CHANNEL);

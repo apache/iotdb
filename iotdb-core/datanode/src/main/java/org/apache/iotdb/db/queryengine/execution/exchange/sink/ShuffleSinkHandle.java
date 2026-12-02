@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.queryengine.execution.exchange.sink;
 
+import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.execution.exchange.MPPDataExchangeManager;
@@ -355,9 +356,17 @@ public class ShuffleSinkHandle implements ISinkHandle {
   private TerminationClaim claimTermination(boolean waitForCurrentClaim) {
     TerminationClaim claim = new TerminationClaim();
     while (!aborted && !closed) {
+      onBeforeAcquireTerminationClaim();
       TerminationClaim currentClaim = terminationClaim.get();
       if (currentClaim == null) {
         if (terminationClaim.compareAndSet(null, claim)) {
+          // Re-validate terminal flags after winning the CAS: this thread may have passed the
+          // while (!aborted && !closed) check, paused while another thread completed close() or
+          // abort() and cleared terminationClaim, and then acquired a redundant claim.
+          if (aborted || closed) {
+            releaseTerminationClaim(claim);
+            return null;
+          }
           return claim;
         }
       } else {
@@ -376,6 +385,12 @@ public class ShuffleSinkHandle implements ISinkHandle {
   private void releaseTerminationClaim(TerminationClaim claim) {
     terminationClaim.compareAndSet(claim, null);
     claim.completion.complete(null);
+  }
+
+  @TestOnly
+  protected void onBeforeAcquireTerminationClaim() {
+    // Hook for deterministic concurrency testing of the TOCTOU window after checking !aborted &&
+    // !closed.
   }
 
   private void switchChannelIfNecessary() {

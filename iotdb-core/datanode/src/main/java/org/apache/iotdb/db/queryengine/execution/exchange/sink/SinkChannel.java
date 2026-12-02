@@ -341,7 +341,6 @@ public class SinkChannel implements ISinkChannel {
     }
     terminalCallbackClaimed = true;
     stopNotifications(true);
-    sequenceIdToTsBlock.clear();
     if (blocked != null) {
       bufferRetainedSizeInBytes -= localMemoryManager.getQueryPool().tryCancel(blocked);
     }
@@ -355,6 +354,7 @@ public class SinkChannel implements ISinkChannel {
               bufferRetainedSizeInBytes);
       bufferRetainedSizeInBytes = 0;
     }
+    sequenceIdToTsBlock.clear();
     sinkListener.onAborted(this);
     aborted = true;
     if (LOGGER.isDebugEnabled()) {
@@ -376,19 +376,9 @@ public class SinkChannel implements ISinkChannel {
       if (closed || aborted || failed) {
         return false;
       }
-      // If the channel already finished via endOfBlocksSent()/acknowledgeTsBlock(),
-      // terminalCallbackClaimed is true: pass interruptRunning = false so any in-flight RPC can
-      // return its socket cleanly to the client pool. Otherwise (early downstream close such as
-      // LIMIT), claim the terminal callback and interrupt unneeded in-flight RPCs.
-      boolean interruptRunning = !terminalCallbackClaimed;
-      if (!terminalCallbackClaimed) {
-        terminalCallbackClaimed = true;
-        shouldInvokeOnFinish = true;
-      }
-      stopNotifications(interruptRunning);
-      sequenceIdToTsBlock.clear();
-      if (blocked != null) {
+      if (blocked != null && blocked != immediateVoidFuture()) {
         bufferRetainedSizeInBytes -= localMemoryManager.getQueryPool().tryCancel(blocked);
+        blocked = immediateVoidFuture();
       }
       if (bufferRetainedSizeInBytes > 0) {
         localMemoryManager
@@ -400,9 +390,19 @@ public class SinkChannel implements ISinkChannel {
                 bufferRetainedSizeInBytes);
         bufferRetainedSizeInBytes = 0;
       }
-      // Set closed = true inside synchronized(this) after all MemoryPool buffers are freed so a
-      // re-entrant close() is a no-op and any concurrent thread acquiring synchronized(this) only
-      // observes closed == true after MemoryPool cleanup is complete.
+      sequenceIdToTsBlock.clear();
+      // Commit terminalCallbackClaimed, stopNotifications, and closed = true only after
+      // MemoryPool cleanup succeeds: if free() throws on the first attempt, a retried
+      // onCloseSinkChannelEvent can still finish releasing memory and deliver onFinish.
+      // If the channel already finished via endOfBlocksSent()/acknowledgeTsBlock(),
+      // terminalCallbackClaimed is true: pass interruptRunning = false so any in-flight RPC can
+      // return its socket cleanly to the client pool.
+      boolean interruptRunning = !terminalCallbackClaimed;
+      if (!terminalCallbackClaimed) {
+        terminalCallbackClaimed = true;
+        shouldInvokeOnFinish = true;
+      }
+      stopNotifications(interruptRunning);
       closed = true;
     }
     if (shouldInvokeOnFinish) {

@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.client.sync.MPPDataExchangeClientManager;
 import org.apache.iotdb.commons.client.sync.SyncDataNodeInternalServiceClient;
 import org.apache.iotdb.commons.client.sync.SyncDataNodeMPPDataExchangeServiceClient;
+import org.apache.iotdb.commons.memory.MemoryManager;
 import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
 import org.apache.iotdb.db.queryengine.common.PlanFragmentId;
 import org.apache.iotdb.db.queryengine.common.QueryId;
@@ -45,6 +46,7 @@ import org.apache.iotdb.db.queryengine.execution.memory.LocalMemoryManager;
 import org.apache.iotdb.db.queryengine.execution.memory.MemoryPool;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.FragmentInstance;
 import org.apache.iotdb.db.queryengine.plan.scheduler.FixedRateFragInsStateTracker;
+import org.apache.iotdb.mpp.rpc.thrift.TCloseSinkChannelEvent;
 import org.apache.iotdb.mpp.rpc.thrift.TFetchFragmentInstanceInfoReq;
 import org.apache.iotdb.mpp.rpc.thrift.TFragmentInstanceId;
 import org.apache.iotdb.mpp.rpc.thrift.TFragmentInstanceInfoResp;
@@ -212,6 +214,91 @@ public class SinkChannelFailurePropagationTest {
       Assert.assertFalse(sinkHandle.isClosed());
       Assert.assertTrue(failedChannel.isAborted());
       Assert.assertFalse(failedChannel.isClosed());
+    } finally {
+      exchangeExecutor.shutdownNow();
+      fragmentNotificationExecutor.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testRemoteCloseRetryDeliversOnFinishAfterCleanupFailure() throws Exception {
+    final String queryId = "q_remote_close_retry";
+    final long mockTsBlockSize = 64 * 1024L;
+    final TFragmentInstanceId upstreamThriftId = new TFragmentInstanceId(queryId, 1, "0");
+    final FragmentInstanceId upstreamId =
+        new FragmentInstanceId(new PlanFragmentId(new QueryId(queryId), 1), "0");
+    final TEndPoint remoteEndpoint = new TEndPoint("remote-exchange", 10740);
+
+    ExecutorService exchangeExecutor = Executors.newSingleThreadExecutor();
+    ExecutorService fragmentNotificationExecutor = Executors.newSingleThreadExecutor();
+    try {
+      LocalMemoryManager localMemoryManager = Mockito.mock(LocalMemoryManager.class);
+      MemoryManager memoryManager = new MemoryManager(10 * 1024 * 1024L);
+      MemoryPool spyMemoryPool =
+          Mockito.spy(new MemoryPool("test", memoryManager, 5 * 1024 * 1024L));
+      Mockito.doThrow(new RuntimeException("injected first free failure"))
+          .doCallRealMethod()
+          .when(spyMemoryPool)
+          .free(
+              Mockito.eq(queryId),
+              Mockito.eq(upstreamId.getFragmentInstanceId()),
+              Mockito.eq("upstream-sink"),
+              Mockito.anyLong());
+      Mockito.when(localMemoryManager.getQueryPool()).thenReturn(spyMemoryPool);
+
+      MPPDataExchangeClientManager exchangeClientManager =
+          Mockito.mock(MPPDataExchangeClientManager.class);
+      SyncDataNodeMPPDataExchangeServiceClient exchangeClient =
+          Mockito.mock(SyncDataNodeMPPDataExchangeServiceClient.class);
+      Mockito.when(exchangeClientManager.borrowClient(remoteEndpoint, Long.MAX_VALUE))
+          .thenReturn(exchangeClient);
+
+      FragmentInstanceStateMachine fragmentStateMachine =
+          new FragmentInstanceStateMachine(upstreamId, fragmentNotificationExecutor);
+      FragmentInstanceContext fragmentContext =
+          FragmentInstanceContext.createFragmentInstanceContext(upstreamId, fragmentStateMachine);
+      MPPDataExchangeManager exchangeManager =
+          new MPPDataExchangeManager(
+              localMemoryManager,
+              new TsBlockSerdeFactory(),
+              exchangeExecutor,
+              exchangeClientManager);
+      ISinkHandle sinkHandle =
+          exchangeManager.createShuffleSinkHandle(
+              Collections.singletonList(
+                  new DownStreamChannelLocation(
+                      remoteEndpoint, new TFragmentInstanceId(queryId, 0, "0"), "root-exchange")),
+              new DownStreamChannelIndex(0),
+              ShuffleSinkHandle.ShuffleStrategyEnum.PLAIN,
+              upstreamThriftId,
+              "upstream-sink",
+              fragmentContext);
+      SinkChannel sinkChannel = (SinkChannel) sinkHandle.getChannel(0);
+
+      Assert.assertTrue(sinkHandle.isFull().isDone());
+      sinkHandle.send(Utils.createMockTsBlocks(1, mockTsBlockSize).get(0));
+      Assert.assertTrue(spyMemoryPool.getReservedBytes() > 0L);
+
+      TCloseSinkChannelEvent closeEvent = new TCloseSinkChannelEvent(upstreamThriftId, 0);
+      Assert.assertThrows(
+          RuntimeException.class,
+          () ->
+              exchangeManager
+                  .getOrCreateMPPDataExchangeServiceImpl()
+                  .onCloseSinkChannelEvent(closeEvent));
+      Assert.assertFalse(sinkChannel.isClosed());
+      Assert.assertFalse(sinkHandle.isClosed());
+      Assert.assertEquals(1, exchangeManager.getShuffleSinkHandleSize());
+      Assert.assertNotEquals(FragmentInstanceState.FINISHED, fragmentStateMachine.getState());
+
+      // Retry of onCloseSinkChannelEvent releases buffers, removes the handle, and delivers
+      // onFinish so the fragment transitions to FINISHED.
+      exchangeManager.getOrCreateMPPDataExchangeServiceImpl().onCloseSinkChannelEvent(closeEvent);
+      Assert.assertEquals(0L, spyMemoryPool.getReservedBytes());
+      Assert.assertTrue(sinkChannel.isClosed());
+      Assert.assertTrue(sinkHandle.isClosed());
+      Assert.assertEquals(0, exchangeManager.getShuffleSinkHandleSize());
+      Assert.assertEquals(FragmentInstanceState.FINISHED, fragmentStateMachine.getState());
     } finally {
       exchangeExecutor.shutdownNow();
       fragmentNotificationExecutor.shutdownNow();
