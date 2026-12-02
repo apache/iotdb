@@ -84,6 +84,9 @@ class AutoResizingBuffer implements AutoCloseable {
       throw new IllegalArgumentException(
           String.format(RpcMessages.EXCEPTION_INVALID_BUFFER_SIZE_ARG_5131C6CA, size));
     }
+    if (array.length == 0 && accountedCapacity == 0) {
+      size = Math.max(size, Math.min(initialCapacity, limit));
+    }
     reserveCurrentCapacityIfReleased();
     final int currentCapacity = this.array.length;
     if (currentCapacity < size) {
@@ -119,7 +122,7 @@ class AutoResizingBuffer implements AutoCloseable {
   }
 
   int getReclaimableBytes() {
-    return Math.max(0, accountedCapacity - initialCapacity);
+    return accountedCapacity;
   }
 
   long trimToInitialCapacity() {
@@ -130,6 +133,19 @@ class AutoResizingBuffer implements AutoCloseable {
     array = Arrays.copyOf(array, initialCapacity);
     memoryAccount.release(releasedBytes);
     accountedCapacity = initialCapacity;
+    bufTooLargeCounter = RpcUtils.MAX_BUFFER_OVERSIZE_TIME;
+    lastShrinkTime = System.currentTimeMillis();
+    return releasedBytes;
+  }
+
+  long trimToZero() {
+    if (closed || array.length == 0) {
+      return 0;
+    }
+    long releasedBytes = accountedCapacity;
+    array = Arrays.copyOf(array, 0);
+    memoryAccount.release(releasedBytes);
+    accountedCapacity = 0;
     bufTooLargeCounter = RpcUtils.MAX_BUFFER_OVERSIZE_TIME;
     lastShrinkTime = System.currentTimeMillis();
     return releasedBytes;

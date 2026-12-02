@@ -139,10 +139,34 @@ public class AutoResizingBufferTest {
         try (TElasticFramedTransport requester = newServerTransport(pool, new TMemoryBuffer(0))) {
           requester.write(new byte[32]);
           requester.flush();
-          Assert.assertEquals(8, transport.writeBuffer.getBuffer().length);
+          Assert.assertEquals(0, transport.writeBuffer.getBuffer().length);
           Assert.assertEquals(32, requester.writeBuffer.getBuffer().length);
-          Assert.assertEquals(56, memoryControl.getUsedMemoryInBytes());
+          Assert.assertEquals(40, memoryControl.getUsedMemoryInBytes());
         }
+      }
+    }
+    Assert.assertEquals(0, memoryControl.getUsedMemoryInBytes());
+  }
+
+  @Test
+  public void testMemoryPressureReclaimsInitialServerTransportBuffers() throws Exception {
+    AutoResizingBufferMemoryManager.setMemoryControl(memoryControl);
+    AutoResizingBufferMemoryManager.setMemoryAllocateRetryIntervalInMs(1);
+
+    try (AutoResizingBufferMemoryManager.ServerBufferPool pool =
+        AutoResizingBufferMemoryManager.createServerBufferPool()) {
+      try (TElasticFramedTransport transport = newServerTransport(pool, new TMemoryBuffer(0))) {
+        memoryControl.setLimit(memoryControl.getUsedMemoryInBytes());
+        Assert.assertEquals(16, memoryControl.getUsedMemoryInBytes());
+
+        try (TElasticFramedTransport requester = newServerTransport(pool, new TMemoryBuffer(0))) {
+          Assert.assertEquals(0, transport.getAccountedBufferBytes());
+          Assert.assertEquals(16, memoryControl.getUsedMemoryInBytes());
+        }
+
+        transport.write(new byte[4]);
+        transport.flush();
+        Assert.assertEquals(8, transport.getAccountedBufferBytes());
       }
     }
     Assert.assertEquals(0, memoryControl.getUsedMemoryInBytes());
@@ -182,8 +206,8 @@ public class AutoResizingBufferTest {
             candidateSnapshot,
             getFieldValue(
                 pool, AutoResizingBufferMemoryManager.ServerBufferPool.class, "candidateSnapshot"));
-        Assert.assertEquals(8, oldest.writeBuffer.getBuffer().length);
-        Assert.assertEquals(8, newer.writeBuffer.getBuffer().length);
+        Assert.assertEquals(0, oldest.writeBuffer.getBuffer().length);
+        Assert.assertEquals(0, newer.writeBuffer.getBuffer().length);
       }
     }
     Assert.assertEquals(0, memoryControl.getUsedMemoryInBytes());
@@ -224,8 +248,8 @@ public class AutoResizingBufferTest {
             candidateSnapshot,
             getFieldValue(
                 null, AutoResizingBufferMemoryManager.class, "otherPoolCandidateSnapshot"));
-        Assert.assertEquals(8, oldest.writeBuffer.getBuffer().length);
-        Assert.assertEquals(8, newer.writeBuffer.getBuffer().length);
+        Assert.assertEquals(0, oldest.writeBuffer.getBuffer().length);
+        Assert.assertEquals(0, newer.writeBuffer.getBuffer().length);
       }
     }
     Assert.assertEquals(0, memoryControl.getUsedMemoryInBytes());
@@ -245,6 +269,7 @@ public class AutoResizingBufferTest {
         transport.beginServerRequest();
         try {
           try (TElasticFramedTransport requester = newServerTransport(pool, new TMemoryBuffer(0))) {
+            requester.beginServerRequest();
             requester.write(new byte[32]);
             Assert.fail("An active request must keep its buffers reserved");
           } catch (TTransportException expected) {
@@ -258,10 +283,11 @@ public class AutoResizingBufferTest {
         }
 
         try (TElasticFramedTransport requester = newServerTransport(pool, new TMemoryBuffer(0))) {
+          requester.beginServerRequest();
           requester.write(new byte[32]);
           requester.flush();
-          Assert.assertEquals(8, transport.writeBuffer.getBuffer().length);
-          Assert.assertEquals(56, memoryControl.getUsedMemoryInBytes());
+          Assert.assertEquals(0, transport.writeBuffer.getBuffer().length);
+          Assert.assertEquals(40, memoryControl.getUsedMemoryInBytes());
         }
       }
     }
@@ -289,7 +315,7 @@ public class AutoResizingBufferTest {
             requester.write(new byte[16]);
             requester.flush();
 
-            Assert.assertEquals(8, oldest.writeBuffer.getBuffer().length);
+            Assert.assertEquals(0, oldest.writeBuffer.getBuffer().length);
             Assert.assertEquals(64, newer.writeBuffer.getBuffer().length);
             Assert.assertEquals(16, requester.writeBuffer.getBuffer().length);
           }
@@ -316,6 +342,7 @@ public class AutoResizingBufferTest {
         otherPoolTransport.flush();
         otherPool.close();
         memoryControl.setLimit(memoryControl.getUsedMemoryInBytes());
+        requester.beginServerRequest();
 
         try {
           requester.write(new byte[32]);
@@ -346,12 +373,13 @@ public class AutoResizingBufferTest {
         otherPoolTransport.flush();
         memoryControl.setLimit(memoryControl.getUsedMemoryInBytes());
 
+        requester.beginServerRequest();
         requester.write(new byte[32]);
         requester.flush();
 
-        Assert.assertEquals(8, otherPoolTransport.writeBuffer.getBuffer().length);
+        Assert.assertEquals(0, otherPoolTransport.writeBuffer.getBuffer().length);
         Assert.assertEquals(32, requester.writeBuffer.getBuffer().length);
-        Assert.assertEquals(56, memoryControl.getUsedMemoryInBytes());
+        Assert.assertEquals(40, memoryControl.getUsedMemoryInBytes());
       }
     }
     Assert.assertEquals(0, memoryControl.getUsedMemoryInBytes());
@@ -433,7 +461,7 @@ public class AutoResizingBufferTest {
           requester.flush();
 
           Assert.assertEquals(64, otherPoolTransport.writeBuffer.getBuffer().length);
-          Assert.assertEquals(8, preferredPoolTransport.writeBuffer.getBuffer().length);
+          Assert.assertEquals(0, preferredPoolTransport.writeBuffer.getBuffer().length);
           Assert.assertEquals(16, requester.writeBuffer.getBuffer().length);
         }
       }
@@ -459,7 +487,7 @@ public class AutoResizingBufferTest {
         clientTransport.write(new byte[32]);
         clientTransport.flush();
 
-        Assert.assertEquals(8, serverTransport.writeBuffer.getBuffer().length);
+        Assert.assertEquals(0, serverTransport.writeBuffer.getBuffer().length);
         Assert.assertEquals(32, clientTransport.writeBuffer.getBuffer().length);
       }
     }
@@ -482,7 +510,7 @@ public class AutoResizingBufferTest {
           newer.flush();
 
           Assert.assertTrue(pool.reclaimOneIdleConnection() > 0);
-          Assert.assertEquals(8, oldest.writeBuffer.getBuffer().length);
+          Assert.assertEquals(0, oldest.writeBuffer.getBuffer().length);
           Assert.assertEquals(64, newer.writeBuffer.getBuffer().length);
         }
       }
@@ -506,7 +534,7 @@ public class AutoResizingBufferTest {
           next.flush();
 
           Assert.assertTrue(pool.reclaimOneIdleConnection() > 0);
-          Assert.assertEquals(8, oldest.writeBuffer.getBuffer().length);
+          Assert.assertEquals(0, oldest.writeBuffer.getBuffer().length);
 
           next.getServerConnectionState().setRequestInProgress(true);
           try (TElasticFramedTransport newest = newServerTransport(pool, new TMemoryBuffer(0))) {
@@ -514,11 +542,11 @@ public class AutoResizingBufferTest {
             newest.flush();
 
             Assert.assertTrue(pool.reclaimOneIdleConnection() > 0);
-            Assert.assertEquals(8, newest.writeBuffer.getBuffer().length);
+            Assert.assertEquals(0, newest.writeBuffer.getBuffer().length);
 
             next.getServerConnectionState().setRequestInProgress(false);
             Assert.assertTrue(pool.reclaimOneIdleConnection() > 0);
-            Assert.assertEquals(8, next.writeBuffer.getBuffer().length);
+            Assert.assertEquals(0, next.writeBuffer.getBuffer().length);
           }
         }
       }
@@ -563,11 +591,11 @@ public class AutoResizingBufferTest {
         Assert.assertTrue(socket.awaitWaitingForNextFrame(5, TimeUnit.SECONDS));
 
         try (TElasticFramedTransport requester = newServerTransport(pool, new TMemoryBuffer(0))) {
-          Assert.assertEquals(8, input.readBuffer.getBuffer().length);
-          Assert.assertEquals(8, output.writeBuffer.getBuffer().length);
+          Assert.assertEquals(0, input.readBuffer.getBuffer().length);
+          Assert.assertEquals(0, output.writeBuffer.getBuffer().length);
           Assert.assertEquals(0, input.readBuffer.getBufferPosition());
           Assert.assertEquals(0, input.readBuffer.getBytesRemainingInBuffer());
-          Assert.assertEquals(48, memoryControl.getUsedMemoryInBytes());
+          Assert.assertEquals(16, memoryControl.getUsedMemoryInBytes());
         }
 
         Arrays.fill(secondFrame, (byte) 9);

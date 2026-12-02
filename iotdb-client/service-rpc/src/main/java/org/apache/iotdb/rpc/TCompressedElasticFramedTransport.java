@@ -93,8 +93,8 @@ public abstract class TCompressedElasticFramedTransport extends TElasticFramedTr
 
   @Override
   protected long trimAdditionalBuffers() {
-    return (writeCompressBuffer == null ? 0 : writeCompressBuffer.trimToInitialCapacity())
-        + (readCompressBuffer == null ? 0 : readCompressBuffer.trimToInitialCapacity());
+    return (writeCompressBuffer == null ? 0 : writeCompressBuffer.trimToZero())
+        + (readCompressBuffer == null ? 0 : readCompressBuffer.trimToZero());
   }
 
   @Override

@@ -266,6 +266,38 @@ public class TCompressedElasticFramedTransportTest {
   }
 
   @Test
+  public void testMemoryPressureReclaimsInitialCompressedServerBuffers() throws Exception {
+    AutoResizingBufferMemoryManager.setMemoryAllocateRetryIntervalInMs(1);
+    try (AutoResizingBufferMemoryManager.ServerBufferPool pool =
+            AutoResizingBufferMemoryManager.createServerBufferPool();
+        TSnappyElasticFramedTransport transport =
+            (TSnappyElasticFramedTransport)
+                pool.wrapTransportFactory(
+                        new TSnappyElasticFramedTransport.Factory(
+                            INITIAL_CAPACITY, MAX_FRAME_SIZE, false))
+                    .getTransport(new TMemoryBuffer(0))) {
+      memoryLimit.set(usedMemory.get());
+      assertEquals(4L * INITIAL_CAPACITY, usedMemory.get());
+
+      try (TSnappyElasticFramedTransport requester =
+          (TSnappyElasticFramedTransport)
+              pool.wrapTransportFactory(
+                      new TSnappyElasticFramedTransport.Factory(
+                          INITIAL_CAPACITY, MAX_FRAME_SIZE, false))
+                  .getTransport(new TMemoryBuffer(0))) {
+        for (AutoResizingBuffer buffer : reusableBuffers(transport)) {
+          assertEquals(0, buffer.array().length);
+        }
+        assertEquals(4L * INITIAL_CAPACITY, usedMemory.get());
+      }
+
+      memoryLimit.set(8L * INITIAL_CAPACITY);
+      roundTrip(transport, randomBytes(16));
+    }
+    assertEquals(0, usedMemory.get());
+  }
+
+  @Test
   public void testMemoryPressureReclaimsAllCompressedServerBuffers() throws Exception {
     AutoResizingBufferMemoryManager.setMemoryAllocateRetryIntervalInMs(1);
     try (AutoResizingBufferMemoryManager.ServerBufferPool pool =
@@ -286,9 +318,9 @@ public class TCompressedElasticFramedTransportTest {
       assertTrue(pool.reclaimIdleBuffers(INITIAL_CAPACITY) >= INITIAL_CAPACITY);
       try (AutoResizingBuffer allocation = new AutoResizingBuffer(INITIAL_CAPACITY)) {
         for (AutoResizingBuffer buffer : reusableBuffers(transport)) {
-          assertEquals(INITIAL_CAPACITY, buffer.array().length);
+          assertEquals(0, buffer.array().length);
         }
-        assertEquals(5L * INITIAL_CAPACITY, usedMemory.get());
+        assertEquals(INITIAL_CAPACITY, usedMemory.get());
       }
     }
     assertEquals(0, usedMemory.get());

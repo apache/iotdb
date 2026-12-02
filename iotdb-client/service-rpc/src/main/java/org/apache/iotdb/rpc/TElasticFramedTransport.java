@@ -217,9 +217,7 @@ public class TElasticFramedTransport extends TTransport {
   }
 
   long trimBuffersForReclamation() {
-    return readBuffer.trimToInitialCapacity()
-        + writeBuffer.trimToInitialCapacity()
-        + trimAdditionalBuffers();
+    return readBuffer.trimToZero() + writeBuffer.trimToZero() + trimAdditionalBuffers();
   }
 
   protected long trimAdditionalBuffers() {
