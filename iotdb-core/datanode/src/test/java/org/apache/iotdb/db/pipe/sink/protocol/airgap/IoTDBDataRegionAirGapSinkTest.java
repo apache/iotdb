@@ -172,6 +172,20 @@ public class IoTDBDataRegionAirGapSinkTest {
   }
 
   @Test
+  public void testUdpRequestCopyCountAcceptsConnectorAndSinkKeys() throws Exception {
+    try (final IoTDBDataRegionAirGapSink sink = new IoTDBDataRegionAirGapSink()) {
+      for (final String key :
+          Arrays.asList(
+              PipeSinkConstant.CONNECTOR_AIR_GAP_UDP_REQUEST_COPY_COUNT_KEY,
+              PipeSinkConstant.SINK_AIR_GAP_UDP_REQUEST_COPY_COUNT_KEY)) {
+        final PipeParameters parameters = buildParameters(false);
+        parameters.getAttribute().put(key, "2");
+        sink.validate(new PipeParameterValidator(parameters));
+      }
+    }
+  }
+
+  @Test
   public void testStrictUnidirectionalUdpSendsAllSlicesWithoutAcknowledgements() throws Exception {
     for (final String key :
         Arrays.asList(
@@ -186,6 +200,11 @@ public class IoTDBDataRegionAirGapSinkTest {
             .getAttribute()
             .put(PipeSinkConstant.CONNECTOR_AIR_GAP_UDP_PACKET_SIZE_KEY, "1024");
         parameters.getAttribute().put(key, "true");
+        final String requestCopyCountKey =
+            PipeSinkConstant.CONNECTOR_AIR_GAP_STRICT_UNIDIRECTIONAL_KEY.equals(key)
+                ? PipeSinkConstant.CONNECTOR_AIR_GAP_UDP_REQUEST_COPY_COUNT_KEY
+                : PipeSinkConstant.SINK_AIR_GAP_UDP_REQUEST_COPY_COUNT_KEY;
+        parameters.getAttribute().put(requestCopyCountKey, "1");
         sink.validate(new PipeParameterValidator(parameters));
         sink.customize(
             parameters,

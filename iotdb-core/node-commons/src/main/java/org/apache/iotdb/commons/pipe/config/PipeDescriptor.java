@@ -517,8 +517,7 @@ public class PipeDescriptor {
         Integer.parseInt(
             properties.getProperty(
                 "pipe_air_gap_receiver_udp_max_pending_request_count",
-                Integer.toString(
-                    defaultConfig.getPipeAirGapReceiverUdpMaxPendingRequestCount()))));
+                Integer.toString(defaultConfig.getPipeAirGapReceiverUdpMaxPendingRequestCount()))));
     config.setPipeReceiverLoadConversionEnabled(
         Boolean.parseBoolean(
             properties.getProperty(
