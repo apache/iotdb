@@ -106,6 +106,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.metadata.Metadata;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.OperatorNotFoundException;
 import org.apache.iotdb.db.queryengine.plan.relational.security.AccessControl;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.StackableAstVisitor;
+import org.apache.iotdb.db.queryengine.plan.relational.type.TypeCoercionUtils;
 
 import org.apache.ratis.thirdparty.com.google.common.collect.HashMultimap;
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
@@ -2391,6 +2392,11 @@ public class ExpressionAnalyzer {
 
       for (Type type : types) {
         if (superType == UNKNOWN) {
+          superType = type;
+        } else if (TypeCoercionUtils.canCoerceTo(type, superType)) {
+          // The type is coercible to the common type, keep the common type.
+        } else if (TypeCoercionUtils.canCoerceTo(superType, type)) {
+          // The type is wider (e.g. INT32 widen to INT64), take it as the common type.
           superType = type;
         } else {
           if (!isTwoTypeComparable(Arrays.asList(superType, type))) {

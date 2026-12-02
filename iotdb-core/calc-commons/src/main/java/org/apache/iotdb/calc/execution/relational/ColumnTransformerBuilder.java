@@ -1731,7 +1731,7 @@ public class ColumnTransformerBuilder
       } else {
         List<ColumnTransformer> children =
             node.getChildren().stream().map(c -> process(c, context)).collect(Collectors.toList());
-        context.cache.put(node, new CoalesceColumnTransformer(children.get(0).getType(), children));
+        context.cache.put(node, new CoalesceColumnTransformer(getWidenedType(children), children));
       }
     }
     ColumnTransformer res = context.cache.get(node);
@@ -1766,10 +1766,12 @@ public class ColumnTransformerBuilder
 
         ColumnTransformer elseColumnTransformer =
             process(node.getDefaultValue().orElse(new NullLiteral()), context);
+        List<ColumnTransformer> branches = new ArrayList<>(thenList);
+        branches.add(elseColumnTransformer);
         context.cache.put(
             node,
             new TableCaseWhenThenColumnTransformer(
-                thenList.get(0).getType(), whenList, thenList, elseColumnTransformer));
+                getWidenedType(branches), whenList, thenList, elseColumnTransformer));
       }
     }
     return getColumnTransformerFromCacheAndAddReferenceCount(node, context);
@@ -1798,13 +1800,34 @@ public class ColumnTransformerBuilder
         ColumnTransformer elseColumnTransformer =
             process(node.getDefaultValue().orElse(new NullLiteral()), context);
 
+        List<ColumnTransformer> branches = new ArrayList<>(thenList);
+        branches.add(elseColumnTransformer);
         context.cache.put(
             node,
             new TableCaseWhenThenColumnTransformer(
-                thenList.get(0).getType(), whenList, thenList, elseColumnTransformer));
+                getWidenedType(branches), whenList, thenList, elseColumnTransformer));
       }
     }
     return getColumnTransformerFromCacheAndAddReferenceCount(node, context);
+  }
+
+  // The result column must hold the widest common type of the branches: the IR type analyzer
+  // admits INT32/INT64 mixes and widens them to INT64, and the Long column builder consumes an
+  // Int column of a narrower branch through getLong() widening. Picking the first branch's type
+  // instead would make the outcome depend on the branch order.
+  private static Type getWidenedType(List<ColumnTransformer> branches) {
+    Type widened = branches.get(0).getType();
+    for (int i = 1; i < branches.size(); i++) {
+      widened = widenType(widened, branches.get(i).getType());
+    }
+    return widened;
+  }
+
+  private static Type widenType(Type left, Type right) {
+    if (INT64.equals(left) || INT64.equals(right)) {
+      return INT64;
+    }
+    return left;
   }
 
   @Override

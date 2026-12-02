@@ -337,16 +337,12 @@ public class IrTypeAnalyzer {
 
     @Override
     public Type visitCoalesceExpression(CoalesceExpression node, Context context) {
-      LinkedHashSet<Type> types =
-          node.getOperands().stream()
-              .map(operand -> process(operand, context))
-              .collect(Collectors.toCollection(LinkedHashSet::new));
-
-      if (types.size() != 1) {
-        throw new SemanticException(
-            String.format(DataNodeQueryMessages.ALL_OPERANDS_MUST_HAVE_THE_SAME_TYPE_S, types));
-      }
-      return setExpressionType(node, types.iterator().next());
+      Type type =
+          coerceToSingleType(
+              context,
+              node.getOperands(),
+              DataNodeQueryMessages.EXCEPTION_ALL_COALESCE_OPERANDS_A5374A6A);
+      return setExpressionType(node, type);
     }
 
     @Override
@@ -560,9 +556,12 @@ public class IrTypeAnalyzer {
         if (TypeCoercionUtils.canCoerceTo(current, superType)) {
           continue;
         }
-        // Report the pair being compared as-is: superType must not be overwritten before the
-        // message is built, otherwise an INT32-widenable pair such as (INT32, INT64) is reported
-        // as "INT64 vs INT64".
+        // The current type is wider than the common type (e.g. INT32 widen to INT64): take it
+        // as the new common type and keep checking the remaining branches.
+        if (TypeCoercionUtils.canCoerceTo(superType, current)) {
+          superType = current;
+          continue;
+        }
         throw new SemanticException(
             String.format(description + DataNodeQueryMessages.COLON_S_VS_S, superType, current));
       }

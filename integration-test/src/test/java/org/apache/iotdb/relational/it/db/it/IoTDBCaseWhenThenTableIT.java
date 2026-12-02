@@ -130,6 +130,38 @@ public class IoTDBCaseWhenThenTableIT {
   }
 
   @Test
+  public void testInt32Int64WideningBothBranchOrders() {
+    // INT32 and INT64 branches widen to INT64 regardless of the branch order, including the
+    // folded CAST literal (stored as an INT32-valued LongLiteral) before or after the INT64
+    // column.
+    tableResultSetEqualTest(
+        "select case when s2 = 1 then cast(0 as int64) else s2 end from table3 limit 4",
+        expectedHeader,
+        new String[] {"0,", "0,", "2,", "3,"},
+        DATABASE);
+    tableResultSetEqualTest(
+        "select case when s2 = 1 then s2 else cast(0 as int64) end from table3 limit 4",
+        expectedHeader,
+        new String[] {"0,", "1,", "0,", "0,"},
+        DATABASE);
+    tableResultSetEqualTest(
+        "select if(s2 > 1, cast(0 as int64), s2) from table3 limit 4",
+        expectedHeader,
+        new String[] {"0,", "1,", "0,", "0,"},
+        DATABASE);
+    tableResultSetEqualTest(
+        "select if(s2 > 1, s2, cast(0 as int64)) from table3 limit 4",
+        expectedHeader,
+        new String[] {"0,", "0,", "2,", "3,"},
+        DATABASE);
+    tableResultSetEqualTest(
+        "select coalesce(cast(null as int64), s2) from table3 limit 4",
+        expectedHeader,
+        new String[] {"0,", "1,", "2,", "3,"},
+        DATABASE);
+  }
+
+  @Test
   public void testKind1Basic() {
     String[] retArray = new String[] {"99,", "9999,", "9999,", "999,"};
     tableResultSetEqualTest(
