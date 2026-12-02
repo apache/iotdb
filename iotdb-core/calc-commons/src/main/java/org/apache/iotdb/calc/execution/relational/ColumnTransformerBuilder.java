@@ -1533,13 +1533,26 @@ public class ColumnTransformerBuilder
           .create(valueColumnTransformerList, values);
     } catch (ClassCastException e) {
       // The IN transformers cast each literal to the value column's type; a literal of an
-      // incompatible kind surfaces here as a raw ClassCastException. Report the offending
-      // types instead of leaking the cast failure.
+      // incompatible kind surfaces here as a raw ClassCastException. Report the specific
+      // conversion the transformer cannot perform instead of leaking the cast failure.
+      for (Literal value : values) {
+        try {
+          TypeServices.IN_MULTI_COLUMN_TRANSFORMER_SERVICE
+              .call(childType)
+              .create(valueColumnTransformerList, Collections.singletonList(value));
+        } catch (ClassCastException ignored) {
+          throw new SemanticException(
+              String.format(
+                  CalcMessages.IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE,
+                  value.getLiteralTypeName(),
+                  childType));
+        }
+      }
       throw new SemanticException(
           String.format(
-              CalcMessages.IN_VALUE_AND_LIST_ITEMS_MUST_BE_THE_SAME_TYPE,
-              childType,
-              describeLiteralTypes(values)));
+              CalcMessages.IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE,
+              describeLiteralTypes(values),
+              childType));
     }
   }
 
@@ -1806,7 +1819,10 @@ public class ColumnTransformerBuilder
 
   @Override
   public ColumnTransformer visitNullIfExpression(NullIfExpression node, Context context) {
-    throw new UnsupportedOperationException(String.format(UNSUPPORTED_EXPRESSION, node));
+    // NULLIF has no execution operator yet. Reject it here (as a semantic error instead of a
+    // generic unsupported-expression failure) so that queries whose NULLIF is pruned by the
+    // optimizer can still succeed.
+    throw new SemanticException(CalcMessages.NULLIF_IS_NOT_SUPPORTED_YET);
   }
 
   private void appendIdentityColumnTransformer(

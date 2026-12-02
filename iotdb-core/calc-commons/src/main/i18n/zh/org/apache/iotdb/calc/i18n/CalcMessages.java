@@ -74,8 +74,8 @@ public final class CalcMessages {
       "InputRowUtils 不应被实例化。";
   public static final String IN_LIST_LITERAL_FOR_TIMESTAMP_TYPE_RESTRICTION =
       "TIMESTAMP 的 InList 字面量只能是 LongLiteral、DoubleLiteral 和 GenericLiteral，当前为 %s";
-  public static final String IN_VALUE_AND_LIST_ITEMS_MUST_BE_THE_SAME_TYPE =
-      "IN 的值和列表项必须为相同类型：%s vs %s";
+  public static final String IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE =
+      "IN 列表项字面量类型 %s 无法转换为列类型 %s";
   public static final String INVALID_AGGREGATION_FUNCTION = "无效的聚合函数：";
   public static final String INVALID_TEXT_INPUT_FOR_BOOLEAN =
       "布尔类型的文本输入无效：%s";
@@ -91,6 +91,7 @@ public final class CalcMessages {
   public static final String MULTIPLE_I_TEMPORARY_QUERY_DATA_FILE_SERVICE_PROVIDER_FOUND =
       "找到多个 ITemporaryQueryDataFileServiceProvider";
   public static final String NOT_ENOUGH_MEMORY_FOR_SORTING = "排序内存不足";
+  public static final String NULLIF_IS_NOT_SUPPORTED_YET = "暂不支持 NULLIF 函数。";
   public static final String NOT_YET_IMPLEMENTED = "尚未实现";
   public static final String NO_I_OBJECT_FILE_SERVICE_PROVIDER_FOUND =
       "未找到 IObjectFileServiceProvider";

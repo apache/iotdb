@@ -76,8 +76,8 @@ public final class CalcMessages {
       "InputRowUtils should not be instantiated.";
   public static final String IN_LIST_LITERAL_FOR_TIMESTAMP_TYPE_RESTRICTION =
       "InList Literal for TIMESTAMP can only be LongLiteral, DoubleLiteral and GenericLiteral, current is %s";
-  public static final String IN_VALUE_AND_LIST_ITEMS_MUST_BE_THE_SAME_TYPE =
-      "IN value and list items must be the same type: %s vs %s";
+  public static final String IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE =
+      "IN list literal of type %s cannot be converted to the column type %s";
   public static final String INVALID_AGGREGATION_FUNCTION = "Invalid Aggregation function: ";
   public static final String INVALID_TEXT_INPUT_FOR_BOOLEAN =
       "Invalid text input for boolean type: %s";
@@ -94,6 +94,7 @@ public final class CalcMessages {
   public static final String MULTIPLE_I_TEMPORARY_QUERY_DATA_FILE_SERVICE_PROVIDER_FOUND =
       "Multiple ITemporaryQueryDataFileServiceProvider found";
   public static final String NOT_ENOUGH_MEMORY_FOR_SORTING = "Not enough memory for sorting";
+  public static final String NULLIF_IS_NOT_SUPPORTED_YET = "NULLIF is not supported yet.";
   public static final String NOT_YET_IMPLEMENTED = "not yet implemented";
   public static final String NO_I_OBJECT_FILE_SERVICE_PROVIDER_FOUND =
       "No IObjectFileServiceProvider found";

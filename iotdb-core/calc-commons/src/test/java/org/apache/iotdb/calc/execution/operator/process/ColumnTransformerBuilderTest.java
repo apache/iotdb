@@ -20,11 +20,13 @@
 package org.apache.iotdb.calc.execution.operator.process;
 
 import org.apache.iotdb.calc.execution.relational.ColumnTransformerBuilder;
+import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DoubleLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FloatLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.GenericLiteral;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Literal;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LongLiteral;
 import org.apache.iotdb.rpc.TSStatusCode;
 
@@ -59,10 +61,10 @@ public class ColumnTransformerBuilderTest {
   }
 
   @Test
-  public void testInTransformerMismatchReportsLiteralTypes() {
+  public void testInTransformerMismatchReportsSpecificConversion() {
     // A FLOAT value column with INT literals throws ClassCastException inside the IN
-    // transformer; the builder must convert it into a semantic error that lists the value
-    // type and the literal type names instead of leaking the raw cast failure.
+    // transformer; the builder must convert it into a semantic error naming the specific
+    // conversion instead of leaking the raw cast failure.
     Throwable e =
         assertThrows(
             SemanticException.class,
@@ -77,12 +79,13 @@ public class ColumnTransformerBuilderTest {
     assertEquals(
         TSStatusCode.SEMANTIC_ERROR.getStatusCode(), ((SemanticException) e).getErrorCode());
     assertEquals(
-        "IN value and list items must be the same type: FLOAT vs INT32,INT32", e.getMessage());
+        String.format(CalcMessages.IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE, "INT32", "FLOAT"),
+        e.getMessage());
   }
 
   @Test
-  public void testInTransformerMismatchKeepsOrderAndGenericType() {
-    // The literal types are reported in list order, and a GenericLiteral reports its own type.
+  public void testInTransformerMismatchReportsFirstFailingLiteral() {
+    // The reported literal type is the first one the transformer cannot convert, in list order.
     Throwable e =
         assertThrows(
             SemanticException.class,
@@ -90,12 +93,29 @@ public class ColumnTransformerBuilderTest {
                 ColumnTransformerBuilder.constructInColumnTransformerForTest(
                     IntType.INT32,
                     NO_VALUE_TRANSFORMERS,
-                    ImmutableList.of(
+                    ImmutableList.<Literal>of(
                         new DoubleLiteral("1.5"), new GenericLiteral("DATE", "2024-08-01"))));
     assertTrue(e instanceof SemanticException);
     assertEquals(
         TSStatusCode.SEMANTIC_ERROR.getStatusCode(), ((SemanticException) e).getErrorCode());
     assertEquals(
-        "IN value and list items must be the same type: INT32 vs DOUBLE,DATE", e.getMessage());
+        String.format(CalcMessages.IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE, "DOUBLE", "INT32"),
+        e.getMessage());
+  }
+
+  @Test
+  public void testInTransformerMismatchReportsGenericLiteralType() {
+    // A GenericLiteral reports its own type name (here DATE) when it is the failing item.
+    Throwable e =
+        assertThrows(
+            SemanticException.class,
+            () ->
+                ColumnTransformerBuilder.constructInColumnTransformerForTest(
+                    IntType.INT32,
+                    NO_VALUE_TRANSFORMERS,
+                    ImmutableList.<Literal>of(new GenericLiteral("DATE", "2024-08-01"))));
+    assertEquals(
+        String.format(CalcMessages.IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE, "DATE", "INT32"),
+        e.getMessage());
   }
 }

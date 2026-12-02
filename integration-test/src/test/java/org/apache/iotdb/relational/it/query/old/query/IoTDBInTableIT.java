@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.relational.it.query.old.query;
 
+import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.TableClusterIT;
@@ -127,21 +128,37 @@ public class IoTDBInTableIT {
     //   CASE WHEN temperature = 18 OR temperature = 27 THEN ... (normalized to IN (18, 27))
     //   COUNT(DISTINCT CASE WHEN temperature = 18 OR temperature = 27 THEN ...)
     //   SUM(CASE WHEN temperature = 21 OR temperature = 30 THEN ...)
-    String msg =
+    String intToFloat =
         TSStatusCode.SEMANTIC_ERROR.getStatusCode()
-            + ": IN value and list items must be the same type";
+            + ": "
+            + String.format(
+                CalcMessages.IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE, "INT32", "FLOAT");
+    String intToDouble =
+        TSStatusCode.SEMANTIC_ERROR.getStatusCode()
+            + ": "
+            + String.format(
+                CalcMessages.IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE, "INT32", "DOUBLE");
+    String doubleToInt64 =
+        TSStatusCode.SEMANTIC_ERROR.getStatusCode()
+            + ": "
+            + String.format(
+                CalcMessages.IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE, "DOUBLE", "INT64");
     tableAssertTestFail(
-        "select case when s3 = 18 or s3 = 27 then 1 else 0 end from table1", msg, DATABASE_NAME);
+        "select case when s3 = 18 or s3 = 27 then 1 else 0 end from table1",
+        intToFloat,
+        DATABASE_NAME);
     tableAssertTestFail(
-        "select case when s3 in (18, 27) then 1 else 0 end from table1", msg, DATABASE_NAME);
+        "select case when s3 in (18, 27) then 1 else 0 end from table1", intToFloat, DATABASE_NAME);
     tableAssertTestFail(
         "select count(device), sum(case when s4 = 21 or s4 = 30 then 1 else 0 end) from table1 group by device",
-        msg,
+        intToDouble,
         DATABASE_NAME);
-    tableAssertTestFail("select s3 in (18, 27) from table1", msg, DATABASE_NAME);
-    tableAssertTestFail("select s3 in (18, 27.5) from table1", msg, DATABASE_NAME);
+    tableAssertTestFail("select s3 in (18, 27) from table1", intToFloat, DATABASE_NAME);
+    tableAssertTestFail("select s3 in (18, 27.5) from table1", intToFloat, DATABASE_NAME);
     tableAssertTestFail(
-        "select case when s2 in (1.5, 2.5) then 1 else 0 end from table1", msg, DATABASE_NAME);
+        "select case when s2 in (1.5, 2.5) then 1 else 0 end from table1",
+        doubleToInt64,
+        DATABASE_NAME);
     // Pushed down as a table scan filter, the items are converted by column type. Unchanged.
     tableResultSetEqualTest(
         "select count(*) from table1 where s3 in (18, 27)",

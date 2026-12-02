@@ -19,10 +19,12 @@
 
 package org.apache.iotdb.relational.it.db.it;
 
+import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
@@ -101,14 +103,29 @@ public class IoTDBCaseWhenThenTableIT {
   @Test
   public void testNullIfNotSupported() {
     // Originally reported: NULLIF(CAST(status AS STRING), CAST('normal' AS STRING)) fails with
-    // "301: Unsupported expression". It is unsupported, so report a clear semantic error during
-    // analysis instead of an execution-time failure.
-    String msg = "701: NULLIF is not supported yet.";
+    // "301: Unsupported expression". NULLIF has no execution operator yet, so it is rejected as
+    // a semantic error when a query actually needs to evaluate it.
+    String msg =
+        TSStatusCode.SEMANTIC_ERROR.getStatusCode()
+            + ": "
+            + CalcMessages.NULLIF_IS_NOT_SUPPORTED_YET;
     tableAssertTestFail(
         "select nullif(cast(s6 as string), cast('text100' as string)) from table1", msg, DATABASE);
     tableAssertTestFail(
         "select device_id, sum(case when s6 = 'a' then 1 else 0 end) / nullif(cast(count(case when s6 = 'a' then 1 end) as double), cast(0 as double)) from table1 group by device_id",
         msg,
+        DATABASE);
+  }
+
+  @Test
+  public void testNullIfPrunedByOuterCount() {
+    // The outer count does not consume the NULLIF output, so the optimizer prunes the whole
+    // projection and the unsupported expression is never evaluated. Only the argument types
+    // are checked during analysis, so this query must succeed.
+    tableResultSetEqualTest(
+        "select count(*) from (select nullif(s1, 0) as v from table1) q",
+        expectedHeader,
+        new String[] {"4,"},
         DATABASE);
   }
 
