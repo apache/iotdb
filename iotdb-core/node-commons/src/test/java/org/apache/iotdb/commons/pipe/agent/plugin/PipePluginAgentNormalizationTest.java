@@ -20,6 +20,7 @@
 package org.apache.iotdb.commons.pipe.agent.plugin;
 
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
+import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
@@ -42,6 +43,22 @@ public class PipePluginAgentNormalizationTest {
                     "TargetDB")));
 
     Assert.assertEquals("TargetDB", normalizedSinkParameters.getString("sink.database"));
+  }
+
+  @Test
+  public void testPreserveConsensusGroupIdCase() {
+    final PipeParameters normalizedSourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            new PipeParameters(
+                Map.of(
+                    PipeSourceConstant.EXTRACTOR_KEY,
+                    BuiltinPipePlugin.IOTDB_EXTRACTOR.getPipePluginName(),
+                    PipeSourceConstant.EXTRACTOR_CONSENSUS_GROUP_ID_KEY,
+                    "DataRegion[1]")));
+
+    Assert.assertEquals(
+        "DataRegion[1]",
+        normalizedSourceParameters.getString(PipeSourceConstant.EXTRACTOR_CONSENSUS_GROUP_ID_KEY));
   }
 
   @Test
