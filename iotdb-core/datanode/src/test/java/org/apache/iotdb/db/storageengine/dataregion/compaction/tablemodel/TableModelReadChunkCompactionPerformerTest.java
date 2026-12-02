@@ -20,6 +20,8 @@
 package org.apache.iotdb.db.storageengine.dataregion.compaction.tablemodel;
 
 import org.apache.iotdb.commons.exception.MetadataException;
+import org.apache.iotdb.db.conf.IoTDBConfig;
+import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadChunkCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
@@ -179,6 +181,61 @@ public class TableModelReadChunkCompactionPerformerTest extends AbstractTableMod
       Assert.assertEquals("id4", tableSchema.get(1).getMeasurementName());
       Assert.assertEquals("s1", tableSchema.get(2).getMeasurementName());
       Assert.assertEquals("s2", tableSchema.get(3).getMeasurementName());
+    }
+  }
+
+  @Test
+  public void testTableSchemaRetainedWhenMetadataFlushesDuringCompaction() throws IOException {
+    TsFileResource resource1 = createEmptyFileAndResource(true);
+    try (CompactionTableModelTestFileWriter writer =
+        new CompactionTableModelTestFileWriter(resource1)) {
+      writer.registerTableSchema("t1", Collections.singletonList("id1"));
+      writer.startChunkGroup("t1", Collections.singletonList("id1_value"));
+      writer.generateSimpleAlignedSeriesToCurrentDevice(
+          Arrays.asList("s1", "s2"),
+          new TimeRange[][][] {new TimeRange[][] {new TimeRange[] {new TimeRange(10, 12)}}},
+          TSEncoding.PLAIN,
+          CompressionType.LZ4);
+      writer.endChunkGroup();
+      writer.endFile();
+    }
+    TsFileResource resource2 = createEmptyFileAndResource(true);
+    try (CompactionTableModelTestFileWriter writer =
+        new CompactionTableModelTestFileWriter(resource2)) {
+      writer.registerTableSchema("t1", Collections.singletonList("id1"));
+      writer.startChunkGroup("t1", Collections.singletonList("id1_value"));
+      writer.generateSimpleAlignedSeriesToCurrentDevice(
+          Arrays.asList("s1", "s2"),
+          new TimeRange[][][] {new TimeRange[][] {new TimeRange[] {new TimeRange(20, 22)}}},
+          TSEncoding.PLAIN,
+          CompressionType.LZ4);
+      writer.endChunkGroup();
+      writer.endFile();
+    }
+    seqResources.add(resource1);
+    seqResources.add(resource2);
+    tsFileManager.addAll(seqResources, true);
+
+    IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
+    double originalChunkMetadataSizeProportion = config.getChunkMetadataSizeProportion();
+    config.setChunkMetadataSizeProportion(0);
+    try {
+      InnerSpaceCompactionTask task =
+          new InnerSpaceCompactionTask(
+              0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+      Assert.assertTrue(task.start());
+    } finally {
+      config.setChunkMetadataSizeProportion(originalChunkMetadataSizeProportion);
+    }
+
+    TsFileResource targetResource = tsFileManager.getTsFileList(true).get(0);
+    try (TsFileSequenceReader reader =
+        new TsFileSequenceReader(targetResource.getTsFile().getAbsolutePath())) {
+      TableSchema tableSchema = reader.getTableSchemaMap().get("t1");
+      Assert.assertNotNull(tableSchema);
+      Assert.assertNotNull(tableSchema.findColumnSchema("id1"));
+      Assert.assertNotNull(tableSchema.findColumnSchema("s1"));
+      Assert.assertNotNull(tableSchema.findColumnSchema("s2"));
     }
   }
 }
