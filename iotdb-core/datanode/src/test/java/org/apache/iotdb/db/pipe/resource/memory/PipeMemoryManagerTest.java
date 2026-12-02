@@ -963,6 +963,65 @@ public class PipeMemoryManagerTest {
     }
   }
 
+  @Test
+  public void testSameInheritedPipeOwnerAssignmentRemainsExplicit() {
+    final AtomicInteger pipeOwnerUpdateCount = new AtomicInteger();
+    final PipeMemoryManager manager =
+        new PipeMemoryManager(
+            new AtomicLongMemoryBlock("test", null, 2_000_000_000L, MemoryBlockType.DYNAMIC),
+            () -> 0) {
+          @Override
+          synchronized void updatePipeOwner(
+              final PipeMemoryBlock block, final PipeMemoryBlock.PipeOwner pipeOwner) {
+            pipeOwnerUpdateCount.incrementAndGet();
+            super.updatePipeOwner(block, pipeOwner);
+          }
+        };
+    final List<PipeMemoryBlock> blocks = new ArrayList<>();
+    try {
+      final PipeMemoryBlock eventBlock =
+          manager.forceAllocate("event", 10, PipeMemoryBlockCategory.EVENT, null);
+      blocks.add(eventBlock);
+      final PipeMemoryBlock parserBlock =
+          manager.forceAllocate("parser", 100, PipeMemoryBlockCategory.PARSER, null, eventBlock);
+      blocks.add(parserBlock);
+
+      eventBlock.setPipeOwner("pipe", 1);
+      parserBlock.setPipeOwner("pipe", 1);
+      parserBlock.setPipeOwner("pipe", 1);
+      Assert.assertEquals(2, pipeOwnerUpdateCount.get());
+      eventBlock.setPipeOwner("other-pipe", 2);
+
+      Assert.assertEquals(
+          100, manager.getUsedMemorySizeInBytesByPipe("pipe", 1, PipeMemoryBlockCategory.PARSER));
+      Assert.assertEquals(
+          0,
+          manager.getUsedMemorySizeInBytesByPipe("other-pipe", 2, PipeMemoryBlockCategory.PARSER));
+    } finally {
+      blocks.forEach(PipeMemoryBlock::close);
+    }
+  }
+
+  @Test
+  public void testPipeOwnerChangeWithoutMemoryAppliesToFutureAllocations() {
+    final PipeMemoryManager manager = createTestMemoryManager();
+    final PipeMemoryBlock parserBlock =
+        manager.forceAllocate("parser", 0, PipeMemoryBlockCategory.PARSER, null);
+    try {
+      parserBlock.setPipeOwner("old-pipe", 1);
+      parserBlock.setPipeOwner("new-pipe", 2);
+      manager.forceResize(parserBlock, 100);
+
+      Assert.assertEquals(
+          0, manager.getUsedMemorySizeInBytesByPipe("old-pipe", 1, PipeMemoryBlockCategory.PARSER));
+      Assert.assertEquals(
+          100,
+          manager.getUsedMemorySizeInBytesByPipe("new-pipe", 2, PipeMemoryBlockCategory.PARSER));
+    } finally {
+      parserBlock.close();
+    }
+  }
+
   private PipeMemoryManager createTestMemoryManager() {
     return new PipeMemoryManager(
         new AtomicLongMemoryBlock("test", null, 2_000_000_000L, MemoryBlockType.DYNAMIC), () -> 0);

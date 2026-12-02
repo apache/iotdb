@@ -1793,6 +1793,14 @@ public class PipeMemoryManager {
 
   synchronized void updatePipeOwner(
       final PipeMemoryBlock block, final PipeMemoryBlock.PipeOwner pipeOwner) {
+    if (block.hasSamePipeOwner(pipeOwner)) {
+      return;
+    }
+    if (block.getMemoryUsageInBytes() == 0) {
+      block.setPipeOwnerInternal(pipeOwner);
+      return;
+    }
+
     final List<PipeMemoryBlock> affectedBlocks = new ArrayList<>();
     final ArrayDeque<PipeMemoryBlock> pendingBlocks = new ArrayDeque<>();
     pendingBlocks.add(block);
