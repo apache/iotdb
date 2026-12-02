@@ -2974,6 +2974,33 @@ public class DataRegion implements IDataRegionForQuery {
     return futures;
   }
 
+  public Future<?> asyncCloseOneTsFileProcessorForFullFlush(final TsFileProcessor tsFileProcessor)
+      throws InterruptedException, ExecutionException {
+    if (tsFileProcessor == null) {
+      return CompletableFuture.completedFuture(null);
+    }
+
+    while (!tsFileProcessor.alreadyMarkedClosing()) {
+      final Future<?> future;
+      writeLock("asyncCloseOneTsFileProcessorForFullFlush");
+      try {
+        future =
+            asyncCloseOneTsFileProcessorForFullFlush(tsFileProcessor.isSequence(), tsFileProcessor);
+      } finally {
+        writeUnlock();
+      }
+
+      if (tsFileProcessor.alreadyMarkedClosing()) {
+        return future;
+      }
+      if (future != null) {
+        future.get();
+      }
+      tsFileProcessor.waitUntilFlushManagerReleased();
+    }
+    return tsFileProcessor.getCloseFuture();
+  }
+
   private Future<?> asyncCloseOneTsFileProcessorForFullFlush(
       final boolean sequence, final TsFileProcessor tsFileProcessor) {
     if (tsFileProcessor == null) {

@@ -60,6 +60,7 @@ import org.apache.iotdb.db.pipe.source.dataregion.DataRegionListeningFilter;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEpochProgressIndexKeeper;
 import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
+import org.apache.iotdb.db.storageengine.dataregion.memtable.TsFileProcessor;
 import org.apache.iotdb.db.storageengine.dataregion.read.reader.common.MergeReaderPriority;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
@@ -92,6 +93,7 @@ import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ExecutionException;
 import java.util.stream.Collectors;
 
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_END_TIME_KEY;
@@ -611,6 +613,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
     final List<PersistentResource> originalResourceList = new ArrayList<>();
     if (shouldExtractInsertion) {
       extractTsFiles(
+          dataRegion,
           tsFileManager,
           sequenceTsFileResourceSnapshot,
           unsequenceTsFileResourceSnapshot,
@@ -791,6 +794,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
   }
 
   private void extractTsFiles(
+      final DataRegion dataRegion,
       final TsFileManager tsFileManager,
       final List<TsFileResource> sequenceTsFileResourceSnapshot,
       final List<TsFileResource> unsequenceTsFileResourceSnapshot,
@@ -853,6 +857,8 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
             tsFileManager.readUnlock();
           }
 
+          closeUnclosedTsFilesOnSnapshotRefresh(dataRegion, refreshedResources);
+
           currentResult = extractTsFilesInPartition(refreshedResources);
           if (!currentResult.snapshotInvalid
               && !isTsFilePartitionSnapshotCurrent(
@@ -866,16 +872,25 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
                             .EXCEPTION_PIPE_ARG_ARG_TIME_PARTITION_ARG_CHANGED_DURING_HISTORICAL_TSFILE_EXTRACTION_AFTER_ONE_REFRESH_AF060BD3,
                         new Object[] {pipeName, creationTime, timePartition})
                     .getMessage();
+            final Exception retryUnpinException = unpinTsFilesInPartition(currentResult);
+            currentResult = null;
+            if (retryUnpinException != null) {
+              throw new PipeException(retryUnpinException.getMessage(), retryUnpinException);
+            }
+            LOGGER.warn(snapshotChangedMessage);
+            currentResult =
+                extractTsFilesInPartitionWithTsFileManagerReadLock(tsFileManager, timePartition);
+            closeUnclosedTsFilesOnSnapshotRefresh(dataRegion, currentResult.resources);
             if (currentResult.statistics.pinFailedCount > 0
                 || currentResult.statistics.skippedDeletedCount > 0) {
-              final Exception retryUnpinException = unpinTsFilesInPartition(currentResult);
+              final Exception fallbackUnpinException = unpinTsFilesInPartition(currentResult);
               currentResult = null;
-              if (retryUnpinException != null) {
-                throw new PipeException(retryUnpinException.getMessage(), retryUnpinException);
+              if (fallbackUnpinException != null) {
+                throw new PipeException(
+                    fallbackUnpinException.getMessage(), fallbackUnpinException);
               }
               throw new PipeException(snapshotChangedMessage);
             }
-            LOGGER.warn(snapshotChangedMessage);
           }
         }
         resultsByPartition.put(timePartition, currentResult);
@@ -959,6 +974,56 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
         e.addSuppressed(unpinException);
       }
       throw e;
+    }
+  }
+
+  private TsFilePartitionExtractionResult extractTsFilesInPartitionWithTsFileManagerReadLock(
+      final TsFileManager tsFileManager, final long timePartition) {
+    tsFileManager.readLock();
+    try {
+      final Pair<List<TsFileResource>, List<TsFileResource>> snapshot =
+          tsFileManager.getAllTsFileListForQuery(Collections.singletonList(timePartition), null);
+      final TsFileResourcesByPartition resources = new TsFileResourcesByPartition();
+      resources.sequenceResources.addAll(snapshot.left);
+      resources.unsequenceResources.addAll(snapshot.right);
+      return extractTsFilesInPartition(resources);
+    } finally {
+      tsFileManager.readUnlock();
+    }
+  }
+
+  private void closeUnclosedTsFilesOnSnapshotRefresh(
+      final DataRegion dataRegion, final TsFileResourcesByPartition resources) {
+    if (dataRegion == null) {
+      return;
+    }
+
+    for (final TsFileResource resource : resources.sequenceResources) {
+      closeUnclosedTsFileOnSnapshotRefresh(dataRegion, resource);
+    }
+    for (final TsFileResource resource : resources.unsequenceResources) {
+      closeUnclosedTsFileOnSnapshotRefresh(dataRegion, resource);
+    }
+  }
+
+  private void closeUnclosedTsFileOnSnapshotRefresh(
+      final DataRegion dataRegion, final TsFileResource resource) {
+    if (resource.isClosed()) {
+      return;
+    }
+
+    final TsFileProcessor processor = resource.getProcessor();
+    if (processor == null) {
+      return;
+    }
+
+    try {
+      dataRegion.asyncCloseOneTsFileProcessorForFullFlush(processor);
+    } catch (final InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new PipeException(e.getMessage(), e);
+    } catch (final ExecutionException e) {
+      throw new PipeException(e.getMessage(), e);
     }
   }
 

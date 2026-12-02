@@ -3103,6 +3103,33 @@ public class DataRegionTest {
   }
 
   @Test
+  public void testAsyncFullFlushClosesSpecifiedProcessorAfterOrdinaryAsyncFlush() throws Exception {
+    final TSRecord record = new TSRecord(deviceId, 100);
+    record.addTuple(DataPoint.getDataPoint(TSDataType.INT32, measurementId, String.valueOf(100)));
+    dataRegion.insert(buildInsertRowNodeByTSRecord(record));
+
+    final TsFileProcessor tsFileProcessor =
+        dataRegion.getWorkSequenceTsFileProcessors().iterator().next();
+    final TsFileResource tsFileResource = tsFileProcessor.getTsFileResource();
+    tsFileProcessor.asyncFlush();
+    final Future<?> ordinaryFlushFuture = tsFileProcessor.getCloseFuture();
+    Assert.assertNotNull(ordinaryFlushFuture);
+    ordinaryFlushFuture.get();
+
+    Assert.assertFalse(tsFileProcessor.alreadyMarkedClosing());
+    Assert.assertFalse(tsFileResource.isClosed());
+
+    final Future<?> closeFuture =
+        dataRegion.asyncCloseOneTsFileProcessorForFullFlush(tsFileProcessor);
+    if (closeFuture != null) {
+      closeFuture.get();
+    }
+
+    Assert.assertTrue(tsFileResource.isClosed());
+    Assert.assertFalse(dataRegion.getWorkSequenceTsFileProcessors().contains(tsFileProcessor));
+  }
+
+  @Test
   public void testFullFlushWaitsForRunningOrdinaryAsyncFlush() throws Exception {
     final CountDownLatch ordinaryFlushBlocked = new CountDownLatch(1);
     final CountDownLatch allowOrdinaryFlush = new CountDownLatch(1);
