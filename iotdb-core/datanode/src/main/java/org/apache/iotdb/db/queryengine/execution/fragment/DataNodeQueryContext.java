@@ -37,6 +37,7 @@ import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.read.TimeValuePair;
 import org.apache.tsfile.utils.Pair;
 
+import javax.annotation.Nullable;
 import javax.annotation.concurrent.GuardedBy;
 
 import java.util.HashMap;
@@ -110,10 +111,15 @@ public class DataNodeQueryContext {
   }
 
   /** Register a device whose last cache is declared by this query attempt. */
-  public void addDeclaredDevice(final String database, final IDeviceID deviceID) {
+  public void registerDeviceAndDeclareLastCache(
+      final @Nullable String database, final IDeviceID deviceID, final Runnable declaration) {
     final TableId tableId = new TableId(database, deviceID.getTableName());
     synchronized (declaredDevicesLock) {
+      if (lastCacheInvalidationStarted) {
+        return;
+      }
       declaredDevices.computeIfAbsent(tableId, ignored -> new HashSet<>()).add(deviceID);
+      declaration.run();
     }
   }
 

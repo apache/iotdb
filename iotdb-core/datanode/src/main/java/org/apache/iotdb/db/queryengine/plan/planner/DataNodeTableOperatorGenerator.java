@@ -1954,19 +1954,19 @@ public class DataNodeTableOperatorGenerator
                 updateColumns[j] = parameter.getMeasurementColumnNames().get(j - 1);
               }
               final String databaseName = node.getQualifiedObjectName().getDatabaseName();
-              DataNodeQueryContext queryContext = context.dataNodeQueryContext;
-              if ((queryContext == null || !queryContext.isLastCacheInvalidationStarted())
-                  && TableDeviceSchemaCache.getInstance()
-                      .isLastCacheEnabled(databaseName, deviceEntry.getDeviceID().getTableName())) {
-                if (queryContext != null) {
-                  queryContext.addDeclaredDevice(databaseName, deviceEntry.getDeviceID());
-                }
-                TableDeviceSchemaCache.getInstance()
-                    .declareLastCache(databaseName, deviceEntry.getDeviceID(), updateColumns, true);
-                if (queryContext != null && queryContext.isLastCacheInvalidationStarted()) {
-                  // The attempt was invalidated while declaring; a placeholder created now would
-                  // never be put back, so clear the declared entries again.
-                  queryContext.invalidateDeclaredLastCaches();
+              final DataNodeQueryContext queryContext = context.dataNodeQueryContext;
+              if (TableDeviceSchemaCache.getInstance()
+                  .isLastCacheEnabled(databaseName, deviceEntry.getDeviceID().getTableName())) {
+                final Runnable declaration =
+                    () ->
+                        TableDeviceSchemaCache.getInstance()
+                            .declareLastCache(
+                                databaseName, deviceEntry.getDeviceID(), updateColumns, true);
+                if (queryContext == null) {
+                  declaration.run();
+                } else {
+                  queryContext.registerDeviceAndDeclareLastCache(
+                      databaseName, deviceEntry.getDeviceID(), declaration);
                 }
               }
             } else {
@@ -2059,24 +2059,24 @@ public class DataNodeTableOperatorGenerator
 
               final String databaseName = node.getQualifiedObjectName().getDatabaseName();
               final DataNodeQueryContext queryContext = context.dataNodeQueryContext;
-              if ((queryContext == null || !queryContext.isLastCacheInvalidationStarted())
-                  && TableDeviceSchemaCache.getInstance()
-                      .isLastCacheEnabled(databaseName, deviceEntry.getDeviceID().getTableName())) {
-                if (queryContext != null) {
-                  queryContext.addDeclaredDevice(databaseName, deviceEntry.getDeviceID());
-                }
-                TableDeviceSchemaCache.getInstance()
-                    .declareLastCache(
-                        databaseName,
-                        deviceEntry.getDeviceID(),
-                        needInitTime || node.getGroupingKeys().isEmpty()
-                            ? targetColumns
-                            : Arrays.copyOfRange(targetColumns, 0, targetColumns.length - 1),
-                        true);
-                if (queryContext != null && queryContext.isLastCacheInvalidationStarted()) {
-                  // The attempt was invalidated while declaring; a placeholder created now would
-                  // never be put back, so clear the declared entries again.
-                  queryContext.invalidateDeclaredLastCaches();
+              if (TableDeviceSchemaCache.getInstance()
+                  .isLastCacheEnabled(databaseName, deviceEntry.getDeviceID().getTableName())) {
+                final Runnable declaration =
+                    () ->
+                        TableDeviceSchemaCache.getInstance()
+                            .declareLastCache(
+                                databaseName,
+                                deviceEntry.getDeviceID(),
+                                needInitTime || node.getGroupingKeys().isEmpty()
+                                    ? targetColumns
+                                    : Arrays.copyOfRange(
+                                        targetColumns, 0, targetColumns.length - 1),
+                                true);
+                if (queryContext == null) {
+                  declaration.run();
+                } else {
+                  queryContext.registerDeviceAndDeclareLastCache(
+                      databaseName, deviceEntry.getDeviceID(), declaration);
                 }
               }
             } else {

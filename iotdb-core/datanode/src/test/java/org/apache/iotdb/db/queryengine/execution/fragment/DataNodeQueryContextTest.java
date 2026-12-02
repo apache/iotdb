@@ -49,7 +49,7 @@ public class DataNodeQueryContextTest {
           database, device, new String[] {"s1"}, null, new TimeValuePair[] {value}, false);
       Assert.assertEquals(value, cache.getLastEntry(null, device, "s1"));
 
-      context.addDeclaredDevice(null, device);
+      context.registerDeviceAndDeclareLastCache(null, device, () -> {});
       context.invalidateDeclaredLastCaches();
 
       Assert.assertTrue(context.isLastCacheInvalidationStarted());

@@ -2746,16 +2746,15 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
               .getDataRegion()
               .getDatabaseName();
       final DataNodeQueryContext queryContext = context.dataNodeQueryContext;
-      if (TreeDeviceSchemaCacheManager.getInstance().isLastCacheEnabled(databaseName)
-          && (queryContext == null || !queryContext.isLastCacheInvalidationStarted())) {
-        if (queryContext != null) {
-          queryContext.addDeclaredDevice(null, fullPath.getIDeviceID());
-        }
-        TreeDeviceSchemaCacheManager.getInstance().declareLastCache(databaseName, fullPath);
-        if (queryContext != null && queryContext.isLastCacheInvalidationStarted()) {
-          // The attempt was invalidated while declaring; a placeholder created now would never be
-          // put back, so clear the declared entries again.
-          queryContext.invalidateDeclaredLastCaches();
+      if (TreeDeviceSchemaCacheManager.getInstance().isLastCacheEnabled(databaseName)) {
+        final Runnable declaration =
+            () ->
+                TreeDeviceSchemaCacheManager.getInstance().declareLastCache(databaseName, fullPath);
+        if (queryContext == null) {
+          declaration.run();
+        } else {
+          queryContext.registerDeviceAndDeclareLastCache(
+              null, fullPath.getIDeviceID(), declaration);
         }
       }
     }
@@ -2808,24 +2807,24 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
               .getDatabaseName();
 
       final DataNodeQueryContext queryContext = context.dataNodeQueryContext;
-      if (TreeDeviceSchemaCacheManager.getInstance().isLastCacheEnabled(databaseName)
-          && (queryContext == null || !queryContext.isLastCacheInvalidationStarted())) {
-        if (queryContext != null) {
-          queryContext.addDeclaredDevice(null, devicePath.getIDeviceID());
-        }
-        for (int i = 0; i < size; ++i) {
-          TreeDeviceSchemaCacheManager.getInstance()
-              .declareLastCache(
-                  databaseName,
-                  new MeasurementPath(
-                      devicePath.concatNode(unCachedPath.getMeasurementList().get(i)),
-                      unCachedPath.getSchemaList().get(i),
-                      true));
-        }
-        if (queryContext != null && queryContext.isLastCacheInvalidationStarted()) {
-          // The attempt was invalidated while declaring; a placeholder created now would never be
-          // put back, so clear the declared entries again.
-          queryContext.invalidateDeclaredLastCaches();
+      if (TreeDeviceSchemaCacheManager.getInstance().isLastCacheEnabled(databaseName)) {
+        final Runnable declaration =
+            () -> {
+              for (int i = 0; i < size; ++i) {
+                TreeDeviceSchemaCacheManager.getInstance()
+                    .declareLastCache(
+                        databaseName,
+                        new MeasurementPath(
+                            devicePath.concatNode(unCachedPath.getMeasurementList().get(i)),
+                            unCachedPath.getSchemaList().get(i),
+                            true));
+              }
+            };
+        if (queryContext == null) {
+          declaration.run();
+        } else {
+          queryContext.registerDeviceAndDeclareLastCache(
+              null, devicePath.getIDeviceID(), declaration);
         }
       }
     }

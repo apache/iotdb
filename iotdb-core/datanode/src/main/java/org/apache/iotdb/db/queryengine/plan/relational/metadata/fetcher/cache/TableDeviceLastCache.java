@@ -253,8 +253,8 @@ public class TableDeviceLastCache {
       return 0;
     }
     if (cachedPair == PLACEHOLDER_NO_CACHE) {
-      if (isTableModel
-          && measurement2CachedLastMap.replace(measurement, cachedPair, PLACEHOLDER_EMPTY_COLUMN)) {
+      if (measurement2CachedLastMap.replace(measurement, cachedPair, PLACEHOLDER_EMPTY_COLUMN)
+          && isTableModel) {
         // A known-null time recorded before the all-null result is superseded by it.
         return removeKnownNullTime(measurement);
       }
