@@ -483,8 +483,7 @@ public class AINodeSharedClusterIT {
         // Without its files, LOAD MODEL and forecasts fail with the setup instructions, and
         // nothing is downloaded
         assertNotInstalled(
-            treeStatement,
-            String.format("LOAD MODEL %s TO DEVICES 'cpu'", modelInfo.getModelId()));
+            treeStatement, String.format("LOAD MODEL %s TO DEVICES 'cpu'", modelInfo.getModelId()));
         assertNotInstalled(
             tableStatement,
             String.format(
