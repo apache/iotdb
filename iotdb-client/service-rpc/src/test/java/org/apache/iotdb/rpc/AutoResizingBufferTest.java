@@ -20,6 +20,7 @@
 package org.apache.iotdb.rpc;
 
 import org.apache.thrift.transport.TMemoryBuffer;
+import org.apache.thrift.transport.TSocket;
 import org.apache.thrift.transport.TTransport;
 import org.apache.thrift.transport.TTransportException;
 import org.junit.After;
@@ -123,6 +124,53 @@ public class AutoResizingBufferTest {
         Assert.assertTrue(buffer.array().length >= 100);
       }
     }
+  }
+
+  @Test
+  public void testOpenFailureReleasesBufferReservations() throws Exception {
+    AutoResizingBufferMemoryManager.setMemoryControl(memoryControl);
+    for (boolean compressed : new boolean[] {false, true}) {
+      TTransportException failure = new TTransportException(TTransportException.NOT_OPEN);
+      TSocket socket =
+          new TSocket("localhost", 0) {
+            @Override
+            public void open() throws TTransportException {
+              throw failure;
+            }
+          };
+      try (TElasticFramedTransport transport =
+          compressed
+              ? new TSnappyElasticFramedTransport(socket, 32, 128, false)
+              : new TElasticFramedTransport(socket, 32, 128, false)) {
+        Assert.assertEquals(compressed ? 128 : 64, memoryControl.getUsedMemoryInBytes());
+        Assert.assertSame(failure, Assert.assertThrows(TTransportException.class, transport::open));
+        Assert.assertEquals(0, memoryControl.getUsedMemoryInBytes());
+      }
+    }
+  }
+
+  @Test
+  public void testOpenFailureDoesNotReleaseAnAlreadyOpenTransport() throws Exception {
+    AutoResizingBufferMemoryManager.setMemoryControl(memoryControl);
+    TSocket socket =
+        new TSocket("localhost", 0) {
+          @Override
+          public boolean isOpen() {
+            return true;
+          }
+
+          @Override
+          public void open() throws TTransportException {
+            throw new TTransportException(TTransportException.ALREADY_OPEN);
+          }
+        };
+    try (TElasticFramedTransport transport = new TElasticFramedTransport(socket, 32, 128, false)) {
+      Assert.assertEquals(
+          TTransportException.ALREADY_OPEN,
+          Assert.assertThrows(TTransportException.class, transport::open).getType());
+      Assert.assertEquals(64, memoryControl.getUsedMemoryInBytes());
+    }
+    Assert.assertEquals(0, memoryControl.getUsedMemoryInBytes());
   }
 
   @Test
