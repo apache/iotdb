@@ -203,7 +203,7 @@ public class ShuffleSinkHandle implements ISinkHandle {
   }
 
   @Override
-  public synchronized boolean isAborted() {
+  public boolean isAborted() {
     return aborted;
   }
 
@@ -229,11 +229,14 @@ public class ShuffleSinkHandle implements ISinkHandle {
       }
       boolean meetError = false;
       Exception firstException = null;
-      boolean selfAborted = true;
-      for (ISink channel : downStreamChannelList) {
+      boolean allChannelsTerminated = true;
+      for (ISinkChannel channel : downStreamChannelList) {
         try {
-          selfAborted = channel.abort();
+          boolean channelTerminated =
+              channel.abort() || channel.isAborted() || channel.isClosedNormally();
+          allChannelsTerminated &= channelTerminated;
         } catch (Exception e) {
+          allChannelsTerminated = false;
           if (!meetError) {
             firstException = e;
             meetError = true;
@@ -243,7 +246,7 @@ public class ShuffleSinkHandle implements ISinkHandle {
       if (meetError) {
         LOGGER.warn(DataNodeQueryMessages.ERROR_OCCURRED_WHEN_TRY_TO_ABORT_CHANNEL, firstException);
       }
-      if (selfAborted) {
+      if (allChannelsTerminated) {
         sinkListener.onAborted(this);
         aborted = true;
         if (LOGGER.isDebugEnabled()) {
@@ -274,11 +277,13 @@ public class ShuffleSinkHandle implements ISinkHandle {
       }
       boolean meetError = false;
       Exception firstException = null;
-      boolean selfClosed = true;
-      for (ISink channel : downStreamChannelList) {
+      boolean allChannelsClosed = true;
+      for (ISinkChannel channel : downStreamChannelList) {
         try {
-          selfClosed = channel.close();
+          boolean channelClosed = channel.close() || channel.isClosedNormally();
+          allChannelsClosed &= channelClosed;
         } catch (Exception e) {
+          allChannelsClosed = false;
           if (!meetError) {
             firstException = e;
             meetError = true;
@@ -288,7 +293,7 @@ public class ShuffleSinkHandle implements ISinkHandle {
       if (meetError) {
         LOGGER.warn(DataNodeQueryMessages.ERROR_OCCURRED_WHEN_TRY_TO_CLOSE_CHANNEL, firstException);
       }
-      if (selfClosed) {
+      if (allChannelsClosed) {
         sinkListener.onFinish(this);
         closed = true;
         if (LOGGER.isDebugEnabled()) {

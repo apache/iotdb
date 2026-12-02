@@ -128,15 +128,19 @@ public class LocalSinkChannel implements ISinkChannel {
   }
 
   public void checkAndInvokeOnFinished() {
+    boolean shouldInvokeOnFinish = false;
     synchronized (queue) {
       if (isFinished()) {
         synchronized (this) {
-          if (!invokedOnFinished) {
-            sinkListener.onFinish(this);
+          if (!aborted && !invokedOnFinished) {
             invokedOnFinished = true;
+            shouldInvokeOnFinish = true;
           }
         }
       }
+    }
+    if (shouldInvokeOnFinish) {
+      sinkListener.onFinish(this);
     }
   }
 
@@ -174,6 +178,7 @@ public class LocalSinkChannel implements ISinkChannel {
 
   @Override
   public void setNoMoreTsBlocks() {
+    boolean shouldInvokeOnFinish = false;
     synchronized (queue) {
       synchronized (this) {
         if (LOGGER.isDebugEnabled()) {
@@ -184,9 +189,15 @@ public class LocalSinkChannel implements ISinkChannel {
         }
         queue.setNoMoreTsBlocks(true);
         sinkListener.onEndOfBlocks(this);
+        if (queue.isEmpty() && !invokedOnFinished) {
+          invokedOnFinished = true;
+          shouldInvokeOnFinish = true;
+        }
       }
     }
-    checkAndInvokeOnFinished();
+    if (shouldInvokeOnFinish) {
+      sinkListener.onFinish(this);
+    }
     if (LOGGER.isDebugEnabled()) {
       LOGGER.debug(DataNodeQueryMessages.END_SET_NO_MORE_TSBLOCKS_ON_LOCAL);
     }
@@ -222,6 +233,7 @@ public class LocalSinkChannel implements ISinkChannel {
     if (LOGGER.isDebugEnabled()) {
       LOGGER.debug(DataNodeQueryMessages.START_CLOSE_LOCAL_SINK_CHANNEL);
     }
+    boolean shouldInvokeOnFinish = false;
     synchronized (queue) {
       synchronized (this) {
         if (aborted || closed) {
@@ -230,10 +242,13 @@ public class LocalSinkChannel implements ISinkChannel {
         closed = true;
         queue.close();
         if (!invokedOnFinished) {
-          sinkListener.onFinish(this);
           invokedOnFinished = true;
+          shouldInvokeOnFinish = true;
         }
       }
+    }
+    if (shouldInvokeOnFinish) {
+      sinkListener.onFinish(this);
     }
     if (LOGGER.isDebugEnabled()) {
       LOGGER.debug(DataNodeQueryMessages.END_CLOSE_LOCAL_SINK_CHANNEL);
@@ -305,6 +320,11 @@ public class LocalSinkChannel implements ISinkChannel {
     synchronized (queue) {
       return queue.isClosed();
     }
+  }
+
+  @Override
+  public boolean isClosedNormally() {
+    return closed;
   }
 
   // end region

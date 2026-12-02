@@ -117,12 +117,21 @@ public class SinkChannelFailurePropagationTest {
 
   @Test
   public void testApplicationExceptionFailsWithoutRetryAndPreventsNormalClose() throws Exception {
-    final String queryId = "q_failure_with_two_channels";
+    verifyMultiChannelFailurePreventsNormalClose(false);
+    verifyMultiChannelFailurePreventsNormalClose(true);
+  }
+
+  private void verifyMultiChannelFailurePreventsNormalClose(boolean failFirstChannel)
+      throws Exception {
+    final String queryId = "q_failure_with_two_channels_" + failFirstChannel;
     final TFragmentInstanceId upstreamThriftId = new TFragmentInstanceId(queryId, 1, "0");
     final FragmentInstanceId upstreamId =
         new FragmentInstanceId(new PlanFragmentId(new QueryId(queryId), 1), "0");
     final TEndPoint firstEndpoint = new TEndPoint("remote-exchange-0", 10740);
     final TEndPoint secondEndpoint = new TEndPoint("remote-exchange-1", 10740);
+    final TEndPoint failingEndpoint = failFirstChannel ? firstEndpoint : secondEndpoint;
+    final int failingChannelIndex = failFirstChannel ? 0 : 1;
+    final int normalChannelIndex = failFirstChannel ? 1 : 0;
 
     ExecutorService exchangeExecutor = Executors.newSingleThreadExecutor();
     ExecutorService fragmentNotificationExecutor = Executors.newSingleThreadExecutor();
@@ -144,7 +153,7 @@ public class SinkChannelFailurePropagationTest {
                   new TApplicationException(
                       TApplicationException.INTERNAL_ERROR,
                       "Internal error processing onNewDataBlockEvent")));
-      Mockito.when(exchangeClientManager.borrowClient(secondEndpoint, Long.MAX_VALUE))
+      Mockito.when(exchangeClientManager.borrowClient(failingEndpoint, Long.MAX_VALUE))
           .thenReturn(exchangeClient);
       Mockito.doThrow(expectedFailure)
           .when(exchangeClient)
@@ -167,13 +176,13 @@ public class SinkChannelFailurePropagationTest {
                       firstEndpoint, new TFragmentInstanceId(queryId, 0, "0"), "root-exchange-0"),
                   new DownStreamChannelLocation(
                       secondEndpoint, new TFragmentInstanceId(queryId, 0, "1"), "root-exchange-1")),
-              new DownStreamChannelIndex(1),
+              new DownStreamChannelIndex(failingChannelIndex),
               ShuffleSinkHandle.ShuffleStrategyEnum.PLAIN,
               upstreamThriftId,
               "upstream-sink",
               fragmentContext);
-      SinkChannel normallyFinishedChannel = (SinkChannel) sinkHandle.getChannel(0);
-      SinkChannel failedChannel = (SinkChannel) sinkHandle.getChannel(1);
+      SinkChannel normallyFinishedChannel = (SinkChannel) sinkHandle.getChannel(normalChannelIndex);
+      SinkChannel failedChannel = (SinkChannel) sinkHandle.getChannel(failingChannelIndex);
       failedChannel.setRetryIntervalInMs(0);
 
       Assert.assertTrue(sinkHandle.isFull().isDone());
@@ -189,6 +198,9 @@ public class SinkChannelFailurePropagationTest {
 
       Assert.assertEquals(FragmentInstanceState.FAILED, fragmentStateMachine.getState());
       Assert.assertEquals(expectedFailure, fragmentStateMachine.getFailureCauses().peek());
+      // A late close event on the failed channel must not mark it normally closed before abort().
+      Assert.assertFalse(failedChannel.close());
+      Assert.assertFalse(failedChannel.isClosed());
       Assert.assertTrue(normallyFinishedChannel.close());
 
       Assert.assertEquals(0, exchangeManager.getShuffleSinkHandleSize());
@@ -199,6 +211,7 @@ public class SinkChannelFailurePropagationTest {
       Assert.assertTrue(sinkHandle.isAborted());
       Assert.assertFalse(sinkHandle.isClosed());
       Assert.assertTrue(failedChannel.isAborted());
+      Assert.assertFalse(failedChannel.isClosed());
     } finally {
       exchangeExecutor.shutdownNow();
       fragmentNotificationExecutor.shutdownNow();

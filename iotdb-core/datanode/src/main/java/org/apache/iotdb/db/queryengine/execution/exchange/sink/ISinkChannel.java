@@ -30,5 +30,10 @@ public interface ISinkChannel extends ISink {
   /** Return the number of TsBlocks the channel has in buffer. */
   int getNumOfBufferedTsBlocks();
 
+  /** Return true if this channel has completed normal {@link #close()} cleanup. */
+  default boolean isClosedNormally() {
+    return isClosed() && !isAborted();
+  }
+
   void checkState();
 }
