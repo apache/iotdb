@@ -892,6 +892,13 @@ public class IoTDBConfig {
   private String dataRegionConsensusProtocolClass = ConsensusFactory.IOT_CONSENSUS;
 
   /**
+   * Whether the data region consensus protocol is configured as AIR replication ({@link
+   * ConsensusFactory#AIR_REPLICATION}). AIR replication is normalized to IoTConsensusV2 in batch
+   * mode with the hybrid seal enabled, see {@link #setDataRegionConsensusProtocolClass(String)}.
+   */
+  private boolean airReplication = false;
+
+  /**
    * The consensus protocol class for schema region. The Datanode should communicate with ConfigNode
    * on startup and set this variable so that the correct class name can be obtained later when the
    * schema region consensus layer singleton is initialized
@@ -1090,6 +1097,26 @@ public class IoTDBConfig {
           + CONSENSUS_FOLDER_NAME
           + File.separator
           + DELETION_FOLDER_NAME;
+
+  // AIR hybrid seal config
+  /**
+   * Whether data regions seal their time partitions by the hybrid seal of AIR (an event-time
+   * watermark with a grace period, plus a wall-clock timeout as fallback). Always enabled when the
+   * data region consensus protocol is AIR replication.
+   */
+  private boolean enableAirHybridSeal = false;
+
+  /** Grace period of the watermark trigger, in ms. */
+  private long airSealGraceMs = 1000L;
+
+  /**
+   * Timeout of the fallback trigger, in ms. A negative value means twice the time partition
+   * interval, but no less than the grace period.
+   */
+  private long airSealTimeoutMs = -1L;
+
+  /** Interval between two seal checks of a data region, in ms. */
+  private long airSealCheckIntervalMs = 1000L;
 
   /** Load related */
   private double maxAllocateMemoryRatioForLoad = 0.8;
@@ -3066,16 +3093,68 @@ public class IoTDBConfig {
     return dataRegionConsensusProtocolClass;
   }
 
+  /**
+   * Sets the data region consensus protocol class. AIR replication runs IoTConsensusV2, so it is
+   * stored as {@link ConsensusFactory#IOT_CONSENSUS_V2} and every branch on the protocol class
+   * treats it as IoTConsensusV2; {@link #getConfiguredDataRegionConsensusProtocolClass()} still
+   * returns the AIR class name, which is used to create the consensus instance.
+   */
   public void setDataRegionConsensusProtocolClass(String dataRegionConsensusProtocolClass) {
-    this.dataRegionConsensusProtocolClass = dataRegionConsensusProtocolClass;
+    this.airReplication = ConsensusFactory.isAirReplication(dataRegionConsensusProtocolClass);
+    this.dataRegionConsensusProtocolClass =
+        ConsensusFactory.normalizeDataRegionConsensusProtocolClass(
+            dataRegionConsensusProtocolClass);
+  }
+
+  /** Returns the data region consensus protocol class as configured, i.e., before normalization. */
+  public String getConfiguredDataRegionConsensusProtocolClass() {
+    return airReplication ? ConsensusFactory.AIR_REPLICATION : dataRegionConsensusProtocolClass;
+  }
+
+  public boolean isAirReplication() {
+    return airReplication;
   }
 
   public String getIotConsensusV2Mode() {
-    return iotConsensusV2Mode;
+    // AIR replication transfers sealed TsFiles only, i.e., it runs IoTConsensusV2 in batch mode
+    return airReplication ? ConsensusFactory.IOT_CONSENSUS_V2_BATCH_MODE : iotConsensusV2Mode;
   }
 
   public void setIotConsensusV2Mode(String iotConsensusV2Mode) {
     this.iotConsensusV2Mode = iotConsensusV2Mode;
+  }
+
+  public boolean isEnableAirHybridSeal() {
+    // AIR replication always seals time partitions by the hybrid seal
+    return enableAirHybridSeal || airReplication;
+  }
+
+  public void setEnableAirHybridSeal(boolean enableAirHybridSeal) {
+    this.enableAirHybridSeal = enableAirHybridSeal;
+  }
+
+  public long getAirSealGraceMs() {
+    return airSealGraceMs;
+  }
+
+  public void setAirSealGraceMs(long airSealGraceMs) {
+    this.airSealGraceMs = airSealGraceMs;
+  }
+
+  public long getAirSealTimeoutMs() {
+    return airSealTimeoutMs;
+  }
+
+  public void setAirSealTimeoutMs(long airSealTimeoutMs) {
+    this.airSealTimeoutMs = airSealTimeoutMs;
+  }
+
+  public long getAirSealCheckIntervalMs() {
+    return airSealCheckIntervalMs;
+  }
+
+  public void setAirSealCheckIntervalMs(long airSealCheckIntervalMs) {
+    this.airSealCheckIntervalMs = airSealCheckIntervalMs;
   }
 
   public String getSchemaRegionConsensusProtocolClass() {

@@ -32,6 +32,7 @@ import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.load.PartitionViolationException;
 import org.apache.iotdb.db.schemaengine.schemaregion.utils.ResourceByPathUtils;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
+import org.apache.iotdb.db.storageengine.dataregion.air.AirSealMetadata;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.selector.utils.InsertionCompactionCandidateStatus;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.ReadOnlyMemChunk;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.TsFileProcessor;
@@ -204,6 +205,9 @@ public class TsFileResource implements PersistentResource, Cloneable {
   /** used to prevent circular replication in Pipe */
   private volatile boolean isGeneratedByPipe = false;
 
+  /** Seal metadata recorded by AIR's hybrid seal, null if the file has none. */
+  private volatile AirSealMetadata airSealMetadata = null;
+
   private InsertionCompactionCandidateStatus insertionCompactionCandidateStatus =
       InsertionCompactionCandidateStatus.NOT_CHECKED;
 
@@ -313,6 +317,13 @@ public class TsFileResource implements PersistentResource, Cloneable {
     TsFileResourceBlockType.PIPE_MARK.serialize(outputStream);
     ReadWriteIOUtils.write(isGeneratedByPipeConsensus, outputStream);
     ReadWriteIOUtils.write(isGeneratedByPipe, outputStream);
+
+    // written only if present, so files without AIR seal metadata keep the previous format
+    final AirSealMetadata sealMetadata = airSealMetadata;
+    if (sealMetadata != null) {
+      TsFileResourceBlockType.AIR_SEAL_MARK.serialize(outputStream);
+      sealMetadata.serialize(outputStream);
+    }
   }
 
   /** deserialize from disk */
@@ -348,6 +359,9 @@ public class TsFileResource implements PersistentResource, Cloneable {
           case PIPE_MARK:
             isGeneratedByPipeConsensus = ReadWriteIOUtils.readBoolean(inputStream);
             isGeneratedByPipe = ReadWriteIOUtils.readBoolean(inputStream);
+            break;
+          case AIR_SEAL_MARK:
+            airSealMetadata = AirSealMetadata.deserialize(inputStream);
             break;
           default:
             break;
@@ -775,6 +789,14 @@ public class TsFileResource implements PersistentResource, Cloneable {
 
   public void setGeneratedByPipe(boolean generatedByPipe) {
     isGeneratedByPipe = generatedByPipe;
+  }
+
+  public AirSealMetadata getAirSealMetadata() {
+    return airSealMetadata;
+  }
+
+  public void setAirSealMetadata(AirSealMetadata airSealMetadata) {
+    this.airSealMetadata = airSealMetadata;
   }
 
   public void writeLock() {
@@ -1615,6 +1637,7 @@ public class TsFileResource implements PersistentResource, Cloneable {
     cloned.originTsFileResource = this.originTsFileResource;
     cloned.isGeneratedByPipeConsensus = this.isGeneratedByPipeConsensus;
     cloned.isGeneratedByPipe = this.isGeneratedByPipe;
+    cloned.airSealMetadata = this.airSealMetadata;
     cloned.insertionCompactionCandidateStatus = this.insertionCompactionCandidateStatus;
     cloned.tierLevel = this.tierLevel;
     cloned.pathToChunkMetadataListMap = this.pathToChunkMetadataListMap;

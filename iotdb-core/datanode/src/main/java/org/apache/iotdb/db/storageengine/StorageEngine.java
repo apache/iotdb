@@ -151,6 +151,7 @@ public class StorageEngine implements IService {
 
   private ScheduledExecutorService seqMemtableTimedFlushCheckThread;
   private ScheduledExecutorService unseqMemtableTimedFlushCheckThread;
+  private ScheduledExecutorService airHybridSealCheckThread;
 
   private final TsFileFlushPolicy fileFlushPolicy = new DirectFlushPolicy();
 
@@ -351,6 +352,23 @@ public class StorageEngine implements IService {
           TimeUnit.MILLISECONDS);
       LOGGER.info("start unsequence memtable timed flush check thread successfully.");
     }
+    // AIR hybrid seal check
+    if (CONFIG.isEnableAirHybridSeal()) {
+      airHybridSealCheckThread =
+          IoTDBThreadPoolFactory.newSingleThreadScheduledExecutor(
+              ThreadName.AIR_HYBRID_SEAL_CHECK.getName());
+      ScheduledExecutorUtil.safelyScheduleAtFixedRate(
+          airHybridSealCheckThread,
+          this::checkAirHybridSeal,
+          CONFIG.getAirSealCheckIntervalMs(),
+          CONFIG.getAirSealCheckIntervalMs(),
+          TimeUnit.MILLISECONDS);
+      LOGGER.info(
+          "start AIR hybrid seal check thread successfully, grace: {} ms, timeout: {} ms, check interval: {} ms.",
+          CONFIG.getAirSealGraceMs(),
+          CONFIG.getAirSealTimeoutMs(),
+          CONFIG.getAirSealCheckIntervalMs());
+    }
   }
 
   private void timedFlushSeqMemTable() {
@@ -365,6 +383,14 @@ public class StorageEngine implements IService {
     for (DataRegion dataRegion : dataRegionMap.values()) {
       if (dataRegion != null) {
         dataRegion.timedFlushUnseqMemTable();
+      }
+    }
+  }
+
+  private void checkAirHybridSeal() {
+    for (DataRegion dataRegion : dataRegionMap.values()) {
+      if (dataRegion != null) {
+        dataRegion.checkAirHybridSeal();
       }
     }
   }
@@ -416,6 +442,7 @@ public class StorageEngine implements IService {
         seqMemtableTimedFlushCheckThread, ThreadName.TIMED_FLUSH_SEQ_MEMTABLE);
     ThreadUtils.stopThreadPool(
         unseqMemtableTimedFlushCheckThread, ThreadName.TIMED_FLUSH_UNSEQ_MEMTABLE);
+    ThreadUtils.stopThreadPool(airHybridSealCheckThread, ThreadName.AIR_HYBRID_SEAL_CHECK);
     if (cachedThreadPool != null) {
       cachedThreadPool.shutdownNow();
     }
@@ -436,6 +463,7 @@ public class StorageEngine implements IService {
     }
     shutdownTimedService(seqMemtableTimedFlushCheckThread, "SeqMemtableTimedFlushCheckThread");
     shutdownTimedService(unseqMemtableTimedFlushCheckThread, "UnseqMemtableTimedFlushCheckThread");
+    shutdownTimedService(airHybridSealCheckThread, "AirHybridSealCheckThread");
     cachedThreadPool.shutdownNow();
     dataRegionMap.clear();
   }

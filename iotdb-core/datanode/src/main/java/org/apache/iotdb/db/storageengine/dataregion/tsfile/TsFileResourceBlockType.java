@@ -29,6 +29,7 @@ public enum TsFileResourceBlockType {
   PROGRESS_INDEX((byte) 1),
   REMOTE_STORAGE_BLOCK((byte) 2),
   PIPE_MARK((byte) 3),
+  AIR_SEAL_MARK((byte) 4),
   ;
 
   private final byte type;
@@ -49,6 +50,8 @@ public enum TsFileResourceBlockType {
         return PROGRESS_INDEX;
       case 3:
         return PIPE_MARK;
+      case 4:
+        return AIR_SEAL_MARK;
       default:
         throw new IllegalArgumentException("Invalid input: " + type);
     }

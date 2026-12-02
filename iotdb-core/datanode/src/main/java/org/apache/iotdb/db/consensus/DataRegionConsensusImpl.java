@@ -100,9 +100,11 @@ public class DataRegionConsensusImpl {
     }
 
     private static void reinitializeStatics() {
+      // AIR replication is normalized to IoTConsensusV2 everywhere else, but its consensus
+      // instance is created from the configured AIR class
       INSTANCE =
           ConsensusFactory.getConsensusImpl(
-                  CONF.getDataRegionConsensusProtocolClass(),
+                  CONF.getConfiguredDataRegionConsensusProtocolClass(),
                   buildConsensusConfig(),
                   DataRegionConsensusImplHolder::createDataRegionStateMachine)
               .orElseThrow(
@@ -110,7 +112,7 @@ public class DataRegionConsensusImpl {
                       new IllegalArgumentException(
                           String.format(
                               ConsensusFactory.CONSTRUCT_FAILED_MSG,
-                              CONF.getDataRegionConsensusProtocolClass())));
+                              CONF.getConfiguredDataRegionConsensusProtocolClass())));
     }
 
     private static DataRegionStateMachine createDataRegionStateMachine(ConsensusGroupId gid) {

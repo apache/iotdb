@@ -27,6 +27,8 @@ import org.apache.iotdb.consensus.pipe.thrift.TCommitId;
 import org.apache.iotdb.consensus.pipe.thrift.TPipeConsensusTransferReq;
 
 import java.io.IOException;
+import java.util.Collections;
+import java.util.Map;
 
 public class PipeConsensusTsFileSealReq extends PipeConsensusTransferFileSealReq {
   private PipeConsensusTsFileSealReq() {
@@ -49,12 +51,34 @@ public class PipeConsensusTsFileSealReq extends PipeConsensusTransferFileSealReq
       ProgressIndex progressIndex,
       int thisDataNodeId)
       throws IOException {
+    return toTPipeConsensusTransferReq(
+        fileName,
+        fileLength,
+        pointCount,
+        Collections.emptyMap(),
+        commitId,
+        consensusGroupId,
+        progressIndex,
+        thisDataNodeId);
+  }
+
+  public static PipeConsensusTsFileSealReq toTPipeConsensusTransferReq(
+      String fileName,
+      long fileLength,
+      long pointCount,
+      Map<String, String> parameters,
+      TCommitId commitId,
+      TConsensusGroupId consensusGroupId,
+      ProgressIndex progressIndex,
+      int thisDataNodeId)
+      throws IOException {
     return (PipeConsensusTsFileSealReq)
         new PipeConsensusTsFileSealReq()
             .convertToTPipeConsensusTransferReq(
                 fileName,
                 fileLength,
                 pointCount,
+                parameters,
                 commitId,
                 consensusGroupId,
                 progressIndex,

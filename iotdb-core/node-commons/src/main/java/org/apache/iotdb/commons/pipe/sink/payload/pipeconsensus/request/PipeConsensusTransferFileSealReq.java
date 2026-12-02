@@ -30,6 +30,9 @@ import org.apache.tsfile.utils.ReadWriteIOUtils;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 
 public abstract class PipeConsensusTransferFileSealReq
@@ -38,6 +41,9 @@ public abstract class PipeConsensusTransferFileSealReq
   private transient String fileName;
   private transient long fileLength;
   private transient long pointCount;
+
+  /** Optional parameters of the sealed file, e.g., the seal metadata of AIR. Never null. */
+  private transient Map<String, String> parameters = Collections.emptyMap();
 
   public final String getFileName() {
     return fileName;
@@ -49,6 +55,10 @@ public abstract class PipeConsensusTransferFileSealReq
 
   public final long getPointCount() {
     return pointCount;
+  }
+
+  public final Map<String, String> getParameters() {
+    return parameters;
   }
 
   protected abstract PipeConsensusRequestType getPlanType();
@@ -64,10 +74,32 @@ public abstract class PipeConsensusTransferFileSealReq
       ProgressIndex progressIndex,
       int thisDataNodeId)
       throws IOException {
+    return convertToTPipeConsensusTransferReq(
+        fileName,
+        fileLength,
+        pointCount,
+        Collections.emptyMap(),
+        commitId,
+        consensusGroupId,
+        progressIndex,
+        thisDataNodeId);
+  }
+
+  protected PipeConsensusTransferFileSealReq convertToTPipeConsensusTransferReq(
+      String fileName,
+      long fileLength,
+      long pointCount,
+      Map<String, String> parameters,
+      TCommitId commitId,
+      TConsensusGroupId consensusGroupId,
+      ProgressIndex progressIndex,
+      int thisDataNodeId)
+      throws IOException {
 
     this.fileName = fileName;
     this.fileLength = fileLength;
     this.pointCount = pointCount;
+    this.parameters = parameters;
 
     this.commitId = commitId;
     this.consensusGroupId = consensusGroupId;
@@ -79,6 +111,15 @@ public abstract class PipeConsensusTransferFileSealReq
       ReadWriteIOUtils.write(fileName, outputStream);
       ReadWriteIOUtils.write(fileLength, outputStream);
       ReadWriteIOUtils.write(pointCount, outputStream);
+      // The parameters are appended only if present, so a request without parameters keeps the
+      // previous body and receivers read them only if the body has remaining bytes
+      if (!parameters.isEmpty()) {
+        ReadWriteIOUtils.write(parameters.size(), outputStream);
+        for (final Map.Entry<String, String> entry : parameters.entrySet()) {
+          ReadWriteIOUtils.write(entry.getKey(), outputStream);
+          ReadWriteIOUtils.write(entry.getValue(), outputStream);
+        }
+      }
       this.body = ByteBuffer.wrap(byteArrayOutputStream.getBuf(), 0, byteArrayOutputStream.size());
     }
     try (final PublicBAOS byteArrayOutputStream = new PublicBAOS();
@@ -97,6 +138,16 @@ public abstract class PipeConsensusTransferFileSealReq
     fileName = ReadWriteIOUtils.readString(req.body);
     fileLength = ReadWriteIOUtils.readLong(req.body);
     pointCount = ReadWriteIOUtils.readLong(req.body);
+
+    parameters = new HashMap<>();
+    if (req.body.hasRemaining()) {
+      final int size = ReadWriteIOUtils.readInt(req.body);
+      for (int i = 0; i < size; ++i) {
+        final String key = ReadWriteIOUtils.readString(req.body);
+        final String value = ReadWriteIOUtils.readString(req.body);
+        parameters.put(key, value);
+      }
+    }
 
     version = req.version;
     type = req.type;
@@ -123,6 +174,7 @@ public abstract class PipeConsensusTransferFileSealReq
     return fileName.equals(that.fileName)
         && fileLength == that.fileLength
         && pointCount == that.pointCount
+        && Objects.equals(parameters, that.parameters)
         && version == that.version
         && type == that.type
         && body.equals(that.body)
@@ -138,6 +190,7 @@ public abstract class PipeConsensusTransferFileSealReq
         fileName,
         fileLength,
         pointCount,
+        parameters,
         version,
         type,
         body,

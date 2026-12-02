@@ -156,6 +156,16 @@ public class ConfigNodeStartupCheck extends StartupChecks {
           "the SchemaRegion doesn't support org.apache.iotdb.consensus.iot.IoTConsensusV2");
     }
 
+    // AirReplication replicates the TsFiles of DataRegions, so it cannot serve SchemaRegions
+    if (ConsensusFactory.isAirReplication(CONF.getSchemaRegionConsensusProtocolClass())) {
+      throw new ConfigurationException(
+          "schema_region_consensus_protocol_class",
+          String.valueOf(CONF.getSchemaRegionConsensusProtocolClass()),
+          String.format(
+              "%s or %s", ConsensusFactory.SIMPLE_CONSENSUS, ConsensusFactory.RATIS_CONSENSUS),
+          "the SchemaRegion doesn't support " + ConsensusFactory.AIR_REPLICATION);
+    }
+
     // The leader distribution policy is limited
     if (!AbstractLeaderBalancer.GREEDY_POLICY.equals(CONF.getLeaderDistributionPolicy())
         && !AbstractLeaderBalancer.CFD_POLICY.equals(CONF.getLeaderDistributionPolicy())

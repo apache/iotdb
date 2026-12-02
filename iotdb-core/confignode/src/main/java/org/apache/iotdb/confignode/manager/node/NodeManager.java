@@ -164,8 +164,9 @@ public class NodeManager {
     final ConfigNodeConfig configNodeConfig = ConfigNodeDescriptor.getInstance().getConf();
     final CommonConfig commonConfig = CommonDescriptor.getInstance().getConfig();
     TGlobalConfig globalConfig = new TGlobalConfig();
+    // Send the configured class so that DataNodes know whether AIR replication is selected
     globalConfig.setDataRegionConsensusProtocolClass(
-        configNodeConfig.getDataRegionConsensusProtocolClass());
+        configNodeConfig.getConfiguredDataRegionConsensusProtocolClass());
     globalConfig.setSchemaRegionConsensusProtocolClass(
         configNodeConfig.getSchemaRegionConsensusProtocolClass());
     globalConfig.setSeriesPartitionSlotNum(configNodeConfig.getSeriesSlotNum());

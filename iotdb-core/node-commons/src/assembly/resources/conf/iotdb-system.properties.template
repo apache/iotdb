@@ -155,6 +155,7 @@ data_replication_factor=1
 # 2. org.apache.iotdb.consensus.iot.IoTConsensus
 # 3. org.apache.iotdb.consensus.ratis.RatisConsensus
 # 4. org.apache.iotdb.consensus.iot.IoTConsensusV2
+# 5. org.apache.iotdb.consensus.air.AirReplication   (IoTConsensusV2 in batch mode with the hybrid seal of AIR, see enable_air_hybrid_seal)
 # effectiveMode: first_start
 # Datatype: string
 data_region_consensus_protocol_class=org.apache.iotdb.consensus.iot.IoTConsensus
@@ -2039,6 +2040,40 @@ zombie_tsfile_writer_check_interval=300000
 # effectiveMode: restart
 # DataType: long
 zombie_tsfile_writer_threshold=600000
+
+####################
+### AIR Configuration
+####################
+
+# Whether data regions seal their time partitions by the hybrid seal of AIR. A time partition is sealed
+# once the largest timestamp written to the data region minus air_seal_grace_ms reaches the end of the
+# partition (watermark trigger), or once the wall-clock time reaches the end of the partition plus
+# air_seal_timeout_ms (timeout trigger). Writes that arrive after their partition has been sealed go to
+# the unsequence file of the partition, which is marked as holding late writes.
+# Always enabled when data_region_consensus_protocol_class is org.apache.iotdb.consensus.air.AirReplication.
+# For model training, set time_partition_interval to an integer multiple of the time span of a training batch.
+# effectiveMode: restart
+# Datatype: boolean
+enable_air_hybrid_seal=false
+
+# Grace period of the watermark trigger of the hybrid seal. It should cover the out-of-order delay of the writes.
+# time unit is milliseconds.
+# effectiveMode: restart
+# Datatype: long
+air_seal_grace_ms=1000
+
+# Timeout of the fallback trigger of the hybrid seal.
+# A negative value means twice the time partition interval, but no less than air_seal_grace_ms.
+# time unit is milliseconds.
+# effectiveMode: restart
+# Datatype: long
+air_seal_timeout_ms=-1
+
+# Interval between two seal checks of a data region.
+# time unit is milliseconds.
+# effectiveMode: restart
+# Datatype: long
+air_seal_check_interval_ms=1000
 
 ####################
 ### Procedure Configuration

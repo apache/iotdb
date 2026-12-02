@@ -99,6 +99,9 @@ import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.db.storageengine.buffer.BloomFilterCache;
 import org.apache.iotdb.db.storageengine.buffer.ChunkCache;
 import org.apache.iotdb.db.storageengine.buffer.TimeSeriesMetadataCache;
+import org.apache.iotdb.db.storageengine.dataregion.air.AirHybridSeal;
+import org.apache.iotdb.db.storageengine.dataregion.air.AirSealMetadata;
+import org.apache.iotdb.db.storageengine.dataregion.air.AirSealTrigger;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.recover.CompactionRecoverManager;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.AbstractCompactionTask;
@@ -356,6 +359,9 @@ public class DataRegion implements IDataRegionForQuery {
   private List<FlushListener> customFlushListeners = Collections.emptyList();
 
   private ILastFlushTimeMap lastFlushTimeMap;
+
+  /** State of AIR's hybrid seal, used only when it is enabled. Guarded by the insert lock. */
+  private final AirHybridSeal airHybridSeal = new AirHybridSeal();
 
   /**
    * Record the insertWriteLock in SG is being hold by which method, it will be empty string if no
@@ -733,6 +739,9 @@ public class DataRegion implements IDataRegionForQuery {
       for (TsFileResource resource : tsFileManager.getTsFileList(false)) {
         long partitionNum = resource.getTimePartition();
         updatePartitionFileVersion(partitionNum, resource.getVersion());
+      }
+      if (config.isEnableAirHybridSeal()) {
+        initAirHybridSealFromSealedFiles();
       }
     } catch (IOException e) {
       // signal wal recover manager to recover this region's files
@@ -1164,11 +1173,12 @@ public class DataRegion implements IDataRegionForQuery {
       // init map
       long timePartitionId = TimePartitionUtils.getTimePartitionId(insertRowNode.getTime());
       initFlushTimeMap(timePartitionId);
+      observeAirWriteTime(insertRowNode.getTime());
 
       boolean isSequence =
           config.isEnableSeparateData()
               && insertRowNode.getTime()
-                  > lastFlushTimeMap.getFlushedTime(timePartitionId, insertRowNode.getDeviceID());
+                  > getLastFlushTime(timePartitionId, insertRowNode.getDeviceID());
 
       // insert to sequence or unSequence file
       TsFileProcessor tsFileProcessor =
@@ -1192,9 +1202,15 @@ public class DataRegion implements IDataRegionForQuery {
   }
 
   private long getLastFlushTime(long timePartitionID, IDeviceID deviceID) {
-    return config.isEnableSeparateData()
-        ? lastFlushTimeMap.getFlushedTime(timePartitionID, deviceID)
-        : Long.MAX_VALUE;
+    if (!config.isEnableSeparateData()) {
+      return Long.MAX_VALUE;
+    }
+    // A partition sealed by AIR's hybrid seal accepts no more sequence data: every later write
+    // to it is late and goes to the unsequence file of the partition
+    if (isAirSealedPartition(timePartitionID)) {
+      return Long.MAX_VALUE;
+    }
+    return lastFlushTimeMap.getFlushedTime(timePartitionID, deviceID);
   }
 
   private void split(
@@ -1353,6 +1369,7 @@ public class DataRegion implements IDataRegionForQuery {
             ? insertTabletNode.checkTTL(results, getTTL(insertTabletNode))
             : 0;
     noFailure = loc == 0;
+    observeAirWriteTimes(insertTabletNode, loc);
     List<Pair<IDeviceID, Integer>> deviceEndOffsetPairs =
         insertTabletNode.splitByDevice(loc, insertTabletNode.getRowCount());
     int start = loc;
@@ -1783,6 +1800,10 @@ public class DataRegion implements IDataRegionForQuery {
           .updateAfterOpeningTsFileProcessor(
               new DataRegionId(Integer.parseInt(dataRegionIdString)), timeRangeId);
       res = newTsFileProcessor(sequence, timeRangeId);
+      if (!sequence && isAirSealedPartition(timeRangeId)) {
+        // opened after AIR's hybrid seal sealed the partition, so the file only gets late writes
+        res.getTsFileResource().setAirSealMetadata(AirSealMetadata.OPEN_LATE_WRITE_FILE);
+      }
       if (workSequenceTsFileProcessors.get(timeRangeId) == null
           && workUnsequenceTsFileProcessors.get(timeRangeId) == null) {
         WritingMetrics.getInstance().recordActiveTimePartitionCount(1);
@@ -2083,6 +2104,127 @@ public class DataRegion implements IDataRegionForQuery {
       writeUnlock();
     }
     WritingMetrics.getInstance().recordTimedFlushMemTableCount(count);
+  }
+
+  /**
+   * Seals the time partitions that satisfy a trigger of AIR's hybrid seal (see {@link
+   * AirHybridSeal}) by closing their working sequence and unsequence TsFiles; the replication of
+   * the data region then pushes the sealed files to the followers. Called periodically by the
+   * storage engine when the hybrid seal is enabled.
+   */
+  public void checkAirHybridSeal() {
+    if (!config.isEnableAirHybridSeal()) {
+      return;
+    }
+    writeLock("checkAirHybridSeal");
+    try {
+      if (deleted) {
+        return;
+      }
+      final long graceMs = config.getAirSealGraceMs();
+      final long grace = AirHybridSeal.toTimestampPrecision(graceMs);
+      final long timeout = AirHybridSeal.getTimeout(config.getAirSealTimeoutMs(), grace);
+      airHybridSeal.advanceSealFrontier(CommonDateTimeUtils.currentTime(), grace, timeout);
+      final long timeoutMs = CommonDateTimeUtils.convertIoTDBTimeToMillis(timeout);
+      sealAirPartitions(true, grace, graceMs, timeoutMs);
+      sealAirPartitions(false, grace, graceMs, timeoutMs);
+    } finally {
+      writeUnlock();
+    }
+  }
+
+  /**
+   * Closes the working TsFiles of the time partitions sealed by AIR's hybrid seal, after recording
+   * in each resource how the file was sealed.
+   */
+  private void sealAirPartitions(boolean sequence, long grace, long graceMs, long timeoutMs) {
+    final TreeMap<Long, TsFileProcessor> processors =
+        sequence ? workSequenceTsFileProcessors : workUnsequenceTsFileProcessors;
+    // the processors are ordered by time partition, and the sealed partitions come first
+    for (TsFileProcessor processor : new ArrayList<>(processors.values())) {
+      final long partitionEndTime = AirHybridSeal.getPartitionEndTime(processor.getTimeRangeId());
+      if (!airHybridSeal.isSealed(partitionEndTime)) {
+        break;
+      }
+      final AirSealTrigger trigger = airHybridSeal.getTrigger(partitionEndTime, grace);
+      final TsFileResource resource = processor.getTsFileResource();
+      final AirSealMetadata previous = resource.getAirSealMetadata();
+      resource.setAirSealMetadata(
+          new AirSealMetadata(
+              trigger, graceMs, timeoutMs, previous != null && previous.isLateWrite()));
+      logger.info(
+          "AIR hybrid seal: seal {} TsFile {} of time partition {} in database {}[{}] by the {} trigger",
+          sequence ? "sequence" : "unsequence",
+          resource.getTsFile().getName(),
+          processor.getTimeRangeId(),
+          databaseName,
+          dataRegionIdString,
+          trigger);
+      asyncCloseOneTsFileProcessor(sequence, processor);
+    }
+  }
+
+  /**
+   * Returns whether AIR's hybrid seal has sealed the time partition. A sealed partition accepts no
+   * more sequence data: every later write to it is late and goes to its unsequence file.
+   */
+  private boolean isAirSealedPartition(long timePartitionId) {
+    return config.isEnableAirHybridSeal()
+        && airHybridSeal.isSealed(AirHybridSeal.getPartitionEndTime(timePartitionId));
+  }
+
+  /** Takes the timestamp of a write into account for AIR's hybrid seal. */
+  private void observeAirWriteTime(long time) {
+    if (config.isEnableAirHybridSeal()) {
+      airHybridSeal.observe(time);
+    }
+  }
+
+  /** Takes the timestamps of the tablet rows from {@code start} on into account. */
+  private void observeAirWriteTimes(InsertTabletNode insertTabletNode, int start) {
+    if (!config.isEnableAirHybridSeal()) {
+      return;
+    }
+    final long[] times = insertTabletNode.getTimes();
+    for (int i = start; i < insertTabletNode.getRowCount(); i++) {
+      airHybridSeal.observe(times[i]);
+    }
+  }
+
+  /** Takes the end time of a sealed TsFile into account for AIR's hybrid seal. */
+  private void observeAirSealedFile(TsFileResource resource) {
+    if (config.isEnableAirHybridSeal()) {
+      airHybridSeal.observe(resource.getFileEndTime());
+    }
+  }
+
+  /**
+   * Initializes AIR's hybrid seal after recovery. T_max starts from the maximum end time among the
+   * local sealed TsFiles, a lower bound of the largest timestamp the region has observed, so it can
+   * only delay watermark seals. The seal frontier is computed right away, so that the partitions
+   * sealed before the restart stay sealed.
+   */
+  private void initAirHybridSealFromSealedFiles() {
+    for (TsFileResource resource : tsFileManager.getTsFileList(true)) {
+      if (resource.isClosed()) {
+        observeAirSealedFile(resource);
+      }
+    }
+    for (TsFileResource resource : tsFileManager.getTsFileList(false)) {
+      if (resource.isClosed()) {
+        observeAirSealedFile(resource);
+      }
+    }
+    final long grace = AirHybridSeal.toTimestampPrecision(config.getAirSealGraceMs());
+    airHybridSeal.advanceSealFrontier(
+        CommonDateTimeUtils.currentTime(),
+        grace,
+        AirHybridSeal.getTimeout(config.getAirSealTimeoutMs(), grace));
+    logger.info(
+        "AIR hybrid seal of database {}[{}] starts from T_max {}, the maximum end time of the sealed TsFiles",
+        databaseName,
+        dataRegionIdString,
+        airHybridSeal.getMaxTime());
   }
 
   /** This method will be blocked until all tsfile processors are closed. */
@@ -3864,6 +4006,9 @@ public class DataRegion implements IDataRegionForQuery {
       }
 
       onTsFileLoaded(newTsFileResource, isFromConsensus, lastReader);
+      // A replica takes the sealed files it receives into account for AIR's hybrid seal, so
+      // that it resumes sealing from the maximum end time among them once it becomes the leader
+      observeAirSealedFile(newTsFileResource);
       logger.info("TsFile {} is successfully loaded in unsequence list.", newFileName);
     } catch (final DiskSpaceInsufficientException e) {
       logger.error(
@@ -4336,6 +4481,7 @@ public class DataRegion implements IDataRegionForQuery {
         }
         // init map
         long timePartitionId = TimePartitionUtils.getTimePartitionId(insertRowNode.getTime());
+        observeAirWriteTime(insertRowNode.getTime());
 
         if (config.isEnableSeparateData()
             && !lastFlushTimeMap.checkAndCreateFlushedTimePartition(timePartitionId, true)) {
@@ -4352,7 +4498,7 @@ public class DataRegion implements IDataRegionForQuery {
         boolean isSequence =
             config.isEnableSeparateData()
                 && insertRowNode.getTime()
-                    > lastFlushTimeMap.getFlushedTime(timePartitionId, insertRowNode.getDeviceID());
+                    > getLastFlushTime(timePartitionId, insertRowNode.getDeviceID());
         TsFileProcessor tsFileProcessor = getOrCreateTsFileProcessor(timePartitionId, isSequence);
         if (tsFileProcessor == null) {
           continue;
@@ -4454,6 +4600,7 @@ public class DataRegion implements IDataRegionForQuery {
         }
         // init map
         timePartitionIds[i] = TimePartitionUtils.getTimePartitionId(insertRowNode.getTime());
+        observeAirWriteTime(insertRowNode.getTime());
 
         if (config.isEnableSeparateData()
             && !lastFlushTimeMap.checkAndCreateFlushedTimePartition(timePartitionIds[i], true)) {
@@ -4469,8 +4616,7 @@ public class DataRegion implements IDataRegionForQuery {
         areSequence[i] =
             config.isEnableSeparateData()
                 && insertRowNode.getTime()
-                    > lastFlushTimeMap.getFlushedTime(
-                        timePartitionIds[i], insertRowNode.getDeviceID());
+                    > getLastFlushTime(timePartitionIds[i], insertRowNode.getDeviceID());
       }
       long[] infoForMetrics = new long[5];
       // infoForMetrics[0]: CreateMemtableBlockTimeCost

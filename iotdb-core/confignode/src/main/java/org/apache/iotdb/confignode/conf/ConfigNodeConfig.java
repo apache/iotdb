@@ -77,6 +77,13 @@ public class ConfigNodeConfig {
   /** Data region consensus protocol. */
   private String dataRegionConsensusProtocolClass = ConsensusFactory.IOT_CONSENSUS;
 
+  /**
+   * Whether the data region consensus protocol is configured as AIR replication ({@link
+   * ConsensusFactory#AIR_REPLICATION}), which is normalized to IoTConsensusV2, see {@link
+   * #setDataRegionConsensusProtocolClass(String)}.
+   */
+  private boolean airReplication = false;
+
   /** Default number of DataRegion replicas. */
   private int dataReplicationFactor = 1;
 
@@ -526,8 +533,26 @@ public class ConfigNodeConfig {
     return dataRegionConsensusProtocolClass;
   }
 
+  /**
+   * Sets the data region consensus protocol class. AIR replication runs IoTConsensusV2, so it is
+   * stored as {@link ConsensusFactory#IOT_CONSENSUS_V2} and region management treats it as
+   * IoTConsensusV2. {@link #getConfiguredDataRegionConsensusProtocolClass()} keeps the AIR class
+   * name, which is sent to the DataNodes and compared between ConfigNodes.
+   */
   public void setDataRegionConsensusProtocolClass(String dataRegionConsensusProtocolClass) {
-    this.dataRegionConsensusProtocolClass = dataRegionConsensusProtocolClass;
+    this.airReplication = ConsensusFactory.isAirReplication(dataRegionConsensusProtocolClass);
+    this.dataRegionConsensusProtocolClass =
+        ConsensusFactory.normalizeDataRegionConsensusProtocolClass(
+            dataRegionConsensusProtocolClass);
+  }
+
+  /** Returns the data region consensus protocol class as configured, i.e., before normalization. */
+  public String getConfiguredDataRegionConsensusProtocolClass() {
+    return airReplication ? ConsensusFactory.AIR_REPLICATION : dataRegionConsensusProtocolClass;
+  }
+
+  public boolean isAirReplication() {
+    return airReplication;
   }
 
   public int getDataRegionPerDataNode() {
