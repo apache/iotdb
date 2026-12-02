@@ -38,6 +38,8 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
 public class IoTDBDataBackToolTest {
@@ -48,11 +50,13 @@ public class IoTDBDataBackToolTest {
 
   private Path home;
   private Path backup;
+  private Path log;
 
   @Before
   public void setUp() throws IOException {
     home = temporaryFolder.newFolder("home").toPath();
     backup = temporaryFolder.getRoot().toPath().resolve("backup");
+    log = temporaryFolder.getRoot().toPath().resolve("backup-output.log");
     Files.createDirectory(home.resolve("conf"));
     Files.createDirectory(home.resolve("logs"));
   }
@@ -143,6 +147,32 @@ public class IoTDBDataBackToolTest {
         "system", Files.readString(Path.of(restored.getProperty("dn_system_dir"), "sample")));
   }
 
+  @Test
+  public void testMissingConfigurationStopsBackup() throws Exception {
+    assertBackupFailsBeforeCreatingTarget();
+  }
+
+  @Test
+  public void testMalformedConfigurationStopsBackup() throws Exception {
+    Path external = temporaryFolder.newFolder("external").toPath();
+    writeSequenceFile(external, "external data");
+    Properties properties = new Properties();
+    properties.setProperty("dn_data_dirs", external.toString());
+    try (Writer writer =
+        Files.newBufferedWriter(home.resolve("conf").resolve(CommonConfig.SYSTEM_CONFIG_NAME))) {
+      writer.write("broken=\\uZZZZ\n");
+      properties.store(writer, null);
+    }
+
+    assertBackupFailsBeforeCreatingTarget();
+  }
+
+  private void assertBackupFailsBeforeCreatingTarget() throws Exception {
+    int exitCode = runBackupProcess();
+    assertNotEquals(Files.readString(log), 0, exitCode);
+    assertFalse(Files.exists(backup));
+  }
+
   private static void writeSample(Path directory, String value) throws IOException {
     Files.writeString(Files.createDirectory(directory).resolve("sample"), value);
   }
@@ -167,7 +197,17 @@ public class IoTDBDataBackToolTest {
       properties.store(writer, null);
     }
 
-    Path log = temporaryFolder.getRoot().toPath().resolve("backup-output.log");
+    int exitCode = runBackupProcess(targetOptions);
+    assertEquals(Files.readString(log), 0, exitCode);
+    Properties restored = new Properties();
+    Path restoredConfig = backup.resolve("conf").resolve(config.getFileName());
+    try (Reader reader = Files.newBufferedReader(restoredConfig)) {
+      restored.load(reader);
+    }
+    return restored;
+  }
+
+  private int runBackupProcess(String... targetOptions) throws Exception {
     String java = File.separatorChar == '\\' ? "java.exe" : "java";
     ProcessBuilder builder =
         new ProcessBuilder(
@@ -189,16 +229,9 @@ public class IoTDBDataBackToolTest {
     Process process = builder.start();
     try {
       assertTrue(process.waitFor(60, TimeUnit.SECONDS));
-      assertEquals(Files.readString(log), 0, process.exitValue());
+      return process.exitValue();
     } finally {
       process.destroyForcibly();
     }
-
-    Properties restored = new Properties();
-    Path restoredConfig = backup.resolve("conf").resolve(config.getFileName());
-    try (Reader reader = Files.newBufferedReader(restoredConfig)) {
-      restored.load(reader);
-    }
-    return restored;
   }
 }

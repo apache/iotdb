@@ -33,6 +33,7 @@ import org.slf4j.LoggerFactory;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -204,7 +205,7 @@ public class IoTDBDataBackTool {
         if (!targetDir.exists()) {
           targetDir.mkdirs();
         }
-        countConfigNodeFile(targetDirString.toString(), copyMap, cnMapProperties);
+        countConfigNodeFile(properties, targetDirString.toString(), copyMap, cnMapProperties);
         countNodeBack(targetDirString.toString(), copyMap);
         for (Map.Entry<String, String> entry : copyMap.entrySet()) {
           countFiles(entry.getKey());
@@ -219,7 +220,8 @@ public class IoTDBDataBackTool {
                 + CommonConfig.SYSTEM_CONFIG_NAME,
             cnMapProperties);
       } else if (nodeTypeParam.equalsIgnoreCase("datanode")) {
-        countDataNodeFile(targetDirString.toString(), copyMap, dnDataDirsMap, dnMapProperties);
+        countDataNodeFile(
+            properties, targetDirString.toString(), copyMap, dnDataDirsMap, dnMapProperties);
         countNodeBack(targetDirString.toString(), copyMap);
         checkQuickMode(dnDataDirsMap);
         if (!targetDir.exists()) {
@@ -241,8 +243,9 @@ public class IoTDBDataBackTool {
                 + CommonConfig.SYSTEM_CONFIG_NAME,
             dnMapProperties);
       } else if (nodeTypeParam.equalsIgnoreCase("all") || nodeTypeParam.isEmpty()) {
-        countConfigNodeFile(targetDirString.toString(), copyMap, cnMapProperties);
-        countDataNodeFile(targetDirString.toString(), copyMap, dnDataDirsMap, dnMapProperties);
+        countConfigNodeFile(properties, targetDirString.toString(), copyMap, cnMapProperties);
+        countDataNodeFile(
+            properties, targetDirString.toString(), copyMap, dnDataDirsMap, dnMapProperties);
         countNodeBack(targetDirString.toString(), copyMap);
         checkQuickMode(dnDataDirsMap);
         if (!targetDir.exists()) {
@@ -282,7 +285,7 @@ public class IoTDBDataBackTool {
       }
 
       if (nodeTypeParam.equalsIgnoreCase("confignode")) {
-        countConfigNodeFile(targetDirString.toString(), copyMap, cnMapProperties);
+        countConfigNodeFile(properties, targetDirString.toString(), copyMap, cnMapProperties);
         countNodeBack(targetDirString.toString(), copyMap);
         for (Map.Entry<String, String> entry : copyMap.entrySet()) {
           countFiles(entry.getKey());
@@ -298,7 +301,8 @@ public class IoTDBDataBackTool {
             cnMapProperties);
       } else if (nodeTypeParam.equalsIgnoreCase("datanode")) {
         countNodeBack(targetDirString.toString(), copyMap);
-        countDataNodeFile(targetDirString.toString(), copyMap, dnDataDirsMap, dnMapProperties);
+        countDataNodeFile(
+            properties, targetDirString.toString(), copyMap, dnDataDirsMap, dnMapProperties);
 
         for (Map.Entry<String, String> entry : copyMap.entrySet()) {
           countFiles(entry.getKey());
@@ -318,8 +322,9 @@ public class IoTDBDataBackTool {
             dnMapProperties);
       } else if (nodeTypeParam.equalsIgnoreCase("all") || nodeTypeParam.isEmpty()) {
         countNodeBack(targetDirString.toString(), copyMap);
-        countConfigNodeFile(targetDirString.toString(), copyMap, cnMapProperties);
-        countDataNodeFile(targetDirString.toString(), copyMap, dnDataDirsMap, dnMapProperties);
+        countConfigNodeFile(properties, targetDirString.toString(), copyMap, cnMapProperties);
+        countDataNodeFile(
+            properties, targetDirString.toString(), copyMap, dnDataDirsMap, dnMapProperties);
         for (Map.Entry<String, String> entry : copyMap.entrySet()) {
           countFiles(entry.getKey());
         }
@@ -449,9 +454,6 @@ public class IoTDBDataBackTool {
 
   private static void countNodeBack(String targetDirString, Map<String, String> copyMap) {
     File sourceDir = new File(sourcePath);
-    Properties properties = getProperties(CommonConfig.SYSTEM_CONFIG_NAME);
-    initDataNodeProperties(properties);
-    initConfigNodeProperties(properties);
 
     copyMap.put(
         sourceDir.getAbsolutePath() + File.separatorChar + ".env",
@@ -495,13 +497,11 @@ public class IoTDBDataBackTool {
   }
 
   private static void countDataNodeFile(
+      Properties dataProperties,
       String targetDirString,
       Map<String, String> copyMap,
       Map<String, String> dnDataDirsMap,
       Map<String, String> dnMapProperties) {
-    Properties dataProperties = getProperties(CommonConfig.SYSTEM_CONFIG_NAME);
-    initDataNodeProperties(dataProperties);
-
     String dnSystemDir = dataProperties.getProperty("dn_system_dir");
     String dnConsensusDir = dataProperties.getProperty("dn_consensus_dir");
 
@@ -607,10 +607,10 @@ public class IoTDBDataBackTool {
   }
 
   private static void countConfigNodeFile(
-      String targetDirString, Map<String, String> copyMap, Map<String, String> cnMapProperties) {
-    Properties configProperties = getProperties(CommonConfig.SYSTEM_CONFIG_NAME);
-    initConfigNodeProperties(configProperties);
-
+      Properties configProperties,
+      String targetDirString,
+      Map<String, String> copyMap,
+      Map<String, String> cnMapProperties) {
     String bakCnSystemDir = targetDirString + File.separatorChar + DEFAULT_CN_SYSTEM_DIR;
     String bakCnConsensusDir = targetDirString + File.separatorChar + DEFAULT_CN_CONSENSUS_DIR;
 
@@ -906,18 +906,21 @@ public class IoTDBDataBackTool {
     }
   }
 
-  private static Properties getProperties(String configName) {
+  private static Properties getProperties(String configName) throws IOException {
     URL url = IoTDBDescriptor.getPropsUrl(configName);
-    Properties properties = new TrimProperties();
-    if (url != null) {
-      try (InputStream inputStream = url.openStream()) {
-        LOGGER.info(CliMessages.START_READ_CONFIG, url);
-        properties.load(new InputStreamReader(inputStream, StandardCharsets.UTF_8));
-      } catch (Exception e) {
-        LOGGER.error(CliMessages.READ_CONFIG_ERROR, url, e);
-      }
+    if (url == null) {
+      LOGGER.error(CliMessages.READ_CONFIG_ERROR, configName);
+      throw new FileNotFoundException(configName);
     }
-    return properties;
+    try (InputStream inputStream = url.openStream()) {
+      LOGGER.info(CliMessages.START_READ_CONFIG, url);
+      Properties properties = new TrimProperties();
+      properties.load(new InputStreamReader(inputStream, StandardCharsets.UTF_8));
+      return properties;
+    } catch (IOException | IllegalArgumentException e) {
+      LOGGER.error(CliMessages.READ_CONFIG_ERROR, url, e);
+      throw e;
+    }
   }
 
   private static boolean filesAreEqual(Path file1, Path file2) throws IOException {
