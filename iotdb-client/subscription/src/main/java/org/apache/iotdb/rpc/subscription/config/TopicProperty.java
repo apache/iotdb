@@ -43,6 +43,7 @@ public enum TopicProperty {
   RETENTION_MS(TopicConstant.RETENTION_MS_KEY, false),
   RETAIN_PROGRESS_AFTER_UNSUBSCRIBE(TopicConstant.RETAIN_PROGRESS_AFTER_UNSUBSCRIBE_KEY, false),
   MODE(TopicConstant.MODE_KEY, false),
+  REALTIME_MODE(TopicConstant.REALTIME_MODE_KEY, false),
   ORDER_MODE(TopicConstant.ORDER_MODE_KEY, false),
   FORMAT(TopicConstant.FORMAT_KEY, false),
   RECYCLE_UNCOMMITTED_EVENT_INTERVAL_MS(
@@ -82,9 +83,58 @@ public enum TopicProperty {
     return key == null ? null : PROPERTIES_BY_KEY.get(key.trim().toLowerCase(Locale.ROOT));
   }
 
-  /** Canonicalize built-in keys while preserving extension keys and all values verbatim. */
+  public static Map<String, String> normalizeAttributes(final Map<String, String> attributes) {
+    final Map<String, String> normalizedAttributes = new HashMap<>();
+    if (attributes == null) {
+      return normalizedAttributes;
+    }
+    attributes.forEach(
+        (key, value) -> {
+          final TopicProperty property = fromKey(key);
+          normalizedAttributes.put(
+              property == null ? key : property.key, property == null ? value : trim(value));
+        });
+    return normalizedAttributes;
+  }
+
+  public static void replaceNowTimeValues(
+      final Map<String, String> attributes, final String currentTime) {
+    attributes.replaceAll(
+        (key, value) -> {
+          final TopicProperty property = fromKey(key);
+          return value != null
+                  && TopicConstant.NOW_TIME_VALUE.equalsIgnoreCase(value.trim())
+                  && (property == START_TIME || property == END_TIME)
+              ? currentTime
+              : value;
+        });
+  }
+
+  public static boolean containsAttribute(
+      final Map<String, String> attributes, final String expectedKey) {
+    return attributes.keySet().stream()
+        .filter(key -> key != null)
+        .anyMatch(key -> expectedKey.equalsIgnoreCase(key.trim()));
+  }
+
+  public static String getAttributeValue(
+      final Map<String, String> attributes, final String expectedKey, final String defaultValue) {
+    return attributes.entrySet().stream()
+        .filter(entry -> entry.getKey() != null)
+        .filter(entry -> expectedKey.equalsIgnoreCase(entry.getKey().trim()))
+        .map(Map.Entry::getValue)
+        .filter(value -> value != null)
+        .map(String::trim)
+        .findFirst()
+        .orElse(defaultValue);
+  }
+
   public static String canonicalizeKey(final String key) {
     final TopicProperty property = fromKey(key);
     return property == null ? key : property.getKey();
+  }
+
+  private static String trim(final String value) {
+    return value == null ? null : value.trim();
   }
 }

@@ -31,13 +31,14 @@ public class PipeDescriptor {
 
   public static void loadPipeProps(
       CommonConfig config, TrimProperties properties, boolean isHotModify) throws IOException {
+    CommonConfig defaultConfig = isHotModify ? CommonConfig.createDefaultConfig() : config;
     if (!isHotModify) {
       loadPipeStaticConfig(config, properties);
     }
 
-    loadPipeInternalConfig(config, properties);
+    loadPipeInternalConfig(config, properties, defaultConfig);
 
-    loadPipeExternalConfig(config, properties, isHotModify);
+    loadPipeExternalConfig(config, properties, isHotModify, defaultConfig);
   }
 
   public static void loadPipeStaticConfig(CommonConfig config, TrimProperties properties) {
@@ -191,88 +192,97 @@ public class PipeDescriptor {
   }
 
   public static void loadPipeInternalConfig(CommonConfig config, TrimProperties properties) {
+    loadPipeInternalConfig(config, properties, config);
+  }
+
+  private static void loadPipeInternalConfig(
+      CommonConfig config, TrimProperties properties, CommonConfig defaultConfig) {
     config.setPipeFileReceiverFsyncEnabled(
         Boolean.parseBoolean(
             properties.getProperty(
                 "pipe_file_receiver_fsync_enabled",
-                Boolean.toString(config.getPipeFileReceiverFsyncEnabled()))));
+                Boolean.toString(defaultConfig.getPipeFileReceiverFsyncEnabled()))));
 
     config.setPipeDataStructureTabletRowSize(
         Integer.parseInt(
             properties.getProperty(
                 "pipe_data_structure_tablet_row_size",
-                String.valueOf(config.getPipeDataStructureTabletRowSize()))));
+                String.valueOf(defaultConfig.getPipeDataStructureTabletRowSize()))));
     config.setPipeDataStructureTabletSizeInBytes(
         Integer.parseInt(
             properties.getProperty(
                 "pipe_data_structure_tablet_size_in_bytes",
-                String.valueOf(config.getPipeDataStructureTabletSizeInBytes()))));
+                String.valueOf(defaultConfig.getPipeDataStructureTabletSizeInBytes()))));
     config.setPipeDataStructureTabletMemoryBlockAllocationRejectThreshold(
         Double.parseDouble(
             properties.getProperty(
                 "pipe_data_structure_tablet_memory_block_allocation_reject_threshold",
                 String.valueOf(
-                    config.getPipeDataStructureTabletMemoryBlockAllocationRejectThreshold()))));
+                    defaultConfig
+                        .getPipeDataStructureTabletMemoryBlockAllocationRejectThreshold()))));
     config.setPipeDataStructureTsFileMemoryBlockAllocationRejectThreshold(
         Double.parseDouble(
             properties.getProperty(
                 "pipe_data_structure_ts_file_memory_block_allocation_reject_threshold",
                 String.valueOf(
-                    config.getPipeDataStructureTsFileMemoryBlockAllocationRejectThreshold()))));
+                    defaultConfig
+                        .getPipeDataStructureTsFileMemoryBlockAllocationRejectThreshold()))));
     config.setPipeTotalFloatingMemoryProportion(
         Double.parseDouble(
             properties.getProperty(
                 "pipe_total_floating_memory_proportion",
-                String.valueOf(config.getPipeTotalFloatingMemoryProportion()))));
+                String.valueOf(defaultConfig.getPipeTotalFloatingMemoryProportion()))));
 
     config.setIsPipeEnableMemoryChecked(
         Boolean.parseBoolean(
             properties.getProperty(
-                "pipe_enable_memory_checked", String.valueOf(config.isPipeEnableMemoryChecked()))));
+                "pipe_enable_memory_checked",
+                String.valueOf(defaultConfig.isPipeEnableMemoryChecked()))));
     config.setPipeInsertNodeQueueMemory(
         Long.parseLong(
             properties.getProperty(
                 "pipe_insert_node_queue_memory",
-                String.valueOf(config.getPipeInsertNodeQueueMemory()))));
+                String.valueOf(defaultConfig.getPipeInsertNodeQueueMemory()))));
     config.setPipeTsFileParserMemory(
         Long.parseLong(
             properties.getProperty(
-                "pipe_tsfile_parser_memory", String.valueOf(config.getPipeTsFileParserMemory()))));
+                "pipe_tsfile_parser_memory",
+                String.valueOf(defaultConfig.getPipeTsFileParserMemory()))));
     config.setPipeTsFileParserInFlightMaxNum(
         Integer.parseInt(
             properties.getProperty(
                 "pipe_tsfile_parser_in_flight_max_num",
-                String.valueOf(config.getPipeTsFileParserInFlightMaxNum()))));
+                String.valueOf(defaultConfig.getPipeTsFileParserInFlightMaxNum()))));
     config.setPipeTsFileParserInFlightMaxNumPerPipeRegion(
         Integer.parseInt(
             properties.getProperty(
                 "pipe_tsfile_parser_in_flight_max_num_per_pipe_region",
-                String.valueOf(config.getPipeTsFileParserInFlightMaxNumPerPipeRegion()))));
+                String.valueOf(defaultConfig.getPipeTsFileParserInFlightMaxNumPerPipeRegion()))));
     config.setPipeSinkBatchMemoryInsertNode(
         Long.parseLong(
             properties.getProperty(
                 "pipe_sink_batch_memory_insert_node",
-                String.valueOf(config.getPipeSinkBatchMemoryInsertNode()))));
+                String.valueOf(defaultConfig.getPipeSinkBatchMemoryInsertNode()))));
     config.setPipeSinkBatchMemoryTsFile(
         Long.parseLong(
             properties.getProperty(
                 "pipe_sink_batch_memory_ts_file",
-                String.valueOf(config.getPipeSinkBatchMemoryTsFile()))));
+                String.valueOf(defaultConfig.getPipeSinkBatchMemoryTsFile()))));
     config.setPipeSendTsFileReadBuffer(
         Long.parseLong(
             properties.getProperty(
                 "pipe_send_tsfile_read_buffer",
-                String.valueOf(config.getPipeSendTsFileReadBuffer()))));
+                String.valueOf(defaultConfig.getPipeSendTsFileReadBuffer()))));
     config.setPipeReservedMemoryPercentage(
         Double.parseDouble(
             properties.getProperty(
                 "pipe_reserved_memory_percentage",
-                String.valueOf(config.getPipeReservedMemoryPercentage()))));
+                String.valueOf(defaultConfig.getPipeReservedMemoryPercentage()))));
     config.setPipeMinimumReceiverMemory(
         Long.parseLong(
             properties.getProperty(
                 "pipe_minimum_receiver_memory",
-                String.valueOf(config.getPipeMinimumReceiverMemory()))));
+                String.valueOf(defaultConfig.getPipeMinimumReceiverMemory()))));
 
     config.setPipeRealTimeQueuePollTsFileThreshold(
         Integer.parseInt(
@@ -281,60 +291,63 @@ public class PipeDescriptor {
                 .orElse(
                     properties.getProperty(
                         "pipe_realtime_queue_poll_tsfile_threshold",
-                        String.valueOf(config.getPipeRealTimeQueuePollTsFileThreshold())))));
+                        String.valueOf(defaultConfig.getPipeRealTimeQueuePollTsFileThreshold())))));
     config.setPipeRealTimeQueuePollHistoricalTsFileThreshold(
         Integer.parseInt(
             properties.getProperty(
                 "pipe_realtime_queue_poll_historical_tsfile_threshold",
-                String.valueOf(config.getPipeRealTimeQueuePollHistoricalTsFileThreshold()))));
+                String.valueOf(
+                    defaultConfig.getPipeRealTimeQueuePollHistoricalTsFileThreshold()))));
     config.setPipeRealTimeQueueMaxWaitingTsFileSize(
         Integer.parseInt(
             properties.getProperty(
                 "pipe_realTime_queue_max_waiting_tsFile_size",
-                String.valueOf(config.getPipeRealTimeQueueMaxWaitingTsFileSize()))));
+                String.valueOf(defaultConfig.getPipeRealTimeQueueMaxWaitingTsFileSize()))));
     config.setPipeRealtimeForceDowngradingEnabled(
         Boolean.parseBoolean(
             properties.getProperty(
                 "pipe_realtime_force_downgrading_enabled",
-                String.valueOf(config.getPipeRealtimeForceDowngradingEnabled()))));
+                String.valueOf(defaultConfig.getPipeRealtimeForceDowngradingEnabled()))));
     config.setPipeRealtimeForceDowngradingProportion(
         Double.parseDouble(
             properties.getProperty(
                 "pipe_realtime_force_downgrading_proportion",
-                String.valueOf(config.getPipeRealtimeForceDowngradingProportion()))));
+                String.valueOf(defaultConfig.getPipeRealtimeForceDowngradingProportion()))));
     config.setPipeSubtaskExecutorBasicCheckPointIntervalByConsumedEventCount(
         Integer.parseInt(
             properties.getProperty(
                 "pipe_subtask_executor_basic_check_point_interval_by_consumed_event_count",
                 String.valueOf(
-                    config.getPipeSubtaskExecutorBasicCheckPointIntervalByConsumedEventCount()))));
+                    defaultConfig
+                        .getPipeSubtaskExecutorBasicCheckPointIntervalByConsumedEventCount()))));
     config.setPipeSubtaskExecutorBasicCheckPointIntervalByTimeDuration(
         Long.parseLong(
             properties.getProperty(
                 "pipe_subtask_executor_basic_check_point_interval_by_time_duration",
                 String.valueOf(
-                    config.getPipeSubtaskExecutorBasicCheckPointIntervalByTimeDuration()))));
+                    defaultConfig.getPipeSubtaskExecutorBasicCheckPointIntervalByTimeDuration()))));
     config.setPipeSubtaskExecutorPendingQueueMaxBlockingTimeMs(
         Long.parseLong(
             properties.getProperty(
                 "pipe_subtask_executor_pending_queue_max_blocking_time_ms",
-                String.valueOf(config.getPipeSubtaskExecutorPendingQueueMaxBlockingTimeMs()))));
+                String.valueOf(
+                    defaultConfig.getPipeSubtaskExecutorPendingQueueMaxBlockingTimeMs()))));
     config.setPipeRetryLocallyForParallelOrUserConflict(
         Boolean.parseBoolean(
             properties.getProperty(
                 "pipe_retry_locally_for_user_conflict",
-                String.valueOf(config.isPipeRetryLocallyForParallelOrUserConflict()))));
+                String.valueOf(defaultConfig.isPipeRetryLocallyForParallelOrUserConflict()))));
 
     config.setPipeSinkSubtaskSleepIntervalInitMs(
         Long.parseLong(
             properties.getProperty(
                 "pipe_sink_subtask_sleep_interval_init_ms",
-                String.valueOf(config.getPipeSinkSubtaskSleepIntervalInitMs()))));
+                String.valueOf(defaultConfig.getPipeSinkSubtaskSleepIntervalInitMs()))));
     config.setPipeSinkSubtaskSleepIntervalMaxMs(
         Long.parseLong(
             properties.getProperty(
                 "pipe_sink_subtask_sleep_interval_max_ms",
-                String.valueOf(config.getPipeSinkSubtaskSleepIntervalMaxMs()))));
+                String.valueOf(defaultConfig.getPipeSinkSubtaskSleepIntervalMaxMs()))));
 
     config.setPipeSourceAssignerDisruptorRingBufferSize(
         Integer.parseInt(
@@ -343,7 +356,8 @@ public class PipeDescriptor {
                 .orElse(
                     properties.getProperty(
                         "pipe_extractor_assigner_disruptor_ring_buffer_size",
-                        String.valueOf(config.getPipeSourceAssignerDisruptorRingBufferSize())))));
+                        String.valueOf(
+                            defaultConfig.getPipeSourceAssignerDisruptorRingBufferSize())))));
     config.setPipeSourceAssignerDisruptorRingBufferEntrySizeInBytes( // 1MB
         Integer.parseInt(
             Optional.ofNullable(
@@ -353,7 +367,8 @@ public class PipeDescriptor {
                     properties.getProperty(
                         "pipe_extractor_assigner_disruptor_ring_buffer_entry_size_in_bytes",
                         String.valueOf(
-                            config.getPipeSourceAssignerDisruptorRingBufferEntrySizeInBytes())))));
+                            defaultConfig
+                                .getPipeSourceAssignerDisruptorRingBufferEntrySizeInBytes())))));
 
     config.setPipeSinkHandshakeTimeoutMs(
         Long.parseLong(
@@ -361,35 +376,36 @@ public class PipeDescriptor {
                 .orElse(
                     properties.getProperty(
                         "pipe_connector_handshake_timeout_ms",
-                        String.valueOf(config.getPipeSinkHandshakeTimeoutMs())))));
+                        String.valueOf(defaultConfig.getPipeSinkHandshakeTimeoutMs())))));
     config.setPipeAirGapSinkTabletTimeoutMs(
         Long.parseLong(
             Optional.ofNullable(properties.getProperty("pipe_air_gap_sink_tablet_timeout_ms"))
                 .orElse(
                     properties.getProperty(
                         "pipe_air_gap_connector_tablet_timeout_ms",
-                        String.valueOf(config.getPipeAirGapSinkTabletTimeoutMs())))));
+                        String.valueOf(defaultConfig.getPipeAirGapSinkTabletTimeoutMs())))));
     config.setPipeSinkReadFileBufferSize(
         Integer.parseInt(
             Optional.ofNullable(properties.getProperty("pipe_sink_read_file_buffer_size"))
                 .orElse(
                     properties.getProperty(
                         "pipe_connector_read_file_buffer_size",
-                        String.valueOf(config.getPipeSinkReadFileBufferSize())))));
+                        String.valueOf(defaultConfig.getPipeSinkReadFileBufferSize())))));
     config.setIsPipeSinkReadFileBufferMemoryControlEnabled(
         Boolean.parseBoolean(
             Optional.ofNullable(properties.getProperty("pipe_sink_read_file_buffer_memory_control"))
                 .orElse(
                     properties.getProperty(
                         "pipe_connector_read_file_buffer_memory_control",
-                        String.valueOf(config.isPipeSinkReadFileBufferMemoryControlEnabled())))));
+                        String.valueOf(
+                            defaultConfig.isPipeSinkReadFileBufferMemoryControlEnabled())))));
     config.setPipeSinkRetryIntervalMs(
         Long.parseLong(
             Optional.ofNullable(properties.getProperty("pipe_sink_retry_interval_ms"))
                 .orElse(
                     properties.getProperty(
                         "pipe_connector_retry_interval_ms",
-                        String.valueOf(config.getPipeSinkRetryIntervalMs())))));
+                        String.valueOf(defaultConfig.getPipeSinkRetryIntervalMs())))));
     config.setPipeSinkRetryLocallyForConnectionError(
         Boolean.parseBoolean(
             Optional.ofNullable(
@@ -397,14 +413,15 @@ public class PipeDescriptor {
                 .orElse(
                     properties.getProperty(
                         "pipe_connector_retry_locally_for_connection_error",
-                        String.valueOf(config.isPipeSinkRetryLocallyForConnectionError())))));
+                        String.valueOf(
+                            defaultConfig.isPipeSinkRetryLocallyForConnectionError())))));
     config.setPipeSinkRPCThriftCompressionEnabled(
         Boolean.parseBoolean(
             Optional.ofNullable(properties.getProperty("pipe_sink_rpc_thrift_compression_enabled"))
                 .orElse(
                     properties.getProperty(
                         "pipe_connector_rpc_thrift_compression_enabled",
-                        String.valueOf(config.isPipeSinkRPCThriftCompressionEnabled())))));
+                        String.valueOf(defaultConfig.isPipeSinkRPCThriftCompressionEnabled())))));
     config.setPipeAsyncSinkMaxRetryExecutionTimeMsPerCall(
         Long.parseLong(
             Optional.ofNullable(
@@ -412,21 +429,22 @@ public class PipeDescriptor {
                 .orElse(
                     properties.getProperty(
                         "pipe_async_connector_max_retry_execution_time_ms_per_call",
-                        String.valueOf(config.getPipeAsyncSinkMaxRetryExecutionTimeMsPerCall())))));
+                        String.valueOf(
+                            defaultConfig.getPipeAsyncSinkMaxRetryExecutionTimeMsPerCall())))));
     config.setPipeAsyncSinkRetryMaxDurationMs(
         Long.parseLong(
             Optional.ofNullable(properties.getProperty("pipe_async_sink_retry_max_duration_ms"))
                 .orElse(
                     properties.getProperty(
                         "pipe_async_connector_retry_max_duration_ms",
-                        String.valueOf(config.getPipeAsyncSinkRetryMaxDurationMs())))));
+                        String.valueOf(defaultConfig.getPipeAsyncSinkRetryMaxDurationMs())))));
     config.setPipeAsyncSinkRetryProbeIntervalMs(
         Long.parseLong(
             Optional.ofNullable(properties.getProperty("pipe_async_sink_retry_probe_interval_ms"))
                 .orElse(
                     properties.getProperty(
                         "pipe_async_connector_retry_probe_interval_ms",
-                        String.valueOf(config.getPipeAsyncSinkRetryProbeIntervalMs())))));
+                        String.valueOf(defaultConfig.getPipeAsyncSinkRetryProbeIntervalMs())))));
     config.setPipeAsyncSinkForcedRetryTsFileEventQueueSize(
         Integer.parseInt(
             Optional.ofNullable(
@@ -435,7 +453,7 @@ public class PipeDescriptor {
                     properties.getProperty(
                         "pipe_async_connector_forced_retry_tsfile_event_queue_size",
                         String.valueOf(
-                            config.getPipeAsyncSinkForcedRetryTsFileEventQueueSize())))));
+                            defaultConfig.getPipeAsyncSinkForcedRetryTsFileEventQueueSize())))));
     config.setPipeAsyncSinkForcedRetryTabletEventQueueSize(
         Integer.parseInt(
             Optional.ofNullable(
@@ -444,7 +462,7 @@ public class PipeDescriptor {
                     properties.getProperty(
                         "pipe_async_connector_forced_retry_tablet_event_queue_size",
                         String.valueOf(
-                            config.getPipeAsyncSinkForcedRetryTabletEventQueueSize())))));
+                            defaultConfig.getPipeAsyncSinkForcedRetryTabletEventQueueSize())))));
     config.setPipeAsyncSinkForcedRetryTotalEventQueueSize(
         Integer.parseInt(
             Optional.ofNullable(
@@ -452,12 +470,13 @@ public class PipeDescriptor {
                 .orElse(
                     properties.getProperty(
                         "pipe_async_connector_forced_retry_total_event_queue_size",
-                        String.valueOf(config.getPipeAsyncSinkForcedRetryTotalEventQueueSize())))));
+                        String.valueOf(
+                            defaultConfig.getPipeAsyncSinkForcedRetryTotalEventQueueSize())))));
     config.setRateLimiterHotReloadCheckIntervalMs(
         Integer.parseInt(
             properties.getProperty(
                 "rate_limiter_hot_reload_check_interval_ms",
-                String.valueOf(config.getRateLimiterHotReloadCheckIntervalMs()))));
+                String.valueOf(defaultConfig.getRateLimiterHotReloadCheckIntervalMs()))));
 
     config.setPipeSinkRequestSliceThresholdBytes(
         Integer.parseInt(
@@ -465,43 +484,46 @@ public class PipeDescriptor {
                 .orElse(
                     properties.getProperty(
                         "pipe_connector_request_slice_threshold_bytes",
-                        String.valueOf(config.getPipeSinkRequestSliceThresholdBytes())))));
+                        String.valueOf(defaultConfig.getPipeSinkRequestSliceThresholdBytes())))));
 
     config.setPipeReceiverLoginPeriodicVerificationIntervalMs(
         Long.parseLong(
             properties.getProperty(
                 "pipe_receiver_login_periodic_verification_interval_ms",
-                Long.toString(config.getPipeReceiverLoginPeriodicVerificationIntervalMs()))));
+                Long.toString(
+                    defaultConfig.getPipeReceiverLoginPeriodicVerificationIntervalMs()))));
     config.setPipeReceiverActualToEstimatedMemoryRatio(
         Double.parseDouble(
             properties.getProperty(
                 "pipe_receiver_actual_to_estimated_memory_ratio",
-                Double.toString(config.getPipeReceiverActualToEstimatedMemoryRatio()))));
+                Double.toString(defaultConfig.getPipeReceiverActualToEstimatedMemoryRatio()))));
     config.setPipeReceiverReqDecompressedMaxLengthInBytes(
         Integer.parseInt(
             properties.getProperty(
                 "pipe_receiver_req_decompressed_max_length_in_bytes",
-                String.valueOf(config.getPipeReceiverReqDecompressedMaxLengthInBytes()))));
+                String.valueOf(defaultConfig.getPipeReceiverReqDecompressedMaxLengthInBytes()))));
     config.setPipeAirGapReceiverMaxPayloadSizeInBytes(
         Integer.parseInt(
             properties.getProperty(
                 "pipe_air_gap_receiver_max_payload_size_in_bytes",
-                String.valueOf(config.getPipeAirGapReceiverMaxPayloadSizeInBytes()))));
+                String.valueOf(defaultConfig.getPipeAirGapReceiverMaxPayloadSizeInBytes()))));
     config.setPipeAirGapReceiverUdpSocketBufferSizeInBytes(
         Integer.parseInt(
             properties.getProperty(
                 "pipe_air_gap_receiver_udp_socket_buffer_size_in_bytes",
-                Integer.toString(config.getPipeAirGapReceiverUdpSocketBufferSizeInBytes()))));
+                Integer.toString(
+                    defaultConfig.getPipeAirGapReceiverUdpSocketBufferSizeInBytes()))));
     config.setPipeAirGapReceiverUdpMaxPendingRequestCount(
         Integer.parseInt(
             properties.getProperty(
                 "pipe_air_gap_receiver_udp_max_pending_request_count",
-                Integer.toString(config.getPipeAirGapReceiverUdpMaxPendingRequestCount()))));
+                Integer.toString(
+                    defaultConfig.getPipeAirGapReceiverUdpMaxPendingRequestCount()))));
     config.setPipeReceiverLoadConversionEnabled(
         Boolean.parseBoolean(
             properties.getProperty(
                 "pipe_receiver_load_conversion_enabled",
-                String.valueOf(config.isPipeReceiverLoadConversionEnabled()))));
+                String.valueOf(defaultConfig.isPipeReceiverLoadConversionEnabled()))));
     config.setLoggerPeriodicalLogMinIntervalSeconds(
         Long.parseLong(
             properties.getProperty(
@@ -521,115 +543,132 @@ public class PipeDescriptor {
         Integer.parseInt(
             properties.getProperty(
                 "pipe_memory_allocate_max_retries",
-                String.valueOf(config.getPipeMemoryAllocateMaxRetries()))));
+                String.valueOf(defaultConfig.getPipeMemoryAllocateMaxRetries()))));
     config.setPipeMemoryAllocateRetryIntervalInMs(
         Long.parseLong(
             properties.getProperty(
                 "pipe_memory_allocate_retry_interval_in_ms",
-                String.valueOf(config.getPipeMemoryAllocateRetryIntervalInMs()))));
+                String.valueOf(defaultConfig.getPipeMemoryAllocateRetryIntervalInMs()))));
     config.setPipeMemoryAllocateMinSizeInBytes(
         Long.parseLong(
             properties.getProperty(
                 "pipe_memory_allocate_min_size_in_bytes",
-                String.valueOf(config.getPipeMemoryAllocateMinSizeInBytes()))));
+                String.valueOf(defaultConfig.getPipeMemoryAllocateMinSizeInBytes()))));
     config.setPipeMemoryAllocateForTsFileSequenceReaderInBytes(
         Long.parseLong(
             properties.getProperty(
                 "pipe_memory_allocate_for_tsfile_sequence_reader_in_bytes",
-                String.valueOf(config.getPipeMemoryAllocateForTsFileSequenceReaderInBytes()))));
+                String.valueOf(
+                    defaultConfig.getPipeMemoryAllocateForTsFileSequenceReaderInBytes()))));
     config.setPipeMemoryExpanderIntervalSeconds(
         Long.parseLong(
             properties.getProperty(
                 "pipe_memory_expander_interval_seconds",
-                String.valueOf(config.getPipeMemoryExpanderIntervalSeconds()))));
+                String.valueOf(defaultConfig.getPipeMemoryExpanderIntervalSeconds()))));
     config.setPipeCheckMemoryEnoughIntervalMs(
         Long.parseLong(
             properties.getProperty(
                 "pipe_check_memory_enough_interval_ms",
-                String.valueOf(config.getPipeCheckMemoryEnoughIntervalMs()))));
+                String.valueOf(defaultConfig.getPipeCheckMemoryEnoughIntervalMs()))));
     config.setPipeLeaderCacheMemoryUsagePercentage(
         Float.parseFloat(
             properties.getProperty(
                 "pipe_leader_cache_memory_usage_percentage",
-                String.valueOf(config.getPipeLeaderCacheMemoryUsagePercentage()))));
+                String.valueOf(defaultConfig.getPipeLeaderCacheMemoryUsagePercentage()))));
     config.setPipeMaxReaderChunkSize(
         Long.parseLong(
             properties.getProperty(
-                "pipe_max_reader_chunk_size", String.valueOf(config.getPipeMaxReaderChunkSize()))));
+                "pipe_max_reader_chunk_size",
+                String.valueOf(defaultConfig.getPipeMaxReaderChunkSize()))));
 
     config.setPipeTransferTsFileSync(
         Boolean.parseBoolean(
             properties.getProperty(
-                "pipe_transfer_tsfile_sync", String.valueOf(config.getPipeTransferTsFileSync()))));
+                "pipe_transfer_tsfile_sync",
+                String.valueOf(defaultConfig.getPipeTransferTsFileSync()))));
     config.setPipeCheckAllSyncClientLiveTimeIntervalMs(
         Long.parseLong(
             properties.getProperty(
                 "pipe_check_all_sync_client_live_time_interval_ms",
-                String.valueOf(config.getPipeCheckAllSyncClientLiveTimeIntervalMs()))));
+                String.valueOf(defaultConfig.getPipeCheckAllSyncClientLiveTimeIntervalMs()))));
     config.setPipeTsFileResourceSegmentLockNum(
         Integer.parseInt(
             properties.getProperty(
                 "pipe_tsfile_resource_segment_lock_num",
-                String.valueOf(config.getPipeTsFileResourceSegmentLockNum()))));
+                String.valueOf(defaultConfig.getPipeTsFileResourceSegmentLockNum()))));
 
     config.setPipeRemainingTimeCommitRateAutoSwitchSeconds(
         Long.parseLong(
             properties.getProperty(
                 "pipe_remaining_time_commit_rate_auto_switch_seconds",
-                String.valueOf(config.getPipeRemainingTimeCommitRateAutoSwitchSeconds()))));
+                String.valueOf(defaultConfig.getPipeRemainingTimeCommitRateAutoSwitchSeconds()))));
 
     config.setPipeTsFileScanParsingThreshold(
         Double.parseDouble(
             properties.getProperty(
                 "pipe_tsfile_scan_parsing_threshold",
-                String.valueOf(config.getPipeTsFileScanParsingThreshold()))));
+                String.valueOf(defaultConfig.getPipeTsFileScanParsingThreshold()))));
 
     config.setPipeDynamicMemoryHistoryWeight(
         Double.parseDouble(
             properties.getProperty(
                 "pipe_dynamic_memory_history_weight",
-                String.valueOf(config.getPipeDynamicMemoryHistoryWeight()))));
+                String.valueOf(defaultConfig.getPipeDynamicMemoryHistoryWeight()))));
 
     config.setPipeDynamicMemoryAdjustmentThreshold(
         Double.parseDouble(
             properties.getProperty(
                 "pipe_dynamic_memory_adjustment_threshold",
-                String.valueOf(config.getPipeDynamicMemoryAdjustmentThreshold()))));
+                String.valueOf(defaultConfig.getPipeDynamicMemoryAdjustmentThreshold()))));
 
     config.setPipeThresholdAllocationStrategyMaximumMemoryIncrementRatio(
         Double.parseDouble(
             properties.getProperty(
                 "pipe_threshold_allocation_strategy_maximum_memory_increment_ratio",
                 String.valueOf(
-                    config.getPipeThresholdAllocationStrategyMaximumMemoryIncrementRatio()))));
+                    defaultConfig
+                        .getPipeThresholdAllocationStrategyMaximumMemoryIncrementRatio()))));
 
     config.setPipeThresholdAllocationStrategyLowUsageThreshold(
         Double.parseDouble(
             properties.getProperty(
                 "pipe_threshold_allocation_strategy_low_usage_threshold",
-                String.valueOf(config.getPipeThresholdAllocationStrategyLowUsageThreshold()))));
+                String.valueOf(
+                    defaultConfig.getPipeThresholdAllocationStrategyLowUsageThreshold()))));
 
     config.setPipeThresholdAllocationStrategyFixedMemoryHighUsageThreshold(
         Double.parseDouble(
             properties.getProperty(
                 "pipe_threshold_allocation_strategy_high_usage_threshold",
                 String.valueOf(
-                    config.getPipeThresholdAllocationStrategyFixedMemoryHighUsageThreshold()))));
+                    defaultConfig
+                        .getPipeThresholdAllocationStrategyFixedMemoryHighUsageThreshold()))));
 
     config.setPipeMaxWaitFinishTime(
         Long.parseLong(
             properties.getProperty(
-                "pipe_max_wait_finish_time", String.valueOf(config.getPipeMaxWaitFinishTime()))));
+                "pipe_max_wait_finish_time",
+                String.valueOf(defaultConfig.getPipeMaxWaitFinishTime()))));
 
     config.setPipeAutoSplitFullEnabled(
         Boolean.parseBoolean(
             properties.getProperty(
                 "pipe_auto_split_full_enabled",
-                String.valueOf(config.getPipeAutoSplitFullEnabled()))));
+                String.valueOf(defaultConfig.getPipeAutoSplitFullEnabled()))));
   }
 
   public static void loadPipeExternalConfig(
       CommonConfig config, TrimProperties properties, boolean isHotModify) throws IOException {
+    CommonConfig defaultConfig = isHotModify ? CommonConfig.createDefaultConfig() : config;
+    loadPipeExternalConfig(config, properties, isHotModify, defaultConfig);
+  }
+
+  private static void loadPipeExternalConfig(
+      CommonConfig config,
+      TrimProperties properties,
+      boolean isHotModify,
+      CommonConfig defaultConfig)
+      throws IOException {
     String value =
         parserPipeConfig(
             properties, "pipe_sink_timeout_ms", "pipe_connector_timeout_ms", isHotModify);
@@ -665,12 +704,18 @@ public class PipeDescriptor {
             isHotModify);
     if (value != null) {
       config.setPipeAsyncSinkMaxTsFileClientNumber(Integer.parseInt(value));
+    } else if (isHotModify) {
+      config.setPipeAsyncSinkMaxTsFileClientNumber(
+          defaultConfig.getPipeAsyncSinkMaxTsFileClientNumber());
     }
 
     value =
         parserPipeConfig(properties, "pipe_send_tsfile_rate_limit_bytes_per_second", isHotModify);
     if (value != null) {
       config.setPipeSendTsFileRateLimitBytesPerSecond(Double.parseDouble(value));
+    } else if (isHotModify) {
+      config.setPipeSendTsFileRateLimitBytesPerSecond(
+          defaultConfig.getPipeSendTsFileRateLimitBytesPerSecond());
     }
 
     value = parserPipeConfig(properties, "pipe_all_sinks_rate_limit_bytes_per_second", isHotModify);

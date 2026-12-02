@@ -30,6 +30,7 @@ import org.apache.iotdb.consensus.iot.IoTConsensusServerImpl;
 import org.apache.iotdb.consensus.iot.SubscriptionWalRetentionPolicy;
 import org.apache.iotdb.consensus.iot.WriterSafeFrontierTracker;
 import org.apache.iotdb.consensus.iot.WriterSafeFrontierTracker.SafeFrontier;
+import org.apache.iotdb.consensus.iot.WriterSafeFrontierTracker.SafeFrontierSnapshot;
 import org.apache.iotdb.consensus.iot.log.ConsensusReqReader;
 import org.apache.iotdb.consensus.iot.logdispatcher.IoTConsensusMemoryManager;
 import org.apache.iotdb.consensus.iot.subscription.SubscriptionQueueAdmission;
@@ -124,6 +125,7 @@ public class ConsensusPrefetchingQueue {
   private final String consumerGroupId;
   private final String topicName;
   private final ConsensusGroupId consensusGroupId;
+  private final String consensusGroupIdString;
 
   private final IoTConsensusServerImpl serverImpl;
 
@@ -409,6 +411,8 @@ public class ConsensusPrefetchingQueue {
   // converting or retaining their Tablets, so a long writer prefix cannot exhaust the memory
   // needed to find an older record from another writer.
   private final Map<Integer, WriterReplayState> orderedWriterReplay = new ConcurrentHashMap<>();
+  private Map<Integer, SafeFrontier> safeFrontierSnapshot;
+  private long safeFrontierSnapshotVersion = Long.MIN_VALUE;
   private long orderedReplayStartSearchIndex = Long.MIN_VALUE;
   private int orderedWriterRoundRobinStart;
   private final AtomicLong orderedRequestBytes = new AtomicLong();
@@ -713,6 +717,7 @@ public class ConsensusPrefetchingQueue {
     this.consumerGroupId = consumerGroupId;
     this.topicName = topicName;
     this.consensusGroupId = consensusGroupId;
+    this.consensusGroupIdString = consensusGroupId.toString();
     this.serverImpl = serverImpl;
     this.consensusReqReader = serverImpl.getConsensusReqReader();
     this.retentionPolicy = retentionPolicy;
@@ -1307,7 +1312,7 @@ public class ConsensusPrefetchingQueue {
   }
 
   private WriterId toWriterId(final IndexedConsensusRequest request) {
-    return new WriterId(consensusGroupId.toString(), request.getNodeId());
+    return new WriterId(consensusGroupIdString, request.getNodeId());
   }
 
   private WriterProgress toWriterProgress(final IndexedConsensusRequest request) {
@@ -2109,12 +2114,9 @@ public class ConsensusPrefetchingQueue {
         lingerBatch.reset();
       }
     }
-    final Map<Integer, SafeFrontier> safeFrontiers =
-        serverImpl.getWriterSafeFrontierTracker().snapshotSafeFrontiers();
-    for (final int writerNodeId : replayActiveWriterNodeIds) {
-      getOrCreateWriterReplay(writerNodeId).wasRuntimeActive = true;
-    }
-    safeFrontiers.keySet().forEach(this::getOrCreateWriterReplay);
+    final Map<Integer, SafeFrontier> initialSafeFrontiers = refreshSafeFrontierSnapshot();
+    replayActiveWriterNodeIds.forEach(this::getOrCreateWriterReplay);
+    initialSafeFrontiers.keySet().forEach(this::getOrCreateWriterReplay);
     recoveryWriterProgressByWriter.keySet().forEach(id -> getOrCreateWriterReplay(id.getNodeId()));
     realtimeEntriesByWriter.keySet().forEach(this::getOrCreateWriterReplay);
     for (final IndexedConsensusRequest request : pendingEntries) {
@@ -2148,11 +2150,19 @@ public class ConsensusPrefetchingQueue {
       if (orderedWriterReplay.size() != writerCount && remainingEntryBudget[0] > 0) {
         continue;
       }
+      final Map<Integer, SafeFrontier> safeFrontiers = refreshSafeFrontierSnapshot();
+      final int writerCountBeforeFrontierRefresh = orderedWriterReplay.size();
+      safeFrontiers.keySet().forEach(this::getOrCreateWriterReplay);
+      if (orderedWriterReplay.size() != writerCountBeforeFrontierRefresh
+          && remainingEntryBudget[0] > 0) {
+        continue;
+      }
       if (replayActiveWriterNodeIds != activeWriterNodeIds) {
         return PrefetchRoundResult.rescheduleNow();
       }
 
       final PriorityQueue<WriterFrontier> frontiers = new PriorityQueue<>();
+      boolean releasedRetiredWriter = false;
       for (final Map.Entry<Integer, WriterReplayState> writer : orderedWriterReplay.entrySet()) {
         final int writerNodeId = writer.getKey();
         final WriterReplayState state = writer.getValue();
@@ -2173,7 +2183,8 @@ public class ConsensusPrefetchingQueue {
               Objects.nonNull(safe) && state.consumedLocalSeq < safe.getLocalSeq();
           if (!isWriterRuntimeActive(replayActiveWriterNodeIds, writerNodeId)
               && state.caughtUp
-              && !(state.wasRuntimeActive && hasUnreadAppliedProgress)) {
+              && !hasUnreadAppliedProgress) {
+            releasedRetiredWriter = true;
             continue;
           }
           final long safePt =
@@ -2182,6 +2193,12 @@ public class ConsensusPrefetchingQueue {
                   : Long.MIN_VALUE;
           frontiers.add(WriterFrontier.forBarrier(writerNodeId, safePt));
         }
+      }
+      if (releasedRetiredWriter
+          && safeFrontierSnapshotVersion
+              != serverImpl.getWriterSafeFrontierTracker().getSafeFrontierVersion()) {
+        refreshSafeFrontierSnapshot();
+        continue;
       }
       final WriterFrontier next = frontiers.peek();
       if (Objects.isNull(next) || next.isBarrier) {
@@ -2300,7 +2317,7 @@ public class ConsensusPrefetchingQueue {
         ignored -> {
           final WriterProgress recovered =
               recoveryWriterProgressByWriter.get(
-                  new WriterId(consensusGroupId.toString(), writerNodeId));
+                  new WriterId(consensusGroupIdString, writerNodeId));
           final WriterProgress materialized = materializedProgressByWriter.get(writerNodeId);
           return new WriterReplayState(
               createSubscriptionWALIterator(Long.MIN_VALUE),
@@ -2308,6 +2325,17 @@ public class ConsensusPrefetchingQueue {
                   Objects.nonNull(recovered) ? recovered.getLocalSeq() : 0L,
                   Objects.nonNull(materialized) ? materialized.getLocalSeq() : 0L));
         });
+  }
+
+  private Map<Integer, SafeFrontier> refreshSafeFrontierSnapshot() {
+    final WriterSafeFrontierTracker tracker = serverImpl.getWriterSafeFrontierTracker();
+    final long version = tracker.getSafeFrontierVersion();
+    if (Objects.isNull(safeFrontierSnapshot) || safeFrontierSnapshotVersion != version) {
+      final SafeFrontierSnapshot snapshot = tracker.snapshotSafeFrontiersWithVersion();
+      safeFrontierSnapshot = snapshot.getSafeFrontiers();
+      safeFrontierSnapshotVersion = snapshot.getVersion();
+    }
+    return safeFrontierSnapshot;
   }
 
   private boolean fillOrderedWriterHead(
@@ -2320,8 +2348,11 @@ public class ConsensusPrefetchingQueue {
       return true;
     }
     for (final IndexedConsensusRequest request : pendingEntries) {
-      if (shouldSkipForRecoveryProgress(request)
-          || shouldSkipForMaterializedProgress(request)
+      final boolean skipForRecoveryProgress = shouldSkipForRecoveryProgress(request);
+      final boolean skipForMaterializedProgress =
+          !skipForRecoveryProgress && shouldSkipForMaterializedProgress(request);
+      if (skipForRecoveryProgress
+          || skipForMaterializedProgress
           || (hasLocalSearchIndex(request)
               && request.getSearchIndex() < orderedReplayStartSearchIndex)) {
         if (pendingEntries.remove(request)) {
@@ -2330,8 +2361,6 @@ public class ConsensusPrefetchingQueue {
         continue;
       }
       if (request.getNodeId() == writerNodeId
-          && !shouldSkipForRecoveryProgress(request)
-          && !shouldSkipForMaterializedProgress(request)
           && (Objects.isNull(state.iterator)
               || request.getProgressLocalSeq() == state.consumedLocalSeq + 1L)) {
         state.head = request;
@@ -2457,7 +2486,6 @@ public class ConsensusPrefetchingQueue {
     private IndexedConsensusRequest head;
     private boolean fromPending;
     private boolean caughtUp;
-    private boolean wasRuntimeActive;
 
     private WriterReplayState(final ProgressWALIterator iterator, final long consumedLocalSeq) {
       this.iterator = iterator;
@@ -2618,8 +2646,7 @@ public class ConsensusPrefetchingQueue {
       sample.put("materializedProgress", materializedProgressByWriter.get(writerNodeId));
       sample.put(
           "recoveryProgress",
-          recoveryWriterProgressByWriter.get(
-              new WriterId(consensusGroupId.toString(), writerNodeId)));
+          recoveryWriterProgressByWriter.get(new WriterId(consensusGroupIdString, writerNodeId)));
       final WriterReplayState replay = orderedWriterReplay.get(writerNodeId);
       if (Objects.nonNull(replay)) {
         sample.put("consumedLocalSeq", replay.consumedLocalSeq);
@@ -2776,7 +2803,7 @@ public class ConsensusPrefetchingQueue {
       final long physicalTime, final int nodeId, final long localSeq) {
     final WriterProgress candidate = new WriterProgress(physicalTime, localSeq);
     final WriterProgress recoveryProgress =
-        recoveryWriterProgressByWriter.get(new WriterId(consensusGroupId.toString(), nodeId));
+        recoveryWriterProgressByWriter.get(new WriterId(consensusGroupIdString, nodeId));
     if (Objects.nonNull(recoveryProgress)
         && compareWriterProgress(candidate, recoveryProgress) <= 0) {
       return true;
@@ -3503,7 +3530,7 @@ public class ConsensusPrefetchingQueue {
         batchWriterNodeId >= 0
             ? batchWriterNodeId
             : IoTDBDescriptor.getInstance().getConfig().getDataNodeId();
-    final WriterId writerId = new WriterId(consensusGroupId.toString(), effectiveNodeId);
+    final WriterId writerId = new WriterId(consensusGroupIdString, effectiveNodeId);
     final WriterProgress writerProgress = new WriterProgress(batchPhysicalTime, localSeq);
     return new SubscriptionCommitContext(
         IoTDBDescriptor.getInstance().getConfig().getDataNodeId(),
@@ -4386,7 +4413,7 @@ public class ConsensusPrefetchingQueue {
 
   private WriterId extractCommitWriterId(final SubscriptionCommitContext commitContext) {
     final WriterId writerId = commitContext.getWriterId();
-    return Objects.nonNull(writerId) ? writerId : new WriterId(consensusGroupId.toString(), -1);
+    return Objects.nonNull(writerId) ? writerId : new WriterId(consensusGroupIdString, -1);
   }
 
   private WriterProgress extractCommitWriterProgress(
@@ -5113,8 +5140,7 @@ public class ConsensusPrefetchingQueue {
       if (Objects.isNull(requirement)) {
         try (final ProgressWALReader reader = openProgressWALReader(walFile)) {
           requirement =
-              WalFileCommitRequirement.fromMetadata(
-                  consensusGroupId.toString(), reader.getMetaData());
+              WalFileCommitRequirement.fromMetadata(consensusGroupIdString, reader.getMetaData());
           walFileCommitRequirements.put(versionId, requirement);
         } catch (final IOException e) {
           LOGGER.warn(
@@ -5298,7 +5324,7 @@ public class ConsensusPrefetchingQueue {
         continue;
       }
 
-      final WriterId writerId = new WriterId(consensusGroupId.toString(), writerNodeId);
+      final WriterId writerId = new WriterId(consensusGroupIdString, writerNodeId);
       final WriterProgress candidateProgress = new WriterProgress(physicalTime, localSeq);
       final WriterProgress currentProgress = tailProgressByWriter.get(writerId);
       if (Objects.isNull(currentProgress)
@@ -5693,7 +5719,7 @@ public class ConsensusPrefetchingQueue {
         consumerGroupId,
         INVALID_COMMIT_ID,
         seekGeneration.get(),
-        consensusGroupId.toString());
+        consensusGroupIdString);
   }
 
   public boolean isCommitContextOutdated(final SubscriptionCommitContext commitContext) {
@@ -5920,7 +5946,7 @@ public class ConsensusPrefetchingQueue {
         IoTDBDescriptor.getInstance().getConfig().getDataNodeId(),
         consumerGroupId,
         topicName,
-        consensusGroupId.toString(),
+        consensusGroupIdString,
         isActive,
         prefetchInitialized,
         currentWalSearchIndex,
@@ -6267,7 +6293,7 @@ public class ConsensusPrefetchingQueue {
     final Map<String, String> result = new HashMap<>();
     result.put("consumerGroupId", consumerGroupId);
     result.put("topicName", topicName);
-    result.put("consensusGroupId", consensusGroupId.toString());
+    result.put("consensusGroupId", consensusGroupIdString);
     result.put("currentReadSearchIndex", String.valueOf(nextExpectedSearchIndex.get()));
     result.put("prefetchingQueueSize", String.valueOf(prefetchingQueue.size()));
     result.put("inFlightEventsSize", String.valueOf(inFlightEvents.size()));

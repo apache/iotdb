@@ -385,6 +385,9 @@ public final class PipeMessages {
   public static final String SUBTASK_ALREADY_REGISTERED = "子任务 {} 已注册。";
   public static final String SUBTASK_NOT_REGISTERED = "子任务 {} 未注册。";
   public static final String SUBTASK_ALREADY_RUNNING = "子任务 {} 已在运行。";
+  public static final String
+      EXCEPTION_TIMED_OUT_AFTER_ARG_MS_WAITING_FOR_THE_FIRST_EXECUTION_OF_SUBTASK_ARG_71E546A8 =
+          "等待子任务 %2$s 首次执行超时，已等待 %1$d 毫秒";
   public static final String SUBTASK_STARTED = "子任务 {} 已开始自提交。";
   public static final String SUBTASK_CLOSED = "子任务 {} 已成功关闭。";
   public static final String
