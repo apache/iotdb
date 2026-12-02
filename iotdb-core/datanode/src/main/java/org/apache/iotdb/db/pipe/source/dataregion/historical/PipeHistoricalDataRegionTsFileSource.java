@@ -146,7 +146,8 @@ public class PipeHistoricalDataRegionTsFileSource implements PipeHistoricalDataR
   private volatile boolean hasBeenStarted = false;
 
   private Queue<TsFileResource> pendingQueue;
-  private int pendingTsFileInsertionEventCount;
+  private volatile int pendingQueueSize;
+  private volatile int pendingTsFileInsertionEventCount;
   private final Set<TsFileResource> filteredTsFileResources = new HashSet<>();
   private final Set<TsFileResource> resourcesWithPinnedModFile = new HashSet<>();
   private final Set<TsFileResource> historicalProgressReportResources = new HashSet<>();
@@ -376,6 +377,7 @@ public class PipeHistoricalDataRegionTsFileSource implements PipeHistoricalDataR
         StorageEngine.getInstance().getDataRegion(new DataRegionId(dataRegionId));
     if (Objects.isNull(dataRegion)) {
       pendingQueue = new ArrayDeque<>();
+      pendingQueueSize = 0;
       return;
     }
 
@@ -457,6 +459,7 @@ public class PipeHistoricalDataRegionTsFileSource implements PipeHistoricalDataR
           prepareProgressReportResourcesForHistoricalTsFileQueryPriorityOrder(originalResourceList);
         }
         pendingQueue = new ArrayDeque<>(originalResourceList);
+        pendingQueueSize = pendingQueue.size();
         pendingTsFileInsertionEventCount =
             countPendingTsFileInsertionEvents(originalResourceList, filteredTsFileResources);
         PipeTerminateEvent.initializeHistoricalTransferSummary(
@@ -871,6 +874,7 @@ public class PipeHistoricalDataRegionTsFileSource implements PipeHistoricalDataR
 
   private TsFileResource pollPendingResource(final boolean wasPendingTsFileInsertionCandidate) {
     final TsFileResource resource = pendingQueue.poll();
+    pendingQueueSize = pendingQueue.size();
     if (resource != null && wasPendingTsFileInsertionCandidate) {
       pendingTsFileInsertionEventCount--;
     }
@@ -996,12 +1000,12 @@ public class PipeHistoricalDataRegionTsFileSource implements PipeHistoricalDataR
   }
 
   @Override
-  public synchronized int getPendingQueueSize() {
-    return Objects.nonNull(pendingQueue) ? pendingQueue.size() : 0;
+  public int getPendingQueueSize() {
+    return pendingQueueSize;
   }
 
   @Override
-  public synchronized int getPendingTsFileInsertionEventCount() {
+  public int getPendingTsFileInsertionEventCount() {
     return pendingTsFileInsertionEventCount;
   }
 
@@ -1030,6 +1034,7 @@ public class PipeHistoricalDataRegionTsFileSource implements PipeHistoricalDataR
       pendingQueue.clear();
       pendingQueue = null;
     }
+    pendingQueueSize = 0;
     pendingTsFileInsertionEventCount = 0;
     resourcesWithPinnedModFile.clear();
     historicalProgressReportResources.clear();

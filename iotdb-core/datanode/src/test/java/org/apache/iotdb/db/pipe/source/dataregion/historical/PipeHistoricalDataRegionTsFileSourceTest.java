@@ -74,6 +74,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class PipeHistoricalDataRegionTsFileSourceTest {
@@ -204,6 +208,7 @@ public class PipeHistoricalDataRegionTsFileSourceTest {
           source,
           "pendingQueue",
           new ArrayDeque<TsFileResource>(Collections.singletonList(resource)));
+      setPrivateField(source, "pendingQueueSize", 1);
 
       manager.pinTsFileResource(resource, false, resourcePipeName);
       final File pinnedFile =
@@ -919,16 +924,20 @@ public class PipeHistoricalDataRegionTsFileSourceTest {
       setPrivateField(source, "dataRegionId", 1);
       setPrivateField(source, "pipeTaskMeta", new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1));
       setPrivateField(source, "pendingQueue", new ArrayDeque<>(pendingResources));
+      setPrivateField(source, "pendingQueueSize", pendingResources.size());
       setPrivateField(
           source,
           "pendingTsFileInsertionEventCount",
           PipeHistoricalDataRegionTsFileSource.countPendingTsFileInsertionEvents(
               pendingResources, insertionCandidates));
 
+      Assert.assertEquals(2, source.getPendingQueueSize());
       Assert.assertEquals(1, source.getPendingTsFileInsertionEventCount());
       Assert.assertTrue(source.supply() instanceof ProgressReportEvent);
+      Assert.assertEquals(1, source.getPendingQueueSize());
       Assert.assertEquals(1, source.getPendingTsFileInsertionEventCount());
       Assert.assertSame(expectedEvent, source.supply());
+      Assert.assertEquals(0, source.getPendingQueueSize());
       Assert.assertEquals(0, source.getPendingTsFileInsertionEventCount());
     } finally {
       FileUtils.deleteFileOrDirectory(tempDir);
@@ -939,12 +948,35 @@ public class PipeHistoricalDataRegionTsFileSourceTest {
   public void testCloseClearsPendingTsFileInsertionCount() throws Exception {
     final PipeHistoricalDataRegionTsFileSource source = new PipeHistoricalDataRegionTsFileSource();
     setPrivateField(source, "pendingQueue", new ArrayDeque<TsFileResource>());
+    setPrivateField(source, "pendingQueueSize", 1);
     setPrivateField(source, "pendingTsFileInsertionEventCount", 1);
     setPrivateField(source, "isTerminateSignalSent", true);
 
     source.close();
 
+    Assert.assertEquals(0, source.getPendingQueueSize());
     Assert.assertEquals(0, source.getPendingTsFileInsertionEventCount());
+  }
+
+  @Test
+  public void testPendingCountGettersDoNotWaitForSourceMonitor() throws Exception {
+    final PipeHistoricalDataRegionTsFileSource source = new PipeHistoricalDataRegionTsFileSource();
+    final ExecutorService executorService = Executors.newFixedThreadPool(2);
+
+    try {
+      synchronized (source) {
+        final Future<Integer> pendingQueueSize =
+            executorService.submit(source::getPendingQueueSize);
+        final Future<Integer> pendingTsFileInsertionEventCount =
+            executorService.submit(source::getPendingTsFileInsertionEventCount);
+
+        Assert.assertEquals(Integer.valueOf(0), pendingQueueSize.get(5, TimeUnit.SECONDS));
+        Assert.assertEquals(
+            Integer.valueOf(0), pendingTsFileInsertionEventCount.get(5, TimeUnit.SECONDS));
+      }
+    } finally {
+      executorService.shutdownNow();
+    }
   }
 
   private static class TestablePipeHistoricalDataRegionTsFileSource
