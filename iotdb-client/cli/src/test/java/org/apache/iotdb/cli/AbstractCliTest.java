@@ -118,7 +118,7 @@ public class AbstractCliTest {
   }
 
   @Test
-  public void testCustomSuccessMessageReplacesGenericMessage() throws Exception {
+  public void testCustomSuccessMessagePreservesGenericMessage() throws Exception {
     String sql = "DROP TABLE test_table";
     String statusMessage =
         "Table deletion task 123 has been submitted for asynchronous execution. "
@@ -136,8 +136,7 @@ public class AbstractCliTest {
       AbstractCli.handleInputCmd(ctx, sql, connection);
 
       String output = new String(out.toByteArray(), StandardCharsets.UTF_8);
-      assertTrue(output.contains(statusMessage));
-      assertFalse(output.contains("The statement is executed successfully"));
+      assertTrue(output.contains("The statement is executed successfully. " + statusMessage));
     }
   }
 
