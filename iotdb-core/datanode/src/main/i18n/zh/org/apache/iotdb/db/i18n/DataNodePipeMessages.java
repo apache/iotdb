@@ -1513,6 +1513,9 @@ public final class DataNodePipeMessages {
   public static final String
       EXCEPTION_MISSING_SOURCE_CREDENTIALS_FOR_TWO_STAGE_AGGREGATE_PIPE_ARG_ARG_FF84ED01 =
           "两阶段聚合 pipe %s-%s 缺少 source 凭据。";
+  public static final String
+      EXCEPTION_TWO_STAGE_AGGREGATE_SENDER_FOR_PIPE_ARG_CREATION_TIME_ARG_IS_CLOSED_D76F95EA =
+          "Pipe %s（创建时间 %d）的两阶段聚合发送端已关闭。";
   public static final String EXCEPTION_ONE_OF_ARG_ARG_MUST_BE_SPECIFIED_IN_CONSENSUS_PIPE_DE0285C1 =
       "Consensus pipe 必须指定 %s、%s 中的一个";
   public static final String
