@@ -142,6 +142,8 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
   private final AtomicBoolean isTsFileEventCommitted = new AtomicBoolean(false);
   private final AtomicBoolean isTransferred = new AtomicBoolean(false);
   private final AtomicBoolean isDiscarded = new AtomicBoolean(false);
+  private final AtomicBoolean hasLoggedManualInterventionMarkerCreationFailure =
+      new AtomicBoolean(false);
   private final List<Runnable> onTransferredHooks = new ArrayList<>();
   private final List<Runnable> onDiscardedHooks = new ArrayList<>();
 
@@ -153,6 +155,7 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
   private Set<String> tableNames;
   private String tsFileDedupScopeID;
   private String tsFileParser;
+  private volatile boolean skipOnFailedClose;
   // False when generated tablet events should wait for an external progress report.
   private volatile boolean shouldReportGeneratedEventsOnCommit = true;
 
@@ -385,9 +388,6 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
       synchronized (isClosed) {
         while (!isClosed.get()) {
           processorExecutionGuard.check();
-          isClosed.wait(100);
-          processorExecutionGuard.check();
-
           final boolean isClosedNow = resource.isClosed();
           if (isClosedNow) {
             isClosed.set(true);
@@ -401,6 +401,13 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
 
             break;
           }
+
+          if (skipOnFailedClose && retainTsFileAfterCloseFailure()) {
+            return false;
+          }
+
+          isClosed.wait(100);
+          processorExecutionGuard.check();
         }
       }
     }
@@ -409,6 +416,39 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
     // And here we guarantee that the isEmpty() is set before flushing if tsFile is empty
     // Then we know: "isClosed" --> tsFile flushed --> (isEmpty() <--> tsFile is empty)
     return !resource.isEmpty();
+  }
+
+  private boolean retainTsFileAfterCloseFailure() {
+    final Throwable closeFailure = resource.getCloseFailure();
+    if (closeFailure == null || resource.isClosed()) {
+      return false;
+    }
+
+    final String pipeTsFileResourcePipeName =
+        PipeTsFileResourceManager.getPipeTsFileResourcePipeName(pipeName, creationTime);
+    final File pipeTsFile = tsFile;
+    try {
+      if (!PipeDataNodeResourceManager.tsfile()
+          .retainTsFileForManualIntervention(pipeTsFile, pipeTsFileResourcePipeName)) {
+        return false;
+      }
+    } catch (final IOException | SecurityException | UnsupportedOperationException e) {
+      if (hasLoggedManualInterventionMarkerCreationFailure.compareAndSet(false, true)) {
+        LOGGER.error(
+            DataNodePipeMessages
+                .LOG_FAILED_TO_CREATE_THE_MANUAL_INTERVENTION_MARKER_FOR_PIPE_TSFILE_HARDLINK_ARG_636392CC,
+            pipeTsFile,
+            e);
+      }
+      return false;
+    }
+
+    LOGGER.error(
+        DataNodePipeMessages
+            .LOG_TSFILE_CLOSE_FAILED_RETAINING_PIPE_HARDLINK_FOR_MANUAL_INTERVENTION_ARG_3196C2CC,
+        pipeTsFile,
+        closeFailure);
+    return true;
   }
 
   @Override
@@ -812,6 +852,15 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
     this.tsFileParser = tsFileParser;
   }
 
+  public PipeTsFileInsertionEvent setSkipOnFailedClose(final boolean skipOnFailedClose) {
+    this.skipOnFailedClose = skipOnFailedClose;
+    return this;
+  }
+
+  public boolean isSkipOnFailedClose() {
+    return skipOnFailedClose;
+  }
+
   @Override
   public PipeTsFileInsertionEvent shallowCopySelfAndBindPipeTaskMetaForProgressReport(
       final String pipeName,
@@ -848,7 +897,8 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
                 endTime,
                 isTsFileSealed)
             .bindTsFileDedupScopeID(tsFileDedupScopeID)
-            .setShouldReportGeneratedEventsOnCommit(shouldReportGeneratedEventsOnCommit);
+            .setShouldReportGeneratedEventsOnCommit(shouldReportGeneratedEventsOnCommit)
+            .setSkipOnFailedClose(skipOnFailedClose);
     copiedEvent.setTsFileParser(tsFileParser);
     return copiedEvent;
   }

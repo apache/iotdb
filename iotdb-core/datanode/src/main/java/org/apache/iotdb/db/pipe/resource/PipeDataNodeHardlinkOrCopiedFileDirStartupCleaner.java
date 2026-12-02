@@ -23,6 +23,8 @@ import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.resource.snapshot.PipeSnapshotResourceManager;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
+import org.apache.iotdb.db.pipe.resource.tsfile.PipeTsFileResource;
+import org.apache.iotdb.db.pipe.resource.tsfile.PipeTsFileResourceManager;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,10 +33,16 @@ import javax.annotation.Nullable;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.file.DirectoryStream;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -44,12 +52,16 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 
 public class PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner {
 
   private static final Logger LOGGER =
       LoggerFactory.getLogger(PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner.class);
   private static final String STALE_PIPE_DIR_SUFFIX = ".startup-cleaning-";
+  private static final String DROPPED_RETENTION_DIR_NAME = ".manual-intervention-dropped";
+  private static final Pattern STALE_PIPE_SCOPE_DIR_NAME =
+      Pattern.compile(".+" + Pattern.quote(STALE_PIPE_DIR_SUFFIX) + "[0-9]+-[0-9]+");
   private static final String PERIODICAL_CLEANUP_JOB_ID =
       "PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner#cleanTsFileDir()";
   private static final long DELETE_MAX_PATH_COUNT_PER_ROUND = 100_000L;
@@ -81,7 +93,7 @@ public class PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner {
 
       final File pipeTsFileDir = new File(pipeBaseDir, pipeHardlinkTsFileDirName);
       if (pipeTsFileDir.isDirectory()) {
-        moveAsideAndCollect(pipeTsFileDir, stalePipeDirs);
+        moveAsideAndCollect(pipeTsFileDir, stalePipeDirs, PipeDataNodeResourceManager.tsfile());
       }
     }
     PERIODICAL_STALE_PIPE_DIR_CLEANER.addStalePipeDirs(stalePipeDirs);
@@ -119,7 +131,44 @@ public class PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner {
     }
   }
 
-  private static void moveAsideAndCollect(final File pipeDir, final List<File> stalePipeDirs) {
+  static void moveAsideAndCollect(
+      final File pipeDir,
+      final List<File> stalePipeDirs,
+      final PipeTsFileResourceManager resourceManager) {
+    final File[] children = pipeDir.listFiles();
+    if (children == null && pipeDir.isDirectory()) {
+      LOGGER.warn(
+          DataNodePipeMessages.PIPE_HARDLINK_DIR_MOVE_FAILED_SKIPPING_PERIODICAL_DELETE,
+          pipeDir,
+          new IOException(pipeDir.getPath()));
+      return;
+    }
+    if (children != null) {
+      final List<File> manuallyRetainedPipeDirs = new ArrayList<>();
+      for (final File child : children) {
+        if (STALE_PIPE_SCOPE_DIR_NAME.matcher(child.getName()).matches()) {
+          continue;
+        }
+        try {
+          if (!isPathOfType(child.toPath(), true) || !hasManualInterventionMarker(child)) {
+            continue;
+          }
+        } catch (final IOException | SecurityException e) {
+          LOGGER.warn(
+              DataNodePipeMessages.PIPE_HARDLINK_DIR_MOVE_FAILED_SKIPPING_PERIODICAL_DELETE,
+              child,
+              e);
+        }
+        manuallyRetainedPipeDirs.add(child);
+        resourceManager.registerPipeTsFileDirPath(child.getName(), child);
+      }
+
+      if (!manuallyRetainedPipeDirs.isEmpty()) {
+        moveUnretainedChildrenAside(pipeDir, children, manuallyRetainedPipeDirs, stalePipeDirs);
+        return;
+      }
+    }
+
     try {
       final File stalePipeDir = moveAside(pipeDir);
       LOGGER.info(
@@ -134,6 +183,89 @@ public class PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner {
           DataNodePipeMessages.PIPE_HARDLINK_DIR_FOUND_DELETING_IT_RESULT,
           pipeDir,
           !pipeDir.exists());
+    }
+  }
+
+  private static boolean hasManualInterventionMarker(final File pipeTsFileDir) throws IOException {
+    final Path pipeDir = pipeTsFileDir.toPath();
+    final Path markerDir = pipeDir.resolve(PipeTsFileResource.MANUAL_INTERVENTION_MARKER_DIR);
+    if (!isPathOfType(markerDir, true)) {
+      return false;
+    }
+    try (final DirectoryStream<Path> markers = Files.newDirectoryStream(markerDir, "*.tsfile")) {
+      for (final Path marker : markers) {
+        final Path pipeFile = pipeDir.resolve(marker.getFileName());
+        if (isPathOfType(marker, false)
+            && isPathOfType(pipeFile, false)
+            && Files.isSameFile(marker, pipeFile)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean isPathOfType(final Path path, final boolean directory) throws IOException {
+    try {
+      final BasicFileAttributes attributes =
+          Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+      return directory ? attributes.isDirectory() : attributes.isRegularFile();
+    } catch (final NoSuchFileException ignored) {
+      return false;
+    }
+  }
+
+  private static void moveUnretainedChildrenAside(
+      final File pipeDir,
+      final File[] children,
+      final List<File> manuallyRetainedPipeDirs,
+      final List<File> stalePipeDirs) {
+    File stalePipeDir = null;
+    try {
+      stalePipeDir = createStalePipeDir(pipeDir);
+    } catch (final IOException e) {
+      LOGGER.warn(
+          DataNodePipeMessages.PIPE_HARDLINK_DIR_MOVE_FAILED_SKIPPING_PERIODICAL_DELETE,
+          pipeDir,
+          e);
+    }
+    for (final File child : children) {
+      if (manuallyRetainedPipeDirs.contains(child)) {
+        continue;
+      }
+      if (stalePipeDir != null) {
+        try {
+          Files.move(child.toPath(), new File(stalePipeDir, child.getName()).toPath());
+          continue;
+        } catch (final IOException e) {
+          LOGGER.warn(DataNodePipeMessages.PIPE_HARDLINK_DIR_MOVE_FAILED_DELETING_SYNC, child, e);
+        }
+      }
+      final CleanupRoundResult result = deleteQuietlyWithThrottle(child);
+      LOGGER.info(
+          DataNodePipeMessages.PIPE_HARDLINK_DIR_FOUND_DELETING_IT_RESULT, child, result.finished);
+    }
+    if (stalePipeDir != null) {
+      stalePipeDirs.add(stalePipeDir);
+    }
+  }
+
+  private static File createStalePipeDir(final File pipeDir) throws IOException {
+    final File parentDir = pipeDir.getParentFile();
+    if (Objects.isNull(parentDir)) {
+      throw new IOException(
+          DataNodePipeMessages.EXCEPTION_FAILED_TO_GET_PARENT_DIR_OF_8CE21C1D + pipeDir);
+    }
+
+    final long timestamp = System.currentTimeMillis();
+    for (int i = 0; ; ++i) {
+      final File stalePipeDir =
+          new File(parentDir, pipeDir.getName() + STALE_PIPE_DIR_SUFFIX + timestamp + "-" + i);
+      try {
+        return Files.createDirectory(stalePipeDir.toPath()).toFile();
+      } catch (final FileAlreadyExistsException ignored) {
+        continue;
+      }
     }
   }
 
@@ -168,10 +300,31 @@ public class PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner {
   }
 
   public static void submitStalePipeDirForPeriodicalCleanup(final File stalePipeDir) {
-    if (stalePipeDir == null) {
-      return;
+    if (stalePipeDir != null && !tryMoveDroppedPipeDir(stalePipeDir)) {
+      retireManualInterventionMarker(stalePipeDir);
+      PERIODICAL_STALE_PIPE_DIR_CLEANER.pendingDroppedPipeDirs.offer(stalePipeDir);
     }
+  }
 
+  private static void retireManualInterventionMarker(final File pipeDir) {
+    final Path scope = pipeDir.toPath();
+    final Path marker = scope.resolve(PipeTsFileResource.MANUAL_INTERVENTION_MARKER_DIR);
+    try {
+      Files.move(marker, scope.resolve(DROPPED_RETENTION_DIR_NAME));
+      try (final FileChannel channel = FileChannel.open(scope, StandardOpenOption.READ)) {
+        channel.force(true);
+      }
+    } catch (final NoSuchFileException ignored) {
+      return;
+    } catch (final IOException | SecurityException | UnsupportedOperationException failure) {
+      LOGGER.warn(
+          DataNodePipeMessages.PIPE_HARDLINK_DIR_MOVE_FAILED_SKIPPING_PERIODICAL_DELETE,
+          marker,
+          failure);
+    }
+  }
+
+  private static boolean tryMoveDroppedPipeDir(final File stalePipeDir) {
     final File stalePipeDirToDelete;
     if (stalePipeDir.isDirectory()) {
       try {
@@ -185,16 +338,17 @@ public class PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner {
             DataNodePipeMessages.PIPE_HARDLINK_DIR_MOVE_FAILED_SKIPPING_PERIODICAL_DELETE,
             stalePipeDir,
             e);
-        return;
+        return false;
       }
     } else {
-      stalePipeDirToDelete = stalePipeDir;
+      return !Files.exists(stalePipeDir.toPath(), LinkOption.NOFOLLOW_LINKS);
     }
 
     LOGGER.info(
         DataNodePipeMessages.PIPE_STALE_HARDLINK_DIR_FOUND_REGISTERING_PERIODICAL_DELETE,
         stalePipeDirToDelete);
     PERIODICAL_STALE_PIPE_DIR_CLEANER.addStalePipeDir(stalePipeDirToDelete);
+    return true;
   }
 
   private static CleanupRoundResult deleteQuietlyWithThrottle(final File stalePipeDir) {
@@ -279,6 +433,8 @@ public class PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner {
 
   private static class PeriodicalStalePipeDirCleaner {
 
+    private final ConcurrentLinkedQueue<File> pendingDroppedPipeDirs =
+        new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<File> stalePipeDirs = new ConcurrentLinkedQueue<>();
     private File currentStalePipeDir;
 
@@ -291,6 +447,10 @@ public class PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner {
     }
 
     private void cleanOneRound() {
+      final File pendingDroppedPipeDir = pendingDroppedPipeDirs.poll();
+      if (pendingDroppedPipeDir != null && !tryMoveDroppedPipeDir(pendingDroppedPipeDir)) {
+        pendingDroppedPipeDirs.offer(pendingDroppedPipeDir);
+      }
       long deletedPathCount = 0;
       while (true) {
         if (currentStalePipeDir == null) {
@@ -318,6 +478,10 @@ public class PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner {
               deletedPathCount,
               currentStalePipeDir,
               result.success);
+        }
+        if (!result.success) {
+          stalePipeDirs.offer(currentStalePipeDir);
+          currentStalePipeDir = null;
         }
         return;
       }

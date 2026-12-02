@@ -105,8 +105,13 @@ public class FlushManager implements FlushManagerMBean, IService {
       if (null == tsFileProcessor) {
         return;
       }
-      while (tsFileProcessor.getFlushingMemTableSize() > 0) {
-        tsFileProcessor.flushOneMemTable();
+      try {
+        while (tsFileProcessor.getFlushingMemTableSize() > 0) {
+          tsFileProcessor.flushOneMemTable();
+        }
+      } catch (final RuntimeException | Error failure) {
+        tsFileProcessor.recordCloseFailure(failure);
+        throw failure;
       }
       tsFileProcessor.setManagedByFlushManager(false);
     }

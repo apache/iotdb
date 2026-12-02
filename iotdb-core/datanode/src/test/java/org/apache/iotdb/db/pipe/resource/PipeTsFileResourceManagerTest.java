@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.utils.FileUtils;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.resource.tsfile.PipeTsFileDirPathResolver;
+import org.apache.iotdb.db.pipe.resource.tsfile.PipeTsFileResource;
 import org.apache.iotdb.db.pipe.resource.tsfile.PipeTsFileResourceManager;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
@@ -47,10 +48,12 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.Mockito;
+import org.powermock.reflect.Whitebox;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -505,6 +508,181 @@ public class PipeTsFileResourceManagerTest {
     Assert.assertFalse(pipeTsFileDir2.exists());
     Assert.assertTrue(pipeTsFileDir1.getParentFile().isDirectory());
     Assert.assertTrue(pipeTsFileDir2.getParentFile().isDirectory());
+  }
+
+  @Test
+  public void testStartupCleanupRetainsMarkedPipeDirUntilPipeDrop() throws Exception {
+    final File tempDir = Files.createTempDirectory("pipeManualIntervention").toFile();
+    final String pipeResourceName = "manual_intervention_" + System.nanoTime();
+    final File pipeTsFileDir = new File(tempDir, "tsfile");
+    final File retainedPipeDir = new File(pipeTsFileDir, pipeResourceName);
+    final File retainedTsFile = new File(retainedPipeDir, "failed.tsfile");
+    final File droppedPipeDir = new File(pipeTsFileDir, pipeResourceName + ".startup-cleaning-1-0");
+    final File stalePipeDir = new File(pipeTsFileDir, "stale_pipe");
+    final List<File> stalePipeDirs = new ArrayList<>();
+
+    try {
+      Assert.assertTrue(retainedPipeDir.mkdirs());
+      Assert.assertTrue(retainedTsFile.createNewFile());
+      final File marker = createRetentionLink(retainedTsFile);
+      Assert.assertTrue(droppedPipeDir.mkdirs());
+      final File droppedTsFile = new File(droppedPipeDir, "dropped.tsfile");
+      Assert.assertTrue(droppedTsFile.createNewFile());
+      createRetentionLink(droppedTsFile);
+      Assert.assertTrue(stalePipeDir.mkdirs());
+      Assert.assertTrue(new File(stalePipeDir, "stale.tsfile").createNewFile());
+
+      PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner.moveAsideAndCollect(
+          pipeTsFileDir, stalePipeDirs, pipeTsFileResourceManager);
+
+      Assert.assertTrue(retainedTsFile.isFile());
+      Assert.assertTrue(marker.isFile());
+      Assert.assertFalse(droppedPipeDir.exists());
+      Assert.assertFalse(stalePipeDir.exists());
+      Assert.assertEquals(1, stalePipeDirs.size());
+      Assert.assertTrue(stalePipeDirs.get(0).isDirectory());
+
+      pipeTsFileResourceManager.cleanPipeTsFileDir(pipeResourceName);
+      Assert.assertFalse(retainedPipeDir.exists());
+    } finally {
+      stalePipeDirs.forEach(FileUtils::deleteFileOrDirectory);
+      FileUtils.deleteFileOrDirectory(tempDir);
+    }
+  }
+
+  @Test
+  public void testStartupCleanupDoesNotRetainPipeDirWithInvalidMarker() throws Exception {
+    final File tempDir = Files.createTempDirectory("pipeInvalidManualIntervention").toFile();
+    final String pipeResourceName = "invalid_manual_intervention_" + System.nanoTime();
+    final File pipeTsFileDir = new File(tempDir, "tsfile");
+    final File invalidPipeDir = new File(pipeTsFileDir, pipeResourceName);
+    final File invalidMarker =
+        new File(invalidPipeDir, PipeTsFileResource.MANUAL_INTERVENTION_MARKER_DIR);
+    final List<File> stalePipeDirs = new ArrayList<>();
+
+    try {
+      Assert.assertTrue(invalidPipeDir.mkdirs());
+      Assert.assertTrue(new File(invalidPipeDir, "failed.tsfile").createNewFile());
+      Assert.assertTrue(invalidMarker.mkdir());
+      Assert.assertTrue(new File(invalidMarker, "failed.tsfile").createNewFile());
+
+      PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner.moveAsideAndCollect(
+          pipeTsFileDir, stalePipeDirs, pipeTsFileResourceManager);
+
+      Assert.assertFalse(invalidPipeDir.exists());
+      Assert.assertEquals(1, stalePipeDirs.size());
+      Assert.assertTrue(new File(stalePipeDirs.get(0), pipeResourceName).isDirectory());
+    } finally {
+      stalePipeDirs.forEach(FileUtils::deleteFileOrDirectory);
+      FileUtils.deleteFileOrDirectory(tempDir);
+    }
+  }
+
+  @Test
+  public void testStartupCleanupRestoresMarkedPipeDirsAcrossDataDirs() throws Exception {
+    final File tempDir = Files.createTempDirectory("pipeManualInterventionMultiDisk").toFile();
+    final String pipeResourceName = "manual_intervention_multi_disk_" + System.nanoTime();
+    final File dataDir1 = new File(tempDir, "data1").getCanonicalFile();
+    final File dataDir2 = new File(tempDir, "data2").getCanonicalFile();
+    final File tsFile1 =
+        new File(dataDir1, IoTDBConstant.SEQUENCE_FOLDER_NAME + File.separator + "f1.tsfile");
+    final File tsFile2 =
+        new File(dataDir2, IoTDBConstant.SEQUENCE_FOLDER_NAME + File.separator + "f2.tsfile");
+    final PipeTsFileResourceManager restartedManager = new PipeTsFileResourceManager();
+    final List<File> stalePipeDirs = new ArrayList<>();
+
+    try {
+      createTsfile(tsFile1.getPath());
+      createTsfile(tsFile2.getPath());
+      PipeTsFileDirPathResolver.setInstanceForTest(
+          () -> new String[] {dataDir1.getPath(), dataDir2.getPath()});
+      final File pipeTsFile1 =
+          PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(tsFile1, pipeResourceName);
+      final File pipeTsFile2 =
+          PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(tsFile2, pipeResourceName);
+      Files.createDirectories(pipeTsFile1.getParentFile().toPath());
+      Files.createDirectories(pipeTsFile2.getParentFile().toPath());
+      Files.createLink(pipeTsFile1.toPath(), tsFile1.toPath());
+      Files.createLink(pipeTsFile2.toPath(), tsFile2.toPath());
+      final File marker1 = createRetentionLink(pipeTsFile1);
+      final File marker2 = createRetentionLink(pipeTsFile2);
+
+      final File pipeTsFileDir1 = new File(new File(dataDir1, "pipe"), "tsfile");
+      final File pipeTsFileDir2 = new File(new File(dataDir2, "pipe"), "tsfile");
+      PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner.moveAsideAndCollect(
+          pipeTsFileDir1, stalePipeDirs, restartedManager);
+      PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner.moveAsideAndCollect(
+          pipeTsFileDir2, stalePipeDirs, restartedManager);
+
+      Assert.assertTrue(pipeTsFile1.isFile());
+      Assert.assertTrue(pipeTsFile2.isFile());
+      Assert.assertTrue(Files.isSameFile(marker1.toPath(), pipeTsFile1.toPath()));
+      Assert.assertTrue(Files.isSameFile(marker2.toPath(), pipeTsFile2.toPath()));
+
+      restartedManager.pinTsFileResource(closedResourceOf(tsFile1), false, pipeResourceName);
+      restartedManager.decreaseFileReference(pipeTsFile1, pipeResourceName);
+      Assert.assertTrue(pipeTsFile1.isFile());
+
+      restartedManager.cleanPipeTsFileDir(pipeResourceName);
+      Assert.assertFalse(pipeTsFile1.getParentFile().exists());
+      Assert.assertFalse(pipeTsFile2.getParentFile().exists());
+      final Object cleaner =
+          Whitebox.getInternalState(
+              PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner.class,
+              "PERIODICAL_STALE_PIPE_DIR_CLEANER");
+      Whitebox.invokeMethod(cleaner, "cleanOneRound");
+      Assert.assertEquals(0, pipeTsFileDir1.listFiles().length);
+      Assert.assertEquals(0, pipeTsFileDir2.listFiles().length);
+      Assert.assertTrue(pipeTsFileDir1.isDirectory());
+      Assert.assertTrue(pipeTsFileDir2.isDirectory());
+    } finally {
+      stalePipeDirs.forEach(FileUtils::deleteFileOrDirectory);
+      PipeTsFileDirPathResolver.reset();
+      FileUtils.deleteFileOrDirectory(tempDir);
+    }
+  }
+
+  private static File createRetentionLink(final File pipeTsFile) throws IOException {
+    final File markerDir =
+        new File(pipeTsFile.getParentFile(), PipeTsFileResource.MANUAL_INTERVENTION_MARKER_DIR);
+    Files.createDirectory(markerDir.toPath());
+    final File marker = new File(markerDir, pipeTsFile.getName());
+    Files.createLink(marker.toPath(), pipeTsFile.toPath());
+    return marker;
+  }
+
+  @Test
+  public void testRetentionDirectorySyncFailureRollsBackTheMarker() throws Exception {
+    final PipeTsFileResourceManager manager =
+        new PipeTsFileResourceManager() {
+          @Override
+          protected void forceDirectory(final Path directory) throws IOException {
+            if (PipeTsFileResource.MANUAL_INTERVENTION_MARKER_DIR.equals(
+                directory.getFileName().toString())) {
+              throw new IOException(directory.toString());
+            }
+          }
+        };
+    final File originTsFile = new File(TS_FILE_NAME);
+    final File pipeTsFile =
+        PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(originTsFile, PIPE_NAME);
+    manager.pinTsFileResource(closedResourceOf(originTsFile), false, PIPE_NAME);
+    final Path marker =
+        pipeTsFile
+            .getParentFile()
+            .toPath()
+            .resolve(PipeTsFileResource.MANUAL_INTERVENTION_MARKER_DIR)
+            .resolve(pipeTsFile.getName());
+    try {
+      Assert.assertThrows(
+          IOException.class,
+          () -> manager.retainTsFileForManualIntervention(pipeTsFile, PIPE_NAME));
+      Assert.assertFalse(Files.exists(marker));
+      Assert.assertTrue(pipeTsFile.isFile());
+    } finally {
+      manager.decreaseFileReference(pipeTsFile, PIPE_NAME);
+      manager.cleanPipeTsFileDir(PIPE_NAME);
+    }
   }
 
   @Test

@@ -1130,8 +1130,37 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
     Assert.assertEquals(123, getPrivateField(source, "dataRegionId"));
     Assert.assertEquals(false, getPrivateField(source, "shouldExtractInsertion"));
     Assert.assertEquals(true, getPrivateField(source, "shouldExtractDeletion"));
+    Assert.assertEquals(false, getPrivateField(source, "skipOnFailedClose"));
     Assert.assertNotNull(getPrivateField(source, "treePattern"));
     Assert.assertNotNull(getPrivateField(source, "tablePattern"));
+  }
+
+  @Test
+  public void testSkipOnFailedCloseSourceParameterIsAppliedToHistoricalTsFileEvents()
+      throws Exception {
+    final File tempDir = Files.createTempDirectory("pipeHistoricalSkipOnFailedClose").toFile();
+    final PipeHistoricalDataRegionTsFileAndDeletionSource source =
+        new PipeHistoricalDataRegionTsFileAndDeletionSource();
+    final PipeParameters parameters =
+        new PipeParameters(
+            Map.of(PipeSourceConstant.SOURCE_SKIP_ON_FAILED_CLOSE_KEY, Boolean.TRUE.toString()));
+
+    try {
+      source.validate(new PipeParameterValidator(parameters));
+      source.customize(
+          parameters,
+          new PipeTaskRuntimeConfiguration(
+              new PipeTaskSourceRuntimeEnvironment(
+                  "pipe", 1, 123, new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1))));
+
+      final TsFileResource resource = createTsFileResource(tempDir, "historical.tsfile");
+      final PipeTsFileInsertionEvent event = source.createTsFileInsertionEvent(resource);
+      Assert.assertTrue(event.isSkipOnFailedClose());
+      event.close();
+    } finally {
+      source.close();
+      FileUtils.deleteFileOrDirectory(tempDir);
+    }
   }
 
   @Test

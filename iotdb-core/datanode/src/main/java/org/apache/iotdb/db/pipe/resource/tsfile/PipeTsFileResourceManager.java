@@ -35,6 +35,12 @@ import javax.annotation.Nullable;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -121,12 +127,14 @@ public class PipeTsFileResourceManager {
 
         // Track the new pipe file, and record its directory so that dropping the pipe cleans up.
         if (Objects.nonNull(pipeName)) {
-          pipeNameToPipeTsFileDirPathMap
-              .computeIfAbsent(pipeName, k -> ConcurrentHashMap.newKeySet())
-              .add(hardlinkOrCopiedFile.getParentFile().getPath());
+          registerPipeTsFileDirPath(pipeName, hardlinkOrCopiedFile.getParentFile());
+          final PipeTsFileResource pipeFileResource = new PipeTsFileResource(resultFile);
+          if (hasRetainedLink(resultFile)) {
+            pipeFileResource.retainForManualIntervention();
+          }
           hardlinkOrCopiedFileToPipeTsFileResourceMap
               .computeIfAbsent(pipeName, k -> new ConcurrentHashMap<>())
-              .put(resultFile.getPath(), new PipeTsFileResource(resultFile));
+              .put(resultFile.getPath(), pipeFileResource);
         } else {
           hardlinkOrCopiedFileToTsFilePublicResourceMap.put(
               resultFile.getPath(), new PipeTsFilePublicResource(resultFile));
@@ -192,6 +200,104 @@ public class PipeTsFileResourceManager {
   public static File getHardlinkOrCopiedFileInPipeDir(
       final File file, final @Nullable String pipeName) throws IOException {
     return PipeTsFileDirPathResolver.getHardlinkOrCopiedFileInPipeDir(file, pipeName);
+  }
+
+  public void registerPipeTsFileDirPath(final String pipeName, final File pipeTsFileDir) {
+    pipeNameToPipeTsFileDirPathMap
+        .computeIfAbsent(pipeName, k -> ConcurrentHashMap.newKeySet())
+        .add(pipeTsFileDir.toPath().toAbsolutePath().normalize().toString());
+  }
+
+  public boolean retainTsFileForManualIntervention(
+      final File pipeTsFile, final @Nullable String pipeName) throws IOException {
+    if (pipeName == null || !pipeTsFile.getName().endsWith(".tsfile")) {
+      return false;
+    }
+
+    segmentLock.lock(pipeTsFile);
+    try {
+      final PipeTsFileResource resource = getResourceMap(pipeName).get(pipeTsFile.getPath());
+      final Path file = pipeTsFile.toPath().toAbsolutePath();
+      final Path pipeDir = file.getParent();
+      if (resource == null
+          || pipeTsFileResourcePipeNameSetUnderDeletion.contains(pipeName)
+          || !pipeName.equals(pipeDir.getFileName().toString())
+          || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+        return false;
+      }
+
+      final Path marker = getRetainedLink(file);
+      final Path markerDir = marker.getParent();
+      forceDirectory(pipeDir);
+      try {
+        Files.createDirectory(markerDir);
+      } catch (final FileAlreadyExistsException exists) {
+        if (!Files.isDirectory(markerDir, LinkOption.NOFOLLOW_LINKS)) {
+          throw exists;
+        }
+      }
+
+      boolean created = false;
+      try {
+        try {
+          Files.createLink(marker, file);
+          created = true;
+        } catch (final FileAlreadyExistsException exists) {
+          if (!hasRetainedLink(pipeTsFile)) {
+            throw exists;
+          }
+        }
+        try (final FileChannel markerChannel =
+            FileChannel.open(marker, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+          markerChannel.force(true);
+        }
+        for (Path directory = markerDir; directory != null; directory = directory.getParent()) {
+          forceDirectory(directory);
+        }
+        if (!hasRetainedLink(pipeTsFile)) {
+          if (created) {
+            Files.deleteIfExists(marker);
+          }
+          return false;
+        }
+      } catch (final IOException | RuntimeException failure) {
+        if (created) {
+          try {
+            Files.deleteIfExists(marker);
+          } catch (final IOException | SecurityException rollbackFailure) {
+            failure.addSuppressed(rollbackFailure);
+          }
+        }
+        throw failure;
+      }
+
+      resource.retainForManualIntervention();
+      return true;
+    } finally {
+      segmentLock.unlock(pipeTsFile);
+    }
+  }
+
+  private static Path getRetainedLink(final Path file) {
+    return file.getParent()
+        .resolve(PipeTsFileResource.MANUAL_INTERVENTION_MARKER_DIR)
+        .resolve(file.getFileName());
+  }
+
+  private static boolean hasRetainedLink(final File file) throws IOException {
+    final Path path = file.toPath().toAbsolutePath();
+    final Path marker = getRetainedLink(path);
+    return Files.isDirectory(marker.getParent(), LinkOption.NOFOLLOW_LINKS)
+        && Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS)
+        && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+        && Files.isSameFile(path, marker);
+  }
+
+  protected void forceDirectory(final Path directory) throws IOException {
+    try (final FileChannel directoryChannel =
+        FileChannel.open(directory, StandardOpenOption.READ)) {
+      directoryChannel.force(true);
+    }
   }
 
   /**

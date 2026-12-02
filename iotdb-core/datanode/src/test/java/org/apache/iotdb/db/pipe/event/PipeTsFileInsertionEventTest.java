@@ -24,16 +24,23 @@ import org.apache.iotdb.commons.audit.AuditLogOperation;
 import org.apache.iotdb.commons.audit.IAuditEntity;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
+import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.SimpleProgressIndex;
 import org.apache.iotdb.commons.exception.auth.AccessDeniedException;
 import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.pipe.agent.task.connection.UnboundedBlockingPendingQueue;
+import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.agent.task.progress.CommitterKey;
+import org.apache.iotdb.commons.pipe.agent.task.progress.PipeEventCommitManager;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.IoTDBTreePattern;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
+import org.apache.iotdb.commons.pipe.metric.PipeFakeEventCounter;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.commons.utils.FileUtils;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
+import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
+import org.apache.iotdb.db.pipe.agent.task.connection.PipeEventCollector;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeCompactedTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
@@ -41,6 +48,8 @@ import org.apache.iotdb.db.pipe.resource.PipeDataNodeResourceManager;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryBlock;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryBlockCategory;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryManager;
+import org.apache.iotdb.db.pipe.resource.tsfile.PipeTsFileDirPathResolver;
+import org.apache.iotdb.db.pipe.resource.tsfile.PipeTsFileResource;
 import org.apache.iotdb.db.pipe.resource.tsfile.PipeTsFileResourceManager;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEpochProgressIndexKeeper;
 import org.apache.iotdb.db.queryengine.plan.relational.security.AccessControl;
@@ -58,6 +67,7 @@ import org.apache.iotdb.db.storageengine.dataregion.tsfile.generator.TsFileNameG
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.ArrayDeviceTimeIndex;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.ITimeIndex;
 import org.apache.iotdb.db.utils.constant.TestConstant;
+import org.apache.iotdb.pipe.api.event.Event;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
 import org.apache.tsfile.common.conf.TSFileConfig;
@@ -72,14 +82,17 @@ import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
+import org.powermock.reflect.Whitebox;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -636,6 +649,282 @@ public class PipeTsFileInsertionEventTest {
     } finally {
       executor.shutdownNow();
       event.close();
+    }
+  }
+
+  @Test(timeout = 60000)
+  public void testFailedCloseWaitsWhenSkipOnFailedCloseIsDisabledByDefault() throws Exception {
+    final File tempDir = Files.createTempDirectory("pipeTsFileFailedCloseWait").toFile();
+    final TsFileResource resource =
+        createNonEmptyTsFileResource(tempDir, "failed-close-waits.tsfile", 1L, 1);
+    resource.setStatusForTest(TsFileResourceStatus.UNCLOSED);
+    resource.markCloseFailed(new IOException("close failed"));
+    final PipeTsFileInsertionEvent event =
+        new PipeTsFileInsertionEvent(
+            false,
+            "root.db",
+            resource,
+            null,
+            false,
+            false,
+            false,
+            Collections.emptySet(),
+            "pipe",
+            1L,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            true,
+            Long.MIN_VALUE,
+            Long.MAX_VALUE);
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    try {
+      Assert.assertFalse(event.isSkipOnFailedClose());
+      final Future<Boolean> closeFuture =
+          executor.submit((Callable<Boolean>) event::waitForTsFileClose);
+      Assert.assertThrows(
+          TimeoutException.class, () -> closeFuture.get(300, TimeUnit.MILLISECONDS));
+
+      resource.setStatusForTest(TsFileResourceStatus.NORMAL);
+      Assert.assertTrue(closeFuture.get(5, TimeUnit.SECONDS));
+    } finally {
+      executor.shutdownNow();
+      event.close();
+      FileUtils.deleteFileOrDirectory(tempDir);
+    }
+  }
+
+  @Test(timeout = 60000)
+  public void testFailedCloseRetainsPipeTsFileForManualIntervention() throws Exception {
+    final File tempDir = Files.createTempDirectory("pipeTsFileCloseFailure").toFile();
+    final String pipeName = "close_failure_" + System.nanoTime();
+    final long creationTime = System.currentTimeMillis();
+    final String pipeTsFileResourcePipeName =
+        PipeTsFileResourceManager.getPipeTsFileResourcePipeName(pipeName, creationTime);
+    final PipeTaskMeta taskMeta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 0);
+    final int regionId = 0;
+    PipeDataNodeAgent.task();
+    final PipeEventCommitManager commitManager = PipeEventCommitManager.getInstance();
+    commitManager.register(pipeName, creationTime, regionId, "connector");
+    final PipeTsFileResourceManager manager =
+        new PipeTsFileResourceManager() {
+          @Override
+          protected void forceDirectory(final Path directory) {}
+        };
+    final PipeTsFileResourceManager originalManager = PipeDataNodeResourceManager.tsfile();
+    final PipeDataNodeResourceManager resourceManager =
+        Whitebox.getInternalState(
+            Class.forName(
+                PipeDataNodeResourceManager.class.getName() + "$PipeResourceManagerHolder"),
+            "INSTANCE");
+    PipeTsFileInsertionEvent event = null;
+
+    try {
+      Whitebox.setInternalState(resourceManager, "pipeTsFileResourceManager", manager);
+      final String canonicalTempDir = tempDir.getCanonicalPath();
+      PipeTsFileDirPathResolver.setInstanceForTest(() -> new String[] {canonicalTempDir});
+      final TsFileResource resource =
+          createNonEmptyTsFileResource(tempDir, "failed-close.tsfile", 1L, 1);
+      resource.setStatusForTest(TsFileResourceStatus.UNCLOSED);
+      resource.markCloseFailed(new IOException("close failed"));
+
+      manager.pinTsFileResource(resource, false, pipeTsFileResourcePipeName);
+      final File pipeTsFile =
+          PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(
+              resource.getTsFile(), pipeTsFileResourcePipeName);
+      event =
+          new PipeTsFileInsertionEvent(
+                  false,
+                  "root.db",
+                  resource,
+                  pipeTsFile,
+                  false,
+                  false,
+                  true,
+                  Collections.emptySet(),
+                  pipeName,
+                  creationTime,
+                  taskMeta,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  true,
+                  Long.MIN_VALUE,
+                  Long.MAX_VALUE)
+              .setSkipOnFailedClose(true);
+
+      Assert.assertTrue(event.increaseReferenceCount(getClass().getName()));
+      final UnboundedBlockingPendingQueue<Event> queue =
+          new UnboundedBlockingPendingQueue<>(new PipeFakeEventCounter());
+      final PipeEventCollector collector =
+          new PipeEventCollector(queue, creationTime, regionId, 0L, false, false, false);
+      collector.collect(event);
+      Assert.assertTrue(collector.hasNoGeneratedEvent());
+      Assert.assertTrue(collector.hasNoCollectInvocationAfterReset());
+      Assert.assertFalse(collector.isFailedToIncreaseReferenceCount());
+      Assert.assertTrue(queue.isEmpty());
+      commitManager.enrichWithCommitterKeyAndCommitId(event, creationTime, regionId);
+      Assert.assertTrue(event.decreaseReferenceCount(getClass().getName(), true));
+      Assert.assertEquals(new SimpleProgressIndex(1, 1), taskMeta.getProgressIndex());
+      Assert.assertTrue(pipeTsFile.isFile());
+      final Path marker =
+          pipeTsFile
+              .getParentFile()
+              .toPath()
+              .resolve(PipeTsFileResource.MANUAL_INTERVENTION_MARKER_DIR)
+              .resolve(pipeTsFile.getName());
+      Assert.assertTrue(Files.isSameFile(marker, pipeTsFile.toPath()));
+      manager.decreaseFileReference(pipeTsFile, pipeTsFileResourcePipeName);
+      Assert.assertTrue(pipeTsFile.isFile());
+    } finally {
+      Whitebox.setInternalState(resourceManager, "pipeTsFileResourceManager", originalManager);
+      commitManager.deregister(pipeName, creationTime, regionId);
+      if (event != null) {
+        event.close();
+      }
+      manager.cleanPipeTsFileDir(pipeTsFileResourcePipeName);
+      PipeTsFileDirPathResolver.reset();
+      FileUtils.deleteFileOrDirectory(tempDir);
+    }
+  }
+
+  @Test(timeout = 60000)
+  public void testFailedCloseWaitsWhenPipeTsFileDoesNotExist() throws Exception {
+    final File tempDir = Files.createTempDirectory("pipeTsFileMissingHardlink").toFile();
+    final String pipeName = "missing_hardlink_" + System.nanoTime();
+    final long creationTime = System.currentTimeMillis();
+    final String pipeTsFileResourcePipeName =
+        PipeTsFileResourceManager.getPipeTsFileResourcePipeName(pipeName, creationTime);
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+    PipeTsFileInsertionEvent event = null;
+
+    try {
+      final String canonicalTempDir = tempDir.getCanonicalPath();
+      PipeTsFileDirPathResolver.setInstanceForTest(() -> new String[] {canonicalTempDir});
+      final TsFileResource resource =
+          createNonEmptyTsFileResource(tempDir, "missing-hardlink.tsfile", 1L, 1);
+      resource.setStatusForTest(TsFileResourceStatus.UNCLOSED);
+      resource.markCloseFailed(new IOException("close failed"));
+      final File pipeTsFile =
+          PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(
+              resource.getTsFile(), pipeTsFileResourcePipeName);
+      event =
+          new PipeTsFileInsertionEvent(
+                  false,
+                  "root.db",
+                  resource,
+                  pipeTsFile,
+                  false,
+                  false,
+                  true,
+                  Collections.emptySet(),
+                  pipeName,
+                  creationTime,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  true,
+                  Long.MIN_VALUE,
+                  Long.MAX_VALUE)
+              .setSkipOnFailedClose(true);
+
+      final PipeTsFileInsertionEvent eventToWaitFor = event;
+      final Future<Boolean> closeFuture =
+          executor.submit((Callable<Boolean>) eventToWaitFor::waitForTsFileClose);
+      Assert.assertThrows(
+          TimeoutException.class, () -> closeFuture.get(300, TimeUnit.MILLISECONDS));
+      Assert.assertFalse(pipeTsFile.exists());
+      Assert.assertFalse(
+          new File(pipeTsFile.getParentFile(), PipeTsFileResource.MANUAL_INTERVENTION_MARKER_DIR)
+              .exists());
+
+      resource.setStatusForTest(TsFileResourceStatus.NORMAL);
+      Assert.assertTrue(closeFuture.get(5, TimeUnit.SECONDS));
+    } finally {
+      executor.shutdownNow();
+      if (event != null) {
+        event.close();
+      }
+      PipeDataNodeResourceManager.tsfile().cleanPipeTsFileDir(pipeTsFileResourcePipeName);
+      PipeTsFileDirPathResolver.reset();
+      FileUtils.deleteFileOrDirectory(tempDir);
+    }
+  }
+
+  @Test(timeout = 60000)
+  public void testFailedCloseWaitsWhenRetentionMarkerDirectoryIsBlocked() throws Exception {
+    final File tempDir = Files.createTempDirectory("pipeTsFileInvalidRetentionMarker").toFile();
+    final String pipeName = "invalid_retention_marker_" + System.nanoTime();
+    final long creationTime = System.currentTimeMillis();
+    final String pipeTsFileResourcePipeName =
+        PipeTsFileResourceManager.getPipeTsFileResourcePipeName(pipeName, creationTime);
+    final PipeTsFileResourceManager manager = PipeDataNodeResourceManager.tsfile();
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+    PipeTsFileInsertionEvent event = null;
+
+    try {
+      final String canonicalTempDir = tempDir.getCanonicalPath();
+      PipeTsFileDirPathResolver.setInstanceForTest(() -> new String[] {canonicalTempDir});
+      final TsFileResource resource =
+          createNonEmptyTsFileResource(tempDir, "invalid-marker.tsfile", 1L, 1);
+      resource.setStatusForTest(TsFileResourceStatus.UNCLOSED);
+      resource.markCloseFailed(new IOException("close failed"));
+
+      manager.pinTsFileResource(resource, false, pipeTsFileResourcePipeName);
+      final File pipeTsFile =
+          PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(
+              resource.getTsFile(), pipeTsFileResourcePipeName);
+      Files.createFile(
+          new File(pipeTsFile.getParentFile(), PipeTsFileResource.MANUAL_INTERVENTION_MARKER_DIR)
+              .toPath());
+      event =
+          new PipeTsFileInsertionEvent(
+                  false,
+                  "root.db",
+                  resource,
+                  pipeTsFile,
+                  false,
+                  false,
+                  true,
+                  Collections.emptySet(),
+                  pipeName,
+                  creationTime,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  true,
+                  Long.MIN_VALUE,
+                  Long.MAX_VALUE)
+              .setSkipOnFailedClose(true);
+
+      final PipeTsFileInsertionEvent eventToWaitFor = event;
+      final Future<Boolean> closeFuture =
+          executor.submit((Callable<Boolean>) eventToWaitFor::waitForTsFileClose);
+      Assert.assertThrows(
+          TimeoutException.class, () -> closeFuture.get(300, TimeUnit.MILLISECONDS));
+
+      resource.setStatusForTest(TsFileResourceStatus.NORMAL);
+      Assert.assertTrue(closeFuture.get(5, TimeUnit.SECONDS));
+    } finally {
+      executor.shutdownNow();
+      if (event != null) {
+        event.close();
+      }
+      manager.cleanPipeTsFileDir(pipeTsFileResourcePipeName);
+      PipeTsFileDirPathResolver.reset();
+      FileUtils.deleteFileOrDirectory(tempDir);
     }
   }
 
