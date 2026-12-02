@@ -22,6 +22,7 @@ package org.apache.iotdb.tool.backup;
 import org.apache.iotdb.cli.i18n.CliMessages;
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
+import org.apache.iotdb.commons.conf.TrimProperties;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.tool.data.AbstractDataTool;
 
@@ -62,7 +63,6 @@ public class IoTDBDataBackTool {
   static String targetDirParam = "";
   static String targetDataDirParam = "";
   static String targetWalDirParam = "";
-  static String remoteDnDataDir = "";
 
   static AtomicInteger fileCount = new AtomicInteger(0);
   static AtomicInteger targetFileCount = new AtomicInteger(0);
@@ -71,9 +71,7 @@ public class IoTDBDataBackTool {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(AbstractDataTool.class);
 
-  private static final IoTDBDescriptor ioTDBDescriptor = IoTDBDescriptor.getInstance();
   static String sourcePath = System.getProperty(IoTDBConstant.IOTDB_HOME, null);
-  static boolean IS_OBJECT_STORAGE = false;
   static String DEFAULT_DN_DATA_DIRS =
       "data"
           + File.separator
@@ -126,9 +124,9 @@ public class IoTDBDataBackTool {
       } else if (args[i].equalsIgnoreCase("-targetdir") && i + 1 < args.length) {
         targetDirParam = args[i + 1];
       } else if (args[i].equalsIgnoreCase("-targetdatadir") && i + 1 < args.length) {
-        targetDataDirParam = args[i + 1];
+        targetDataDirParam = normalizeDirectoryList(args[i + 1]);
       } else if (args[i].equalsIgnoreCase("-targetwaldir") && i + 1 < args.length) {
-        targetWalDirParam = args[i + 1];
+        targetWalDirParam = normalizeDirectoryList(args[i + 1]);
       }
     }
   }
@@ -509,16 +507,13 @@ public class IoTDBDataBackTool {
     String dnTracingDir = dataProperties.getProperty("dn_tracing_dir");
 
     String dnWalDirs = dataProperties.getProperty("dn_wal_dirs");
-    String dnDataDirs =
-        dataProperties.getProperty("dn_data_dirs").trim().replaceAll("\\s*([,;])\\s*", "$1");
-    String dnDataDirAll = dnDataDirs;
-    dnDataDirs = isObjectStorage(dnDataDirs);
-    remoteDnDataDir = dnDataDirAll.substring(dnDataDirs.length());
+    String dnDataDirs = normalizeDirectoryList(dataProperties.getProperty("dn_data_dirs"));
+    String remoteDnDataDir = getObjectStorageSuffix(dnDataDirs);
+    dnDataDirs = dnDataDirs.substring(0, dnDataDirs.length() - remoteDnDataDir.length());
     dnSystemDir = pathHandler(dnSystemDir);
     dnConsensusDir = pathHandler(dnConsensusDir);
     dnTracingDir = pathHandler(dnTracingDir);
     dnWalDirs = pathHandler(dnWalDirs);
-    dnDataDirs = pathHandler(dnDataDirs);
     String bakDnSystemDir = targetDirString + File.separatorChar + DEFAULT_DN_SYSTEM_DIR;
     String bakDnConsensusDir = targetDirString + File.separatorChar + DEFAULT_DN_CONSENSUS_DIR;
     String bakDnTracingDir = targetDirString + File.separatorChar + DEFAULT_DN_TRACING_DIR;
@@ -532,7 +527,6 @@ public class IoTDBDataBackTool {
     } else {
       targetWalDirParam = getCreateDnDataPathString(dnWalDirs, targetWalDirParam, "wal");
     }
-    String targetDnDataDirs;
     if (targetDataDirParam.isEmpty()) {
       targetDataDirParam =
           targetDirParam
@@ -546,10 +540,15 @@ public class IoTDBDataBackTool {
     if (!vaildParam(dnDataDirs, dnWalDirs)) {
       System.exit(0);
     }
-    targetDnDataDirs = getCreateDnDataPathString(dnDataDirs, targetDataDirParam, "data");
+    String targetDnDataDirs = remoteDnDataDir;
+    if (!dnDataDirs.isEmpty()) {
+      dnDataDirs = pathHandler(dnDataDirs);
+      String localTargets = getCreateDnDataPathString(dnDataDirs, targetDataDirParam, "data");
+      dnDataDirsMap.putAll(getCreatePathMapping(dnDataDirs, localTargets, "data"));
+      targetDnDataDirs = localTargets + remoteDnDataDir;
+    }
     Map<String, String> dnSystemDirMap =
         getCreatePathMapping(Objects.requireNonNull(dnSystemDir), bakDnSystemDir, "system");
-    dnDataDirsMap.putAll(getCreatePathMapping(dnDataDirs, targetDnDataDirs, "data"));
     Map<String, String> dnConsensusDirMap =
         getCreatePathMapping(
             Objects.requireNonNull(dnConsensusDir), bakDnConsensusDir, "consensus");
@@ -562,39 +561,30 @@ public class IoTDBDataBackTool {
     copyMap.putAll(dnTracingDirMap);
 
     dnMapProperties.put("dn_system_dir", bakDnSystemDir);
-    dnMapProperties.put("dn_data_dirs", targetDnDataDirs + remoteDnDataDir);
+    dnMapProperties.put("dn_data_dirs", targetDnDataDirs);
     dnMapProperties.put("dn_wal_dirs", targetWalDirParam);
     dnMapProperties.put("dn_tracing_dir", bakDnTracingDir);
     dnMapProperties.put("dn_consensus_dir", bakDnConsensusDir);
   }
 
-  private static String isObjectStorage(String dnDataDirs) {
-    StringBuilder tmpDnDataDirs = new StringBuilder();
-    String[] patternDirs = dnDataDirs.split(";");
-    for (int i = 0; i < patternDirs.length; i++) {
-      String patternDir = patternDirs[i];
-      String[] subPatternDirs = patternDir.split(",");
-      for (int c = 0; c < subPatternDirs.length; c++) {
-        if (c == subPatternDirs.length - 1 && i == patternDirs.length - 1) {
-          if (subPatternDirs[c].equals("OBJECT_STORAGE")) {
-            IS_OBJECT_STORAGE = true;
-          } else {
-            tmpDnDataDirs.append(subPatternDirs[c]);
-          }
-        } else {
-          tmpDnDataDirs.append(subPatternDirs[c]);
-          if (subPatternDirs.length > 1 && c < subPatternDirs.length - 1) {
-            tmpDnDataDirs.append(",");
-          } else if (patternDirs.length > 1 && i < patternDirs.length - 1) {
-            tmpDnDataDirs.append(";");
-          }
-        }
+  private static String normalizeDirectoryList(String directories) {
+    String[] tiers = directories.trim().split(";");
+    for (int i = 0; i < tiers.length; i++) {
+      String[] dirs = tiers[i].trim().split(",");
+      for (int j = 0; j < dirs.length; j++) {
+        dirs[j] = dirs[j].trim();
       }
+      tiers[i] = String.join(",", dirs);
     }
-    if (IS_OBJECT_STORAGE) {
-      return tmpDnDataDirs.toString().substring(0, tmpDnDataDirs.toString().length() - 1);
+    return String.join(";", tiers);
+  }
+
+  private static String getObjectStorageSuffix(String dataDirs) {
+    int separator = Math.max(dataDirs.lastIndexOf(';'), dataDirs.lastIndexOf(','));
+    if (IoTDBConstant.OBJECT_STORAGE_DIR.equals(dataDirs.substring(separator + 1))) {
+      return dataDirs.substring(Math.max(0, separator));
     }
-    return tmpDnDataDirs.toString();
+    return "";
   }
 
   private static void countConfigNodeFile(
@@ -898,8 +888,8 @@ public class IoTDBDataBackTool {
   }
 
   private static Properties getProperties(String configName) {
-    URL url = ioTDBDescriptor.getPropsUrl(configName);
-    Properties properties = new Properties();
+    URL url = IoTDBDescriptor.getPropsUrl(configName);
+    Properties properties = new TrimProperties();
     if (url != null) {
       try (InputStream inputStream = url.openStream()) {
         LOGGER.info(CliMessages.START_READ_CONFIG, url);

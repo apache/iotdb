@@ -21,14 +21,18 @@ package org.apache.iotdb.tool.backup;
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
 
+import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.File;
+import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
 
@@ -39,30 +43,90 @@ public class IoTDBDataBackToolTest {
 
   @Rule public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
+  private Path home;
+  private Path backup;
+
+  @Before
+  public void setUp() throws IOException {
+    home = temporaryFolder.newFolder("home").toPath();
+    backup = temporaryFolder.getRoot().toPath().resolve("backup");
+    Files.createDirectory(home.resolve("conf"));
+    Files.createDirectory(home.resolve("logs"));
+  }
+
   @Test
   public void testBackupAllDataDirectoriesWithWhitespace() throws Exception {
-    Path home = temporaryFolder.newFolder("home").toPath();
-    Path backup = temporaryFolder.getRoot().toPath().resolve("backup");
-    Path second = temporaryFolder.newFolder("disk two").toPath();
-    Files.writeString(Files.createDirectory(home.resolve("first")).resolve("sample"), "first");
-    Files.writeString(second.resolve("sample"), "second");
-    Files.writeString(Files.createDirectory(home.resolve("cold tier")).resolve("sample"), "third");
+    Path second = temporaryFolder.getRoot().toPath().resolve("disk two");
+    writeSample(home.resolve("first"), "first");
+    writeSample(second, "second");
+    writeSample(home.resolve("OBJECT_STORAGE"), "third");
 
-    Path config =
-        Files.createDirectory(home.resolve("conf")).resolve(CommonConfig.SYSTEM_CONFIG_NAME);
     Properties properties = new Properties();
-    properties.setProperty("dn_data_dirs", "first, " + second + " ; cold tier");
+    properties.setProperty("dn_data_dirs", "first, " + second + " ,; OBJECT_STORAGE");
+    Properties restored = runBackup(properties);
+
+    Path data = backup.resolve("data").resolve("datanode").resolve("data");
+    String restoredDataDirs = restored.getProperty("dn_data_dirs");
+    assertEquals(
+        data.resolve("data1") + "," + data.resolve("data2") + ";" + data.resolve("data3"),
+        restoredDataDirs);
+    String[] dirs = restoredDataDirs.split("[,;]");
+    assertEquals("first", Files.readString(Path.of(dirs[0], "sample")));
+    assertEquals("second", Files.readString(Path.of(dirs[1], "sample")));
+    assertEquals("third", Files.readString(Path.of(dirs[2], "sample")));
+  }
+
+  @Test
+  public void testExplicitBackupDirectoriesWithObjectStorage() throws Exception {
+    writeSample(home.resolve("hot"), "hot");
+    writeSample(home.resolve("cold"), "cold");
+    writeSample(home.resolve("wal1"), "wal1");
+    writeSample(home.resolve("wal2"), "wal2");
+    writeSample(home.resolve("system"), "system");
+    Properties properties = new Properties();
+    properties.setProperty("dn_data_dirs", "hot ; cold ; " + IoTDBConstant.OBJECT_STORAGE_DIR);
+    properties.setProperty("dn_wal_dirs", "wal1,wal2  ");
+    properties.setProperty("dn_system_dir", "system  ");
+
+    Path hot = backup.resolve("hot tier");
+    Path cold = backup.resolve("cold tier");
+    Path wal1 = backup.resolve("first wal");
+    Path wal2 = backup.resolve("second wal");
+    Properties restored =
+        runBackup(
+            properties, "-targetdatadir", hot + " ; " + cold, "-targetwaldir", wal1 + " , " + wal2);
+
+    assertEquals(
+        hot + ";" + cold + ";" + IoTDBConstant.OBJECT_STORAGE_DIR,
+        restored.getProperty("dn_data_dirs"));
+    assertEquals(wal1 + "," + wal2, restored.getProperty("dn_wal_dirs"));
+    assertEquals("hot", Files.readString(hot.resolve("sample")));
+    assertEquals("cold", Files.readString(cold.resolve("sample")));
+    assertEquals("wal1", Files.readString(wal1.resolve("sample")));
+    assertEquals("wal2", Files.readString(wal2.resolve("sample")));
+    assertEquals(
+        "system", Files.readString(Path.of(restored.getProperty("dn_system_dir"), "sample")));
+  }
+
+  private static void writeSample(Path directory, String value) throws IOException {
+    Files.writeString(Files.createDirectory(directory).resolve("sample"), value);
+  }
+
+  private Properties runBackup(Properties properties, String... targetOptions) throws Exception {
+    Path config = home.resolve("conf").resolve(CommonConfig.SYSTEM_CONFIG_NAME);
     try (Writer writer = Files.newBufferedWriter(config)) {
       properties.store(writer, null);
     }
 
     Path log = temporaryFolder.getRoot().toPath().resolve("backup-output.log");
+    String java = File.separatorChar == '\\' ? "java.exe" : "java";
     ProcessBuilder builder =
         new ProcessBuilder(
-                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                Path.of(System.getProperty("java.home"), "bin", java).toString(),
                 "-D" + IoTDBConstant.IOTDB_HOME + "=" + home,
                 "-cp",
-                System.getProperty("java.class.path"),
+                System.getProperty(
+                    "surefire.test.class.path", System.getProperty("java.class.path")),
                 IoTDBDataBackTool.class.getName(),
                 "-node",
                 "datanode",
@@ -71,6 +135,7 @@ public class IoTDBDataBackToolTest {
             .directory(temporaryFolder.getRoot())
             .redirectErrorStream(true)
             .redirectOutput(log.toFile());
+    builder.command().addAll(Arrays.asList(targetOptions));
     builder.environment().put(IoTDBConstant.IOTDB_HOME, home.toString());
     Process process = builder.start();
     try {
@@ -80,17 +145,11 @@ public class IoTDBDataBackToolTest {
       process.destroyForcibly();
     }
 
-    Path data = backup.resolve("data").resolve("datanode").resolve("data");
-    assertEquals("first", Files.readString(data.resolve("data1").resolve("sample")));
-    assertEquals("second", Files.readString(data.resolve("data2").resolve("sample")));
-    assertEquals("third", Files.readString(data.resolve("data3").resolve("sample")));
     Properties restored = new Properties();
     Path restoredConfig = backup.resolve("conf").resolve(config.getFileName());
     try (Reader reader = Files.newBufferedReader(restoredConfig)) {
       restored.load(reader);
     }
-    assertEquals(
-        data.resolve("data1") + "," + data.resolve("data2") + ";" + data.resolve("data3"),
-        restored.getProperty("dn_data_dirs"));
+    return restored;
   }
 }
