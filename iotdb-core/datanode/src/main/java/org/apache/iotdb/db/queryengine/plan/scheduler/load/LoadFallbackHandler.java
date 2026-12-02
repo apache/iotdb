@@ -116,7 +116,7 @@ public class LoadFallbackHandler {
     }
 
     final String initialFailedFiles = getFailedFilePathsString();
-    if (initialFailedFiles != null && !initialFailedFiles.isEmpty()) {
+    if (!initialFailedFiles.isEmpty()) {
       LOGGER.info(
           DataNodeQueryMessages
               .LOAD_TSFILE_S_FAILED_WILL_TRY_TO_CONVERT_TO_TABLETS_AND_INSERT_FAILED_TSFILES_ARG,

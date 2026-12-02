@@ -480,7 +480,7 @@ public class LoadTsFileScheduler implements IScheduler {
    * Resolves the load strategy: LocalLoadStrategy for local non-decoded loads, or
    * TwoPhaseConsensusLoadStrategy for distributed decoded partition loads.
    */
-  private TsFileLoadStrategy resolveStrategy(final LoadSingleTsFileNode node, final String userName)
+  TsFileLoadStrategy resolveStrategy(final LoadSingleTsFileNode node, final String userName)
       throws Exception {
     if (EncryptDBUtils.requiresFileRewrite()) {
       return new TabletRewriteLoadStrategy(queryContext, isGeneratedByPipe);

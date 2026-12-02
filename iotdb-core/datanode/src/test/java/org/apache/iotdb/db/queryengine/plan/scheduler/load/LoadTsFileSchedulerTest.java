@@ -240,6 +240,64 @@ public class LoadTsFileSchedulerTest {
   }
 
   @Test
+  public void testStrategyFailureBlocksTabletFallback() throws Exception {
+    assertTabletFallbackBlocked(false, "load_strategy_failure");
+  }
+
+  @Test
+  public void testStrategyExceptionBlocksTabletFallback() throws Exception {
+    assertTabletFallbackBlocked(true, "load_strategy_exception");
+  }
+
+  private void assertTabletFallbackBlocked(final boolean executionThrows, final String queryId)
+      throws Exception {
+    final LoadSingleTsFileNode node = mock(LoadSingleTsFileNode.class);
+    final TsFileResource tsFileResource = mock(TsFileResource.class);
+    Mockito.when(node.getTsFileResource()).thenReturn(tsFileResource);
+    Mockito.when(tsFileResource.getTsFilePath()).thenReturn("fallback-blocked.tsfile");
+    Mockito.when(node.isTsFileEmpty()).thenReturn(false);
+
+    final FragmentInstance instance = Mockito.mock(FragmentInstance.class);
+    final PlanFragment fragment = Mockito.mock(PlanFragment.class);
+    Mockito.when(instance.getFragment()).thenReturn(fragment);
+    Mockito.when(fragment.getPlanNodeTree()).thenReturn(node);
+    Mockito.when(distributedQueryPlan.getInstances())
+        .thenReturn(Collections.singletonList(instance));
+
+    final QueryStateMachine stateMachine = newStateMachine(queryId);
+    final MPPQueryContext queryContext = mock(MPPQueryContext.class);
+    final SessionInfo sessionInfo = mock(SessionInfo.class);
+    Mockito.when(queryContext.getSession()).thenReturn(sessionInfo);
+    Mockito.when(sessionInfo.getUserName()).thenReturn("root");
+    final TsFileLoadStrategy strategy = mock(TsFileLoadStrategy.class);
+    if (executionThrows) {
+      Mockito.when(strategy.execute(node)).thenThrow(new RuntimeException("strategy failed"));
+    } else {
+      Mockito.when(strategy.execute(node)).thenReturn(false);
+    }
+    Mockito.when(strategy.shouldSkipTabletFallback()).thenReturn(true);
+
+    final LoadTsFileScheduler scheduler =
+        spy(
+            new LoadTsFileScheduler(
+                distributedQueryPlan,
+                queryContext,
+                stateMachine,
+                mock(IClientManager.class),
+                mock(IPartitionFetcher.class),
+                false));
+    Mockito.doReturn(strategy).when(scheduler).resolveStrategy(node, "root");
+
+    scheduler.start();
+
+    Assert.assertEquals(QueryState.FAILED, stateMachine.getState());
+    Assert.assertTrue(stateMachine.getFailureMessage().contains("fallback-blocked.tsfile"));
+    Assert.assertTrue(stateMachine.getFailureMessage().contains("uncertain LOAD outcome"));
+    Mockito.verify(strategy).execute(node);
+    Mockito.verify(strategy).shouldSkipTabletFallback();
+  }
+
+  @Test
   public void testBuildRetryTreeLoadStatementUpdatesDatabaseLevel() throws Exception {
     final LoadFallbackHandler fallbackHandler =
         new LoadFallbackHandler(
