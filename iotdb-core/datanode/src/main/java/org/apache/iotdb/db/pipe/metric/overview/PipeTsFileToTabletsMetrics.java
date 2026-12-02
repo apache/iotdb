@@ -209,10 +209,7 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
     pipeParseFileCountMap.remove(pipeID);
 
     metricService.remove(
-        MetricType.COUNTER,
-        Metric.PIPE_TSFILE_PARSE_BYTES.toString(),
-        Tag.NAME.toString(),
-        pipeID);
+        MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_BYTES.toString(), Tag.NAME.toString(), pipeID);
     pipeParseBytesMap.remove(pipeID);
 
     metricService.remove(
@@ -320,8 +317,8 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
   }
 
   /**
-   * Records one tablet that the parser produced: its count and memory, the rows that it carries and,
-   * when the parser measures it, the time that was spent on producing it.
+   * Records one tablet that the parser produced: its count and memory, the rows that it carries
+   * and, when the parser measures it, the time that was spent on producing it.
    *
    * @param rowCount the rows of the tablet, 0 when the caller does not know them
    * @param costTimeInNanos the time that was spent on producing the tablet, negative when the
