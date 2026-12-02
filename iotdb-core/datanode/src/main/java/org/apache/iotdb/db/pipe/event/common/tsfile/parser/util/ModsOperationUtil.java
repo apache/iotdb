@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util;
 
 import org.apache.iotdb.commons.exception.IllegalPathException;
+import org.apache.iotdb.commons.path.AlignedPath;
 import org.apache.iotdb.commons.path.PatternTreeMap;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.CompactionPathUtils;
@@ -162,6 +163,44 @@ public class ModsOperationUtil {
     }
 
     return modsInfos;
+  }
+
+  /**
+   * Initialize the mods of the time column of a device, which are the deletions that are not
+   * restricted to some measurements and thus delete the rows as a whole. The parser drops the rows
+   * deleted like this, exactly like a query on the TsFile, which applies those mods to the time
+   * column and filters the rows by the time column, does not return them either.
+   *
+   * @param deviceID device ID
+   * @param modifications modification records
+   * @param isTableModel whether the device belongs to table model
+   * @return mods information of the time column, whose mods list is empty if no row is deleted
+   */
+  public static ModsInfo initializeTimeMods(
+      final IDeviceID deviceID,
+      final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
+      final boolean isTableModel) {
+    if (modifications == null || modifications.isEmpty()) {
+      return new ModsInfo(Collections.emptyList(), 0);
+    }
+
+    final List<ModEntry> mods =
+        getOverlappedMods(deviceID, AlignedPath.VECTOR_PLACEHOLDER, modifications, isTableModel);
+    if (mods == null || mods.isEmpty()) {
+      return new ModsInfo(Collections.emptyList(), 0);
+    }
+
+    // A modification that is restricted to some measurements only deletes cells of the rows, so
+    // only the modifications that affect every measurement are kept for the time column
+    final List<ModEntry> filteredMods =
+        mods.stream()
+            .filter(modification -> modification.affectsAll(deviceID))
+            .collect(Collectors.toList());
+    return new ModsInfo(
+        filteredMods.isEmpty()
+            ? Collections.emptyList()
+            : ModificationUtils.sortAndMerge(filteredMods),
+        0);
   }
 
   private static List<ModEntry> getOverlappedMods(

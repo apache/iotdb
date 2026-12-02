@@ -21,6 +21,7 @@ package org.apache.iotdb.db.pipe.event.common.tsfile.parser.table;
 
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
 import org.apache.iotdb.commons.path.PatternTreeMap;
+import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.db.exception.load.LoadRuntimeOutOfMemoryException;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils;
@@ -49,6 +50,8 @@ import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -69,6 +72,9 @@ import java.util.function.Predicate;
  */
 public class TsFileInsertionEventTableParserTabletIterator
     implements Iterator<Tablet>, AutoCloseable {
+
+  private static final Logger LOGGER =
+      LoggerFactory.getLogger(TsFileInsertionEventTableParserTabletIterator.class);
 
   private final long startTime;
   private final long endTime;
@@ -115,6 +121,7 @@ public class TsFileInsertionEventTableParserTabletIterator
   private int deviceIdSize;
 
   private List<ModsOperationUtil.ModsInfo> modsInfoList;
+  private ModsOperationUtil.ModsInfo timeModsInfo;
 
   // Used to record whether the same Tablet is generated when parsing starts. Different table
   // information cannot be placed in the same Tablet.
@@ -309,6 +316,8 @@ public class TsFileInsertionEventTableParserTabletIterator
 
   private Tablet buildNextTablet() {
     Tablet tablet = null;
+    int estimatedRowCount = 0;
+    int estimatedSize = 0;
     while (hasNext() && (tablet == null || (isSameTableName && isSameDeviceID))) {
       if (tablet == null) {
         // Record the name of the table when the tablet is started. Different table data cannot be
@@ -324,9 +333,10 @@ public class TsFileInsertionEventTableParserTabletIterator
                 directReader.binaryValueBytes(),
                 directReader.pageRowCount(),
                 directReader.remainingRows());
-        if (allocatedMemoryBlockForTablet.getMemoryUsageInBytes()
-            < rowCountAndMemorySize.getRight()) {
-          allocatedMemoryBlockForTablet.forceResize(rowCountAndMemorySize.getRight());
+        estimatedRowCount = rowCountAndMemorySize.getLeft();
+        estimatedSize = rowCountAndMemorySize.getRight();
+        if (allocatedMemoryBlockForTablet.getMemoryUsageInBytes() < estimatedSize) {
+          allocatedMemoryBlockForTablet.forceResize(estimatedSize);
         }
 
         tablet =
@@ -354,10 +364,35 @@ public class TsFileInsertionEventTableParserTabletIterator
 
     if (tablet == null) {
       tablet = new Tablet(tableName, measurementList, dataTypeList, columnTypes, 0);
+    } else {
+      checkTabletEstimate(tablet, estimatedRowCount, estimatedSize);
     }
 
     PipeTabletUtils.compactBitMaps(tablet);
     return tablet;
+  }
+
+  /**
+   * Compares the page based estimate of the tablet with the tablet that was actually filled, so
+   * that an estimate which splits the tablets too eagerly, or which under-reserves the memory, can
+   * be observed. The actual size is only computed when the debug log is enabled.
+   */
+  private void checkTabletEstimate(
+      final Tablet tablet, final int estimatedRowCount, final int estimatedSize) {
+    if (!LOGGER.isDebugEnabled()) {
+      return;
+    }
+    final long actualSize = PipeMemoryWeightUtil.calculateTabletSizeInBytes(tablet);
+    if (tablet.getRowSize() * 2 < estimatedRowCount || actualSize > estimatedSize) {
+      LOGGER.debug(
+          DataNodePipeMessages
+              .LOG_TABLET_OF_TABLE_ARG_ESTIMATED_ARG_ROWS_ARG_BYTES_FILLED_ARG_ROWS_ARG_BYTES_B6C86C00,
+          tableName,
+          estimatedRowCount,
+          estimatedSize,
+          tablet.getRowSize(),
+          actualSize);
+    }
   }
 
   private boolean loadNextPage() throws IOException {
@@ -416,6 +451,15 @@ public class TsFileInsertionEventTableParserTabletIterator
     final int initialOffset = offset;
     boolean hasSelectedField = fieldSchemaList.isEmpty();
     boolean hasSelectedNonNullChunk = false;
+    // The columns of the chunk group are merged up to the reader chunk budget of the pipe. The
+    // budget
+    // is compared with the chunks and with the pages they decode to, not with the usage of the
+    // memory block: the block starts empty and only grows, so its usage would be fixed by the first
+    // column of the subset and every following column would be cut off, which splits a wide table
+    // into one-column tablets.
+    final long maxReaderChunkSize =
+        Math.max(0L, PipeConfig.getInstance().getPipeMaxReaderChunkSize());
+    long estimatedPageBytes = 0;
     try {
       for (; offset < fieldSchemaList.size(); ++offset) {
         final IMeasurementSchema schema = fieldSchemaList.get(offset);
@@ -428,32 +472,36 @@ public class TsFileInsertionEventTableParserTabletIterator
         }
 
         final IChunkMetadata metadata = valueChunkMetadataMap.get(measurementName);
-        Chunk chunk = null;
-        if (metadata != null) {
-          chunk = reader.readMemChunk((ChunkMetadata) metadata);
-          valueChunkList.add(chunk);
-          final long newSize = size + PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk);
-          if (newSize > allocatedMemoryBlockForChunk.getMemoryUsageInBytes()) {
-            if (!hasSelectedNonNullChunk) {
-              // If the first chunk exceeds the memory limit, we need to allocate more memory
-              size = newSize;
-              allocatedMemoryBlockForChunk.forceResize(size);
-            } else {
-              valueChunkList.remove(valueChunkList.size() - 1);
-              chunk.close();
-              break;
-            }
-          } else {
-            size = newSize;
-          }
-          hasSelectedNonNullChunk = true;
+        if (metadata == null) {
+          // The column has no chunk in this TsFile, so every cell of it would be null. It is left
+          // out of the tablet instead of being carried as an all-null column: the receiver has
+          // nothing to insert for it, and skipping it costs neither a column of the tablet nor a
+          // pass over the rows that marks those cells null.
+          continue;
         }
+
+        final Chunk chunk = reader.readMemChunk((ChunkMetadata) metadata);
+        final long chunkBytes = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk);
+        final long pageBytes = TableChunkDirectTabletReader.estimatePageBytes(chunk);
+        if (hasSelectedNonNullChunk
+            && isOverReaderChunkSize(
+                size + chunkBytes, estimatedPageBytes + pageBytes, maxReaderChunkSize)) {
+          // The subset is full: the column is left to the next subset of the same chunk group
+          chunk.close();
+          break;
+        }
+        if (!reserveChunkMemory(size + chunkBytes, hasSelectedNonNullChunk)) {
+          // The pipe is out of memory: flush the selected subset and retry this column later
+          chunk.close();
+          break;
+        }
+        valueChunkList.add(chunk);
+        size += chunkBytes;
+        estimatedPageBytes += pageBytes;
+        hasSelectedNonNullChunk = true;
         columnTypes.add(ColumnCategory.FIELD);
         measurementList.add(measurementName);
         dataTypeList.add(schema.getType());
-        if (chunk == null) {
-          valueChunkList.add(null);
-        }
         hasSelectedField = true;
       }
     } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
@@ -490,6 +538,8 @@ public class TsFileInsertionEventTableParserTabletIterator
             timeChunk.getEncryptParam());
     this.modsInfoList =
         ModsOperationUtil.initializeMeasurementMods(deviceID, measurementList, modifications, true);
+    // The rows deleted as a whole are not emitted, matching the rows a query returns
+    this.timeModsInfo = ModsOperationUtil.initializeTimeMods(deviceID, modifications, true);
     // The reader prunes the pages that do not overlap the time range before decompressing them,
     // and decodes the pages that are kept straight into the tablet arrays
     this.directReader =
@@ -501,7 +551,47 @@ public class TsFileInsertionEventTableParserTabletIterator
             startTime,
             endTime,
             hasMods,
-            modsInfoList);
+            modsInfoList,
+            timeModsInfo);
+  }
+
+  /**
+   * Whether the column subset has reached the reader chunk budget of the pipe. A non-positive
+   * budget means no limit.
+   */
+  private static boolean isOverReaderChunkSize(
+      final long chunkBytes, final long pageBytes, final long maxReaderChunkSize) {
+    return maxReaderChunkSize > 0
+        && (chunkBytes > maxReaderChunkSize || pageBytes > maxReaderChunkSize);
+  }
+
+  /**
+   * Reserves the memory of the chunks selected so far. The block grows in powers of two and never
+   * past the reader chunk budget, so that a wide table does not resize the block once per column.
+   *
+   * @return {@code false} when the pipe is out of memory and a subset is already selected, in which
+   *     case the subset has to be flushed before the current column is retried
+   */
+  private boolean reserveChunkMemory(final long requiredSize, final boolean hasSelectedChunk) {
+    final long currentSize = allocatedMemoryBlockForChunk.getMemoryUsageInBytes();
+    if (currentSize >= requiredSize) {
+      return true;
+    }
+    try {
+      allocatedMemoryBlockForChunk.forceResize(nextReservationSize(requiredSize, currentSize));
+      return true;
+    } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
+      if (!hasSelectedChunk) {
+        throw e;
+      }
+      return false;
+    }
+  }
+
+  /** The next reservation of the chunk memory block: the required size, doubled if it is cheap. */
+  private static long nextReservationSize(final long requiredSize, final long currentSize) {
+    final long budget = Math.max(1L, PipeConfig.getInstance().getPipeMaxReaderChunkSize());
+    return Math.max(requiredSize, Math.min(currentSize << 1, budget));
   }
 
   private static void closeChunks(final List<Chunk> chunks) {

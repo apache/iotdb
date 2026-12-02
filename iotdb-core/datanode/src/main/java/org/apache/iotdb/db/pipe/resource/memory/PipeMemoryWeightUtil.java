@@ -54,6 +54,9 @@ import static org.apache.tsfile.utils.RamUsageEstimator.alignObjectSize;
 
 public class PipeMemoryWeightUtil {
 
+  /** The size of a {@code Binary} value besides its bytes: the object and its array headers. */
+  private static final int BINARY_VALUE_OVERHEAD = 40;
+
   /** Estimates memory usage of a {@link Map}<{@link IDeviceID}, {@link Boolean}>. */
   public static long memoryOfIDeviceId2Bool(Map<IDeviceID, Boolean> map) {
     long usageInBytes = 0L;
@@ -195,7 +198,8 @@ public class PipeMemoryWeightUtil {
       final int inputNum) {
     int totalSizeInBytes = 0;
 
-    // timestamp
+    // The timestamp of a row is one slot of the long array, the null bits are added per schema in
+    // calculateTabletRowCountAndMemoryBySize
     totalSizeInBytes += 8;
 
     // values
@@ -215,14 +219,20 @@ public class PipeMemoryWeightUtil {
         // of the page is used. A page may hold nulls, hence the floor of one reference.
         ++binaryColumnCount;
       } else {
+        // The fixed size values are padded to the object alignment, and 8 bytes are kept for the
+        // null bit of the cell
         totalSizeInBytes +=
             roundUpToMultiple(Type.fromTsDataType(dataType).getTsPrimitiveType().getSize() + 8, 8);
       }
     }
     if (binaryColumnCount > 0) {
+      // binaryValueBytes already sums every binary column, so the average of one row is added once,
+      // while the object overhead of a value is accounted per column
       final long averageBinaryBytes =
           pageRowCount > 0 ? Math.max(8L, binaryValueBytes / pageRowCount) : 8L;
-      totalSizeInBytes += (int) Math.min(Integer.MAX_VALUE, averageBinaryBytes) * binaryColumnCount;
+      totalSizeInBytes +=
+          (int) Math.min(Integer.MAX_VALUE, averageBinaryBytes)
+              + binaryColumnCount * BINARY_VALUE_OVERHEAD;
     }
 
     return calculateTabletRowCountAndMemoryBySize(totalSizeInBytes, schemaCount, inputNum);

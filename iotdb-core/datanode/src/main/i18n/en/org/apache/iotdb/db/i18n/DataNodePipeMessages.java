@@ -3195,4 +3195,8 @@ public final class DataNodePipeMessages {
       "Deletion resource manager for DataRegion %s is closed or deleted.";
   public static final String LOG_DELETION_PERSIST_ARG_TIMED_OUT_WAITING_FOR_ARG_DELETIONS_TO_FLUSH_BEFORE_SHUTDOWN_52469B0D =
       "Deletion persist-{}: timed out waiting for {} deletions to flush before shutdown.";
+
+  public static final String
+      LOG_TABLET_OF_TABLE_ARG_ESTIMATED_ARG_ROWS_ARG_BYTES_FILLED_ARG_ROWS_ARG_BYTES_B6C86C00 =
+          "Tablet of table {}: estimated {} rows/{} bytes, filled {} rows/{} bytes";
 }
