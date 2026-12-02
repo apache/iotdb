@@ -99,6 +99,9 @@ public class TsFileInsertionEventTableParserTabletIterator
   // Reads the pages of the current chunk group and decodes them straight into the tablet arrays
   private TableChunkDirectTabletReader directReader;
 
+  // The time that the last tablet took to be produced, reported as the cost of one tablet
+  private long lastTabletBuildTimeNanos = -1;
+
   private final boolean hasMods;
 
   // Record the metadata information of the currently read Table
@@ -314,7 +317,23 @@ public class TsFileInsertionEventTableParserTabletIterator
     return buildNextTablet();
   }
 
+  /**
+   * @return the time that the last tablet of {@link #next()} took to be produced, in nanoseconds
+   */
+  public long getLastTabletBuildTimeNanos() {
+    return lastTabletBuildTimeNanos;
+  }
+
   private Tablet buildNextTablet() {
+    final long buildStartTimeNanos = System.nanoTime();
+    try {
+      return buildNextTabletInternal();
+    } finally {
+      lastTabletBuildTimeNanos = System.nanoTime() - buildStartTimeNanos;
+    }
+  }
+
+  private Tablet buildNextTabletInternal() {
     Tablet tablet = null;
     int estimatedRowCount = 0;
     int estimatedSize = 0;

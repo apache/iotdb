@@ -317,12 +317,13 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
                     }
 
                     final Tablet tablet = tabletIterator.next();
-                    recordTabletMetrics(tablet);
+                    recordTabletMetrics(tablet, tabletIterator.getLastTabletBuildTimeNanos());
                     releaseTabletMemoryBlock();
                     if (!PipeRawTabletInsertionEvent.isTabletEmpty(tablet)) {
                       bufferedTablet = tablet;
                       return true;
                     }
+                    recordEmptyTablet();
                   }
 
                   closeIteration();

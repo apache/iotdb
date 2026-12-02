@@ -72,6 +72,9 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
 
   protected final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForTablet;
 
+  /** The bytes of the TsFile, recorded as the IO throughput of the parse when it ends. */
+  protected final long tsFileBytes;
+
   protected final TsFileInsertionEventParserMemoryManager memoryManager;
 
   protected TsFileSequenceReader tsFileSequenceReader;
@@ -141,6 +144,7 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
 
     this.allocatedMemoryBlockForTablet =
         allocateTabletMemory(TsFileInsertionEventParser.class.getSimpleName() + "#tablet", 0);
+    this.tsFileBytes = tsFile.length();
 
     LOGGER.debug(
         DataNodePipeMessages.TSFILE_HAS_INITIALIZED_PIPENAME_CREATION_TIME_PATTERN,
@@ -199,6 +203,7 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
       final long totalTimeNanos = parseEndTimeNano - parseStartTimeNano;
       final String taskID = pipeName + "_" + creationTime;
       PipeTsFileToTabletsMetrics.getInstance().recordTsFileToTabletTime(taskID, totalTimeNanos);
+      PipeTsFileToTabletsMetrics.getInstance().recordTsFileParseBytes(taskID, tsFileBytes);
       parseEndTimeRecorded = true;
     } catch (final Exception e) {
       LOGGER.warn(DataNodePipeMessages.FAILED_TO_RECORD_PARSE_END_TIME_FOR, pipeName, e);
@@ -212,13 +217,37 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
    * @param tablet the generated tablet
    */
   protected void recordTabletMetrics(final Tablet tablet) {
+    recordTabletMetrics(tablet, -1);
+  }
+
+  /**
+   * Record metrics when a tablet is generated, including the rows it carries and the time that was
+   * spent on producing it.
+   *
+   * @param costTimeInNanos the time that was spent on producing the tablet, negative when it is not
+   *     measured
+   */
+  protected void recordTabletMetrics(final Tablet tablet, final long costTimeInNanos) {
     if (pipeName == null || tablet == null) {
       return;
     }
     try {
       final String taskID = pipeName + "_" + creationTime;
       final long tabletMemorySize = PipeMemoryWeightUtil.calculateTabletSizeInBytes(tablet);
-      PipeTsFileToTabletsMetrics.getInstance().recordTabletGenerated(taskID, tabletMemorySize);
+      PipeTsFileToTabletsMetrics.getInstance()
+          .recordTabletGenerated(taskID, tabletMemorySize, tablet.getRowSize(), costTimeInNanos);
+    } catch (final Exception e) {
+      LOGGER.warn(DataNodePipeMessages.FAILED_TO_RECORD_TABLET_METRICS_FOR_PIPE, pipeName, e);
+    }
+  }
+
+  /** Record a tablet that was produced and then dropped because it carries no insertable row. */
+  protected void recordEmptyTablet() {
+    if (pipeName == null) {
+      return;
+    }
+    try {
+      PipeTsFileToTabletsMetrics.getInstance().recordEmptyTablet(pipeName + "_" + creationTime);
     } catch (final Exception e) {
       LOGGER.warn(DataNodePipeMessages.FAILED_TO_RECORD_TABLET_METRICS_FOR_PIPE, pipeName, e);
     }
