@@ -377,10 +377,10 @@ public final class PipeParameterDefinitions {
     add(definitions, PORT, "port");
     add(
         definitions,
-        NON_NEGATIVE_INT,
+        parameter(INT, withUnlimited(nonNegative())),
         "batch.max-delay-seconds",
-        "batch.max-delay-ms",
-        "consensus.group-id");
+        "batch.max-delay-ms");
+    add(definitions, NON_NEGATIVE_INT, "consensus.group-id");
     add(definitions, NON_NEGATIVE_LONG, "air-gap.udp.send-interval-ms");
     add(definitions, POSITIVE_INT, "parallel.tasks", "air-gap.udp.packet-size-bytes");
     add(definitions, POSITIVE_LONG, "batch.size-bytes", "air-gap.handshake-timeout-ms");

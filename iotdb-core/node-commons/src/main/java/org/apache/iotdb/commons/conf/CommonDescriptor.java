@@ -45,6 +45,7 @@ import static org.apache.iotdb.commons.conf.ConfigValidation.nonNegative;
 import static org.apache.iotdb.commons.conf.ConfigValidation.oneOf;
 import static org.apache.iotdb.commons.conf.ConfigValidation.positive;
 import static org.apache.iotdb.commons.conf.ConfigValidation.range;
+import static org.apache.iotdb.commons.conf.ConfigValidation.startupCritical;
 import static org.apache.iotdb.commons.conf.ConfigValidation.unrestricted;
 import static org.apache.iotdb.commons.conf.ConfigValidation.withUnlimited;
 
@@ -277,12 +278,13 @@ public class CommonDescriptor {
     }
 
     config.setTimestampPrecision(
-        database(
+        startupCritical(
             properties,
             "timestamp_precision",
             config.getTimestampPrecision(),
             STRING,
-            oneOf(false, "ms", "us", "ns")));
+            oneOf(false, "ms", "us", "ns"),
+            true));
 
     config.setTimestampPrecisionCheckEnabled(
         database(

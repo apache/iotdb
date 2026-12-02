@@ -403,6 +403,51 @@ public class ConfigValidationTest {
   }
 
   @Test
+  public void testSinkBatchMaxDelaySupportsUnlimited() {
+    for (final String delayKey : new String[] {"batch.max-delay-seconds", "batch.max-delay-ms"}) {
+      final Map<String, String> unlimited =
+          Map.of(
+              "sink",
+              BuiltinPipePlugin.IOTDB_THRIFT_ASYNC_SINK.getPipePluginName(),
+              "sink." + delayKey,
+              "-1");
+      assertEquals(unlimited, PipeParameterDefinitions.validateSink(unlimited));
+      assertThrows(
+          PipeParameterNotValidException.class,
+          () ->
+              PipeParameterDefinitions.validateSink(
+                  Map.of(
+                      "sink",
+                      BuiltinPipePlugin.IOTDB_THRIFT_ASYNC_SINK.getPipePluginName(),
+                      "sink." + delayKey,
+                      "-2")));
+    }
+  }
+
+  @Test
+  public void testTimestampPrecisionIsStrictlyValidatedAtStartup() throws IOException {
+    final TrimProperties properties = new TrimProperties();
+    properties.setProperty("timestamp_precision", "US");
+
+    assertThrows(
+        IOException.class,
+        () ->
+            startupCritical(
+                properties,
+                "timestamp_precision",
+                "ms",
+                STRING,
+                oneOf(false, "ms", "us", "ns"),
+                true));
+
+    properties.setProperty("timestamp_precision", "us");
+    assertEquals(
+        "us",
+        startupCritical(
+            properties, "timestamp_precision", "ms", STRING, oneOf(false, "ms", "us", "ns"), true));
+  }
+
+  @Test
   public void testTopicParameters() {
     final Map<String, String> valid = Map.of("mode", "live", "strict", "true", "start-time", "-1");
     assertEquals(valid, TopicParameterDefinitions.validate(valid));
