@@ -313,7 +313,8 @@ public abstract class PipePluginAgent {
       for (final Map.Entry<String, String> entry : parameters.getAttribute().entrySet()) {
         if (entry.getKey() != null
             && pluginNameKey.equalsIgnoreCase(entry.getKey().trim())
-            && entry.getValue() != null) {
+            && entry.getValue() != null
+            && !entry.getValue().trim().isEmpty()) {
           return entry.getValue();
         }
       }

@@ -20,6 +20,7 @@
 package org.apache.iotdb.commons.pipe.agent.plugin;
 
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
+import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.pipe.api.exception.PipeException;
@@ -30,6 +31,22 @@ import org.junit.Test;
 import java.util.Map;
 
 public class PipePluginAgentNormalizationTest {
+
+  @Test
+  public void testNormalizeSinkParametersWithBlankConnectorName() {
+    final PipeParameters normalizedSinkParameters =
+        PipePluginAgent.normalizeSinkParameters(
+            new PipeParameters(
+                Map.of(
+                    PipeSinkConstant.CONNECTOR_KEY,
+                    " ",
+                    " Connector.Node-URLs ",
+                    "127.0.0.1:6667")));
+
+    Assert.assertEquals(
+        "127.0.0.1:6667",
+        normalizedSinkParameters.getString(PipeSinkConstant.CONNECTOR_IOTDB_NODE_URLS_KEY));
+  }
 
   @Test
   public void testPreserveTargetDatabaseCase() {
