@@ -639,6 +639,7 @@ public abstract class PipeTaskAgent {
     final Map<Integer, PipeTask> pipeTasks =
         pipeTaskManager.removePipeTasks(existedPipeMeta.getStaticMeta());
     if (pipeTasks == null) {
+      IoTDBSink.clearPipeRateLimiter(pipeName, creationTime);
       LOGGER.info(
           "Pipe {} (creation time = {}) has already been dropped or has not been created. "
               + "Skip dropping.",
@@ -649,7 +650,11 @@ public abstract class PipeTaskAgent {
 
     // Trigger drop() method for each pipe task by parallel stream
     final long startTime = System.currentTimeMillis();
-    runPipeTasks(pipeTasks.values(), PipeTask::drop);
+    try {
+      runPipeTasks(pipeTasks.values(), PipeTask::drop);
+    } finally {
+      IoTDBSink.clearPipeRateLimiter(pipeName, creationTime);
+    }
     LOGGER.info(
         "Drop all pipe tasks on Pipe {} successfully within {} ms",
         pipeName,
@@ -658,7 +663,7 @@ public abstract class PipeTaskAgent {
     // Remove pipe meta from pipe meta keeper
     pipeMetaKeeper.removePipeMeta(pipeName);
     cleanupFloatingMemoryUsageCounterIfNecessary(pipeName, creationTime);
-    clearPipeRuntimeState(pipeName, creationTime);
+    clearPipeEventCommitState(pipeName, creationTime);
 
     return true;
   }
@@ -682,6 +687,7 @@ public abstract class PipeTaskAgent {
     final Map<Integer, PipeTask> pipeTasks =
         pipeTaskManager.removePipeTasks(existedPipeMeta.getStaticMeta());
     if (pipeTasks == null) {
+      IoTDBSink.clearPipeRateLimiter(pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
       LOGGER.info(
           "Pipe {} has already been dropped or has not been created. Skip dropping.", pipeName);
       return false;
@@ -689,7 +695,11 @@ public abstract class PipeTaskAgent {
 
     // Trigger drop() method for each pipe task by parallel stream
     final long startTime = System.currentTimeMillis();
-    runPipeTasks(pipeTasks.values(), PipeTask::drop);
+    try {
+      runPipeTasks(pipeTasks.values(), PipeTask::drop);
+    } finally {
+      IoTDBSink.clearPipeRateLimiter(pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
+    }
     LOGGER.info(
         "Drop all pipe tasks on Pipe {} successfully within {} ms",
         pipeName,
@@ -699,7 +709,7 @@ public abstract class PipeTaskAgent {
     pipeMetaKeeper.removePipeMeta(pipeName);
     cleanupFloatingMemoryUsageCounterIfNecessary(
         pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
-    clearPipeRuntimeState(pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
+    clearPipeEventCommitState(pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
 
     return true;
   }
@@ -1400,9 +1410,8 @@ public abstract class PipeTaskAgent {
             cleanupFloatingMemoryUsageCounterIfUnused(pipeName, creationTime, counter));
   }
 
-  private void clearPipeRuntimeState(final String pipeName, final long creationTime) {
+  private void clearPipeEventCommitState(final String pipeName, final long creationTime) {
     PipeEventCommitManager.getInstance().clear(pipeName, creationTime);
-    IoTDBSink.clearPipeRateLimiter(pipeName, creationTime);
   }
 
   public long getPipeCreationTime(final String pipeName) {
@@ -1496,6 +1505,28 @@ public abstract class PipeTaskAgent {
     // Avoid recording a failure for a stale pipe before alter.
     if (Objects.nonNull(pipeMeta) && pipeMeta.getStaticMeta().getCreationTime() == creationTime) {
       ((PipeTemporaryMetaInAgent) pipeMeta.getTemporaryMeta()).recordResourceFailure(failureType);
+    }
+  }
+
+  public void setPipeTsFileEpochDegraded(
+      final String pipeName,
+      final long creationTime,
+      final int regionId,
+      final boolean isDegraded) {
+    final PipeMeta pipeMeta = pipeMetaKeeper.getPipeMeta(pipeName);
+    // To avoid stale pipe before alter
+    if (Objects.nonNull(pipeMeta) && pipeMeta.getStaticMeta().getCreationTime() == creationTime) {
+      ((PipeTemporaryMetaInAgent) pipeMeta.getTemporaryMeta())
+          .setTsFileEpochDegraded(regionId, isDegraded);
+    }
+  }
+
+  public void clearPipeTsFileEpochDegraded(
+      final String pipeName, final long creationTime, final int regionId) {
+    final PipeMeta pipeMeta = pipeMetaKeeper.getPipeMeta(pipeName);
+    // To avoid stale pipe before alter
+    if (Objects.nonNull(pipeMeta) && pipeMeta.getStaticMeta().getCreationTime() == creationTime) {
+      ((PipeTemporaryMetaInAgent) pipeMeta.getTemporaryMeta()).clearTsFileEpochDegraded(regionId);
     }
   }
 

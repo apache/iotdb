@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.pipe.agent.task.PipeTask;
 import org.apache.iotdb.commons.pipe.agent.task.stage.PipeTaskStage;
 import org.apache.iotdb.db.pipe.agent.task.stage.PipeTaskProcessorStage;
 import org.apache.iotdb.db.pipe.agent.task.stage.PipeTaskSourceStage;
+import org.apache.iotdb.pipe.api.PipeExtractor;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -133,6 +134,10 @@ public class PipeDataNodeTask implements PipeTask {
 
   public String getPipeName() {
     return pipeName;
+  }
+
+  public PipeExtractor getPipeExtractor() {
+    return ((PipeTaskSourceStage) sourceStage).getPipeExtractor();
   }
 
   public boolean isCompleted() {
