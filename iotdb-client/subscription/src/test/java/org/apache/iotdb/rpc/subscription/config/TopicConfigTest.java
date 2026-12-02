@@ -37,4 +37,15 @@ public class TopicConfigTest {
     Assert.assertEquals(
         TopicConstant.LOOSE_RANGE_ALL_VALUE, sourceAttributes.get("realtime.loose-range"));
   }
+
+  @Test
+  public void testFalseLooseRangeRemainsFalseForAllSourceLooseRanges() {
+    final TopicConfig topicConfig =
+        new TopicConfig(
+            Collections.singletonMap(TopicConstant.LOOSE_RANGE_KEY, Boolean.FALSE.toString()));
+    final Map<String, String> sourceAttributes = topicConfig.getAttributesWithSourceLooseRange();
+
+    Assert.assertEquals(Boolean.FALSE.toString(), sourceAttributes.get("history.loose-range"));
+    Assert.assertEquals(Boolean.FALSE.toString(), sourceAttributes.get("realtime.loose-range"));
+  }
 }

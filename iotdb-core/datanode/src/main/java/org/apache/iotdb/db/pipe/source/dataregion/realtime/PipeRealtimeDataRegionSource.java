@@ -178,7 +178,11 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
                     SOURCE_LOOSE_RANGE_KEY),
                 EXTRACTOR_REALTIME_LOOSE_RANGE_DEFAULT_VALUE)
             .trim();
-    if (EXTRACTOR_REALTIME_LOOSE_RANGE_ALL_VALUE.equalsIgnoreCase(extractorRealtimeLooseRangeValue)
+    if (Boolean.FALSE.toString().equalsIgnoreCase(extractorRealtimeLooseRangeValue)) {
+      sloppyTimeRange = false;
+      sloppyPattern = false;
+    } else if (EXTRACTOR_REALTIME_LOOSE_RANGE_ALL_VALUE.equalsIgnoreCase(
+            extractorRealtimeLooseRangeValue)
         || Boolean.parseBoolean(extractorRealtimeLooseRangeValue)) {
       sloppyTimeRange = true;
       sloppyPattern = true;

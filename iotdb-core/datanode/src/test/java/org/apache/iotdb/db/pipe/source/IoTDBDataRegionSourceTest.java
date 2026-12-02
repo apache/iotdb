@@ -62,6 +62,13 @@ public class IoTDBDataRegionSourceTest {
   @Test
   public void testGlobalLooseRangeBooleanAndStageOverrides() throws Exception {
     assertLooseRange(
+        Collections.singletonMap(
+            PipeSourceConstant.SOURCE_LOOSE_RANGE_KEY, Boolean.FALSE.toString()),
+        false,
+        false,
+        false,
+        false);
+    assertLooseRange(
         Collections.singletonMap(PipeSourceConstant.SOURCE_LOOSE_RANGE_KEY, " TrUe "),
         true,
         true,

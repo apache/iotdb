@@ -185,7 +185,11 @@ public class PipeHistoricalDataRegionTsFileSource implements PipeHistoricalDataR
                     SOURCE_LOOSE_RANGE_KEY),
                 EXTRACTOR_HISTORY_LOOSE_RANGE_DEFAULT_VALUE)
             .trim();
-    if (EXTRACTOR_HISTORY_LOOSE_RANGE_ALL_VALUE.equalsIgnoreCase(extractorHistoryLooseRangeValue)
+    if (Boolean.FALSE.toString().equalsIgnoreCase(extractorHistoryLooseRangeValue)) {
+      sloppyTimeRange = false;
+      sloppyPattern = false;
+    } else if (EXTRACTOR_HISTORY_LOOSE_RANGE_ALL_VALUE.equalsIgnoreCase(
+            extractorHistoryLooseRangeValue)
         || Boolean.parseBoolean(extractorHistoryLooseRangeValue)) {
       sloppyTimeRange = true;
       sloppyPattern = true;
