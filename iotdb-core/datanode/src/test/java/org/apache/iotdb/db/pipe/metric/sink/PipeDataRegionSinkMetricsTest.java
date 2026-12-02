@@ -23,7 +23,6 @@ import org.apache.iotdb.commons.service.metric.enums.Metric;
 import org.apache.iotdb.commons.service.metric.enums.Tag;
 import org.apache.iotdb.db.pipe.agent.task.subtask.sink.PipeSinkSubtask;
 import org.apache.iotdb.metrics.AbstractMetricService;
-import org.apache.iotdb.metrics.type.Counter;
 import org.apache.iotdb.metrics.type.Rate;
 import org.apache.iotdb.metrics.utils.MetricLevel;
 import org.apache.iotdb.metrics.utils.MetricType;
@@ -55,7 +54,8 @@ public class PipeDataRegionSinkMetricsTest {
     final PipeSinkSubtask subtask = Mockito.mock(PipeSinkSubtask.class);
     when(subtask.getTaskID()).thenReturn(taskId);
     when(subtask.getPipeName()).thenReturn("pipe");
-    when(subtask.getAttributeSortedString()).thenReturn("sink");
+    when(subtask.getMetricName()).thenReturn(PipeSinkSubtask.SINK_METRIC_NAME);
+    when(subtask.getMetricRegionId()).thenReturn(null);
     when(subtask.getCreationTime()).thenReturn(1L);
     when(subtask.getSinkIndex()).thenReturn(0);
 
@@ -69,35 +69,84 @@ public class PipeDataRegionSinkMetricsTest {
     metrics.register(subtask);
     metrics.bindTo(metricService);
 
-    final Counter tabletPointCountCounter =
-        getCounter(metrics, "tabletPointCountCounterMap", taskId);
-    final Counter tsFileTransferSizeCounter =
-        getCounter(metrics, "tsFileTransferSizeCounterMap", taskId);
-    final Rate tabletRate = getRate(metrics, taskId);
+    final Rate tabletPointCountRate = getRate(metrics, "tabletPointCountRateMap", taskId);
+    final Rate tsFileTransferSizeRate = getRate(metrics, "tsFileTransferSizeRateMap", taskId);
+    final Rate tabletRate = getRate(metrics, "tabletRateMap", taskId);
     metrics.markTabletEvent(taskId, OptionalLong.of(42));
     metrics.markTabletEvent(taskId, OptionalLong.empty());
     metrics.markTsFileEvent(taskId, 1024);
 
-    Mockito.verify(tabletPointCountCounter).inc(42);
-    Mockito.verify(tabletPointCountCounter, Mockito.times(1)).inc(Mockito.anyLong());
+    Mockito.verify(tabletPointCountRate).mark(42);
+    Mockito.verify(tabletPointCountRate, Mockito.times(1)).mark(Mockito.anyLong());
+    Mockito.verify(tabletPointCountRate, Mockito.never()).mark();
     Mockito.verify(tabletRate, Mockito.times(2)).mark();
-    Mockito.verify(tsFileTransferSizeCounter).inc(1024);
+    Mockito.verify(tsFileTransferSizeRate).mark(1024);
+    Mockito.verify(tsFileTransferSizeRate, Mockito.never()).mark();
+    Mockito.verify(metricService)
+        .getOrCreateRate(
+            Metric.PIPE_CONNECTOR_TABLET_POINT_COUNT.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            PipeSinkSubtask.SINK_METRIC_NAME,
+            Tag.PIPE.toString(),
+            "pipe",
+            Tag.REGION.toString(),
+            PipeSinkSubtask.METRIC_TAG_SHARED_REGION,
+            Tag.INDEX.toString(),
+            "0",
+            Tag.CREATION_TIME.toString(),
+            "1");
+    Mockito.verify(metricService)
+        .getOrCreateRate(
+            Metric.PIPE_CONNECTOR_TSFILE_TRANSFER_SIZE.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            PipeSinkSubtask.SINK_METRIC_NAME,
+            Tag.PIPE.toString(),
+            "pipe",
+            Tag.REGION.toString(),
+            PipeSinkSubtask.METRIC_TAG_SHARED_REGION,
+            Tag.INDEX.toString(),
+            "0",
+            Tag.CREATION_TIME.toString(),
+            "1");
     metrics.deregister(taskId);
+    Mockito.verify(metricService)
+        .remove(
+            MetricType.RATE,
+            Metric.PIPE_CONNECTOR_TABLET_POINT_COUNT.toString(),
+            Tag.NAME.toString(),
+            PipeSinkSubtask.SINK_METRIC_NAME,
+            Tag.PIPE.toString(),
+            "pipe",
+            Tag.REGION.toString(),
+            PipeSinkSubtask.METRIC_TAG_SHARED_REGION,
+            Tag.INDEX.toString(),
+            "0",
+            Tag.CREATION_TIME.toString(),
+            "1");
+    Mockito.verify(metricService)
+        .remove(
+            MetricType.RATE,
+            Metric.PIPE_CONNECTOR_TSFILE_TRANSFER_SIZE.toString(),
+            Tag.NAME.toString(),
+            PipeSinkSubtask.SINK_METRIC_NAME,
+            Tag.PIPE.toString(),
+            "pipe",
+            Tag.REGION.toString(),
+            PipeSinkSubtask.METRIC_TAG_SHARED_REGION,
+            Tag.INDEX.toString(),
+            "0",
+            Tag.CREATION_TIME.toString(),
+            "1");
   }
 
-  private Rate getRate(final PipeDataRegionSinkMetrics metrics, final String taskId)
-      throws Exception {
-    final Field rateMapField = PipeDataRegionSinkMetrics.class.getDeclaredField("tabletRateMap");
-    rateMapField.setAccessible(true);
-    return (Rate) ((Map<?, ?>) rateMapField.get(metrics)).get(taskId);
-  }
-
-  private Counter getCounter(
+  private Rate getRate(
       final PipeDataRegionSinkMetrics metrics, final String fieldName, final String taskId)
       throws Exception {
-    final Field counterMapField = PipeDataRegionSinkMetrics.class.getDeclaredField(fieldName);
-    counterMapField.setAccessible(true);
-    return (Counter) ((Map<?, ?>) counterMapField.get(metrics)).get(taskId);
+    final Field rateMapField = PipeDataRegionSinkMetrics.class.getDeclaredField(fieldName);
+    rateMapField.setAccessible(true);
+    return (Rate) ((Map<?, ?>) rateMapField.get(metrics)).get(taskId);
   }
 
   @Test

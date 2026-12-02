@@ -25,7 +25,6 @@ import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.task.subtask.sink.PipeSinkSubtask;
 import org.apache.iotdb.metrics.AbstractMetricService;
 import org.apache.iotdb.metrics.metricsets.IMetricSet;
-import org.apache.iotdb.metrics.type.Counter;
 import org.apache.iotdb.metrics.type.Histogram;
 import org.apache.iotdb.metrics.type.Rate;
 import org.apache.iotdb.metrics.type.Timer;
@@ -58,9 +57,9 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
 
   private final Map<String, Rate> pipeHeartbeatRateMap = new ConcurrentHashMap<>();
 
-  private final Map<String, Counter> tabletPointCountCounterMap = new ConcurrentHashMap<>();
+  private final Map<String, Rate> tabletPointCountRateMap = new ConcurrentHashMap<>();
 
-  private final Map<String, Counter> tsFileTransferSizeCounterMap = new ConcurrentHashMap<>();
+  private final Map<String, Rate> tsFileTransferSizeRateMap = new ConcurrentHashMap<>();
 
   private final Map<String, Timer> compressionTimerMap = new ConcurrentHashMap<>();
 
@@ -78,7 +77,6 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   private void createMetrics(final String taskID) {
     createAutoGauge(taskID);
     createRate(taskID);
-    createCounter(taskID);
     createTimer(taskID);
     createHistogram(taskID);
   }
@@ -194,6 +192,18 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
             Metric.PIPE_CONNECTOR_HEARTBEAT_TRANSFER.toString(),
             MetricLevel.IMPORTANT,
             getIndexedTags(sink)));
+    tabletPointCountRateMap.put(
+        taskID,
+        metricService.getOrCreateRate(
+            Metric.PIPE_CONNECTOR_TABLET_POINT_COUNT.toString(),
+            MetricLevel.IMPORTANT,
+            getIndexedTags(sink)));
+    tsFileTransferSizeRateMap.put(
+        taskID,
+        metricService.getOrCreateRate(
+            Metric.PIPE_CONNECTOR_TSFILE_TRANSFER_SIZE.toString(),
+            MetricLevel.IMPORTANT,
+            getIndexedTags(sink)));
   }
 
   private void createTimer(final String taskID) {
@@ -204,22 +214,6 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
             Metric.PIPE_COMPRESSION_TIME.toString(),
             MetricLevel.IMPORTANT,
             getCreationTimeTags(sink)));
-  }
-
-  private void createCounter(final String taskID) {
-    final PipeSinkSubtask sink = sinkMap.get(taskID);
-    tabletPointCountCounterMap.put(
-        taskID,
-        metricService.getOrCreateCounter(
-            Metric.PIPE_CONNECTOR_TABLET_POINT_COUNT.toString(),
-            MetricLevel.IMPORTANT,
-            getIndexedTags(sink)));
-    tsFileTransferSizeCounterMap.put(
-        taskID,
-        metricService.getOrCreateCounter(
-            Metric.PIPE_CONNECTOR_TSFILE_TRANSFER_SIZE.toString(),
-            MetricLevel.IMPORTANT,
-            getIndexedTags(sink)));
   }
 
   private void createHistogram(final String taskID) {
@@ -270,7 +264,6 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   private void removeMetrics(final String taskID) {
     removeAutoGauge(taskID);
     removeRate(taskID);
-    removeCounter(taskID);
     removeTimer(taskID);
     removeHistogram(taskID);
   }
@@ -311,9 +304,17 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
         MetricType.RATE, Metric.PIPE_CONNECTOR_TSFILE_TRANSFER.toString(), getIndexedTags(sink));
     metricService.remove(
         MetricType.RATE, Metric.PIPE_CONNECTOR_HEARTBEAT_TRANSFER.toString(), getIndexedTags(sink));
+    metricService.remove(
+        MetricType.RATE, Metric.PIPE_CONNECTOR_TABLET_POINT_COUNT.toString(), getIndexedTags(sink));
+    metricService.remove(
+        MetricType.RATE,
+        Metric.PIPE_CONNECTOR_TSFILE_TRANSFER_SIZE.toString(),
+        getIndexedTags(sink));
     tabletRateMap.remove(taskID);
     tsFileRateMap.remove(taskID);
     pipeHeartbeatRateMap.remove(taskID);
+    tabletPointCountRateMap.remove(taskID);
+    tsFileTransferSizeRateMap.remove(taskID);
   }
 
   private void removeTimer(final String taskID) {
@@ -321,20 +322,6 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
     metricService.remove(
         MetricType.TIMER, Metric.PIPE_COMPRESSION_TIME.toString(), getCreationTimeTags(sink));
     compressionTimerMap.remove(taskID);
-  }
-
-  private void removeCounter(final String taskID) {
-    final PipeSinkSubtask sink = sinkMap.get(taskID);
-    metricService.remove(
-        MetricType.COUNTER,
-        Metric.PIPE_CONNECTOR_TABLET_POINT_COUNT.toString(),
-        getIndexedTags(sink));
-    metricService.remove(
-        MetricType.COUNTER,
-        Metric.PIPE_CONNECTOR_TSFILE_TRANSFER_SIZE.toString(),
-        getIndexedTags(sink));
-    tabletPointCountCounterMap.remove(taskID);
-    tsFileTransferSizeCounterMap.remove(taskID);
   }
 
   private void removeHistogram(final String taskID) {
@@ -397,9 +384,9 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
     }
     rate.mark();
     if (pointCount.isPresent()) {
-      final Counter pointCountCounter = tabletPointCountCounterMap.get(taskID);
-      if (pointCountCounter != null) {
-        pointCountCounter.inc(pointCount.getAsLong());
+      final Rate pointCountRate = tabletPointCountRateMap.get(taskID);
+      if (pointCountRate != null) {
+        pointCountRate.mark(pointCount.getAsLong());
       }
     }
   }
@@ -424,9 +411,9 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
     }
     rate.mark();
     if (fileSize.isPresent()) {
-      final Counter fileSizeCounter = tsFileTransferSizeCounterMap.get(taskID);
-      if (fileSizeCounter != null) {
-        fileSizeCounter.inc(fileSize.getAsLong());
+      final Rate fileSizeRate = tsFileTransferSizeRateMap.get(taskID);
+      if (fileSizeRate != null) {
+        fileSizeRate.mark(fileSize.getAsLong());
       }
     }
   }
