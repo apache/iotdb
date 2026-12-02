@@ -92,6 +92,7 @@ public abstract class PipePluginAgent {
           "new-db-name",
           "opcda.clsid",
           "opcda.progid",
+          "consensus.group-id",
           "consensus.pipe-name");
 
   protected PipePluginAgent(final PipePluginMetaKeeper pipePluginMetaKeeper) {
@@ -126,6 +127,11 @@ public abstract class PipePluginAgent {
     return normalizeSourceParameters(parameters, null);
   }
 
+  public static PipeParameters normalizeSourceParametersForDeserialization(
+      final PipeParameters parameters) {
+    return normalizeSourceParameters(parameters, null, false);
+  }
+
   public static PipeParameters normalizeSourceParametersForUpdate(
       final PipeParameters parameters, final PipeParameters existingParameters) {
     return normalizeSourceParametersForUpdate(parameters, existingParameters, false);
@@ -140,17 +146,30 @@ public abstract class PipePluginAgent {
 
   private static PipeParameters normalizeSourceParameters(
       final PipeParameters parameters, final PipeParameters existingParameters) {
+    return normalizeSourceParameters(parameters, existingParameters, true);
+  }
+
+  private static PipeParameters normalizeSourceParameters(
+      final PipeParameters parameters,
+      final PipeParameters existingParameters,
+      final boolean rejectDuplicateKeys) {
     return normalizePluginParameters(
         parameters,
         existingParameters,
         Arrays.asList(PipeSourceConstant.EXTRACTOR_KEY, PipeSourceConstant.SOURCE_KEY),
         null,
         BuiltinPipePlugin.IOTDB_EXTRACTOR.getPipePluginName(),
-        PipeExtractor.class);
+        PipeExtractor.class,
+        rejectDuplicateKeys);
   }
 
   public static PipeParameters normalizeProcessorParameters(final PipeParameters parameters) {
     return normalizeProcessorParameters(parameters, null, null);
+  }
+
+  public static PipeParameters normalizeProcessorParametersForDeserialization(
+      final PipeParameters parameters) {
+    return normalizeProcessorParameters(parameters, null, null, false);
   }
 
   public static PipeParameters normalizeProcessorParametersForUpdate(
@@ -162,17 +181,31 @@ public abstract class PipePluginAgent {
       final PipeParameters parameters,
       final PipeParameters existingParameters,
       final String selectedPluginName) {
+    return normalizeProcessorParameters(parameters, existingParameters, selectedPluginName, true);
+  }
+
+  private static PipeParameters normalizeProcessorParameters(
+      final PipeParameters parameters,
+      final PipeParameters existingParameters,
+      final String selectedPluginName,
+      final boolean rejectDuplicateKeys) {
     return normalizePluginParameters(
         parameters,
         existingParameters,
         Collections.singletonList(PipeProcessorConstant.PROCESSOR_KEY),
         selectedPluginName,
         BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName(),
-        PipeProcessor.class);
+        PipeProcessor.class,
+        rejectDuplicateKeys);
   }
 
   public static PipeParameters normalizeSinkParameters(final PipeParameters parameters) {
     return normalizeSinkParameters(parameters, null);
+  }
+
+  public static PipeParameters normalizeSinkParametersForDeserialization(
+      final PipeParameters parameters) {
+    return normalizeSinkParameters(parameters, null, false);
   }
 
   public static PipeParameters normalizeSinkParametersForUpdate(
@@ -182,6 +215,13 @@ public abstract class PipePluginAgent {
 
   private static PipeParameters normalizeSinkParameters(
       final PipeParameters parameters, final PipeParameters existingParameters) {
+    return normalizeSinkParameters(parameters, existingParameters, true);
+  }
+
+  private static PipeParameters normalizeSinkParameters(
+      final PipeParameters parameters,
+      final PipeParameters existingParameters,
+      final boolean rejectDuplicateKeys) {
     final PipeParameters defaultParameters =
         existingParameters == null ? parameters : existingParameters;
     return normalizePluginParameters(
@@ -190,7 +230,8 @@ public abstract class PipePluginAgent {
         Arrays.asList(PipeSinkConstant.CONNECTOR_KEY, PipeSinkConstant.SINK_KEY),
         null,
         PipeSinkConstant.getConnectorOrSinkNameWithDefault(defaultParameters),
-        PipeConnector.class);
+        PipeConnector.class,
+        rejectDuplicateKeys);
   }
 
   private static PipeParameters normalizePluginParameters(
@@ -199,7 +240,8 @@ public abstract class PipePluginAgent {
       final List<String> pluginNameKeys,
       final String selectedPluginName,
       final String defaultPluginName,
-      final Class<?> pluginClass) {
+      final Class<?> pluginClass,
+      final boolean rejectDuplicateKeys) {
     String pluginName = selectedPluginName;
     if (pluginName == null) {
       pluginName = getPluginName(parameters, pluginNameKeys);
@@ -227,16 +269,16 @@ public abstract class PipePluginAgent {
                 putNormalizedAttribute(
                     normalizedAttributes,
                     normalizedKey,
-                    value == null || !builtinPlugin
-                        ? value
-                        : value.trim().toLowerCase(Locale.ROOT));
+                    value == null || !builtinPlugin ? value : value.trim().toLowerCase(Locale.ROOT),
+                    rejectDuplicateKeys);
               } else if (builtinPlugin) {
                 putNormalizedAttribute(
                     normalizedAttributes,
                     normalizedKey,
                     value == null || shouldPreserveParameterValue(normalizedKey)
                         ? value
-                        : value.trim().toLowerCase(Locale.ROOT));
+                        : value.trim().toLowerCase(Locale.ROOT),
+                    rejectDuplicateKeys);
               } else {
                 normalizedAttributes.put(key, value);
               }
@@ -247,13 +289,17 @@ public abstract class PipePluginAgent {
   private static void putNormalizedAttribute(
       final Map<String, String> normalizedAttributes,
       final String normalizedKey,
-      final String value) {
+      final String value,
+      final boolean rejectDuplicateKeys) {
     if (normalizedAttributes.containsKey(normalizedKey)) {
-      throw new PipeException(
-          String.format(
-              UtilMessages
-                  .EXCEPTION_DUPLICATE_PIPE_ATTRIBUTE_KEY_AFTER_TRIMMING_AND_CASE_NORMALIZATION_ARG_2D62A336,
-              normalizedKey));
+      if (rejectDuplicateKeys) {
+        throw new PipeException(
+            String.format(
+                UtilMessages
+                    .EXCEPTION_DUPLICATE_PIPE_ATTRIBUTE_KEY_AFTER_TRIMMING_AND_CASE_NORMALIZATION_ARG_2D62A336,
+                normalizedKey));
+      }
+      return;
     }
     normalizedAttributes.put(normalizedKey, value);
   }

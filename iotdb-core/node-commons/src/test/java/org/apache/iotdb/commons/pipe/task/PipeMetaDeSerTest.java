@@ -312,6 +312,31 @@ public class PipeMetaDeSerTest {
   }
 
   @Test
+  public void testDuplicateBuiltinParametersDoNotBreakLegacyDeserialization() throws IOException {
+    final PipeStaticMeta legacyStaticMeta =
+        new PipeStaticMeta("pipe", 123L, Map.of(), Map.of(), Map.of());
+    final Map<String, String> extractorAttributes =
+        legacyStaticMeta.getExtractorParameters().getAttribute();
+    extractorAttributes.put("source.path", "root.canonical.**");
+    extractorAttributes.put(" SOURCE.PATH ", "root.variant.**");
+    final String expectedPath = extractorAttributes.entrySet().iterator().next().getValue();
+
+    final ByteBuffer serialized = legacyStaticMeta.serialize();
+    final PipeStaticMeta fromByteBuffer = PipeStaticMeta.deserialize(serialized.duplicate());
+    final byte[] bytes = new byte[serialized.remaining()];
+    serialized.get(bytes);
+    final PipeStaticMeta fromInputStream =
+        PipeStaticMeta.deserialize(new ByteArrayInputStream(bytes));
+
+    for (final PipeStaticMeta deserialized :
+        new PipeStaticMeta[] {fromByteBuffer, fromInputStream}) {
+      Assert.assertEquals(1, deserialized.getExtractorParameters().getAttribute().size());
+      Assert.assertEquals(
+          expectedPath, deserialized.getExtractorParameters().getString("source.path"));
+    }
+  }
+
+  @Test
   public void testClearExceptionMessagesBeforeClearTime() {
     final PipeTaskMeta staleTaskMeta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1);
     staleTaskMeta.trackExceptionMessage(new PipeRuntimeCriticalException("stale", 100L));
