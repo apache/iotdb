@@ -38,6 +38,10 @@ public class ClusterConfigTaskExecutorTest {
     sourceAttributes.put(PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY, "false");
     sourceAttributes.put(PipeSourceConstant.SOURCE_MODE_SNAPSHOT_KEY, "false");
     sourceAttributes.put("ExTrAcToR.MoDe.SnApShOt", "false");
+    sourceAttributes.put("connector.mode.snapshot", "connector-custom");
+    sourceAttributes.put("processor.mode.snapshot", "processor-custom");
+    sourceAttributes.put("sink.mode.snapshot", "sink-custom");
+    sourceAttributes.put("opcua.mode.snapshot", "opcua-custom");
     final PipeParameters sourcePipeParameters = new PipeParameters(sourceAttributes);
 
     final PipeParameters mergedSourceParameters =
@@ -52,8 +56,15 @@ public class ClusterConfigTaskExecutorTest {
     assertEquals(
         "false",
         realtimeSourceParameters.getString(PipeSourceConstant.EXTRACTOR_HISTORY_ENABLE_KEY));
+    assertEquals(
+        "connector-custom", realtimeSourceParameters.getAttribute().get("connector.mode.snapshot"));
+    assertEquals(
+        "processor-custom", realtimeSourceParameters.getAttribute().get("processor.mode.snapshot"));
+    assertEquals("sink-custom", realtimeSourceParameters.getAttribute().get("sink.mode.snapshot"));
+    assertEquals(
+        "opcua-custom", realtimeSourceParameters.getAttribute().get("opcua.mode.snapshot"));
     assertEquals("false", sourcePipeParameters.getString("mode.snapshot"));
-    assertEquals(1, mergedSourceParameters.getAttribute().size());
+    assertEquals(5, mergedSourceParameters.getAttribute().size());
   }
 
   @Test

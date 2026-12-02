@@ -2556,10 +2556,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
     final Map<String, String> mergedSourceAttributes = new HashMap<>();
     for (final Map.Entry<String, String> entry : sourceAttributeEntries) {
       final String key = entry.getKey();
-      final String lowerCaseKey = key.toLowerCase(Locale.ROOT);
-      if (lowerCaseKey.startsWith("connector.")
-          || lowerCaseKey.startsWith("processor.")
-          || lowerCaseKey.startsWith("sink.")) {
+      if (isNonSourceScopedAttribute(key)) {
         mergedSourceAttributes.put(key, entry.getValue());
       } else {
         mergedSourceAttributes.putIfAbsent(
@@ -2580,17 +2577,43 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
     return 0;
   }
 
+  private static boolean isNonSourceScopedAttribute(final String key) {
+    final String lowerCaseKey = key.toLowerCase(Locale.ROOT);
+    return lowerCaseKey.startsWith("connector.")
+        || lowerCaseKey.startsWith("processor.")
+        || lowerCaseKey.startsWith("sink.");
+  }
+
   static PipeParameters createRealtimeSourceParameters(final PipeParameters sourcePipeParameters) {
-    return sourcePipeParameters.addOrReplaceEquivalentAttributesWithClone(
-        new PipeParameters(
-            ImmutableMap.of(
-                SystemConstant.SQL_DIALECT_KEY,
-                sourcePipeParameters.getStringOrDefault(
-                    SystemConstant.SQL_DIALECT_KEY, SystemConstant.SQL_DIALECT_TREE_VALUE),
-                PipeSourceConstant.EXTRACTOR_REALTIME_ENABLE_KEY,
-                Boolean.toString(true),
-                PipeSourceConstant.EXTRACTOR_HISTORY_ENABLE_KEY,
-                Boolean.toString(false))));
+    final Map<String, String> realtimeSourceAttributes =
+        new HashMap<>(sourcePipeParameters.getAttribute());
+    final Map<String, String> nonSourceScopedAttributes = new HashMap<>();
+    realtimeSourceAttributes
+        .keySet()
+        .removeIf(
+            key -> {
+              if (!isNonSourceScopedAttribute(key)) {
+                return false;
+              }
+              nonSourceScopedAttributes.put(key, realtimeSourceAttributes.get(key));
+              return true;
+            });
+
+    final Map<String, String> realtimeSourceAttributesWithOverrides =
+        new PipeParameters(realtimeSourceAttributes)
+            .addOrReplaceEquivalentAttributesWithClone(
+                new PipeParameters(
+                    ImmutableMap.of(
+                        SystemConstant.SQL_DIALECT_KEY,
+                        sourcePipeParameters.getStringOrDefault(
+                            SystemConstant.SQL_DIALECT_KEY, SystemConstant.SQL_DIALECT_TREE_VALUE),
+                        PipeSourceConstant.EXTRACTOR_REALTIME_ENABLE_KEY,
+                        Boolean.toString(true),
+                        PipeSourceConstant.EXTRACTOR_HISTORY_ENABLE_KEY,
+                        Boolean.toString(false))))
+            .getAttribute();
+    realtimeSourceAttributesWithOverrides.putAll(nonSourceScopedAttributes);
+    return new PipeParameters(realtimeSourceAttributesWithOverrides);
   }
 
   static PipeParameters createHistorySourceParameters(final PipeParameters sourcePipeParameters)
