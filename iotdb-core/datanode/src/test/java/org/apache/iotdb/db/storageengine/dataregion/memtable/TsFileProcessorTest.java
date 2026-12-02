@@ -632,7 +632,7 @@ public class TsFileProcessorTest {
     // we need to close the tsfile writer first and then reopen it.
   }
 
-  @Test
+  @Test(timeout = 120_000)
   public void testMultiFlush()
       throws IOException, WriteProcessException, MetadataException, ExecutionException {
     processor =
@@ -673,6 +673,7 @@ public class TsFileProcessorTest {
     assertFalse(tsfileResourcesForQuery.isEmpty());
     assertTrue(tsfileResourcesForQuery.get(0).getReadOnlyMemChunk(fullPath).isEmpty());
     processor.syncClose();
+    assertTrue(processor.getTsFileResource().isClosed());
   }
 
   @Test

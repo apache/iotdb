@@ -1331,7 +1331,15 @@ public class TsFileProcessor {
       return;
     }
     try {
-      asyncClose().get();
+      while (!shouldClose) {
+        Future<?> future = asyncClose();
+        if (future != null) {
+          future.get();
+        }
+        if (!shouldClose) {
+          waitUntilFlushManagerReleased();
+        }
+      }
       logger.info("Start to wait until file {} is closed", tsFileResource);
       // if this TsFileProcessor is closing, asyncClose().get() of this thread will return quickly,
       // but the TsFileProcessor may be not closed. Therefore, we need to check whether the writer
@@ -1347,7 +1355,7 @@ public class TsFileProcessor {
 
   /** async close one tsfile, register and close it by another thread */
   public Future<?> asyncClose() {
-    return asyncClose(false);
+    return asyncCloseInternal();
   }
 
   /**
@@ -1359,16 +1367,14 @@ public class TsFileProcessor {
    * flush task is about to leave the flush manager.
    */
   public Future<?> asyncCloseForFullFlush() {
-    return asyncClose(true);
+    return asyncCloseInternal();
   }
 
-  private Future<?> asyncClose(final boolean ignorePreviousFlushFuture) {
+  private Future<?> asyncCloseInternal() {
     flushQueryLock.writeLock().lock();
     logFlushQueryWriteLocked();
     try {
-      if (shouldClose
-          || managedByFlushManager
-          || (!ignorePreviousFlushFuture && closeFuture != null)) {
+      if (shouldClose || managedByFlushManager) {
         return closeFuture;
       }
 
