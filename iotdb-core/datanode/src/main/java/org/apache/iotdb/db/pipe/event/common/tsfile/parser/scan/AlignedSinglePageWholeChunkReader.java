@@ -268,7 +268,7 @@ public class AlignedSinglePageWholeChunkReader extends AbstractChunkReader
     return estimator.getPageEstimatedMemoryUsageInBytesList();
   }
 
-  static final class PageMemoryUsageEstimator {
+  public static final class PageMemoryUsageEstimator {
 
     private final List<Long> pageUncompressedSizeInBytesList = new ArrayList<>();
     private final List<Integer> pageRowCountList = new ArrayList<>();
@@ -278,7 +278,7 @@ public class AlignedSinglePageWholeChunkReader extends AbstractChunkReader
     private TSDataType singleValueDataType;
     private long vectorValueMemoryUsageInBytes;
 
-    PageMemoryUsageEstimator(final Chunk timeChunk) throws IOException {
+    public PageMemoryUsageEstimator(final Chunk timeChunk) throws IOException {
       final ByteBuffer timeChunkDataBuffer = timeChunk.getData().duplicate();
       timeChunkDataBuffer.rewind();
       while (timeChunkDataBuffer.remaining() > 0) {
@@ -292,7 +292,7 @@ public class AlignedSinglePageWholeChunkReader extends AbstractChunkReader
       pageEstimatedMemoryUsageInBytesList = calculatePageEstimatedMemoryUsageInBytesList();
     }
 
-    long calculateMaxPageEstimatedMemoryUsageInBytesWithValueChunk(final Chunk valueChunk)
+    public long calculateMaxPageEstimatedMemoryUsageInBytesWithValueChunk(final Chunk valueChunk)
         throws IOException {
       final List<Long> pageEstimatedMemoryUsageInBytesList =
           calculatePageEstimatedMemoryUsageInBytesList(valueChunk, false);
@@ -301,12 +301,12 @@ public class AlignedSinglePageWholeChunkReader extends AbstractChunkReader
           : pageEstimatedMemoryUsageInBytesList.get(0);
     }
 
-    void addValueChunk(final Chunk valueChunk) throws IOException {
+    public void addValueChunk(final Chunk valueChunk) throws IOException {
       pageEstimatedMemoryUsageInBytesList =
           calculatePageEstimatedMemoryUsageInBytesList(valueChunk, true);
     }
 
-    List<Long> getPageEstimatedMemoryUsageInBytesList() {
+    public List<Long> getPageEstimatedMemoryUsageInBytesList() {
       return pageEstimatedMemoryUsageInBytesList;
     }
 
@@ -349,7 +349,7 @@ public class AlignedSinglePageWholeChunkReader extends AbstractChunkReader
           new ArrayList<>(pageUncompressedSizeInBytesList.size());
 
       for (int i = 0; i < newPageUncompressedSizeInBytesList.size(); ++i) {
-        if (Objects.nonNull(valueChunkDataBuffer)) {
+        if (Objects.nonNull(valueChunkDataBuffer) && valueChunkDataBuffer.remaining() > 0) {
           final PageHeader valuePageHeader =
               SinglePageWholeChunkReader.deserializePageHeader(
                   valueChunkDataBuffer, valueChunk.getHeader());

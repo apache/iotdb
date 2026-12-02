@@ -22,11 +22,13 @@ package org.apache.iotdb.db.pipe.event.common.tsfile.parser.table;
 import org.apache.iotdb.calc.utils.TypeServices;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
 import org.apache.iotdb.commons.path.PatternTreeMap;
+import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.db.exception.load.LoadRuntimeOutOfMemoryException;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils.TabletStringInternPool;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.scan.AlignedSinglePageWholeChunkReader;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
@@ -93,6 +95,7 @@ public class TsFileInsertionEventTableParserTabletIterator
   // Used to read tsfile data
   private IChunkReader chunkReader;
   private BatchData batchData;
+  private BatchData pendingBatchDataAfterMemoryPressure;
   private Tablet pendingTabletAfterMemoryPressure;
 
   // Record the metadata information of the currently read Table
@@ -180,12 +183,24 @@ public class TsFileInsertionEventTableParserTabletIterator
               return true;
             }
           case INIT_DATA:
-            if (chunkReader != null && chunkReader.hasNextSatisfiedPage()) {
-              batchData = chunkReader.nextPageData();
-              final long size = PipeMemoryWeightUtil.calculateBatchDataRamBytesUsed(batchData);
-              if (allocatedMemoryBlockForBatchData.getMemoryUsageInBytes() < size) {
-                allocatedMemoryBlockForBatchData.forceResize(size);
+            if (pendingBatchDataAfterMemoryPressure != null
+                || (chunkReader != null && chunkReader.hasNextSatisfiedPage())) {
+              final BatchData nextBatchData =
+                  pendingBatchDataAfterMemoryPressure != null
+                      ? pendingBatchDataAfterMemoryPressure
+                      : chunkReader.nextPageData();
+              pendingBatchDataAfterMemoryPressure = null;
+              final long size = PipeMemoryWeightUtil.calculateBatchDataRamBytesUsed(nextBatchData);
+              try {
+                if (allocatedMemoryBlockForBatchData.getMemoryUsageInBytes() < size) {
+                  allocatedMemoryBlockForBatchData.forceResize(size);
+                }
+              } catch (final PipeRuntimeOutOfMemoryCriticalException
+                  | LoadRuntimeOutOfMemoryException e) {
+                pendingBatchDataAfterMemoryPressure = nextBatchData;
+                throw e;
               }
+              batchData = nextBatchData;
               state = State.CHECK_DATA;
               break;
             }
@@ -372,14 +387,29 @@ public class TsFileInsertionEventTableParserTabletIterator
   private void initChunkReader(final AbstractAlignedChunkMetadata alignedChunkMetadata)
       throws IOException {
     if (Objects.isNull(timeChunk)) {
-      timeChunk = reader.readMemChunk((ChunkMetadata) alignedChunkMetadata.getTimeChunkMetadata());
-      timeChunkSize = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(timeChunk);
-      if (allocatedMemoryBlockForChunk.getMemoryUsageInBytes() < timeChunkSize) {
-        allocatedMemoryBlockForChunk.forceResize(timeChunkSize);
+      final Chunk loadedTimeChunk =
+          reader.readMemChunk((ChunkMetadata) alignedChunkMetadata.getTimeChunkMetadata());
+      final long loadedTimeChunkSize =
+          PipeMemoryWeightUtil.calculateChunkRamBytesUsed(loadedTimeChunk);
+      try {
+        if (allocatedMemoryBlockForChunk.getMemoryUsageInBytes() < loadedTimeChunkSize) {
+          allocatedMemoryBlockForChunk.forceResize(loadedTimeChunkSize);
+        }
+      } catch (final RuntimeException | Error e) {
+        loadedTimeChunk.close();
+        throw e;
       }
+      timeChunk = loadedTimeChunk;
+      timeChunkSize = loadedTimeChunkSize;
+    } else if (allocatedMemoryBlockForChunk.getMemoryUsageInBytes() < timeChunkSize) {
+      allocatedMemoryBlockForChunk.forceResize(timeChunkSize);
     }
     timeChunk.getData().rewind();
     long size = timeChunkSize;
+    final long maxReaderChunkSize =
+        Math.max(0L, PipeConfig.getInstance().getPipeMaxReaderChunkSize());
+    final AlignedSinglePageWholeChunkReader.PageMemoryUsageEstimator pageMemoryEstimator =
+        new AlignedSinglePageWholeChunkReader.PageMemoryUsageEstimator(timeChunk);
 
     final int fieldSchemaSize = fieldSchemaList.size();
     final List<Chunk> valueChunkList = new ArrayList<>(fieldSchemaSize);
@@ -412,6 +442,8 @@ public class TsFileInsertionEventTableParserTabletIterator
     dataTypeList.subList(deviceIdSize, dataTypeList.size()).clear();
 
     final int initialOffset = offset;
+    final long initialBatchDataBlockUsage =
+        allocatedMemoryBlockForBatchData.getMemoryUsageInBytes();
     boolean hasSelectedField = fieldSchemaList.isEmpty();
     boolean hasSelectedNonNullChunk = false;
     try {
@@ -431,20 +463,64 @@ public class TsFileInsertionEventTableParserTabletIterator
           chunk = reader.readMemChunk((ChunkMetadata) metadata);
           valueChunkList.add(chunk);
           final long newSize = size + PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk);
-          if (newSize > allocatedMemoryBlockForChunk.getMemoryUsageInBytes()) {
-            if (!hasSelectedNonNullChunk) {
-              // If the first chunk exceeds the memory limit, we need to allocate more memory
-              size = newSize;
-              allocatedMemoryBlockForChunk.forceResize(size);
-            } else {
-              valueChunkList.remove(valueChunkList.size() - 1);
-              chunk.close();
-              break;
-            }
-          } else {
-            size = newSize;
+          final long estimatedPageMemorySize =
+              pageMemoryEstimator.calculateMaxPageEstimatedMemoryUsageInBytesWithValueChunk(chunk);
+          final boolean canSplitBeforeCurrentColumn =
+              hasSelectedNonNullChunk
+                  || (hasSelectedField
+                      && maxReaderChunkSize > 0
+                      && (newSize > maxReaderChunkSize
+                          || estimatedPageMemorySize > maxReaderChunkSize));
+          if (canSplitBeforeCurrentColumn
+              && (newSize > maxReaderChunkSize || estimatedPageMemorySize > maxReaderChunkSize)) {
+            valueChunkList.remove(valueChunkList.size() - 1);
+            chunk.close();
+            break;
           }
+          final long previousChunkBlockUsage = allocatedMemoryBlockForChunk.getMemoryUsageInBytes();
+          if (newSize > previousChunkBlockUsage
+              && !tryResizeMemoryBlock(
+                  allocatedMemoryBlockForChunk,
+                  newSize,
+                  maxReaderChunkSize,
+                  canSplitBeforeCurrentColumn)) {
+            valueChunkList.remove(valueChunkList.size() - 1);
+            chunk.close();
+            break;
+          }
+          if (estimatedPageMemorySize > allocatedMemoryBlockForBatchData.getMemoryUsageInBytes()
+              && !tryResizeMemoryBlock(
+                  allocatedMemoryBlockForBatchData,
+                  estimatedPageMemorySize,
+                  maxReaderChunkSize,
+                  canSplitBeforeCurrentColumn)) {
+            if (allocatedMemoryBlockForChunk.getMemoryUsageInBytes() > previousChunkBlockUsage) {
+              allocatedMemoryBlockForChunk.forceResize(Math.max(size, previousChunkBlockUsage));
+            }
+            valueChunkList.remove(valueChunkList.size() - 1);
+            chunk.close();
+            break;
+          }
+          size = newSize;
+          pageMemoryEstimator.addValueChunk(chunk);
           hasSelectedNonNullChunk = true;
+        } else {
+          final long estimatedPageMemorySize =
+              pageMemoryEstimator.calculateMaxPageEstimatedMemoryUsageInBytesWithValueChunk(null);
+          final boolean canSplitBeforeNullColumn =
+              hasSelectedNonNullChunk || (hasSelectedField && maxReaderChunkSize > 0);
+          if (canSplitBeforeNullColumn && estimatedPageMemorySize > maxReaderChunkSize) {
+            break;
+          }
+          if (estimatedPageMemorySize > allocatedMemoryBlockForBatchData.getMemoryUsageInBytes()
+              && !tryResizeMemoryBlock(
+                  allocatedMemoryBlockForBatchData,
+                  estimatedPageMemorySize,
+                  maxReaderChunkSize,
+                  canSplitBeforeNullColumn)) {
+            break;
+          }
+          pageMemoryEstimator.addValueChunk(null);
         }
         columnTypes.add(ColumnCategory.FIELD);
         measurementList.add(measurementName);
@@ -461,6 +537,20 @@ public class TsFileInsertionEventTableParserTabletIterator
               chunk.close();
             }
           });
+      try {
+        if (allocatedMemoryBlockForChunk.getMemoryUsageInBytes() > timeChunkSize) {
+          allocatedMemoryBlockForChunk.forceResize(timeChunkSize);
+        }
+      } catch (final RuntimeException shrinkFailure) {
+        e.addSuppressed(shrinkFailure);
+      }
+      try {
+        if (allocatedMemoryBlockForBatchData.getMemoryUsageInBytes() > initialBatchDataBlockUsage) {
+          allocatedMemoryBlockForBatchData.forceResize(initialBatchDataBlockUsage);
+        }
+      } catch (final RuntimeException shrinkFailure) {
+        e.addSuppressed(shrinkFailure);
+      }
       // The current field subset has not been published to a chunk reader yet. Restart that subset
       // from the same offset after memory pressure is relieved. Remove fields appended before the
       // failed reservation as well; otherwise the retry would expose duplicate columns in the
@@ -502,9 +592,49 @@ public class TsFileInsertionEventTableParserTabletIterator
         ModsOperationUtil.initializeMeasurementMods(deviceID, measurementList, modifications, true);
   }
 
+  private boolean tryResizeMemoryBlock(
+      final TsFileInsertionEventParserMemoryBlock memoryBlock,
+      final long requiredSizeInBytes,
+      final long maxReaderChunkSize,
+      final boolean canFlushCurrentSubset) {
+    final long currentUsageInBytes = memoryBlock.getMemoryUsageInBytes();
+    if (requiredSizeInBytes <= currentUsageInBytes) {
+      return true;
+    }
+
+    long targetSizeInBytes = requiredSizeInBytes;
+    if (requiredSizeInBytes < maxReaderChunkSize && currentUsageInBytes > 0) {
+      final long doubledSizeInBytes =
+          currentUsageInBytes > Long.MAX_VALUE / 2
+              ? maxReaderChunkSize
+              : Math.min(maxReaderChunkSize, currentUsageInBytes * 2);
+      targetSizeInBytes = Math.max(requiredSizeInBytes, doubledSizeInBytes);
+    }
+
+    if (targetSizeInBytes > requiredSizeInBytes) {
+      try {
+        memoryBlock.forceResize(targetSizeInBytes);
+        return true;
+      } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
+        // Fall back to the exact size required by the current chunk when doubling exceeds quota.
+      }
+    }
+
+    try {
+      memoryBlock.forceResize(requiredSizeInBytes);
+      return true;
+    } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
+      if (canFlushCurrentSubset) {
+        return false;
+      }
+      throw e;
+    }
+  }
+
   private void closeChunkReader() throws IOException {
     IChunkReader previous = chunkReader;
     chunkReader = null;
+    batchData = null;
     if (previous != null) {
       previous.close();
     }
@@ -517,6 +647,9 @@ public class TsFileInsertionEventTableParserTabletIterator
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     } finally {
+      batchData = null;
+      pendingBatchDataAfterMemoryPressure = null;
+      pendingTabletAfterMemoryPressure = null;
       if (timeChunk != null) {
         timeChunk.close();
         timeChunk = null;
