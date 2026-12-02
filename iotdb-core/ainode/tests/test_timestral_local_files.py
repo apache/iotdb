@@ -141,7 +141,18 @@ class TimestralLocalFilesTest(unittest.TestCase):
         with open(os.path.join(self.model_dir, "model.safetensors"), "wb") as f:
             f.write(b"not a safetensors file")
         self.assertIn(
-            "model.safetensors is not a safetensors file",
+            "model.safetensors is not a complete safetensors file",
+            storage.validate_user_provided_model("timestral"),
+        )
+        # a truncated checkpoint whose header is intact but whose tensor data is cut short
+        self.install()
+        weights = os.path.join(self.model_dir, "model.safetensors")
+        with open(weights, "rb") as f:
+            data = f.read()
+        with open(weights, "wb") as f:
+            f.write(data[: len(data) - 64])
+        self.assertIn(
+            "model.safetensors is not a complete safetensors file",
             storage.validate_user_provided_model("timestral"),
         )
         self.assertEqual(

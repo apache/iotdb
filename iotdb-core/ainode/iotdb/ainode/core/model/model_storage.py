@@ -23,6 +23,7 @@ import shutil
 from typing import Dict, Optional
 
 from huggingface_hub import hf_hub_download
+from safetensors import safe_open
 
 from iotdb.ainode.core.config import AINodeDescriptor
 from iotdb.ainode.core.constant import TSStatusCode
@@ -78,15 +79,13 @@ def _check_user_provided_files(model_dir: str) -> Optional[str]:
     except (OSError, ValueError) as e:
         return f"{CONFIG_JSON} cannot be read ({e})"
     try:
-        # A safetensors file starts with the length of its JSON header, as a little-endian
-        # 64-bit integer
-        with open(os.path.join(model_dir, MODEL_SAFETENSORS), "rb") as f:
-            length = int.from_bytes(f.read(8), "little")
-            if not 0 < length < 100_000_000:
-                raise ValueError("bad header length")
-            json.loads(f.read(length))
-    except (OSError, ValueError) as e:
-        return f"{MODEL_SAFETENSORS} is not a safetensors file ({e})"
+        # Opening the file checks its header and that the tensors' data offsets cover the
+        # file exactly, so a truncated download or copy is caught here; nothing is loaded
+        with safe_open(os.path.join(model_dir, MODEL_SAFETENSORS), framework="pt") as f:
+            if not list(f.keys()):
+                return f"{MODEL_SAFETENSORS} contains no tensors"
+    except Exception as e:
+        return f"{MODEL_SAFETENSORS} is not a complete safetensors file ({e})"
     return None
 
 
