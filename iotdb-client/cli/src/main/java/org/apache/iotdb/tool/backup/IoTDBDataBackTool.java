@@ -509,10 +509,11 @@ public class IoTDBDataBackTool {
     String dnTracingDir = dataProperties.getProperty("dn_tracing_dir");
 
     String dnWalDirs = dataProperties.getProperty("dn_wal_dirs");
-    String dnDataDirs = dataProperties.getProperty("dn_data_dirs");
+    String dnDataDirs =
+        dataProperties.getProperty("dn_data_dirs").trim().replaceAll("\\s*([,;])\\s*", "$1");
     String dnDataDirAll = dnDataDirs;
     dnDataDirs = isObjectStorage(dnDataDirs);
-    remoteDnDataDir = dnDataDirAll.replaceAll(dnDataDirs, "");
+    remoteDnDataDir = dnDataDirAll.substring(dnDataDirs.length());
     dnSystemDir = pathHandler(dnSystemDir);
     dnConsensusDir = pathHandler(dnConsensusDir);
     dnTracingDir = pathHandler(dnTracingDir);
