@@ -24,7 +24,6 @@ import org.apache.iotdb.commons.i18n.UtilMessages;
 import org.apache.iotdb.commons.pipe.agent.task.execution.PipeSubtaskScheduler;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.pipe.api.event.Event;
-import org.apache.iotdb.pipe.api.exception.PipeException;
 
 import com.google.common.util.concurrent.FutureCallback;
 import com.google.common.util.concurrent.ListeningExecutorService;
@@ -36,7 +35,6 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -114,21 +112,22 @@ public abstract class PipeSubtask
     firstExecutionLatch.set(new CountDownLatch(1));
   }
 
-  public final void awaitFirstExecution() throws InterruptedException {
-    awaitFirstExecution(getFirstExecutionTimeoutInMs(), TimeUnit.MILLISECONDS);
+  public final boolean awaitFirstExecution() throws InterruptedException {
+    return awaitFirstExecution(getFirstExecutionTimeoutInMs(), TimeUnit.MILLISECONDS);
   }
 
-  public final void awaitFirstExecution(final long timeout, final TimeUnit timeUnit)
+  public final boolean awaitFirstExecution(final long timeout, final TimeUnit timeUnit)
       throws InterruptedException {
-    if (!firstExecutionLatch.get().await(timeout, timeUnit)) {
-      throw new PipeException(
-          String.format(
-              UtilMessages
-                  .EXCEPTION_TIMED_OUT_AFTER_ARG_MS_WAITING_FOR_THE_FIRST_EXECUTION_OF_SUBTASK_ARG_71E546A8,
-              timeUnit.toMillis(timeout),
-              getTaskID()),
-          new TimeoutException());
+    if (firstExecutionLatch.get().await(timeout, timeUnit)) {
+      return true;
     }
+    LOGGER.warn(
+        String.format(
+            UtilMessages
+                .LOG_TIMED_OUT_AFTER_ARG_MS_WAITING_FOR_THE_FIRST_EXECUTION_OF_SUBTASK_ARG_CONTINUING_TASK_STARTUP_48AA75E6,
+            timeUnit.toMillis(timeout),
+            getTaskID()));
+    return false;
   }
 
   public static long getFirstExecutionTimeoutInMs() {

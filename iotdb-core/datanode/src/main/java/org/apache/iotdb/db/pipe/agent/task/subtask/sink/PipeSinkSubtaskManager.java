@@ -249,8 +249,10 @@ public class PipeSinkSubtaskManager {
           System.nanoTime()
               + TimeUnit.MILLISECONDS.toNanos(PipeSubtask.getFirstExecutionTimeoutInMs());
       for (final PipeSinkSubtaskLifeCycle lifeCycle : lifeCycles) {
-        lifeCycle.awaitFirstExecution(
-            Math.max(0L, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
+        if (!lifeCycle.awaitFirstExecution(
+            Math.max(0L, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS)) {
+          return;
+        }
       }
     } catch (final InterruptedException e) {
       Thread.currentThread().interrupt();
