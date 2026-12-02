@@ -769,11 +769,20 @@ public abstract class AbstractCli {
         }
       } else {
         String serverMessage = connection.getLastStatementMessage();
-        String successMessage =
-            serverMessage == null || serverMessage.isBlank() ? SUCCESS_MESSAGE : serverMessage;
-        ctx.getPrinter()
-            .println(
-                String.format(CliMessages.LOG_MSG_ARG_240992E0, Objects.toString(successMessage)));
+        if (serverMessage == null || serverMessage.isBlank()) {
+          ctx.getPrinter()
+              .println(
+                  String.format(
+                      CliMessages.LOG_MSG_ARG_240992E0, Objects.toString(SUCCESS_MESSAGE)));
+        } else {
+          ctx.getPrinter()
+              .println(
+                  String.format(CliMessages.LOG_MSG_ARG_240992E0, Objects.toString(serverMessage)));
+          ctx.getPrinter()
+              .println(
+                  String.format(
+                      CliMessages.LOG_MSG_ARG_240992E0, Objects.toString(SUCCESS_MESSAGE)));
+        }
       }
     } catch (Exception e) {
       ctx.getPrinter()
