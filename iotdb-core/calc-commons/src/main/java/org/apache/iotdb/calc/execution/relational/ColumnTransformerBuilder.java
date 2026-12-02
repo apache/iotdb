@@ -194,6 +194,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.type.TypeNotFoundExc
 import org.apache.iotdb.commons.queryengine.plan.udf.TableUDFUtils;
 import org.apache.iotdb.commons.udf.builtin.relational.TableBuiltinScalarFunction;
 import org.apache.iotdb.commons.udf.utils.UDFDataTypeTransformer;
+import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.udf.api.customizer.analysis.ScalarFunctionAnalysis;
 import org.apache.iotdb.udf.api.customizer.parameter.FunctionArguments;
 import org.apache.iotdb.udf.api.relational.ScalarFunction;
@@ -1551,6 +1552,12 @@ public class ColumnTransformerBuilder
       builder.append(value.getLiteralTypeName());
     }
     return builder.toString();
+  }
+
+  @TestOnly
+  public static InMultiColumnTransformer constructInColumnTransformerForTest(
+      Type childType, List<ColumnTransformer> valueColumnTransformerList, List<Literal> values) {
+    return constructInColumnTransformer(childType, valueColumnTransformerList, values);
   }
 
   @Override
