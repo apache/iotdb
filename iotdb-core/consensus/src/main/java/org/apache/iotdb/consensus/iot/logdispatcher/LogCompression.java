@@ -127,10 +127,13 @@ public final class LogCompression {
     // Charge descriptor/list/entry overhead first, then one block's working arrays at a time.
     // Retain only actual compact outputs between blocks, not a whole-batch worst-case estimate.
     long budget = buffers * 256 + original.getLogEntriesSize() * 128L;
+    EncodedRequest result = new EncodedRequest(original, 0, rawSize, false);
     if (!IoTConsensusMemoryManager.getInstance().reserveLogCompression(budget)) {
-      return new EncodedRequest(original, 0, rawSize, true);
+      result.memoryLimited = true;
+      return result;
     }
-    EncodedRequest result = new EncodedRequest(original, budget, rawSize, false);
+    result.reserved.set(budget);
+    boolean completed = false;
     try {
       List<TLogEntry> entries = new ArrayList<>(original.getLogEntriesSize());
       long retained = 0;
@@ -197,10 +200,12 @@ public final class LogCompression {
             new TSyncLogEntriesReq(original.getPeerId(), original.getConsensusGroupId(), entries);
       }
       result.retain(retained);
+      completed = true;
       return result;
-    } catch (IOException | RuntimeException e) {
-      result.close();
-      throw e;
+    } finally {
+      if (!completed) {
+        result.close();
+      }
     }
   }
 
