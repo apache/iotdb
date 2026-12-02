@@ -18,6 +18,8 @@
 
 package org.apache.iotdb.db.queryengine.plan.execution.config.executor;
 
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
+import org.apache.iotdb.commons.pipe.agent.task.PipeTaskAgent;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 
@@ -28,6 +30,7 @@ import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 public class ClusterConfigTaskExecutorTest {
 
@@ -42,7 +45,8 @@ public class ClusterConfigTaskExecutorTest {
     sourceAttributes.put("processor.mode.snapshot", "processor-custom");
     sourceAttributes.put("sink.mode.snapshot", "sink-custom");
     sourceAttributes.put("opcua.mode.snapshot", "opcua-custom");
-    final PipeParameters sourcePipeParameters = new PipeParameters(sourceAttributes);
+    final PipeParameters sourcePipeParameters =
+        PipePluginAgent.normalizeSourceParameters(new PipeParameters(sourceAttributes));
 
     final PipeParameters mergedSourceParameters =
         ClusterConfigTaskExecutor.mergeSourceParameterAliases(sourcePipeParameters);
@@ -68,18 +72,52 @@ public class ClusterConfigTaskExecutorTest {
   }
 
   @Test
-  public void testMergeSourceParameterAliasesPreservesNonBuiltinAttributeCase() {
+  public void testMergeSourceParameterAliasesPreservesCaseSensitiveCustomAttributes()
+      throws Exception {
     final Map<String, String> sourceAttributes = new HashMap<>();
+    sourceAttributes.put(PipeSourceConstant.EXTRACTOR_KEY, "custom-source");
     sourceAttributes.put("MyKey", "original");
-    sourceAttributes.put("extractor.mykey", "extractor-alias");
-    sourceAttributes.put("source.MYKEY", "source-alias");
+    sourceAttributes.put("extractor.MyKey", "extractor-alias");
+    sourceAttributes.put("source.MyKey", "source-alias");
+    sourceAttributes.put("mykey", "lowercase");
 
     final PipeParameters mergedSourceParameters =
-        ClusterConfigTaskExecutor.mergeSourceParameterAliases(new PipeParameters(sourceAttributes));
+        ClusterConfigTaskExecutor.mergeSourceParameterAliases(
+            PipePluginAgent.normalizeSourceParameters(new PipeParameters(sourceAttributes)));
+    final PipeParameters realtimeSourceParameters =
+        ClusterConfigTaskExecutor.createRealtimeSourceParameters(mergedSourceParameters);
+    final PipeParameters historySourceParameters =
+        ClusterConfigTaskExecutor.createHistorySourceParameters(mergedSourceParameters);
 
-    assertEquals(1, mergedSourceParameters.getAttribute().size());
+    assertEquals(3, mergedSourceParameters.getAttribute().size());
+    assertEquals(
+        "custom-source", mergedSourceParameters.getString(PipeSourceConstant.EXTRACTOR_KEY));
     assertEquals("original", mergedSourceParameters.getAttribute().get("MyKey"));
     assertEquals("original", mergedSourceParameters.getString("MyKey"));
+    assertEquals("lowercase", mergedSourceParameters.getString("mykey"));
+    assertEquals("original", realtimeSourceParameters.getString("MyKey"));
+    assertEquals("lowercase", realtimeSourceParameters.getString("mykey"));
+    assertEquals("original", historySourceParameters.getString("MyKey"));
+    assertEquals("lowercase", historySourceParameters.getString("mykey"));
+  }
+
+  @Test
+  public void testMergeSourceParameterAliasesBeforeSnapshotModeSplitDecision() {
+    final Map<String, String> sourceAttributes = new HashMap<>();
+    sourceAttributes.put(PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY, "false");
+    sourceAttributes.put("mode.snapshot", "true");
+    sourceAttributes.put(PipeSourceConstant.EXTRACTOR_HISTORY_ENABLE_KEY, "true");
+    sourceAttributes.put(PipeSourceConstant.EXTRACTOR_REALTIME_ENABLE_KEY, "true");
+    final PipeParameters sourcePipeParameters =
+        PipePluginAgent.normalizeSourceParameters(new PipeParameters(sourceAttributes));
+
+    final PipeParameters mergedSourceParameters =
+        ClusterConfigTaskExecutor.mergeSourceParameterAliases(sourcePipeParameters);
+
+    assertFalse(PipeTaskAgent.isSnapshotMode(sourcePipeParameters));
+    assertTrue(PipeTaskAgent.isSnapshotMode(mergedSourceParameters));
+    assertTrue(
+        PipeTaskAgent.isSnapshotMode(new PipeParameters(mergedSourceParameters.getAttribute())));
   }
 
   @Test
@@ -93,7 +131,8 @@ public class ClusterConfigTaskExecutorTest {
     sourceAttributes.put("processor.mode.snapshot", "processor-custom");
     sourceAttributes.put("sink.mode.snapshot", "sink-custom");
     sourceAttributes.put("opcua.mode.snapshot", "opcua-custom");
-    final PipeParameters sourcePipeParameters = new PipeParameters(sourceAttributes);
+    final PipeParameters sourcePipeParameters =
+        PipePluginAgent.normalizeSourceParameters(new PipeParameters(sourceAttributes));
 
     final PipeParameters historySourceParameters =
         ClusterConfigTaskExecutor.createHistorySourceParameters(

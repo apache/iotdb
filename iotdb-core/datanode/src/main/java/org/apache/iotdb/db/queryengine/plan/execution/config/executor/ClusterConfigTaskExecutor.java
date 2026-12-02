@@ -434,6 +434,8 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       ConfigNodeClientManager.getInstance();
   private static final IClientManager<Integer, AINodeClient> AI_NODE_CLIENT_MANAGER =
       AINodeClientManager.getInstance();
+  private static final String REDUCED_EXTRACTOR_MODE_SNAPSHOT_KEY =
+      PipeParameters.KeyReducer.reduce(PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY);
 
   private static final class ClusterConfigTaskExecutorHolder {
 
@@ -2446,10 +2448,13 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       final PipeParameters sinkPipeParameters)
       throws TException, IllegalPathException {
     final String pipeName = createPipeStatement.getPipeName();
-    if (PipeConfig.getInstance().getPipeAutoSplitFullEnabled()
-        && PipeDataNodeAgent.task().isFullSync(sourcePipeParameters)) {
-      final PipeParameters sourcePipeParametersWithMergedAliases =
-          mergeSourceParameterAliases(sourcePipeParameters);
+    final boolean pipeAutoSplitFullEnabled = PipeConfig.getInstance().getPipeAutoSplitFullEnabled();
+    final PipeParameters sourcePipeParametersWithMergedAliases =
+        pipeAutoSplitFullEnabled
+            ? mergeSourceParameterAliases(sourcePipeParameters)
+            : sourcePipeParameters;
+    if (pipeAutoSplitFullEnabled
+        && PipeDataNodeAgent.task().isFullSync(sourcePipeParametersWithMergedAliases)) {
       final String realtimePipeName = pipeName + "_realtime";
       final boolean isDoubleLiving = isDoubleLivingPipe(sourcePipeParameters);
       final boolean isTableModelPipe = isTableModelPipe(sourcePipeParameters);
@@ -2537,40 +2542,53 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         new TCreatePipeReq()
             .setPipeName(pipeName)
             .setIfNotExistsCondition(createPipeStatement.hasIfNotExistsCondition())
-            .setExtractorAttributes(sourcePipeParameters.getAttribute())
+            .setExtractorAttributes(sourcePipeParametersWithMergedAliases.getAttribute())
             .setProcessorAttributes(createPipeStatement.getProcessorAttributes())
             .setConnectorAttributes(createPipeStatement.getSinkAttributes());
     return configNodeClient.createPipe(req);
   }
 
+  private static final class SourceParameterEntry {
+    private final String key;
+    private final String value;
+    private final String lowerCaseKey;
+    private final int aliasPriority;
+
+    private SourceParameterEntry(final Map.Entry<String, String> entry) {
+      key = entry.getKey();
+      value = entry.getValue();
+      lowerCaseKey = key.toLowerCase(Locale.ROOT);
+      aliasPriority = getSourceParameterAliasPriority(lowerCaseKey);
+    }
+  }
+
   static PipeParameters mergeSourceParameterAliases(final PipeParameters sourcePipeParameters) {
-    final List<Map.Entry<String, String>> sourceAttributeEntries =
-        new ArrayList<>(sourcePipeParameters.getAttribute().entrySet());
+    final List<SourceParameterEntry> sourceAttributeEntries = new ArrayList<>();
+    for (final Map.Entry<String, String> entry : sourcePipeParameters.getAttribute().entrySet()) {
+      sourceAttributeEntries.add(new SourceParameterEntry(entry));
+    }
     sourceAttributeEntries.sort(
-        Comparator.comparingInt(
-                (Map.Entry<String, String> entry) ->
-                    getSourceParameterAliasPriority(entry.getKey()))
-            .thenComparing(entry -> entry.getKey().toLowerCase(Locale.ROOT))
-            .thenComparing(Map.Entry::getKey));
+        Comparator.comparingInt((SourceParameterEntry entry) -> entry.aliasPriority)
+            .thenComparing(entry -> entry.lowerCaseKey)
+            .thenComparing(entry -> entry.key));
 
     final Map<String, String> mergedSourceAttributes = new HashMap<>();
     final Set<String> mergedReducedKeys = new HashSet<>();
-    for (final Map.Entry<String, String> entry : sourceAttributeEntries) {
-      final String key = entry.getKey();
+    for (final SourceParameterEntry entry : sourceAttributeEntries) {
+      final String key = entry.key;
       if (isNonSourceScopedAttribute(key)) {
-        mergedSourceAttributes.put(key, entry.getValue());
+        mergedSourceAttributes.put(key, entry.value);
       } else {
         final String reducedKey = PipeParameters.KeyReducer.reduce(key);
-        if (mergedReducedKeys.add(reducedKey.toLowerCase(Locale.ROOT))) {
-          mergedSourceAttributes.put(reducedKey, entry.getValue());
+        if (mergedReducedKeys.add(reducedKey)) {
+          mergedSourceAttributes.put(reducedKey, entry.value);
         }
       }
     }
     return new PipeParameters(mergedSourceAttributes);
   }
 
-  private static int getSourceParameterAliasPriority(final String key) {
-    final String lowerCaseKey = key.toLowerCase(Locale.ROOT);
+  private static int getSourceParameterAliasPriority(final String lowerCaseKey) {
     if (lowerCaseKey.startsWith("extractor.")) {
       return 1;
     }
@@ -2634,17 +2652,16 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
               nonSourceScopedAttributes.put(key, historySourceAttributes.get(key));
               return true;
             });
-    final String modeSnapshotKey =
-        PipeParameters.KeyReducer.reduce(PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY);
     final Map<String, String> nonSourceModeSnapshotAttributes = new HashMap<>();
     historySourceAttributes
         .keySet()
         .removeIf(
             key -> {
-              if (!modeSnapshotKey.equalsIgnoreCase(PipeParameters.KeyReducer.reduce(key))) {
+              if (!REDUCED_EXTRACTOR_MODE_SNAPSHOT_KEY.equalsIgnoreCase(
+                  PipeParameters.KeyReducer.reduce(key))) {
                 return false;
               }
-              if (modeSnapshotKey.equalsIgnoreCase(key)
+              if (REDUCED_EXTRACTOR_MODE_SNAPSHOT_KEY.equalsIgnoreCase(key)
                   || PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY.equalsIgnoreCase(key)
                   || PipeSourceConstant.SOURCE_MODE_SNAPSHOT_KEY.equalsIgnoreCase(key)) {
                 return true;
