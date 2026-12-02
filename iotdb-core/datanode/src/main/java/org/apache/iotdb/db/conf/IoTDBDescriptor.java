@@ -1204,7 +1204,7 @@ public class IoTDBDescriptor {
             "datanode_schema_cache_eviction_policy",
             conf.getDataNodeSchemaCacheEvictionPolicy(),
             STRING,
-            oneOf(true, "FIFO", "LRU")));
+            oneOf(false, "FIFO", "LRU")));
 
     conf.setCacheEvictionMemoryComputationThreshold(
         Integer.parseInt(

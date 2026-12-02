@@ -318,6 +318,28 @@ public class ConfigValidationTest {
   }
 
   @Test
+  public void testWriteBackSinkIdentityParametersAreValidated() {
+    for (final BuiltinPipePlugin plugin :
+        new BuiltinPipePlugin[] {
+          BuiltinPipePlugin.WRITE_BACK_CONNECTOR, BuiltinPipePlugin.WRITE_BACK_SINK
+        }) {
+      final String prefix = plugin == BuiltinPipePlugin.WRITE_BACK_CONNECTOR ? "connector" : "sink";
+      final Map<String, String> attributes =
+          Map.of(
+              prefix,
+              plugin.getPipePluginName(),
+              prefix + ".database",
+              "root.write_back",
+              prefix + ".user-id",
+              "0",
+              prefix + ".cli-hostname",
+              "sender");
+
+      assertEquals(attributes, PipeParameterDefinitions.validateSink(attributes));
+    }
+  }
+
+  @Test
   public void testStandardStatisticsProcessorParameters() {
     final Map<String, String> parameters =
         Map.of(

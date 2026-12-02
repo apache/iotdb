@@ -242,8 +242,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
       throws SubscriptionException {
     final Map<String, String> topicAttributes =
         new HashMap<>(safeTopicAttributes(createTopicReq.getTopicAttributes()));
-    final TopicConfig unvalidatedTopicConfig = new TopicConfig(topicAttributes);
-    validateDuplicateTopicAttributes(unvalidatedTopicConfig);
+    validateDuplicateTopicAttributes(topicAttributes);
     final Map<String, String> validatedTopicAttributes =
         TopicParameterDefinitions.validate(topicAttributes);
     canonicalizeTopicAttributes(validatedTopicAttributes);
@@ -362,7 +361,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
   public Map<String, String> validateUpdatedTopicAttributes(
       final Map<String, String> updatedAttributes, final Map<String, String> existingAttributes)
       throws SubscriptionException {
-    validateDuplicateTopicAttributes(new TopicConfig(safeTopicAttributes(updatedAttributes)));
+    validateDuplicateTopicAttributes(safeTopicAttributes(updatedAttributes));
     final Map<String, String> selectionAttributes =
         new HashMap<>(safeTopicAttributes(existingAttributes));
     selectionAttributes.putAll(safeTopicAttributes(updatedAttributes));
@@ -420,7 +419,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
   }
 
   private void validateTopicConfig(final TopicConfig topicConfig) throws SubscriptionException {
-    validateDuplicateTopicAttributes(topicConfig);
+    validateDuplicateTopicAttributes(topicConfig.getAttribute());
     TopicParameterDefinitions.validate(topicConfig.getAttribute());
     validateTopicDoesNotOnlySelectAuditDatabase(topicConfig);
 

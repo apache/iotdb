@@ -482,7 +482,8 @@ public class PipeDescriptor {
             properties,
             "pipe_source_assigner_disruptor_ring_buffer_entry_size_in_bytes",
             "pipe_extractor_assigner_disruptor_ring_buffer_entry_size_in_bytes",
-            Math.toIntExact(defaultConfig.getPipeSourceAssignerDisruptorRingBufferEntrySizeInBytes()),
+            Math.toIntExact(
+                defaultConfig.getPipeSourceAssignerDisruptorRingBufferEntrySizeInBytes()),
             INT,
             nonNegative()));
 
@@ -654,7 +655,7 @@ public class PipeDescriptor {
             properties,
             "logger_periodical_log_min_interval_seconds",
             "pipe_periodical_log_min_interval_seconds",
-            defaultConfig.getLoggerPeriodicalLogMinIntervalSeconds(),
+            config.getLoggerPeriodicalLogMinIntervalSeconds(),
             LONG,
             nonNegative()));
     config.setLoggerCacheMaxSizeInBytes(
@@ -662,7 +663,7 @@ public class PipeDescriptor {
             properties,
             "logger_cache_max_size_in_bytes",
             "pipe_logger_cache_max_size_in_bytes",
-            defaultConfig.getLoggerCacheMaxSizeInBytes(),
+            config.getLoggerCacheMaxSizeInBytes(),
             LONG,
             nonNegative()));
 
@@ -837,7 +838,8 @@ public class PipeDescriptor {
         "pipe_connector_timeout_ms",
         new ConfigValidation.Definition<>(
             LONG, (long) config.getPipeSinkTransferTimeoutMs(), positive()),
-        config::setPipeSinkTransferTimeoutMs, false);
+        config::setPipeSinkTransferTimeoutMs,
+        false);
     loadExternal(
         properties,
         isHotModify,
@@ -845,7 +847,8 @@ public class PipeDescriptor {
         "pipe_async_connector_selector_number",
         new ConfigValidation.Definition<>(
             INT, config.getPipeAsyncSinkSelectorNumber(), unrestricted()),
-        config::setPipeAsyncSinkSelectorNumber, false);
+        config::setPipeAsyncSinkSelectorNumber,
+        false);
     loadExternal(
         properties,
         isHotModify,
@@ -853,7 +856,8 @@ public class PipeDescriptor {
         "pipe_async_connector_max_client_number",
         new ConfigValidation.Definition<>(
             INT, config.getPipeAsyncSinkMaxClientNumber(), unrestricted()),
-        config::setPipeAsyncSinkMaxClientNumber, false);
+        config::setPipeAsyncSinkMaxClientNumber,
+        false);
     loadExternal(
         properties,
         isHotModify,
@@ -861,7 +865,8 @@ public class PipeDescriptor {
         "pipe_async_connector_max_tsfile_client_number",
         new ConfigValidation.Definition<>(
             INT, defaultConfig.getPipeAsyncSinkMaxTsFileClientNumber(), unrestricted()),
-        config::setPipeAsyncSinkMaxTsFileClientNumber, true);
+        config::setPipeAsyncSinkMaxTsFileClientNumber,
+        true);
     loadExternal(
         properties,
         isHotModify,
@@ -869,7 +874,8 @@ public class PipeDescriptor {
         null,
         new ConfigValidation.Definition<>(
             DOUBLE, defaultConfig.getPipeSendTsFileRateLimitBytesPerSecond(), unrestricted()),
-        config::setPipeSendTsFileRateLimitBytesPerSecond, true);
+        config::setPipeSendTsFileRateLimitBytesPerSecond,
+        true);
     loadExternal(
         properties,
         isHotModify,
@@ -877,7 +883,8 @@ public class PipeDescriptor {
         null,
         new ConfigValidation.Definition<>(
             DOUBLE, defaultConfig.getPipeAllSinksRateLimitBytesPerSecond(), unrestricted()),
-        config::setPipeAllSinksRateLimitBytesPerSecond, true);
+        config::setPipeAllSinksRateLimitBytesPerSecond,
+        true);
     loadExternal(
         properties,
         isHotModify,
@@ -885,7 +892,8 @@ public class PipeDescriptor {
         null,
         new ConfigValidation.Definition<>(
             BOOLEAN, config.isPrintLogWhenEncounterException(), unrestricted()),
-        config::setPrintLogWhenEncounterException, false);
+        config::setPrintLogWhenEncounterException,
+        false);
   }
 
   private static <T> void loadExternal(
@@ -907,7 +915,10 @@ public class PipeDescriptor {
     if (defaultValue == null && hotReload && legacyKey != null) {
       defaultValue = ConfigurationFileUtils.getConfigurationDefaultValue(legacyKey);
     }
-    if (value == null && legacyValue == null && defaultValue == null) {
+    if (value == null
+        && legacyValue == null
+        && defaultValue == null
+        && !resetToDefaultWhenMissing) {
       return;
     }
     final ConfigValidation.Definition<T> withDefault =

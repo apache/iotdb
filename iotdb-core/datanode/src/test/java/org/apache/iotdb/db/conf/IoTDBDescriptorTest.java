@@ -125,6 +125,23 @@ public class IoTDBDescriptorTest {
   }
 
   @Test
+  public void testSchemaCacheEvictionPolicyRequiresExactCase() throws Exception {
+    final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
+    final IoTDBConfig config = descriptor.getConfig();
+    final String originalPolicy = config.getDataNodeSchemaCacheEvictionPolicy();
+    final TrimProperties properties = new TrimProperties();
+    properties.setProperty("datanode_schema_cache_eviction_policy", "lru");
+
+    try {
+      descriptor.loadProperties(properties);
+
+      Assert.assertEquals(originalPolicy, config.getDataNodeSchemaCacheEvictionPolicy());
+    } finally {
+      config.setDataNodeSchemaCacheEvictionPolicy(originalPolicy);
+    }
+  }
+
+  @Test
   public void testInvalidWalWriteValuesFallBack() throws Exception {
     IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
     IoTDBConfig config = descriptor.getConfig();

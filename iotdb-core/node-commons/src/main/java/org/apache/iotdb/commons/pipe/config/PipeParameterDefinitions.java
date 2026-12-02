@@ -202,7 +202,10 @@ public final class PipeParameterDefinitions {
           return "websocket.port".equals(reduced) ? PORT : null;
         case WRITE_BACK_CONNECTOR:
         case WRITE_BACK_SINK:
-          return "database".equals(reduced) ? TEXT : null;
+          if ("database".equals(reduced) || "cli-hostname".equals(reduced)) {
+            return TEXT;
+          }
+          return "user-id".equals(reduced) ? USER_ID : null;
         default:
           return IOTDB_SINK.get(reduced);
       }
