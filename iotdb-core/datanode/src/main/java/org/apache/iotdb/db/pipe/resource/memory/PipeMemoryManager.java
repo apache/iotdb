@@ -1765,6 +1765,49 @@ public class PipeMemoryManager {
     return usedMemorySizeInBytesOfTsFiles;
   }
 
+  public synchronized long getUsedMemorySizeInBytesByPipe(
+      final String pipeName, final long creationTime, final PipeMemoryBlockCategory category) {
+    if (category != PipeMemoryBlockCategory.PARSER && category != PipeMemoryBlockCategory.TABLET) {
+      return 0;
+    }
+    long usedMemorySizeInBytes = 0;
+    for (final PipeMemoryBlock block : memoryBlocks) {
+      if (getParserOrTabletMemoryCategory(block) != category) {
+        continue;
+      }
+      final PipeMemoryBlock.PipeOwner owner = block.getPipeOwner();
+      if (owner != null && owner.matches(pipeName, creationTime)) {
+        usedMemorySizeInBytes = safeAdd(usedMemorySizeInBytes, getDirectMemoryUsageInBytes(block));
+      }
+    }
+    return usedMemorySizeInBytes;
+  }
+
+  private static PipeMemoryBlockCategory getParserOrTabletMemoryCategory(
+      final PipeMemoryBlock block) {
+    PipeMemoryBlock currentBlock = block;
+    while (currentBlock != null) {
+      if (currentBlock instanceof PipeTsFileParserMemoryBlock) {
+        return PipeMemoryBlockCategory.PARSER;
+      }
+      if (currentBlock instanceof PipeTabletMemoryBlock) {
+        return PipeMemoryBlockCategory.TABLET;
+      }
+      switch (currentBlock.getCategory()) {
+        case PARSER:
+          return PipeMemoryBlockCategory.PARSER;
+        case TABLET:
+          return PipeMemoryBlockCategory.TABLET;
+        case EVENT_CHILD:
+          currentBlock = currentBlock.getParentBlock();
+          break;
+        default:
+          return null;
+      }
+    }
+    return null;
+  }
+
   public long getReservedTsFileParserCount() {
     return reservedTsFileParserCount;
   }

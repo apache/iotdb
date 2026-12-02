@@ -866,6 +866,87 @@ public class PipeMemoryManagerTest {
     reservation.acquired = false;
   }
 
+  @Test
+  public void testGetUsedMemorySizeInBytesByPipe() {
+    final PipeMemoryManager manager = createTestMemoryManager();
+    final List<PipeMemoryBlock> blocks = new ArrayList<>();
+    try {
+      final PipeMemoryBlock parserBlock =
+          manager.forceAllocateIfSufficient(
+              "parser", 100, 1.0f, PipeMemoryBlockCategory.PARSER, null, null);
+      Assert.assertNotNull(parserBlock);
+      blocks.add(parserBlock);
+      final PipeMemoryBlock tabletBlock =
+          manager.forceAllocateIfSufficient(
+              "tablet", 200, 1.0f, PipeMemoryBlockCategory.TABLET, null, null);
+      Assert.assertNotNull(tabletBlock);
+      blocks.add(tabletBlock);
+      final PipeMemoryBlock oldPipeParserBlock =
+          manager.forceAllocateIfSufficient(
+              "old-parser", 300, 1.0f, PipeMemoryBlockCategory.PARSER, null, null);
+      Assert.assertNotNull(oldPipeParserBlock);
+      blocks.add(oldPipeParserBlock);
+      final PipeMemoryBlock otherPipeParserBlock =
+          manager.forceAllocateIfSufficient(
+              "other-parser", 400, 1.0f, PipeMemoryBlockCategory.PARSER, null, null);
+      Assert.assertNotNull(otherPipeParserBlock);
+      blocks.add(otherPipeParserBlock);
+
+      parserBlock.setPipeOwner("pipe", 1);
+      tabletBlock.setPipeOwner("pipe", 1);
+      oldPipeParserBlock.setPipeOwner("pipe", 2);
+      otherPipeParserBlock.setPipeOwner("other-pipe", 1);
+
+      Assert.assertEquals(
+          100, manager.getUsedMemorySizeInBytesByPipe("pipe", 1, PipeMemoryBlockCategory.PARSER));
+      Assert.assertEquals(
+          200, manager.getUsedMemorySizeInBytesByPipe("pipe", 1, PipeMemoryBlockCategory.TABLET));
+      Assert.assertEquals(
+          300, manager.getUsedMemorySizeInBytesByPipe("pipe", 2, PipeMemoryBlockCategory.PARSER));
+      Assert.assertEquals(
+          400,
+          manager.getUsedMemorySizeInBytesByPipe("other-pipe", 1, PipeMemoryBlockCategory.PARSER));
+    } finally {
+      blocks.forEach(PipeMemoryBlock::close);
+    }
+  }
+
+  @Test
+  public void testGetUsedMemorySizeInBytesByPipeIncludesNestedParserAndTabletBlocks()
+      throws Exception {
+    commonConfig.setPipeTsFileParserMemory(1000);
+    final PipeMemoryManager manager = createTestMemoryManager();
+    final List<PipeMemoryBlock> blocks = new ArrayList<>();
+    try {
+      final PipeMemoryBlock eventBlock =
+          manager.forceAllocate("event", 10, PipeMemoryBlockCategory.EVENT, null);
+      blocks.add(eventBlock);
+      eventBlock.setPipeOwner("pipe", 1);
+
+      final PipeTsFileParserMemoryBlock parserBlock =
+          manager.forceAllocateForTsFileParserWithRetry("nested-parser", 100, "test", eventBlock);
+      blocks.add(parserBlock);
+      final PipeMemoryBlock parserChild =
+          manager.forceAllocateChild(parserBlock, "parser-child", 20);
+      blocks.add(parserChild);
+      blocks.add(manager.forceAllocateChild(parserChild, "parser-grandchild", 10));
+
+      final PipeTabletMemoryBlock tabletBlock =
+          manager.forceAllocateForTabletWithRetry("nested-tablet", 200, eventBlock, null);
+      blocks.add(tabletBlock);
+      blocks.add(manager.forceAllocateChild(tabletBlock, "tablet-child", 30));
+
+      Assert.assertEquals(
+          130, manager.getUsedMemorySizeInBytesByPipe("pipe", 1, PipeMemoryBlockCategory.PARSER));
+      Assert.assertEquals(
+          230, manager.getUsedMemorySizeInBytesByPipe("pipe", 1, PipeMemoryBlockCategory.TABLET));
+      Assert.assertEquals(
+          0, manager.getUsedMemorySizeInBytesByPipe("pipe", 1, PipeMemoryBlockCategory.EVENT));
+    } finally {
+      blocks.forEach(PipeMemoryBlock::close);
+    }
+  }
+
   private PipeMemoryManager createTestMemoryManager() {
     return new PipeMemoryManager(
         new AtomicLongMemoryBlock("test", null, 2_000_000_000L, MemoryBlockType.DYNAMIC), () -> 0);

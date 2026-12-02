@@ -211,6 +211,10 @@ public class PipeMemoryBlock implements AutoCloseable {
       return pipeName;
     }
 
+    boolean matches(final String pipeName, final long creationTime) {
+      return this.creationTime == creationTime && Objects.equals(this.pipeName, pipeName);
+    }
+
     String getPipeModel() {
       // Task resources can be allocated before their metadata is registered. Resolve again on
       // the first diagnostic query and keep the model even if the pipe is subsequently dropped.
