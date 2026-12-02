@@ -37,6 +37,7 @@ import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
+import org.apache.tsfile.fileSystem.FSFactoryProducer;
 import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.write.record.Tablet;
 
@@ -58,6 +59,7 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
   private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForChunk;
   private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForChunkMeta;
   private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForTableSchemas;
+  private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForFileInput;
 
   public TsFileInsertionEventTableParser(
       final String pipeName,
@@ -134,13 +136,23 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
       this.allocatedMemoryBlockForTableSchemas =
           allocateTabletMemory(
               TsFileInsertionEventTableParser.class.getSimpleName() + "#tableSchemas", 0);
+      this.allocatedMemoryBlockForFileInput =
+          allocateTabletMemory(
+              TsFileInsertionEventTableParser.class.getSimpleName() + "#fileInput",
+              BufferedTsFileInput.WINDOW_SIZE);
 
       this.startTime = startTime;
       this.endTime = endTime;
       this.tablePattern = pattern;
 
       this.entity = entity;
-      tsFileSequenceReader = new TsFileSequenceReader(tsFile.getPath(), true, true);
+      tsFileSequenceReader =
+          new TsFileSequenceReader(
+              new BufferedTsFileInput(
+                  FSFactoryProducer.getFileInputFactory().getTsFileInput(tsFile.getPath())),
+              true,
+              true,
+              null);
     } catch (final Exception e) {
       close();
       throw e;
@@ -398,6 +410,10 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
 
       if (allocatedMemoryBlockForTableSchemas != null) {
         allocatedMemoryBlockForTableSchemas.close();
+      }
+
+      if (allocatedMemoryBlockForFileInput != null) {
+        allocatedMemoryBlockForFileInput.close();
       }
     }
   }
