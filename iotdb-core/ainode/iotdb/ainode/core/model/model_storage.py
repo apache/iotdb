@@ -35,6 +35,7 @@ from iotdb.ainode.core.exception import (
 from iotdb.ainode.core.log import Logger
 from iotdb.ainode.core.model.model_constants import (
     CONFIG_JSON,
+    LICENSE_FILE,
     MODEL_SAFETENSORS,
     USER_PROVIDED_WEIGHTS_FILES,
     ModelCategory,
@@ -86,6 +87,12 @@ def _check_user_provided_files(model_dir: str) -> Optional[str]:
                 return f"{MODEL_SAFETENSORS} contains no tensors"
     except Exception as e:
         return f"{MODEL_SAFETENSORS} is not a complete safetensors file ({e})"
+    try:
+        with open(os.path.join(model_dir, LICENSE_FILE), "rb") as f:
+            if not f.read().strip():
+                return f"{LICENSE_FILE} is empty"
+    except OSError as e:
+        return f"{LICENSE_FILE} cannot be read ({e})"
     return None
 
 

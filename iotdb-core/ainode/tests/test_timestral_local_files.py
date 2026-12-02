@@ -159,6 +159,30 @@ class TimestralLocalFilesTest(unittest.TestCase):
             storage.get_model_info("timestral").state, ModelStates.INACTIVE
         )
 
+    def test_unreadable_or_empty_license_is_rejected(self):
+        storage = self.discover()
+        self.install()
+        license_path = os.path.join(self.model_dir, "LICENSE")
+        real_open = open
+
+        def unreadable_license(path, *args, **kwargs):
+            if os.path.realpath(path) == os.path.realpath(license_path):
+                raise PermissionError(13, "Permission denied", path)
+            return real_open(path, *args, **kwargs)
+
+        # mocked rather than chmod, which does not stop a process running as root
+        with mock.patch("builtins.open", side_effect=unreadable_license):
+            message = storage.validate_user_provided_model("timestral")
+        self.assertIn("LICENSE cannot be read", message)
+        with open(license_path, "w") as f:
+            f.write("  \n")
+        self.assertIn(
+            "LICENSE is empty", storage.validate_user_provided_model("timestral")
+        )
+        self.assertEqual(
+            storage.get_model_info("timestral").state, ModelStates.INACTIVE
+        )
+
     def test_manually_installed_files_load_and_forecast(self):
         storage = self.discover()
         # files placed after AINode started are found when the model is loaded
