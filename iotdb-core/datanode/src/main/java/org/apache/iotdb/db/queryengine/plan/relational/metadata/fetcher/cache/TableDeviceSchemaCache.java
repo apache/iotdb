@@ -231,8 +231,8 @@ public class TableDeviceSchemaCache {
 
   /**
    * Whether the last cache of the given table shall be maintained, i.e. whether {@link
-   * #declareLastCache} would touch the cache. The result is only advisory: the table may be
-   * dropped between this check and {@link #declareLastCache}.
+   * #declareLastCache} would touch the cache. The result is only advisory: the table may be dropped
+   * between this check and {@link #declareLastCache}.
    */
   public boolean isLastCacheEnabled(final String database, final String tableName) {
     final TsTable table = DataNodeTableCache.getInstance().getTable(database, tableName, false);
@@ -262,15 +262,16 @@ public class TableDeviceSchemaCache {
       final IDeviceID deviceId,
       final String[] measurements,
       final boolean isTableModel) {
-    if (isDataNodeFenced()) {
-      return;
-    }
-    if (!isTableModel) {
-      declareLastCacheInternal(database, deviceId, measurements, false);
-      return;
-    }
     readWriteLock.readLock().lock();
     try {
+      if (isDataNodeFenced()) {
+        return;
+      }
+      if (!isTableModel) {
+        declareLastCacheInternal(database, deviceId, measurements, false);
+        return;
+      }
+
       // Avoid stale table
       if (!isLastCacheEnabled(database, deviceId.getTableName())) {
         return;

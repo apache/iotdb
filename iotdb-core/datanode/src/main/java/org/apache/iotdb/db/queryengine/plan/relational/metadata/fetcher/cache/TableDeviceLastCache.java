@@ -225,14 +225,16 @@ public class TableDeviceLastCache {
         // The declared entry has been cleared.
         continue;
       }
-      if (isTableModel && isKnownNullAtAlignedTime(measurement, timeValuePair)) {
-        diff += tryUpdateKnownNullTime(measurement, timeValuePair.getTimestamp());
-        continue;
-      }
+
+      // scan and get the non-null value
       if (cachedPair == PLACEHOLDER_EMPTY_COLUMN) {
         // Another LAST query already cached all-null after this scan; drop the entry instead of
-        // letting a possibly stale value overwrite the null.
+        // letting a possibly stale result (value or known-null time) overwrite the null.
         diff += deleteCachedValue(measurement, cachedPair);
+        continue;
+      }
+      if (isTableModel && isKnownNullAtAlignedTime(measurement, timeValuePair)) {
+        diff += tryUpdateKnownNullTime(measurement, timeValuePair.getTimestamp());
         continue;
       }
       if (cachedPair.getTimestamp() > timeValuePair.getTimestamp()) {
@@ -251,7 +253,11 @@ public class TableDeviceLastCache {
       return 0;
     }
     if (cachedPair == PLACEHOLDER_NO_CACHE) {
-      measurement2CachedLastMap.replace(measurement, cachedPair, PLACEHOLDER_EMPTY_COLUMN);
+      if (isTableModel
+          && measurement2CachedLastMap.replace(measurement, cachedPair, PLACEHOLDER_EMPTY_COLUMN)) {
+        // A known-null time recorded before the all-null result is superseded by it.
+        return removeKnownNullTime(measurement);
+      }
       return 0;
     }
     // The cached value may have been inserted after this query scanned the data.

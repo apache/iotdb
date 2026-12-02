@@ -70,6 +70,7 @@ import org.apache.iotdb.db.queryengine.execution.exchange.sink.ISinkHandle;
 import org.apache.iotdb.db.queryengine.execution.exchange.sink.LocalSinkChannel;
 import org.apache.iotdb.db.queryengine.execution.exchange.sink.ShuffleSinkHandle;
 import org.apache.iotdb.db.queryengine.execution.exchange.source.ISourceHandle;
+import org.apache.iotdb.db.queryengine.execution.fragment.DataNodeQueryContext;
 import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceManager;
 import org.apache.iotdb.db.queryengine.execution.operator.AggregationUtil;
 import org.apache.iotdb.db.queryengine.execution.operator.ExplainAnalyzeOperator;
@@ -2744,11 +2745,18 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
           ((DataDriverContext) operatorContext.getDriverContext())
               .getDataRegion()
               .getDatabaseName();
-      if (TreeDeviceSchemaCacheManager.getInstance().isLastCacheEnabled(databaseName)) {
-        if (context.dataNodeQueryContext != null) {
-          context.dataNodeQueryContext.addDeclaredDevice(null, fullPath.getIDeviceID());
+      final DataNodeQueryContext queryContext = context.dataNodeQueryContext;
+      if (TreeDeviceSchemaCacheManager.getInstance().isLastCacheEnabled(databaseName)
+          && (queryContext == null || !queryContext.isLastCacheInvalidationStarted())) {
+        if (queryContext != null) {
+          queryContext.addDeclaredDevice(null, fullPath.getIDeviceID());
         }
         TreeDeviceSchemaCacheManager.getInstance().declareLastCache(databaseName, fullPath);
+        if (queryContext != null && queryContext.isLastCacheInvalidationStarted()) {
+          // The attempt was invalidated while declaring; a placeholder created now would never be
+          // put back, so clear the declared entries again.
+          queryContext.invalidateDeclaredLastCaches();
+        }
       }
     }
 
@@ -2799,9 +2807,11 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
               .getDataRegion()
               .getDatabaseName();
 
-      if (TreeDeviceSchemaCacheManager.getInstance().isLastCacheEnabled(databaseName)) {
-        if (context.dataNodeQueryContext != null) {
-          context.dataNodeQueryContext.addDeclaredDevice(null, devicePath.getIDeviceID());
+      final DataNodeQueryContext queryContext = context.dataNodeQueryContext;
+      if (TreeDeviceSchemaCacheManager.getInstance().isLastCacheEnabled(databaseName)
+          && (queryContext == null || !queryContext.isLastCacheInvalidationStarted())) {
+        if (queryContext != null) {
+          queryContext.addDeclaredDevice(null, devicePath.getIDeviceID());
         }
         for (int i = 0; i < size; ++i) {
           TreeDeviceSchemaCacheManager.getInstance()
@@ -2811,6 +2821,11 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
                       devicePath.concatNode(unCachedPath.getMeasurementList().get(i)),
                       unCachedPath.getSchemaList().get(i),
                       true));
+        }
+        if (queryContext != null && queryContext.isLastCacheInvalidationStarted()) {
+          // The attempt was invalidated while declaring; a placeholder created now would never be
+          // put back, so clear the declared entries again.
+          queryContext.invalidateDeclaredLastCaches();
         }
       }
     }
