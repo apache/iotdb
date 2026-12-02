@@ -73,8 +73,7 @@ public class IoTDBMQTTServiceJsonIT {
     BaseEnv baseEnv = EnvFactory.getEnv();
     baseEnv.getConfig().getDataNodeConfig().setEnableMQTTService(true);
     baseEnv.getConfig().getDataNodeConfig().setMqttPayloadFormatter(FORMATTER);
-    // Serialize CONNECT and PUBLISH callbacks so the session is registered before each
-    // payload's single publish is processed.
+    // A first PUBLISH must complete even when CONNECT is queued behind it on the only worker.
     baseEnv.getConfig().getDataNodeConfig().setMqttHandlerPoolSize(1);
     baseEnv.initClusterEnvironment();
   }

@@ -28,13 +28,10 @@ import io.moquette.BrokerConstants;
 import io.moquette.broker.Server;
 import io.moquette.broker.config.IConfig;
 import io.moquette.broker.config.MemoryConfig;
-import io.moquette.broker.security.IAuthenticator;
-import io.moquette.interception.InterceptHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 
@@ -42,6 +39,7 @@ import java.util.Properties;
 public class MQTTService implements IExternalService {
   private static final Logger LOG = LoggerFactory.getLogger(MQTTService.class);
   private final Server server = new Server();
+  private BrokerAuthenticator authenticator;
 
   @Override
   public void start() {
@@ -56,12 +54,11 @@ public class MQTTService implements IExternalService {
   public void startup() {
     IoTDBConfig iotDBConfig = IoTDBDescriptor.getInstance().getConfig();
     IConfig config = createBrokerConfig(iotDBConfig);
-    List<InterceptHandler> handlers = new ArrayList<>(1);
-    handlers.add(new MPPPublishHandler(iotDBConfig));
-    IAuthenticator authenticator = new BrokerAuthenticator();
+    MPPPublishHandler handler = new MPPPublishHandler(iotDBConfig);
+    authenticator = handler.getAuthenticator();
 
     try {
-      server.startServer(config, handlers, null, authenticator, null);
+      server.startServer(config, List.of(handler), null, authenticator, null);
     } catch (IOException e) {
       throw new RuntimeException(MqttMessages.SERVER_START_EXCEPTION, e);
     }
@@ -101,6 +98,12 @@ public class MQTTService implements IExternalService {
   }
 
   public void shutdown() {
-    server.stopServer();
+    try {
+      server.stopServer();
+    } finally {
+      if (authenticator != null) {
+        authenticator.close();
+      }
+    }
   }
 }

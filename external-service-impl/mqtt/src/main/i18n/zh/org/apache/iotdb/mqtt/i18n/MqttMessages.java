@@ -29,6 +29,8 @@ public final class MqttMessages {
   public static final String TIMESTAMP_ERROR = "时间戳格式错误，行内容：{}";
 
   // --- MPPPublishHandler ---
+  public static final String LOG_NO_AUTHENTICATED_MQTT_SESSION_FOR_CLIENT_ARG_PUBLISHING_TO_TOPIC_ARG_DCA4DC72 =
+      "MQTT 客户端 {} 发布到主题 {} 时没有已认证的会话";
   public static final String ON_PUBLISH_EXCEPTION =
       "onPublish 执行异常，消息为 [{}]，错误：";
   public static final String PROCESS_RESULT = "处理结果：{}";

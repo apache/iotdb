@@ -29,6 +29,8 @@ public final class MqttMessages {
   public static final String TIMESTAMP_ERROR = "The timestamp is error , line is {}";
 
   // --- MPPPublishHandler ---
+  public static final String LOG_NO_AUTHENTICATED_MQTT_SESSION_FOR_CLIENT_ARG_PUBLISHING_TO_TOPIC_ARG_DCA4DC72 =
+      "No authenticated MQTT session for client {} publishing to topic {}";
   public static final String ON_PUBLISH_EXCEPTION =
       "onPublish execution exception, msg is [{}], error is ";
   public static final String PROCESS_RESULT = "process result: {}";

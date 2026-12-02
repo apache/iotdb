@@ -19,7 +19,6 @@
 package org.apache.iotdb.mqtt;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
-import org.apache.iotdb.commons.conf.IoTDBConstant.ClientVersion;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.commons.queryengine.utils.TimestampPrecisionUtils;
@@ -32,10 +31,8 @@ import org.apache.iotdb.db.protocol.session.MqttClientSession;
 import org.apache.iotdb.db.protocol.session.SessionManager;
 import org.apache.iotdb.db.queryengine.plan.Coordinator;
 import org.apache.iotdb.db.queryengine.plan.analyze.ClusterPartitionFetcher;
-import org.apache.iotdb.db.queryengine.plan.analyze.IPartitionFetcher;
 import org.apache.iotdb.db.queryengine.plan.analyze.cache.schema.DataNodeDevicePathCache;
 import org.apache.iotdb.db.queryengine.plan.analyze.schema.ClusterSchemaFetcher;
-import org.apache.iotdb.db.queryengine.plan.analyze.schema.ISchemaFetcher;
 import org.apache.iotdb.db.queryengine.plan.execution.ExecutionResult;
 import org.apache.iotdb.db.queryengine.plan.planner.LocalExecutionPlanner;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.Metadata;
@@ -46,10 +43,10 @@ import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertTabletStatement
 import org.apache.iotdb.db.utils.CommonUtils;
 import org.apache.iotdb.mqtt.i18n.MqttMessages;
 import org.apache.iotdb.rpc.TSStatusCode;
-import org.apache.iotdb.service.rpc.thrift.TSProtocolVersion;
 
 import io.moquette.interception.AbstractInterceptHandler;
 import io.moquette.interception.messages.InterceptConnectMessage;
+import io.moquette.interception.messages.InterceptConnectionLostMessage;
 import io.moquette.interception.messages.InterceptDisconnectMessage;
 import io.moquette.interception.messages.InterceptPublishMessage;
 import io.netty.buffer.ByteBuf;
@@ -59,9 +56,7 @@ import org.apache.tsfile.utils.BitMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.time.ZoneId;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -71,20 +66,29 @@ public class MPPPublishHandler extends AbstractInterceptHandler {
   private static final Logger LOG = LoggerFactory.getLogger(MPPPublishHandler.class);
 
   private static final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
-  private final SessionManager sessionManager = SessionManager.getInstance();
+  private final SessionManager sessionManager;
 
-  private final ConcurrentHashMap<String, MqttClientSession> clientIdToSessionMap =
-      new ConcurrentHashMap<>();
+  private final BrokerAuthenticator authenticator;
   private final PayloadFormatter payloadFormat;
-  private final IPartitionFetcher partitionFetcher;
-  private final ISchemaFetcher schemaFetcher;
   private final boolean useTableInsert;
 
   public MPPPublishHandler(IoTDBConfig config) {
-    this.payloadFormat = PayloadFormatManager.getPayloadFormat(config.getMqttPayloadFormatter());
-    partitionFetcher = ClusterPartitionFetcher.getInstance();
-    schemaFetcher = ClusterSchemaFetcher.getInstance();
+    this(
+        PayloadFormatManager.getPayloadFormat(config.getMqttPayloadFormatter()),
+        SessionManager.getInstance());
+  }
+
+  MPPPublishHandler(PayloadFormatter payloadFormat, SessionManager sessionManager) {
+    this.payloadFormat = payloadFormat;
+    this.sessionManager = sessionManager;
     useTableInsert = PayloadFormatter.TABLE_TYPE.equals(this.payloadFormat.getType());
+    authenticator =
+        new BrokerAuthenticator(
+            useTableInsert ? SqlDialect.TABLE : SqlDialect.TREE, sessionManager);
+  }
+
+  BrokerAuthenticator getAuthenticator() {
+    return authenticator;
   }
 
   @Override
@@ -94,43 +98,32 @@ public class MPPPublishHandler extends AbstractInterceptHandler {
 
   @Override
   public void onConnect(InterceptConnectMessage msg) {
-    if (msg.getClientID() == null || msg.getClientID().trim().isEmpty()) {
-      LOG.error(
-          MqttMessages
-              .LOG_CONNECTION_REFUSED_CLIENT_ID_MISSING_EMPTY_VALID_CLIENT_ID_REQUIRED_A566DC15);
-    }
-    if (!clientIdToSessionMap.containsKey(msg.getClientID())) {
-      MqttClientSession session = new MqttClientSession(msg.getClientID());
-      sessionManager.login(
-          session,
-          msg.getUsername(),
-          new String(msg.getPassword()),
-          ZoneId.systemDefault().toString(),
-          TSProtocolVersion.IOTDB_SERVICE_PROTOCOL_V3,
-          ClientVersion.V_1_0,
-          useTableInsert ? SqlDialect.TABLE : SqlDialect.TREE);
-      sessionManager.registerSessionForMqtt(session);
-      clientIdToSessionMap.put(msg.getClientID(), session);
-    }
+    authenticator.getSession(msg.getClientID(), msg.getUsername());
   }
 
   @Override
   public void onDisconnect(InterceptDisconnectMessage msg) {
-    MqttClientSession session = clientIdToSessionMap.remove(msg.getClientID());
-    if (null != session) {
-      sessionManager.removeCurrSessionForMqtt(session);
-      sessionManager.closeSession(session, Coordinator.getInstance()::cleanupQueryExecution);
-    }
+    authenticator.disconnected(msg.getClientID(), msg.getUsername());
+  }
+
+  @Override
+  public void onConnectionLost(InterceptConnectionLostMessage msg) {
+    authenticator.disconnected(msg.getClientID(), msg.getUsername());
   }
 
   @Override
   public void onPublish(InterceptPublishMessage msg) {
     try {
       String clientId = msg.getClientID();
-      if (!clientIdToSessionMap.containsKey(clientId)) {
+      MqttClientSession session = authenticator.getSession(clientId, msg.getUsername());
+      if (session == null) {
+        LOG.warn(
+            MqttMessages
+                .LOG_NO_AUTHENTICATED_MQTT_SESSION_FOR_CLIENT_ARG_PUBLISHING_TO_TOPIC_ARG_DCA4DC72,
+            clientId,
+            msg.getTopicName());
         return;
       }
-      MqttClientSession session = clientIdToSessionMap.get(msg.getClientID());
       ByteBuf payload = msg.getPayload();
       String topic = msg.getTopicName();
 
@@ -310,8 +303,8 @@ public class MPPPublishHandler extends AbstractInterceptHandler {
                     queryId,
                     sessionManager.getSessionInfo(session),
                     "",
-                    partitionFetcher,
-                    schemaFetcher,
+                    ClusterPartitionFetcher.getInstance(),
+                    ClusterSchemaFetcher.getInstance(),
                     config.getQueryTimeoutThreshold(),
                     false);
         tsStatus = result.status;
