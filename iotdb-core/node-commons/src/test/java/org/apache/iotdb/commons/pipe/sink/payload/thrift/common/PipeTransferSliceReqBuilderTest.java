@@ -380,6 +380,24 @@ public class PipeTransferSliceReqBuilderTest {
   }
 
   @Test
+  public void testUdpSliceRequestVersionIdentifiesOrderIdLayout() throws IOException {
+    final TPipeTransferReq req = createReq(IoTDBSinkRequestVersion.VERSION_1.getVersion(), 4);
+    final PipeTransferSliceReq legacySlice =
+        PipeTransferSliceReqBuilder.buildSliceReq(req, 7, 0, 1, 4);
+    Assert.assertEquals(IoTDBSinkRequestVersion.VERSION_1.getVersion(), legacySlice.getVersion());
+    final PipeTransferSliceReq parsedLegacySlice =
+        PipeTransferSliceReq.fromTPipeTransferReq(legacySlice, true);
+    Assert.assertEquals(7, parsedLegacySlice.getUdpOrderId());
+    Assert.assertArrayEquals(new byte[] {0, 1, 2, 3}, parsedLegacySlice.getSliceBody());
+
+    final PipeTransferSliceReq udpSlice =
+        PipeTransferSliceReqBuilder.buildSliceReq(req, 7L, 0, 1, 4);
+    Assert.assertEquals(IoTDBSinkRequestVersion.VERSION_3.getVersion(), udpSlice.getVersion());
+    Assert.assertEquals(
+        7L, PipeTransferSliceReq.fromTPipeTransferReq(udpSlice, true).getUdpOrderId());
+  }
+
+  @Test
   public void testInvalidUdpSliceDiscardsOnlyItsRequest() throws IOException {
     final TPipeTransferReq req = createReq(IoTDBSinkRequestVersion.VERSION_1.getVersion(), 4);
     final PipeTransferSliceReq validSlice =

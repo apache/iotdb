@@ -22,6 +22,7 @@ package org.apache.iotdb.commons.pipe.sink.payload.thrift.request;
 public enum IoTDBSinkRequestVersion {
   VERSION_1((byte) 1),
   VERSION_2((byte) 2),
+  VERSION_3((byte) 3),
   ;
 
   private final byte version;

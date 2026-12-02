@@ -89,7 +89,8 @@ public class PipeTransferSliceReq extends TPipeTransferReq {
         sliceCount,
         duplicatedOriginBody,
         startIndexInBody,
-        endIndexInBody);
+        endIndexInBody,
+        false);
   }
 
   public static PipeTransferSliceReq toTPipeTransferReq(
@@ -100,6 +101,27 @@ public class PipeTransferSliceReq extends TPipeTransferReq {
       final ByteBuffer duplicatedOriginBody,
       final int startIndexInBody,
       final int endIndexInBody)
+      throws IOException {
+    return toTPipeTransferReq(
+        orderId,
+        originReqType,
+        sliceIndex,
+        sliceCount,
+        duplicatedOriginBody,
+        startIndexInBody,
+        endIndexInBody,
+        true);
+  }
+
+  private static PipeTransferSliceReq toTPipeTransferReq(
+      final long orderId,
+      final short originReqType,
+      final int sliceIndex,
+      final int sliceCount,
+      final ByteBuffer duplicatedOriginBody,
+      final int startIndexInBody,
+      final int endIndexInBody,
+      final boolean udp)
       throws IOException {
     final PipeTransferSliceReq sliceReq = new PipeTransferSliceReq();
 
@@ -115,7 +137,8 @@ public class PipeTransferSliceReq extends TPipeTransferReq {
     sliceReq.sliceIndex = sliceIndex;
     sliceReq.sliceCount = sliceCount;
 
-    sliceReq.version = IoTDBSinkRequestVersion.VERSION_1.getVersion();
+    sliceReq.version =
+        (udp ? IoTDBSinkRequestVersion.VERSION_3 : IoTDBSinkRequestVersion.VERSION_1).getVersion();
     sliceReq.type = PipeRequestType.TRANSFER_SLICE.getType();
     try (final PublicBAOS byteArrayOutputStream = new PublicBAOS();
         final DataOutputStream outputStream = new DataOutputStream(byteArrayOutputStream)) {
@@ -128,9 +151,8 @@ public class PipeTransferSliceReq extends TPipeTransferReq {
 
       ReadWriteIOUtils.write(sliceReq.sliceIndex, outputStream);
       ReadWriteIOUtils.write(sliceReq.sliceCount, outputStream);
-      final int orderIdHighBits = (int) (orderId >>> Integer.SIZE);
-      if (orderIdHighBits != 0) {
-        ReadWriteIOUtils.write(orderIdHighBits, outputStream);
+      if (udp) {
+        ReadWriteIOUtils.write((int) (orderId >>> Integer.SIZE), outputStream);
       }
 
       sliceReq.body =
@@ -157,7 +179,7 @@ public class PipeTransferSliceReq extends TPipeTransferReq {
 
     sliceReq.sliceIndex = ReadWriteIOUtils.readInt(transferReq.body);
     sliceReq.sliceCount = ReadWriteIOUtils.readInt(transferReq.body);
-    if (udp && transferReq.body.remaining() == Integer.BYTES) {
+    if (udp && transferReq.version == IoTDBSinkRequestVersion.VERSION_3.getVersion()) {
       sliceReq.orderId |= (long) ReadWriteIOUtils.readInt(transferReq.body) << Integer.SIZE;
     }
 
