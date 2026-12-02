@@ -209,6 +209,57 @@ public class PipeTaskAgentTest {
     assertPipeDropClearsSharedRuntimeState(true);
   }
 
+  @Test
+  public void testFailedPipeDropClearsOnlyItsRateLimiter() throws Exception {
+    assertFailedPipeDropClearsOnlyItsRateLimiter(false);
+    assertFailedPipeDropClearsOnlyItsRateLimiter(true);
+  }
+
+  private static void assertFailedPipeDropClearsOnlyItsRateLimiter(final boolean dropByName)
+      throws Exception {
+    final String pipeName = "failed_drop_rate_limiter_" + System.nanoTime();
+    final String activePipeName = "active_drop_rate_limiter_" + System.nanoTime();
+    final long creationTime = System.nanoTime();
+    final Pair<String, Long> pipeKey = new Pair<>(pipeName, creationTime);
+    final Pair<String, Long> activePipeKey = new Pair<>(activePipeName, creationTime);
+    final DummyPipeTaskAgent agent = new FailingDropPipeTaskAgent();
+    final Map<Pair<String, Long>, PipeEndPointRateLimiter> rateLimiters = getRateLimiterMap();
+
+    try {
+      rateLimiters.put(pipeKey, new PipeEndPointRateLimiter(pipeName, creationTime, 1.0));
+      final PipeEndPointRateLimiter activePipeLimiter =
+          new PipeEndPointRateLimiter(activePipeName, creationTime, 1.0);
+      rateLimiters.put(activePipeKey, activePipeLimiter);
+      agent.createPipeForTest(generatePipeMeta(pipeName, creationTime));
+
+      try {
+        if (dropByName) {
+          agent.dropPipeByNameForTest(pipeName);
+        } else {
+          agent.dropPipeForTest(pipeName, creationTime);
+        }
+        Assert.fail("Expected the pipe task drop to fail");
+      } catch (final IllegalStateException expected) {
+        Assert.assertFalse(rateLimiters.containsKey(pipeKey));
+        Assert.assertSame(activePipeLimiter, rateLimiters.get(activePipeKey));
+      }
+
+      final PipeEndPointRateLimiter latePipeLimiter =
+          new PipeEndPointRateLimiter(pipeName, creationTime, 1.0);
+      rateLimiters.put(pipeKey, latePipeLimiter);
+      if (dropByName) {
+        Assert.assertFalse(agent.dropPipeByNameForTest(pipeName));
+      } else {
+        Assert.assertFalse(agent.dropPipeForTest(pipeName, creationTime));
+      }
+      Assert.assertFalse(rateLimiters.containsKey(pipeKey));
+      Assert.assertSame(activePipeLimiter, rateLimiters.get(activePipeKey));
+    } finally {
+      IoTDBSink.clearPipeRateLimiter(pipeName, creationTime);
+      IoTDBSink.clearPipeRateLimiter(activePipeName, creationTime);
+    }
+  }
+
   private static void assertPipeDropClearsSharedRuntimeState(final boolean dropByName)
       throws Exception {
     final String pipeName = "runtime_state_cleanup_" + System.nanoTime();
@@ -305,7 +356,7 @@ public class PipeTaskAgentTest {
   private static class DummyPipeTaskAgent extends PipeTaskAgent {
 
     private void createPipeForTest(final PipeMeta pipeMeta) {
-      pipeTaskManager.addPipeTasks(pipeMeta.getStaticMeta(), new HashMap<>());
+      pipeTaskManager.addPipeTasks(pipeMeta.getStaticMeta(), buildPipeTasks(pipeMeta));
       pipeMetaKeeper.addPipeMeta(pipeMeta.getStaticMeta().getPipeName(), pipeMeta);
     }
 
@@ -362,6 +413,30 @@ public class PipeTaskAgentTest {
     public void runPipeTasks(
         final Collection<PipeTask> pipeTasks, final Consumer<PipeTask> runSingle) {
       pipeTasks.forEach(runSingle);
+    }
+  }
+
+  private static class FailingDropPipeTaskAgent extends DummyPipeTaskAgent {
+
+    @Override
+    protected Map<Integer, PipeTask> buildPipeTasks(final PipeMeta pipeMetaFromCoordinator) {
+      return Map.of(
+          17,
+          new PipeTask() {
+            @Override
+            public void create() {}
+
+            @Override
+            public void drop() {
+              throw new IllegalStateException("Expected test failure");
+            }
+
+            @Override
+            public void start() {}
+
+            @Override
+            public void stop() {}
+          });
     }
   }
 
