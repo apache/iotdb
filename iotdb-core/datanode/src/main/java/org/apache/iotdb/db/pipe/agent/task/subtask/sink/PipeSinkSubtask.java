@@ -685,6 +685,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
         .recordPipeResourceFailure(event.getPipeName(), event.getCreationTime(), failureType);
   }
 
+  @Override
   public String getDisplayTaskID() {
     final String displayName = pipeName == null ? metricName : pipeName;
     final String region = metricRegionId == null ? "" : "_region_" + metricRegionId;
