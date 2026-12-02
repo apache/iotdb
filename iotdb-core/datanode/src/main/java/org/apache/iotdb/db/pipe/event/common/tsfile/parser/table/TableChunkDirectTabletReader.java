@@ -19,7 +19,6 @@
 
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.table;
 
-import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 
@@ -32,20 +31,13 @@ import org.apache.tsfile.file.header.ChunkHeader;
 import org.apache.tsfile.file.header.PageHeader;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.read.common.Chunk;
-import org.apache.tsfile.read.common.TimeRange;
-import org.apache.tsfile.read.common.type.Type;
-import org.apache.tsfile.read.common.type.service.TypeService;
 import org.apache.tsfile.read.reader.chunk.ChunkReader;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
-import org.apache.tsfile.utils.DateUtils;
-import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.apache.tsfile.write.record.Tablet;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -65,15 +57,10 @@ import java.util.List;
  */
 final class TableChunkDirectTabletReader implements AutoCloseable {
 
-  /**
-   * The null bitmap of a value page is written from the most significant bit, 1 meaning present.
-   */
-  private static final int PRESENT_BIT_MASK = 0x80;
-
   private final Chunk timeChunk;
   private final List<Chunk> valueChunks;
   private final List<TSDataType> fieldDataTypes;
-  private final ColumnKind[] columnKinds;
+  private final TableColumnKind[] columnKinds;
   private final int fieldCount;
   private final int deviceIdSize;
 
@@ -84,10 +71,10 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
   private final ChunkHeader[] valueChunkHeaders;
   private final EncryptParameter encryptParam;
   private final boolean singlePageChunk;
-  private final DeleteIntervals timeDeleteIntervals;
-  private final DeleteIntervals[] valueDeleteIntervals;
+  private final TableDeleteIntervals timeTableDeleteIntervals;
+  private final TableDeleteIntervals[] valueTableDeleteIntervals;
 
-  private final ValuePageState[] pageStates;
+  private final TableValuePage[] pageStates;
   private final PageHeader[] valuePageHeaders;
 
   /** The decoded times of the current page. It starts empty and is grown by the first page. */
@@ -128,20 +115,20 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
     this.singlePageChunk =
         (timeChunkHeader.getChunkType() & 0x3F) == MetaMarker.ONLY_ONE_PAGE_CHUNK_HEADER;
     this.encryptParam = timeChunk.getEncryptParam();
-    this.timeDeleteIntervals = new DeleteIntervals(timeChunk.getDeleteIntervalList());
+    this.timeTableDeleteIntervals = new TableDeleteIntervals(timeChunk.getDeleteIntervalList());
 
     this.valueChunkHeaders = new ChunkHeader[fieldCount];
-    this.valueDeleteIntervals = new DeleteIntervals[fieldCount];
-    this.pageStates = new ValuePageState[fieldCount];
+    this.valueTableDeleteIntervals = new TableDeleteIntervals[fieldCount];
+    this.pageStates = new TableValuePage[fieldCount];
     this.valuePageHeaders = new PageHeader[fieldCount];
-    this.columnKinds = new ColumnKind[fieldCount];
+    this.columnKinds = new TableColumnKind[fieldCount];
     for (int i = 0; i < fieldCount; ++i) {
       final Chunk valueChunk = valueChunks.get(i);
       valueChunkHeaders[i] = valueChunk == null ? null : valueChunk.getHeader();
-      valueDeleteIntervals[i] =
-          new DeleteIntervals(valueChunk == null ? null : valueChunk.getDeleteIntervalList());
-      pageStates[i] = new ValuePageState();
-      columnKinds[i] = ColumnKind.of(fieldDataTypes.get(i));
+      valueTableDeleteIntervals[i] =
+          new TableDeleteIntervals(valueChunk == null ? null : valueChunk.getDeleteIntervalList());
+      pageStates[i] = new TableValuePage();
+      columnKinds[i] = TableColumnKind.of(fieldDataTypes.get(i));
     }
   }
 
@@ -167,7 +154,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
   long binaryValueBytes() {
     long bytes = 0;
     for (int i = 0; i < fieldCount; ++i) {
-      if (columnKinds[i] == ColumnKind.BINARY) {
+      if (columnKinds[i] == TableColumnKind.BINARY) {
         bytes += pageStates[i].valueBytes;
       }
     }
@@ -263,7 +250,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
 
       long ramBytes = (long) pageRowCount * Long.BYTES;
       for (int i = 0; i < fieldCount; ++i) {
-        final ValuePageState state = pageStates[i];
+        final TableValuePage state = pageStates[i];
         final PageHeader valuePageHeader = valuePageHeaders[i];
         if (valuePageHeader == null || valuePageHeader.getUncompressedSize() == 0) {
           // The column has no chunk in this group, or an empty page: every cell is null
@@ -271,7 +258,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
           continue;
         }
         final Chunk valueChunk = valueChunks.get(i);
-        if (isPageDeleted(valuePageHeader, valueDeleteIntervals[i])) {
+        if (isPageDeleted(valuePageHeader, valueTableDeleteIntervals[i])) {
           valueChunk
               .getData()
               .position(valueChunk.getData().position() + valuePageHeader.getCompressedSize());
@@ -290,7 +277,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
         ramBytes += valuePageData.remaining();
         state.init(valuePageData, valueChunkHeaders[i].calculateDecoderForNonTimeChunk());
         if (from > 0) {
-          columnKinds[i].skip(state, Math.min(from, valuesLeft(state)));
+          columnKinds[i].skip(state, Math.min(from, state.valuesLeft()));
         }
       }
 
@@ -347,13 +334,13 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
 
   /** Whether the time column deletes the rows as a whole. */
   private boolean hasRowDeletions() {
-    return !timeDeleteIntervals.isEmpty()
+    return !timeTableDeleteIntervals.isEmpty()
         || (timeModsInfo != null && !timeModsInfo.getMods().isEmpty());
   }
 
   /** Whether the row does not exist for a query, i.e. the time column deletes the whole row. */
   private boolean isRowDeleted(final long time) {
-    return (!timeDeleteIntervals.isEmpty() && timeDeleteIntervals.contains(time))
+    return (!timeTableDeleteIntervals.isEmpty() && timeTableDeleteIntervals.contains(time))
         || ModsOperationUtil.isDelete(time, timeModsInfo);
   }
 
@@ -381,9 +368,9 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
   /** Skips the values of the given number of rows, which are deleted, in every column decoder. */
   private void skipRows(final int count) {
     for (int i = 0; i < fieldCount; ++i) {
-      final ValuePageState state = pageStates[i];
+      final TableValuePage state = pageStates[i];
       if (!state.empty) {
-        columnKinds[i].skip(state, Math.min(count, valuesLeft(state)));
+        columnKinds[i].skip(state, Math.min(count, state.valuesLeft()));
       }
     }
   }
@@ -403,7 +390,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
     for (int i = 0; i < fieldCount; ++i) {
       final int columnIndex = deviceIdSize + i;
       final Object columnValues = tabletValues[columnIndex];
-      final ValuePageState state = pageStates[i];
+      final TableValuePage state = pageStates[i];
       if (state.empty) {
         markRangeNull(tablet, columnValues, columnIndex, destRowIndex, count);
         continue;
@@ -411,13 +398,13 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
 
       // A value page may hold fewer values than the time page, in which case the rows without a
       // value are null. The decoder must not be advanced past the values of the page.
-      final int decodable = Math.min(count, valuesLeft(state));
+      final int decodable = Math.min(count, state.valuesLeft());
       if (decodable < count) {
         markRangeNull(
             tablet, columnValues, columnIndex, destRowIndex + decodable, count - decodable);
       }
       if (decodable > 0) {
-        final ColumnKind kind = columnKinds[i];
+        final TableColumnKind kind = columnKinds[i];
         if (state.hasNulls) {
           kind.decodeWithNulls(
               state, columnValues, destRowIndex, decodable, nullMarks(tablet, columnIndex));
@@ -432,18 +419,19 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
           markDeletedCells(tablet, columnValues, columnIndex, from, destRowIndex, count, modsInfo);
         }
       }
-      if (!valueDeleteIntervals[i].isEmpty()) {
+      if (!valueTableDeleteIntervals[i].isEmpty()) {
         markDeletedCells(
-            tablet, columnValues, columnIndex, from, destRowIndex, count, valueDeleteIntervals[i]);
+            tablet,
+            columnValues,
+            columnIndex,
+            from,
+            destRowIndex,
+            count,
+            valueTableDeleteIntervals[i]);
       }
     }
 
     tablet.setRowSize(destRowIndex + count);
-  }
-
-  /** The number of values the page still holds from its current position. */
-  private static int valuesLeft(final ValuePageState state) {
-    return Math.max(0, state.valueCount - state.position);
   }
 
   /** Marks the cells of the segment that the modifications of the column deleted as null. */
@@ -480,7 +468,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
       final int from,
       final int destRowIndex,
       final int count,
-      final DeleteIntervals deleteIntervals) {
+      final TableDeleteIntervals deleteIntervals) {
     final BitMap marks = nullMarks(tablet, columnIndex);
     final Binary[] binaries = columnValues instanceof Binary[] ? (Binary[]) columnValues : null;
     for (int row = 0; row < count; ++row) {
@@ -578,12 +566,12 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
     if (pageHeader.getEndTime() < startTime || pageHeader.getStartTime() > endTime) {
       return false;
     }
-    return !isPageDeleted(pageHeader, timeDeleteIntervals);
+    return !isPageDeleted(pageHeader, timeTableDeleteIntervals);
   }
 
   /** Whether the page is entirely contained in the deleted intervals of the column. */
   private static boolean isPageDeleted(
-      final PageHeader pageHeader, final DeleteIntervals deleteIntervals) {
+      final PageHeader pageHeader, final TableDeleteIntervals deleteIntervals) {
     return deleteIntervals.coversPage(pageHeader.getStartTime(), pageHeader.getEndTime());
   }
 
@@ -721,539 +709,5 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
       Arrays.fill((Binary[]) columnValues, rowIndex, rowIndex + count, Binary.EMPTY_VALUE);
     }
     nullMarks(tablet, columnIndex).markRange(rowIndex, count);
-  }
-
-  /////////////////////////////////////////////////////////////////////////////////////////////////
-  // Delete intervals
-  /////////////////////////////////////////////////////////////////////////////////////////////////
-
-  /**
-   * The delete intervals of a column, which are sorted and disjoint. The pages of a chunk are read
-   * in ascending time order, so the cursor only moves forward and every query starts from it.
-   */
-  private static final class DeleteIntervals {
-
-    private final List<TimeRange> intervals;
-    private int cursor;
-
-    DeleteIntervals(final List<TimeRange> intervals) {
-      this.intervals = sorted(intervals);
-    }
-
-    /** The cursor relies on the intervals being ordered by their start time. */
-    private static List<TimeRange> sorted(final List<TimeRange> intervals) {
-      if (intervals == null || intervals.size() < 2) {
-        return intervals;
-      }
-      for (int i = 1; i < intervals.size(); ++i) {
-        if (intervals.get(i - 1).getMin() > intervals.get(i).getMin()) {
-          final List<TimeRange> copy = new ArrayList<>(intervals);
-          copy.sort(null);
-          return copy;
-        }
-      }
-      return intervals;
-    }
-
-    boolean isEmpty() {
-      return intervals == null || intervals.isEmpty();
-    }
-
-    /** Whether a single interval covers the whole page. */
-    boolean coversPage(final long startTime, final long endTime) {
-      if (isEmpty()) {
-        return false;
-      }
-      skipBefore(startTime);
-      return cursor < intervals.size()
-          && intervals.get(cursor).getMin() <= startTime
-          && intervals.get(cursor).getMax() >= endTime;
-    }
-
-    /** Whether the given time, which is not smaller than the previous one, is deleted. */
-    boolean contains(final long time) {
-      if (isEmpty()) {
-        return false;
-      }
-      skipBefore(time);
-      return cursor < intervals.size() && intervals.get(cursor).contains(time);
-    }
-
-    private void skipBefore(final long time) {
-      while (cursor < intervals.size() && intervals.get(cursor).getMax() < time) {
-        ++cursor;
-      }
-    }
-  }
-
-  /////////////////////////////////////////////////////////////////////////////////////////////////
-  // Page state
-  /////////////////////////////////////////////////////////////////////////////////////////////////
-
-  /** The decoded state of the value page of one column. */
-  private static final class ValuePageState {
-
-    /** The null bitmap of the page, 1 meaning that the value is present. */
-    private byte[] nullBitmap = new byte[0];
-
-    private ByteBuffer buffer;
-    private Decoder decoder;
-
-    /** The number of values the page holds, which may be shorter than the time page. */
-    private int valueCount;
-
-    private int valueBytes;
-    private boolean empty;
-    private boolean hasNulls;
-    private int position;
-
-    void setEmpty() {
-      empty = true;
-      hasNulls = false;
-      buffer = null;
-      decoder = null;
-      valueCount = 0;
-      valueBytes = 0;
-      position = 0;
-    }
-
-    /**
-     * Splits a decompressed value page into the null bitmap and the encoded values, which is the
-     * layout the page writer uses.
-     */
-    void init(final ByteBuffer pageData, final Decoder decoder) {
-      if (!pageData.hasRemaining()) {
-        setEmpty();
-        return;
-      }
-
-      final int size = ReadWriteIOUtils.readInt(pageData);
-      if (size <= 0) {
-        setEmpty();
-        return;
-      }
-
-      final int bitmapBytes = (size + 7) >>> 3;
-      if (nullBitmap.length < bitmapBytes) {
-        nullBitmap = new byte[bitmapBytes];
-      }
-      pageData.get(nullBitmap, 0, bitmapBytes);
-
-      empty = false;
-      valueCount = size;
-      buffer = pageData;
-      this.decoder = decoder;
-      position = 0;
-      valueBytes = pageData.remaining();
-      hasNulls = containsNull();
-    }
-
-    /** Whether the page holds a null value, which is rare enough to be detected only once. */
-    private boolean containsNull() {
-      final int wholeBytes = valueCount >>> 3;
-      for (int i = 0; i < wholeBytes; ++i) {
-        if (nullBitmap[i] != (byte) 0xFF) {
-          return true;
-        }
-      }
-      if ((valueCount & 7) != 0) {
-        final int usedBits = valueCount & 7;
-        return (nullBitmap[wholeBytes] & (0xFF << (8 - usedBits))) != (0xFF << (8 - usedBits));
-      }
-      return false;
-    }
-  }
-
-  private static boolean isValuePresent(final byte[] nullBitmap, final int position) {
-    return (nullBitmap[position >>> 3] & (PRESENT_BIT_MASK >>> (position & 7))) != 0;
-  }
-
-  /////////////////////////////////////////////////////////////////////////////////////////////////
-  // Type specialized decoders
-  /////////////////////////////////////////////////////////////////////////////////////////////////
-
-  /**
-   * A type specialized decoder, which replaces the per-cell dispatch of a boxed value. The kind is
-   * derived from the data type of the column, so that no check is needed while decoding.
-   */
-  private enum ColumnKind {
-    LONG {
-      @Override
-      void decode(
-          final ValuePageState state, final Object values, final int offset, final int count) {
-        final long[] target = (long[]) values;
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        for (int row = 0; row < count; ++row) {
-          target[offset + row] = decoder.readLong(buffer);
-        }
-        state.position += count;
-      }
-
-      @Override
-      void decodeWithNulls(
-          final ValuePageState state,
-          final Object values,
-          final int offset,
-          final int count,
-          final BitMap nullMarks) {
-        final long[] target = (long[]) values;
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        final byte[] nullBitmap = state.nullBitmap;
-        int position = state.position;
-        for (int row = 0; row < count; ++row, ++position) {
-          if (isValuePresent(nullBitmap, position)) {
-            target[offset + row] = decoder.readLong(buffer);
-          } else {
-            nullMarks.mark(offset + row);
-          }
-        }
-        state.position = position;
-      }
-
-      @Override
-      void skip(final ValuePageState state, final int count) {
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        final byte[] nullBitmap = state.nullBitmap;
-        int position = state.position;
-        for (int row = 0; row < count; ++row, ++position) {
-          if (isValuePresent(nullBitmap, position)) {
-            decoder.readLong(buffer);
-          }
-        }
-        state.position = position;
-      }
-    },
-    INT {
-      @Override
-      void decode(
-          final ValuePageState state, final Object values, final int offset, final int count) {
-        final int[] target = (int[]) values;
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        for (int row = 0; row < count; ++row) {
-          target[offset + row] = decoder.readInt(buffer);
-        }
-        state.position += count;
-      }
-
-      @Override
-      void decodeWithNulls(
-          final ValuePageState state,
-          final Object values,
-          final int offset,
-          final int count,
-          final BitMap nullMarks) {
-        final int[] target = (int[]) values;
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        final byte[] nullBitmap = state.nullBitmap;
-        int position = state.position;
-        for (int row = 0; row < count; ++row, ++position) {
-          if (isValuePresent(nullBitmap, position)) {
-            target[offset + row] = decoder.readInt(buffer);
-          } else {
-            nullMarks.mark(offset + row);
-          }
-        }
-        state.position = position;
-      }
-
-      @Override
-      void skip(final ValuePageState state, final int count) {
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        final byte[] nullBitmap = state.nullBitmap;
-        int position = state.position;
-        for (int row = 0; row < count; ++row, ++position) {
-          if (isValuePresent(nullBitmap, position)) {
-            decoder.readInt(buffer);
-          }
-        }
-        state.position = position;
-      }
-    },
-    FLOAT {
-      @Override
-      void decode(
-          final ValuePageState state, final Object values, final int offset, final int count) {
-        final float[] target = (float[]) values;
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        for (int row = 0; row < count; ++row) {
-          target[offset + row] = decoder.readFloat(buffer);
-        }
-        state.position += count;
-      }
-
-      @Override
-      void decodeWithNulls(
-          final ValuePageState state,
-          final Object values,
-          final int offset,
-          final int count,
-          final BitMap nullMarks) {
-        final float[] target = (float[]) values;
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        final byte[] nullBitmap = state.nullBitmap;
-        int position = state.position;
-        for (int row = 0; row < count; ++row, ++position) {
-          if (isValuePresent(nullBitmap, position)) {
-            target[offset + row] = decoder.readFloat(buffer);
-          } else {
-            nullMarks.mark(offset + row);
-          }
-        }
-        state.position = position;
-      }
-
-      @Override
-      void skip(final ValuePageState state, final int count) {
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        final byte[] nullBitmap = state.nullBitmap;
-        int position = state.position;
-        for (int row = 0; row < count; ++row, ++position) {
-          if (isValuePresent(nullBitmap, position)) {
-            decoder.readFloat(buffer);
-          }
-        }
-        state.position = position;
-      }
-    },
-    DOUBLE {
-      @Override
-      void decode(
-          final ValuePageState state, final Object values, final int offset, final int count) {
-        final double[] target = (double[]) values;
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        for (int row = 0; row < count; ++row) {
-          target[offset + row] = decoder.readDouble(buffer);
-        }
-        state.position += count;
-      }
-
-      @Override
-      void decodeWithNulls(
-          final ValuePageState state,
-          final Object values,
-          final int offset,
-          final int count,
-          final BitMap nullMarks) {
-        final double[] target = (double[]) values;
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        final byte[] nullBitmap = state.nullBitmap;
-        int position = state.position;
-        for (int row = 0; row < count; ++row, ++position) {
-          if (isValuePresent(nullBitmap, position)) {
-            target[offset + row] = decoder.readDouble(buffer);
-          } else {
-            nullMarks.mark(offset + row);
-          }
-        }
-        state.position = position;
-      }
-
-      @Override
-      void skip(final ValuePageState state, final int count) {
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        final byte[] nullBitmap = state.nullBitmap;
-        int position = state.position;
-        for (int row = 0; row < count; ++row, ++position) {
-          if (isValuePresent(nullBitmap, position)) {
-            decoder.readDouble(buffer);
-          }
-        }
-        state.position = position;
-      }
-    },
-    BOOLEAN {
-      @Override
-      void decode(
-          final ValuePageState state, final Object values, final int offset, final int count) {
-        final boolean[] target = (boolean[]) values;
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        for (int row = 0; row < count; ++row) {
-          target[offset + row] = decoder.readBoolean(buffer);
-        }
-        state.position += count;
-      }
-
-      @Override
-      void decodeWithNulls(
-          final ValuePageState state,
-          final Object values,
-          final int offset,
-          final int count,
-          final BitMap nullMarks) {
-        final boolean[] target = (boolean[]) values;
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        final byte[] nullBitmap = state.nullBitmap;
-        int position = state.position;
-        for (int row = 0; row < count; ++row, ++position) {
-          if (isValuePresent(nullBitmap, position)) {
-            target[offset + row] = decoder.readBoolean(buffer);
-          } else {
-            nullMarks.mark(offset + row);
-          }
-        }
-        state.position = position;
-      }
-
-      @Override
-      void skip(final ValuePageState state, final int count) {
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        final byte[] nullBitmap = state.nullBitmap;
-        int position = state.position;
-        for (int row = 0; row < count; ++row, ++position) {
-          if (isValuePresent(nullBitmap, position)) {
-            decoder.readBoolean(buffer);
-          }
-        }
-        state.position = position;
-      }
-    },
-    BINARY {
-      @Override
-      void decode(
-          final ValuePageState state, final Object values, final int offset, final int count) {
-        final Binary[] target = (Binary[]) values;
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        for (int row = 0; row < count; ++row) {
-          target[offset + row] = decoder.readBinary(buffer);
-        }
-        state.position += count;
-      }
-
-      @Override
-      void decodeWithNulls(
-          final ValuePageState state,
-          final Object values,
-          final int offset,
-          final int count,
-          final BitMap nullMarks) {
-        final Binary[] target = (Binary[]) values;
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        final byte[] nullBitmap = state.nullBitmap;
-        int position = state.position;
-        for (int row = 0; row < count; ++row, ++position) {
-          if (isValuePresent(nullBitmap, position)) {
-            target[offset + row] = decoder.readBinary(buffer);
-          } else {
-            target[offset + row] = Binary.EMPTY_VALUE;
-            nullMarks.mark(offset + row);
-          }
-        }
-        state.position = position;
-      }
-
-      @Override
-      void skip(final ValuePageState state, final int count) {
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        final byte[] nullBitmap = state.nullBitmap;
-        int position = state.position;
-        for (int row = 0; row < count; ++row, ++position) {
-          if (isValuePresent(nullBitmap, position)) {
-            decoder.readBinary(buffer);
-          }
-        }
-        state.position = position;
-      }
-    },
-    DATE {
-      @Override
-      void decode(
-          final ValuePageState state, final Object values, final int offset, final int count) {
-        final LocalDate[] target = (LocalDate[]) values;
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        for (int row = 0; row < count; ++row) {
-          target[offset + row] = DateUtils.parseIntToLocalDate(decoder.readInt(buffer));
-        }
-        state.position += count;
-      }
-
-      @Override
-      void decodeWithNulls(
-          final ValuePageState state,
-          final Object values,
-          final int offset,
-          final int count,
-          final BitMap nullMarks) {
-        final LocalDate[] target = (LocalDate[]) values;
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        final byte[] nullBitmap = state.nullBitmap;
-        int position = state.position;
-        for (int row = 0; row < count; ++row, ++position) {
-          if (isValuePresent(nullBitmap, position)) {
-            target[offset + row] = DateUtils.parseIntToLocalDate(decoder.readInt(buffer));
-          } else {
-            nullMarks.mark(offset + row);
-          }
-        }
-        state.position = position;
-      }
-
-      @Override
-      void skip(final ValuePageState state, final int count) {
-        final Decoder decoder = state.decoder;
-        final ByteBuffer buffer = state.buffer;
-        final byte[] nullBitmap = state.nullBitmap;
-        int position = state.position;
-        for (int row = 0; row < count; ++row, ++position) {
-          if (isValuePresent(nullBitmap, position)) {
-            decoder.readInt(buffer);
-          }
-        }
-        state.position = position;
-      }
-    };
-
-    abstract void decode(ValuePageState state, Object values, int offset, int count);
-
-    abstract void decodeWithNulls(
-        ValuePageState state, Object values, int offset, int count, BitMap nullMarks);
-
-    abstract void skip(ValuePageState state, int count);
-
-    // The arch rule forbids switching on TSDataType outside TypeService, so the dispatch on the
-    // column type goes through a TypeService, which is also exhaustive on the type enum.
-    private static final TypeService<ColumnKind> SERVICE =
-        type ->
-            switch (type.getTypeEnum()) {
-              case INT64, TIMESTAMP -> LONG;
-              case INT32 -> INT;
-              case FLOAT -> FLOAT;
-              case DOUBLE -> DOUBLE;
-              case BOOLEAN -> BOOLEAN;
-              case DATE -> DATE;
-              case TEXT, STRING, BLOB, OBJECT -> BINARY;
-              // A tablet has no cell for a vector, a row or an unknown value, and such a column
-              // cannot be read as if it were binary: the receiver would get bytes that it cannot
-              // insert. The column is therefore rejected instead of being decoded into a wrong
-              // type
-              case VECTOR, ROW, UNKNOWN ->
-                  throw new UnsupportedOperationException(
-                      String.format(
-                          DataNodeQueryMessages.EXCEPTION_UNSUPPORTED_DATA_TYPE_ARG_751BF348,
-                          type.getTypeEnum()));
-            };
-
-    static ColumnKind of(final TSDataType dataType) {
-      return dataType == null ? BINARY : SERVICE.call(Type.fromTsDataType(dataType));
-    }
   }
 }
