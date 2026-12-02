@@ -19,7 +19,6 @@
 import queue
 import threading
 import unittest
-from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -39,8 +38,11 @@ from iotdb.ainode.core.inference.pipeline.basic_pipeline import (
     ForecastPipeline,
 )
 from iotdb.ainode.core.manager.inference_manager import InferenceManager
+from iotdb.ainode.core.model.chronos2.dataset import Chronos2Dataset
+from iotdb.ainode.core.model.chronos2.pipeline_chronos2 import Chronos2Pipeline
 from iotdb.ainode.core.model.sundial.pipeline_sundial import SundialPipeline
 from iotdb.ainode.core.model.timer_xl.pipeline_timer import TimerPipeline
+from iotdb.ainode.core.model.toto.pipeline_toto import TotoPipeline
 from iotdb.ainode.core.util.serde import convert_tensor_to_tsblock
 from iotdb.thrift.ainode.ttypes import TForecastReq, TInferenceReq
 
@@ -131,14 +133,10 @@ class InferenceInputsTest(unittest.TestCase):
             )
 
         controller.add_request.side_effect = dispatch
-        with (
-            ThreadPoolExecutor(max_workers=1) as executor,
-            patch(
-                "iotdb.ainode.core.manager.inference_manager.load_pipeline",
-                return_value=pipeline,
-            ),
+        with patch(
+            "iotdb.ainode.core.manager.inference_manager.load_pipeline",
+            return_value=pipeline,
         ):
-            manager._cpu_executor = executor
             if isinstance(req, TForecastReq):
                 return manager.forecast(req)
             return manager.inference(req)
@@ -185,6 +183,8 @@ class InferenceInputsTest(unittest.TestCase):
                     "output_length": 2,
                     "predict_batches_jointly": False,
                     "revin": "false",
+                    "batch_size": "3",
+                    "num_samples": "4",
                     "offset": offset,
                 }
                 req = TInferenceReq(
@@ -195,6 +195,8 @@ class InferenceInputsTest(unittest.TestCase):
                         "_ain_timeout_ms": "10000",
                         "predict_batches_jointly": "false",
                         "revin": "false",
+                        "batch_size": "3",
+                        "num_samples": "4",
                         "offset": offset,
                     },
                 )
@@ -251,6 +253,106 @@ class InferenceInputsTest(unittest.TestCase):
                             )
                             generate.assert_called_once()
                             self.assertIs(generate.call_args.kwargs["revin"], expected)
+
+    def test_chronos2_integer_wire_options_in_cpu_and_pool(self):
+        dataset = convert_tensor_to_tsblock(torch.ones(1, 4))
+        for loaded in (False, True):
+            with self.subTest(loaded=loaded):
+                pipeline = Chronos2Pipeline.__new__(Chronos2Pipeline)
+                pipeline.model_info = SimpleNamespace(model_id="chronos2")
+                pipeline.model = SimpleNamespace(
+                    chronos_config=SimpleNamespace(
+                        context_length=256,
+                        output_patch_size=2,
+                        max_output_patches=4,
+                        quantiles=[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9],
+                    )
+                )
+                pipeline._predict_batch = MagicMock(return_value=[torch.ones(1, 9, 2)])
+                req = TForecastReq(
+                    modelId="chronos2",
+                    inputData=dataset,
+                    outputLength=2,
+                    options={
+                        "context_length": "2",
+                        "batch_size": "3",
+                        "max_output_patches": "1",
+                        "output_patch_size": "ignored",
+                    },
+                )
+                with patch.object(
+                    Chronos2Dataset,
+                    "convert_inputs",
+                    wraps=Chronos2Dataset.convert_inputs,
+                ) as convert:
+                    response = self.run_pipeline(pipeline, loaded, req)
+                self.assertEqual(response.status.code, 200, response.status.message)
+                self.assertEqual(convert.call_args.kwargs["context_length"], 2)
+                self.assertEqual(convert.call_args.kwargs["batch_size"], 3)
+                self.assertEqual(convert.call_args.kwargs["output_patch_size"], 2)
+                self.assertEqual(
+                    pipeline._predict_batch.call_args.kwargs["max_output_patches"], 1
+                )
+
+                pipeline._predict_batch.reset_mock()
+                for key, value in (
+                    ("context_length", "2.5"),
+                    ("batch_size", "0"),
+                    ("max_output_patches", "-1"),
+                ):
+                    with self.subTest(option=key):
+                        req.options = {key: value}
+                        response = self.run_pipeline(pipeline, loaded, req)
+                        self.assertNotEqual(response.status.code, 200)
+                        self.assertIn(
+                            f"{key} must be a positive integer", response.status.message
+                        )
+                pipeline._predict_batch.assert_not_called()
+
+    def test_sampling_integer_wire_options_in_cpu_and_pool(self):
+        dataset = convert_tensor_to_tsblock(torch.ones(1, 4))
+        for model_id, pipeline_type in (
+            ("sundial", SundialPipeline),
+            ("toto", TotoPipeline),
+        ):
+            for loaded in (False, True):
+                with self.subTest(model=model_id, loaded=loaded):
+                    pipeline = pipeline_type.__new__(pipeline_type)
+                    pipeline.model_info = SimpleNamespace(model_id=model_id)
+                    options = {"num_samples": "2"}
+                    if model_id == "sundial":
+                        compute = MagicMock(return_value=torch.ones(1, 2, 2))
+                        pipeline.model = SimpleNamespace(generate=compute)
+                    else:
+                        compute = MagicMock(
+                            return_value=SimpleNamespace(mean=torch.ones(1, 2))
+                        )
+                        pipeline.model = SimpleNamespace(device=torch.device("cpu"))
+                        pipeline._forecaster = SimpleNamespace(forecast=compute)
+                        options["samples_per_batch"] = "1"
+                    req = TForecastReq(
+                        modelId=model_id,
+                        inputData=dataset,
+                        outputLength=2,
+                        options=options,
+                    )
+                    response = self.run_pipeline(pipeline, loaded, req)
+                    self.assertEqual(response.status.code, 200, response.status.message)
+                    compute.assert_called_once()
+                    for key, value in options.items():
+                        self.assertEqual(compute.call_args.kwargs[key], int(value))
+
+                    compute.reset_mock()
+                    for key in options:
+                        with self.subTest(option=key):
+                            req.options = {**options, key: "0"}
+                            response = self.run_pipeline(pipeline, loaded, req)
+                            self.assertNotEqual(response.status.code, 200)
+                            self.assertIn(
+                                f"{key} must be a positive integer",
+                                response.status.message,
+                            )
+                    compute.assert_not_called()
 
     def test_pool_preserves_multiple_targets_and_options(self):
         targets = torch.arange(8.0).reshape(2, 4)

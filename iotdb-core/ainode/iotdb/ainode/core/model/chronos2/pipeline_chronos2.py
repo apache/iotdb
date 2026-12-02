@@ -25,6 +25,7 @@ from einops import rearrange, repeat
 from torch.utils.data import DataLoader
 
 from iotdb.ainode.core.inference.pipeline.basic_pipeline import ForecastPipeline
+from iotdb.ainode.core.inference.utils import parse_positive_integer_option
 from iotdb.ainode.core.log import Logger
 from iotdb.ainode.core.model.chronos2.dataset import Chronos2Dataset, DatasetMode
 from iotdb.ainode.core.model.chronos2.utils import (
@@ -262,8 +263,9 @@ class Chronos2Pipeline(ForecastPipeline):
         prediction_length = infer_kwargs.get("output_length", 96)
         # The maximum number of output patches to generate in a single forward pass before the long-horizon heuristic kicks in. Note: A value larger
         # than the model's default max_output_patches may lead to degradation in forecast accuracy, defaults to a model-specific value
-        max_output_patches = infer_kwargs.get(
-            "max_output_patches", self.max_output_patches
+        max_output_patches = parse_positive_integer_option(
+            "max_output_patches",
+            infer_kwargs.get("max_output_patches", self.max_output_patches),
         )
         # The set of quantiles to use when making long-horizon predictions; must be a subset of the model's default quantiles. These quantiles
         # are appended to the historical context and input into the model autoregressively to generate long-horizon predictions. Note that the
@@ -292,7 +294,10 @@ class Chronos2Pipeline(ForecastPipeline):
 
         # The maximum context length used during for inference,
         # by default set to the model's default context length
-        context_length = infer_kwargs.get("context_length", self.model_context_length)
+        context_length = parse_positive_integer_option(
+            "context_length",
+            infer_kwargs.get("context_length", self.model_context_length),
+        )
         if context_length > self.model_context_length:
             logger.warning(
                 f"The specified context_length {context_length} is greater than the model's default context length {self.model_context_length}. "
@@ -303,7 +308,9 @@ class Chronos2Pipeline(ForecastPipeline):
         # The batch size used for prediction.
         # Note that the batch size here means the number of time series,
         # including target(s) and covariates,which are input into the model.
-        batch_size = infer_kwargs.get("batch_size", 256)
+        batch_size = parse_positive_integer_option(
+            "batch_size", infer_kwargs.get("batch_size", 256)
+        )
 
         test_dataset = Chronos2Dataset.convert_inputs(
             inputs=inputs,

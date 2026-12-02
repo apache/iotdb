@@ -342,6 +342,7 @@ class ProcessFrontendServer:
         self.count = count
         self.context = mp.get_context("spawn")
         self.stopped = _StopSignal(self.context)
+        self._lifecycle_lock = threading.Lock()
         self.processes = []
         self.listener = None
         self.server = None
@@ -350,30 +351,35 @@ class ProcessFrontendServer:
         self.restart_times = []
 
     def _spawn(self):
-        ready = _StopSignal(self.context)
-        process = self.context.Process(
-            target=_frontend_main,
-            args=(
-                self.listener,
-                self.address,
-                self.authkey,
-                self.stopped,
-                ready,
-                self.config_snapshot,
-            ),
-            name="ainode-frontend",
-        )
-        process.start()
-        self.processes.append(process)
-        deadline = time.monotonic() + 60
-        while not ready.is_set():
+        with self._lifecycle_lock:
             if self.stopped.is_set():
                 return
-            if not process.is_alive() or time.monotonic() >= deadline:
-                raise RuntimeError("Frontend did not become ready")
-            time.sleep(0.05)
+            ready = _StopSignal(self.context)
+            process = self.context.Process(
+                target=_frontend_main,
+                args=(
+                    self.listener,
+                    self.address,
+                    self.authkey,
+                    self.stopped,
+                    ready,
+                    self.config_snapshot,
+                ),
+                name="ainode-frontend",
+            )
+            process.start()
+            self.processes.append(process)
+        deadline = time.monotonic() + 60
+        while not ready.is_set():
+            if self.stopped.wait(0.05):
+                return
+            with self._lifecycle_lock:
+                if self.stopped.is_set():
+                    return
+                if not process.is_alive() or time.monotonic() >= deadline:
+                    raise RuntimeError("Frontend did not become ready")
 
-    def serve(self):
+    def _start(self):
         config = AINodeDescriptor().get_config()
         self.directory = tempfile.TemporaryDirectory(prefix="ain-fp-")
         self.address = os.path.join(self.directory.name, "broker")
@@ -385,7 +391,6 @@ class ProcessFrontendServer:
         )
         manager = _BrokerManager(address=self.address, authkey=self.authkey)
         self.server = manager.get_server()
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.config_snapshot = vars(config).copy()
         family, kind, protocol, _, endpoint = socket.getaddrinfo(
             config.get_ain_rpc_address(),
@@ -397,16 +402,31 @@ class ProcessFrontendServer:
         self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.listener.bind(endpoint)
         self.listener.listen(256)
+        broker_thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        broker_thread.start()
+        while not hasattr(self.server, "stop_event") and broker_thread.is_alive():
+            time.sleep(0.01)
+
+    def serve(self):
         try:
+            with self._lifecycle_lock:
+                if self.stopped.is_set():
+                    return
+                self._start()
             for _ in range(self.count):
                 self._spawn()
             while not self.stopped.wait(0.2):
-                for process in list(self.processes):
-                    if process.is_alive():
-                        continue
-                    process.join()
-                    self.processes.remove(process)
-                    self.broker.reap(process.pid)
+                with self._lifecycle_lock:
+                    processes = self.processes.copy()
+                for process in processes:
+                    with self._lifecycle_lock:
+                        if self.stopped.is_set():
+                            return
+                        if process.is_alive():
+                            continue
+                        process.join()
+                        self.processes.remove(process)
+                        self.broker.reap(process.pid)
                     now = time.monotonic()
                     self.restart_times = [t for t in self.restart_times if now - t < 60]
                     if len(self.restart_times) >= 3:
@@ -416,26 +436,44 @@ class ProcessFrontendServer:
                         )
                     self.restart_times.append(now)
                     logger.warning(f"Restarting failed CPU frontend {process.pid}")
-                    if not self.stopped.is_set():
-                        self._spawn()
+                    self._spawn()
         finally:
             self.stop()
 
     def stop(self):
-        begin_stop = getattr(self.handler, "begin_stop", None)
-        if begin_stop is not None:
-            begin_stop()
-        self.stopped.set()
-        if self.listener is not None:
-            self.listener.close()
-        for process in self.processes:
-            process.join(timeout=10)
-            if process.is_alive():
-                process.terminate()
-                process.join(timeout=5)
-        self.processes.clear()
-        if self.server is not None and hasattr(self.server, "stop_event"):
-            self.server.stop_event.set()
-            self.server.listener.close()
-        if self.directory is not None:
-            self.directory.cleanup()
+        with self._lifecycle_lock:
+            if not self.stopped.is_set():
+                begin_stop = getattr(self.handler, "begin_stop", None)
+                if begin_stop is not None:
+                    begin_stop()
+                self.stopped.set()
+            if self.listener is not None:
+                self.listener.close()
+                self.listener = None
+            for process in self.processes.copy():
+                process.join(timeout=10)
+                for signal in (process.terminate, process.kill):
+                    if process.exitcode is not None:
+                        break
+                    try:
+                        signal()
+                    except OSError as error:
+                        logger.error(
+                            f"Could not signal CPU frontend {process.pid}: {error}"
+                        )
+                    process.join(timeout=5)
+                if process.exitcode is None:
+                    logger.error(
+                        f"Could not confirm exit of CPU frontend {process.pid}"
+                    )
+                    continue
+                self.broker.reap(process.pid)
+                self.processes.remove(process)
+            if self.server is not None:
+                if hasattr(self.server, "stop_event"):
+                    self.server.stop_event.set()
+                self.server.listener.close()
+                self.server = None
+            if self.directory is not None:
+                self.directory.cleanup()
+                self.directory = None

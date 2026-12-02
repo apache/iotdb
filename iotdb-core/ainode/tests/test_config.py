@@ -16,9 +16,12 @@
 # under the License.
 #
 import sys
+import tempfile
 import types
 import unittest
 from importlib import import_module
+from pathlib import Path
+from unittest.mock import patch
 
 
 class TEndPoint:
@@ -65,6 +68,40 @@ class ParseEndpointUrlTest(unittest.TestCase):
             with self.subTest(endpoint_url=endpoint_url):
                 with self.assertRaises(BadNodeUrlException):
                     parse_endpoint_url(endpoint_url)
+
+
+class ServingLimitsConfigTest(unittest.TestCase):
+    def test_invalid_serving_limits_abort_config_loading(self):
+        limits = (
+            "ain_inference_max_inflight",
+            "ain_inference_timeout_ms",
+            "ain_inference_timeout_grace_ms",
+            "ain_inference_batch_max_requests",
+            "ain_inference_batch_input_points",
+            "ain_rpc_max_concurrent_client_num",
+        )
+        later_properties = "ain_rpc_port=12345\nain_cluster_ingress_ssl_enabled=1\n"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / config_module.AINODE_CONF_FILE_NAME
+            with patch.object(config_module, "AINODE_CONF_DIRECTORY_NAME", directory):
+                descriptor = config_module.AINodeDescriptor.__wrapped__
+                for key in limits:
+                    with self.subTest(key=key):
+                        path.write_text(
+                            f"{key}=0\n{later_properties}", encoding="utf-8"
+                        )
+                        with self.assertRaisesRegex(ValueError, key):
+                            descriptor()
+                path.write_text(
+                    f"{limits[0]}=invalid\n{later_properties}", encoding="utf-8"
+                )
+                with self.assertRaises(ValueError):
+                    descriptor()
+                path.write_text(f"{limits[0]}=5\n{later_properties}", encoding="utf-8")
+                config = descriptor().get_config()
+                self.assertEqual(config.get_ain_inference_max_inflight(), 5)
+                self.assertEqual(config.get_ain_rpc_port(), 12345)
+                self.assertEqual(config.get_ain_cluster_ingress_ssl_enabled(), 1)
 
 
 if __name__ == "__main__":

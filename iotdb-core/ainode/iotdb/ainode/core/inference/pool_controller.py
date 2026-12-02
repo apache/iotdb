@@ -90,7 +90,7 @@ class PoolController:
         self._request_pool_map: Dict[str, Dict[torch.device, PoolGroup]] = {}
         self._registry_lock = threading.RLock()
         self._managed_models = set()
-        self._desired = set()
+        self._desired = {}
         self._ready = {}
         self._fault = None
         self._unconfirmed_start = False
@@ -198,10 +198,19 @@ class PoolController:
                     device for owner, device in self._desired if owner != model_id
                 }
                 device_ids = [device for device in device_ids if device not in occupied]
-                if not device_ids:
-                    return
+            else:
+                device_ids = [
+                    device
+                    for device in device_ids
+                    if (model_id, device) in self._desired
+                    or self.has_request_pools(model_id, device)
+                ]
+            if not device_ids:
+                return
+            load_token = object() if loading else None
+            kwargs = {"load_token": load_token} if loading else {}
             try:
-                self._task_queue.put_nowait((task, (model_id, device_ids), {}))
+                self._task_queue.put_nowait((task, (model_id, device_ids), kwargs))
             except queue.Full:
                 raise InferenceModelInternalException("Model lifecycle queue is full")
             self._managed_models.add(model_id)
@@ -210,16 +219,17 @@ class PoolController:
             )
             targets = {(model_id, device) for device in device_ids}
             if loading:
-                self._desired.update(targets)
+                self._desired.update(dict.fromkeys(targets, load_token))
             else:
-                self._desired.difference_update(targets)
+                for target in targets:
+                    self._desired.pop(target, None)
 
     def desired_residency(self):
         with self._registry_lock:
             return set(self._desired), set(self._managed_models)
 
     def restore_residency(self, desired, managed, deadline):
-        self._desired.update(desired)
+        self._desired.update(dict.fromkeys(desired))
         self._managed_models.update(managed)
         for model_id, device in sorted(
             desired, key=lambda target: (str(target[1]), target[0])
@@ -311,10 +321,23 @@ class PoolController:
                     self._transition_counts[model_id] -= 1
                 self._task_queue.task_done()
 
-    def _load_one_model_task(self, model_id: str, device_id_list: list[torch.device]):
+    def _load_one_model_task(
+        self, model_id: str, device_id_list: list[torch.device], load_token: object
+    ):
         def _load_one_model_on_device_task(device_id: torch.device):
             if not self.has_pool_on_device(device_id):
-                self._expand_pools_on_device(model_id, device_id, 1)
+                try:
+                    self._expand_pools_on_device(model_id, device_id, 1)
+                except Exception:
+                    with self._registry_lock:
+                        target = (model_id, device_id)
+                        if (
+                            self._desired.get(target) is load_token
+                            and not self._stop_event.is_set()
+                            and not self.has_pool_on_device(device_id)
+                        ):
+                            del self._desired[target]
+                    raise
             else:
                 logger.info(
                     f"[Inference][{device_id}] There are already pools on this device."

@@ -20,7 +20,7 @@ import os
 import threading
 import time
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 from functools import partial
 
 import numpy as np
@@ -94,13 +94,9 @@ class InferenceManager:
         self._accepting = True
         # Legacy CPU fallback has one physical worker and no waiting queue.
         self._cpu_slot = threading.BoundedSemaphore(1)
-        self._cpu_executor = ThreadPoolExecutor(
-            max_workers=1, thread_name_prefix="ainode-cpu"
-        )
         self._stopping = threading.Event()
         self._wake_watchdog = threading.Event()
         self._failed = False
-        self._cpu_executor_closed = False
         self._candidate = None
         self._restart_times = deque()
         self._runtime = self._new_runtime()
@@ -379,18 +375,27 @@ class InferenceManager:
                 )
             if not self._cpu_slot.acquire(blocking=False):
                 raise InferenceModelInternalException("CPU inference worker is busy")
+            future = Future()
+
+            def run_cpu():
+                try:
+                    try:
+                        result = self._run_cpu(*cpu_args())
+                    finally:
+                        self._cpu_slot.release()
+                        release()
+                except BaseException as error:
+                    future.set_exception(error)
+                else:
+                    future.set_result(result)
+
             try:
-                future = self._cpu_executor.submit(lambda: self._run_cpu(*cpu_args()))
+                threading.Thread(target=run_cpu, name="ainode-cpu", daemon=True).start()
             except BaseException:
                 self._cpu_slot.release()
                 raise
 
-            def release_cpu(_):
-                self._cpu_slot.release()
-                release()
-
             owns_release = False
-            future.add_done_callback(release_cpu)
             return lambda: future.result(
                 timeout=(
                     None if deadline is None else max(0, deadline - time.monotonic())
@@ -574,8 +579,3 @@ class InferenceManager:
         self._watchdog_thread.join(timeout=2 * self._RETIRE_TIMEOUT + 1)
         if self._watchdog_thread.is_alive():
             logger.error("Inference shutdown timed out")
-        with self._result_wrapper_lock:
-            if self._cpu_executor_closed:
-                return
-            self._cpu_executor_closed = True
-        self._cpu_executor.shutdown(wait=False, cancel_futures=True)

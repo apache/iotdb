@@ -18,6 +18,7 @@
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -31,6 +32,7 @@ from iotdb.ainode.core.inference.inference_request import (
 from iotdb.ainode.core.inference.pool_controller import PoolController
 from iotdb.ainode.core.manager.inference_manager import InferenceManager
 from iotdb.ainode.core.util.atmoic_int import AtomicInt
+from iotdb.ainode.core.util.serde import convert_tensor_to_tsblock
 from iotdb.thrift.ainode.ttypes import TForecastReq
 
 
@@ -48,6 +50,12 @@ class InferenceSafetyTest(unittest.TestCase):
         manager._stopping = threading.Event()
         manager._wake_watchdog = threading.Event()
         return manager
+
+    def controller(self):
+        with patch("iotdb.ainode.core.inference.pool_controller.ModelManager"):
+            controller = PoolController(None)
+        self.addCleanup(lambda: controller.stop(time.monotonic() + 5))
+        return controller
 
     def request(self, name="r", deadline=None):
         return InferenceRequest(
@@ -122,9 +130,12 @@ class InferenceSafetyTest(unittest.TestCase):
         manager._runtime.controller.has_running_pools.return_value = False
         manager._runtime.controller.requires_loaded_pool.return_value = True
         module = "iotdb.ainode.core.manager.inference_manager"
-        with patch(
-            module + ".convert_tsblock_to_tensor", return_value=torch.ones(1, 1, 4)
-        ), patch(module + ".load_pipeline") as load:
+        with (
+            patch(
+                module + ".convert_tsblock_to_tensor", return_value=torch.ones(1, 1, 4)
+            ),
+            patch(module + ".load_pipeline") as load,
+        ):
             result = manager.forecast(
                 TForecastReq(modelId="sundial", inputData=b"", outputLength=2)
             )
@@ -204,7 +215,7 @@ class InferenceSafetyTest(unittest.TestCase):
         controller = PoolController.__new__(PoolController)
         controller._registry_lock = threading.RLock()
         controller._managed_models = set()
-        controller._desired = set()
+        controller._desired = {}
         controller._stop_event = threading.Event()
         controller._transition_counts = {}
         controller._task_queue = MagicMock()
@@ -218,7 +229,7 @@ class InferenceSafetyTest(unittest.TestCase):
         controller = PoolController.__new__(PoolController)
         controller._registry_lock = threading.RLock()
         controller._managed_models = set()
-        controller._desired = set()
+        controller._desired = {}
         controller._stop_event = threading.Event()
         controller._transition_counts = {}
         controller._task_queue = MagicMock()
@@ -240,6 +251,70 @@ class InferenceSafetyTest(unittest.TestCase):
         controller._expand_pools_on_device.assert_called_once_with(
             "chronos2", device, 1, 123.0
         )
+
+    def test_failed_load_preserves_a_newer_queued_load_after_unload(self):
+        controller = self.controller()
+        device = torch.device("cpu")
+        retry_queued = threading.Event()
+        retry_started = threading.Event()
+        finish_retry = threading.Event()
+        after_unload = []
+
+        def check_memory(_):
+            if retry_queued.is_set():
+                retry_started.set()
+                finish_retry.wait(5)
+            else:
+                controller.unload_model("sundial", [device])
+                after_unload.append(controller.desired_residency())
+                controller.load_model("sundial", [device])
+                retry_queued.set()
+            return {"free_mem": 0}
+
+        with patch(
+            "iotdb.ainode.core.manager.utils.evaluate_system_resources",
+            side_effect=check_memory,
+        ):
+            try:
+                controller.load_model("sundial", [device])
+                self.assertTrue(retry_started.wait(5))
+                self.assertEqual(after_unload, [(set(), {"sundial"})])
+                self.assertEqual(
+                    controller.desired_residency()[0], {("sundial", device)}
+                )
+                self.assertFalse(controller.has_pool_on_device(device))
+            finally:
+                finish_retry.set()
+
+    def test_noop_unload_keeps_cpu_forecast_available(self):
+        manager = self.manager()
+        controller = self.controller()
+        manager._runtime.controller = controller
+        manager._model_manager = MagicMock()
+        manager._backend = SimpleNamespace(torch_device=torch.device)
+        manager._cpu_slot = threading.BoundedSemaphore(1)
+        device = torch.device("cpu")
+        request = TForecastReq(
+            modelId="sundial",
+            inputData=convert_tensor_to_tsblock(torch.ones(1, 4)),
+            outputLength=2,
+        )
+
+        self.assertEqual(manager.unload_model("sundial", [device]).code, 200)
+        self.assertEqual(controller.desired_residency(), (set(), set()))
+        self.assertTrue(controller._task_queue.empty())
+        with (
+            ThreadPoolExecutor(max_workers=1) as executor,
+            patch(
+                "iotdb.ainode.core.manager.inference_manager.load_pipeline",
+                return_value=input_tests.RecordingPipeline(),
+            ) as load,
+        ):
+            manager._cpu_executor = executor
+            response = manager.forecast(request)
+        self.assertEqual(response.status.code, 200, response.status.message)
+        self.assertEqual(len(response.forecastResult), 1)
+        load.assert_called_once()
 
 
 if __name__ == "__main__":

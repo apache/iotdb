@@ -48,6 +48,9 @@ class RecoveryWorker(InferenceRequestPool):
     def run(self):
         self._waiting_queue._writer.close()
         self._finished_queue._reader.close()
+        if self.model_info.model_id == "chronos2" and self.device.index == 1:
+            self._finished_queue.put((self.pool_id, "Fixture model load failed"))
+            return
         self._finished_queue.put((self.pool_id, None))
         while not self._stop_event.is_set():
             try:
@@ -226,9 +229,24 @@ class RecoveryFixture(unittest.TestCase):
                 os.kill(pid, 0)
 
     def scenario_half_frame(self):
-        self.load("chronos2", "sundial")
-        self.assertEqual(self.manager.unload_model("timer_xl", [self.device]).code, 200)
         old = self.manager._runtime
+        failed_device = torch.device("cpu", 1)
+        self.assertEqual(
+            self.manager.load_model("chronos2", [self.device, failed_device]).code, 200
+        )
+        self.wait_until(lambda: not old.controller._transition_counts["chronos2"])
+        self.assertEqual(
+            old.controller.desired_residency()[0], {("chronos2", self.device)}
+        )
+        self.assertTrue(old.controller.has_running_pools("chronos2"))
+        self.assertFalse(old.controller.has_pool_on_device(failed_device))
+        self.assertEqual(self.manager.load_model("sundial", [failed_device]).code, 200)
+        self.wait_until(lambda: old.controller.has_running_pools("sundial"))
+        self.assertEqual(
+            old.controller.desired_residency()[0],
+            {("chronos2", self.device), ("sundial", failed_device)},
+        )
+        self.assertEqual(self.manager.unload_model("timer_xl", [self.device]).code, 200)
         workers = old.controller.pool_snapshot()
         victim = old.controller.get_request_pool(
             "chronos2",
@@ -271,7 +289,7 @@ class RecoveryFixture(unittest.TestCase):
         self.assertNotIn("partial", self.broker.admission.leases)
         self.assertTrue(new.controller.has_running_pools("chronos2"))
         self.assertTrue(new.controller.has_running_pools("sundial"))
-        self.assertTrue(new.controller.requires_loaded_pool("timer_xl"))
+        self.assertFalse(new.controller.requires_loaded_pool("timer_xl"))
         self.assertFalse(new.controller.has_running_pools("timer_xl"))
         with self.assertRaisesRegex(RuntimeError, "workers changed"):
             self.broker.infer("old-preparation", self.request())

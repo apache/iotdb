@@ -419,6 +419,27 @@ class AINodeDescriptor(object):
                 "ain_inference_max_output_length",
                 self._config.set_ain_inference_max_output_length,
             ),
+            (
+                "ain_inference_max_inflight",
+                self._config.set_ain_inference_max_inflight,
+            ),
+            ("ain_inference_timeout_ms", self._config.set_ain_inference_timeout_ms),
+            (
+                "ain_inference_timeout_grace_ms",
+                self._config.set_ain_inference_timeout_grace_ms,
+            ),
+            (
+                "ain_inference_batch_max_requests",
+                self._config.set_ain_inference_batch_max_requests,
+            ),
+            (
+                "ain_inference_batch_input_points",
+                self._config.set_ain_inference_batch_input_points,
+            ),
+            (
+                "ain_rpc_max_concurrent_client_num",
+                self._config.set_ain_rpc_max_concurrent_client_num,
+            ),
         ):
             if key in file_configs:
                 setter(int(file_configs[key]))
@@ -429,31 +450,6 @@ class AINodeDescriptor(object):
 
             if "ain_rpc_address" in config_keys:
                 self._config.set_ain_rpc_address(file_configs["ain_rpc_address"])
-
-            if "ain_inference_max_inflight" in config_keys:
-                self._config.set_ain_inference_max_inflight(
-                    int(file_configs["ain_inference_max_inflight"])
-                )
-            if "ain_inference_timeout_ms" in config_keys:
-                self._config.set_ain_inference_timeout_ms(
-                    int(file_configs["ain_inference_timeout_ms"])
-                )
-            if "ain_inference_timeout_grace_ms" in config_keys:
-                self._config.set_ain_inference_timeout_grace_ms(
-                    int(file_configs["ain_inference_timeout_grace_ms"])
-                )
-            if "ain_inference_batch_max_requests" in config_keys:
-                self._config.set_ain_inference_batch_max_requests(
-                    int(file_configs["ain_inference_batch_max_requests"])
-                )
-            if "ain_inference_batch_input_points" in config_keys:
-                self._config.set_ain_inference_batch_input_points(
-                    int(file_configs["ain_inference_batch_input_points"])
-                )
-            if "ain_rpc_max_concurrent_client_num" in config_keys:
-                self._config.set_ain_rpc_max_concurrent_client_num(
-                    int(file_configs["ain_rpc_max_concurrent_client_num"])
-                )
 
             if "ain_rpc_port" in config_keys:
                 self._config.set_ain_rpc_port(int(file_configs["ain_rpc_port"]))

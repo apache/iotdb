@@ -16,16 +16,64 @@
 # under the License.
 #
 
+import multiprocessing as mp
 import os
 import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, call, patch
 
+from iotdb.ainode.core.constant import TSStatusCode
 from iotdb.ainode.core.manager.inference_manager import InferenceManager
-from iotdb.ainode.core.rpc.process_frontend import BackendBroker, LeaseRegistry
+from iotdb.ainode.core.rpc.process_frontend import (
+    BackendBroker,
+    LeaseRegistry,
+    ProcessFrontendServer,
+)
+
+
+def _stop_with_blocked_cpu_inference():
+    import torch
+
+    from iotdb.ainode.core.inference.pipeline.basic_pipeline import ForecastPipeline
+    from iotdb.ainode.core.util.serde import convert_tensor_to_tsblock
+    from iotdb.thrift.ainode.ttypes import TForecastReq
+
+    entered = threading.Event()
+    blocked = threading.Event()
+
+    class BlockedPipeline(ForecastPipeline):
+        def forecast(self, inputs, **infer_kwargs):
+            entered.set()
+            blocked.wait()
+
+    pipeline = BlockedPipeline.__new__(BlockedPipeline)
+    pipeline.model_info = SimpleNamespace(model_id="blocked")
+    manager_module = "iotdb.ainode.core.manager.inference_manager"
+    with (
+        patch(f"{manager_module}.ModelManager"),
+        patch(f"{manager_module}.load_pipeline", return_value=pipeline),
+    ):
+        manager = InferenceManager()
+        try:
+            response = manager.forecast(
+                TForecastReq(
+                    modelId="blocked",
+                    inputData=convert_tensor_to_tsblock(torch.ones(1, 4)),
+                    outputLength=1,
+                    options={"_ain_timeout_ms": "1000"},
+                )
+            )
+            if not entered.is_set():
+                raise AssertionError(f"CPU pipeline never ran: {response.status}")
+            if response.status.code != TSStatusCode.AINODE_INTERNAL_ERROR.value:
+                raise AssertionError(f"Expected timeout: {response.status}")
+            if manager._cpu_slot.acquire(blocking=False):
+                raise AssertionError("Blocked inference released its CPU slot")
+        finally:
+            manager.stop()
 
 
 class ProcessFrontendTest(unittest.TestCase):
@@ -80,9 +128,18 @@ class ProcessFrontendTest(unittest.TestCase):
 
     def test_cpu_fallback_timeout_retains_one_worker_and_admission(self):
         gate = threading.Event()
-        executor = ThreadPoolExecutor(max_workers=1)
+        released = threading.Event()
         broker = BackendBroker.__new__(BackendBroker)
         broker.admission = LeaseRegistry(1)
+        release = broker.admission.release
+
+        def release_and_signal(key, backend_done=False):
+            result = release(key, backend_done)
+            if backend_done:
+                released.set()
+            return result
+
+        broker.admission.release = release_and_signal
         controller = SimpleNamespace(
             has_running_pools=lambda _: False, requires_loaded_pool=lambda _: False
         )
@@ -91,7 +148,6 @@ class ProcessFrontendTest(unittest.TestCase):
         manager._result_wrapper_lock = threading.RLock()
         manager._runtime = SimpleNamespace(controller=controller, pending={})
         manager._cpu_slot = threading.BoundedSemaphore(1)
-        manager._cpu_executor = executor
         manager._run_cpu = lambda *args: gate.wait(2)
         broker.manager = manager
         broker.admission.acquire("a", 10, manager._runtime)
@@ -111,9 +167,76 @@ class ProcessFrontendTest(unittest.TestCase):
             self.assertFalse(broker.admission.acquire("b", 20))
         finally:
             gate.set()
-            executor.shutdown(wait=True)
+        self.assertTrue(released.wait(timeout=3))
         self.assertTrue(broker.manager._cpu_slot.acquire(blocking=False))
         self.assertTrue(broker.admission.acquire("b", 20))
+
+    def test_process_exits_after_shutdown_with_blocked_cpu_inference(self):
+        process = mp.get_context("spawn").Process(
+            target=_stop_with_blocked_cpu_inference
+        )
+        process.start()
+        try:
+            process.join(timeout=30)
+            self.assertEqual(
+                process.exitcode, 0, "AINode subprocess failed to exit cleanly"
+            )
+        finally:
+            if process.is_alive():
+                process.kill()
+                process.join(timeout=5)
+            if not process.is_alive():
+                process.close()
+
+    def test_external_stop_and_serve_finally_reap_frontend_after_kill(self):
+        handler = MagicMock()
+        server = ProcessFrontendServer(handler, 1)
+        server.broker = MagicMock()
+        server.listener = listener = MagicMock()
+        server.server = broker_server = MagicMock()
+        server.directory = directory = MagicMock()
+        process = MagicMock(pid=123, exitcode=None)
+        server.processes.append(process)
+
+        killed = threading.Event()
+        ready = threading.Event()
+        process.kill.side_effect = killed.set
+
+        def join(timeout):
+            self.assertIn(process, server.processes)
+            if killed.is_set():
+                process.exitcode = -9
+
+        process.join.side_effect = join
+        with (
+            patch.object(server, "_start"),
+            patch.object(server, "_spawn", side_effect=ready.set),
+            ThreadPoolExecutor(max_workers=1) as executor,
+        ):
+            serving = executor.submit(server.serve)
+            try:
+                self.assertTrue(ready.wait(timeout=5))
+            finally:
+                server.stop()
+            serving.result(timeout=5)
+
+        self.assertEqual(
+            process.method_calls,
+            [
+                call.join(timeout=10),
+                call.terminate(),
+                call.join(timeout=5),
+                call.kill(),
+                call.join(timeout=5),
+            ],
+        )
+        self.assertEqual(server.processes, [])
+        server.broker.reap.assert_called_once_with(123)
+        handler.begin_stop.assert_called_once_with()
+        listener.close.assert_called_once_with()
+        broker_server.stop_event.set.assert_called_once_with()
+        broker_server.listener.close.assert_called_once_with()
+        directory.cleanup.assert_called_once_with()
 
     def test_spawned_frontends_share_one_backend_and_restart_after_failure(self):
         self._spawn_case()
@@ -136,7 +259,6 @@ class ProcessFrontendTest(unittest.TestCase):
         from thrift.transport import TSocket, TSSLSocket, TTransport
 
         from iotdb.ainode.core.config import AINodeDescriptor
-        from iotdb.ainode.core.rpc.process_frontend import ProcessFrontendServer
         from iotdb.ainode.core.util.serde import (
             convert_tensor_to_tsblock,
             convert_tsblock_to_tensor,
