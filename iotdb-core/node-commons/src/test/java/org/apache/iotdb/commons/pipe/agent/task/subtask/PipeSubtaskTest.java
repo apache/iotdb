@@ -20,7 +20,6 @@ package org.apache.iotdb.commons.pipe.agent.task.subtask;
 
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.pipe.agent.task.execution.PipeSubtaskScheduler;
-import org.apache.iotdb.pipe.api.exception.PipeException;
 
 import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.common.util.concurrent.ListeningScheduledExecutorService;
@@ -58,12 +57,11 @@ public class PipeSubtaskTest {
       for (int startCount = 0; startCount < 2; startCount++) {
         subtask.prepareForStart();
         subtask.allowSubmittingSelf();
-        Assert.assertThrows(
-            PipeException.class, () -> subtask.awaitFirstExecution(1, TimeUnit.MILLISECONDS));
+        Assert.assertFalse(subtask.awaitFirstExecution(1, TimeUnit.MILLISECONDS));
         subtask.scheduleOneExecution();
 
         final Future<Boolean> execution = workerExecutor.submit(subtask);
-        subtask.awaitFirstExecution(1, TimeUnit.SECONDS);
+        Assert.assertTrue(subtask.awaitFirstExecution(1, TimeUnit.SECONDS));
         Assert.assertFalse(execution.get(1, TimeUnit.SECONDS));
         subtask.disallowSubmittingSelf();
       }
@@ -96,13 +94,12 @@ public class PipeSubtaskTest {
       allowQueuedWorkerToRun.countDown();
 
       Assert.assertFalse(queuedExecution.get(1, TimeUnit.SECONDS));
-      Assert.assertThrows(
-          PipeException.class, () -> subtask.awaitFirstExecution(1, TimeUnit.MILLISECONDS));
+      Assert.assertFalse(subtask.awaitFirstExecution(1, TimeUnit.MILLISECONDS));
 
       subtask.allowSubmittingSelf();
       subtask.scheduleOneExecution();
       final Future<Boolean> currentExecution = workerExecutor.submit(subtask);
-      subtask.awaitFirstExecution(1, TimeUnit.SECONDS);
+      Assert.assertTrue(subtask.awaitFirstExecution(1, TimeUnit.SECONDS));
       Assert.assertFalse(currentExecution.get(1, TimeUnit.SECONDS));
     } finally {
       allowQueuedWorkerToRun.countDown();

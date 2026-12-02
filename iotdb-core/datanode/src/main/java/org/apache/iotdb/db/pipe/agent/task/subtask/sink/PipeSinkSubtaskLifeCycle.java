@@ -142,13 +142,13 @@ public class PipeSinkSubtaskLifeCycle implements AutoCloseable {
         registeredTaskCount);
   }
 
-  public void awaitFirstExecution() throws InterruptedException {
-    subtask.awaitFirstExecution();
+  public boolean awaitFirstExecution() throws InterruptedException {
+    return subtask.awaitFirstExecution();
   }
 
-  public void awaitFirstExecution(final long timeout, final TimeUnit timeUnit)
+  public boolean awaitFirstExecution(final long timeout, final TimeUnit timeUnit)
       throws InterruptedException {
-    subtask.awaitFirstExecution(timeout, timeUnit);
+    return subtask.awaitFirstExecution(timeout, timeUnit);
   }
 
   public synchronized void stop() {
