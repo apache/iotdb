@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.pipe.agent.task.progress.CommitterKey;
 import org.apache.iotdb.commons.service.metric.enums.Metric;
 import org.apache.iotdb.commons.service.metric.enums.Tag;
 import org.apache.iotdb.db.pipe.event.realtime.PipeRealtimeEvent;
+import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryManager;
 import org.apache.iotdb.db.pipe.source.dataregion.IoTDBDataRegionSource;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.PipeRealtimeDataRegionSource;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeDataRegionAssigner;
@@ -77,6 +78,8 @@ public class PipeDataNodeSinglePipeMetricsTest {
       metrics.bindTo(metricService);
 
       assertTrue(hasCompletionGaugeCreation(metricService, pipeName, creationTime));
+      assertTrue(hasPipeMemoryGaugeCreation(metricService, pipeName, creationTime, "parser"));
+      assertTrue(hasPipeMemoryGaugeCreation(metricService, pipeName, creationTime, "tablet"));
 
       metrics.deregister(pipeId);
       assertFalse(metrics.remainingEventAndTimeOperatorMap.containsKey(pipeId));
@@ -89,6 +92,26 @@ public class PipeDataNodeSinglePipeMetricsTest {
               pipeName,
               Tag.CREATION_TIME.toString(),
               String.valueOf(creationTime));
+      verify(metricService)
+          .remove(
+              MetricType.AUTO_GAUGE,
+              Metric.PIPE_MEMORY_USAGE.toString(),
+              Tag.NAME.toString(),
+              pipeName,
+              Tag.CREATION_TIME.toString(),
+              String.valueOf(creationTime),
+              Tag.TYPE.toString(),
+              "parser");
+      verify(metricService)
+          .remove(
+              MetricType.AUTO_GAUGE,
+              Metric.PIPE_MEMORY_USAGE.toString(),
+              Tag.NAME.toString(),
+              pipeName,
+              Tag.CREATION_TIME.toString(),
+              String.valueOf(creationTime),
+              Tag.TYPE.toString(),
+              "tablet");
 
       metrics.register(realtimeSource, assigner);
       metrics.markDataRegionCompleted(
@@ -170,6 +193,34 @@ public class PipeDataNodeSinglePipeMetricsTest {
                 pipeName,
                 Tag.CREATION_TIME.toString(),
                 String.valueOf(creationTime)
+              },
+              (String[]) arguments[4])) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean hasPipeMemoryGaugeCreation(
+      final AbstractMetricService metricService,
+      final String pipeName,
+      final long creationTime,
+      final String type) {
+    for (final Invocation invocation : mockingDetails(metricService).getInvocations()) {
+      final Object[] arguments = invocation.getRawArguments();
+      if ("createAutoGauge".equals(invocation.getMethod().getName())
+          && arguments.length == 5
+          && Metric.PIPE_MEMORY_USAGE.toString().equals(arguments[0])
+          && MetricLevel.IMPORTANT.equals(arguments[1])
+          && arguments[2] instanceof PipeMemoryManager
+          && Arrays.equals(
+              new String[] {
+                Tag.NAME.toString(),
+                pipeName,
+                Tag.CREATION_TIME.toString(),
+                String.valueOf(creationTime),
+                Tag.TYPE.toString(),
+                type
               },
               (String[]) arguments[4])) {
         return true;
