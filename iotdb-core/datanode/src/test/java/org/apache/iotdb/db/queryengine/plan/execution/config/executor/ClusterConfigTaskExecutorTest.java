@@ -32,6 +32,31 @@ import static org.junit.Assert.assertFalse;
 public class ClusterConfigTaskExecutorTest {
 
   @Test
+  public void testCreateRealtimeSourceParametersMergesEquivalentSourceAliases() {
+    final Map<String, String> sourceAttributes = new HashMap<>();
+    sourceAttributes.put("mode.snapshot", "false");
+    sourceAttributes.put(PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY, "false");
+    sourceAttributes.put(PipeSourceConstant.SOURCE_MODE_SNAPSHOT_KEY, "false");
+    sourceAttributes.put("ExTrAcToR.MoDe.SnApShOt", "false");
+    final PipeParameters sourcePipeParameters = new PipeParameters(sourceAttributes);
+
+    final PipeParameters mergedSourceParameters =
+        ClusterConfigTaskExecutor.mergeSourceParameterAliases(sourcePipeParameters);
+    final PipeParameters realtimeSourceParameters =
+        ClusterConfigTaskExecutor.createRealtimeSourceParameters(mergedSourceParameters);
+
+    assertEquals("false", realtimeSourceParameters.getString("mode.snapshot"));
+    assertEquals(
+        "true",
+        realtimeSourceParameters.getString(PipeSourceConstant.EXTRACTOR_REALTIME_ENABLE_KEY));
+    assertEquals(
+        "false",
+        realtimeSourceParameters.getString(PipeSourceConstant.EXTRACTOR_HISTORY_ENABLE_KEY));
+    assertEquals("false", sourcePipeParameters.getString("mode.snapshot"));
+    assertEquals(1, mergedSourceParameters.getAttribute().size());
+  }
+
+  @Test
   public void testCreateHistorySourceParametersRemovesModeSnapshotSynonyms() throws Exception {
     final Map<String, String> sourceAttributes = new HashMap<>();
     sourceAttributes.put("mode.snapshot", "false");
@@ -45,7 +70,8 @@ public class ClusterConfigTaskExecutorTest {
     final PipeParameters sourcePipeParameters = new PipeParameters(sourceAttributes);
 
     final PipeParameters historySourceParameters =
-        ClusterConfigTaskExecutor.createHistorySourceParameters(sourcePipeParameters);
+        ClusterConfigTaskExecutor.createHistorySourceParameters(
+            ClusterConfigTaskExecutor.mergeSourceParameterAliases(sourcePipeParameters));
 
     assertFalse(
         historySourceParameters.hasAnyAttributes(

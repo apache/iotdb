@@ -402,10 +402,12 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -2446,6 +2448,8 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
     final String pipeName = createPipeStatement.getPipeName();
     if (PipeConfig.getInstance().getPipeAutoSplitFullEnabled()
         && PipeDataNodeAgent.task().isFullSync(sourcePipeParameters)) {
+      final PipeParameters sourcePipeParametersWithMergedAliases =
+          mergeSourceParameterAliases(sourcePipeParameters);
       final String realtimePipeName = pipeName + "_realtime";
       final boolean isDoubleLiving = isDoubleLivingPipe(sourcePipeParameters);
       final boolean isTableModelPipe = isTableModelPipe(sourcePipeParameters);
@@ -2465,18 +2469,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
               .setIfNotExistsCondition(true)
               // Use extractor parameters for real-time data
               .setExtractorAttributes(
-                  sourcePipeParameters
-                      .addOrReplaceEquivalentAttributesWithClone(
-                          new PipeParameters(
-                              ImmutableMap.of(
-                                  SystemConstant.SQL_DIALECT_KEY,
-                                  sourcePipeParameters.getStringOrDefault(
-                                      SystemConstant.SQL_DIALECT_KEY,
-                                      SystemConstant.SQL_DIALECT_TREE_VALUE),
-                                  PipeSourceConstant.EXTRACTOR_REALTIME_ENABLE_KEY,
-                                  Boolean.toString(true),
-                                  PipeSourceConstant.EXTRACTOR_HISTORY_ENABLE_KEY,
-                                  Boolean.toString(false))))
+                  createRealtimeSourceParameters(sourcePipeParametersWithMergedAliases)
                       .getAttribute())
               .setProcessorAttributes(createPipeStatement.getProcessorAttributes())
               .setConnectorAttributes(createPipeStatement.getSinkAttributes());
@@ -2513,7 +2506,8 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
               .setIfNotExistsCondition(createPipeStatement.hasIfNotExistsCondition())
               // Use source parameters for historical data
               .setExtractorAttributes(
-                  createHistorySourceParameters(sourcePipeParameters).getAttribute())
+                  createHistorySourceParameters(sourcePipeParametersWithMergedAliases)
+                      .getAttribute())
               .setProcessorAttributes(createPipeStatement.getProcessorAttributes())
               .setConnectorAttributes(historySinkAttributes);
 
@@ -2547,6 +2541,56 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
             .setProcessorAttributes(createPipeStatement.getProcessorAttributes())
             .setConnectorAttributes(createPipeStatement.getSinkAttributes());
     return configNodeClient.createPipe(req);
+  }
+
+  static PipeParameters mergeSourceParameterAliases(final PipeParameters sourcePipeParameters) {
+    final List<Map.Entry<String, String>> sourceAttributeEntries =
+        new ArrayList<>(sourcePipeParameters.getAttribute().entrySet());
+    sourceAttributeEntries.sort(
+        Comparator.comparingInt(
+                (Map.Entry<String, String> entry) ->
+                    getSourceParameterAliasPriority(entry.getKey()))
+            .thenComparing(entry -> entry.getKey().toLowerCase(Locale.ROOT))
+            .thenComparing(Map.Entry::getKey));
+
+    final Map<String, String> mergedSourceAttributes = new HashMap<>();
+    for (final Map.Entry<String, String> entry : sourceAttributeEntries) {
+      final String key = entry.getKey();
+      final String lowerCaseKey = key.toLowerCase(Locale.ROOT);
+      if (lowerCaseKey.startsWith("connector.")
+          || lowerCaseKey.startsWith("processor.")
+          || lowerCaseKey.startsWith("sink.")) {
+        mergedSourceAttributes.put(key, entry.getValue());
+      } else {
+        mergedSourceAttributes.putIfAbsent(
+            PipeParameters.KeyReducer.reduce(key).toLowerCase(Locale.ROOT), entry.getValue());
+      }
+    }
+    return new PipeParameters(mergedSourceAttributes);
+  }
+
+  private static int getSourceParameterAliasPriority(final String key) {
+    final String lowerCaseKey = key.toLowerCase(Locale.ROOT);
+    if (lowerCaseKey.startsWith("extractor.")) {
+      return 1;
+    }
+    if (lowerCaseKey.startsWith("source.")) {
+      return 2;
+    }
+    return 0;
+  }
+
+  static PipeParameters createRealtimeSourceParameters(final PipeParameters sourcePipeParameters) {
+    return sourcePipeParameters.addOrReplaceEquivalentAttributesWithClone(
+        new PipeParameters(
+            ImmutableMap.of(
+                SystemConstant.SQL_DIALECT_KEY,
+                sourcePipeParameters.getStringOrDefault(
+                    SystemConstant.SQL_DIALECT_KEY, SystemConstant.SQL_DIALECT_TREE_VALUE),
+                PipeSourceConstant.EXTRACTOR_REALTIME_ENABLE_KEY,
+                Boolean.toString(true),
+                PipeSourceConstant.EXTRACTOR_HISTORY_ENABLE_KEY,
+                Boolean.toString(false))));
   }
 
   static PipeParameters createHistorySourceParameters(final PipeParameters sourcePipeParameters)
