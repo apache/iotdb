@@ -102,6 +102,12 @@ public class TsFileInsertionEventTableParserTabletIterator
   // The time that the last tablet took to be produced, reported as the cost of one tablet
   private long lastTabletBuildTimeNanos = -1;
 
+  // The tablet that is being filled. The pipe keeps this iterator and retries the same parse after
+  // it relieved memory pressure, so a tablet that is half filled when the next page or chunk group
+  // cannot be allocated must stay here: otherwise the retry would start a new tablet while the
+  // reader has already advanced past the rows of this one, and those rows would never be emitted
+  private Tablet pendingTablet;
+
   private final boolean hasMods;
 
   // Record the metadata information of the currently read Table
@@ -299,7 +305,11 @@ public class TsFileInsertionEventTableParserTabletIterator
             return false;
         }
       }
-    } catch (Exception e) {
+    } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
+      // Memory pressure is not a failure of the parse: the pipe relieves it and retries the same
+      // iterator, so the exception has to reach it with its type intact
+      throw e;
+    } catch (final Exception e) {
       throw new PipeException(e.getMessage(), e);
     }
   }
@@ -334,7 +344,7 @@ public class TsFileInsertionEventTableParserTabletIterator
   }
 
   private Tablet buildNextTabletInternal() {
-    Tablet tablet = null;
+    Tablet tablet = pendingTablet;
     int estimatedRowCount = 0;
     int estimatedSize = 0;
     while (hasNext() && (tablet == null || (isSameTableName && isSameDeviceID))) {
@@ -365,6 +375,9 @@ public class TsFileInsertionEventTableParserTabletIterator
                 new ArrayList<>(dataTypeList),
                 new ArrayList<>(columnTypes),
                 rowCountAndMemorySize.getLeft());
+        // From here on the rows of the pages that have been decoded are in the tablet, so it has to
+        // survive an out of memory of the page or chunk group that the next iteration loads
+        pendingTablet = tablet;
         // The device id columns are identical for all the rows of the tablet, so they are filled
         // once instead of row by row
         TableChunkDirectTabletReader.fillDeviceIdColumns(
@@ -388,6 +401,7 @@ public class TsFileInsertionEventTableParserTabletIterator
     }
 
     PipeTabletUtils.compactBitMaps(tablet);
+    pendingTablet = null;
     return tablet;
   }
 
@@ -631,6 +645,7 @@ public class TsFileInsertionEventTableParserTabletIterator
 
   @Override
   public void close() {
+    pendingTablet = null;
     try {
       closeDirectReader();
     } finally {
