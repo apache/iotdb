@@ -195,6 +195,45 @@ public class PipeSinkSubtaskTest {
   }
 
   @Test
+  public void testHeartbeatTransferExceptionUsesDisplayTaskID() throws Exception {
+    final PipeConnector connector = mock(PipeConnector.class);
+    final UnboundedBlockingPendingQueue<Event> pendingQueue =
+        mock(UnboundedBlockingPendingQueue.class);
+    when(pendingQueue.waitedPoll()).thenReturn(new PipeHeartbeatEvent("1", false));
+    doThrow(new RuntimeException("No more authentication methods available"))
+        .when(connector)
+        .heartbeat();
+
+    final PipeSinkSubtask subtask =
+        new PipeSinkSubtask(
+            "data_{sink=TSFILE_REMOTE_SINK, sink.token=test-token}_1701687309493_0",
+            1701687309493L,
+            "data_{sink=TSFILE_REMOTE_SINK, sink.token=test-token}",
+            "data_{sink=TSFILE_REMOTE_SINK, sink.endpoint=test-endpoint}",
+            0,
+            pendingQueue,
+            connector);
+
+    try {
+      subtask.executeOnce();
+      Assert.fail();
+    } catch (final PipeException e) {
+      Assert.assertTrue(e.getMessage().contains("(id: sink_"));
+      Throwable cause = e;
+      while (cause != null) {
+        if (cause.getMessage() != null) {
+          Assert.assertFalse(cause.getMessage().contains("sink.token"));
+          Assert.assertFalse(cause.getMessage().contains("test-token"));
+          Assert.assertFalse(cause.getMessage().contains("test-endpoint"));
+        }
+        cause = cause.getCause();
+      }
+    } finally {
+      subtask.close();
+    }
+  }
+
+  @Test
   public void testDiscardEventsOfPipeDelegatesToConnector() {
     final PipeConnector connector =
         mock(
