@@ -288,6 +288,7 @@ public final class PipeParameterDefinitions {
         "cli-hostname",
         "history.loose-range",
         "realtime.loose-range",
+        "loose-range",
         "balance-strategy");
     add(definitions, USER_ID, "user-id");
     add(definitions, TIMESTAMP, "history.start-time", "history.end-time", "start-time", "end-time");

@@ -147,7 +147,9 @@ public final class TopicParameterDefinitions {
                         "",
                         TopicConstant.LOOSE_RANGE_TIME_VALUE,
                         TopicConstant.LOOSE_RANGE_PATH_VALUE,
-                        TopicConstant.LOOSE_RANGE_ALL_VALUE)));
+                        TopicConstant.LOOSE_RANGE_ALL_VALUE,
+                        "true",
+                        "false")));
         default -> TEXT;
       };
     }

@@ -20,8 +20,10 @@ package org.apache.iotdb.commons.conf;
 
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.config.PipeParameterDefinitions;
+import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicParameterDefinitions;
 import org.apache.iotdb.pipe.api.exception.PipeParameterNotValidException;
+import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
 
 import org.junit.Rule;
@@ -266,6 +268,25 @@ public class ConfigValidationTest {
   }
 
   @Test
+  public void testPipeSourceLooseRangeAliasesAreRetained() {
+    final Map<String, String> sourceAttributes =
+        Map.of(
+            "source",
+            BuiltinPipePlugin.IOTDB_SOURCE.getPipePluginName(),
+            PipeSourceConstant.SOURCE_LOOSE_RANGE_KEY,
+            "all");
+    assertEquals(sourceAttributes, PipeParameterDefinitions.validateSource(sourceAttributes));
+
+    final Map<String, String> extractorAttributes =
+        Map.of(
+            "extractor",
+            BuiltinPipePlugin.IOTDB_EXTRACTOR.getPipePluginName(),
+            PipeSourceConstant.EXTRACTOR_LOOSE_RANGE_KEY,
+            "all");
+    assertEquals(extractorAttributes, PipeParameterDefinitions.validateSource(extractorAttributes));
+  }
+
+  @Test
   public void testConsensusSinkParameters() {
     for (final BuiltinPipePlugin plugin :
         new BuiltinPipePlugin[] {
@@ -409,6 +430,14 @@ public class ConfigValidationTest {
         customProcessorUpdate,
         TopicParameterDefinitions.validate(
             customProcessorUpdate, Map.of("processor", "third-party-processor")));
+  }
+
+  @Test
+  public void testTopicLooseRangeAcceptsLegacyBooleanValues() {
+    for (final String value : new String[] {"true", "false"}) {
+      final Map<String, String> attributes = Map.of(TopicConstant.LOOSE_RANGE_KEY, value);
+      assertEquals(attributes, TopicParameterDefinitions.validate(attributes));
+    }
   }
 
   @Test
