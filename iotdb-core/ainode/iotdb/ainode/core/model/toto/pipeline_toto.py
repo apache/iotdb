@@ -27,6 +27,8 @@ logger = Logger()
 
 
 class TotoPipeline(ForecastPipeline):
+    supports_missing_values = True
+
     """
     Inference pipeline for the Toto time series foundation model.
 

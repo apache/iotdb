@@ -38,15 +38,52 @@ BACKEND = DeviceManager()
 
 
 def load_model(model_info: ModelInfo, **model_kwargs) -> Any:
-    if model_info.auto_map is not None:
+    use_fp32 = False
+    if model_info.model_type != "sktime":
+        candidates = {
+            candidate.strip()
+            for candidate in os.environ.get("AINODE_FP32_EXECUTION", "").split(",")
+            if candidate.strip()
+        }
+        unknown = candidates - {"compile"}
+        if unknown:
+            raise ValueError(f"Unknown FP32 execution candidates: {sorted(unknown)}")
+        use_fp32 = "compile" in candidates
+
+    if model_info.model_type == "sktime":
+        model = create_sktime_model(model_info.model_id)
+    elif model_info.auto_map is not None:
         model = load_transformers_model(model_info, **model_kwargs)
-    elif model_info.hub_mixin_cls is not None:
+    elif model_info.hub_mixin_cls:
         model = _load_hub_mixin_model(model_info, **model_kwargs)
     else:
-        if model_info.model_type == "sktime":
-            model = create_sktime_model(model_info.model_id)
-        else:
-            model = _load_torchscript_model(model_info, **model_kwargs)
+        if use_fp32:
+            model_kwargs["acceleration"] = False
+        model = _load_torchscript_model(model_info, **model_kwargs)
+        if use_fp32:
+            model = BACKEND.move_model(model, model_kwargs.get("device_map", "cpu"))
+
+    if use_fp32:
+        from iotdb.ainode.core.model.fp32_execution import (
+            ExecutionInstallError,
+            ExecutionOptions,
+            install_fp32_execution,
+        )
+
+        options = ExecutionOptions(
+            compile=True,
+            max_static_bytes=int(
+                os.environ.get("AINODE_FP32_MAX_STATIC_BYTES", "268435456")
+            ),
+            max_segments=int(os.environ.get("AINODE_FP32_MAX_SEGMENTS", "32")),
+            max_state_backup_bytes=int(
+                os.environ.get("AINODE_FP32_MAX_STATE_BACKUP_BYTES", "1073741824")
+            ),
+        )
+        try:
+            install_fp32_execution(model, options)
+        except ExecutionInstallError as error:
+            logger.warning(f"FP32 execution installation unsupported: {error}")
 
     logger.info(
         f"Model {model_info.model_id} loaded to device {next(model.parameters()).device if model_info.model_type != 'sktime' else 'cpu'} successfully."
@@ -101,10 +138,10 @@ def _load_torchscript_model(model_info: ModelInfo, **kwargs):
         logger.error(f"Model file not found at {model_file}.")
         raise ModelNotExistException(model_file)
     model = torch.jit.load(model_file)
-    if isinstance(model, torch._dynamo.eval_frame.OptimizedModule) or not acceleration:
+    if not acceleration or isinstance(model, torch._dynamo.eval_frame.OptimizedModule):
         return model
     try:
         model = torch.compile(model)
-    except Exception as e:
-        logger.warning(f"acceleration failed, fallback to normal mode: {str(e)}")
+    except Exception as error:
+        logger.warning(f"acceleration failed, fallback to normal mode: {error}")
     return BACKEND.move_model(model, device_map)

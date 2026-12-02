@@ -21,6 +21,14 @@ import string
 import torch
 
 
+def parse_boolean_option(name: str, value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.lower() in ("true", "false"):
+        return value.lower() == "true"
+    raise ValueError(f"{name} must be true or false.")
+
+
 def generate_req_id(length=10, charset=string.ascii_letters + string.digits) -> str:
     """
     Generate a random req_id string of specified length.

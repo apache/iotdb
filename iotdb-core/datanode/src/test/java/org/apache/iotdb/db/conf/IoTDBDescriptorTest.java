@@ -19,6 +19,7 @@
 package org.apache.iotdb.db.conf;
 
 import org.apache.iotdb.commons.conf.IoTDBConstant;
+import org.apache.iotdb.commons.conf.TrimProperties;
 
 import org.junit.After;
 import org.junit.Assert;
@@ -88,6 +89,34 @@ public class IoTDBDescriptorTest {
     System.setProperty(IoTDBConstant.IOTDB_CONF, filePath);
     URL confURL = desc.getPropsUrl(IoTDBConfig.CONFIG_NAME);
     Assert.assertEquals(confURL.toString(), path.toString());
+  }
+
+  @Test
+  public void testAINodeInputLengthProperty() {
+    IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
+    IoTDBConfig config = descriptor.getConfig();
+    int previous = config.getAINodeMaxInputLength();
+    TrimProperties properties = new TrimProperties();
+    String key = "dn_ainode_max_input_length";
+    try {
+      Assert.assertEquals(2880, new IoTDBConfig().getAINodeMaxInputLength());
+      config.setAINodeMaxInputLength(2880);
+      descriptor.loadAINodeInputProperties(properties);
+      Assert.assertEquals(2880, config.getAINodeMaxInputLength());
+
+      properties.setProperty(key, "8192");
+      descriptor.loadAINodeInputProperties(properties);
+      Assert.assertEquals(8192, config.getAINodeMaxInputLength());
+
+      for (String value : new String[] {"0", "-2", "1.5"}) {
+        properties.setProperty(key, value);
+        Assert.assertThrows(
+            IllegalArgumentException.class, () -> descriptor.loadAINodeInputProperties(properties));
+        Assert.assertEquals(8192, config.getAINodeMaxInputLength());
+      }
+    } finally {
+      config.setAINodeMaxInputLength(previous);
+    }
   }
 
   static class ConfigurableStreamHandlerFactory implements URLStreamHandlerFactory {

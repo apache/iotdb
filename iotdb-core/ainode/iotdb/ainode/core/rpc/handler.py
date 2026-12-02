@@ -57,6 +57,9 @@ class AINodeRPCServiceHandler(IAINodeRPCService.Iface):
 
     # ==================== Cluster Management ====================
 
+    def begin_stop(self):
+        self._inference_manager.begin_stop()
+
     def stop(self):
         logger.info("Stopping the RPC handler of IoTDB-AINode...")
         self._inference_manager.stop()

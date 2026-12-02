@@ -20,6 +20,7 @@ import torch
 
 from iotdb.ainode.core.exception import InferenceModelInternalException
 from iotdb.ainode.core.inference.pipeline.basic_pipeline import ForecastPipeline
+from iotdb.ainode.core.inference.utils import parse_boolean_option
 from iotdb.ainode.core.log import Logger
 from iotdb.ainode.core.model.model_info import ModelInfo
 
@@ -80,7 +81,7 @@ class TimerPipeline(ForecastPipeline):
             torch.Tensor: A tensor containing the forecasted outputs, with shape [batch_size, output_length].
         """
         output_length = infer_kwargs.get("output_length", 96)
-        revin = infer_kwargs.get("revin", True)
+        revin = parse_boolean_option("revin", infer_kwargs.get("revin", True))
 
         outputs = self.model.generate(inputs, max_new_tokens=output_length, revin=revin)
         return outputs

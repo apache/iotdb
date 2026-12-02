@@ -50,6 +50,7 @@ import org.junit.AfterClass;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
@@ -196,6 +197,68 @@ public class TableFunctionOperatorTest {
         return 0;
       }
     };
+  }
+
+  @Test
+  public void testImplicitPartitionKeysWithFinishOnlyOutput() throws Exception {
+    FragmentInstanceId instanceId =
+        new FragmentInstanceId(new PlanFragmentId(new QueryId("partition_key_query"), 0), "key");
+    FragmentInstanceStateMachine stateMachine =
+        new FragmentInstanceStateMachine(instanceId, instanceNotificationExecutor);
+    DriverContext driver =
+        new DriverContext(createFragmentInstanceContext(instanceId, stateMachine), 0);
+    driver.addOperatorContext(0, new PlanNodeId("child"), "child");
+    TableFunctionProcessorProvider processorProvider =
+        new TableFunctionProcessorProvider() {
+          @Override
+          public TableFunctionDataProcessor getDataProcessor() {
+            return new TableFunctionDataProcessor() {
+              private int rowCount;
+
+              @Override
+              public void process(Record input, List<ColumnBuilder> output, ColumnBuilder indexes) {
+                rowCount++;
+              }
+
+              @Override
+              public void finish(List<ColumnBuilder> output, ColumnBuilder indexes) {
+                output.get(0).writeInt(rowCount);
+              }
+            };
+          }
+        };
+
+    List<Binary> keys = new ArrayList<>();
+    List<Integer> counts = new ArrayList<>();
+    try (TableFunctionOperator operator =
+        new TableFunctionOperator(
+            driver.addOperatorContext(1, new PlanNodeId("finish"), "TableFunctionOperator"),
+            processorProvider,
+            constructChildOperator(driver),
+            Arrays.asList(
+                TSDataType.TIMESTAMP, TSDataType.STRING, TSDataType.DOUBLE, TSDataType.INT32),
+            Arrays.asList(TSDataType.INT32, TSDataType.STRING),
+            1,
+            Collections.singletonList(2),
+            Collections.singletonList(1),
+            false,
+            Collections.singletonList(1),
+            false,
+            mock(IoTDBLocal.class),
+            -1L)) {
+      for (int step = 0; step < 64 && operator.hasNext(); step++) {
+        Assert.assertTrue(operator.isBlocked().isDone());
+        TsBlock block = operator.next();
+        if (block != null) {
+          assertEquals(1, block.getPositionCount());
+          counts.add(block.getColumn(0).getInt(0));
+          keys.add(block.getColumn(1).getBinary(0));
+        }
+      }
+      Assert.assertFalse(operator.hasNext());
+    }
+    assertEquals(Arrays.asList(D1_BINARY, D2_BINARY, D3_BINARY, D5_BINARY), keys);
+    assertEquals(Arrays.asList(3, 3, 2, 3), counts);
   }
 
   @Test
@@ -382,7 +445,8 @@ public class TableFunctionOperatorTest {
               withPassThrough,
               Collections.emptyList(),
               false,
-              mock(IoTDBLocal.class))) {
+              mock(IoTDBLocal.class),
+              -1L)) {
         assertEquals(maxBlockSize, operator.calculateMaxReturnSize());
         while (!operator.isFinished()) {
           operator.isBlocked();
@@ -453,7 +517,8 @@ public class TableFunctionOperatorTest {
               false,
               Collections.singletonList(0),
               false,
-              mock(IoTDBLocal.class))) {
+              mock(IoTDBLocal.class),
+              -1L)) {
         while (!operator.isFinished()) {
           operator.isBlocked();
           TsBlock block = operator.next();
@@ -528,7 +593,8 @@ public class TableFunctionOperatorTest {
               false,
               Collections.emptyList(),
               false,
-              ioTDBLocal);
+              ioTDBLocal,
+              -1L);
       operator.isBlocked();
       Assert.assertNotNull(operator.next());
       long retainedSizeBeforeClose = operator.ramBytesUsed();

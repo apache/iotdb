@@ -1278,6 +1278,13 @@ query_cost_stat_window=0
 # Datatype: int
 query_timeout_threshold=60000
 
+# Maximum input rows per partition for table FORECAST/CLASSIFY and tree FORECAST.
+# Must be positive. When the window is full, retain the latest rows by timestamp.
+# For equal timestamps, keep the most recent arrivals and serialize ties in arrival order.
+# effectiveMode: restart
+# Datatype: int
+dn_ainode_max_input_length=2880
+
 # The maximum allowed concurrently executing queries
 # effectiveMode: restart
 # Datatype: int

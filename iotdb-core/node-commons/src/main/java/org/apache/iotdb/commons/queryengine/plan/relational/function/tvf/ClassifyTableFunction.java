@@ -25,6 +25,8 @@ import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.i18n.QueryMessages;
 import org.apache.iotdb.commons.queryengine.plan.relational.utils.ResultColumnAppender;
+import org.apache.iotdb.commons.queryengine.plan.udf.LatestTimeWindow;
+import org.apache.iotdb.commons.queryengine.plan.udf.LatestTimeWindow.Sample;
 import org.apache.iotdb.commons.queryengine.plan.udf.TableUDFUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.udf.api.exception.UDFException;
@@ -59,7 +61,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -114,7 +115,7 @@ public class ClassifyTableFunction implements TableFunction {
       int size = ReadWriteIOUtils.readInt(buffer);
       this.inputColumnTypes = new ArrayList<>(size);
       for (int i = 0; i < size; i++) {
-        inputColumnTypes.add(Type.valueOf(ReadWriteIOUtils.readString(buffer)));
+        inputColumnTypes.add(Type.valueOf(ReadWriteIOUtils.readByte(buffer)));
       }
     }
 
@@ -139,7 +140,6 @@ public class ClassifyTableFunction implements TableFunction {
   public static final String TIMECOL_PARAMETER_NAME = "TIMECOL";
   private static final String DEFAULT_TIME_COL = "time";
   private static final String DEFAULT_OUTPUT_COLUMN_NAME = "category";
-  private static final int MAX_INPUT_LENGTH = 2880;
 
   private static final Set<Type> ALLOWED_INPUT_TYPES = new HashSet<>();
 
@@ -217,13 +217,17 @@ public class ClassifyTableFunction implements TableFunction {
     properColumnSchemaBuilder.addField(DEFAULT_OUTPUT_COLUMN_NAME, Type.INT32);
 
     ClassifyTableFunctionHandle functionHandle =
-        new ClassifyTableFunctionHandle(modelId, MAX_INPUT_LENGTH, inputColumnTypes);
+        new ClassifyTableFunctionHandle(
+            modelId,
+            TableUDFUtils.getTableFunctionAINodeService().getMaxInputLength(),
+            inputColumnTypes);
 
     // outputColumnSchema
     return TableFunctionAnalysis.builder()
         .properColumnSchema(properColumnSchemaBuilder.build())
         .handle(functionHandle)
         .requiredColumns(INPUT_PARAMETER_NAME, requiredIndexList)
+        .requireRecordSnapshot(false)
         .build();
   }
 
@@ -251,28 +255,26 @@ public class ClassifyTableFunction implements TableFunction {
     };
   }
 
-  private static class ClassifyDataProcessor implements TableFunctionDataProcessor {
+  static class ClassifyDataProcessor implements TableFunctionDataProcessor {
 
     private static final TsBlockSerde SERDE = new TsBlockSerde();
 
     private final String modelId;
-    private final int maxInputLength;
-    private final LinkedList<Record> inputRecords;
+    private final LatestTimeWindow<double[]> inputWindow;
     private final TsBlockBuilder inputTsBlockBuilder;
     private final List<ResultColumnAppender> inputColumnAppenderList;
     private final List<ResultColumnAppender> resultColumnAppenderList;
 
     public ClassifyDataProcessor(ClassifyTableFunctionHandle functionHandle) {
       this.modelId = functionHandle.modelId;
-      this.maxInputLength = functionHandle.maxInputLength;
-      this.inputRecords = new LinkedList<>();
+      this.inputWindow = new LatestTimeWindow<>(functionHandle.maxInputLength, "Table CLASSIFY");
       List<TSDataType> inputTsDataTypeList =
           new ArrayList<>(functionHandle.inputColumnTypes.size());
       this.inputColumnAppenderList = new ArrayList<>(functionHandle.inputColumnTypes.size());
       for (Type type : functionHandle.inputColumnTypes) {
         // AINode currently only accept double input
         inputTsDataTypeList.add(TSDataType.DOUBLE);
-        inputColumnAppenderList.add(createResultColumnAppender(Type.DOUBLE));
+        inputColumnAppenderList.add(createResultColumnAppender(type));
       }
       this.inputTsBlockBuilder = new TsBlockBuilder(inputTsDataTypeList);
       this.resultColumnAppenderList = new ArrayList<>(1);
@@ -284,32 +286,42 @@ public class ClassifyTableFunction implements TableFunction {
         Record input,
         List<ColumnBuilder> properColumnBuilders,
         ColumnBuilder passThroughIndexBuilder) {
-      // only keep at most maxInputLength rows
-      if (maxInputLength != 0 && inputRecords.size() == maxInputLength) {
-        inputRecords.removeFirst();
-      }
-      inputRecords.add(input);
+      inputWindow.add(
+          input.getLong(0),
+          () -> {
+            double[] values = new double[inputColumnAppenderList.size()];
+            for (int column = 0; column < values.length; column++) {
+              int inputIndex = column + 1;
+              values[column] =
+                  input.isNull(inputIndex)
+                      ? 0.0
+                      : inputColumnAppenderList.get(column).getDouble(input, inputIndex);
+            }
+            return values;
+          });
     }
 
     @Override
     public void finish(
         List<ColumnBuilder> properColumnBuilders, ColumnBuilder passThroughIndexBuilder) {
 
-      // time column
-      long inputStartTime = inputRecords.getFirst().getLong(0);
-      long inputEndTime = inputRecords.getLast().getLong(0);
-      if (inputEndTime < inputStartTime) {
-        throw new SemanticException(
-            String.format(
-                QueryMessages.INPUT_END_TIME_LESS_THAN_START_TIME, inputStartTime, inputEndTime));
+      List<Sample<double[]>> samples = inputWindow.drainInTimeOrder();
+      if (samples.isEmpty()) {
+        return;
       }
-      int outputLength = inputRecords.size();
-      for (Record inputRecord : inputRecords) {
-        properColumnBuilders.get(0).writeLong(inputRecord.getLong(0));
+      int outputLength = samples.size();
+      for (Sample<double[]> sample : samples) {
+        properColumnBuilders.get(0).writeLong(sample.getTime());
+        inputTsBlockBuilder.getTimeColumnBuilder().writeLong(sample.getTime());
+        double[] values = sample.getValue();
+        for (int column = 0; column < values.length; column++) {
+          inputTsBlockBuilder.getColumnBuilder(column).writeDouble(values[column]);
+        }
+        inputTsBlockBuilder.declarePosition();
       }
 
       // predicated columns
-      TsBlock predicatedResult = classify();
+      TsBlock predicatedResult = classify(inputTsBlockBuilder.build(), outputLength);
       if (predicatedResult.getPositionCount() != outputLength) {
         throw new IoTDBRuntimeException(
             String.format(
@@ -337,32 +349,10 @@ public class ClassifyTableFunction implements TableFunction {
       }
     }
 
-    private TsBlock classify() {
-      int outputLength = inputRecords.size();
-      // construct inputTSBlock for AINode
-      while (!inputRecords.isEmpty()) {
-        Record row = inputRecords.removeFirst();
-        inputTsBlockBuilder.getTimeColumnBuilder().writeLong(row.getLong(0));
-        for (int i = 1, size = row.size(); i < size; i++) {
-          // we set null input to 0.0
-          if (row.isNull(i)) {
-            inputTsBlockBuilder.getColumnBuilder(i - 1).writeDouble(0.0);
-          } else {
-            // need to transform other types to DOUBLE
-            inputTsBlockBuilder
-                .getColumnBuilder(i - 1)
-                .writeDouble(inputColumnAppenderList.get(i - 1).getDouble(row, i));
-          }
-        }
-        inputTsBlockBuilder.declarePosition();
-      }
-      TsBlock inputData = inputTsBlockBuilder.build();
-
+    private TsBlock classify(TsBlock inputData, int outputLength) {
       TForecastResp resp;
       try {
-        resp =
-            TableUDFUtils.getTableFunctionAINodeService()
-                .forecast(new TForecastReq(modelId, SERDE.serialize(inputData), outputLength));
+        resp = invokeForecast(new TForecastReq(modelId, SERDE.serialize(inputData), outputLength));
       } catch (IOException e) {
         throw new RuntimeException(e);
       }
@@ -373,6 +363,10 @@ public class ClassifyTableFunction implements TableFunction {
         throw new IoTDBRuntimeException(message, resp.getStatus().getCode());
       }
       return SERDE.deserialize(resp.forecastResult.get(0));
+    }
+
+    TForecastResp invokeForecast(TForecastReq request) {
+      return TableUDFUtils.getTableFunctionAINodeService().forecast(request);
     }
   }
 }

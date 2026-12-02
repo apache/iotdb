@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 #
+import os
 import struct
 from enum import Enum
 
@@ -60,32 +61,101 @@ START_INDEX = 2
 # Full data deserialized from iotdb tsblock is composed of [timestampList, multiple valueList, None, length].
 # We only get valueList currently.
 def convert_tsblock_to_tensor(tsblock_data: bytes):
-    full_data = deserialize(tsblock_data)
-    # ensure the byteorder is correct.
-    for i, data in enumerate(full_data[1]):
-        if data.dtype.byteorder not in ("=", "|"):
+    _, columns, null_indicators, position_count = deserialize(tsblock_data)
+    values = []
+    for index, data in enumerate(columns):
+        if not data.dtype.isnative:
             np_data = data.byteswap()
-            full_data[1][i] = np_data.view(np_data.dtype.newbyteorder())
+            data = np_data.view(np_data.dtype.newbyteorder("="))
+        nulls = None if null_indicators is None else null_indicators[index]
+        if nulls is not None and nulls.any() and data.dtype.kind in "biuf":
+            expanded = np.full(
+                position_count, np.nan, dtype=np.result_type(data, np.float32)
+            )
+            expanded[~nulls] = data[~nulls] if len(data) == position_count else data
+            data = expanded
+        values.append(data)
     # the size should be [batch_size, target_count, sequence_length]
-    tensor_data = torch.from_numpy(np.stack(full_data[1], axis=0)).unsqueeze(0).float()
+    stacked = np.stack(values, axis=0)
+    if os.environ.get("AINODE_INPUT_CODEC") == "numpy" and stacked.dtype.kind in "biuf":
+        with np.errstate(over="ignore", invalid="ignore"):
+            values = stacked.astype(np.float32, copy=False)
+        return torch.from_numpy(values[None, ...])
+    tensor_data = torch.from_numpy(stacked).unsqueeze(0).float()
     # data should be on CPU before passing to the inference request
     return tensor_data.to("cpu")
 
 
 # Convert DataFrame to TsBlock in binary, input shouldn't contain time column.
 # Maybe contain multiple value columns.
-def convert_tensor_to_tsblock(data_tensor: torch.Tensor):
-    # Ensure the tensor is 2D with size [target_count, sequence_length]
-    if data_tensor.dim() == 0:
-        data_tensor = data_tensor.unsqueeze(0).unsqueeze(0)
-    elif data_tensor.dim() == 1:
-        data_tensor = data_tensor.unsqueeze(0)
-
-    # Transpose the tensor to [sequence_length, target_count]
-    data_frame = pd.DataFrame(data_tensor.cpu()).T
-    # sequence_length, target_count
-    position_count, value_column_size = data_frame.shape[0], data_frame.shape[1]
-
+def convert_tensor_to_tsblock(data_tensor: torch.Tensor | np.ndarray):
+    if os.environ.get("AINODE_RESULT_CODEC", "numpy") == "numpy" and (
+        (
+            type(data_tensor) is torch.Tensor
+            and data_tensor.device.type == "cpu"
+            and data_tensor.layout == torch.strided
+            and not data_tensor.is_nested
+            and not data_tensor.requires_grad
+            and not data_tensor.is_neg()
+            and data_tensor.ndim == 2
+            and data_tensor.numel() > 0
+            and data_tensor.dtype
+            in (
+                torch.bool,
+                torch.int32,
+                torch.int64,
+                torch.float32,
+                torch.float64,
+            )
+        )
+        or (
+            type(data_tensor) is np.ndarray
+            and data_tensor.ndim == 2
+            and data_tensor.size > 0
+            and data_tensor.dtype.isnative
+            and data_tensor.dtype
+            in (
+                np.bool_,
+                np.int32,
+                np.int64,
+                np.float32,
+                np.float64,
+            )
+        )
+    ):
+        array = np.asarray(data_tensor)
+        types = {
+            ("b", 1): (0, 0),
+            ("i", 4): (1, 1),
+            ("i", 8): (2, 2),
+            ("f", 4): (3, 1),
+            ("f", 8): (4, 2),
+        }
+        targets, length = array.shape
+        type_id, encoding = types[(array.dtype.kind, array.dtype.itemsize)]
+        parts = [
+            targets.to_bytes(4, "big"),
+            bytes([type_id]) * targets,
+            length.to_bytes(4, "big"),
+            b"\x02" + bytes([encoding]) * targets,
+            b"\x00",
+            bytes(length * 8),
+        ]
+        dtype = array.dtype.newbyteorder(">")
+        for column in array:
+            values = (
+                column.view(np.uint8) != 0
+                if type_id == TSDataType.BOOLEAN.value
+                else column.astype(dtype, copy=False)
+            )
+            parts.extend((b"\x00", values.tobytes()))
+        return b"".join(parts)
+    if isinstance(data_tensor, torch.Tensor):
+        if data_tensor.ndim < 2:
+            data_tensor = data_tensor.reshape(1, -1)
+        data_tensor = data_tensor.cpu()
+    data_frame = pd.DataFrame(data_tensor).T
+    position_count, value_column_size = data_frame.shape
     keys = data_frame.keys()
 
     binary = value_column_size.to_bytes(4, byteorder="big")

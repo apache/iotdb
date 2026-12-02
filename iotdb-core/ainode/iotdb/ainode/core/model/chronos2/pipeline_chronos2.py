@@ -36,6 +36,10 @@ logger = Logger()
 
 
 class Chronos2Pipeline(ForecastPipeline):
+    supports_missing_values = True
+    # _predict_batch moves the host-prepared tensors to the model's device.
+    input_device = torch.device("cpu")
+
     def __init__(self, model_info, **model_kwargs):
         super().__init__(model_info, **model_kwargs)
 

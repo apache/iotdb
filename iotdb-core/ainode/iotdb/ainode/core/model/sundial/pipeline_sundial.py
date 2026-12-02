@@ -20,6 +20,7 @@ import torch
 
 from iotdb.ainode.core.exception import InferenceModelInternalException
 from iotdb.ainode.core.inference.pipeline.basic_pipeline import ForecastPipeline
+from iotdb.ainode.core.inference.utils import parse_boolean_option
 from iotdb.ainode.core.log import Logger
 from iotdb.ainode.core.model.model_info import ModelInfo
 
@@ -82,7 +83,7 @@ class SundialPipeline(ForecastPipeline):
         """
         output_length = infer_kwargs.get("output_length", 96)
         num_samples = infer_kwargs.get("num_samples", 10)
-        revin = infer_kwargs.get("revin", True)
+        revin = parse_boolean_option("revin", infer_kwargs.get("revin", True))
 
         outputs = self.model.generate(
             inputs,

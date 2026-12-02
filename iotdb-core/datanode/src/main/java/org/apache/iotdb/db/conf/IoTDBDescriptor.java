@@ -273,6 +273,7 @@ public class IoTDBDescriptor {
   }
 
   public void loadProperties(TrimProperties properties) throws BadNodeUrlException, IOException {
+    loadAINodeInputProperties(properties);
     ConfigurationFileUtils.updateAppliedProperties(properties, false);
     conf.setClusterName(properties.getProperty(IoTDBConstant.CLUSTER_NAME, conf.getClusterName()));
 
@@ -2904,6 +2905,14 @@ public class IoTDBDescriptor {
     PipeDescriptor.loadPipeProps(commonDescriptor.getConfig(), properties, true);
     PipeDataNodeResourceManager.memory().notifyNextTsFileParserMemoryReservation();
     LoggerPeriodicalLogReducer.update();
+  }
+
+  void loadAINodeInputProperties(TrimProperties properties) {
+    conf.setAINodeMaxInputLength(
+        Integer.parseInt(
+            properties.getProperty(
+                IoTDBConfig.AINODE_MAX_INPUT_LENGTH_PROPERTY,
+                Integer.toString(conf.getAINodeMaxInputLength()))));
   }
 
   @SuppressWarnings("squid:S3518") // "proportionSum" can't be zero

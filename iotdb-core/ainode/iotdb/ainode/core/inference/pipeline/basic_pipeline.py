@@ -113,6 +113,17 @@ class ForecastPipeline(BasicPipeline):
                     raise ValueError(
                         f"'targets' must be torch.Tensor, but got {type(targets)} at index {idx}."
                     )
+                if not targets.numel():
+                    raise ValueError("Targets must not be empty")
+                if torch.isinf(targets).any():
+                    raise ValueError("Targets must not contain infinite values")
+                if (
+                    not getattr(self, "supports_missing_values", False)
+                    and torch.isnan(targets).any()
+                ):
+                    raise ValueError(
+                        "This model requires missing observations to be repaired before FORECAST"
+                    )
                 if targets.ndim not in [1, 2]:
                     raise ValueError(
                         f"'targets' must have 1 or 2 dimensions, but got {targets.ndim} dimensions at index {idx}."

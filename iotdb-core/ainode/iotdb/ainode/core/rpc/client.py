@@ -24,6 +24,7 @@ from thrift.transport import TSocket, TSSLSocket, TTransport
 from iotdb.ainode.core.config import AINodeDescriptor
 from iotdb.ainode.core.constant import TSStatusCode
 from iotdb.ainode.core.log import Logger
+from iotdb.ainode.core.rpc.framed_transport import BoundedFramedTransport
 from iotdb.ainode.core.rpc.status import verify_success
 from iotdb.ainode.core.util.decorator import singleton
 from iotdb.thrift.common.ttypes import (
@@ -133,7 +134,9 @@ class ConfigNodeClient(object):
             )
         else:
             socket = TSocket.TSocket(target_config_node.ip, target_config_node.port)
-        transport = TTransport.TFramedTransport(socket)
+        transport = BoundedFramedTransport(
+            socket, AINodeDescriptor().get_config().get_ain_config_node_max_frame_size()
+        )
         if not transport.isOpen():
             try:
                 transport.open()

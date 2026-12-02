@@ -15,12 +15,12 @@
 # specific language governing permissions and limitations
 # under the License.
 #
-import concurrent
+import os
 import queue
 import random
 import threading
-from concurrent.futures import wait
-from queue import Empty
+import time
+from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Dict, Optional
 
 import torch
@@ -36,18 +36,47 @@ from iotdb.ainode.core.inference.inference_request_pool import (
     PoolState,
 )
 from iotdb.ainode.core.inference.pool_group import PoolGroup
-from iotdb.ainode.core.inference.pool_scheduler.basic_pool_scheduler import (
-    BasicPoolScheduler,
-    ScaleActionType,
-)
 from iotdb.ainode.core.log import Logger
 from iotdb.ainode.core.manager.model_manager import ModelManager
 from iotdb.ainode.core.util.atmoic_int import AtomicInt
-from iotdb.ainode.core.util.batch_executor import BatchExecutor
 from iotdb.ainode.core.util.decorator import synchronized
 from iotdb.ainode.core.util.thread_name import ThreadName
 
 logger = Logger()
+_SPAWN = mp.get_context("spawn")
+
+
+def _close_request_queue(request_queue, deadline):
+    """Wake a full parent feeder after its only reader has exited."""
+    request_queue.cancel_join_thread()
+    request_queue._reader.close()
+    request_queue.close()
+    feeder = request_queue._thread
+    if feeder is not None:
+        feeder.join(max(0, deadline - time.monotonic()))
+        if feeder.is_alive():
+            raise RuntimeError("Inference request feeder did not exit")
+    request_queue._writer.close()
+
+
+def configure_request_pipe(request_queue):
+    """Optionally hold a small-request batch in the pipe, before the worker starts."""
+    requested = int(os.environ.get("AINODE_REQUEST_PIPE_BYTES", "0"))
+    if not requested:
+        return None
+    if not 4096 <= requested <= 1048576:
+        raise ValueError("Request pipe size must be 4096..1048576 bytes")
+    try:
+        import fcntl
+
+        return fcntl.fcntl(
+            request_queue._writer.fileno(), fcntl.F_SETPIPE_SZ, requested
+        )
+    except (ImportError, AttributeError, OSError) as error:
+        logger.warning(
+            f"Request pipe sizing unavailable; keeping platform default: {error}"
+        )
+        return None
 
 
 class PoolController:
@@ -59,20 +88,26 @@ class PoolController:
         self._model_manager = ModelManager()
         # structure: {model_id: {device_id: PoolGroup}}
         self._request_pool_map: Dict[str, Dict[torch.device, PoolGroup]] = {}
+        self._registry_lock = threading.RLock()
+        self._managed_models = set()
+        self._desired = set()
+        self._ready = {}
+        self._fault = None
+        self._unconfirmed_start = False
+        self._transition_counts = {}
         self._new_pool_id = AtomicInt()
         self._result_queue = result_queue
-        self._pool_scheduler = BasicPoolScheduler(self._request_pool_map)
         self._stop_event = threading.Event()
 
         # for pool instances control
-        self._task_queue = queue.Queue()
+        self._task_queue = queue.Queue(maxsize=64)
         self._pool_control_worker_thread = threading.Thread(
             target=self._worker_loop, daemon=True
         )
-        self._pool_control_worker_thread.start()
-        self._executor = BatchExecutor(
-            thread_name_prefix=ThreadName.INFERENCE_POOL_CONTROLLER.value
+        self._executor = ThreadPoolExecutor(
+            max_workers=8, thread_name_prefix=ThreadName.INFERENCE_POOL_CONTROLLER.value
         )
+        self._pool_control_worker_thread.start()
 
     # =============== Automatic Pool Management (Developing) ===============
     @synchronized(threading.Lock())
@@ -141,9 +176,7 @@ class PoolController:
             model_id (str): The ID of the model to be loaded.
             device_id_list (list[torch.device]): List of device_ids where the model should be loaded.
         """
-        self._task_queue.put(
-            (self._load_one_model_task, (model_id, device_id_list), {})
-        )
+        self._enqueue_model_task(self._load_one_model_task, model_id, device_id_list)
 
     def unload_model(self, model_id: str, device_id_list: list[torch.device]):
         """
@@ -152,52 +185,130 @@ class PoolController:
             model_id (str): The ID of the model to be unloaded.
             device_id_list (list[torch.device]): List of device_ids where the model should be unloaded.
         """
-        self._task_queue.put(
-            (self._unload_one_model_task, (model_id, device_id_list), {})
-        )
+        self._enqueue_model_task(self._unload_one_model_task, model_id, device_id_list)
+
+    def _enqueue_model_task(self, task, model_id, device_ids):
+        with self._registry_lock:
+            if self._stop_event.is_set():
+                raise InferenceModelInternalException("Model pool is stopping")
+            device_ids = list(dict.fromkeys(device_ids))
+            loading = task == self._load_one_model_task
+            if loading:
+                occupied = {
+                    device for owner, device in self._desired if owner != model_id
+                }
+                device_ids = [device for device in device_ids if device not in occupied]
+                if not device_ids:
+                    return
+            try:
+                self._task_queue.put_nowait((task, (model_id, device_ids), {}))
+            except queue.Full:
+                raise InferenceModelInternalException("Model lifecycle queue is full")
+            self._managed_models.add(model_id)
+            self._transition_counts[model_id] = (
+                self._transition_counts.get(model_id, 0) + 1
+            )
+            targets = {(model_id, device) for device in device_ids}
+            if loading:
+                self._desired.update(targets)
+            else:
+                self._desired.difference_update(targets)
+
+    def desired_residency(self):
+        with self._registry_lock:
+            return set(self._desired), set(self._managed_models)
+
+    def restore_residency(self, desired, managed, deadline):
+        self._desired.update(desired)
+        self._managed_models.update(managed)
+        for model_id, device in sorted(
+            desired, key=lambda target: (str(target[1]), target[0])
+        ):
+            self._expand_pools_on_device(model_id, device, 1, deadline)
+        fault = self.worker_fault()
+        if fault is not None:
+            raise RuntimeError(fault)
+
+    def requires_loaded_pool(self, model_id):
+        with self._registry_lock:
+            return model_id in self._managed_models
+
+    def pool_snapshot(self):
+        with self._registry_lock:
+            groups = [
+                group
+                for devices in self._request_pool_map.values()
+                for group in devices.values()
+            ]
+        result = {}
+        for group in groups:
+            with group._lock:
+                for pool_id, (process, _) in group.pool_group.items():
+                    result[pool_id] = (process, group.pool_states.get(pool_id), group)
+        return result
+
+    def worker_fault(self):
+        with self._registry_lock:
+            if self._fault is not None:
+                return self._fault
+            for pool_id, (process, state, group) in self.pool_snapshot().items():
+                if state == PoolState.FAILED or (
+                    state in (PoolState.RUNNING, PoolState.DRAINING, PoolState.STOPPING)
+                    and not process.is_alive()
+                    and not (
+                        state == PoolState.STOPPING
+                        and process.exitcode == 0
+                        and group.get_load(pool_id) == 0
+                    )
+                ):
+                    return f"Inference worker {pool_id} exited unexpectedly"
+        return None
+
+    def mark_ready(self, pool_id, error):
+        with self._registry_lock:
+            if pool_id in self._ready:
+                self._ready[pool_id].append(error)
 
     def show_loaded_models(
         self, device_id_list: list[torch.device]
     ) -> Dict[str, Dict[str, int]]:
-        """
-        Show loaded model instances on the specified devices.
-        Args:
-            device_id_list (list[torch.device]): List of device_ids where to examine loaded instances.
-        Return:
-            Dict[str, Dict[str, int]]: Dict[device_id, Dict[model_id, Count(instances)]].
-        """
-        result = {}
-        for device_id in device_id_list:
-            device_models = {}
-            for model_id, device_map in self._request_pool_map.items():
-                if device_id in device_map:
-                    pool_group = device_map[device_id]
-                    device_models[model_id] = pool_group.get_running_pool_count()
-            device_key = (
-                device_id.type if device_id.index is None else str(device_id.index)
-            )
-            result[device_key] = device_models
-        return result
+        with self._registry_lock:
+            """
+            Show loaded model instances on the specified devices.
+            Args:
+                device_id_list (list[torch.device]): List of device_ids where to examine loaded instances.
+            Return:
+                Dict[str, Dict[str, int]]: Dict[device_id, Dict[model_id, Count(instances)]].
+            """
+            result = {}
+            for device_id in device_id_list:
+                device_models = {}
+                for model_id, device_map in self._request_pool_map.items():
+                    if device_id in device_map:
+                        pool_group = device_map[device_id]
+                        device_models[model_id] = pool_group.get_running_pool_count()
+                device_key = (
+                    device_id.type if device_id.index is None else str(device_id.index)
+                )
+                result[device_key] = device_models
+            return result
 
     def _worker_loop(self):
         while not self._stop_event.is_set():
             try:
-                task = self._task_queue.get(timeout=1)
-            except Empty:
-                # Ignore Empty exception and continue the loop
+                task = self._task_queue.get(timeout=0.1)
+            except queue.Empty:
                 continue
-            if task is None:
-                self._task_queue.task_done()
-                logger.info(
-                    "PoolController received task None, the worker loop is existed."
-                )
-                break
             task_fn, args, kwargs = task
             try:
-                task_fn(*args, **kwargs)
+                if not self._stop_event.is_set():
+                    task_fn(*args, **kwargs)
             except Exception as e:
                 logger.error(f"Error executing task: {e}")
             finally:
+                with self._registry_lock:
+                    model_id = args[0]
+                    self._transition_counts[model_id] -= 1
                 self._task_queue.task_done()
 
     def _load_one_model_task(self, model_id: str, device_id_list: list[torch.device]):
@@ -209,12 +320,13 @@ class PoolController:
                     f"[Inference][{device_id}] There are already pools on this device."
                 )
 
-        load_model_futures = self._executor.submit_batch(
-            device_id_list, _load_one_model_on_device_task
-        )
-        concurrent.futures.wait(
-            load_model_futures, return_when=concurrent.futures.ALL_COMPLETED
-        )
+        load_model_futures = [
+            self._executor.submit(_load_one_model_on_device_task, device)
+            for device in device_id_list
+        ]
+        wait(load_model_futures)
+        for future in load_model_futures:
+            future.result()
 
     def _unload_one_model_task(self, model_id: str, device_id_list: list[torch.device]):
         def _unload_one_model_on_device_task(device_id: torch.device):
@@ -225,12 +337,13 @@ class PoolController:
                     f"[Inference][{device_id}] Model {model_id} is not installed."
                 )
 
-        unload_model_futures = self._executor.submit_batch(
-            device_id_list, _unload_one_model_on_device_task
-        )
-        concurrent.futures.wait(
-            unload_model_futures, return_when=concurrent.futures.ALL_COMPLETED
-        )
+        unload_model_futures = [
+            self._executor.submit(_unload_one_model_on_device_task, device)
+            for device in device_id_list
+        ]
+        wait(unload_model_futures)
+        for future in unload_model_futures:
+            future.result()
 
     # def _load_model_task(self, model_id: str, device_id_list: list[torch.device]):
     #     def _load_model_on_device_task(device_id: torch.device):
@@ -287,7 +400,7 @@ class PoolController:
     #     )
 
     def _expand_pools_on_device(
-        self, model_id: str, device_id: torch.device, count: int
+        self, model_id: str, device_id: torch.device, count: int, deadline=None
     ):
         """
         Expand the pools for the given model_id and device_id sequentially.
@@ -298,37 +411,86 @@ class PoolController:
         """
 
         def _expand_pool_on_device(*_):
-            request_queue = mp.Queue()
+            from iotdb.ainode.core.manager.utils import (
+                INFERENCE_EXTRA_MEMORY_RATIO,
+                MODEL_MEM_USAGE_MAP,
+                evaluate_system_resources,
+            )
+
+            ready_deadline = time.monotonic() + 300 if deadline is None else deadline
+            if self._stop_event.is_set() or time.monotonic() >= ready_deadline:
+                raise RuntimeError("Model worker startup cancelled")
+            memory_estimate = MODEL_MEM_USAGE_MAP.get(model_id)
+            if memory_estimate is not None:
+                required = memory_estimate * INFERENCE_EXTRA_MEMORY_RATIO
+                if evaluate_system_resources(device_id)["free_mem"] < required:
+                    raise RuntimeError(
+                        f"Insufficient free memory to load {model_id} on {device_id}"
+                    )
             pool_id = self._new_pool_id.get_and_increment()
             model_info = self._model_manager.get_model_info(model_id)
-            pool = InferenceRequestPool(
-                pool_id=pool_id,
-                model_info=model_info,
-                device=device_id,
-                request_queue=request_queue,
-                result_queue=self._result_queue,
-                ready_event=mp.Event(),
-            )
-            pool.start()
-            self._register_pool(model_id, device_id, pool_id, pool, request_queue)
-            if not pool.ready_event.wait(timeout=300):
-                logger.error(
-                    f"[Inference][{device_id}][Pool-{pool_id}] Pool failed to be ready in time"
+            request_queue = _SPAWN.Queue()
+            try:
+                request_queue._ignore_epipe = True
+                actual_pipe_size = configure_request_pipe(request_queue)
+                if actual_pipe_size is not None:
+                    logger.info(
+                        f"Inference request pipe capacity: {actual_pipe_size} bytes"
+                    )
+                pool = InferenceRequestPool(
+                    pool_id=pool_id,
+                    model_info=model_info,
+                    device=device_id,
+                    request_queue=request_queue,
+                    result_queue=self._result_queue,
                 )
-                # TODO: retry or decrease the count? this error should be better handled
-                self._erase_pool(model_id, device_id, pool_id)
-            else:
-                self.set_state(model_id, device_id, pool_id, PoolState.RUNNING)
-                logger.info(
-                    f"[Inference][{device_id}][Pool-{pool_id}] Pool started running for model {model_id}"
-                )
+                with self._registry_lock:
+                    if self._stop_event.is_set() or self._fault is not None:
+                        raise RuntimeError("Model worker startup cancelled")
+                    self._register_pool(
+                        model_id, device_id, pool_id, pool, request_queue
+                    )
+                    ready = self._ready[pool_id] = []
+                    try:
+                        pool.start()
+                    except Exception:
+                        if pool.pid is None:
+                            self._unconfirmed_start = True
+                        self._fault = (
+                            f"Model worker start failed for {model_id} on {device_id}"
+                        )
+                        raise
+            except Exception:
+                if pool_id not in self._ready:
+                    _close_request_queue(request_queue, ready_deadline)
+                raise
 
-        expand_pool_futures = self._executor.submit_batch(
-            [None for _ in range(count)], _expand_pool_on_device
-        )
-        concurrent.futures.wait(
-            expand_pool_futures, return_when=concurrent.futures.ALL_COMPLETED
-        )
+            while not self._stop_event.is_set():
+                with self._registry_lock:
+                    if ready:
+                        load_error = ready[0]
+                        if load_error is not None:
+                            break
+                        if pool.is_alive():
+                            self.set_state(
+                                model_id, device_id, pool_id, PoolState.RUNNING
+                            )
+                            return
+                    if not pool.is_alive() or time.monotonic() >= ready_deadline:
+                        self._fault = f"Model worker failed to become ready: {model_id} on {device_id}"
+                        raise RuntimeError(self._fault)
+                self._stop_event.wait(0.05)
+            if self._stop_event.is_set():
+                raise RuntimeError("Model worker startup cancelled")
+            self._erase_pool(model_id, device_id, pool_id, load_failed=True)
+            raise RuntimeError(
+                f"Failed to load {model_id} on {device_id}: {load_error}"
+            )
+
+        # Loading sequentially prevents simultaneous model copies from all
+        # observing the same free memory and overcommitting the device.
+        for _ in range(count):
+            _expand_pool_on_device()
 
     def _shrink_pools_on_device(
         self, model_id: str, device_id: torch.device, count: int
@@ -338,51 +500,22 @@ class PoolController:
         TODO: shrink pools in parallel
         """
 
-        pool_ids = self.get_pool_ids(model_id, device_id)
-        current_count = len(pool_ids)
-        if current_count < count:
-            logger.warning(
-                f"[Inference] Cannot shrink {count} pools for model {model_id}, only {current_count} pools available."
-            )
-
-        # 1. Find pools with zero load and set them to STOP
-        zero_load_pools = [
-            pid for pid in pool_ids if self.get_load(model_id, device_id, pid) == 0
-        ]
-        stop_count = min(len(zero_load_pools), count)
-        pools_to_stop = zero_load_pools[:stop_count]
-
-        for pid in pools_to_stop:
-            self.set_state(
-                model_id, device_id, pid, PoolState.STOPPING
-            )  # Set to STOPPING state
-
-        remaining_to_close = count - len(pools_to_stop)
-        if remaining_to_close <= 0:
-            # close the STOP pools whose load is 0
-            for pid in pools_to_stop:
-                self.get_request_pool(model_id, device_id, pid).stop()
-                self._erase_pool(model_id, device_id, pid)
-            return
-
-        # 2. If not enough, randomly select additional pools to set to STOP
-        candidates = [pid for pid in pool_ids if pid not in pools_to_stop]
-        additional_stop = random.sample(
-            candidates, min(remaining_to_close, len(candidates))
-        )  # TODO: implement better selection strategy
-        for pid in additional_stop:
-            self.set_state(
-                model_id, device_id, pid, PoolState.STOPPING
-            )  # Set to STOPPING state
-
-        # 3. Wait for all STOPPING pools to have zero load, then close them
-        final_stop_pools = pools_to_stop + additional_stop
+        with self._registry_lock:
+            pool_ids = self.get_pool_ids(model_id, device_id)
+            final_stop_pools = sorted(
+                pool_ids,
+                key=lambda pool_id: self.get_load(model_id, device_id, pool_id),
+            )[:count]
+            for pool_id in final_stop_pools:
+                if self.get_state(model_id, device_id, pool_id) == PoolState.RUNNING:
+                    self.set_state(model_id, device_id, pool_id, PoolState.DRAINING)
         while final_stop_pools and not self._stop_event.is_set():
-            for pid in final_stop_pools[:]:  # iterate over a copy of the list
-                if self.get_load(model_id, device_id, pid) == 0:
-                    self.get_request_pool(model_id, device_id, pid).stop()
-                    self._erase_pool(model_id, device_id, pid)
-                    final_stop_pools.remove(pid)
+            for pool_id in final_stop_pools[:]:
+                if self.get_load(model_id, device_id, pool_id) == 0:
+                    self._erase_pool(model_id, device_id, pool_id)
+                    final_stop_pools.remove(pool_id)
+            if final_stop_pools:
+                self._stop_event.wait(0.01)
 
     def _register_pool(
         self,
@@ -404,39 +537,55 @@ class PoolController:
             f"[Inference][{device_id}][Pool-{pool_id}] Pool initializing for model {model_id}"
         )
 
-    def _erase_pool(self, model_id: str, device_id: torch.device, pool_id: int):
-        """
-        Erase the specified inference request pool for the given model_id, device_id and pool_id.
-        """
-        pool_group = self.get_request_pools_group(model_id, device_id)
-        if pool_group:
-            pool_group.remove_pool(pool_id)
-            logger.info(
-                f"[Inference][{device_id}][Pool-{pool_id}] Erase pool for model {model_id}"
-            )
-        # Clean up empty structures
-        if pool_group and not pool_group.get_pool_ids():
-            self._request_pool_map[model_id].pop(device_id, None)
-        if model_id in self._request_pool_map and not self._request_pool_map[model_id]:
-            self._request_pool_map.pop(model_id, None)
+    def _erase_pool(self, model_id, device_id, pool_id, load_failed=False):
+        with self._registry_lock:
+            group = self.get_request_pools_group(model_id, device_id)
+            process = group.get_request_pool(pool_id)
+            request_queue = group.get_request_queue(pool_id)
+            if self._stop_event.is_set():
+                raise RuntimeError("Model worker shutdown cancelled")
+            if not process.is_alive() and not (load_failed and process.exitcode == 0):
+                self._fault = f"Inference worker {pool_id} exited before shutdown"
+                raise RuntimeError(self._fault)
+            process.stop()
+            group.set_state(pool_id, PoolState.STOPPING)
+        try:
+            process.join(timeout=2)
+            if process.exitcode != 0:
+                raise RuntimeError(f"Inference worker {pool_id} did not exit cleanly")
+            _close_request_queue(request_queue, time.monotonic() + 2)
+        except Exception as error:
+            with self._registry_lock:
+                self._fault = str(error)
+            raise
+        with self._registry_lock:
+            group.remove_pool(pool_id)
+            self._ready.pop(pool_id, None)
+            process.close()
+            if not group.get_pool_ids():
+                self._request_pool_map[model_id].pop(device_id, None)
+            if not self._request_pool_map[model_id]:
+                self._request_pool_map.pop(model_id, None)
 
-    # =============== Request Management ===============
+        # =============== Request Management ===============
+
     def add_request(self, req: InferenceRequest, infer_proxy: InferenceRequestProxy):
         model_id = req.model_id
-        if not self.has_request_pools(model_id):
-            logger.error(f"[Inference] No pools found for model {model_id}.")
-            infer_proxy.set_result(None)
-            raise InferenceModelInternalException(
-                "Dispatch request failed, because no inference pools are init."
-            )
-            # TODO: Implement adaptive scaling based on requests.(e.g. lazy initialization)
-            # self.first_req_init(model_id)
-
-        device_ids = self.get_device_ids(model_id)
-        device_id = random.choice(
-            device_ids
-        )  # TODO: Implement better device selection strategy
-        self._request_pool_map[model_id][device_id].dispatch_request(req, infer_proxy)
+        with self._registry_lock:
+            if self._transition_counts.get(model_id, 0):
+                raise InferenceModelInternalException(
+                    "Model is loading or unloading; retry after it is ready"
+                )
+            groups = [
+                group
+                for group in self._request_pool_map.get(model_id, {}).values()
+                if group.get_running_pool_count()
+            ]
+            if not groups:
+                raise InferenceModelInternalException(
+                    "No healthy inference worker; LOAD MODEL before retrying"
+                )
+            random.choice(groups).dispatch_request(req, infer_proxy)
 
     # =============== Getters / Setters ===============
     def get_state(
@@ -461,12 +610,13 @@ class PoolController:
             pool_group.set_state(pool_id, state)
 
     def get_device_ids(self, model_id) -> list[torch.device]:
-        """
-        Get the list of device IDs for the given model_id, where the corresponding instances are loaded.
-        """
-        if model_id in self._request_pool_map:
-            return list(self._request_pool_map[model_id].keys())
-        return []
+        with self._registry_lock:
+            """
+            Get the list of device IDs for the given model_id, where the corresponding instances are loaded.
+            """
+            if model_id in self._request_pool_map:
+                return list(self._request_pool_map[model_id].keys())
+            return []
 
     def get_pool_ids(self, model_id: str, device_id: torch.device) -> list[int]:
         """
@@ -478,42 +628,46 @@ class PoolController:
         return []
 
     def has_request_pools(self, model_id: str, device_id: torch.device = None) -> bool:
-        """
-        Check if there are request pools for the given model_id ((optional) and device_id).
-        """
-        if model_id not in self._request_pool_map:
-            return False
-        if device_id is not None:
-            return device_id in self._request_pool_map[model_id]
-        return True
+        with self._registry_lock:
+            """
+            Check if there are request pools for the given model_id ((optional) and device_id).
+            """
+            if model_id not in self._request_pool_map:
+                return False
+            if device_id is not None:
+                return device_id in self._request_pool_map[model_id]
+            return True
 
     def has_running_pools(self, model_id: str) -> bool:
-        """
-        Check if there are running pools for the given model_id.
-        """
-        if model_id not in self._request_pool_map:
+        with self._registry_lock:
+            """
+            Check if there are running pools for the given model_id.
+            """
+            if model_id not in self._request_pool_map:
+                return False
+            for device_id, pool_group in self._request_pool_map[model_id].items():
+                if pool_group.get_running_pool_count():
+                    return True
             return False
-        for device_id, pool_group in self._request_pool_map[model_id].items():
-            if pool_group.get_running_pool_count():
-                return True
-        return False
 
     def has_pool_on_device(self, device_id: torch.device) -> bool:
         """
         Check if there are pools on the given device_id.
         """
-        return any(device_id in pools for pools in self._request_pool_map.values())
+        with self._registry_lock:
+            return any(device_id in pools for pools in self._request_pool_map.values())
 
     def get_request_pools_group(
         self, model_id: str, device_id: torch.device
     ) -> Optional[PoolGroup]:
-        if (
-            model_id in self._request_pool_map
-            and device_id in self._request_pool_map[model_id]
-        ):
-            return self._request_pool_map[model_id][device_id]
-        else:
-            return None
+        with self._registry_lock:
+            if (
+                model_id in self._request_pool_map
+                and device_id in self._request_pool_map[model_id]
+            ):
+                return self._request_pool_map[model_id][device_id]
+            else:
+                return None
 
     def get_request_pool(
         self, model_id: str, device_id: torch.device, pool_id: int
@@ -539,19 +693,20 @@ class PoolController:
         request_pool: InferenceRequestPool,
         request_queue: mp.Queue,
     ):
-        """
-        Set the request pool map for the given model_id, device and pool_id.
-        """
-        if model_id not in self._request_pool_map:
-            self._request_pool_map[model_id] = {}
-        if device_id not in self._request_pool_map[model_id]:
-            self._request_pool_map[model_id][device_id] = PoolGroup(model_id)
-        self._request_pool_map[model_id][device_id].add_pool(
-            pool_id, request_pool, request_queue
-        )
-        logger.info(
-            f"[Inference][{device_id}][Pool-{pool_id}] Registered pool for model {model_id}"
-        )
+        with self._registry_lock:
+            """
+            Set the request pool map for the given model_id, device and pool_id.
+            """
+            if model_id not in self._request_pool_map:
+                self._request_pool_map[model_id] = {}
+            if device_id not in self._request_pool_map[model_id]:
+                self._request_pool_map[model_id][device_id] = PoolGroup(model_id)
+            self._request_pool_map[model_id][device_id].add_pool(
+                pool_id, request_pool, request_queue
+            )
+            logger.info(
+                f"[Inference][{device_id}][Pool-{pool_id}] Registered pool for model {model_id}"
+            )
 
     def get_load(self, model_id: str, device_id: torch.device, pool_id: int) -> int:
         """
@@ -562,19 +717,46 @@ class PoolController:
             return pool_group.get_load(pool_id)
         return -1
 
-    def stop(self):
-        self._stop_event.set()
+    def begin_stop(self):
+        with self._registry_lock:
+            self._stop_event.set()
 
-        # shutdown pool controller
-        self._task_queue.put(None)
-        self._pool_control_worker_thread.join()
-        self._executor.close()
-        logger.info(f"PoolController stopped its task executor.")
+    @property
+    def stopping(self):
+        return self._stop_event.is_set()
 
-        # shutdown pool instances
-        # TODO: pool instances can be shutdown in parallel
-        for inner in self._request_pool_map.values():
-            for group in inner.values():
-                group.shutdown()
-
-        logger.info("The PoolController has been stopped.")
+    def stop(self, deadline):
+        self.begin_stop()
+        self._pool_control_worker_thread.join(max(0, deadline - time.monotonic()))
+        if self._pool_control_worker_thread.is_alive():
+            raise RuntimeError("Model lifecycle thread did not exit")
+        self._executor.shutdown(wait=False, cancel_futures=True)
+        with self._registry_lock:
+            entries = [
+                (pool_id, process, group.get_request_queue(pool_id), group)
+                for pool_id, (process, _, group) in self.pool_snapshot().items()
+            ]
+        processes = [process for _, process, _, _ in entries if process.pid is not None]
+        for process in processes:
+            if process.is_alive():
+                process.terminate()
+        terminate_until = min(deadline, time.monotonic() + 2)
+        for process in processes:
+            process.join(max(0, terminate_until - time.monotonic()))
+        for process in processes:
+            if process.is_alive():
+                process.kill()
+        for process in processes:
+            process.join(max(0, deadline - time.monotonic()))
+        if self._unconfirmed_start or any(
+            process.exitcode is None for process in processes
+        ):
+            raise RuntimeError("Could not confirm all model workers exited")
+        for pool_id, process, request_queue, group in entries:
+            _close_request_queue(request_queue, deadline)
+            with self._registry_lock:
+                group.remove_pool(pool_id)
+                process.close()
+                self._ready.pop(pool_id, None)
+        with self._registry_lock:
+            self._request_pool_map.clear()

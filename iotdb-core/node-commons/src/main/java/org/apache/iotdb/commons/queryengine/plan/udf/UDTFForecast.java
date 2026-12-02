@@ -23,6 +23,7 @@ import org.apache.iotdb.ainode.rpc.thrift.TForecastReq;
 import org.apache.iotdb.ainode.rpc.thrift.TForecastResp;
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.i18n.QueryMessages;
+import org.apache.iotdb.commons.queryengine.plan.udf.LatestTimeWindow.Sample;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.udf.api.UDTF;
 import org.apache.iotdb.udf.api.access.Row;
@@ -41,7 +42,6 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -54,14 +54,13 @@ import static org.apache.iotdb.commons.queryengine.plan.udf.ForecastTimeUtils.ca
 public class UDTFForecast implements UDTF {
   private static final TsBlockSerde serde = new TsBlockSerde();
   private String model_id;
-  private int maxInputLength;
   private int outputLength;
   private long outputStartTime;
   private long outputInterval;
   private boolean keepInput;
   Map<String, String> options;
   List<Type> types;
-  private LinkedList<Row> inputRows;
+  private LatestTimeWindow<Row> inputWindow;
   private TsBlockBuilder inputTsBlockBuilder;
 
   private static final Set<Type> ALLOWED_INPUT_TYPES = new HashSet<>();
@@ -84,7 +83,6 @@ public class UDTFForecast implements UDTF {
   private static final Boolean DEFAULT_KEEP_INPUT = Boolean.FALSE;
   private static final String OPTIONS_PARAMETER_NAME = "MODEL_OPTIONS";
   private static final String DEFAULT_OPTIONS = "";
-  private static final int MAX_INPUT_LENGTH = 2880;
 
   private void checkType() {
     for (Type type : this.types) {
@@ -106,8 +104,6 @@ public class UDTFForecast implements UDTF {
     if (this.model_id == null || this.model_id.isEmpty()) {
       throw new IllegalArgumentException(QueryMessages.MODEL_ID_MUST_BE_PROVIDED);
     }
-    this.maxInputLength = MAX_INPUT_LENGTH;
-
     this.outputInterval = parameters.getLongOrDefault(OUTPUT_INTERVAL, DEFAULT_OUTPUT_INTERVAL);
     this.outputLength =
         parameters.getIntOrDefault(OUTPUT_LENGTH_PARAMETER_NAME, DEFAULT_OUTPUT_LENGTH);
@@ -123,7 +119,9 @@ public class UDTFForecast implements UDTF {
                 Collectors.toMap(
                     arr -> arr[0].trim(), arr -> arr[1].trim(), (v1, v2) -> v2 // 如果 key 重复，保留后一个
                     ));
-    this.inputRows = new LinkedList<>();
+    this.inputWindow =
+        new LatestTimeWindow<>(
+            TableUDFUtils.getTableFunctionAINodeService().getMaxInputLength(), "Tree FORECAST");
     List<TSDataType> tsDataTypeList = new ArrayList<>(this.types.size() - 1);
     for (int i = 0; i < this.types.size(); i++) {
       tsDataTypeList.add(TSDataType.DOUBLE);
@@ -185,29 +183,22 @@ public class UDTFForecast implements UDTF {
       setByType(row, collector);
     }
 
-    if (maxInputLength != 0 && inputRows.size() >= maxInputLength) {
-      // If the input rows exceed the maximum length, remove the oldest row
-      inputRows.removeFirst();
-    }
-    inputRows.add(row);
+    inputWindow.add(row.getTime(), () -> row);
   }
 
-  private TsBlock forecast() throws Exception {
-    // Build the input data which will be sent to AINode
-    while (!inputRows.isEmpty()) {
-      Row row = inputRows.removeFirst();
-      inputTsBlockBuilder.getTimeColumnBuilder().writeLong(row.getTime());
-      setByType(row, inputTsBlockBuilder);
+  private TsBlock forecast(List<Sample<Row>> samples) throws Exception {
+    for (Sample<Row> sample : samples) {
+      inputTsBlockBuilder.getTimeColumnBuilder().writeLong(sample.getTime());
+      setByType(sample.getValue(), inputTsBlockBuilder);
       inputTsBlockBuilder.declarePosition();
     }
 
     TsBlock inputData = inputTsBlockBuilder.build();
 
     TForecastResp resp =
-        TableUDFUtils.getTableFunctionAINodeService()
-            .forecast(
-                new TForecastReq(model_id, serde.serialize(inputData), outputLength)
-                    .setOptions(options));
+        invokeForecast(
+            new TForecastReq(model_id, serde.serialize(inputData), outputLength)
+                .setOptions(options));
 
     if (resp.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       throw new IoTDBRuntimeException(
@@ -220,24 +211,28 @@ public class UDTFForecast implements UDTF {
     return serde.deserialize(resp.forecastResult.get(0));
   }
 
+  protected TForecastResp invokeForecast(TForecastReq request) {
+    return TableUDFUtils.getTableFunctionAINodeService().forecast(request);
+  }
+
   @Override
   public void terminate(PointCollector collector) throws Exception {
-    long inputStartTime = inputRows.get(0).getTime();
-    long inputEndTime = inputRows.get(inputRows.size() - 1).getTime();
-    if (inputStartTime > inputEndTime) {
-      throw new IllegalArgumentException(
-          String.format(
-              QueryMessages.INPUT_END_TIME_LESS_THAN_START_TIME, inputStartTime, inputEndTime));
+    List<Sample<Row>> samples = inputWindow.drainInTimeOrder();
+    if (samples.isEmpty()) {
+      return;
     }
+    int inputLength = samples.size();
+    long inputStartTime = samples.get(0).getTime();
+    long inputEndTime = samples.get(inputLength - 1).getTime();
     long interval =
-        calculateForecastInterval(inputStartTime, inputEndTime, inputRows.size(), outputInterval);
+        calculateForecastInterval(inputStartTime, inputEndTime, inputLength, outputInterval);
     long outputTime = calculateForecastStartTime(inputEndTime, this.outputStartTime, interval);
     long[] outputTimes = new long[this.outputLength];
     for (int i = 0; i < this.outputLength; i++) {
       outputTimes[i] = calculateForecastOutputTime(outputTime, interval, i);
     }
 
-    TsBlock forecastResult = forecast();
+    TsBlock forecastResult = forecast(samples);
     if (forecastResult.getPositionCount() != this.outputLength) {
       throw new IllegalArgumentException(
           String.format(

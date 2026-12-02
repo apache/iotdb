@@ -1695,7 +1695,8 @@ public abstract class TableOperatorGenerator<
               .orElse(false),
           partitionChannels,
           node.isRequireRecordSnapshot(),
-          ioTDBLocal);
+          ioTDBLocal,
+          getOuterQueryDeadlineMs(context));
     }
   }
 
