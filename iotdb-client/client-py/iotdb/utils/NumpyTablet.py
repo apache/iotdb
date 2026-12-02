@@ -64,6 +64,7 @@ class NumpyTablet(object):
             For BLOB columns, use np.array(blobs, dtype=object) on the original
             Python bytes to preserve trailing zeros. Fixed-width byte arrays
             treat trailing zeros as padding.
+            Use object dtype for pre-encoded OBJECT cells to preserve all bytes.
         :param timestamps: ndarray, contains the timestamps
         :param bitmaps: BitMap list, one bitmap records the position of none value in a column
         :param column_types: ColumnType List, marking the type of each column, can be none for tree-view interfaces.
@@ -89,8 +90,6 @@ class NumpyTablet(object):
         if timestamps.dtype != TSDataType.INT64.np_dtype():
             timestamps = timestamps.astype(TSDataType.INT64.np_dtype())
         for i, data_type in enumerate(data_types):
-            if data_type == TSDataType.OBJECT:
-                continue
             column = values[i]
             dtype = data_type.np_dtype()
             if (
@@ -207,19 +206,29 @@ class NumpyTablet(object):
     def get_binary_values(self):
         bs_len = 0
         bs_list = []
-        for data_type, value in zip(self.__data_types, self.__values):
+        for column_index, (data_type, value) in enumerate(
+            zip(self.__data_types, self.__values)
+        ):
             if data_type in TS_TABLET_NUMERIC_FIXED:
                 bs = value.tobytes()
             elif data_type in TS_TABLET_LENGTH_PREFIXED:
                 format_str_list = [">"]
                 values_tobe_packed = []
-                for cell in value:
+                for row_index, cell in enumerate(value):
                     if data_type == TSDataType.OBJECT:
-                        if not isinstance(cell, (bytes, bytearray)):
+                        if isinstance(cell, (bytes, bytearray)):
+                            value_bytes = bytes(cell)
+                        elif (
+                            cell is None
+                            and self.bitmaps is not None
+                            and self.bitmaps[column_index] is not None
+                            and self.bitmaps[column_index].is_marked(row_index)
+                        ):
+                            value_bytes = b""
+                        else:
                             raise TypeError(
-                                "OBJECT column must be bytes (use add_value_object)"
+                                "OBJECT column must be bytes or a marked null"
                             )
-                        value_bytes = bytes(cell)
                     elif isinstance(cell, str):
                         value_bytes = bytes(cell, "utf-8")
                     else:

@@ -193,8 +193,6 @@ class Field(object):
             return "None"
         if self.__data_type in (TSDataType.TEXT, TSDataType.STRING):
             return self.value.decode("utf-8")
-        elif self.__data_type == TSDataType.OBJECT:
-            return self.value.decode("utf-8")
         elif self.__data_type == TSDataType.BLOB:
             return str(hex(int.from_bytes(self.value, byteorder="big")))
         elif self.__data_type == TSDataType.TIMESTAMP:
@@ -211,6 +209,8 @@ class Field(object):
 
     def get_object_value(self, data_type):
         """
+        OBJECT values are returned as raw query-result bytes.
+
         :param data_type: TSDataType
         """
         if self.__data_type is None or self.value is None or self.value is pd.NA:
@@ -231,10 +231,8 @@ class Field(object):
             return parse_int_to_date(self.value)
         elif data_type in (TSDataType.TEXT, TSDataType.STRING):
             return self.value.decode("utf-8")
-        elif data_type == TSDataType.BLOB:
+        elif data_type in (TSDataType.BLOB, TSDataType.OBJECT):
             return self.value
-        elif data_type == TSDataType.OBJECT:
-            return self.value.decode("utf-8")
         else:
             raise RuntimeError("Unsupported data type:" + str(data_type))
 
