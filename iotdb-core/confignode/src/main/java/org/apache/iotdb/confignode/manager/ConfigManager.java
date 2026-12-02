@@ -638,7 +638,7 @@ public class ConfigManager implements IManager {
     clusterParameters.setConfigNodeConsensusProtocolClass(
         CONF.getConfigNodeConsensusProtocolClass());
     clusterParameters.setDataRegionConsensusProtocolClass(
-        CONF.getDataRegionConsensusProtocolClass());
+        CONF.getConfiguredDataRegionConsensusProtocolClass());
     clusterParameters.setSchemaRegionConsensusProtocolClass(
         CONF.getSchemaRegionConsensusProtocolClass());
     clusterParameters.setSeriesPartitionSlotNum(CONF.getSeriesSlotNum());
@@ -1435,9 +1435,10 @@ public class ConfigManager implements IManager {
       return errorStatus.setMessage(
           errorPrefix + "config_node_consensus_protocol_class" + errorSuffix);
     }
+    // Compare the configured classes, so that ConfigNodes also agree on AIR replication
     if (!clusterParameters
         .getDataRegionConsensusProtocolClass()
-        .equals(CONF.getDataRegionConsensusProtocolClass())) {
+        .equals(CONF.getConfiguredDataRegionConsensusProtocolClass())) {
       return errorStatus.setMessage(
           errorPrefix + "data_region_consensus_protocol_class" + errorSuffix);
     }

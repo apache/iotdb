@@ -58,6 +58,7 @@ import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.AbstractDele
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertNode;
 import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
+import org.apache.iotdb.db.storageengine.dataregion.air.AirSealMetadata;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResourceStatus;
 import org.apache.iotdb.db.storageengine.dataregion.utils.TsFileResourceUtils;
@@ -81,6 +82,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeSet;
@@ -458,7 +460,8 @@ public class PipeConsensusReceiver {
       final TSStatus status =
           loadFileToDataRegion(
               fileAbsolutePath,
-              ProgressIndexType.deserializeFrom(ByteBuffer.wrap(req.getProgressIndex())));
+              ProgressIndexType.deserializeFrom(ByteBuffer.wrap(req.getProgressIndex())),
+              req.getParameters());
       pipeConsensusReceiverMetrics.recordTsFileSealLoadTimer(System.nanoTime() - endPreCheckNanos);
 
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
@@ -572,7 +575,8 @@ public class PipeConsensusReceiver {
       final TSStatus status =
           loadFileToDataRegion(
               tsFileAbsolutePath,
-              ProgressIndexType.deserializeFrom(ByteBuffer.wrap(req.getProgressIndex())));
+              ProgressIndexType.deserializeFrom(ByteBuffer.wrap(req.getProgressIndex())),
+              req.getParameters());
       pipeConsensusReceiverMetrics.recordTsFileSealLoadTimer(System.nanoTime() - endPreCheckNanos);
 
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
@@ -651,12 +655,13 @@ public class PipeConsensusReceiver {
     return null;
   }
 
-  private TSStatus loadFileToDataRegion(String filePath, ProgressIndex progressIndex)
+  private TSStatus loadFileToDataRegion(
+      String filePath, ProgressIndex progressIndex, Map<String, String> parameters)
       throws IOException, LoadFileException {
     DataRegion region =
         StorageEngine.getInstance().getDataRegion(((DataRegionId) consensusGroupId));
     if (region != null) {
-      TsFileResource resource = generateTsFileResource(filePath, progressIndex);
+      TsFileResource resource = generateTsFileResource(filePath, progressIndex, parameters);
       region.loadNewTsFile(resource, true, false, true);
     } else {
       // Data region is null indicates that dr has been removed or migrated. In those cases, there
@@ -711,7 +716,8 @@ public class PipeConsensusReceiver {
                                 dataRegion, databaseName, writePointCount, true)));
   }
 
-  private TsFileResource generateTsFileResource(String filePath, ProgressIndex progressIndex)
+  private TsFileResource generateTsFileResource(
+      String filePath, ProgressIndex progressIndex, Map<String, String> parameters)
       throws IOException {
     final File tsFile = new File(filePath);
 
@@ -723,6 +729,8 @@ public class PipeConsensusReceiver {
     tsFileResource.setStatus(TsFileResourceStatus.NORMAL);
     tsFileResource.setProgressIndex(progressIndex);
     tsFileResource.setGeneratedByPipeConsensus(true);
+    // keep the seal metadata that AIR's hybrid seal recorded for this TsFile on the leader
+    tsFileResource.setAirSealMetadata(AirSealMetadata.fromTransferParameters(parameters));
     tsFileResource.serialize();
     return tsFileResource;
   }

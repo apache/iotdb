@@ -1120,6 +1120,7 @@ public class IoTDBDescriptor {
 
     loadIoTConsensusProps(properties);
     loadIoTConsensusV2Props(properties);
+    loadAirHybridSealProps(properties);
 
     // update query_sample_throughput_bytes_per_sec
     loadQuerySampleThroughput(properties);
@@ -1185,6 +1186,31 @@ public class IoTDBDescriptor {
                 "region_migration_speed_limit_bytes_per_second",
                 ConfigurationFileUtils.getConfigurationDefaultValue(
                     "region_migration_speed_limit_bytes_per_second"))));
+  }
+
+  private void loadAirHybridSealProps(TrimProperties properties) {
+    conf.setEnableAirHybridSeal(
+        Boolean.parseBoolean(
+            properties.getProperty(
+                "enable_air_hybrid_seal", String.valueOf(conf.isEnableAirHybridSeal()))));
+    long airSealGraceMs =
+        Long.parseLong(
+            properties.getProperty("air_seal_grace_ms", String.valueOf(conf.getAirSealGraceMs())));
+    if (airSealGraceMs >= 0) {
+      conf.setAirSealGraceMs(airSealGraceMs);
+    }
+    // a negative timeout is valid: it derives the timeout from the time partition interval
+    conf.setAirSealTimeoutMs(
+        Long.parseLong(
+            properties.getProperty(
+                "air_seal_timeout_ms", String.valueOf(conf.getAirSealTimeoutMs()))));
+    long airSealCheckIntervalMs =
+        Long.parseLong(
+            properties.getProperty(
+                "air_seal_check_interval_ms", String.valueOf(conf.getAirSealCheckIntervalMs())));
+    if (airSealCheckIntervalMs > 0) {
+      conf.setAirSealCheckIntervalMs(airSealCheckIntervalMs);
+    }
   }
 
   private void loadIoTConsensusV2Props(TrimProperties properties) throws IOException {

@@ -42,18 +42,41 @@ public class ConsensusFactory {
   public static final String IOT_CONSENSUS_V2_BATCH_MODE = "batch";
   public static final String IOT_CONSENSUS_V2_STREAM_MODE = "stream";
 
+  /**
+   * AIR replication for data regions: IoTConsensusV2 in batch mode plus the hybrid seal of the
+   * storage engine. Nodes normalize this class name to {@link #IOT_CONSENSUS_V2} when they load the
+   * configuration (see {@link #normalizeDataRegionConsensusProtocolClass(String)}), and only use it
+   * to create the consensus instance.
+   */
+  public static final String AIR_REPLICATION = "org.apache.iotdb.consensus.air.AirReplication";
+
   private static final Logger logger = LoggerFactory.getLogger(ConsensusFactory.class);
 
   private ConsensusFactory() {
     throw new IllegalStateException("Utility class ConsensusFactory");
   }
 
+  /** Returns whether the given consensus protocol class selects AIR replication. */
+  public static boolean isAirReplication(String className) {
+    return AIR_REPLICATION.equals(className);
+  }
+
+  /**
+   * Returns the protocol class that the nodes branch on. AIR replication runs IoTConsensusV2, so it
+   * is normalized to {@link #IOT_CONSENSUS_V2}; any other class is returned unchanged.
+   */
+  public static String normalizeDataRegionConsensusProtocolClass(String className) {
+    return isAirReplication(className) ? IOT_CONSENSUS_V2 : className;
+  }
+
   public static Optional<IConsensus> getConsensusImpl(
       String className, ConsensusConfig config, IStateMachine.Registry registry) {
     try {
-      // special judge for IoTConsensusV2
-      if (className.equals(IOT_CONSENSUS_V2)) {
-        className = REAL_PIPE_CONSENSUS;
+      // special judge for IoTConsensusV2 and for AirReplication, which is built on it
+      if (className.equals(IOT_CONSENSUS_V2) || isAirReplication(className)) {
+        if (className.equals(IOT_CONSENSUS_V2)) {
+          className = REAL_PIPE_CONSENSUS;
+        }
         // initialize iotConsensusV2's thrift component
         IoTV2GlobalComponentContainer.build();
         // initialize iotConsensusV2's metric component

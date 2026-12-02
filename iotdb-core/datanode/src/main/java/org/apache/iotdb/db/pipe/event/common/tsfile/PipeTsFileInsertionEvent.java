@@ -47,6 +47,7 @@ import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryManager;
 import org.apache.iotdb.db.pipe.resource.tsfile.PipeTsFileResourceManager;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEpochProgressIndexKeeper;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.QualifiedObjectName;
+import org.apache.iotdb.db.storageengine.dataregion.air.AirSealMetadata;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.TsFileProcessor;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
@@ -311,6 +312,16 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
 
   public long getTimePartitionId() {
     return resource.getTimePartition();
+  }
+
+  /**
+   * Returns the seal metadata that AIR's hybrid seal recorded for the TsFile, encoded as parameters
+   * of the request that seals the transferred file, or an empty map if there is none.
+   */
+  public Map<String, String> getAirSealTransferParameters() {
+    final AirSealMetadata metadata =
+        Objects.nonNull(resource) ? resource.getAirSealMetadata() : null;
+    return Objects.nonNull(metadata) ? metadata.toTransferParameters() : Collections.emptyMap();
   }
 
   public long getExtractTime() {
