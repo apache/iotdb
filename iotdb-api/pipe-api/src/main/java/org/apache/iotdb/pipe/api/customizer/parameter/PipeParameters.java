@@ -403,6 +403,7 @@ public class PipeParameters {
     private static final String PLACEHOLDER = "******";
 
     static {
+      KEYS.add("ssl.key-store-pwd");
       KEYS.add("ssl.trust-store-pwd");
       KEYS.add("password");
     }
