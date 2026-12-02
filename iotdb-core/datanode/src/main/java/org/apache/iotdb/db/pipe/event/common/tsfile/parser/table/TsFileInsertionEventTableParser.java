@@ -37,8 +37,8 @@ import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
-import org.apache.tsfile.fileSystem.FSFactoryProducer;
 import org.apache.tsfile.read.TsFileSequenceReader;
+import org.apache.tsfile.read.reader.BufferedTsFileInput;
 import org.apache.tsfile.write.record.Tablet;
 
 import java.io.File;
@@ -52,6 +52,14 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
 
   private final long startTime;
   private final long endTime;
+
+  /**
+   * The size of the window with which the reads of the TsFile are buffered: it holds the chunks of
+   * a chunk group that a memtable flush left with a few hundred rows, so that such a group costs a
+   * read per group instead of a read per chunk header and chunk body.
+   */
+  private static final int FILE_INPUT_BUFFER_SIZE = 64 * 1024;
+
   private final TablePattern tablePattern;
   private final boolean isWithMod;
 
@@ -139,7 +147,7 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
       this.allocatedMemoryBlockForFileInput =
           allocateTabletMemory(
               TsFileInsertionEventTableParser.class.getSimpleName() + "#fileInput",
-              BufferedTsFileInput.WINDOW_SIZE);
+              FILE_INPUT_BUFFER_SIZE);
 
       this.startTime = startTime;
       this.endTime = endTime;
@@ -148,11 +156,7 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
       this.entity = entity;
       tsFileSequenceReader =
           new TsFileSequenceReader(
-              new BufferedTsFileInput(
-                  FSFactoryProducer.getFileInputFactory().getTsFileInput(tsFile.getPath())),
-              true,
-              true,
-              null);
+              new BufferedTsFileInput(tsFile.toPath(), FILE_INPUT_BUFFER_SIZE), true, true, null);
     } catch (final Exception e) {
       close();
       throw e;
