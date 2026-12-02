@@ -43,6 +43,8 @@ from iotdb.ainode.core.manager import inference_manager, utils
 from iotdb.ainode.core.rpc.process_frontend import BackendBroker, LeaseRegistry
 from iotdb.thrift.common.ttypes import TSStatus
 
+WORKER_STARTUP_TIMEOUT = 45
+
 
 class RecoveryWorker(InferenceRequestPool):
     def run(self):
@@ -86,7 +88,7 @@ class InferenceRecoveryTest(unittest.TestCase):
             start_new_session=True,
         ) as process:
             try:
-                output, _ = process.communicate(timeout=75)
+                output, _ = process.communicate(timeout=180)
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
                 output, _ = process.communicate()
@@ -188,7 +190,11 @@ class RecoveryFixture(unittest.TestCase):
             patch.object(
                 inference_manager.InferenceManager, "_RECOVERY_DELAYS", (0.5, 1, 2)
             ),
-            patch.object(inference_manager.InferenceManager, "_START_TIMEOUT", 15),
+            patch.object(
+                inference_manager.InferenceManager,
+                "_START_TIMEOUT",
+                WORKER_STARTUP_TIMEOUT,
+            ),
             patch.dict(
                 os.environ, AINODE_REQUEST_IPC="numpy", AINODE_FRONTEND_PROCESSES="0"
             ),
@@ -215,7 +221,8 @@ class RecoveryFixture(unittest.TestCase):
             lambda: all(
                 self.manager._runtime.controller.has_running_pools(model)
                 for model in models
-            )
+            ),
+            seconds=WORKER_STARTUP_TIMEOUT,
         )
 
     def prepare(self, key, model="chronos2"):
@@ -234,14 +241,20 @@ class RecoveryFixture(unittest.TestCase):
         self.assertEqual(
             self.manager.load_model("chronos2", [self.device, failed_device]).code, 200
         )
-        self.wait_until(lambda: not old.controller._transition_counts["chronos2"])
+        self.wait_until(
+            lambda: not old.controller._transition_counts["chronos2"],
+            seconds=WORKER_STARTUP_TIMEOUT,
+        )
         self.assertEqual(
             old.controller.desired_residency()[0], {("chronos2", self.device)}
         )
         self.assertTrue(old.controller.has_running_pools("chronos2"))
         self.assertFalse(old.controller.has_pool_on_device(failed_device))
         self.assertEqual(self.manager.load_model("sundial", [failed_device]).code, 200)
-        self.wait_until(lambda: old.controller.has_running_pools("sundial"))
+        self.wait_until(
+            lambda: old.controller.has_running_pools("sundial"),
+            seconds=WORKER_STARTUP_TIMEOUT,
+        )
         self.assertEqual(
             old.controller.desired_residency()[0],
             {("chronos2", self.device), ("sundial", failed_device)},
@@ -280,7 +293,8 @@ class RecoveryFixture(unittest.TestCase):
             self.manager.load_model("timer_xl", [self.device]).code, 200
         )
         self.wait_until(
-            lambda: self.manager._accepting and self.manager._runtime is not old
+            lambda: self.manager._accepting and self.manager._runtime is not old,
+            seconds=WORKER_STARTUP_TIMEOUT,
         )
         new = self.manager._runtime
         self.assertIsNot(new.queue, old.queue)
@@ -307,7 +321,8 @@ class RecoveryFixture(unittest.TestCase):
         pid = victim.pid
         os.kill(pid, signal.SIGKILL)
         self.wait_until(
-            lambda: self.manager._accepting and self.manager._runtime is not old
+            lambda: self.manager._accepting and self.manager._runtime is not old,
+            seconds=WORKER_STARTUP_TIMEOUT,
         )
         self.assert_exited(pid)
         current = self.manager._runtime

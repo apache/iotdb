@@ -16,8 +16,8 @@
 # under the License.
 #
 import os
+import socket
 import threading
-import time
 import unittest
 from struct import pack
 from types import SimpleNamespace
@@ -32,7 +32,7 @@ from iotdb.ainode.core.rpc.framed_transport import (
     BoundedFramedTransport,
     BoundedFramedTransportFactory,
 )
-from iotdb.ainode.core.rpc.service import AINodeThreadPoolServer
+from iotdb.ainode.core.rpc.service import AINodeRPCService
 from iotdb.thrift.ainode import IAINodeRPCService
 from iotdb.thrift.ainode.ttypes import TInferenceReq, TInferenceResp
 from iotdb.thrift.common.ttypes import TSStatus
@@ -95,10 +95,16 @@ class FrameLimitsTest(unittest.TestCase):
         descriptor = AINodeDescriptor()
         config = AINodeConfig()
         module = "iotdb.ainode.core.config"
-        with patch.object(descriptor, "_config", config), patch(
-            module + ".os.path.exists",
-            side_effect=lambda value: os.fspath(value).endswith(AINODE_CONF_FILE_NAME),
-        ), patch(module + ".load_properties", return_value=properties):
+        with (
+            patch.object(descriptor, "_config", config),
+            patch(
+                module + ".os.path.exists",
+                side_effect=lambda value: os.fspath(value).endswith(
+                    AINODE_CONF_FILE_NAME
+                ),
+            ),
+            patch(module + ".load_properties", return_value=properties),
+        ):
             descriptor._load_config_from_file()
         return config
 
@@ -127,12 +133,10 @@ class FrameLimitsTest(unittest.TestCase):
 
     def test_real_rpc_above_old_limit_with_both_protocols(self):
         payload = b"x" * 16384001
-        for protocol_type, factory_type in (
-            (TBinaryProtocol.TBinaryProtocol, TBinaryProtocol.TBinaryProtocolFactory),
-            (
-                TCompactProtocol.TCompactProtocol,
-                TCompactProtocol.TCompactProtocolFactory,
-            ),
+        max_frame_size = 32 * 1024 * 1024
+        for compressed, protocol_type in (
+            (False, TBinaryProtocol.TBinaryProtocol),
+            (True, TCompactProtocol.TCompactProtocol),
         ):
             with self.subTest(protocol=protocol_type.__name__):
                 seen = []
@@ -144,42 +148,44 @@ class FrameLimitsTest(unittest.TestCase):
                         inferenceResult=[request.dataset],
                     )
 
-                listener = TSocket.TServerSocket(host="127.0.0.1", port=0)
-                server = AINodeThreadPoolServer(
-                    IAINodeRPCService.Processor(SimpleNamespace(inference=inference)),
-                    listener,
-                    BoundedFramedTransportFactory(32 * 1024 * 1024),
-                    factory_type(),
-                    daemon=True,
-                    max_clients=2,
-                )
-                thread = threading.Thread(target=server.serve, daemon=True)
-                thread.start()
-                transport = None
-                try:
-                    deadline = time.monotonic() + 5
-                    while listener.handle is None and time.monotonic() < deadline:
-                        time.sleep(0.01)
-                    self.assertIsNotNone(listener.handle)
-                    socket = TSocket.TSocket(
-                        "127.0.0.1", listener.handle.getsockname()[1]
+                config = AINodeConfig()
+                config.set_ain_rpc_max_frame_size(max_frame_size)
+                config.set_ain_thrift_compression_enabled(compressed)
+                with (
+                    patch.dict(os.environ, AINODE_FRONTEND_PROCESSES="0"),
+                    patch.object(AINodeDescriptor(), "_config", config),
+                    socket.socket() as listener,
+                ):
+                    listener.bind(("127.0.0.1", 0))
+                    listener.listen()
+                    connection = TSocket.TSocket("127.0.0.1", listener.getsockname()[1])
+                    connection.setTimeout(5000)
+                    transport = BoundedFramedTransport(connection, max_frame_size)
+                    server = AINodeRPCService(
+                        SimpleNamespace(inference=inference, stop=lambda: None)
                     )
-                    socket.setTimeout(5000)
-                    transport = BoundedFramedTransport(socket, 32 * 1024 * 1024)
-                    transport.open()
-                    client = IAINodeRPCService.Client(protocol_type(transport))
-                    result = client.inference(
-                        TInferenceReq(modelId="frame-test", dataset=payload)
+                    thread = threading.Thread(
+                        target=server.serve_inherited,
+                        args=(listener, threading.BoundedSemaphore(2)),
+                        daemon=True,
                     )
-                    self.assertEqual(result.status.code, 200)
-                    self.assertEqual(result.inferenceResult, [payload])
-                    self.assertEqual(seen, [("frame-test", len(payload))])
-                finally:
-                    if transport is not None:
+                    thread.start()
+                    try:
+                        transport.open()
+                        client = IAINodeRPCService.Client(
+                            protocol_type(transport, string_length_limit=max_frame_size)
+                        )
+                        result = client.inference(
+                            TInferenceReq(modelId="frame-test", dataset=payload)
+                        )
+                        self.assertEqual(result.status.code, 200)
+                        self.assertEqual(result.inferenceResult, [payload])
+                        self.assertEqual(seen, [("frame-test", len(payload))])
+                    finally:
                         transport.close()
-                    server.stop()
-                    thread.join(timeout=3)
-                    self.assertFalse(thread.is_alive())
+                        server.stop()
+                        thread.join(timeout=3)
+                        self.assertFalse(thread.is_alive())
 
 
 if __name__ == "__main__":

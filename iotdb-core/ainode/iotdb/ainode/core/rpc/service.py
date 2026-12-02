@@ -160,9 +160,13 @@ class AINodeRPCService(threading.Thread):
         transport_factory = BoundedFramedTransportFactory(max_frame_size)
         logger.info("AINode RPC receive frame limit: {} bytes".format(max_frame_size))
         if AINodeDescriptor().get_config().get_ain_thrift_compression_enabled():
-            protocol_factory = TCompactProtocol.TCompactProtocolFactory()
+            protocol_factory = TCompactProtocol.TCompactProtocolFactory(
+                string_length_limit=max_frame_size
+            )
         else:
-            protocol_factory = TBinaryProtocol.TBinaryProtocolFactory()
+            protocol_factory = TBinaryProtocol.TBinaryProtocolFactory(
+                string_length_limit=max_frame_size
+            )
         # Create daemon thread pool server
         self.__pool_server = AINodeThreadPoolServer(
             processor,

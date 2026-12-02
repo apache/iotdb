@@ -54,6 +54,7 @@ def _stop_with_blocked_cpu_inference():
     manager_module = "iotdb.ainode.core.manager.inference_manager"
     with (
         patch(f"{manager_module}.ModelManager"),
+        patch("iotdb.ainode.core.inference.pool_controller.ModelManager"),
         patch(f"{manager_module}.load_pipeline", return_value=pipeline),
     ):
         manager = InferenceManager()
