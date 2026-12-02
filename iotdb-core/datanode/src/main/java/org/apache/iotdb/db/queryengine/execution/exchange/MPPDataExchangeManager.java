@@ -627,17 +627,7 @@ public class MPPDataExchangeManager implements IMPPDataExchangeManager {
 
     private void decrementCnt() {
       if (hasDecremented.compareAndSet(false, true) && (cnt.decrementAndGet() == 0)) {
-        releaseShuffleSinkHandle();
-      }
-    }
-
-    private void releaseShuffleSinkHandle() {
-      ISinkHandle sinkHandle = shuffleSinkHandles.remove(shuffleSinkHandleId);
-      if (sinkHandle != null && !hasChannelFailedOrAborted.get()) {
-        if (LOGGER.isDebugEnabled()) {
-          LOGGER.debug(DataNodeQueryMessages.CLOSE_SHUFFLE_SINK_HANDLE, shuffleSinkHandleId);
-        }
-        sinkHandle.close();
+        releaseShuffleSinkHandle(shuffleSinkHandleId, hasChannelFailedOrAborted);
       }
     }
   }
@@ -901,7 +891,12 @@ public class MPPDataExchangeManager implements IMPPDataExchangeManager {
     }
 
     int channelNum = downStreamChannelLocationList.size();
-    AtomicInteger cnt = new AtomicInteger(channelNum);
+    // Hold one extra registration permit until shuffleSinkHandles.put(...) completes: a downstream
+    // LocalSourceHandle.close() can finish the last channel right after createLocalSinkChannel()
+    // attaches it to SharedTsBlockQueue and before the parent ShuffleSinkHandle is published.
+    // Releasing this permit after put(...) guarantees that whichever thread drops cnt to 0 observes
+    // the published handle and closes it exactly once.
+    AtomicInteger cnt = new AtomicInteger(channelNum + 1);
     AtomicBoolean hasChannelFailedOrAborted = new AtomicBoolean(false);
     List<ISinkChannel> downStreamChannelList =
         downStreamChannelLocationList.stream()
@@ -923,8 +918,35 @@ public class MPPDataExchangeManager implements IMPPDataExchangeManager {
             downStreamChannelIndex,
             shuffleStrategyEnum,
             new ShuffleSinkListenerImpl(instanceContext, instanceContext::failed));
-    shuffleSinkHandles.put(localFragmentInstanceId, shuffleSinkHandle);
+    onBeforePublishShuffleSinkHandle(localFragmentInstanceId);
+    ISinkHandle previous =
+        shuffleSinkHandles.putIfAbsent(localFragmentInstanceId, shuffleSinkHandle);
+    if (previous != null) {
+      throw new IllegalStateException(
+          DataNodeQueryMessages.SHUFFLESINKHANDLE_ALREADY_IN_MAP
+              + localFragmentInstanceId
+              + DataNodeQueryMessages.IS_IN_THE_MAP);
+    }
+    if (cnt.decrementAndGet() == 0) {
+      releaseShuffleSinkHandle(localFragmentInstanceId, hasChannelFailedOrAborted);
+    }
     return shuffleSinkHandle;
+  }
+
+  private void releaseShuffleSinkHandle(
+      TFragmentInstanceId shuffleSinkHandleId, AtomicBoolean hasChannelFailedOrAborted) {
+    ISinkHandle sinkHandle = shuffleSinkHandles.remove(shuffleSinkHandleId);
+    if (sinkHandle != null && !hasChannelFailedOrAborted.get()) {
+      if (LOGGER.isDebugEnabled()) {
+        LOGGER.debug(DataNodeQueryMessages.CLOSE_SHUFFLE_SINK_HANDLE, shuffleSinkHandleId);
+      }
+      sinkHandle.close();
+    }
+  }
+
+  @TestOnly
+  protected void onBeforePublishShuffleSinkHandle(TFragmentInstanceId localFragmentInstanceId) {
+    // Hook for deterministic concurrency testing when channels close before handle publication.
   }
 
   private ISinkChannel createChannelForShuffleSink(

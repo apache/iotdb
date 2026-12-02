@@ -39,9 +39,7 @@ public interface ISinkChannel extends ISink {
    * this method strictly indicates that the channel itself was closed normally (neither aborted nor
    * failed) and has already released its {@code MemoryPool} reservations.
    */
-  default boolean isClosedNormally() {
-    return isClosed() && !isAborted();
-  }
+  boolean isClosedNormally();
 
   void checkState();
 }
