@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.table;
 
+import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 
@@ -1239,7 +1240,16 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
               case DOUBLE -> DOUBLE;
               case BOOLEAN -> BOOLEAN;
               case DATE -> DATE;
-              case TEXT, STRING, BLOB, OBJECT, VECTOR, ROW, UNKNOWN -> BINARY;
+              case TEXT, STRING, BLOB, OBJECT -> BINARY;
+              // A tablet has no cell for a vector, a row or an unknown value, and such a column
+              // cannot be read as if it were binary: the receiver would get bytes that it cannot
+              // insert. The column is therefore rejected instead of being decoded into a wrong
+              // type
+              case VECTOR, ROW, UNKNOWN ->
+                  throw new UnsupportedOperationException(
+                      String.format(
+                          DataNodeQueryMessages.EXCEPTION_UNSUPPORTED_DATA_TYPE_ARG_751BF348,
+                          type.getTypeEnum()));
             };
 
     static ColumnKind of(final TSDataType dataType) {
