@@ -492,10 +492,8 @@ public class ActiveLoadTsFileLoader {
         if (!sourceFile.exists()) {
           continue;
         }
-        Files.copy(
-            sourceFile.toPath(),
-            new File(stagingDirectory, sourceFile.getName()).toPath(),
-            StandardCopyOption.COPY_ATTRIBUTES);
+        linkOrCopyFile(
+            sourceFile.toPath(), new File(stagingDirectory, sourceFile.getName()).toPath());
       }
       writeFailureInfo(new File(stagingDirectory, failureInfoFileName), entry, true);
 
@@ -535,6 +533,20 @@ public class ActiveLoadTsFileLoader {
   public static boolean enforceFailureDirectoryMaxSize(
       final File failDirectory, final File newestGroup) {
     return enforceFailureDirectoryMaxSize(failDirectory, newestGroup, deletedGroup -> {});
+  }
+
+  public static void linkOrCopyFile(final Path sourcePath, final Path destinationPath)
+      throws IOException {
+    try {
+      Files.createLink(destinationPath, sourcePath);
+    } catch (final IOException | UnsupportedOperationException linkException) {
+      try {
+        Files.copy(sourcePath, destinationPath, StandardCopyOption.COPY_ATTRIBUTES);
+      } catch (final IOException copyException) {
+        copyException.addSuppressed(linkException);
+        throw copyException;
+      }
+    }
   }
 
   private static synchronized boolean enforceFailureDirectoryMaxSize(

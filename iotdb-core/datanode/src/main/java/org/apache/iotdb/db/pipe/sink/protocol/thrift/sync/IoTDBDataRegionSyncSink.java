@@ -598,8 +598,7 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
               dataBaseName,
               conversionTaskId,
               crcEnabled);
-      if (attempt == 0
-          && PipeTransferIntegrityUtils.isStructureCorruption(resp.getStatus().getMessage())) {
+      if (attempt == 0 && PipeTransferIntegrityUtils.isStructureCorruption(resp.getStatus())) {
         logReceiverReportedStructureCorruption(tsFile, resp.getStatus());
         continue;
       }
@@ -612,7 +611,7 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
       receiverStatusHandler.handle(status, status.getMessage(), tsFile.getName());
       throw new PipeException(status.getMessage());
     }
-    if (PipeTransferIntegrityUtils.isStructureCorruption(status.getMessage())) {
+    if (PipeTransferIntegrityUtils.isStructureCorruption(status)) {
       logReceiverReportedStructureCorruption(tsFile, status);
     }
     // Only handle the failed statuses to avoid string format performance overhead

@@ -172,6 +172,33 @@ public class ActiveLoadTsFileLoaderTest {
   }
 
   @Test
+  public void testFailureDirectoryMaxSizeKeepsSingleOversizedGroup() throws Exception {
+    final File failDir = new File(config.getLoadActiveListeningFailDir());
+    final File onlyGroup = new File(failDir, "pipe-structure-only");
+    Files.createDirectories(onlyGroup.toPath());
+    Files.write(new File(onlyGroup, "only.tsfile").toPath(), new byte[12]);
+    config.setLoadActiveListeningFailDirMaxSizeInBytes(1);
+
+    Assert.assertTrue(ActiveLoadTsFileLoader.enforceFailureDirectoryMaxSize(failDir, onlyGroup));
+
+    Assert.assertTrue(onlyGroup.isDirectory());
+    Assert.assertEquals(12, Files.size(new File(onlyGroup, "only.tsfile").toPath()));
+  }
+
+  @Test
+  public void testLinkOrCopyFailureFilePreservesArchiveAfterSourceDeletion() throws Exception {
+    final File source = new File(tempDir, "source.tsfile");
+    final File archived = new File(tempDir, "archived.tsfile");
+    final byte[] contents = new byte[] {1, 2, 3};
+    Files.write(source.toPath(), contents);
+
+    ActiveLoadTsFileLoader.linkOrCopyFile(source.toPath(), archived.toPath());
+    Files.delete(source.toPath());
+
+    Assert.assertArrayEquals(contents, Files.readAllBytes(archived.toPath()));
+  }
+
+  @Test
   public void testOversizedNewestFailureGroupStillDeletesSourceFiles() throws Exception {
     final ActiveLoadTsFileLoader loader = new ActiveLoadTsFileLoader();
     final File failDir = new File(config.getLoadActiveListeningFailDir());

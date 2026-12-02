@@ -815,7 +815,8 @@ public abstract class IoTDBFileReceiver implements IoTDBReceiver {
 
       final TSStatus status = loadFileV1(req, fileAbsolutePath);
       if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
-          && PipeTransferIntegrityUtils.isStructureCorruption(status.getMessage())) {
+          && PipeTransferIntegrityUtils.isStructureCorruption(status)) {
+        status.setCode(TSStatusCode.PIPE_TRANSFER_FILE_STRUCTURE_CORRUPTION.getStatusCode());
         shouldPreserveSealedFile =
             !onFileStructureLoadFailure(Collections.singletonList(fileAbsolutePath), status);
       }
@@ -932,7 +933,8 @@ public abstract class IoTDBFileReceiver implements IoTDBReceiver {
       final TSStatus status = loadFileV2(req, fileAbsolutePaths);
       loadStatus = status;
       if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
-          && PipeTransferIntegrityUtils.isStructureCorruption(status.getMessage())) {
+          && PipeTransferIntegrityUtils.isStructureCorruption(status)) {
+        status.setCode(TSStatusCode.PIPE_TRANSFER_FILE_STRUCTURE_CORRUPTION.getStatusCode());
         shouldPreserveSealedFiles = !onFileStructureLoadFailure(fileAbsolutePaths, status);
       }
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {

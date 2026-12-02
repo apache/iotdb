@@ -18,6 +18,8 @@
 
 package org.apache.iotdb.commons.pipe.sink.payload.thrift.common;
 
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
 
 import java.io.File;
@@ -78,6 +80,12 @@ public final class PipeTransferIntegrityUtils {
 
   public static boolean isStructureCorruption(final String message) {
     return message != null && message.contains(STRUCTURE_CORRUPTION_MARKER);
+  }
+
+  public static boolean isStructureCorruption(final TSStatus status) {
+    return status != null
+        && (status.getCode() == TSStatusCode.PIPE_TRANSFER_FILE_STRUCTURE_CORRUPTION.getStatusCode()
+            || isStructureCorruption(status.getMessage()));
   }
 
   public static boolean isCrcMismatch(final String message) {

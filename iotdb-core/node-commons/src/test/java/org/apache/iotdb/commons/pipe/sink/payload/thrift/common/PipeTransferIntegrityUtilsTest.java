@@ -18,6 +18,8 @@
 
 package org.apache.iotdb.commons.pipe.sink.payload.thrift.common;
 
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
 
 import org.junit.Assert;
@@ -51,5 +53,20 @@ public class PipeTransferIntegrityUtilsTest {
 
     Assert.assertEquals(
         "unknown", PipeTransferIntegrityUtils.calculateSha256OrUnavailable(missingFile, "unknown"));
+  }
+
+  @Test
+  public void testStructureCorruptionRecognizesDedicatedCodeAndLegacyMarker() {
+    Assert.assertTrue(
+        PipeTransferIntegrityUtils.isStructureCorruption(
+            new TSStatus(TSStatusCode.PIPE_TRANSFER_FILE_STRUCTURE_CORRUPTION.getStatusCode())));
+    Assert.assertTrue(
+        PipeTransferIntegrityUtils.isStructureCorruption(
+            new TSStatus(TSStatusCode.PIPE_TRANSFER_FILE_ERROR.getStatusCode())
+                .setMessage(PipeTransferIntegrityUtils.STRUCTURE_CORRUPTION_MARKER)));
+    Assert.assertFalse(
+        PipeTransferIntegrityUtils.isStructureCorruption(
+            new TSStatus(TSStatusCode.PIPE_TRANSFER_FILE_ERROR.getStatusCode())
+                .setMessage("unrelated transfer failure")));
   }
 }

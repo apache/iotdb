@@ -900,8 +900,7 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
     return !usingAsyncLoadStrategy
         && shouldConvertOnTypeMismatch
         && asyncLoadOnTypeMismatch
-        && (status == null
-            || !PipeTransferIntegrityUtils.isStructureCorruption(status.getMessage()))
+        && (status == null || !PipeTransferIntegrityUtils.isStructureCorruption(status))
         && !isLoadTemporarilyUnavailable(status)
         && typeMismatchDetected;
   }
@@ -1009,7 +1008,8 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
                 new File(LoadUtil.getTsFileModsV2Path(filePath)));
         for (final File file : files) {
           if (file.isFile()) {
-            Files.copy(file.toPath(), stagingDirectory.toPath().resolve(file.getName()));
+            ActiveLoadTsFileLoader.linkOrCopyFile(
+                file.toPath(), stagingDirectory.toPath().resolve(file.getName()));
           }
         }
         Files.writeString(

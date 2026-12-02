@@ -340,7 +340,7 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
     if (isSealSignalSent.get()) {
       try {
         final TSStatus status = response.getStatus();
-        if (PipeTransferIntegrityUtils.isStructureCorruption(status.getMessage())) {
+        if (PipeTransferIntegrityUtils.isStructureCorruption(status)) {
           logReceiverReportedStructureCorruption(status);
           if (!crcRetryAttempted) {
             crcRetryAttempted = true;
