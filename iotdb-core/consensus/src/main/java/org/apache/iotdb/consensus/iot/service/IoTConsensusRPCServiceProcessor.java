@@ -115,7 +115,7 @@ public class IoTConsensusRPCServiceProcessor implements IoTConsensusIService.Ifa
     long decompressStart = System.nanoTime();
     try {
       // Every block is checked before constructing requests or entering the sync/apply path.
-      LogCompression.decompress(req, impl.getConfig().getRpc().getThriftMaxFrameSize());
+      LogCompression.decompress(req, LogCompression.MAX_DECODED_PAYLOAD_BYTES);
     } catch (IOException | IllegalArgumentException e) {
       TSStatus status = new TSStatus(TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode());
       status.setMessage(e.getMessage());

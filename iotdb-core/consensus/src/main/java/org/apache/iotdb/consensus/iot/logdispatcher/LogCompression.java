@@ -37,6 +37,9 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /** Wire-only encoding: the original batch and its buffer positions remain available for retries. */
 public final class LogCompression {
+  // Both ends must use the same decoded payload limit, independent of the transport frame limit.
+  public static final int MAX_DECODED_PAYLOAD_BYTES = 64 * 1024 * 1024;
+
   // Skip tiny blocks to avoid codec and descriptor overhead.
   private static final int MIN_COMPRESSION_SIZE = 4096;
   // Conservative allowance for the additional Thrift descriptor and list field on the wire.

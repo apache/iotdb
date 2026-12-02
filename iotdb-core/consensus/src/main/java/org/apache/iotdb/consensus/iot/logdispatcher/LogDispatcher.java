@@ -609,7 +609,7 @@ public class LogDispatcher {
             LogCompression.compress(
                 req,
                 config.getReplication().getLogCompressionType(),
-                config.getRpc().getThriftMaxFrameSize());
+                LogCompression.MAX_DECODED_PAYLOAD_BYTES);
         logDispatcherThreadMetrics.recordCompressTime(System.nanoTime() - compressionStart);
         logDispatcherThreadMetrics.recordCompressionBytes(
             encoded.getRawBytes(), encoded.getEncodedBytes(), encoded.isMemoryLimited());
