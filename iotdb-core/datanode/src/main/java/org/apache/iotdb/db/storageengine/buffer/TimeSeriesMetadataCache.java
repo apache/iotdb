@@ -376,6 +376,7 @@ public class TimeSeriesMetadataCache {
 
     try {
       if (CACHE_ENABLE && !externalTsFile) {
+        String deviceName = null;
         BloomFilter bloomFilter = null;
         // an aligned device always has its time column, so check it before the per-column cache
         // pass: a file without data for this device then costs one lookup and at most one
@@ -395,9 +396,13 @@ public class TimeSeriesMetadataCache {
                   filePath, tsFileID, queryContext, debug, bloomFilterIoSizeRecorder, false);
           bloomFilterTimeBeforeCachePhase = nanoTime() - bloomFilterStartTime;
           loadBloomFilterTime += bloomFilterTimeBeforeCachePhase;
-          if (bloomFilter != null && !mightContainTimeColumn(bloomFilter, device)) {
-            lookupCount = 1;
-            return null;
+          if (bloomFilter != null) {
+            deviceName = device.toString();
+            String devicePrefix = deviceName + IoTDBConstant.PATH_SEPARATOR;
+            if (!bloomFilter.contains(devicePrefix)) {
+              lookupCount = 1;
+              return null;
+            }
           }
         }
         collectCachedMetadata(
@@ -406,6 +411,9 @@ public class TimeSeriesMetadataCache {
         cachePhaseEndTime = nanoTime();
         if (pending.isEmpty()) {
           return result;
+        }
+        if (deviceName == null) {
+          deviceName = device.toString();
         }
         if (cachedTime != null) {
           long bloomFilterStartTime = nanoTime();
@@ -423,7 +431,7 @@ public class TimeSeriesMetadataCache {
         }
         // serialize reads of the same device+file (same lock key as get) so threads don't each
         // walk the device metadata index and race on the shared reader
-        synchronized (deviceLock(device.toString(), filePath)) {
+        synchronized (deviceLock(deviceName, filePath)) {
           // another thread may have loaded some of the survivors while this one waited
           Iterator<String> pendingIterator = pending.iterator();
           while (pendingIterator.hasNext()) {
@@ -479,7 +487,8 @@ public class TimeSeriesMetadataCache {
               filePath, tsFileID, queryContext, debug, bloomFilterIoSizeRecorder, externalTsFile);
       loadBloomFilterTime = nanoTime() - bloomFilterStartTime;
       if (bloomFilter != null) {
-        if (!mightContainTimeColumn(bloomFilter, device)) {
+        String devicePrefix = device.toString() + IoTDBConstant.PATH_SEPARATOR;
+        if (!bloomFilter.contains(devicePrefix)) {
           lookupCount = 1;
           return null;
         }
@@ -550,13 +559,6 @@ public class TimeSeriesMetadataCache {
             queryContext.getQueryStatistics().getLoadBloomFilterFromCacheCount()::addAndGet,
             queryContext.getQueryStatistics().getLoadBloomFilterFromDiskCount()::addAndGet,
             externalTsFile);
-  }
-
-  private static boolean mightContainTimeColumn(BloomFilter bloomFilter, IDeviceID device) {
-    String deviceName = device.toString();
-    // TsFile accepts time-column paths both with and without the separator for an empty device.
-    return bloomFilter.contains(deviceName + IoTDBConstant.PATH_SEPARATOR)
-        || (deviceName.isEmpty() && bloomFilter.contains(""));
   }
 
   /**

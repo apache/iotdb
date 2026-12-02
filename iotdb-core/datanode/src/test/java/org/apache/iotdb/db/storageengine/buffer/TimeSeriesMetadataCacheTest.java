@@ -924,16 +924,15 @@ public class TimeSeriesMetadataCacheTest {
     bloomFilterCache.clear();
     try {
       String filePath = "target/batch-confirmed-absent.tsfile";
-      IDeviceID deviceID = Factory.DEFAULT_FACTORY.create("");
+      IDeviceID deviceID = Factory.DEFAULT_FACTORY.create("root.device");
       Set<String> allSensors = new HashSet<>(Arrays.asList("", "s1", "s2"));
 
       TsFileSequenceReader reader = Mockito.mock(TsFileSequenceReader.class);
       fileReaderManager.setReaderForTest(tsFileID, true, reader);
       BloomFilter bloomFilter = BloomFilter.getEmptyBloomFilter(0.05, 3);
-      // TsFile can store paths without a leading separator for an empty device.
-      bloomFilter.add("");
-      bloomFilter.add("s1");
-      bloomFilter.add("s2");
+      bloomFilter.add(deviceID.toString() + ".");
+      bloomFilter.add(deviceID.toString() + ".s1");
+      bloomFilter.add(deviceID.toString() + ".s2");
       Mockito.when(reader.readBloomFilter(Mockito.any(LongConsumer.class))).thenReturn(bloomFilter);
 
       Statistics<?> timeStatistics = Statistics.getStatsByType(TSDataType.INT64);
