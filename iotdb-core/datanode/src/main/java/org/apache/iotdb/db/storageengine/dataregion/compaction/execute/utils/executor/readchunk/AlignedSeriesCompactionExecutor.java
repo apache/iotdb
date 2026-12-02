@@ -174,7 +174,6 @@ public class AlignedSeriesCompactionExecutor {
     if (remainingPointInChunkWriter != 0L) {
       writer.writeChunk(chunkWriter);
     }
-    writer.checkMetadataSizeAndMayFlush();
   }
 
   @SuppressWarnings("squid:S1172")
