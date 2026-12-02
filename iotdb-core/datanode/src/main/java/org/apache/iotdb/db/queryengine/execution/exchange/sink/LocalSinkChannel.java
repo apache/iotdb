@@ -132,6 +132,8 @@ public class LocalSinkChannel implements ISinkChannel {
     synchronized (queue) {
       if (isFinished()) {
         synchronized (this) {
+          // Claim invokedOnFinished before releasing locks so a re-entrant close() triggered by
+          // sinkListener.onFinish(this) -> ShuffleSinkHandle.close() cannot fire onFinish twice.
           if (!aborted && !invokedOnFinished) {
             invokedOnFinished = true;
             shouldInvokeOnFinish = true;
@@ -139,6 +141,8 @@ public class LocalSinkChannel implements ISinkChannel {
         }
       }
     }
+    // Invoke outside synchronized(this) (and synchronized(queue) when not held by an outer frame)
+    // because onFinish may close the owning ShuffleSinkHandle and other sibling channels.
     if (shouldInvokeOnFinish) {
       sinkListener.onFinish(this);
     }
@@ -189,6 +193,11 @@ public class LocalSinkChannel implements ISinkChannel {
         }
         queue.setNoMoreTsBlocks(true);
         sinkListener.onEndOfBlocks(this);
+        // Check queue.isEmpty() and claim invokedOnFinished inside the same synchronized(queue)
+        // block: queue.setNoMoreTsBlocks(true) completes blocked and immediately wakes up the
+        // downstream consumer (e.g. ClientRPC). Releasing synchronized(queue) before checking
+        // finish creates a race window where the awakened consumer sees isFinished() == true and
+        // calls LocalSourceHandle.close() -> LocalSinkChannel.close() first.
         if (queue.isEmpty() && !invokedOnFinished) {
           invokedOnFinished = true;
           shouldInvokeOnFinish = true;
@@ -239,6 +248,14 @@ public class LocalSinkChannel implements ISinkChannel {
         if (aborted || closed) {
           return false;
         }
+        // Complete queue.close() (releasing all MemoryPool reservations) and set closed = true +
+        // invokedOnFinished = true under the monitor before firing onFinish:
+        // 1. Any other thread entering close()/abort() on synchronized(queue) cannot return until
+        //    MemoryPool cleanup has finished.
+        // 2. When downstream LocalSourceHandle.close() -> queue.close() triggers this method,
+        //    onFinish re-enters ShuffleSinkHandle.close() -> LocalSinkChannel.close() on the same
+        //    thread; the re-entrant call safely returns false without firing onFinish twice, while
+        //    isClosedNormally() reports true so ShuffleSinkHandle still transitions to FINISHED.
         closed = true;
         queue.close();
         if (!invokedOnFinished) {
@@ -322,6 +339,9 @@ public class LocalSinkChannel implements ISinkChannel {
     }
   }
 
+  // Return this.closed rather than queue.isClosed(): queue.isClosed() is also true after
+  // queue.abort() (kept in isClosed() so pipeline Drivers stop), whereas this.closed is only true
+  // when LocalSinkChannel.close() completed normal cleanup.
   @Override
   public boolean isClosedNormally() {
     return closed;

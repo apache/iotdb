@@ -134,10 +134,14 @@ public class SinkChannel implements ISinkChannel {
   /** The actual buffered memory in bytes, including the amount of memory being reserved. */
   private long bufferRetainedSizeInBytes;
 
+  // Volatile because isClosed(), isClosedNormally(), isAborted(), isNoMoreTsBlocks(), and
+  // checkState() are read without synchronized(this) from Driver and ShuffleSinkHandle threads.
   private volatile boolean aborted = false;
 
   private volatile boolean closed = false;
 
+  // Set when claimFailure() wins, before FragmentInstanceExecution asynchronously calls abort().
+  // Prevents a late onCloseSinkChannelEvent from marking a failed channel as normally closed.
   private volatile boolean failed = false;
 
   private volatile boolean noMoreTsBlocks = false;
@@ -366,9 +370,16 @@ public class SinkChannel implements ISinkChannel {
     }
     boolean shouldInvokeOnFinish = false;
     synchronized (this) {
+      // Reject close() if claimFailure() has already won (failed == true), leaving cleanup and
+      // aborted = true to the upcoming abort() call so ShuffleSinkHandle never treats a failed
+      // channel as normally closed.
       if (closed || aborted || failed) {
         return false;
       }
+      // If the channel already finished via endOfBlocksSent()/acknowledgeTsBlock(),
+      // terminalCallbackClaimed is true: pass interruptRunning = false so any in-flight RPC can
+      // return its socket cleanly to the client pool. Otherwise (early downstream close such as
+      // LIMIT), claim the terminal callback and interrupt unneeded in-flight RPCs.
       boolean interruptRunning = !terminalCallbackClaimed;
       if (!terminalCallbackClaimed) {
         terminalCallbackClaimed = true;
@@ -389,10 +400,14 @@ public class SinkChannel implements ISinkChannel {
                 bufferRetainedSizeInBytes);
         bufferRetainedSizeInBytes = 0;
       }
+      // Set closed = true inside synchronized(this) after all MemoryPool buffers are freed so a
+      // re-entrant close() is a no-op and any concurrent thread acquiring synchronized(this) only
+      // observes closed == true after MemoryPool cleanup is complete.
       closed = true;
     }
     if (shouldInvokeOnFinish) {
-      // onFinish may re-enter the owning shuffle handle and close other channels.
+      // Invoke outside synchronized(this) (matching endOfBlocksSent()/acknowledgeTsBlock()) because
+      // onFinish may re-enter the owning ShuffleSinkHandle and close sibling channels.
       sinkListener.onFinish(this);
     }
     if (LOGGER.isDebugEnabled()) {

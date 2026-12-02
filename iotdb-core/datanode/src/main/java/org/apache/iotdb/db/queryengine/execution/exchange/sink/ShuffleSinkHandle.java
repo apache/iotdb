@@ -202,6 +202,8 @@ public class ShuffleSinkHandle implements ISinkHandle {
     return closed;
   }
 
+  // aborted is volatile (matching isClosed()), so reading it without synchronized avoids
+  // unnecessary monitor contention or lock-order inversion with send()/isFull().
   @Override
   public boolean isAborted() {
     return aborted;
@@ -232,6 +234,13 @@ public class ShuffleSinkHandle implements ISinkHandle {
       boolean allChannelsTerminated = true;
       for (ISinkChannel channel : downStreamChannelList) {
         try {
+          // Always invoke channel.abort() on every channel (using non-short-circuiting &=) so that
+          // acquiring each channel's monitor acts as a barrier if another thread is still inside
+          // channel.close()/abort() freeing MemoryPool buffers before the fragment is deregistered.
+          // Aggregate across all channels rather than overwriting with the last channel's result:
+          // in multi-channel handles (or if abort() wins terminationClaim right after a channel
+          // closed), an already-closed channel returns false from abort() but isClosedNormally() is
+          // true, which must not mask other aborted channels or leave this handle non-terminal.
           boolean channelTerminated =
               channel.abort() || channel.isAborted() || channel.isClosedNormally();
           allChannelsTerminated &= channelTerminated;
@@ -280,6 +289,17 @@ public class ShuffleSinkHandle implements ISinkHandle {
       boolean allChannelsClosed = true;
       for (ISinkChannel channel : downStreamChannelList) {
         try {
+          // 1. Always call channel.close() first (with non-short-circuiting &=) so acquiring each
+          //    channel's monitor waits for any concurrent close()/abort() on another thread to
+          //    finish freeing MemoryPool buffers before this handle transitions to FINISHED.
+          // 2. When downstream closes early or races after the final TsBlock (LocalSourceHandle
+          //    .close() -> LocalSinkChannel.close() -> onFinish -> ShuffleSinkHandle.close()),
+          //    re-entering channel.close() on the same thread returns false because the channel is
+          //    already closed; likewise, in multi-channel handles some channels may have closed
+          //    earlier. Checking channel.isClosedNormally() accepts channels that completed normal
+          //    close() while still rejecting aborted or failed channels, ensuring
+          // context.finished()
+          //    fires immediately instead of delaying operator memory release for 1000 ms.
           boolean channelClosed = channel.close() || channel.isClosedNormally();
           allChannelsClosed &= channelClosed;
         } catch (Exception e) {
