@@ -53,12 +53,13 @@ public class PipeInsertionDataNodeListenerTest {
       listener.releaseDataRegion(id);
       verify(assigner).close();
       Assert.assertFalse(assigners.containsKey(id));
-      listener.startListenAndAssign(id, mock(PipeRealtimeDataRegionSource.class));
+      Assert.assertFalse(
+          listener.startListenAndAssign(id, mock(PipeRealtimeDataRegionSource.class)));
       Assert.assertFalse(assigners.containsKey(id));
       listener.onRegionCreated(id);
       assigners.put(id, assigner);
       final PipeRealtimeDataRegionSource source = mock(PipeRealtimeDataRegionSource.class);
-      listener.startListenAndAssign(id, source);
+      Assert.assertTrue(listener.startListenAndAssign(id, source));
       verify(assigner).startAssignTo(source);
     } finally {
       assigners.remove(id);

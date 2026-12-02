@@ -2974,6 +2974,33 @@ public class DataRegion implements IDataRegionForQuery {
     return futures;
   }
 
+  public List<TsFileProcessor> requestTsFileClosesForHistoricalExtraction(
+      final List<TsFileProcessor> targets) throws InterruptedException, ExecutionException {
+    writeLock("requestTsFileClosesForHistoricalExtraction");
+    try {
+      if (isDeleted()) {
+        return Collections.emptyList();
+      }
+      final List<TsFileProcessor> pending = new ArrayList<>();
+      for (final TsFileProcessor processor : targets) {
+        if (processor.getTsFileResource().isClosed() || processor.alreadyMarkedClosing()) {
+          continue;
+        }
+        final Future<?> future =
+            asyncCloseOneTsFileProcessorForFullFlush(processor.isSequence(), processor);
+        if (!processor.alreadyMarkedClosing()) {
+          if (future != null && future.isDone()) {
+            future.get();
+          }
+          pending.add(processor);
+        }
+      }
+      return pending;
+    } finally {
+      writeUnlock();
+    }
+  }
+
   private Future<?> asyncCloseOneTsFileProcessorForFullFlush(
       final boolean sequence, final TsFileProcessor tsFileProcessor) {
     if (tsFileProcessor == null) {

@@ -57,10 +57,10 @@ public class PipeInsertionDataNodeListener {
 
   //////////////////////////// start & stop ////////////////////////////
 
-  public synchronized void startListenAndAssign(
+  public synchronized boolean startListenAndAssign(
       final int dataRegionId, final PipeRealtimeDataRegionSource source) {
     if (deletedRegions.contains(dataRegionId)) {
-      return;
+      return false;
     }
     // Keep registration inside compute so the assigner is fully started before it becomes visible
     // to concurrent listeners.
@@ -72,6 +72,7 @@ public class PipeInsertionDataNodeListener {
           actualAssigner.startAssignTo(source);
           return actualAssigner;
         });
+    return true;
   }
 
   /** Stop admission and drain the region assigner before its DAL is closed. */

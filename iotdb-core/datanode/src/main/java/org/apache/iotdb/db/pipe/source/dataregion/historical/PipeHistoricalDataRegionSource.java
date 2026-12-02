@@ -23,6 +23,8 @@ import org.apache.iotdb.pipe.api.PipeExtractor;
 
 public interface PipeHistoricalDataRegionSource extends PipeExtractor {
 
+  void setRealtimeInsertNodeListenerStarted(boolean started);
+
   boolean hasConsumedAll();
 
   int getPendingQueueSize();

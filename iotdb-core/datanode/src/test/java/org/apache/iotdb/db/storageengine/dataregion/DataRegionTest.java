@@ -3163,6 +3163,67 @@ public class DataRegionTest {
   }
 
   @Test
+  public void testHistoricalExtractionRequestsCloseAfterOrdinaryFlush() throws Exception {
+    final CountDownLatch ordinaryFlushStarted = new CountDownLatch(1);
+    final CountDownLatch releaseOrdinaryFlush = new CountDownLatch(1);
+    final CountDownLatch releaseClose = new CountDownLatch(1);
+    dataRegion.setCustomFlushListeners(
+        Collections.singletonList(
+            new FlushListener() {
+              @Override
+              public void onMemTableFlushStarted(final IMemTable memTable) {}
+
+              @Override
+              public void onMemTableFlushed(final IMemTable memTable) {
+                if (!memTable.isSignalMemTable()) {
+                  ordinaryFlushStarted.countDown();
+                  try {
+                    Assert.assertTrue(releaseOrdinaryFlush.await(30, TimeUnit.SECONDS));
+                  } catch (final InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(interrupted);
+                  }
+                }
+              }
+            }));
+    dataRegion.setCustomCloseFileListeners(
+        Collections.singletonList(
+            processor -> {
+              try {
+                Assert.assertTrue(releaseClose.await(30, TimeUnit.SECONDS));
+              } catch (final InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new TsFileProcessorException(interrupted);
+              }
+            }));
+
+    final TSRecord record = new TSRecord(deviceId, 100);
+    record.addTuple(DataPoint.getDataPoint(TSDataType.INT32, measurementId, "100"));
+    dataRegion.insert(buildInsertRowNodeByTSRecord(record));
+    final TsFileProcessor initial = dataRegion.getWorkSequenceTsFileProcessors().iterator().next();
+    try {
+      initial.asyncFlush();
+      final Future<?> ordinaryFlush = initial.getCloseFuture();
+      Assert.assertTrue(ordinaryFlushStarted.await(30, TimeUnit.SECONDS));
+      final List<TsFileProcessor> pending =
+          dataRegion.requestTsFileClosesForHistoricalExtraction(Collections.singletonList(initial));
+      Assert.assertEquals(Collections.singletonList(initial), pending);
+      Assert.assertFalse(initial.alreadyMarkedClosing());
+
+      releaseOrdinaryFlush.countDown();
+      ordinaryFlush.get(30, TimeUnit.SECONDS);
+      Assert.assertTrue(dataRegion.requestTsFileClosesForHistoricalExtraction(pending).isEmpty());
+      Assert.assertTrue(initial.alreadyMarkedClosing());
+      Assert.assertFalse(initial.getCloseFuture().isDone());
+    } finally {
+      releaseOrdinaryFlush.countDown();
+      releaseClose.countDown();
+    }
+    initial.getCloseFuture().get(30, TimeUnit.SECONDS);
+    Assert.assertTrue(initial.getTsFileResource().isClosed());
+  }
+
+  @Test
   public void testFullFlushDoesNotChaseProcessorCreatedAfterSnapshot() throws Exception {
     final CountDownLatch closeListenerBlocked = new CountDownLatch(1);
     final CountDownLatch allowCloseListener = new CountDownLatch(1);

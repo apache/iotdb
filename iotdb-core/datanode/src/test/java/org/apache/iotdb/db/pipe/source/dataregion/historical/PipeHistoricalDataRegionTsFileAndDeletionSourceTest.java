@@ -90,9 +90,25 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
 
-  @SuppressWarnings("unchecked")
   @Test
   public void testActiveUnclosedTsFileIsSelectedConservatively() throws Exception {
+    assertActiveUnclosedTsFileSelection(false, false, true);
+  }
+
+  @Test
+  public void testRealtimeCoveredActiveTsFileDoesNotEnterHistoricalQueue() throws Exception {
+    assertActiveUnclosedTsFileSelection(true, false, false);
+  }
+
+  @Test
+  public void testRealtimeCoveredClosingTsFileEntersHistoricalQueue() throws Exception {
+    assertActiveUnclosedTsFileSelection(true, true, true);
+  }
+
+  @SuppressWarnings("unchecked")
+  private void assertActiveUnclosedTsFileSelection(
+      final boolean listenerStarted, final boolean markedClosing, final boolean selected)
+      throws Exception {
     final File tempDir = Files.createTempDirectory("pipeHistoricalActiveTsFile").toFile();
     final File partitionDir = new File(tempDir, "sequence/db/2147483645/0");
     Assert.assertTrue(partitionDir.mkdirs());
@@ -109,7 +125,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
       resource.setTimeIndexType(ITimeIndex.FILE_TIME_INDEX_TYPE);
       resource.setStatusForTest(TsFileResourceStatus.UNCLOSED);
       final TsFileProcessor processor = Mockito.mock(TsFileProcessor.class);
-      Mockito.when(processor.alreadyMarkedClosing()).thenReturn(false);
+      Mockito.when(processor.alreadyMarkedClosing()).thenReturn(markedClosing);
       resource.setProcessor(processor);
       tsFileManager.add(resource, true);
 
@@ -121,6 +137,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
       setPrivateField(source, "isModelDetected", true);
       setPrivateField(source, "isTableModel", true);
       setPrivateField(source, "tablePattern", new TablePattern(true, null, "selected_table"));
+      source.setRealtimeInsertNodeListenerStarted(listenerStarted);
 
       final List<PersistentResource> extractedResources = new ArrayList<>();
       final Method extractTsFiles =
@@ -143,15 +160,19 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
       final Map<TsFileResource, Set<String>> selectedResources =
           (Map<TsFileResource, Set<String>>)
               getPrivateField(source, "filteredTsFileResources2TableNames");
-      Assert.assertEquals(Collections.singletonList(resource), extractedResources);
-      Assert.assertTrue(selectedResources.containsKey(resource));
-      Assert.assertNull(selectedResources.get(resource));
+      Assert.assertEquals(
+          selected ? Collections.singletonList(resource) : Collections.emptyList(),
+          extractedResources);
+      Assert.assertEquals(selected, selectedResources.containsKey(resource));
+      if (selected) {
+        Assert.assertNull(selectedResources.get(resource));
 
-      final Method isCoveredByTablePattern =
-          PipeHistoricalDataRegionTsFileAndDeletionSource.class.getDeclaredMethod(
-              "isTsFileResourceCoveredByTablePattern", TsFileResource.class, Set.class);
-      isCoveredByTablePattern.setAccessible(true);
-      Assert.assertFalse((Boolean) isCoveredByTablePattern.invoke(source, resource, null));
+        final Method isCoveredByTablePattern =
+            PipeHistoricalDataRegionTsFileAndDeletionSource.class.getDeclaredMethod(
+                "isTsFileResourceCoveredByTablePattern", TsFileResource.class, Set.class);
+        isCoveredByTablePattern.setAccessible(true);
+        Assert.assertFalse((Boolean) isCoveredByTablePattern.invoke(source, resource, null));
+      }
     } finally {
       source.close();
       tsFileManager.getTsFileList(true).forEach(resource -> tsFileManager.remove(resource, true));

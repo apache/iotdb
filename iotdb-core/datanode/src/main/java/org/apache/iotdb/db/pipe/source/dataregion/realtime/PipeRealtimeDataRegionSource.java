@@ -134,6 +134,7 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
 
   protected boolean isForwardingPipeRequests;
 
+  private boolean insertionListenerStarted;
   private boolean shouldTransferModFile; // Whether to transfer mods
   private String tsFileParser;
 
@@ -336,7 +337,12 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
   @Override
   public void start() throws Exception {
     PipeTimePartitionListener.getInstance().startListen(dataRegionId, this);
-    PipeInsertionDataNodeListener.getInstance().startListenAndAssign(dataRegionId, this);
+    insertionListenerStarted =
+        PipeInsertionDataNodeListener.getInstance().startListenAndAssign(dataRegionId, this);
+  }
+
+  public boolean hasStartedInsertNodeListener() {
+    return insertionListenerStarted && isNeedListenToInsertNode();
   }
 
   @Override

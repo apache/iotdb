@@ -601,6 +601,8 @@ public class IoTDBDataRegionSource extends IoTDBSource {
       } else {
         realtimeSource.start();
       }
+      historicalSource.setRealtimeInsertNodeListenerStarted(
+          realtimeSource.hasStartedInsertNodeListener());
       historicalSource.start();
     } catch (final Exception e) {
       exceptionHolder.set(e);
