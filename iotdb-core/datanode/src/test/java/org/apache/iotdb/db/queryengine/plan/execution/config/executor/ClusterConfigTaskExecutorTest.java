@@ -68,6 +68,21 @@ public class ClusterConfigTaskExecutorTest {
   }
 
   @Test
+  public void testMergeSourceParameterAliasesPreservesNonBuiltinAttributeCase() {
+    final Map<String, String> sourceAttributes = new HashMap<>();
+    sourceAttributes.put("MyKey", "original");
+    sourceAttributes.put("extractor.mykey", "extractor-alias");
+    sourceAttributes.put("source.MYKEY", "source-alias");
+
+    final PipeParameters mergedSourceParameters =
+        ClusterConfigTaskExecutor.mergeSourceParameterAliases(new PipeParameters(sourceAttributes));
+
+    assertEquals(1, mergedSourceParameters.getAttribute().size());
+    assertEquals("original", mergedSourceParameters.getAttribute().get("MyKey"));
+    assertEquals("original", mergedSourceParameters.getString("MyKey"));
+  }
+
+  @Test
   public void testCreateHistorySourceParametersRemovesModeSnapshotSynonyms() throws Exception {
     final Map<String, String> sourceAttributes = new HashMap<>();
     sourceAttributes.put("mode.snapshot", "false");
@@ -110,5 +125,40 @@ public class ClusterConfigTaskExecutorTest {
         "false", sourcePipeParameters.getString(PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY));
     assertEquals(
         "false", sourcePipeParameters.getString(PipeSourceConstant.SOURCE_MODE_SNAPSHOT_KEY));
+  }
+
+  @Test
+  public void testCreateHistorySourceParametersPreservesAllScopedAttributes() throws Exception {
+    final Map<String, String> sourceAttributes = new HashMap<>();
+    sourceAttributes.put("connector.mode", "connector-mode");
+    sourceAttributes.put("sink.mode", "sink-mode");
+    sourceAttributes.put("connector.timeout", "connector-timeout");
+    sourceAttributes.put("processor.timeout", "processor-timeout");
+
+    final PipeParameters historySourceParameters =
+        ClusterConfigTaskExecutor.createHistorySourceParameters(
+            ClusterConfigTaskExecutor.mergeSourceParameterAliases(
+                new PipeParameters(sourceAttributes)));
+
+    assertEquals("connector-mode", historySourceParameters.getAttribute().get("connector.mode"));
+    assertEquals("sink-mode", historySourceParameters.getAttribute().get("sink.mode"));
+    assertEquals(
+        "connector-timeout", historySourceParameters.getAttribute().get("connector.timeout"));
+    assertEquals(
+        "processor-timeout", historySourceParameters.getAttribute().get("processor.timeout"));
+  }
+
+  @Test
+  public void testCreateHistorySourceParametersPreservesSingleScopedAttribute() throws Exception {
+    final Map<String, String> sourceAttributes = new HashMap<>();
+    sourceAttributes.put("connector.timeout", "connector-timeout");
+
+    final PipeParameters historySourceParameters =
+        ClusterConfigTaskExecutor.createHistorySourceParameters(
+            ClusterConfigTaskExecutor.mergeSourceParameterAliases(
+                new PipeParameters(sourceAttributes)));
+
+    assertEquals(
+        "connector-timeout", historySourceParameters.getAttribute().get("connector.timeout"));
   }
 }

@@ -2554,13 +2554,16 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
             .thenComparing(Map.Entry::getKey));
 
     final Map<String, String> mergedSourceAttributes = new HashMap<>();
+    final Set<String> mergedReducedKeys = new HashSet<>();
     for (final Map.Entry<String, String> entry : sourceAttributeEntries) {
       final String key = entry.getKey();
       if (isNonSourceScopedAttribute(key)) {
         mergedSourceAttributes.put(key, entry.getValue());
       } else {
-        mergedSourceAttributes.putIfAbsent(
-            PipeParameters.KeyReducer.reduce(key).toLowerCase(Locale.ROOT), entry.getValue());
+        final String reducedKey = PipeParameters.KeyReducer.reduce(key);
+        if (mergedReducedKeys.add(reducedKey.toLowerCase(Locale.ROOT))) {
+          mergedSourceAttributes.put(reducedKey, entry.getValue());
+        }
       }
     }
     return new PipeParameters(mergedSourceAttributes);
@@ -2620,6 +2623,17 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       throws IllegalPathException {
     final Map<String, String> historySourceAttributes =
         new HashMap<>(sourcePipeParameters.getAttribute());
+    final Map<String, String> nonSourceScopedAttributes = new HashMap<>();
+    historySourceAttributes
+        .keySet()
+        .removeIf(
+            key -> {
+              if (!isNonSourceScopedAttribute(key)) {
+                return false;
+              }
+              nonSourceScopedAttributes.put(key, historySourceAttributes.get(key));
+              return true;
+            });
     final String modeSnapshotKey =
         PipeParameters.KeyReducer.reduce(PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY);
     final Map<String, String> nonSourceModeSnapshotAttributes = new HashMap<>();
@@ -2664,6 +2678,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
     final Map<String, String> historySourceAttributesWithPreservedParameters =
         new HashMap<>(historySourceParameters.getAttribute());
     historySourceAttributesWithPreservedParameters.putAll(nonSourceModeSnapshotAttributes);
+    historySourceAttributesWithPreservedParameters.putAll(nonSourceScopedAttributes);
     return new PipeParameters(historySourceAttributesWithPreservedParameters);
   }
 
