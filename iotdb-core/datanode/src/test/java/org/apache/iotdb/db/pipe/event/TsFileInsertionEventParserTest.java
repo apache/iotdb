@@ -487,6 +487,143 @@ public class TsFileInsertionEventParserTest {
   }
 
   @Test
+  public void testTableParserRestoresBatchDataReservationAfterChunkResizeOutOfMemory()
+      throws Exception {
+    final long originalPipeMaxReaderChunkSize =
+        PipeConfig.getInstance().getPipeMaxReaderChunkSize();
+    CommonDescriptor.getInstance().getConfig().setPipeMaxReaderChunkSize(0);
+
+    try {
+      alignedTsFile = new File("table-batchdata-rollback-after-chunk-oom.tsfile");
+      if (alignedTsFile.exists()) {
+        Assert.assertTrue(alignedTsFile.delete());
+      }
+
+      final List<IMeasurementSchema> schemaList =
+          Arrays.asList(
+              new MeasurementSchema("tag", TSDataType.STRING),
+              new MeasurementSchema("emptyField", TSDataType.INT64),
+              new MeasurementSchema("valueField", TSDataType.INT64));
+      final List<String> columnNameList = Arrays.asList("tag", "emptyField", "valueField");
+      final List<TSDataType> dataTypeList =
+          Arrays.asList(TSDataType.STRING, TSDataType.INT64, TSDataType.INT64);
+      final List<ColumnCategory> columnCategoryList =
+          Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD, ColumnCategory.FIELD);
+      final Tablet tablet =
+          new Tablet(
+              "batchdata_rollback_table", columnNameList, dataTypeList, columnCategoryList, 2);
+      for (int rowIndex = 0; rowIndex < 2; ++rowIndex) {
+        tablet.addTimestamp(rowIndex, rowIndex);
+        tablet.addValue(rowIndex, 0, "tag-value");
+        tablet.addValue("emptyField", rowIndex, null);
+        tablet.addValue(rowIndex, 2, (long) rowIndex);
+      }
+
+      try (final TsFileWriter writer = new TsFileWriter(alignedTsFile)) {
+        writer.registerTableSchema(
+            new TableSchema("batchdata_rollback_table", schemaList, columnCategoryList));
+        writer.writeTable(tablet);
+      }
+
+      try (final TsFileSequenceReader reader =
+          new TsFileSequenceReader(alignedTsFile.getAbsolutePath())) {
+        final Map.Entry<String, TableSchema> tableEntry =
+            reader.getTableSchemaMap().entrySet().iterator().next();
+        final IDeviceID deviceID =
+            new MetadataQuerierByFileImpl(reader)
+                .deviceIterator(
+                    reader.readFileMetadata().getTableMetadataIndexNode(tableEntry.getKey()), null)
+                .next()
+                .getLeft();
+        final AbstractAlignedChunkMetadata alignedChunkMetadata =
+            reader.getAlignedChunkMetadata(deviceID, false).get(0);
+        Assert.assertNull(alignedChunkMetadata.getValueChunkMetadataList().get(0));
+        Assert.assertNotNull(alignedChunkMetadata.getValueChunkMetadataList().get(1));
+      }
+
+      try (final TsFileInsertionEventTableParser parser =
+          new TsFileInsertionEventTableParser(
+              alignedTsFile,
+              new TablePattern(true, null, null),
+              Long.MIN_VALUE,
+              Long.MAX_VALUE,
+              null,
+              null,
+              null,
+              false)) {
+        final AtomicInteger chunkResizeFailures = new AtomicInteger(0);
+        replaceAllocatedTableChunkMemory(
+            parser,
+            new TsFileInsertionEventParserMemoryBlock() {
+              private long usage;
+
+              @Override
+              public long getMemoryUsageInBytes() {
+                return usage;
+              }
+
+              @Override
+              public void forceResize(final long newSizeInBytes) {
+                if (usage > 0
+                    && newSizeInBytes > usage
+                    && chunkResizeFailures.compareAndSet(0, 1)) {
+                  throw new PipeRuntimeOutOfMemoryCriticalException("chunk resize oom");
+                }
+                usage = newSizeInBytes;
+              }
+
+              @Override
+              public void close() {
+                usage = 0;
+              }
+            });
+
+        final AtomicInteger batchDataResizeCalls = new AtomicInteger(0);
+        final AtomicReference<Long> accountedBatchDataBytes = new AtomicReference<>(0L);
+        replaceAllocatedTableBatchDataMemory(
+            parser,
+            new TsFileInsertionEventParserMemoryBlock() {
+              @Override
+              public long getMemoryUsageInBytes() {
+                return accountedBatchDataBytes.get();
+              }
+
+              @Override
+              public void forceResize(final long newSizeInBytes) {
+                if (newSizeInBytes > 0) {
+                  batchDataResizeCalls.incrementAndGet();
+                }
+                accountedBatchDataBytes.set(newSizeInBytes);
+              }
+
+              @Override
+              public void close() {
+                accountedBatchDataBytes.set(0L);
+              }
+            });
+
+        final Iterator<TabletInsertionEvent> iterator = parser.toTabletInsertionEvents().iterator();
+        final PipeException exception = Assert.assertThrows(PipeException.class, iterator::hasNext);
+        Assert.assertTrue(LoadTsFileDataTypeConverter.isMemoryPressureException(exception));
+        Assert.assertEquals(1, chunkResizeFailures.get());
+        Assert.assertTrue(batchDataResizeCalls.get() > 0);
+        Assert.assertEquals(0L, accountedBatchDataBytes.get().longValue());
+
+        Assert.assertTrue(iterator.hasNext());
+        final PipeRawTabletInsertionEvent event = (PipeRawTabletInsertionEvent) iterator.next();
+        final Tablet parsedTablet = event.convertToTablet();
+        Assert.assertEquals(2, parsedTablet.getRowSize());
+        Assert.assertTrue(parsedTablet.isNull(0, 1));
+        event.clearReferenceCount(getClass().getName());
+      }
+    } finally {
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setPipeMaxReaderChunkSize(originalPipeMaxReaderChunkSize);
+    }
+  }
+
+  @Test
   public void testTableParserFlushesPartialColumnBatchAndRetriesBatchDataUnderMemoryPressure()
       throws Exception {
     final int fieldCount = 8;

@@ -442,6 +442,8 @@ public class TsFileInsertionEventTableParserTabletIterator
     dataTypeList.subList(deviceIdSize, dataTypeList.size()).clear();
 
     final int initialOffset = offset;
+    final long initialBatchDataBlockUsage =
+        allocatedMemoryBlockForBatchData.getMemoryUsageInBytes();
     boolean hasSelectedField = fieldSchemaList.isEmpty();
     boolean hasSelectedNonNullChunk = false;
     try {
@@ -538,6 +540,13 @@ public class TsFileInsertionEventTableParserTabletIterator
       try {
         if (allocatedMemoryBlockForChunk.getMemoryUsageInBytes() > timeChunkSize) {
           allocatedMemoryBlockForChunk.forceResize(timeChunkSize);
+        }
+      } catch (final RuntimeException shrinkFailure) {
+        e.addSuppressed(shrinkFailure);
+      }
+      try {
+        if (allocatedMemoryBlockForBatchData.getMemoryUsageInBytes() > initialBatchDataBlockUsage) {
+          allocatedMemoryBlockForBatchData.forceResize(initialBatchDataBlockUsage);
         }
       } catch (final RuntimeException shrinkFailure) {
         e.addSuppressed(shrinkFailure);
