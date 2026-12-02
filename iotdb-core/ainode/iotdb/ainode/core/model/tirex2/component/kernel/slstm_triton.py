@@ -276,22 +276,25 @@ def slstm_triton_fw(
     out_states = torch.empty_like(states)
 
     grid = lambda meta: (triton.cdiv(B, meta["B_BLOCK_SIZE"]) * NH,)
-    slstm_kernel[grid](
-        x,
-        states,
-        weight,
-        bias,
-        cu_seqlens,
-        out,
-        out_states,
-        B,
-        S,
-        triton.next_power_of_2(B),
-        NH,
-        NG,
-        HD,
-        cu_seqlens is not None,
-        resident_weights,
-    )
+    # Triton launches on the current CUDA device, not on the device of the tensors: make it
+    # theirs, as the calling thread's current device may be another GPU
+    with torch.cuda.device(x.device):
+        slstm_kernel[grid](
+            x,
+            states,
+            weight,
+            bias,
+            cu_seqlens,
+            out,
+            out_states,
+            B,
+            S,
+            triton.next_power_of_2(B),
+            NH,
+            NG,
+            HD,
+            cu_seqlens is not None,
+            resident_weights,
+        )
 
     return out, out_states

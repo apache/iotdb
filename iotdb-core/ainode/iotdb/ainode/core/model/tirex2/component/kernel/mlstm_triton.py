@@ -236,7 +236,9 @@ def mlstm_chunkwise_triton(
     # Under autocast, the inputs are cast and the kernel runs without autocast (upstream's custom_fwd).
     if torch.is_autocast_enabled("cuda"):
         q, k, v, i, f = (x.to(autocast_kernel_dtype) for x in (q, k, v, i, f))
-    with torch.autocast("cuda", enabled=False):
+    # Triton launches on the current CUDA device, not on the device of the tensors: make it
+    # theirs, as the calling thread's current device may be another GPU
+    with torch.autocast("cuda", enabled=False), torch.cuda.device(q.device):
         q, k, v, i, f = (x.contiguous() for x in (q, k, v, i, f))
         B, NH, S_pad, DHQK = q.shape
         DHHV = v.shape[-1]

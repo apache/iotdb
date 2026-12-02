@@ -228,6 +228,67 @@ class TiRex2TritonKernelTest(unittest.TestCase):
                 _assert_close(self, a, e, 1e-2, f"forecast of context {n}")
 
 
+HAS_SECOND_TRITON_GPU = (
+    HAS_TRITON_GPU
+    and torch.cuda.device_count() > 1
+    and kernel.use_triton(torch.zeros(1, device="cuda:1"))
+)
+
+
+@unittest.skipUnless(
+    HAS_SECOND_TRITON_GPU,
+    "needs two GPUs of compute capability 8.0 or newer and Triton",
+)
+class TiRex2TritonOtherDeviceTest(unittest.TestCase):
+    """An inference pool on another GPU than its thread's current device: the Triton kernels must
+    run on the device of their inputs, as Triton launches on the current device."""
+
+    def setUp(self):
+        torch.cuda.set_device(0)
+
+    def test_kernels_run_on_the_device_of_their_inputs(self):
+        from iotdb.ainode.core.model.tirex2.component.kernel.mlstm_native import (
+            mlstm_chunkwise_native,
+        )
+        from iotdb.ainode.core.model.tirex2.component.kernel.mlstm_triton import (
+            mlstm_chunkwise_triton,
+        )
+        from iotdb.ainode.core.model.tirex2.component.kernel.slstm_torch import (
+            slstm_torch,
+        )
+        from iotdb.ainode.core.model.tirex2.component.kernel.slstm_triton import (
+            slstm_triton_fw,
+        )
+
+        with torch.no_grad():
+            inputs = _mlstm_inputs(2, 100, "cuda:1", seed=1)
+            actual = mlstm_chunkwise_triton(*inputs)
+            self.assertEqual(actual.device, torch.device("cuda:1"))
+            _assert_close(
+                self, actual, mlstm_chunkwise_native(*inputs), 1e-2, "mLSTM on cuda:1"
+            )
+            inputs = _slstm_inputs(2, 50, "cuda:1", seed=1, zero_states=False)
+            actual_out, actual_states = slstm_triton_fw(*inputs)
+            expected_out, expected_states = slstm_torch(*inputs)
+            _assert_close(
+                self, actual_out, expected_out, 5e-3, "sLSTM output on cuda:1"
+            )
+            _assert_close(
+                self, actual_states, expected_states, 5e-3, "sLSTM states on cuda:1"
+            )
+        self.assertEqual(torch.cuda.current_device(), 0)
+
+    def test_model_forecasts_on_the_second_gpu(self):
+        torch.manual_seed(0)
+        model = TiRex2ForPrediction(**_model_config(128)).eval().to("cuda:1")
+        contexts = _contexts("cuda:1")
+        expected = _forecast(model, contexts, 24, pytorch_kernels=True)
+        actual = _forecast(model, contexts, 24)
+        for n, (a, e) in enumerate(zip(actual, expected)):
+            with self.subTest(context=n):
+                _assert_close(self, a, e, 1e-2, f"forecast of context {n} on cuda:1")
+
+
 @unittest.skipUnless(HAS_CUDA, "needs CUDA")
 class TiRex2CudaTest(unittest.TestCase):
     """The PyTorch kernels on CUDA against the CPU, on any GPU."""
