@@ -921,7 +921,6 @@ public class PipeMemoryManagerTest {
       final PipeMemoryBlock eventBlock =
           manager.forceAllocate("event", 10, PipeMemoryBlockCategory.EVENT, null);
       blocks.add(eventBlock);
-      eventBlock.setPipeOwner("pipe", 1);
 
       final PipeTsFileParserMemoryBlock parserBlock =
           manager.forceAllocateForTsFileParserWithRetry("nested-parser", 100, "test", eventBlock);
@@ -935,6 +934,7 @@ public class PipeMemoryManagerTest {
           manager.forceAllocateForTabletWithRetry("nested-tablet", 200, eventBlock, null);
       blocks.add(tabletBlock);
       blocks.add(manager.forceAllocateChild(tabletBlock, "tablet-child", 30));
+      eventBlock.setPipeOwner("pipe", 1);
 
       Assert.assertEquals(
           130, manager.getUsedMemorySizeInBytesByPipe("pipe", 1, PipeMemoryBlockCategory.PARSER));
@@ -944,6 +944,22 @@ public class PipeMemoryManagerTest {
           0, manager.getUsedMemorySizeInBytesByPipe("pipe", 1, PipeMemoryBlockCategory.EVENT));
     } finally {
       blocks.forEach(PipeMemoryBlock::close);
+    }
+  }
+
+  @Test
+  public void testEventTabletMemoryIsNotReportedAsTablet() {
+    final PipeMemoryManager manager = createTestMemoryManager();
+    final PipeTabletMemoryBlock eventTabletBlock =
+        manager.forceAllocateForTabletWithRetry(
+            "event-tablet", 100, PipeMemoryBlockCategory.EVENT, null, null);
+    try {
+      eventTabletBlock.setPipeOwner("pipe", 1);
+
+      Assert.assertEquals(
+          0, manager.getUsedMemorySizeInBytesByPipe("pipe", 1, PipeMemoryBlockCategory.TABLET));
+    } finally {
+      eventTabletBlock.close();
     }
   }
 

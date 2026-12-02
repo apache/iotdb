@@ -46,6 +46,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongSupplier;
 import java.util.function.LongUnaryOperator;
 
@@ -94,6 +95,9 @@ public class PipeMemoryManager {
   // owner's lifetime. Some parser APIs create temporary zero-sized event blocks that are normally
   // reclaimed by GC rather than explicitly closed.
   private final Set<PipeMemoryBlock> memoryBlocks = Collections.newSetFromMap(new WeakHashMap<>());
+
+  private final Map<PipeIdentity, PipeMemoryUsage> pipeMemoryUsageByIdentity =
+      new ConcurrentHashMap<>();
 
   // Keep blocks with a non-zero direct allocation strongly reachable until the allocation is
   // released. This preserves accounting and parent cascade semantics even though the diagnostic
@@ -1568,7 +1572,8 @@ public class PipeMemoryManager {
     return true;
   }
 
-  private void adjustMemoryUsageHierarchy(final PipeMemoryBlock block, final long delta) {
+  private synchronized void adjustMemoryUsageHierarchy(
+      final PipeMemoryBlock block, final long delta) {
     PipeMemoryBlock current = block;
     while (current != null) {
       current.setMemoryUsageInBytes(safeAdd(current.getMemoryUsageInBytes(), delta));
@@ -1588,6 +1593,27 @@ public class PipeMemoryManager {
     }
     if (block instanceof PipeTsFileMemoryBlock) {
       usedMemorySizeInBytesOfTsFiles = safeAdd(usedMemorySizeInBytesOfTsFiles, delta);
+    }
+    adjustPipeMemoryUsage(block, delta);
+  }
+
+  private void adjustPipeMemoryUsage(final PipeMemoryBlock block, final long delta) {
+    if (delta == 0) {
+      return;
+    }
+    final PipeMemoryBlock.PipeOwner pipeOwner = block.getPipeOwner();
+    final PipeMemoryBlockCategory category = getParserOrTabletMemoryCategory(block);
+    if (pipeOwner == null || category == null) {
+      return;
+    }
+
+    final PipeIdentity pipeIdentity =
+        new PipeIdentity(pipeOwner.getPipeName(), pipeOwner.getCreationTime());
+    final PipeMemoryUsage pipeMemoryUsage =
+        pipeMemoryUsageByIdentity.computeIfAbsent(pipeIdentity, key -> new PipeMemoryUsage());
+    pipeMemoryUsage.adjust(category, delta);
+    if (pipeMemoryUsage.isEmpty()) {
+      pipeMemoryUsageByIdentity.remove(pipeIdentity, pipeMemoryUsage);
     }
   }
 
@@ -1765,40 +1791,52 @@ public class PipeMemoryManager {
     return usedMemorySizeInBytesOfTsFiles;
   }
 
-  public synchronized long getUsedMemorySizeInBytesByPipe(
+  synchronized void updatePipeOwner(
+      final PipeMemoryBlock block, final PipeMemoryBlock.PipeOwner pipeOwner) {
+    final List<PipeMemoryBlock> affectedBlocks = new ArrayList<>();
+    final ArrayDeque<PipeMemoryBlock> pendingBlocks = new ArrayDeque<>();
+    pendingBlocks.add(block);
+    while (!pendingBlocks.isEmpty()) {
+      final PipeMemoryBlock currentBlock = pendingBlocks.removeFirst();
+      affectedBlocks.add(currentBlock);
+      pendingBlocks.addAll(currentBlock.getChildrenSnapshot());
+    }
+
+    for (final PipeMemoryBlock affectedBlock : affectedBlocks) {
+      adjustPipeMemoryUsage(affectedBlock, -getDirectMemoryUsageInBytes(affectedBlock));
+    }
+    block.setPipeOwnerInternal(pipeOwner);
+    for (final PipeMemoryBlock affectedBlock : affectedBlocks) {
+      adjustPipeMemoryUsage(affectedBlock, getDirectMemoryUsageInBytes(affectedBlock));
+    }
+  }
+
+  public long getUsedMemorySizeInBytesByPipe(
       final String pipeName, final long creationTime, final PipeMemoryBlockCategory category) {
     if (category != PipeMemoryBlockCategory.PARSER && category != PipeMemoryBlockCategory.TABLET) {
       return 0;
     }
-    long usedMemorySizeInBytes = 0;
-    for (final PipeMemoryBlock block : memoryBlocks) {
-      if (getParserOrTabletMemoryCategory(block) != category) {
-        continue;
-      }
-      final PipeMemoryBlock.PipeOwner owner = block.getPipeOwner();
-      if (owner != null && owner.matches(pipeName, creationTime)) {
-        usedMemorySizeInBytes = safeAdd(usedMemorySizeInBytes, getDirectMemoryUsageInBytes(block));
-      }
-    }
-    return usedMemorySizeInBytes;
+    final PipeMemoryUsage pipeMemoryUsage =
+        pipeMemoryUsageByIdentity.get(new PipeIdentity(pipeName, creationTime));
+    return pipeMemoryUsage == null ? 0 : pipeMemoryUsage.get(category);
   }
 
   private static PipeMemoryBlockCategory getParserOrTabletMemoryCategory(
       final PipeMemoryBlock block) {
     PipeMemoryBlock currentBlock = block;
     while (currentBlock != null) {
-      if (currentBlock instanceof PipeTsFileParserMemoryBlock) {
-        return PipeMemoryBlockCategory.PARSER;
-      }
-      if (currentBlock instanceof PipeTabletMemoryBlock) {
-        return PipeMemoryBlockCategory.TABLET;
-      }
       switch (currentBlock.getCategory()) {
         case PARSER:
           return PipeMemoryBlockCategory.PARSER;
         case TABLET:
           return PipeMemoryBlockCategory.TABLET;
         case EVENT_CHILD:
+          if (currentBlock instanceof PipeTsFileParserMemoryBlock) {
+            return PipeMemoryBlockCategory.PARSER;
+          }
+          if (currentBlock instanceof PipeTabletMemoryBlock) {
+            return PipeMemoryBlockCategory.TABLET;
+          }
           currentBlock = currentBlock.getParentBlock();
           break;
         default:
@@ -2040,6 +2078,30 @@ public class PipeMemoryManager {
     @Override
     public int hashCode() {
       return Objects.hash(pipeName, creationTime);
+    }
+  }
+
+  private static class PipeMemoryUsage {
+
+    private volatile long parserMemoryUsageInBytes;
+    private volatile long tabletMemoryUsageInBytes;
+
+    private long get(final PipeMemoryBlockCategory category) {
+      return category == PipeMemoryBlockCategory.PARSER
+          ? parserMemoryUsageInBytes
+          : tabletMemoryUsageInBytes;
+    }
+
+    private void adjust(final PipeMemoryBlockCategory category, final long delta) {
+      if (category == PipeMemoryBlockCategory.PARSER) {
+        parserMemoryUsageInBytes = safeAdd(parserMemoryUsageInBytes, delta);
+      } else {
+        tabletMemoryUsageInBytes = safeAdd(tabletMemoryUsageInBytes, delta);
+      }
+    }
+
+    private boolean isEmpty() {
+      return parserMemoryUsageInBytes == 0 && tabletMemoryUsageInBytes == 0;
     }
   }
 

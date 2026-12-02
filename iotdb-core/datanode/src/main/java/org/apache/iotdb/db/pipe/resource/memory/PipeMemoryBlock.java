@@ -187,8 +187,13 @@ public class PipeMemoryBlock implements AutoCloseable {
 
   /** Retains only the pipe identity, without keeping its event or task alive. */
   public PipeMemoryBlock setPipeOwner(final String pipeName, final long creationTime) {
-    pipeOwner = pipeName == null ? null : new PipeOwner(pipeName, creationTime);
+    final PipeOwner newPipeOwner = pipeName == null ? null : new PipeOwner(pipeName, creationTime);
+    pipeMemoryManager.updatePipeOwner(this, newPipeOwner);
     return this;
+  }
+
+  void setPipeOwnerInternal(final PipeOwner pipeOwner) {
+    this.pipeOwner = pipeOwner;
   }
 
   PipeOwner getPipeOwner() {
@@ -209,6 +214,10 @@ public class PipeMemoryBlock implements AutoCloseable {
 
     String getPipeName() {
       return pipeName;
+    }
+
+    long getCreationTime() {
+      return creationTime;
     }
 
     boolean matches(final String pipeName, final long creationTime) {
