@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.commons.pipe.agent.plugin;
 
+import org.apache.iotdb.commons.i18n.UtilMessages;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.agent.plugin.constructor.PipeProcessorConstructor;
 import org.apache.iotdb.commons.pipe.agent.plugin.constructor.PipeSinkConstructor;
@@ -64,6 +65,7 @@ public abstract class PipePluginAgent {
           "path",
           "path.inclusion",
           "path.exclusion",
+          "database",
           "operators",
           "skipif",
           "pattern",
@@ -222,13 +224,15 @@ public abstract class PipePluginAgent {
               final String trimmedKey = key.trim();
               final String normalizedKey = trimmedKey.toLowerCase(Locale.ROOT);
               if (isPluginNameKey(trimmedKey, pluginNameKeys)) {
-                normalizedAttributes.put(
+                putNormalizedAttribute(
+                    normalizedAttributes,
                     normalizedKey,
                     value == null || !builtinPlugin
                         ? value
                         : value.trim().toLowerCase(Locale.ROOT));
               } else if (builtinPlugin) {
-                normalizedAttributes.put(
+                putNormalizedAttribute(
+                    normalizedAttributes,
                     normalizedKey,
                     value == null || shouldPreserveParameterValue(normalizedKey)
                         ? value
@@ -238,6 +242,20 @@ public abstract class PipePluginAgent {
               }
             });
     return new PipeParameters(normalizedAttributes);
+  }
+
+  private static void putNormalizedAttribute(
+      final Map<String, String> normalizedAttributes,
+      final String normalizedKey,
+      final String value) {
+    if (normalizedAttributes.containsKey(normalizedKey)) {
+      throw new PipeException(
+          String.format(
+              UtilMessages
+                  .EXCEPTION_DUPLICATE_PIPE_ATTRIBUTE_KEY_AFTER_TRIMMING_AND_CASE_NORMALIZATION_ARG_2D62A336,
+              normalizedKey));
+    }
+    normalizedAttributes.put(normalizedKey, value);
   }
 
   private static String getPluginName(
