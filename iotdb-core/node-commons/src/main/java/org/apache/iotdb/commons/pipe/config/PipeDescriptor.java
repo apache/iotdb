@@ -49,13 +49,14 @@ public class PipeDescriptor {
 
   public static void loadPipeProps(
       CommonConfig config, TrimProperties properties, boolean isHotModify) throws IOException {
+    CommonConfig defaultConfig = isHotModify ? CommonConfig.createDefaultConfig() : config;
     if (!isHotModify) {
       loadPipeStaticConfig(config, properties);
     }
 
-    loadPipeInternalConfig(config, properties);
+    loadPipeInternalConfig(config, properties, defaultConfig);
 
-    loadPipeExternalConfig(config, properties, isHotModify);
+    loadPipeExternalConfig(config, properties, isHotModify, defaultConfig);
   }
 
   public static void loadPipeStaticConfig(CommonConfig config, TrimProperties properties) {
@@ -268,11 +269,16 @@ public class PipeDescriptor {
   }
 
   public static void loadPipeInternalConfig(CommonConfig config, TrimProperties properties) {
+    loadPipeInternalConfig(config, properties, config);
+  }
+
+  private static void loadPipeInternalConfig(
+      CommonConfig config, TrimProperties properties, CommonConfig defaultConfig) {
     config.setPipeFileReceiverFsyncEnabled(
         database(
             properties,
             "pipe_file_receiver_fsync_enabled",
-            config.getPipeFileReceiverFsyncEnabled(),
+            defaultConfig.getPipeFileReceiverFsyncEnabled(),
             BOOLEAN,
             unrestricted()));
 
@@ -280,35 +286,35 @@ public class PipeDescriptor {
         database(
             properties,
             "pipe_data_structure_tablet_row_size",
-            config.getPipeDataStructureTabletRowSize(),
+            defaultConfig.getPipeDataStructureTabletRowSize(),
             INT,
             nonNegative()));
     config.setPipeDataStructureTabletSizeInBytes(
         database(
             properties,
             "pipe_data_structure_tablet_size_in_bytes",
-            config.getPipeDataStructureTabletSizeInBytes(),
+            defaultConfig.getPipeDataStructureTabletSizeInBytes(),
             INT,
             nonNegative()));
     config.setPipeDataStructureTabletMemoryBlockAllocationRejectThreshold(
         database(
             properties,
             "pipe_data_structure_tablet_memory_block_allocation_reject_threshold",
-            config.getPipeDataStructureTabletMemoryBlockAllocationRejectThreshold(),
+            defaultConfig.getPipeDataStructureTabletMemoryBlockAllocationRejectThreshold(),
             DOUBLE,
             range(0.0, true, 1.0, true)));
     config.setPipeDataStructureTsFileMemoryBlockAllocationRejectThreshold(
         database(
             properties,
             "pipe_data_structure_ts_file_memory_block_allocation_reject_threshold",
-            config.getPipeDataStructureTsFileMemoryBlockAllocationRejectThreshold(),
+            defaultConfig.getPipeDataStructureTsFileMemoryBlockAllocationRejectThreshold(),
             DOUBLE,
             nonNegative()));
     config.setPipeTotalFloatingMemoryProportion(
         database(
             properties,
             "pipe_total_floating_memory_proportion",
-            config.getPipeTotalFloatingMemoryProportion(),
+            defaultConfig.getPipeTotalFloatingMemoryProportion(),
             DOUBLE,
             range(0.0, true, 1.0, true)));
 
@@ -316,70 +322,70 @@ public class PipeDescriptor {
         database(
             properties,
             "pipe_enable_memory_checked",
-            config.isPipeEnableMemoryChecked(),
+            defaultConfig.isPipeEnableMemoryChecked(),
             BOOLEAN,
             unrestricted()));
     config.setPipeInsertNodeQueueMemory(
         database(
             properties,
             "pipe_insert_node_queue_memory",
-            config.getPipeInsertNodeQueueMemory(),
+            defaultConfig.getPipeInsertNodeQueueMemory(),
             LONG,
             nonNegative()));
     config.setPipeTsFileParserMemory(
         database(
             properties,
             "pipe_tsfile_parser_memory",
-            config.getPipeTsFileParserMemory(),
+            defaultConfig.getPipeTsFileParserMemory(),
             LONG,
             nonNegative()));
     config.setPipeTsFileParserInFlightMaxNum(
         database(
             properties,
             "pipe_tsfile_parser_in_flight_max_num",
-            config.getPipeTsFileParserInFlightMaxNum(),
+            defaultConfig.getPipeTsFileParserInFlightMaxNum(),
             INT,
             nonNegative()));
     config.setPipeTsFileParserInFlightMaxNumPerPipeRegion(
         database(
             properties,
             "pipe_tsfile_parser_in_flight_max_num_per_pipe_region",
-            config.getPipeTsFileParserInFlightMaxNumPerPipeRegion(),
+            defaultConfig.getPipeTsFileParserInFlightMaxNumPerPipeRegion(),
             INT,
             nonNegative()));
     config.setPipeSinkBatchMemoryInsertNode(
         database(
             properties,
             "pipe_sink_batch_memory_insert_node",
-            config.getPipeSinkBatchMemoryInsertNode(),
+            defaultConfig.getPipeSinkBatchMemoryInsertNode(),
             LONG,
             nonNegative()));
     config.setPipeSinkBatchMemoryTsFile(
         database(
             properties,
             "pipe_sink_batch_memory_ts_file",
-            config.getPipeSinkBatchMemoryTsFile(),
+            defaultConfig.getPipeSinkBatchMemoryTsFile(),
             LONG,
             nonNegative()));
     config.setPipeSendTsFileReadBuffer(
         database(
             properties,
             "pipe_send_tsfile_read_buffer",
-            config.getPipeSendTsFileReadBuffer(),
+            defaultConfig.getPipeSendTsFileReadBuffer(),
             LONG,
             nonNegative()));
     config.setPipeReservedMemoryPercentage(
         database(
             properties,
             "pipe_reserved_memory_percentage",
-            config.getPipeReservedMemoryPercentage(),
+            defaultConfig.getPipeReservedMemoryPercentage(),
             DOUBLE,
             range(0.0, true, 1.0, true)));
     config.setPipeMinimumReceiverMemory(
         database(
             properties,
             "pipe_minimum_receiver_memory",
-            config.getPipeMinimumReceiverMemory(),
+            defaultConfig.getPipeMinimumReceiverMemory(),
             LONG,
             nonNegative()));
 
@@ -388,63 +394,63 @@ public class PipeDescriptor {
             properties,
             "pipe_realtime_queue_poll_history_threshold",
             "pipe_realtime_queue_poll_tsfile_threshold",
-            config.getPipeRealTimeQueuePollTsFileThreshold(),
+            defaultConfig.getPipeRealTimeQueuePollTsFileThreshold(),
             INT,
             nonNegative()));
     config.setPipeRealTimeQueuePollHistoricalTsFileThreshold(
         database(
             properties,
             "pipe_realtime_queue_poll_historical_tsfile_threshold",
-            config.getPipeRealTimeQueuePollHistoricalTsFileThreshold(),
+            defaultConfig.getPipeRealTimeQueuePollHistoricalTsFileThreshold(),
             INT,
             nonNegative()));
     config.setPipeRealTimeQueueMaxWaitingTsFileSize(
         database(
             properties,
             "pipe_realTime_queue_max_waiting_tsFile_size",
-            config.getPipeRealTimeQueueMaxWaitingTsFileSize(),
+            defaultConfig.getPipeRealTimeQueueMaxWaitingTsFileSize(),
             INT,
             nonNegative()));
     config.setPipeRealtimeForceDowngradingEnabled(
         database(
             properties,
             "pipe_realtime_force_downgrading_enabled",
-            config.getPipeRealtimeForceDowngradingEnabled(),
+            defaultConfig.getPipeRealtimeForceDowngradingEnabled(),
             BOOLEAN,
             unrestricted()));
     config.setPipeRealtimeForceDowngradingProportion(
         database(
             properties,
             "pipe_realtime_force_downgrading_proportion",
-            config.getPipeRealtimeForceDowngradingProportion(),
+            defaultConfig.getPipeRealtimeForceDowngradingProportion(),
             DOUBLE,
             range(0.0, true, 1.0, true)));
     config.setPipeSubtaskExecutorBasicCheckPointIntervalByConsumedEventCount(
         database(
             properties,
             "pipe_subtask_executor_basic_check_point_interval_by_consumed_event_count",
-            config.getPipeSubtaskExecutorBasicCheckPointIntervalByConsumedEventCount(),
+            defaultConfig.getPipeSubtaskExecutorBasicCheckPointIntervalByConsumedEventCount(),
             INT,
             nonNegative()));
     config.setPipeSubtaskExecutorBasicCheckPointIntervalByTimeDuration(
         database(
             properties,
             "pipe_subtask_executor_basic_check_point_interval_by_time_duration",
-            config.getPipeSubtaskExecutorBasicCheckPointIntervalByTimeDuration(),
+            defaultConfig.getPipeSubtaskExecutorBasicCheckPointIntervalByTimeDuration(),
             LONG,
             nonNegative()));
     config.setPipeSubtaskExecutorPendingQueueMaxBlockingTimeMs(
         database(
             properties,
             "pipe_subtask_executor_pending_queue_max_blocking_time_ms",
-            config.getPipeSubtaskExecutorPendingQueueMaxBlockingTimeMs(),
+            defaultConfig.getPipeSubtaskExecutorPendingQueueMaxBlockingTimeMs(),
             LONG,
             nonNegative()));
     config.setPipeRetryLocallyForParallelOrUserConflict(
         database(
             properties,
             "pipe_retry_locally_for_user_conflict",
-            config.isPipeRetryLocallyForParallelOrUserConflict(),
+            defaultConfig.isPipeRetryLocallyForParallelOrUserConflict(),
             BOOLEAN,
             unrestricted()));
 
@@ -452,14 +458,14 @@ public class PipeDescriptor {
         database(
             properties,
             "pipe_sink_subtask_sleep_interval_init_ms",
-            config.getPipeSinkSubtaskSleepIntervalInitMs(),
+            defaultConfig.getPipeSinkSubtaskSleepIntervalInitMs(),
             LONG,
             nonNegative()));
     config.setPipeSinkSubtaskSleepIntervalMaxMs(
         database(
             properties,
             "pipe_sink_subtask_sleep_interval_max_ms",
-            config.getPipeSinkSubtaskSleepIntervalMaxMs(),
+            defaultConfig.getPipeSinkSubtaskSleepIntervalMaxMs(),
             LONG,
             nonNegative()));
 
@@ -468,7 +474,7 @@ public class PipeDescriptor {
             properties,
             "pipe_source_assigner_disruptor_ring_buffer_size",
             "pipe_extractor_assigner_disruptor_ring_buffer_size",
-            config.getPipeSourceAssignerDisruptorRingBufferSize(),
+            defaultConfig.getPipeSourceAssignerDisruptorRingBufferSize(),
             INT,
             positive()));
     config.setPipeSourceAssignerDisruptorRingBufferEntrySizeInBytes( // 1MB
@@ -476,7 +482,7 @@ public class PipeDescriptor {
             properties,
             "pipe_source_assigner_disruptor_ring_buffer_entry_size_in_bytes",
             "pipe_extractor_assigner_disruptor_ring_buffer_entry_size_in_bytes",
-            Math.toIntExact(config.getPipeSourceAssignerDisruptorRingBufferEntrySizeInBytes()),
+            Math.toIntExact(defaultConfig.getPipeSourceAssignerDisruptorRingBufferEntrySizeInBytes()),
             INT,
             nonNegative()));
 
@@ -485,7 +491,7 @@ public class PipeDescriptor {
             properties,
             "pipe_sink_handshake_timeout_ms",
             "pipe_connector_handshake_timeout_ms",
-            (long) config.getPipeSinkHandshakeTimeoutMs(),
+            (long) defaultConfig.getPipeSinkHandshakeTimeoutMs(),
             LONG,
             nonNegative()));
     config.setPipeAirGapSinkTabletTimeoutMs(
@@ -493,7 +499,7 @@ public class PipeDescriptor {
             properties,
             "pipe_air_gap_sink_tablet_timeout_ms",
             "pipe_air_gap_connector_tablet_timeout_ms",
-            (long) config.getPipeAirGapSinkTabletTimeoutMs(),
+            (long) defaultConfig.getPipeAirGapSinkTabletTimeoutMs(),
             LONG,
             nonNegative()));
     config.setPipeSinkReadFileBufferSize(
@@ -501,7 +507,7 @@ public class PipeDescriptor {
             properties,
             "pipe_sink_read_file_buffer_size",
             "pipe_connector_read_file_buffer_size",
-            config.getPipeSinkReadFileBufferSize(),
+            defaultConfig.getPipeSinkReadFileBufferSize(),
             INT,
             nonNegative()));
     config.setIsPipeSinkReadFileBufferMemoryControlEnabled(
@@ -509,7 +515,7 @@ public class PipeDescriptor {
             properties,
             "pipe_sink_read_file_buffer_memory_control",
             "pipe_connector_read_file_buffer_memory_control",
-            config.isPipeSinkReadFileBufferMemoryControlEnabled(),
+            defaultConfig.isPipeSinkReadFileBufferMemoryControlEnabled(),
             BOOLEAN,
             unrestricted()));
     config.setPipeSinkRetryIntervalMs(
@@ -517,7 +523,7 @@ public class PipeDescriptor {
             properties,
             "pipe_sink_retry_interval_ms",
             "pipe_connector_retry_interval_ms",
-            config.getPipeSinkRetryIntervalMs(),
+            defaultConfig.getPipeSinkRetryIntervalMs(),
             LONG,
             nonNegative()));
     config.setPipeSinkRetryLocallyForConnectionError(
@@ -525,7 +531,7 @@ public class PipeDescriptor {
             properties,
             "pipe_sink_retry_locally_for_connection_error",
             "pipe_connector_retry_locally_for_connection_error",
-            config.isPipeSinkRetryLocallyForConnectionError(),
+            defaultConfig.isPipeSinkRetryLocallyForConnectionError(),
             BOOLEAN,
             unrestricted()));
     config.setPipeSinkRPCThriftCompressionEnabled(
@@ -533,7 +539,7 @@ public class PipeDescriptor {
             properties,
             "pipe_sink_rpc_thrift_compression_enabled",
             "pipe_connector_rpc_thrift_compression_enabled",
-            config.isPipeSinkRPCThriftCompressionEnabled(),
+            defaultConfig.isPipeSinkRPCThriftCompressionEnabled(),
             BOOLEAN,
             unrestricted()));
     config.setPipeAsyncSinkMaxRetryExecutionTimeMsPerCall(
@@ -541,7 +547,7 @@ public class PipeDescriptor {
             properties,
             "pipe_async_sink_max_retry_execution_time_ms_per_call",
             "pipe_async_connector_max_retry_execution_time_ms_per_call",
-            config.getPipeAsyncSinkMaxRetryExecutionTimeMsPerCall(),
+            defaultConfig.getPipeAsyncSinkMaxRetryExecutionTimeMsPerCall(),
             LONG,
             nonNegative()));
     config.setPipeAsyncSinkRetryMaxDurationMs(
@@ -549,7 +555,7 @@ public class PipeDescriptor {
             properties,
             "pipe_async_sink_retry_max_duration_ms",
             "pipe_async_connector_retry_max_duration_ms",
-            config.getPipeAsyncSinkRetryMaxDurationMs(),
+            defaultConfig.getPipeAsyncSinkRetryMaxDurationMs(),
             LONG,
             withUnlimited(nonNegative())));
     config.setPipeAsyncSinkRetryProbeIntervalMs(
@@ -557,7 +563,7 @@ public class PipeDescriptor {
             properties,
             "pipe_async_sink_retry_probe_interval_ms",
             "pipe_async_connector_retry_probe_interval_ms",
-            config.getPipeAsyncSinkRetryProbeIntervalMs(),
+            defaultConfig.getPipeAsyncSinkRetryProbeIntervalMs(),
             LONG,
             nonNegative()));
     config.setPipeAsyncSinkForcedRetryTsFileEventQueueSize(
@@ -565,7 +571,7 @@ public class PipeDescriptor {
             properties,
             "pipe_async_sink_forced_retry_tsfile_event_queue_size",
             "pipe_async_connector_forced_retry_tsfile_event_queue_size",
-            config.getPipeAsyncSinkForcedRetryTsFileEventQueueSize(),
+            defaultConfig.getPipeAsyncSinkForcedRetryTsFileEventQueueSize(),
             INT,
             nonNegative()));
     config.setPipeAsyncSinkForcedRetryTabletEventQueueSize(
@@ -573,7 +579,7 @@ public class PipeDescriptor {
             properties,
             "pipe_async_sink_forced_retry_tablet_event_queue_size",
             "pipe_async_connector_forced_retry_tablet_event_queue_size",
-            config.getPipeAsyncSinkForcedRetryTabletEventQueueSize(),
+            defaultConfig.getPipeAsyncSinkForcedRetryTabletEventQueueSize(),
             INT,
             nonNegative()));
     config.setPipeAsyncSinkForcedRetryTotalEventQueueSize(
@@ -581,14 +587,14 @@ public class PipeDescriptor {
             properties,
             "pipe_async_sink_forced_retry_total_event_queue_size",
             "pipe_async_connector_forced_retry_total_event_queue_size",
-            config.getPipeAsyncSinkForcedRetryTotalEventQueueSize(),
+            defaultConfig.getPipeAsyncSinkForcedRetryTotalEventQueueSize(),
             INT,
             nonNegative()));
     config.setRateLimiterHotReloadCheckIntervalMs(
         database(
             properties,
             "rate_limiter_hot_reload_check_interval_ms",
-            config.getRateLimiterHotReloadCheckIntervalMs(),
+            defaultConfig.getRateLimiterHotReloadCheckIntervalMs(),
             INT,
             nonNegative()));
 
@@ -597,7 +603,7 @@ public class PipeDescriptor {
             properties,
             "pipe_sink_request_slice_threshold_bytes",
             "pipe_connector_request_slice_threshold_bytes",
-            config.getPipeSinkRequestSliceThresholdBytes(),
+            defaultConfig.getPipeSinkRequestSliceThresholdBytes(),
             INT,
             nonNegative()));
 
@@ -605,42 +611,42 @@ public class PipeDescriptor {
         database(
             properties,
             "pipe_receiver_login_periodic_verification_interval_ms",
-            config.getPipeReceiverLoginPeriodicVerificationIntervalMs(),
+            defaultConfig.getPipeReceiverLoginPeriodicVerificationIntervalMs(),
             LONG,
             withUnlimited(nonNegative())));
     config.setPipeReceiverActualToEstimatedMemoryRatio(
         database(
             properties,
             "pipe_receiver_actual_to_estimated_memory_ratio",
-            config.getPipeReceiverActualToEstimatedMemoryRatio(),
+            defaultConfig.getPipeReceiverActualToEstimatedMemoryRatio(),
             DOUBLE,
             nonNegative()));
     config.setPipeReceiverReqDecompressedMaxLengthInBytes(
         database(
             properties,
             "pipe_receiver_req_decompressed_max_length_in_bytes",
-            config.getPipeReceiverReqDecompressedMaxLengthInBytes(),
+            defaultConfig.getPipeReceiverReqDecompressedMaxLengthInBytes(),
             INT,
             nonNegative()));
     config.setPipeAirGapReceiverMaxPayloadSizeInBytes(
         database(
             properties,
             "pipe_air_gap_receiver_max_payload_size_in_bytes",
-            config.getPipeAirGapReceiverMaxPayloadSizeInBytes(),
+            defaultConfig.getPipeAirGapReceiverMaxPayloadSizeInBytes(),
             INT,
             nonNegative()));
     config.setPipeAirGapReceiverUdpSocketBufferSizeInBytes(
         database(
             properties,
             "pipe_air_gap_receiver_udp_socket_buffer_size_in_bytes",
-            config.getPipeAirGapReceiverUdpSocketBufferSizeInBytes(),
+            defaultConfig.getPipeAirGapReceiverUdpSocketBufferSizeInBytes(),
             INT,
             nonNegative()));
     config.setPipeReceiverLoadConversionEnabled(
         database(
             properties,
             "pipe_receiver_load_conversion_enabled",
-            config.isPipeReceiverLoadConversionEnabled(),
+            defaultConfig.isPipeReceiverLoadConversionEnabled(),
             BOOLEAN,
             unrestricted()));
     config.setLoggerPeriodicalLogMinIntervalSeconds(
@@ -648,7 +654,7 @@ public class PipeDescriptor {
             properties,
             "logger_periodical_log_min_interval_seconds",
             "pipe_periodical_log_min_interval_seconds",
-            config.getLoggerPeriodicalLogMinIntervalSeconds(),
+            defaultConfig.getLoggerPeriodicalLogMinIntervalSeconds(),
             LONG,
             nonNegative()));
     config.setLoggerCacheMaxSizeInBytes(
@@ -656,7 +662,7 @@ public class PipeDescriptor {
             properties,
             "logger_cache_max_size_in_bytes",
             "pipe_logger_cache_max_size_in_bytes",
-            config.getLoggerCacheMaxSizeInBytes(),
+            defaultConfig.getLoggerCacheMaxSizeInBytes(),
             LONG,
             nonNegative()));
 
@@ -664,56 +670,56 @@ public class PipeDescriptor {
         database(
             properties,
             "pipe_memory_allocate_max_retries",
-            config.getPipeMemoryAllocateMaxRetries(),
+            defaultConfig.getPipeMemoryAllocateMaxRetries(),
             INT,
             nonNegative()));
     config.setPipeMemoryAllocateRetryIntervalInMs(
         database(
             properties,
             "pipe_memory_allocate_retry_interval_in_ms",
-            config.getPipeMemoryAllocateRetryIntervalInMs(),
+            defaultConfig.getPipeMemoryAllocateRetryIntervalInMs(),
             LONG,
             nonNegative()));
     config.setPipeMemoryAllocateMinSizeInBytes(
         database(
             properties,
             "pipe_memory_allocate_min_size_in_bytes",
-            config.getPipeMemoryAllocateMinSizeInBytes(),
+            defaultConfig.getPipeMemoryAllocateMinSizeInBytes(),
             LONG,
             nonNegative()));
     config.setPipeMemoryAllocateForTsFileSequenceReaderInBytes(
         database(
             properties,
             "pipe_memory_allocate_for_tsfile_sequence_reader_in_bytes",
-            config.getPipeMemoryAllocateForTsFileSequenceReaderInBytes(),
+            defaultConfig.getPipeMemoryAllocateForTsFileSequenceReaderInBytes(),
             LONG,
             nonNegative()));
     config.setPipeMemoryExpanderIntervalSeconds(
         database(
             properties,
             "pipe_memory_expander_interval_seconds",
-            config.getPipeMemoryExpanderIntervalSeconds(),
+            defaultConfig.getPipeMemoryExpanderIntervalSeconds(),
             LONG,
             nonNegative()));
     config.setPipeCheckMemoryEnoughIntervalMs(
         database(
             properties,
             "pipe_check_memory_enough_interval_ms",
-            config.getPipeCheckMemoryEnoughIntervalMs(),
+            defaultConfig.getPipeCheckMemoryEnoughIntervalMs(),
             LONG,
             nonNegative()));
     config.setPipeLeaderCacheMemoryUsagePercentage(
         database(
             properties,
             "pipe_leader_cache_memory_usage_percentage",
-            config.getPipeLeaderCacheMemoryUsagePercentage(),
+            defaultConfig.getPipeLeaderCacheMemoryUsagePercentage(),
             FLOAT,
             range(0.0f, true, 1.0f, true)));
     config.setPipeMaxReaderChunkSize(
         database(
             properties,
             "pipe_max_reader_chunk_size",
-            config.getPipeMaxReaderChunkSize(),
+            defaultConfig.getPipeMaxReaderChunkSize(),
             LONG,
             nonNegative()));
 
@@ -721,21 +727,21 @@ public class PipeDescriptor {
         database(
             properties,
             "pipe_transfer_tsfile_sync",
-            config.getPipeTransferTsFileSync(),
+            defaultConfig.getPipeTransferTsFileSync(),
             BOOLEAN,
             unrestricted()));
     config.setPipeCheckAllSyncClientLiveTimeIntervalMs(
         database(
             properties,
             "pipe_check_all_sync_client_live_time_interval_ms",
-            config.getPipeCheckAllSyncClientLiveTimeIntervalMs(),
+            defaultConfig.getPipeCheckAllSyncClientLiveTimeIntervalMs(),
             LONG,
             nonNegative()));
     config.setPipeTsFileResourceSegmentLockNum(
         database(
             properties,
             "pipe_tsfile_resource_segment_lock_num",
-            config.getPipeTsFileResourceSegmentLockNum(),
+            defaultConfig.getPipeTsFileResourceSegmentLockNum(),
             INT,
             withUnlimited(positive())));
 
@@ -743,7 +749,7 @@ public class PipeDescriptor {
         database(
             properties,
             "pipe_remaining_time_commit_rate_auto_switch_seconds",
-            config.getPipeRemainingTimeCommitRateAutoSwitchSeconds(),
+            defaultConfig.getPipeRemainingTimeCommitRateAutoSwitchSeconds(),
             LONG,
             withUnlimited(nonNegative())));
 
@@ -751,7 +757,7 @@ public class PipeDescriptor {
         database(
             properties,
             "pipe_tsfile_scan_parsing_threshold",
-            config.getPipeTsFileScanParsingThreshold(),
+            defaultConfig.getPipeTsFileScanParsingThreshold(),
             DOUBLE,
             range(0.0, true, 1.0, true)));
 
@@ -759,7 +765,7 @@ public class PipeDescriptor {
         database(
             properties,
             "pipe_dynamic_memory_history_weight",
-            config.getPipeDynamicMemoryHistoryWeight(),
+            defaultConfig.getPipeDynamicMemoryHistoryWeight(),
             DOUBLE,
             range(0.0, true, 1.0, true)));
 
@@ -767,7 +773,7 @@ public class PipeDescriptor {
         database(
             properties,
             "pipe_dynamic_memory_adjustment_threshold",
-            config.getPipeDynamicMemoryAdjustmentThreshold(),
+            defaultConfig.getPipeDynamicMemoryAdjustmentThreshold(),
             DOUBLE,
             range(0.0, true, 1.0, true)));
 
@@ -775,7 +781,7 @@ public class PipeDescriptor {
         database(
             properties,
             "pipe_threshold_allocation_strategy_maximum_memory_increment_ratio",
-            config.getPipeThresholdAllocationStrategyMaximumMemoryIncrementRatio(),
+            defaultConfig.getPipeThresholdAllocationStrategyMaximumMemoryIncrementRatio(),
             DOUBLE,
             range(0.0, true, 1.0, true)));
 
@@ -783,7 +789,7 @@ public class PipeDescriptor {
         database(
             properties,
             "pipe_threshold_allocation_strategy_low_usage_threshold",
-            config.getPipeThresholdAllocationStrategyLowUsageThreshold(),
+            defaultConfig.getPipeThresholdAllocationStrategyLowUsageThreshold(),
             DOUBLE,
             range(0.0, true, 1.0, true)));
 
@@ -791,7 +797,7 @@ public class PipeDescriptor {
         database(
             properties,
             "pipe_threshold_allocation_strategy_high_usage_threshold",
-            config.getPipeThresholdAllocationStrategyFixedMemoryHighUsageThreshold(),
+            defaultConfig.getPipeThresholdAllocationStrategyFixedMemoryHighUsageThreshold(),
             DOUBLE,
             nonNegative()));
 
@@ -799,7 +805,7 @@ public class PipeDescriptor {
         database(
             properties,
             "pipe_max_wait_finish_time",
-            config.getPipeMaxWaitFinishTime(),
+            defaultConfig.getPipeMaxWaitFinishTime(),
             LONG,
             nonNegative()));
 
@@ -807,13 +813,23 @@ public class PipeDescriptor {
         database(
             properties,
             "pipe_auto_split_full_enabled",
-            config.getPipeAutoSplitFullEnabled(),
+            defaultConfig.getPipeAutoSplitFullEnabled(),
             BOOLEAN,
             unrestricted()));
   }
 
   public static void loadPipeExternalConfig(
       CommonConfig config, TrimProperties properties, boolean isHotModify) throws IOException {
+    CommonConfig defaultConfig = isHotModify ? CommonConfig.createDefaultConfig() : config;
+    loadPipeExternalConfig(config, properties, isHotModify, defaultConfig);
+  }
+
+  private static void loadPipeExternalConfig(
+      CommonConfig config,
+      TrimProperties properties,
+      boolean isHotModify,
+      CommonConfig defaultConfig)
+      throws IOException {
     loadExternal(
         properties,
         isHotModify,
@@ -821,7 +837,7 @@ public class PipeDescriptor {
         "pipe_connector_timeout_ms",
         new ConfigValidation.Definition<>(
             LONG, (long) config.getPipeSinkTransferTimeoutMs(), positive()),
-        config::setPipeSinkTransferTimeoutMs);
+        config::setPipeSinkTransferTimeoutMs, false);
     loadExternal(
         properties,
         isHotModify,
@@ -829,7 +845,7 @@ public class PipeDescriptor {
         "pipe_async_connector_selector_number",
         new ConfigValidation.Definition<>(
             INT, config.getPipeAsyncSinkSelectorNumber(), unrestricted()),
-        config::setPipeAsyncSinkSelectorNumber);
+        config::setPipeAsyncSinkSelectorNumber, false);
     loadExternal(
         properties,
         isHotModify,
@@ -837,31 +853,31 @@ public class PipeDescriptor {
         "pipe_async_connector_max_client_number",
         new ConfigValidation.Definition<>(
             INT, config.getPipeAsyncSinkMaxClientNumber(), unrestricted()),
-        config::setPipeAsyncSinkMaxClientNumber);
+        config::setPipeAsyncSinkMaxClientNumber, false);
     loadExternal(
         properties,
         isHotModify,
         "pipe_sink_max_tsfile_client_number",
         "pipe_async_connector_max_tsfile_client_number",
         new ConfigValidation.Definition<>(
-            INT, config.getPipeAsyncSinkMaxTsFileClientNumber(), unrestricted()),
-        config::setPipeAsyncSinkMaxTsFileClientNumber);
+            INT, defaultConfig.getPipeAsyncSinkMaxTsFileClientNumber(), unrestricted()),
+        config::setPipeAsyncSinkMaxTsFileClientNumber, true);
     loadExternal(
         properties,
         isHotModify,
         "pipe_send_tsfile_rate_limit_bytes_per_second",
         null,
         new ConfigValidation.Definition<>(
-            DOUBLE, config.getPipeSendTsFileRateLimitBytesPerSecond(), unrestricted()),
-        config::setPipeSendTsFileRateLimitBytesPerSecond);
+            DOUBLE, defaultConfig.getPipeSendTsFileRateLimitBytesPerSecond(), unrestricted()),
+        config::setPipeSendTsFileRateLimitBytesPerSecond, true);
     loadExternal(
         properties,
         isHotModify,
         "pipe_all_sinks_rate_limit_bytes_per_second",
         null,
         new ConfigValidation.Definition<>(
-            DOUBLE, config.getPipeAllSinksRateLimitBytesPerSecond(), unrestricted()),
-        config::setPipeAllSinksRateLimitBytesPerSecond);
+            DOUBLE, defaultConfig.getPipeAllSinksRateLimitBytesPerSecond(), unrestricted()),
+        config::setPipeAllSinksRateLimitBytesPerSecond, true);
     loadExternal(
         properties,
         isHotModify,
@@ -869,7 +885,7 @@ public class PipeDescriptor {
         null,
         new ConfigValidation.Definition<>(
             BOOLEAN, config.isPrintLogWhenEncounterException(), unrestricted()),
-        config::setPrintLogWhenEncounterException);
+        config::setPrintLogWhenEncounterException, false);
   }
 
   private static <T> void loadExternal(
@@ -878,11 +894,12 @@ public class PipeDescriptor {
       final String key,
       final String legacyKey,
       final ConfigValidation.Definition<T> definition,
-      final Consumer<T> setter)
+      final Consumer<T> setter,
+      final boolean resetToDefaultWhenMissing)
       throws IOException {
     final String value = properties.getProperty(key, null);
     final String legacyValue = legacyKey == null ? null : properties.getProperty(legacyKey, null);
-    if (value == null && legacyValue == null) {
+    if (value == null && legacyValue == null && !resetToDefaultWhenMissing) {
       return;
     }
     String defaultValue =

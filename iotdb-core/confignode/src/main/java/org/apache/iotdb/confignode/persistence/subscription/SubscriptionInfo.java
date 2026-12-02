@@ -624,10 +624,10 @@ public class SubscriptionInfo implements SnapshotProcessor {
     throw new SubscriptionException(exceptionMessage);
   }
 
-  private void validateDuplicateTopicAttributes(final TopicConfig topicConfig)
+  private void validateDuplicateTopicAttributes(final Map<String, String> attributes)
       throws SubscriptionException {
     final Set<String> seenKeys = new HashSet<>();
-    for (final String key : topicConfig.getAttribute().keySet()) {
+    for (final String key : attributes.keySet()) {
       if (Objects.isNull(key)) {
         continue;
       }

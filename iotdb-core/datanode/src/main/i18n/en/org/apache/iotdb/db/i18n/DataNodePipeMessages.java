@@ -311,7 +311,7 @@ public final class DataNodePipeMessages {
       "Failed to discard events of pipe {} in connector subtask {}.";
   public static final String PIPE_META_NOT_FOUND = "Pipe meta not found: ";
   public static final String PIPE_SINK_SUBTASKS_WITH_ATTRIBUTES_IS_BOUNDED =
-      "Pipe sink subtasks with attributes {} is bounded with sinkExecutor {} and "
+      "Pipe sink subtasks of type {} are bounded with sinkExecutor {} and "
           + "callbackExecutor {}.";
   public static final String PIPE_SINK_SUBTASK_CLOSE_OPERATION_STILL_RUNNING =
       "is still running";

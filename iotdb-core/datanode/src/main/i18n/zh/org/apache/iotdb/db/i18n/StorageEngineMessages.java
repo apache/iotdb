@@ -918,6 +918,11 @@ public final class StorageEngineMessages {
       "无法恢复 unsealed TsFile {}，跳过该文件。";
   public static final String STORAGE_LOG_REMOTE_REQUEST_CONFIG_NODE_FAILED_THAT_JUDGMENT_IF_TABLE_25FE3602 =
       "向 ConfigNode 远程请求判断表是否存在失败，发生异常：{}";
+  public static final String EXCEPTION_FAILED_TO_DESCRIBE_TABLE_ARG_ARG_FROM_CONFIGNODE_BFBC7FBC =
+      "从 ConfigNode 获取表 %s.%s 的描述失败";
+  public static final String
+      EXCEPTION_FAILED_TO_OBTAIN_A_STABLE_TABLE_SCHEMA_FOR_TSFILE_REGISTRATION_24F0C44B =
+          "无法为 TsFile 注册获取稳定的表 schema";
   public static final String STORAGE_LOG_DUE_TSTABLE_IS_NULL_TABLE_SCHEMA_CAN_T_BE_GOT_LEADER_NODE_C3EF524D =
       "由于 tsTable 为 null，无法获取表 schema，leader 节点发生特殊情况，需要处理。";
   public static final String STORAGE_LOG_DISK_SPACE_IS_INSUFFICIENT_WHEN_CREATING_TSFILE_PROCESSOR_4032BAF0 =

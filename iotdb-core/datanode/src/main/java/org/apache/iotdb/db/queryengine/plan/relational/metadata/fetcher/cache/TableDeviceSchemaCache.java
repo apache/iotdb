@@ -57,6 +57,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.ThreadSafe;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -65,8 +66,9 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
-import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.apache.iotdb.commons.conf.IoTDBConstant.ONE_LEVEL_PATH_WILDCARD;
 
@@ -90,6 +92,9 @@ import static org.apache.iotdb.commons.conf.IoTDBConstant.ONE_LEVEL_PATH_WILDCAR
  */
 @ThreadSafe
 public class TableDeviceSchemaCache {
+
+  // Table device patterns start with root.database.table.
+  private static final int FIRST_TAG_NODE_INDEX = 3;
 
   private static final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
   private static final DataNodeMemoryConfig memoryConfig =
@@ -730,37 +735,40 @@ public class TableDeviceSchemaCache {
     readWriteLock.writeLock().lock();
     try {
       final TableId firstKey = new TableId(database, tableName);
-      if (patterns.isEmpty()) {
+      if (patterns.isEmpty() || patterns.get(0).getNodeLength() == FIRST_TAG_NODE_INDEX) {
         dualKeyCache.invalidate(firstKey);
-      } else {
-        final List<PartialPath> multiMatchList =
-            patterns.stream()
-                .filter(
-                    idFilter -> {
-                      if (!idFilter.hasWildcard()) {
-                        final IDeviceID deviceId =
-                            IDeviceID.Factory.DEFAULT_FACTORY.create(
-                                Arrays.copyOfRange(
-                                    idFilter.getNodes(), 2, idFilter.getNodeLength()));
-                        dualKeyCache.invalidate(firstKey, deviceId);
-                        return false;
-                      }
-                      return true;
-                    })
-                .collect(Collectors.toList());
+        return;
+      }
 
+      final List<Predicate<IDeviceID>> matchers = new ArrayList<>();
+      for (final PartialPath pattern : patterns) {
+        if (!pattern.hasWildcard()) {
+          final IDeviceID deviceId =
+              IDeviceID.Factory.DEFAULT_FACTORY.create(
+                  Arrays.copyOfRange(pattern.getNodes(), 2, pattern.getNodeLength()));
+          dualKeyCache.invalidate(firstKey, deviceId);
+          continue;
+        }
+
+        final ExtendedPartialPath path = (ExtendedPartialPath) pattern;
+        final int[] constrainedNodes =
+            IntStream.range(FIRST_TAG_NODE_INDEX, path.getNodeLength())
+                .filter(i -> !path.isUnconstrainedWildcard(i))
+                .toArray();
+        if (constrainedNodes.length == 0) {
+          dualKeyCache.invalidate(firstKey);
+          return;
+        }
+        matchers.add(deviceId -> matchesDeviceTags(path, constrainedNodes, deviceId));
+      }
+
+      if (!matchers.isEmpty()) {
         dualKeyCache.invalidate(
             firstKey,
             deviceId -> {
-              final String[] segments = (String[]) deviceId.getSegments();
-              for (int i = 1; i < segments.length; ++i) {
-                for (final PartialPath path : multiMatchList) {
-                  final int pathIndex = i + 2;
-                  if (path.getNodes()[pathIndex].equals(segments[i])
-                      || path.getNodes()[pathIndex].equals(ONE_LEVEL_PATH_WILDCARD)
-                          && ((ExtendedPartialPath) path).match(pathIndex, segments[i])) {
-                    return true;
-                  }
+              for (final Predicate<IDeviceID> matcher : matchers) {
+                if (matcher.test(deviceId)) {
+                  return true;
                 }
               }
               return false;
@@ -769,6 +777,23 @@ public class TableDeviceSchemaCache {
     } finally {
       readWriteLock.writeLock().unlock();
     }
+  }
+
+  private static boolean matchesDeviceTags(
+      final ExtendedPartialPath path, final int[] constrainedNodes, final IDeviceID deviceId) {
+    // Device IDs start with the table and omit trailing null TAGs, which segment() returns as null.
+    for (final int i : constrainedNodes) {
+      final String tag = (String) deviceId.segment(i - 2);
+      final String patternNode = path.getNodes()[i];
+      final boolean matches =
+          ONE_LEVEL_PATH_WILDCARD.equals(patternNode)
+              ? path.match(i, tag)
+              : Objects.equals(patternNode, tag);
+      if (!matches) {
+        return false;
+      }
+    }
+    return true;
   }
 
   @TableModel

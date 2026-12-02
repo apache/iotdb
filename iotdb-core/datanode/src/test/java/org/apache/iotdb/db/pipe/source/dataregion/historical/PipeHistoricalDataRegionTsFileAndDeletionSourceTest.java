@@ -636,6 +636,10 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
             cause = cause.getCause();
           }
           Assert.assertTrue(cause instanceof PipeException);
+          final String message = cause.getMessage();
+          Assert.assertNotNull(message);
+          Assert.assertTrue(message.contains(pipeName));
+          Assert.assertFalse(message.contains("{}"));
         }
         failPathResolution.set(false);
       } else {
@@ -1161,6 +1165,62 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
     } finally {
       FileUtils.deleteFileOrDirectory(tempDir);
     }
+  }
+
+  @Test
+  public void testPendingTsFileInsertionCountExcludesProgressReportResources() throws Exception {
+    final TestablePipeHistoricalDataRegionTsFileAndDeletionSource source =
+        new TestablePipeHistoricalDataRegionTsFileAndDeletionSource();
+    final Event expectedEvent = new Event() {};
+    final File tempDir = Files.createTempDirectory("pipeHistoricalPendingTsFileCount").toFile();
+
+    try {
+      final TsFileResource progressReportResource =
+          createTsFileResource(tempDir, "progress.tsfile");
+      final TsFileResource skippedInsertionResource =
+          createTsFileResource(tempDir, "skippedInsertion.tsfile");
+      final TsFileResource insertionResource = createTsFileResource(tempDir, "insertion.tsfile");
+      final List<PersistentResource> pendingResources =
+          Arrays.asList(skippedInsertionResource, progressReportResource, insertionResource);
+      final Map<TsFileResource, Set<String>> insertionCandidates = new HashMap<>();
+      insertionCandidates.put(skippedInsertionResource, Collections.emptySet());
+      insertionCandidates.put(insertionResource, Collections.emptySet());
+
+      source.setSkippedTsFilePaths(skippedInsertionResource.getTsFilePath());
+      source.setProgressReportTsFilePaths(progressReportResource.getTsFilePath());
+      source.setSuppliedEvent(expectedEvent);
+      setPrivateField(source, "hasBeenStarted", true);
+      setPrivateField(source, "pendingQueue", new ArrayDeque<>(pendingResources));
+      setPrivateField(source, "filteredTsFileResources2TableNames", insertionCandidates);
+      setPrivateField(
+          source,
+          "pendingTsFileInsertionEventCount",
+          PipeHistoricalDataRegionTsFileAndDeletionSource.countPendingTsFileInsertionEvents(
+              pendingResources, insertionCandidates.keySet()));
+
+      Assert.assertEquals(2, source.getPendingTsFileInsertionEventCount());
+      Assert.assertTrue(source.supply() instanceof ProgressReportEvent);
+      Assert.assertEquals(1, source.getPendingTsFileInsertionEventCount());
+      Assert.assertTrue(source.supply() instanceof ProgressReportEvent);
+      Assert.assertEquals(1, source.getPendingTsFileInsertionEventCount());
+      Assert.assertSame(expectedEvent, source.supply());
+      Assert.assertEquals(0, source.getPendingTsFileInsertionEventCount());
+    } finally {
+      FileUtils.deleteFileOrDirectory(tempDir);
+    }
+  }
+
+  @Test
+  public void testCloseClearsPendingTsFileInsertionCount() throws Exception {
+    final TestablePipeHistoricalDataRegionTsFileAndDeletionSource source =
+        new TestablePipeHistoricalDataRegionTsFileAndDeletionSource();
+    setPrivateField(source, "pendingQueue", new ArrayDeque<PersistentResource>());
+    setPrivateField(source, "pendingTsFileInsertionEventCount", 1);
+    setPrivateField(source, "isTerminateSignalSent", true);
+
+    source.close();
+
+    Assert.assertEquals(0, source.getPendingTsFileInsertionEventCount());
   }
 
   @Test
@@ -2121,6 +2181,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
       extends PipeHistoricalDataRegionTsFileAndDeletionSource {
 
     private final Set<String> skippedTsFilePaths = new HashSet<>();
+    private final Set<String> progressReportTsFilePaths = new HashSet<>();
     private final List<String> consumedSkippedTsFilePaths = new ArrayList<>();
     private final List<String> suppliedTsFiles = new ArrayList<>();
     private Event suppliedEvent;
@@ -2130,6 +2191,11 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
     private void setSkippedTsFilePaths(final String... skippedTsFilePaths) {
       this.skippedTsFilePaths.clear();
       this.skippedTsFilePaths.addAll(Arrays.asList(skippedTsFilePaths));
+    }
+
+    private void setProgressReportTsFilePaths(final String... progressReportTsFilePaths) {
+      this.progressReportTsFilePaths.clear();
+      this.progressReportTsFilePaths.addAll(Arrays.asList(progressReportTsFilePaths));
     }
 
     private List<String> getConsumedSkippedTsFilePaths() {
@@ -2174,6 +2240,9 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
 
     @Override
     protected Event supplyTsFileEvent(final TsFileResource resource) {
+      if (progressReportTsFilePaths.contains(resource.getTsFilePath())) {
+        return super.supplyTsFileEvent(resource);
+      }
       suppliedTsFiles.add(resource.getTsFilePath());
       if (remainingFailureCount > 0) {
         remainingFailureCount--;

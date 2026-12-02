@@ -90,11 +90,6 @@ public class ImportSchemaTree extends AbstractImportSchema {
   }
 
   @Override
-  protected Runnable getAsyncImportRunnable() {
-    return new ImportSchemaTree();
-  }
-
-  @Override
   protected void importSchemaFromSqlFile(File file) {
     throw new UnsupportedOperationException(CliMessages.NOT_SUPPORTED_YET);
   }

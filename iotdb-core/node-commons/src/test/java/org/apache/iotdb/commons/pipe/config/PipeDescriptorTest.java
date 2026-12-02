@@ -134,4 +134,83 @@ public class PipeDescriptorTest {
     Assert.assertEquals(
         originalSenderEndPointsCacheInMs, config.getTwoStageAggregateSenderEndPointsCacheInMs());
   }
+
+  @Test
+  public void testPipeSendTsFileRateLimitKeepsDefaultOnInitialLoad() throws Exception {
+    final CommonConfig isolatedConfig = CommonConfig.createDefaultConfig();
+
+    PipeDescriptor.loadPipeProps(isolatedConfig, new TrimProperties(), false);
+
+    Assert.assertEquals(
+        32 * 1024 * 1024, isolatedConfig.getPipeSendTsFileRateLimitBytesPerSecond(), 0.0);
+  }
+
+  @Test
+  public void testPipeSendTsFileRateLimitUsesExplicitValueOnHotReload() throws Exception {
+    final CommonConfig isolatedConfig = CommonConfig.createDefaultConfig();
+    final TrimProperties properties = new TrimProperties();
+    properties.setProperty("pipe_send_tsfile_rate_limit_bytes_per_second", "1234");
+
+    PipeDescriptor.loadPipeProps(isolatedConfig, properties, true);
+
+    Assert.assertEquals(1234, isolatedConfig.getPipeSendTsFileRateLimitBytesPerSecond(), 0.0);
+  }
+
+  @Test
+  public void testHiddenPipeConfigsResetToDefaultsWhenMissingOnHotReload() throws Exception {
+    final CommonConfig isolatedConfig = CommonConfig.createDefaultConfig();
+    final CommonConfig defaultConfig = CommonConfig.createDefaultConfig();
+
+    isolatedConfig.setPipeSendTsFileRateLimitBytesPerSecond(1);
+    isolatedConfig.setPipeDataStructureTabletRowSize(
+        defaultConfig.getPipeDataStructureTabletRowSize() + 1);
+    isolatedConfig.setPipeAsyncSinkMaxTsFileClientNumber(
+        defaultConfig.getPipeAsyncSinkMaxTsFileClientNumber() + 1);
+    isolatedConfig.setPipeTsFileParserInFlightMaxNum(
+        defaultConfig.getPipeTsFileParserInFlightMaxNum() + 1);
+    isolatedConfig.setPipeTsFileParserInFlightMaxNumPerPipeRegion(
+        defaultConfig.getPipeTsFileParserInFlightMaxNumPerPipeRegion() + 1);
+    isolatedConfig.setPipeAsyncSinkRetryMaxDurationMs(
+        defaultConfig.getPipeAsyncSinkRetryMaxDurationMs() + 1);
+    isolatedConfig.setPipeAsyncSinkRetryProbeIntervalMs(
+        defaultConfig.getPipeAsyncSinkRetryProbeIntervalMs() + 1);
+    isolatedConfig.setPipeAirGapReceiverUdpSocketBufferSizeInBytes(
+        defaultConfig.getPipeAirGapReceiverUdpSocketBufferSizeInBytes() + 1);
+    isolatedConfig.setPipeAllSinksRateLimitBytesPerSecond(1234);
+    isolatedConfig.setLoggerPeriodicalLogMinIntervalSeconds(123);
+    isolatedConfig.setLoggerCacheMaxSizeInBytes(456);
+    isolatedConfig.setPrintLogWhenEncounterException(true);
+
+    PipeDescriptor.loadPipeProps(isolatedConfig, new TrimProperties(), true);
+
+    Assert.assertEquals(
+        defaultConfig.getPipeSendTsFileRateLimitBytesPerSecond(),
+        isolatedConfig.getPipeSendTsFileRateLimitBytesPerSecond(),
+        0.0);
+    Assert.assertEquals(
+        defaultConfig.getPipeDataStructureTabletRowSize(),
+        isolatedConfig.getPipeDataStructureTabletRowSize());
+    Assert.assertEquals(
+        defaultConfig.getPipeAsyncSinkMaxTsFileClientNumber(),
+        isolatedConfig.getPipeAsyncSinkMaxTsFileClientNumber());
+    Assert.assertEquals(
+        defaultConfig.getPipeTsFileParserInFlightMaxNum(),
+        isolatedConfig.getPipeTsFileParserInFlightMaxNum());
+    Assert.assertEquals(
+        defaultConfig.getPipeTsFileParserInFlightMaxNumPerPipeRegion(),
+        isolatedConfig.getPipeTsFileParserInFlightMaxNumPerPipeRegion());
+    Assert.assertEquals(
+        defaultConfig.getPipeAsyncSinkRetryMaxDurationMs(),
+        isolatedConfig.getPipeAsyncSinkRetryMaxDurationMs());
+    Assert.assertEquals(
+        defaultConfig.getPipeAsyncSinkRetryProbeIntervalMs(),
+        isolatedConfig.getPipeAsyncSinkRetryProbeIntervalMs());
+    Assert.assertEquals(
+        defaultConfig.getPipeAirGapReceiverUdpSocketBufferSizeInBytes(),
+        isolatedConfig.getPipeAirGapReceiverUdpSocketBufferSizeInBytes());
+    Assert.assertEquals(-1, isolatedConfig.getPipeAllSinksRateLimitBytesPerSecond(), 0.0);
+    Assert.assertEquals(123, isolatedConfig.getLoggerPeriodicalLogMinIntervalSeconds());
+    Assert.assertEquals(456, isolatedConfig.getLoggerCacheMaxSizeInBytes());
+    Assert.assertTrue(isolatedConfig.isPrintLogWhenEncounterException());
+  }
 }
