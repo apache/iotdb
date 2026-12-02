@@ -20,7 +20,9 @@
 package org.apache.iotdb.confignode.client.async.handlers.rpc.subscription;
 
 import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.confignode.client.async.CnToDnAsyncRequestType;
+import org.apache.iotdb.confignode.client.async.DataNodeTransportFailureUtils;
 import org.apache.iotdb.confignode.client.async.handlers.rpc.DataNodeAsyncRequestRPCHandler;
 import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
 import org.apache.iotdb.mpp.rpc.thrift.TPushTopicMetaResp;
@@ -76,9 +78,11 @@ public class TopicPushMetaRPCHandler extends DataNodeAsyncRequestRPCHandler<TPus
             String.valueOf(e.getMessage()));
     LOGGER.warn(errorMsg);
 
-    responseMap.put(
-        requestId,
-        new TPushTopicMetaResp(RpcUtils.getStatus(TSStatusCode.TOPIC_PUSH_META_ERROR, errorMsg)));
+    final TSStatus status = RpcUtils.getStatus(TSStatusCode.TOPIC_PUSH_META_ERROR, errorMsg);
+    if (DataNodeTransportFailureUtils.isTransportException(e)) {
+      DataNodeTransportFailureUtils.markTransportFailure(status);
+    }
+    responseMap.put(requestId, new TPushTopicMetaResp(status));
 
     countDownLatch.countDown();
   }

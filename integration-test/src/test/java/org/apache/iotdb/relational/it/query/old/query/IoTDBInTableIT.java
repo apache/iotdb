@@ -21,18 +21,11 @@ package org.apache.iotdb.relational.it.query.old.query;
 
 import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.it.env.EnvFactory;
-import org.apache.iotdb.it.framework.IoTDBTestRunner;
-import org.apache.iotdb.itbase.category.TableClusterIT;
-import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.itbase.env.BaseEnv;
 import org.apache.iotdb.rpc.TSStatusCode;
 
-import org.junit.AfterClass;
 import org.junit.Assert;
-import org.junit.BeforeClass;
 import org.junit.Test;
-import org.junit.experimental.categories.Category;
-import org.junit.runner.RunWith;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -51,10 +44,12 @@ import static org.apache.iotdb.db.it.utils.TestUtils.tableAssertTestFail;
 import static org.apache.iotdb.db.it.utils.TestUtils.tableResultSetEqualTest;
 import static org.junit.Assert.fail;
 
-@RunWith(IoTDBTestRunner.class)
-@Category({TableLocalStandaloneIT.class, TableClusterIT.class})
-public class IoTDBInTableIT {
-  private static final String DATABASE_NAME = "test";
+public abstract class IoTDBInTableIT extends IoTDBOldQueryITBase {
+  public static void prepareInTableFixture() {
+    prepareTableData(sqls);
+  }
+
+  private static final String DATABASE_NAME = "test_in_table";
   private static String[] sqls =
       new String[] {
         "CREATE DATABASE " + DATABASE_NAME,
@@ -77,18 +72,6 @@ public class IoTDBInTableIT {
         "insert into table1(time, device, s1, s2, s3, s4, s5) values(2, 'd2', 20, 200, 20.5, 20.5, false)",
         "insert into table1(time, device, s1, s2, s3, s4, s5) values(3, 'd3', 30, 300, 30.5, 30.5, true)",
       };
-
-  @BeforeClass
-  public static void setUp() throws Exception {
-    EnvFactory.getEnv().initClusterEnvironment();
-
-    prepareTableData(sqls);
-  }
-
-  @AfterClass
-  public static void tearDown() throws Exception {
-    EnvFactory.getEnv().cleanClusterEnvironment();
-  }
 
   @Test
   public void testCastException() {

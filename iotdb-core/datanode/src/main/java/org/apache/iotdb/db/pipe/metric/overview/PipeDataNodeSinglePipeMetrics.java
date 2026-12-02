@@ -388,6 +388,22 @@ public class PipeDataNodeSinglePipeMetrics implements IMetricSet {
     }
   }
 
+  public void increaseDeletionEventCount(final String pipeName, final long creationTime) {
+    final PipeDataNodeRemainingEventAndTimeOperator operator =
+        getOrCreateOperatorIfPipeAlive(pipeName, creationTime);
+    if (Objects.nonNull(operator)) {
+      operator.increaseDeletionEventCount();
+    }
+  }
+
+  public void decreaseDeletionEventCount(final String pipeName, final long creationTime) {
+    final PipeDataNodeRemainingEventAndTimeOperator operator =
+        remainingEventAndTimeOperatorMap.get(generatePipeID(pipeName, creationTime));
+    if (Objects.nonNull(operator)) {
+      operator.decreaseDeletionEventCount();
+    }
+  }
+
   public void updateInsertNodeTransferTimer(
       final String pipeName, final long creationTime, final long transferTime) {
     final PipeDataNodeRemainingEventAndTimeOperator operator =
