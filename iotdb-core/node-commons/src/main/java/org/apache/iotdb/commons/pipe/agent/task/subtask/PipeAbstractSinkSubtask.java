@@ -258,7 +258,7 @@ public abstract class PipeAbstractSinkSubtask extends PipeReportableSubtask {
               + "Please restart the task by executing 'START PIPE' manually if needed.",
           outputPipeConnector.getClass().getName(),
           MAX_RETRY_TIMES,
-          taskID,
+          getDisplayTaskID(),
           creationTime,
           this.getClass().getSimpleName(),
           throwable);

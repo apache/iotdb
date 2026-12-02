@@ -311,7 +311,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
           "PipeConnector: "
               + outputPipeConnector.getClass().getName()
               + "(id: "
-              + taskID
+              + getDisplayTaskID()
               + ")"
               + " heartbeat failed, or encountered failure when transferring generic event. Failure: "
               + e.getMessage(),
@@ -358,7 +358,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
         LOGGER.warn(
             "Failed to discard events of pipe {} in connector subtask {}.",
             committerKey.getPipeName(),
-            taskID,
+            getDisplayTaskID(),
             e);
       }
     }
@@ -384,14 +384,14 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
       if (closeOutputPipeConnector()) {
         LOGGER.info(
             "Pipe: connector subtask {} ({}) was closed within {} ms",
-            taskID,
+            getDisplayTaskID(),
             outputPipeConnector,
             System.currentTimeMillis() - startTime);
       }
     } catch (final Exception e) {
       LOGGER.info(
           "Exception occurred when closing pipe connector subtask {}, root cause: {}",
-          taskID,
+          getDisplayTaskID(),
           ErrorHandlingCommonUtils.getRootCause(e).getMessage(),
           e);
     } finally {
@@ -430,7 +430,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
                 outputPipeConnectorOperationLock.unlock();
               }
             },
-            "PipeSinkSubtaskClose-" + taskID);
+            "PipeSinkSubtaskClose-" + getDisplayTaskID());
     closeThread.setDaemon(true);
     closeThread.start();
 
@@ -451,7 +451,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
       LOGGER.warn(
           "Pipe sink subtask close timed out after {} ms for {}, close operation {}.",
           timeoutInMs,
-          taskID,
+          getDisplayTaskID(),
           closeStarted.get() ? "is still running" : "will run after current connector operation");
       return false;
     }
