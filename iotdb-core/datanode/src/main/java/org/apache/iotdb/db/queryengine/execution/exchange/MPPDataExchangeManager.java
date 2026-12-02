@@ -793,6 +793,7 @@ public class MPPDataExchangeManager implements IMPPDataExchangeManager {
               instanceContext.isHighestPriority());
     }
 
+    onBeforeAttachLocalSinkChannel(localFragmentInstanceId, queue);
     return new LocalSinkChannel(
         localFragmentInstanceId,
         queue,
@@ -802,6 +803,13 @@ public class MPPDataExchangeManager implements IMPPDataExchangeManager {
             instanceContext::failed,
             cnt,
             hasChannelFailedOrAborted));
+  }
+
+  @TestOnly
+  protected void onBeforeAttachLocalSinkChannel(
+      TFragmentInstanceId localFragmentInstanceId, SharedTsBlockQueue queue) {
+    // Hook for deterministic concurrency testing when LocalSourceHandle closes after queue
+    // selection and before LocalSinkChannel attaches to the queue.
   }
 
   /**

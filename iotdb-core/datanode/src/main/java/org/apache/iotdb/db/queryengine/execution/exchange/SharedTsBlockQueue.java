@@ -84,6 +84,10 @@ public class SharedTsBlockQueue {
   // abort), so neither LocalSinkChannel nor LocalSourceHandle mistakes an aborted empty queue for
   // normal end-of-stream completion.
   private volatile boolean aborted = false;
+  // Set under synchronized(this) only after close() has finished releasing all buffered memory
+  // without throwing, allowing a LocalSinkChannel that attaches afterwards to observe a completed
+  // normal close while preserving abort and cleanup-retry semantics.
+  private boolean closeCompleted = false;
   private boolean alreadyRegistered = false;
 
   private LocalSourceHandle sourceHandle;
@@ -177,6 +181,10 @@ public class SharedTsBlockQueue {
 
   public boolean isAborted() {
     return aborted;
+  }
+
+  public boolean isClosedNormally() {
+    return closeCompleted && !aborted;
   }
 
   public int getNumOfBufferedTsBlocks() {
@@ -337,12 +345,10 @@ public class SharedTsBlockQueue {
 
   /** Destroy the queue and complete the future. Should only be called in normal case */
   public void close() {
-    if (aborted) {
-      return;
-    }
-    // Only short-circuit once buffered reservations have actually been released; if an earlier
-    // MemoryPool.free() threw, allow a retry to finish releasing bufferRetainedSizeInBytes.
-    if (closed && bufferRetainedSizeInBytes == 0L && blockedOnMemory == null) {
+    // Only short-circuit once normal close has finished releasing all buffered reservations; if an
+    // earlier MemoryPool.free() threw, closeCompleted is still false so a retry can finish freeing
+    // bufferRetainedSizeInBytes.
+    if (aborted || closeCompleted) {
       return;
     }
     closed = true;
@@ -353,27 +359,24 @@ public class SharedTsBlockQueue {
       canAddTsBlock.set(null);
     }
     releaseBufferedMemory();
+    closeCompleted = true;
     if (sinkChannel != null) {
       // attention: LocalSinkChannel of this SharedTsBlockQueue could be null when we
       // close
       // LocalSourceHandle(with limit clause it's possible) before constructing the
       // corresponding
-      // LocalSinkChannel.
-      // If this close method is invoked by LocalSourceHandle, listener of
-      // LocalSourceHandle will
-      // remove the LocalSourceHandle from the map of MppDataExchangeManager and later
-      // when
-      // LocalSinkChannel is initialized, it will construct a new SharedTsBlockQueue.
-      // It is still safe that we let the LocalSourceHandle close successfully in this
-      // case. Because
-      // the QueryTerminator will do the final cleaning logic.
+      // LocalSinkChannel. If createLocalSinkChannel() has already selected this queue,
+      // LocalSinkChannel.attachToQueue() synchronizes on this queue, observes isClosedNormally(),
+      // and closes itself so the finish callback is delivered once; if LocalSourceHandle closed
+      // before createLocalSinkChannel() looked up sourceHandles, QueryTerminator cleans up the
+      // unattached upstream FI.
       sinkChannel.close();
     }
   }
 
   /** Destroy the queue and cancel the future. Should only be called in abnormal case */
   public void abort() {
-    if (closed && bufferRetainedSizeInBytes == 0L && blockedOnMemory == null) {
+    if (closeCompleted || (aborted && bufferRetainedSizeInBytes == 0L && blockedOnMemory == null)) {
       return;
     }
     aborted = true;
@@ -389,7 +392,7 @@ public class SharedTsBlockQueue {
 
   /** Destroy the queue and cancel the future. Should only be called in abnormal case */
   public void abort(Throwable t) {
-    if (closed && bufferRetainedSizeInBytes == 0L && blockedOnMemory == null) {
+    if (closeCompleted || (aborted && bufferRetainedSizeInBytes == 0L && blockedOnMemory == null)) {
       return;
     }
     if (abortedCause == null) {

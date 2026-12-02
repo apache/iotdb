@@ -75,12 +75,14 @@ public class LocalSourceHandle implements ISourceHandle {
       SharedTsBlockQueue queue, SourceHandleListener sourceHandleListener, String threadName) {
     this.queue =
         Validate.notNull(queue, DataNodeQueryMessages.EXCEPTION_QUEUE_CAN_NOT_BE_NULL_DOT_9BB286B1);
-    this.queue.setSourceHandle(this);
     this.sourceHandleListener =
         Validate.notNull(
             sourceHandleListener,
             DataNodeQueryMessages.EXCEPTION_SOURCEHANDLELISTENER_CAN_NOT_BE_NULL_DOT_01817F52);
     this.threadName = threadName;
+    synchronized (this.queue) {
+      this.queue.setSourceHandle(this);
+    }
   }
 
   // For fragment
@@ -99,12 +101,14 @@ public class LocalSourceHandle implements ISourceHandle {
             DataNodeQueryMessages.EXCEPTION_LOCALPLANNODEID_CAN_NOT_BE_NULL_DOT_44A34A33);
     this.queue =
         Validate.notNull(queue, DataNodeQueryMessages.EXCEPTION_QUEUE_CAN_NOT_BE_NULL_DOT_9BB286B1);
-    this.queue.setSourceHandle(this);
     this.sourceHandleListener =
         Validate.notNull(
             sourceHandleListener,
             DataNodeQueryMessages.EXCEPTION_SOURCEHANDLELISTENER_CAN_NOT_BE_NULL_DOT_01817F52);
     this.threadName = createFullIdFrom(localFragmentInstanceId, localPlanNodeId);
+    synchronized (this.queue) {
+      this.queue.setSourceHandle(this);
+    }
   }
 
   @Override

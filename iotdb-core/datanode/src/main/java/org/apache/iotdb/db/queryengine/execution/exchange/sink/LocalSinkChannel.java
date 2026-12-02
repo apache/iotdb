@@ -78,8 +78,8 @@ public class LocalSinkChannel implements ISinkChannel {
             DataNodeQueryMessages.EXCEPTION_SINKLISTENER_CAN_NOT_BE_NULL_DOT_32C9E7C0);
     this.queue =
         Validate.notNull(queue, DataNodeQueryMessages.EXCEPTION_QUEUE_CAN_NOT_BE_NULL_DOT_9BB286B1);
-    this.queue.setSinkChannel(this);
-    blocked = queue.getCanAddTsBlock();
+    this.blocked = this.queue.getCanAddTsBlock();
+    attachToQueue();
   }
 
   public LocalSinkChannel(
@@ -96,9 +96,23 @@ public class LocalSinkChannel implements ISinkChannel {
             DataNodeQueryMessages.EXCEPTION_SINKLISTENER_CAN_NOT_BE_NULL_DOT_32C9E7C0);
     this.queue =
         Validate.notNull(queue, DataNodeQueryMessages.EXCEPTION_QUEUE_CAN_NOT_BE_NULL_DOT_9BB286B1);
-    this.queue.setSinkChannel(this);
     // SinkChannel can send data after SourceHandle asks it to
-    blocked = queue.getCanAddTsBlock();
+    this.blocked = this.queue.getCanAddTsBlock();
+    attachToQueue();
+  }
+
+  // Coordinate attachment with SharedTsBlockQueue.close() under synchronized(queue) after all
+  // fields of this channel are initialized: either queue.close() runs afterwards and sees the fully
+  // initialized sinkChannel, or queue.close() already completed while sinkChannel was null and this
+  // thread delivers close() (and onFinish) once. Aborted or failed-cleanup queues do not satisfy
+  // queue.isClosedNormally(), preserving abort and retry semantics.
+  private void attachToQueue() {
+    synchronized (queue) {
+      queue.setSinkChannel(this);
+      if (queue.isClosedNormally()) {
+        close();
+      }
+    }
   }
 
   @Override

@@ -426,4 +426,295 @@ public class MPPDataExchangeManagerTest {
       notificationExecutor.shutdownNow();
     }
   }
+
+  @Test
+  public void testLocalSourceCloseBeforeSinkChannelAttachFinishesFragmentOnceAndReleasesBudget()
+      throws Exception {
+    final String queryId = "q_attach_close_race";
+    final long operatorBudgetBytes = 64 * 1024L;
+    final FragmentInstanceId upstreamId =
+        new FragmentInstanceId(new PlanFragmentId(new QueryId(queryId), 1), "0");
+    final TFragmentInstanceId upstreamThriftId = upstreamId.toThrift();
+    final TFragmentInstanceId downstreamThriftId = new TFragmentInstanceId(queryId, 0, "0");
+    final TEndPoint localEndPoint =
+        new TEndPoint(
+            IoTDBDescriptor.getInstance().getConfig().getInternalAddress(),
+            IoTDBDescriptor.getInstance().getConfig().getMppDataExchangePort());
+
+    CountDownLatch queueSelected = new CountDownLatch(1);
+    CountDownLatch allowAttach = new CountDownLatch(1);
+    AtomicLong freeOperatorBudget = new AtomicLong(0L);
+    AtomicInteger finalTransitionCount = new AtomicInteger(0);
+    ExecutorService registrationExecutor = Executors.newSingleThreadExecutor();
+    ExecutorService exchangeExecutor = Executors.newSingleThreadExecutor();
+    ExecutorService notificationExecutor = Executors.newSingleThreadExecutor();
+    try {
+      LocalMemoryManager localMemoryManager = Mockito.mock(LocalMemoryManager.class);
+      MemoryManager memoryManager = new MemoryManager(1024 * 1024L);
+      MemoryPool memoryPool = new MemoryPool("test", memoryManager, 512 * 1024L);
+      Mockito.when(localMemoryManager.getQueryPool()).thenReturn(memoryPool);
+
+      FragmentInstanceStateMachine stateMachine =
+          new FragmentInstanceStateMachine(upstreamId, notificationExecutor);
+      stateMachine.addFinalStateChangeListener(
+          ignored -> {
+            finalTransitionCount.incrementAndGet();
+            freeOperatorBudget.addAndGet(operatorBudgetBytes);
+          });
+      FragmentInstanceContext context =
+          FragmentInstanceContext.createFragmentInstanceContext(upstreamId, stateMachine);
+
+      MPPDataExchangeManager exchangeManager =
+          new MPPDataExchangeManager(
+              localMemoryManager,
+              new TsBlockSerdeFactory(),
+              exchangeExecutor,
+              Mockito.mock(MPPDataExchangeClientManager.class)) {
+            @Override
+            protected void onBeforeAttachLocalSinkChannel(
+                TFragmentInstanceId localFragmentInstanceId, SharedTsBlockQueue queue) {
+              if (upstreamThriftId.equals(localFragmentInstanceId)) {
+                queueSelected.countDown();
+                try {
+                  Assert.assertTrue(allowAttach.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                  Thread.currentThread().interrupt();
+                }
+              }
+            }
+          };
+
+      ISourceHandle sourceHandle =
+          exchangeManager.createLocalSourceHandleForFragment(
+              downstreamThriftId,
+              "exchange_0",
+              "sink_0",
+              upstreamThriftId,
+              0,
+              context::failed,
+              false);
+      Future<ISinkHandle> sinkHandleFuture =
+          registrationExecutor.submit(
+              () ->
+                  exchangeManager.createShuffleSinkHandle(
+                      Collections.singletonList(
+                          new DownStreamChannelLocation(
+                              localEndPoint, downstreamThriftId, "exchange_0")),
+                      new DownStreamChannelIndex(0),
+                      ShuffleSinkHandle.ShuffleStrategyEnum.PLAIN,
+                      upstreamThriftId,
+                      "sink_0",
+                      context));
+
+      // Pause after createLocalSinkChannel() selected the shared queue and before
+      // queue.setSinkChannel.
+      Assert.assertTrue(queueSelected.await(5, TimeUnit.SECONDS));
+      sourceHandle.close();
+      Assert.assertTrue(
+          ((LocalSourceHandle) sourceHandle).getSharedTsBlockQueue().isClosedNormally());
+
+      // Resume construction: LocalSinkChannel.attachToQueue() must observe the completed normal
+      // close and deliver it once so registration finishes the fragment and releases all 64 KiB.
+      allowAttach.countDown();
+      ISinkHandle sinkHandle = sinkHandleFuture.get(5, TimeUnit.SECONDS);
+      sinkHandle.setNoMoreTsBlocks();
+
+      Assert.assertTrue(sinkHandle.isClosed());
+      Assert.assertFalse(sinkHandle.isAborted());
+      Assert.assertEquals(FragmentInstanceState.FINISHED, stateMachine.getState());
+      Assert.assertEquals(1, finalTransitionCount.get());
+      Assert.assertEquals(0, exchangeManager.getShuffleSinkHandleSize());
+      Assert.assertEquals(0, exchangeManager.getSourceHandleSize());
+      Assert.assertTrue(freeOperatorBudget.compareAndSet(operatorBudgetBytes, 0L));
+      Assert.assertEquals(0L, memoryPool.getReservedBytes());
+    } finally {
+      allowAttach.countDown();
+      registrationExecutor.shutdownNow();
+      exchangeExecutor.shutdownNow();
+      notificationExecutor.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testLocalSourceAbortBeforeSinkChannelAttachPreservesAbortPath() throws Exception {
+    final String queryId = "q_attach_abort_race";
+    final FragmentInstanceId upstreamId =
+        new FragmentInstanceId(new PlanFragmentId(new QueryId(queryId), 1), "0");
+    final TFragmentInstanceId upstreamThriftId = upstreamId.toThrift();
+    final TFragmentInstanceId downstreamThriftId = new TFragmentInstanceId(queryId, 0, "0");
+    final TEndPoint localEndPoint =
+        new TEndPoint(
+            IoTDBDescriptor.getInstance().getConfig().getInternalAddress(),
+            IoTDBDescriptor.getInstance().getConfig().getMppDataExchangePort());
+
+    CountDownLatch queueSelected = new CountDownLatch(1);
+    CountDownLatch allowAttach = new CountDownLatch(1);
+    ExecutorService registrationExecutor = Executors.newSingleThreadExecutor();
+    ExecutorService exchangeExecutor = Executors.newSingleThreadExecutor();
+    ExecutorService notificationExecutor = Executors.newSingleThreadExecutor();
+    try {
+      LocalMemoryManager localMemoryManager = Mockito.mock(LocalMemoryManager.class);
+      MemoryManager memoryManager = new MemoryManager(1024 * 1024L);
+      MemoryPool memoryPool = new MemoryPool("test", memoryManager, 512 * 1024L);
+      Mockito.when(localMemoryManager.getQueryPool()).thenReturn(memoryPool);
+
+      FragmentInstanceStateMachine stateMachine =
+          new FragmentInstanceStateMachine(upstreamId, notificationExecutor);
+      FragmentInstanceContext context =
+          FragmentInstanceContext.createFragmentInstanceContext(upstreamId, stateMachine);
+
+      MPPDataExchangeManager exchangeManager =
+          new MPPDataExchangeManager(
+              localMemoryManager,
+              new TsBlockSerdeFactory(),
+              exchangeExecutor,
+              Mockito.mock(MPPDataExchangeClientManager.class)) {
+            @Override
+            protected void onBeforeAttachLocalSinkChannel(
+                TFragmentInstanceId localFragmentInstanceId, SharedTsBlockQueue queue) {
+              if (upstreamThriftId.equals(localFragmentInstanceId)) {
+                queueSelected.countDown();
+                try {
+                  Assert.assertTrue(allowAttach.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                  Thread.currentThread().interrupt();
+                }
+              }
+            }
+          };
+
+      ISourceHandle sourceHandle =
+          exchangeManager.createLocalSourceHandleForFragment(
+              downstreamThriftId,
+              "exchange_0",
+              "sink_0",
+              upstreamThriftId,
+              0,
+              context::failed,
+              false);
+      Future<ISinkHandle> sinkHandleFuture =
+          registrationExecutor.submit(
+              () ->
+                  exchangeManager.createShuffleSinkHandle(
+                      Collections.singletonList(
+                          new DownStreamChannelLocation(
+                              localEndPoint, downstreamThriftId, "exchange_0")),
+                      new DownStreamChannelIndex(0),
+                      ShuffleSinkHandle.ShuffleStrategyEnum.PLAIN,
+                      upstreamThriftId,
+                      "sink_0",
+                      context));
+
+      Assert.assertTrue(queueSelected.await(5, TimeUnit.SECONDS));
+      sourceHandle.abort(new RuntimeException("downstream aborted"));
+
+      allowAttach.countDown();
+      ISinkHandle sinkHandle = sinkHandleFuture.get(5, TimeUnit.SECONDS);
+      sinkHandle.setNoMoreTsBlocks();
+
+      Assert.assertFalse(((LocalSinkChannel) sinkHandle.getChannel(0)).isClosedNormally());
+      Assert.assertFalse(sinkHandle.isClosed());
+      Assert.assertEquals(FragmentInstanceState.FLUSHING, stateMachine.getState());
+      Assert.assertEquals(1, exchangeManager.getShuffleSinkHandleSize());
+
+      Assert.assertTrue(sinkHandle.abort());
+      Assert.assertTrue(sinkHandle.isAborted());
+      Assert.assertEquals(0, exchangeManager.getShuffleSinkHandleSize());
+    } finally {
+      allowAttach.countDown();
+      registrationExecutor.shutdownNow();
+      exchangeExecutor.shutdownNow();
+      notificationExecutor.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testQueueCloseFailureBeforeSinkChannelAttachPreservesCleanupRetry() throws Exception {
+    final String queryId = "q_attach_cleanup_retry";
+    final long mockTsBlockSize = 64 * 1024L;
+    final FragmentInstanceId upstreamId =
+        new FragmentInstanceId(new PlanFragmentId(new QueryId(queryId), 1), "0");
+    final TFragmentInstanceId upstreamThriftId = upstreamId.toThrift();
+    final TFragmentInstanceId downstreamThriftId = new TFragmentInstanceId(queryId, 0, "0");
+    final TEndPoint localEndPoint =
+        new TEndPoint(
+            IoTDBDescriptor.getInstance().getConfig().getInternalAddress(),
+            IoTDBDescriptor.getInstance().getConfig().getMppDataExchangePort());
+
+    ExecutorService exchangeExecutor = Executors.newSingleThreadExecutor();
+    ExecutorService notificationExecutor = Executors.newSingleThreadExecutor();
+    try {
+      LocalMemoryManager localMemoryManager = Mockito.mock(LocalMemoryManager.class);
+      MemoryManager memoryManager = new MemoryManager(1024 * 1024L);
+      MemoryPool spyMemoryPool = Mockito.spy(new MemoryPool("test", memoryManager, 512 * 1024L));
+      Mockito.doThrow(new RuntimeException("injected first free failure"))
+          .doCallRealMethod()
+          .when(spyMemoryPool)
+          .free(
+              Mockito.eq(queryId),
+              Mockito.eq(upstreamId.getFragmentInstanceId()),
+              Mockito.eq("sink_0"),
+              Mockito.eq(mockTsBlockSize));
+      Mockito.when(localMemoryManager.getQueryPool()).thenReturn(spyMemoryPool);
+
+      FragmentInstanceStateMachine stateMachine =
+          new FragmentInstanceStateMachine(upstreamId, notificationExecutor);
+      FragmentInstanceContext context =
+          FragmentInstanceContext.createFragmentInstanceContext(upstreamId, stateMachine);
+      MPPDataExchangeManager exchangeManager =
+          new MPPDataExchangeManager(
+              localMemoryManager,
+              new TsBlockSerdeFactory(),
+              exchangeExecutor,
+              Mockito.mock(MPPDataExchangeClientManager.class));
+
+      ISourceHandle sourceHandle =
+          exchangeManager.createLocalSourceHandleForFragment(
+              downstreamThriftId,
+              "exchange_0",
+              "sink_0",
+              upstreamThriftId,
+              0,
+              context::failed,
+              false);
+      SharedTsBlockQueue queue = ((LocalSourceHandle) sourceHandle).getSharedTsBlockQueue();
+      synchronized (queue) {
+        queue.allowAddingTsBlock();
+        queue.add(Utils.createMockTsBlock(mockTsBlockSize));
+      }
+      Assert.assertEquals(mockTsBlockSize, spyMemoryPool.getReservedBytes());
+
+      // First source close fails inside MemoryPool.free() while sinkChannel is still null.
+      Assert.assertThrows(RuntimeException.class, sourceHandle::close);
+      Assert.assertFalse(queue.isClosedNormally());
+      Assert.assertEquals(mockTsBlockSize, spyMemoryPool.getReservedBytes());
+
+      // Attaching the producer afterwards must not treat the incomplete close as completed.
+      ISinkHandle sinkHandle =
+          exchangeManager.createShuffleSinkHandle(
+              Collections.singletonList(
+                  new DownStreamChannelLocation(localEndPoint, downstreamThriftId, "exchange_0")),
+              new DownStreamChannelIndex(0),
+              ShuffleSinkHandle.ShuffleStrategyEnum.PLAIN,
+              upstreamThriftId,
+              "sink_0",
+              context);
+      Assert.assertFalse(((LocalSinkChannel) sinkHandle.getChannel(0)).isClosedNormally());
+      Assert.assertFalse(sinkHandle.isClosed());
+      Assert.assertNotEquals(FragmentInstanceState.FINISHED, stateMachine.getState());
+      Assert.assertEquals(mockTsBlockSize, spyMemoryPool.getReservedBytes());
+
+      // Retrying close finishes releasing the 64 KiB reservation and transitions to FINISHED.
+      sourceHandle.close();
+      Assert.assertEquals(0L, spyMemoryPool.getReservedBytes());
+      Assert.assertTrue(queue.isClosedNormally());
+      Assert.assertTrue(sinkHandle.isClosed());
+      Assert.assertEquals(FragmentInstanceState.FINISHED, stateMachine.getState());
+      Assert.assertEquals(0, exchangeManager.getShuffleSinkHandleSize());
+      Assert.assertEquals(0, exchangeManager.getSourceHandleSize());
+    } finally {
+      exchangeExecutor.shutdownNow();
+      notificationExecutor.shutdownNow();
+    }
+  }
 }
