@@ -19,6 +19,9 @@
 
 package org.apache.iotdb.rpc;
 
+import org.apache.iotdb.rpc.AutoResizingBufferMemoryManager.ServerBufferPool;
+import org.apache.iotdb.rpc.AutoResizingBufferMemoryManager.ServerConnectionState;
+
 import org.apache.thrift.TConfiguration;
 import org.apache.thrift.transport.TSocket;
 import org.apache.thrift.transport.TTransport;
@@ -30,6 +33,7 @@ import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
 
 import java.io.EOFException;
+import java.io.IOException;
 import java.net.SocketAddress;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
@@ -71,7 +75,7 @@ public class TElasticFramedTransport extends TTransport {
     }
 
     @Override
-    public TTransport getTransport(TTransport trans) {
+    public TTransport getTransport(TTransport trans) throws TTransportException {
       return new TElasticFramedTransport(
           trans, thriftDefaultBufferSize, thriftMaxFrameSize, copyBinary);
     }
@@ -81,17 +85,23 @@ public class TElasticFramedTransport extends TTransport {
       TTransport underlying,
       int thriftDefaultBufferSize,
       int thriftMaxFrameSize,
-      boolean copyBinary) {
+      boolean copyBinary)
+      throws TTransportException {
     this.underlying = underlying;
     this.thriftDefaultBufferSize = thriftDefaultBufferSize;
     this.thriftMaxFrameSize = thriftMaxFrameSize;
     this.copyBinary = copyBinary;
-    readBuffer = new AutoScalingBufferReadTransport(thriftDefaultBufferSize);
-    writeBuffer =
-        new AutoScalingBufferWriteTransport(
-            Math.min(
-                thriftDefaultBufferSize,
-                Math.min(thriftMaxFrameSize, AutoResizingBuffer.MAX_ARRAY_SIZE)));
+    try {
+      readBuffer = new AutoScalingBufferReadTransport(thriftDefaultBufferSize);
+      writeBuffer =
+          new AutoScalingBufferWriteTransport(
+              Math.min(
+                  thriftDefaultBufferSize,
+                  Math.min(thriftMaxFrameSize, AutoResizingBuffer.MAX_ARRAY_SIZE)));
+    } catch (IOException e) {
+      closeAllocatedBuffers();
+      throw new TTransportException(e);
+    }
   }
 
   protected final int thriftDefaultBufferSize;
@@ -102,6 +112,8 @@ public class TElasticFramedTransport extends TTransport {
   protected AutoScalingBufferWriteTransport writeBuffer;
   protected final byte[] i32buf = new byte[4];
   private final boolean copyBinary;
+  private ServerBufferPool serverBufferPool;
+  private volatile ServerConnectionState serverConnectionState;
 
   @Override
   public boolean isOpen() {
@@ -109,13 +121,80 @@ public class TElasticFramedTransport extends TTransport {
   }
 
   @Override
-  public void open() throws TTransportException {
+  public synchronized void open() throws TTransportException {
     underlying.open();
+    if (serverBufferPool != null) {
+      serverBufferPool.register(this);
+    }
   }
 
   @Override
-  public void close() {
-    underlying.close();
+  public synchronized void close() {
+    if (serverBufferPool != null) {
+      serverBufferPool.unregister(this);
+    }
+    try {
+      underlying.close();
+    } finally {
+      closeAllocatedBuffers();
+    }
+  }
+
+  protected void closeAllocatedBuffers() {
+    if (readBuffer != null) {
+      readBuffer.close();
+    }
+    if (writeBuffer != null) {
+      writeBuffer.close();
+    }
+  }
+
+  synchronized void registerForServerBufferReclamation(ServerBufferPool pool) {
+    if (serverBufferPool == null) {
+      serverBufferPool = pool;
+      pool.register(this);
+    }
+  }
+
+  public void beginServerRequest() {
+    setServerRequestInProgress(true);
+  }
+
+  public void endServerRequest() {
+    setServerRequestInProgress(false);
+  }
+
+  ServerConnectionState getServerConnectionState() {
+    return serverConnectionState;
+  }
+
+  void setServerConnectionState(ServerConnectionState serverConnectionState) {
+    this.serverConnectionState = serverConnectionState;
+  }
+
+  long getAccountedBufferBytes() {
+    return (long) readBuffer.getAccountedBufferBytes() + writeBuffer.getAccountedBufferBytes();
+  }
+
+  long getReclaimableBufferBytes() {
+    return (long) readBuffer.getReclaimableBufferBytes() + writeBuffer.getReclaimableBufferBytes();
+  }
+
+  long trimBuffersForReclamation() {
+    return readBuffer.trimToInitialCapacity()
+        + writeBuffer.trimToInitialCapacity()
+        + trimAdditionalBuffers();
+  }
+
+  protected long trimAdditionalBuffers() {
+    return 0;
+  }
+
+  private void setServerRequestInProgress(boolean requestInProgress) {
+    ServerConnectionState state = serverConnectionState;
+    if (state != null) {
+      state.setRequestInProgress(requestInProgress);
+    }
   }
 
   @Override
@@ -175,7 +254,9 @@ public class TElasticFramedTransport extends TTransport {
   }
 
   protected void readFrame() throws TTransportException {
+    endServerRequest();
     underlying.readAll(i32buf, 0, 4);
+    beginServerRequest();
     int size = TFramedTransport.decodeFrameSize(i32buf);
     checkFrameSize(size);
     readBuffer.fill(underlying, size);
@@ -263,7 +344,11 @@ public class TElasticFramedTransport extends TTransport {
     underlying.write(i32buf, 0, 4);
     underlying.write(writeBuffer.getBuffer(), 0, length);
     writeBuffer.reset();
-    writeBuffer.resizeIfNecessary(length);
+    try {
+      writeBuffer.resizeIfNecessary(length);
+    } catch (IOException e) {
+      throw new TTransportException(e);
+    }
     underlying.flush();
   }
 

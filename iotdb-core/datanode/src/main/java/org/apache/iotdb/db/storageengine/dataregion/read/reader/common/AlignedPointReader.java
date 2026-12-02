@@ -17,18 +17,21 @@
  * under the License.
  */
 
-package org.apache.iotdb.db.storageengine.dataregion.wal.exception;
+package org.apache.iotdb.db.storageengine.dataregion.read.reader.common;
 
-public class MemTablePinException extends WALException {
-  public MemTablePinException(Throwable cause) {
-    super(cause);
-  }
+import org.apache.tsfile.read.reader.IPointReader;
 
-  public MemTablePinException(String message) {
-    super(message);
-  }
+/**
+ * {@link IPointReader} for aligned series that tracks whether the row most recently built by {@link
+ * #nextTimeValuePair()} has no null sub-sensor fields, enabling O(1) completeness checks in {@link
+ * PriorityMergeReader}.
+ */
+public interface AlignedPointReader extends IPointReader {
 
-  public MemTablePinException(String message, Throwable cause) {
-    super(message, cause);
-  }
+  /**
+   * Returns {@code true} if the {@code TimeValuePair} most recently returned by {@link
+   * #nextTimeValuePair()} has no null sub-sensor fields. Calling {@link #hasNextTimeValuePair()}
+   * must not mutate this value.
+   */
+  boolean isLastRowComplete();
 }

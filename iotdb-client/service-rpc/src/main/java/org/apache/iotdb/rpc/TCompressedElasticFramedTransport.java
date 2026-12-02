@@ -34,10 +34,47 @@ public abstract class TCompressedElasticFramedTransport extends TElasticFramedTr
       TTransport underlying,
       int thriftDefaultBufferSize,
       int thriftMaxFrameSize,
-      boolean copyBinary) {
+      boolean copyBinary)
+      throws TTransportException {
     super(underlying, thriftDefaultBufferSize, thriftMaxFrameSize, copyBinary);
-    writeCompressBuffer = new AutoScalingBufferWriteTransport(thriftDefaultBufferSize);
-    readCompressBuffer = new AutoScalingBufferReadTransport(thriftDefaultBufferSize);
+    try {
+      writeCompressBuffer = new AutoScalingBufferWriteTransport(thriftDefaultBufferSize);
+      readCompressBuffer = new AutoScalingBufferReadTransport(thriftDefaultBufferSize);
+    } catch (IOException e) {
+      closeAllocatedBuffers();
+      throw new TTransportException(e);
+    }
+  }
+
+  @Override
+  protected void closeAllocatedBuffers() {
+    super.closeAllocatedBuffers();
+    if (writeCompressBuffer != null) {
+      writeCompressBuffer.close();
+    }
+    if (readCompressBuffer != null) {
+      readCompressBuffer.close();
+    }
+  }
+
+  @Override
+  long getAccountedBufferBytes() {
+    return super.getAccountedBufferBytes()
+        + writeCompressBuffer.getAccountedBufferBytes()
+        + readCompressBuffer.getAccountedBufferBytes();
+  }
+
+  @Override
+  long getReclaimableBufferBytes() {
+    return super.getReclaimableBufferBytes()
+        + writeCompressBuffer.getReclaimableBufferBytes()
+        + readCompressBuffer.getReclaimableBufferBytes();
+  }
+
+  @Override
+  protected long trimAdditionalBuffers() {
+    return (writeCompressBuffer == null ? 0 : writeCompressBuffer.trimToInitialCapacity())
+        + (readCompressBuffer == null ? 0 : readCompressBuffer.trimToInitialCapacity());
   }
 
   @Override
@@ -49,7 +86,9 @@ public abstract class TCompressedElasticFramedTransport extends TElasticFramedTr
 
   @Override
   protected void readFrame() throws TTransportException {
+    endServerRequest();
     underlying.readAll(i32buf, 0, 4);
+    beginServerRequest();
     int size = TFramedTransport.decodeFrameSize(i32buf);
     checkFrameSize(size);
     readBuffer.fill(underlying, size);
@@ -88,7 +127,11 @@ public abstract class TCompressedElasticFramedTransport extends TElasticFramedTr
     }
 
     writeBuffer.reset();
-    writeBuffer.resizeIfNecessary(length);
+    try {
+      writeBuffer.resizeIfNecessary(length);
+    } catch (IOException e) {
+      throw new TTransportException(e);
+    }
     underlying.flush();
   }
 

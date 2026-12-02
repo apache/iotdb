@@ -31,6 +31,9 @@ public final class DataNodePipeMessages {
 
   private DataNodePipeMessages() {}
 
+  public static final String EXCEPTION_THE_AGGREGATOR_AND_OUTPUT_NAME_ARG_IS_INVALID_2C76EEE3 =
+      "聚合器和输出名称 %s 无效。";
+
   public static final String
       EXCEPTION_FORCERESIZE_FAILED_AFTER_ARG_RETRIES_TOTAL_ARG_BYTES_USED_ARG_BYTES_USEDTABLETS_ARG_BYTES_USEDTSFILES_ARG_BYTES_TABLETLIMIT_ARG_BYTES_TSFILELIMIT_ARG_BYTES_TABLETANDTSFILELIMIT_ARG_BYTES_PROTECTEDPARSERLIMIT_ARG_BYTES_REQUESTED_ARG_BYTES_311C8C7E =
           "forceResize 重试 %d 次后仍无法分配内存：total=%d bytes，used=%d bytes，"
@@ -41,6 +44,8 @@ public final class DataNodePipeMessages {
       "减少 TsFile {} 的引用计数时发生错误。";
   public static final String EXCEPTION_INCREASE_REFERENCE_COUNT_ERROR_HOLDER_MESSAGE_ARG_7E1D032D =
       "增加引用计数失败。持有者信息：%s";
+  public static final String EVENT_CAN_NOT_BE_SUPPLIED_BECAUSE_DATA_IS_LOST =
+      "Event %s 无法被提供，因为其引用计数无法增加，事件代表的数据已经丢失";
 
   // ===================== LEGACY PIPE RECEIVER RESPONSES =====================
 
