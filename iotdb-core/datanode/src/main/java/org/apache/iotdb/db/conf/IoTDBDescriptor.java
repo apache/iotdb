@@ -2186,7 +2186,7 @@ public class IoTDBDescriptor {
     }
   }
 
-  private String[][] parseDataDirs(String dataDirs) {
+  public static String[][] parseDataDirs(String dataDirs) {
     String[] tiers = dataDirs.split(IoTDBConstant.TIER_SEPARATOR);
     String[][] tierDataDirs = new String[tiers.length][];
     for (int i = 0; i < tiers.length; ++i) {

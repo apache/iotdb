@@ -23,6 +23,7 @@ import org.apache.iotdb.cli.i18n.CliMessages;
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.conf.TrimProperties;
+import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.tool.data.AbstractDataTool;
 
@@ -507,7 +508,7 @@ public class IoTDBDataBackTool {
     String dnTracingDir = dataProperties.getProperty("dn_tracing_dir");
 
     String dnWalDirs = dataProperties.getProperty("dn_wal_dirs");
-    String dnDataDirs = normalizeDirectoryList(dataProperties.getProperty("dn_data_dirs"));
+    String dnDataDirs = resolveDataDirectories(dataProperties.getProperty("dn_data_dirs"));
     String remoteDnDataDir = getObjectStorageSuffix(dnDataDirs);
     dnDataDirs = dnDataDirs.substring(0, dnDataDirs.length() - remoteDnDataDir.length());
     dnSystemDir = pathHandler(dnSystemDir);
@@ -542,7 +543,6 @@ public class IoTDBDataBackTool {
     }
     String targetDnDataDirs = remoteDnDataDir;
     if (!dnDataDirs.isEmpty()) {
-      dnDataDirs = pathHandler(dnDataDirs);
       String localTargets = getCreateDnDataPathString(dnDataDirs, targetDataDirParam, "data");
       dnDataDirsMap.putAll(getCreatePathMapping(dnDataDirs, localTargets, "data"));
       targetDnDataDirs = localTargets + remoteDnDataDir;
@@ -577,6 +577,25 @@ public class IoTDBDataBackTool {
       tiers[i] = String.join(",", dirs);
     }
     return String.join(";", tiers);
+  }
+
+  private static String resolveDataDirectories(String dataDirs) {
+    String[][] tiers = IoTDBDescriptor.parseDataDirs(dataDirs);
+    String[] resolvedTiers = new String[tiers.length];
+    for (int i = 0; i < tiers.length; i++) {
+      String[] dirs = tiers[i];
+      for (int j = 0; j < dirs.length; j++) {
+        if (i == tiers.length - 1
+            && j == dirs.length - 1
+            && IoTDBConstant.OBJECT_STORAGE_DIR.equals(dirs[j])) {
+          break;
+        }
+        // Resolve before joining so an empty local entry retains its place in the tier.
+        dirs[j] = IoTDBConfig.addDataHomeDir(dirs[j]);
+      }
+      resolvedTiers[i] = String.join(",", dirs);
+    }
+    return String.join(IoTDBConstant.TIER_SEPARATOR, resolvedTiers);
   }
 
   private static String getObjectStorageSuffix(String dataDirs) {

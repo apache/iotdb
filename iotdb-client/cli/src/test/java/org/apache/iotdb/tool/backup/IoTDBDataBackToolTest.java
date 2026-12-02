@@ -36,10 +36,13 @@ import java.util.Arrays;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 public class IoTDBDataBackToolTest {
+
+  private static final Path SEQUENCE_FILE = Path.of("sequence", "sample.tsfile");
 
   @Rule public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
@@ -77,6 +80,38 @@ public class IoTDBDataBackToolTest {
   }
 
   @Test
+  public void testBackupExplicitlyEmptyDataDirectory() throws Exception {
+    writeSequenceFile(home, "home");
+    Properties properties = new Properties();
+    properties.setProperty("dn_data_dirs", "");
+
+    Properties restored = runBackup(properties);
+
+    assertRestoredSequenceFile(home, restored.getProperty("dn_data_dirs"));
+  }
+
+  @Test
+  public void testBackupEmptyDataDirectoryAtEndOfTier() throws Exception {
+    Path hot = temporaryFolder.newFolder("hot").toPath();
+    Path cold = temporaryFolder.newFolder("cold").toPath();
+    writeSequenceFile(hot, "hot");
+    writeSequenceFile(home, "home");
+    writeSequenceFile(cold, "cold");
+    Properties properties = new Properties();
+    properties.setProperty("dn_data_dirs", hot + ", ;" + cold);
+
+    Properties restored = runBackup(properties);
+
+    String[] tiers = restored.getProperty("dn_data_dirs").split(";", -1);
+    assertEquals(2, tiers.length);
+    String[] firstTier = tiers[0].split(",", -1);
+    assertEquals(2, firstTier.length);
+    assertRestoredSequenceFile(hot, firstTier[0]);
+    assertRestoredSequenceFile(home, firstTier[1]);
+    assertRestoredSequenceFile(cold, tiers[1]);
+  }
+
+  @Test
   public void testExplicitBackupDirectoriesWithObjectStorage() throws Exception {
     writeSample(home.resolve("hot"), "hot");
     writeSample(home.resolve("cold"), "cold");
@@ -110,6 +145,20 @@ public class IoTDBDataBackToolTest {
 
   private static void writeSample(Path directory, String value) throws IOException {
     Files.writeString(Files.createDirectory(directory).resolve("sample"), value);
+  }
+
+  private static void writeSequenceFile(Path dataDir, String value) throws IOException {
+    Path file = dataDir.resolve(SEQUENCE_FILE);
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, value);
+  }
+
+  private void assertRestoredSequenceFile(Path sourceDir, String restoredDir) throws IOException {
+    Path targetDir = Path.of(restoredDir);
+    assertTrue(restoredDir, targetDir.startsWith(backup));
+    assertArrayEquals(
+        Files.readAllBytes(sourceDir.resolve(SEQUENCE_FILE)),
+        Files.readAllBytes(targetDir.resolve(SEQUENCE_FILE)));
   }
 
   private Properties runBackup(Properties properties, String... targetOptions) throws Exception {
