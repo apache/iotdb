@@ -2993,10 +2993,6 @@ public class DataRegion implements IDataRegionForQuery {
       if (tsFileProcessor.alreadyMarkedClosing()) {
         return future;
       }
-      if (future != null) {
-        future.get();
-      }
-      tsFileProcessor.waitUntilFlushManagerReleased();
     }
     return tsFileProcessor.getCloseFuture();
   }
