@@ -28,6 +28,7 @@ import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.external.commons.lang3.ArrayUtils;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
+import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.RamUsageEstimator;
 import org.junit.Assert;
 import org.junit.Test;
@@ -49,6 +50,38 @@ import static org.apache.tsfile.utils.RamUsageEstimator.NUM_BYTES_ARRAY_HEADER;
 import static org.apache.tsfile.utils.RamUsageEstimator.NUM_BYTES_OBJECT_REF;
 
 public class AlignedTVListTest {
+
+  @Test
+  public void testDeleteDoesNotCountImplicitOpenBlockNull() {
+    AlignedTVList list =
+        AlignedTVList.newAlignedList(new ArrayList<>(Collections.singletonList(TSDataType.INT64)));
+    list.putAlignedValue(0, new Object[] {1L});
+    // The second row is written without this column, so its cell is an implicit open-block null.
+    list.putAlignedValue(1, new Object[0], new int[0]);
+
+    Pair<Integer, Boolean> deleted = list.delete(1, 1, 0);
+    Assert.assertEquals(0, deleted.left.intValue());
+    list.clear();
+  }
+
+  @Test
+  public void testClearResetsDeletionState() {
+    AlignedTVList list =
+        AlignedTVList.newAlignedList(new ArrayList<>(Collections.singletonList(TSDataType.INT64)));
+    list.putAlignedValue(0, new Object[] {1L});
+    list.putAlignedValue(1, new Object[] {2L});
+    list.deleteTime(0, 0);
+    Assert.assertNotNull(list.getTimeColDeletedMap());
+    list.clear();
+    Assert.assertNull(list.getTimeColDeletedMap());
+  }
+
+  @Test
+  public void testPreallocationHintIsCapped() {
+    Assert.assertEquals(
+        TVList.MAX_PREALLOCATED_BLOCKS, TVList.capPreallocatedBlocks(1_000_000_000L));
+    Assert.assertEquals(1, TVList.capPreallocatedBlocks(0L));
+  }
 
   @Test
   public void testExtendColumnRetainsImplicitNullsOnFirstWrite() {

@@ -104,6 +104,13 @@ public class PropertiesTest {
       properties.setProperty("tvlist_preallocation_ewma_weight", "1.5");
       descriptor.loadHotModifiedProps(properties);
       Assert.assertEquals(0.1d, descriptor.getConfig().getTvListPreallocationEwmaWeight(), 1e-9);
+
+      // Removing the keys from the file restores the template defaults on hot reload.
+      properties.remove("enable_tvlist_block_preallocation");
+      properties.remove("tvlist_preallocation_ewma_weight");
+      descriptor.loadHotModifiedProps(properties);
+      Assert.assertTrue(descriptor.getConfig().isEnableTVListBlockPreallocation());
+      Assert.assertEquals(0.25d, descriptor.getConfig().getTvListPreallocationEwmaWeight(), 1e-9);
     } finally {
       descriptor.getConfig().setEnableTVListBlockPreallocation(originalValue);
       descriptor.getConfig().setTvListPreallocationEwmaWeight(originalWeight);

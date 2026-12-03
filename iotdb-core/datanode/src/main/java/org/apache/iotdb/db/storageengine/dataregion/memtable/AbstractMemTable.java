@@ -70,6 +70,7 @@ import org.apache.tsfile.write.schema.IMeasurementSchema;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -194,8 +195,16 @@ public abstract class AbstractMemTable implements IMemTable {
         memTableMap.computeIfAbsent(
             deviceId,
             k -> {
+              // Duplicate column names are allowed in an insert plan; the last one wins, so a
+              // device must not be created with duplicate measurements.
+              LinkedHashMap<String, IMeasurementSchema> uniqueSchemas = new LinkedHashMap<>();
+              for (IMeasurementSchema schema : schemaList) {
+                if (schema != null) {
+                  uniqueSchemas.put(schema.getMeasurementName(), schema);
+                }
+              }
               List<IMeasurementSchema> filteredSchemaList =
-                  schemaList.stream().filter(Objects::nonNull).collect(Collectors.toList());
+                  new ArrayList<>(uniqueSchemas.values());
               seriesNumber += filteredSchemaList.size();
               return new AlignedWritableMemChunkGroup(
                   filteredSchemaList, encryptParameter, dataRegionId);

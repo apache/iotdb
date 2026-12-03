@@ -1165,6 +1165,11 @@ public abstract class AlignedTVList extends TVList {
         int originRowIndex = getValueIndex(i);
         int arrayIndex = originRowIndex / ARRAY_SIZE;
         int elementIndex = originRowIndex % ARRAY_SIZE;
+        if (arrayIndex == timestamps.size() - 1
+            && elementIndex >= blockLastRow[columnIndex]) {
+          // The open-block tail is already implicitly null, so the delete is a no-op.
+          continue;
+        }
         if (markNullValue(columnIndex, arrayIndex, elementIndex)) {
           deletedNumber++;
         }
@@ -1338,6 +1343,9 @@ public abstract class AlignedTVList extends TVList {
 
   @Override
   protected void clearBitMap() {
+    timeColDeletedMap = null;
+    allValueColDeletedMap = null;
+    timeDeletedCnt = 0;
     for (int i = 0; i < dataTypes.size(); i++) {
       if (bitMaps != null) {
         List<BitMap> columnBitMaps = bitMaps.get(i);

@@ -486,7 +486,9 @@ public class WritingMetrics implements IMetricSet {
   // Node-wide mean for observability; the pre-allocation hint uses the decaying mean below.
   private final DoubleAdder avgSeriesPointNumSum = new DoubleAdder();
   private final LongAdder flushedMemTableCount = new LongAdder();
-  private final AtomicLong recentAvgSeriesPointNumBits = new AtomicLong(0L);
+  // NaN is the "no sample yet" sentinel; 0.0 is a valid mean and must not look uninitialized.
+  private static final long UNSET_MEAN_BITS = Double.doubleToRawLongBits(Double.NaN);
+  private final AtomicLong recentAvgSeriesPointNumBits = new AtomicLong(UNSET_MEAN_BITS);
   private final ConcurrentHashMap<Integer, AtomicLong> regionRecentAvgSeriesPointNumBits =
       new ConcurrentHashMap<>();
 
@@ -896,7 +898,7 @@ public class WritingMetrics implements IMetricSet {
     updateRecentMean(recentAvgSeriesPointNumBits, avgSeriesNum);
     updateRecentMean(
         regionRecentAvgSeriesPointNumBits.computeIfAbsent(
-            dataRegionId.getId(), id -> new AtomicLong(0L)),
+            dataRegionId.getId(), id -> new AtomicLong(UNSET_MEAN_BITS)),
         avgSeriesNum);
   }
 
@@ -908,7 +910,7 @@ public class WritingMetrics implements IMetricSet {
   /** Decaying mean points per series of one DataRegion, falling back to the node-wide one. */
   public double getRecentAvgSeriesPointNum(int dataRegionId) {
     AtomicLong bits = regionRecentAvgSeriesPointNumBits.get(dataRegionId);
-    return bits == null ? getRecentAvgSeriesPointNum() : Double.longBitsToDouble(bits.get());
+    return bits == null ? getRecentAvgSeriesPointNum() : decodeMean(bits.get());
   }
 
   /** Lock-free exponential moving average update. */
@@ -919,7 +921,7 @@ public class WritingMetrics implements IMetricSet {
     while (true) {
       long previousBits = targetBits.get();
       double previous = Double.longBitsToDouble(previousBits);
-      double next = previousBits == 0L ? sample : alpha * sample + beta * previous;
+      double next = previousBits == UNSET_MEAN_BITS ? sample : alpha * sample + beta * previous;
       if (targetBits.compareAndSet(previousBits, Double.doubleToRawLongBits(next))) {
         return;
       }
@@ -928,7 +930,11 @@ public class WritingMetrics implements IMetricSet {
 
   /** Decaying node-wide mean points per series, used as the bounded pre-allocation hint. */
   public double getRecentAvgSeriesPointNum() {
-    return Double.longBitsToDouble(recentAvgSeriesPointNumBits.get());
+    return decodeMean(recentAvgSeriesPointNumBits.get());
+  }
+
+  private static double decodeMean(long bits) {
+    return bits == UNSET_MEAN_BITS ? 0.0d : Double.longBitsToDouble(bits);
   }
 
   /** Process-lifetime node-wide mean points per series of flushed memtables, for observability. */

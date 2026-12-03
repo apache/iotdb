@@ -48,6 +48,39 @@ import java.util.concurrent.LinkedBlockingQueue;
 public class AlignedWritableMemChunkTest {
 
   @Test
+  public void testDuplicateColumnsLastWriteWins() {
+    IMeasurementSchema schema = new MeasurementSchema("s0", TSDataType.INT64);
+    AlignedWritableMemChunk chunk =
+        new AlignedWritableMemChunk(new ArrayList<>(Arrays.asList(schema)));
+    chunk.writeAlignedPoints(0, new Object[] {null, 42L}, Arrays.asList(schema, schema));
+
+    AlignedTVList list = chunk.getWorkingTVList();
+    Assert.assertFalse(list.isNullValue(0, 0));
+    Assert.assertEquals(42L, list.getLongByValueIndex(0, 0));
+  }
+
+  @Test
+  public void testDuplicateColumnsTabletLastWriteWins() {
+    IMeasurementSchema schema = new MeasurementSchema("s0", TSDataType.INT64);
+    AlignedWritableMemChunk chunk =
+        new AlignedWritableMemChunk(new ArrayList<>(Arrays.asList(schema)));
+    BitMap nullBitmap = new BitMap(1);
+    nullBitmap.mark(0);
+    chunk.writeAlignedTablet(
+        new long[] {0},
+        new Object[] {new long[] {1L}, new long[] {42L}},
+        new BitMap[] {nullBitmap, null},
+        Arrays.asList(schema, schema),
+        0,
+        1,
+        null);
+
+    AlignedTVList list = chunk.getWorkingTVList();
+    Assert.assertFalse(list.isNullValue(0, 0));
+    Assert.assertEquals(42L, list.getLongByValueIndex(0, 0));
+  }
+
+  @Test
   public void testTabletExtendsColumnsWithReorderingAndBitmaps() throws IOException {
     IMeasurementSchema existing = new MeasurementSchema("existing", TSDataType.INT64);
     IMeasurementSchema omitted = new MeasurementSchema("omitted", TSDataType.BOOLEAN);

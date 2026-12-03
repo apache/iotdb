@@ -2135,13 +2135,16 @@ public class IoTDBDescriptor {
   /** Loads the pre-allocation switch; read on every list creation for hot reload. */
   private void loadTVListProps(TrimProperties properties) {
     String enableBlockPreallocation = properties.getProperty("enable_tvlist_block_preallocation");
-    if (enableBlockPreallocation != null) {
-      conf.setEnableTVListBlockPreallocation(Boolean.parseBoolean(enableBlockPreallocation.trim()));
+    if (enableBlockPreallocation == null) {
+      enableBlockPreallocation = "true";
     }
+    conf.setEnableTVListBlockPreallocation(Boolean.parseBoolean(enableBlockPreallocation.trim()));
+
     String ewmaWeight = properties.getProperty("tvlist_preallocation_ewma_weight");
-    if (ewmaWeight != null) {
-      conf.setTvListPreallocationEwmaWeight(Double.parseDouble(ewmaWeight.trim()));
+    if (ewmaWeight == null) {
+      ewmaWeight = "0.25";
     }
+    conf.setTvListPreallocationEwmaWeight(Double.parseDouble(ewmaWeight.trim()));
   }
 
   // timed flush memtable
@@ -2487,6 +2490,12 @@ public class IoTDBDescriptor {
         Integer.toString(conf.getMppDataExchangeMaxPayloadSizeInBytes()));
     ConfigurationFileUtils.updateAppliedProperties(
         DEFAULT_WAL_THRESHOLD_NAME[1], Long.toString(conf.getThrottleThreshold()));
+    ConfigurationFileUtils.updateAppliedProperties(
+        "enable_tvlist_block_preallocation",
+        Boolean.toString(conf.isEnableTVListBlockPreallocation()));
+    ConfigurationFileUtils.updateAppliedProperties(
+        "tvlist_preallocation_ewma_weight",
+        Double.toString(conf.getTvListPreallocationEwmaWeight()));
   }
 
   private void loadQuerySampleThroughput(TrimProperties properties) throws IOException {

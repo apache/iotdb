@@ -119,6 +119,23 @@ public class WritingMetricsTest {
     }
   }
 
+  @Test
+  public void testZeroMeanIsAValidInitialSample() {
+    double originalWeight =
+        IoTDBDescriptor.getInstance().getConfig().getTvListPreallocationEwmaWeight();
+    DataRegionId region = new DataRegionId(43);
+    WRITING_METRICS.createFlushingMemTableStatusMetrics(region);
+    try {
+      IoTDBDescriptor.getInstance().getConfig().setTvListPreallocationEwmaWeight(0.25d);
+      WRITING_METRICS.recordFlushingMemTableStatus(region, 100, 1, 0, 0);
+      WRITING_METRICS.recordFlushingMemTableStatus(region, 100, 1, 100, 100);
+      assertEquals(25, WRITING_METRICS.getRecentAvgSeriesPointNum(region.getId()), 0.001);
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setTvListPreallocationEwmaWeight(originalWeight);
+      WRITING_METRICS.removeFlushingMemTableStatusMetrics(region);
+    }
+  }
+
   /** The EWMA weight is read per update, so a hot reload changes the following samples. */
   @Test
   public void testPreallocationEwmaWeightIsHotReloadable() {

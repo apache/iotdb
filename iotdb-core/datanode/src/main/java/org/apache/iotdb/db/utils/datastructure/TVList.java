@@ -157,6 +157,9 @@ public abstract class TVList implements WALEntryValue {
   /** Flushed memtables required before the recent mean is trusted for pre-allocation. */
   static final int MIN_PREALLOCATION_SAMPLES = 100;
 
+  /** Hard upper bound for the pre-allocation hint, so a dense region cannot exhaust the heap. */
+  static final int MAX_PREALLOCATED_BLOCKS = 4096;
+
   protected TVList() {
     timestamps = new ArrayList<>(getDefaultArrayNum());
     rowCount = 0;
@@ -1242,7 +1245,13 @@ public abstract class TVList implements WALEntryValue {
       return 0;
     }
     long estimatedBlocks = (long) Math.ceil(recentPoints / ARRAY_SIZE);
-    return (int) Math.max(1L, estimatedBlocks);
+    return capPreallocatedBlocks(estimatedBlocks);
+  }
+
+  /** Clamps and narrows the block estimate; also guards the cast against a huge EWMA. */
+  static int capPreallocatedBlocks(long estimatedBlocks) {
+    long blocks = Math.max(1L, estimatedBlocks);
+    return (int) Math.min(MAX_PREALLOCATED_BLOCKS, blocks);
   }
 
   private static int parseDataRegionId(String dataRegionId) {
