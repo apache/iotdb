@@ -2310,6 +2310,30 @@ public class TsFileInsertionEventParserTest {
     }
   }
 
+  /** A date cell is a reference plus a LocalDate object, not just the int that the page encodes. */
+  @Test
+  public void testTabletMemoryEstimateChargesTheDateObjectOfACell() {
+    final int originalPipeDataStructureTabletRowSize =
+        CommonDescriptor.getInstance().getConfig().getPipeDataStructureTabletRowSize();
+    try {
+      // A single row per tablet makes the estimated memory the memory of one row
+      CommonDescriptor.getInstance().getConfig().setPipeDataStructureTabletRowSize(1);
+
+      final Pair<Integer, Integer> estimate =
+          PipeMemoryWeightUtil.calculateTabletRowCountAndMemory(
+              Arrays.asList(TSDataType.STRING, TSDataType.DATE), 1, 0, 100, 100);
+
+      Assert.assertEquals(Integer.valueOf(1), estimate.getLeft());
+      // 8 bytes of timestamp, 8 bytes of tag reference, and the 8 byte reference plus the ~24 byte
+      // LocalDate object of the date cell
+      Assert.assertEquals(8L + 8 + 8 + 24, estimate.getRight().longValue());
+    } finally {
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setPipeDataStructureTabletRowSize(originalPipeDataStructureTabletRowSize);
+    }
+  }
+
   /**
    * The parser memory that the source of a pipe configured is carried by the TsFile event, so the
    * parse still reserves it when it starts long after the pipe was created, and it never reserves

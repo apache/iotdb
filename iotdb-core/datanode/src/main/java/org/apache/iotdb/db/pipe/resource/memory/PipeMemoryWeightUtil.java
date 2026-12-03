@@ -57,6 +57,13 @@ public class PipeMemoryWeightUtil {
   /** The size of a {@code Binary} value besides its bytes: the object and its array headers. */
   private static final int BINARY_VALUE_OVERHEAD = 40;
 
+  /**
+   * The size of the {@link java.time.LocalDate} that a date cell holds next to its reference in the
+   * array of the tablet: the object header and the three int fields, padded to the object
+   * alignment.
+   */
+  private static final int DATE_VALUE_OVERHEAD = 24;
+
   /** Estimates memory usage of a {@link Map}<{@link IDeviceID}, {@link Boolean}>. */
   public static long memoryOfIDeviceId2Bool(Map<IDeviceID, Boolean> map) {
     long usageInBytes = 0L;
@@ -218,6 +225,10 @@ public class PipeMemoryWeightUtil {
         // The size of a variable length value is unknown before it is decoded, so the average size
         // of the page is used. A page may hold nulls, hence the floor of one reference.
         ++binaryColumnCount;
+      } else if (dataType == TSDataType.DATE) {
+        // A date cell is a reference to a LocalDate in the array of the tablet, not a primitive
+        // slot: the encoded int is not what the cell holds after it is decoded
+        totalSizeInBytes += roundUpToMultiple(Long.BYTES, 8) + DATE_VALUE_OVERHEAD;
       } else {
         // A fixed size value is one slot of the typed array of the tablet, padded to the object
         // alignment. The null of a cell is one bit of the bitmap of the tablet, which the row count

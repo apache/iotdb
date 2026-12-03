@@ -55,6 +55,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -119,6 +120,12 @@ public class TsFileInsertionEventTableParserTabletIterator
   private Chunk timeChunk;
   private long timeChunkSize;
   private int offset;
+
+  // The chunk of the column that did not fit into the current subset: the next subset of the same
+  // chunk group starts with that column, so the chunk is kept instead of being read from the file
+  // again, and is closed when the chunk group advances, on an error or when the parser is closed
+  private Chunk pendingSubsetBoundaryChunk;
+  private int pendingSubsetBoundaryOffset = -1;
 
   // Record the information of the currently read Table
   private String tableName;
@@ -205,6 +212,7 @@ public class TsFileInsertionEventTableParserTabletIterator
                 || (chunkMetadataList != null && chunkMetadataList.hasNext())) {
               if (currentChunkMetadata == null) {
                 currentChunkMetadata = chunkMetadataList.next();
+                closePendingSubsetBoundaryChunk();
                 if (timeChunk != null) {
                   timeChunk.close();
                   timeChunk = null;
@@ -513,14 +521,30 @@ public class TsFileInsertionEventTableParserTabletIterator
           continue;
         }
 
-        final Chunk chunk = reader.readMemChunk((ChunkMetadata) metadata);
+        final Chunk chunk;
+        if (pendingSubsetBoundaryChunk != null && pendingSubsetBoundaryOffset == offset) {
+          chunk = pendingSubsetBoundaryChunk;
+          pendingSubsetBoundaryChunk = null;
+          pendingSubsetBoundaryOffset = -1;
+        } else {
+          closePendingSubsetBoundaryChunk();
+          chunk = reader.readMemChunk((ChunkMetadata) metadata);
+        }
         final long chunkBytes = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk);
         final long pageBytes = TableChunkDirectTabletReader.estimatePageBytes(chunk);
         if (hasSelectedNonNullChunk
             && isOverReaderChunkSize(
                 size + chunkBytes, estimatedPageBytes + pageBytes, maxReaderChunkSize)) {
-          // The subset is full: the column is left to the next subset of the same chunk group
-          chunk.close();
+          // The subset is full: the column is left to the next subset of the same chunk group. Its
+          // chunk is already in memory, so it is kept for that subset when the block can hold it,
+          // instead of being read from the file again at every subset boundary.
+          if (reserveChunkMemory(timeChunkSize + chunkBytes, true)) {
+            closePendingSubsetBoundaryChunk();
+            pendingSubsetBoundaryChunk = chunk;
+            pendingSubsetBoundaryOffset = offset;
+          } else {
+            chunk.close();
+          }
           break;
         }
         final boolean reserved;
@@ -550,6 +574,7 @@ public class TsFileInsertionEventTableParserTabletIterator
         hasSelectedField = true;
       }
     } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
+      closePendingSubsetBoundaryChunk();
       closeChunks(valueChunkList);
       // The current field subset has not been published to a chunk reader yet. Restart that subset
       // from the same offset after memory pressure is relieved. Remove fields appended before the
@@ -561,6 +586,7 @@ public class TsFileInsertionEventTableParserTabletIterator
       offset = initialOffset;
       throw e;
     } catch (IOException | RuntimeException | Error failure) {
+      closePendingSubsetBoundaryChunk();
       closeChunks(valueChunkList);
       throw failure;
     }
@@ -574,30 +600,45 @@ public class TsFileInsertionEventTableParserTabletIterator
       return;
     }
 
-    final Chunk retainedTimeChunk =
-        new Chunk(
-            timeChunk.getHeader(),
-            timeChunk.getData().duplicate(),
-            timeChunk.getDeleteIntervalList(),
-            timeChunk.getChunkStatistic(),
-            timeChunk.getEncryptParam());
-    this.modsInfoList =
-        ModsOperationUtil.initializeMeasurementMods(deviceID, measurementList, modifications, true);
-    // The rows deleted as a whole are not emitted, matching the rows a query returns
-    this.timeModsInfo = ModsOperationUtil.initializeTimeMods(deviceID, modifications, true);
-    // The reader prunes the pages that do not overlap the time range before decompressing them,
-    // and decodes the pages that are kept straight into the tablet arrays
-    this.directReader =
-        new TableChunkDirectTabletReader(
-            retainedTimeChunk,
-            valueChunkList,
-            new ArrayList<>(dataTypeList.subList(deviceIdSize, dataTypeList.size())),
-            deviceIdSize,
-            startTime,
-            endTime,
-            hasMods,
-            modsInfoList,
-            timeModsInfo);
+    try {
+      final Chunk retainedTimeChunk =
+          new Chunk(
+              timeChunk.getHeader(),
+              timeChunk.getData().duplicate(),
+              timeChunk.getDeleteIntervalList(),
+              timeChunk.getChunkStatistic(),
+              timeChunk.getEncryptParam());
+      if (hasMods) {
+        this.modsInfoList =
+            ModsOperationUtil.initializeMeasurementMods(
+                deviceID, measurementList, modifications, true);
+        // The rows deleted as a whole are not emitted, matching the rows a query returns
+        this.timeModsInfo = ModsOperationUtil.initializeTimeMods(deviceID, modifications, true);
+      } else {
+        // Without modifications the reader never looks at them, so no path is built per column
+        this.modsInfoList = Collections.emptyList();
+        this.timeModsInfo = new ModsOperationUtil.ModsInfo(Collections.emptyList(), 0);
+      }
+      // The reader prunes the pages that do not overlap the time range before decompressing them,
+      // and decodes the pages that are kept straight into the tablet arrays
+      this.directReader =
+          new TableChunkDirectTabletReader(
+              retainedTimeChunk,
+              valueChunkList,
+              new ArrayList<>(dataTypeList.subList(deviceIdSize, dataTypeList.size())),
+              deviceIdSize,
+              startTime,
+              endTime,
+              hasMods,
+              modsInfoList,
+              timeModsInfo);
+    } catch (final RuntimeException | Error failure) {
+      // The subset is not owned by a reader yet: a column type that a tablet cannot hold, or a
+      // failure while the modifications are prepared, must not abandon the chunk buffers that the
+      // subset reserved
+      closeChunks(valueChunkList);
+      throw failure;
+    }
   }
 
   /**
@@ -639,6 +680,14 @@ public class TsFileInsertionEventTableParserTabletIterator
     return Math.max(requiredSize, Math.min(currentSize << 1, budget));
   }
 
+  private void closePendingSubsetBoundaryChunk() {
+    if (pendingSubsetBoundaryChunk != null) {
+      pendingSubsetBoundaryChunk.close();
+      pendingSubsetBoundaryChunk = null;
+      pendingSubsetBoundaryOffset = -1;
+    }
+  }
+
   private static void closeChunks(final List<Chunk> chunks) {
     for (final Chunk chunk : chunks) {
       if (chunk != null) {
@@ -658,6 +707,7 @@ public class TsFileInsertionEventTableParserTabletIterator
   @Override
   public void close() {
     pendingTablet = null;
+    closePendingSubsetBoundaryChunk();
     try {
       closeDirectReader();
     } finally {

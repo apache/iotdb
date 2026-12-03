@@ -132,7 +132,14 @@ public class ModsOperationUtil {
       PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
       boolean isTableModel) {
 
-    List<ModsInfo> modsInfos = new ArrayList<>(measurements.size());
+    final List<ModsInfo> modsInfos = new ArrayList<>(measurements.size());
+    if (modifications == null || modifications.isEmpty()) {
+      // No modifications: every column gets an empty one, without building a path per column
+      for (int i = 0; i < measurements.size(); ++i) {
+        modsInfos.add(new ModsInfo(Collections.emptyList(), 0));
+      }
+      return modsInfos;
+    }
 
     for (final String measurement : measurements) {
       final List<ModEntry> mods =
