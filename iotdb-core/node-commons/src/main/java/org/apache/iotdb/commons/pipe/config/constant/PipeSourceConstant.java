@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 public class PipeSourceConstant {
 
@@ -296,7 +297,7 @@ public class PipeSourceConstant {
     final Set<String> reducedKeys =
         equivalentKeys.stream()
             .map(key -> PipeParameters.KeyReducer.reduce(key.toLowerCase(Locale.ROOT).trim()))
-            .collect(java.util.stream.Collectors.toSet());
+            .collect(Collectors.toSet());
     sourceAttributes
         .keySet()
         .removeIf(

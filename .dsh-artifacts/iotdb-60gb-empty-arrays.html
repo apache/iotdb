@@ -1,0 +1,882 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="color-scheme" content="dark" />
+<title>60 GB 空数组是怎么堆出来的 · IoTDB 内存事故动画讲解</title>
+<style>
+:root{
+  --bg:#070a10; --panel:#0d131d; --panel2:#111925; --line:#1d2836;
+  --ink:#e9eff8; --dim:#93a1b5; --dim2:#66748a;
+  --blue:#5aa9ff; --green:#3ddc97; --amber:#ffb44d; --red:#ff5f6d; --violet:#b48cff;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;color:var(--ink);overflow:hidden;
+  background:
+    radial-gradient(1100px 700px at 15% -15%, #12203a 0%, transparent 58%),
+    radial-gradient(900px 620px at 95% 115%, #1c1226 0%, transparent 55%),
+    var(--bg);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased;
+  display:flex;flex-direction:column;
+}
+.mono{font-family:"SF Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+b,strong{font-weight:650}
+
+/* ---------- chrome ---------- */
+.topbar{display:flex;align-items:center;gap:12px;padding:13px 26px;border-bottom:1px solid rgba(255,255,255,.055);flex:none}
+.logo{width:22px;height:22px;border-radius:7px;background:linear-gradient(135deg,var(--amber),var(--red));box-shadow:0 0 20px rgba(255,120,80,.4)}
+.brand{font-size:12.5px;letter-spacing:.03em;color:var(--dim2)}
+.brand b{color:var(--ink);font-weight:600;letter-spacing:0}
+.spacer{flex:1}
+.kbd{border:1px solid var(--line);border-radius:6px;padding:3px 7px;font-size:11px;color:var(--dim2)}
+.kbd b{color:var(--dim);font-weight:500}
+
+.main{flex:1;display:flex;align-items:center;justify-content:center;padding:16px 24px;min-height:0}
+#stage{position:relative;width:1200px;height:675px}
+
+.deck{
+  position:absolute;top:0;left:0;width:1200px;height:675px;transform-origin:top left;
+  border-radius:20px;overflow:hidden;
+  background:linear-gradient(160deg,#0b111a 0%,#090d14 55%,#0b1018 100%);
+  border:1px solid rgba(255,255,255,.07);
+  box-shadow:0 30px 80px -20px rgba(0,0,0,.85), inset 0 1px 0 rgba(255,255,255,.04);
+}
+.deck::before{
+  content:'';position:absolute;inset:0;pointer-events:none;z-index:0;
+  background-image:linear-gradient(rgba(255,255,255,.03) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.03) 1px,transparent 1px);
+  background-size:48px 48px;
+  -webkit-mask-image:radial-gradient(ellipse at 30% 15%,#000 25%,transparent 75%);
+  mask-image:radial-gradient(ellipse at 30% 15%,#000 25%,transparent 75%);
+}
+
+/* ---------- scenes ---------- */
+.scene{
+  position:absolute;inset:0;z-index:1;
+  display:flex;flex-direction:column;justify-content:center;
+  padding:30px 48px;
+  opacity:0;transform:translateY(12px) scale(.994);pointer-events:none;
+  transition:opacity .5s ease, transform .7s cubic-bezier(.2,.8,.2,1);
+}
+.scene.on{opacity:1;transform:none;pointer-events:auto}
+
+.chip{display:inline-flex;align-items:center;gap:8px;font-size:11px;letter-spacing:.16em;color:var(--dim2);text-transform:uppercase}
+.chip::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--accent,var(--amber));box-shadow:0 0 12px var(--accent,var(--amber))}
+h2{font-size:30px;line-height:1.32;letter-spacing:-.01em;margin:12px 0 8px;font-weight:650}
+.sub{font-size:14.5px;line-height:1.8;color:var(--dim);margin:0;max-width:940px}
+.sub b{color:var(--ink)}
+.hl-r{color:var(--red)}.hl-b{color:var(--blue)}.hl-g{color:var(--green)}
+
+.card{background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.012));border:1px solid var(--line);border-radius:14px}
+
+/* ---------- cover ---------- */
+.scene-cover{display:block;padding:0}
+.cover-glow{position:absolute;width:760px;height:760px;right:-220px;top:-330px;border-radius:50%;
+  background:radial-gradient(circle,rgba(255,120,70,.16),transparent 62%);filter:blur(10px)}
+.cover-inner{position:absolute;left:64px;top:92px;right:64px}
+.scene-cover h1{font-size:62px;line-height:1.18;letter-spacing:-.03em;margin:18px 0 0;font-weight:700}
+.grad{background:linear-gradient(96deg,#ffc46b 0%,#ff7a5c 45%,#ff5f6d 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.cover-lead{margin:22px 0 0;font-size:16.5px;line-height:1.9;color:var(--dim);max-width:720px}
+.cover-lead b{color:var(--ink)}
+.stats{display:flex;gap:14px;margin-top:36px}
+.stat{width:224px;padding:16px 18px;border-radius:14px;border:1px solid var(--line);background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.008))}
+.stat b{display:block;font-size:27px;letter-spacing:-.02em;color:var(--amber)}
+.stat > span{display:block;font-size:11.5px;color:var(--dim2);margin-top:6px}
+.stat.danger b{color:var(--red)}
+.stat .u{display:inline;font-size:14px;margin-left:3px;opacity:.8;color:inherit}
+.hint{position:absolute;left:64px;bottom:40px;font-size:11.5px;color:var(--dim2);letter-spacing:.04em}
+.cover-cells{position:absolute;right:52px;bottom:54px;display:grid;grid-template-columns:repeat(12,14px);gap:5px;opacity:.55}
+.cover-cells i{width:14px;height:14px;border-radius:2px;background:#1b2533}
+.scene-cover.on .cover-cells i{animation:cellPop .5s ease both;animation-delay:calc(var(--i)*18ms)}
+@keyframes cellPop{from{opacity:0;transform:scale(.4)}to{opacity:1;transform:none}}
+.scene-cover.on .cover-cells i:nth-child(7n){background:rgba(255,120,90,.5)}
+
+/* ---------- scene 1 ---------- */
+.s1-body{display:grid;grid-template-columns:1fr 372px;gap:26px;margin-top:26px}
+.device{padding:20px 24px}
+.device-head{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--ink)}
+.device-head .dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green)}
+.device-head .tag{margin-left:auto;font-size:10.5px;letter-spacing:.08em;color:var(--dim2);border:1px solid var(--line);border-radius:20px;padding:3px 9px}
+.colrow{display:flex;gap:34px;margin-top:20px}
+.col{width:120px}
+.col-head{font-size:12px;color:var(--dim);display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px}
+.col-head em{font-style:normal;font-size:9.5px;letter-spacing:.06em;color:var(--dim2)}
+.blocks{display:flex;flex-direction:column;gap:8px}
+.blk{display:grid;grid-template-columns:repeat(8,8px);grid-auto-rows:8px;gap:1.8px}
+.blk i{background:#18212e;border-radius:1.5px;display:block}
+.scene.on .blk i{animation:cellIn .3s ease both;animation-delay:calc(var(--i)*6ms)}
+@keyframes cellIn{from{background:#151d28;transform:scale(.55);opacity:.35}to{background:var(--c);transform:scale(1);opacity:1}}
+.blk-note{font-size:10px;color:var(--dim2);margin-top:4px;letter-spacing:.02em}
+.s1-side{display:flex;flex-direction:column;gap:12px}
+.mini-card{padding:13px 16px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.022)}
+.mini-card .k{font-size:10.5px;letter-spacing:.1em;color:var(--dim2);text-transform:uppercase}
+.mini-card .v{font-size:14px;margin-top:7px;line-height:1.65;color:var(--ink)}
+.mini-card .v em{font-style:normal;color:var(--amber)}
+.s1-note{margin-top:auto;padding:14px 16px;border-radius:12px;border:1px dashed rgba(61,220,151,.35);background:rgba(61,220,151,.05);font-size:13px;line-height:1.7;color:#b9e8d3}
+.s1-note b{color:var(--green)}
+
+/* ---------- scene 2 ---------- */
+.s2-body{display:grid;grid-template-columns:1fr 424px;gap:32px;margin-top:24px}
+.steps{display:flex;flex-direction:column;justify-content:center}
+.step{display:grid;grid-template-columns:32px 1fr;gap:14px;position:relative;padding-bottom:22px}
+.step:last-child{padding-bottom:0}
+.step::before{content:'';position:absolute;left:15px;top:32px;bottom:0;width:1px;background:linear-gradient(180deg,var(--line),transparent)}
+.step:last-child::before{display:none}
+.step .n{width:31px;height:31px;border-radius:9px;display:grid;place-items:center;font-size:12px;color:var(--dim);border:1px solid var(--line);background:#0f1620}
+.step.hot .n{color:#0a0f16;background:var(--amber);border-color:var(--amber);font-weight:700;box-shadow:0 0 22px rgba(255,180,77,.35)}
+.step .tx{font-size:14px;line-height:1.75;color:var(--dim);padding-top:4px}
+.step .tx b{color:var(--ink)}
+.meter-card{padding:18px 20px 16px}
+.meter-title{font-size:11px;letter-spacing:.1em;color:var(--dim2);text-transform:uppercase;display:flex;justify-content:space-between}
+.meter-big{font-size:46px;letter-spacing:-.03em;color:var(--amber);margin:8px 0 2px;line-height:1}
+.meter-big small{font-size:13px;color:var(--dim2);letter-spacing:0;margin-left:8px}
+.meter-track{position:relative;height:16px;border-radius:8px;background:#141b26;overflow:hidden;margin-top:16px;border:1px solid #1b2431}
+.meter-fill{position:absolute;inset:0;transform-origin:left;transform:scaleX(0);background:linear-gradient(90deg,#5a6a80,#ffb44d 60%,#ff5f6d)}
+.scene.on .meter-fill{animation:grow 2.6s cubic-bezier(.2,.7,.2,1) .35s forwards}
+@keyframes grow{to{transform:scaleX(1)}}
+.meter-scale{display:flex;justify-content:space-between;font-size:9.5px;color:var(--dim2);margin-top:6px}
+.meter-cap{font-size:11.5px;color:var(--dim2);margin-top:10px;line-height:1.65}
+.code-card{margin-top:14px;padding:16px 18px;border-radius:12px;background:#080d14;border:1px solid var(--line);font-size:12.4px;line-height:2;color:#cfe0f2;white-space:pre;overflow:hidden}
+.code-card .cm{color:#5b6b80}
+.code-card .num{color:var(--amber)}
+.code-card .kw{color:var(--violet)}
+
+/* ---------- scene 3 ---------- */
+.s3-eq{display:flex;align-items:center;gap:8px;margin-top:18px;flex-wrap:wrap;font-size:12.5px;color:var(--dim)}
+.eq-pill{padding:8px 13px;border-radius:9px;border:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--ink)}
+.eq-pill.hot{border-color:rgba(255,95,109,.4);background:rgba(255,95,109,.09);color:#ffb3b9;font-size:14px;padding:8px 15px}
+.eq-op{color:var(--dim2);font-size:12px}
+.s3-body{display:grid;grid-template-columns:1fr 342px;gap:24px;margin-top:18px}
+.wall-card{padding:12px;position:relative;overflow:hidden}
+.wall-card::after{content:'';position:absolute;inset:0;pointer-events:none;border-radius:14px;box-shadow:inset 0 0 70px rgba(255,80,60,.18)}
+#wall{display:block;border-radius:8px;background:#070b11}
+.wall-cap{position:absolute;right:20px;bottom:18px;font-size:10px;color:var(--dim2);letter-spacing:.04em;background:rgba(7,11,17,.75);padding:4px 8px;border-radius:6px}
+.cost-card{padding:18px;display:flex;flex-direction:column;gap:14px}
+.cost-line{display:flex;align-items:center;gap:10px;font-size:12px}
+.cost-line .sw{width:10px;height:10px;border-radius:3px;flex:none}
+.cost-line .nm{flex:1;color:var(--dim);line-height:1.45}
+.cost-line .nm b{display:block;color:var(--ink);font-size:12.5px}
+.cost-line .vv{font-size:12.5px;color:var(--ink)}
+.cost-line.dim .vv{color:var(--dim2);text-decoration:line-through}
+.bigx{align-self:flex-start;font-size:11px;padding:4px 10px;border-radius:20px;border:1px solid rgba(255,95,109,.4);color:#ffb3b9;background:rgba(255,95,109,.1)}
+.cost-note{margin-top:auto;font-size:11.5px;line-height:1.75;color:var(--dim2);border-top:1px dashed var(--line);padding-top:12px}
+.cost-calc{margin-top:2px;padding:10px 12px;border-radius:9px;background:rgba(255,255,255,.025);border:1px solid rgba(255,255,255,.05)}
+.cc-row{display:flex;justify-content:space-between;font-size:11px;color:var(--dim2);line-height:1.9}
+.cc-row b{color:var(--dim);font-weight:500}
+.cc-row.tot{margin-top:4px;padding-top:5px;border-top:1px solid rgba(255,255,255,.07)}
+.cc-row.tot span{color:var(--ink)}
+.cc-row.tot b{color:var(--amber)}
+.analogy{display:flex;align-items:center;gap:12px;margin-top:16px;font-size:12.5px;color:var(--dim);padding:12px 16px;border-radius:11px;background:rgba(255,180,77,.06);border:1px solid rgba(255,180,77,.2)}
+.analogy b{color:var(--amber)}
+
+/* ---------- scene 4 ---------- */
+.s4-body{display:grid;grid-template-columns:1fr 300px;gap:26px;margin-top:24px}
+.bars{padding:24px 24px 18px}
+.bar-row{display:grid;grid-template-columns:150px 1fr 100px;align-items:center;gap:16px;margin-bottom:24px}
+.bar-row:last-of-type{margin-bottom:8px}
+.bar-row .lb{font-size:12.5px;color:var(--dim);line-height:1.4}
+.bar-row .lb b{display:block;color:var(--ink);font-size:12.5px;margin-bottom:2px}
+.track{position:relative;height:26px;border-radius:7px;background:#121a25;border:1px solid #1a2431;overflow:hidden}
+.track .fill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:6px;transition:width 1.8s cubic-bezier(.2,.7,.2,1)}
+.track .fill.red{background:linear-gradient(90deg,#6e2830,#ff5f6d)}
+.track .fill.blue{background:linear-gradient(90deg,#1f3a55,#5aa9ff)}
+.scene.on .track .fill.red{width:var(--p1)}
+.scene.on .track .fill.blue{width:var(--p2)}
+.bar-row .vv{font-size:15px;text-align:right;color:var(--ink)}
+.thr{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--amber);opacity:.9;box-shadow:0 0 12px rgba(255,180,77,.8)}
+.thr-note{font-size:10.5px;color:var(--amber);letter-spacing:.03em;padding-left:166px;opacity:.9}
+.conseq{display:flex;flex-direction:column;gap:10px;justify-content:center}
+.cq{padding:13px 15px;border-radius:12px;border:1px solid rgba(255,95,109,.22);background:rgba(255,95,109,.055);font-size:12.5px;color:#ffc3c7;line-height:1.55}
+.cq b{color:#fff}
+.s4-cap{margin-top:18px;font-size:13px;line-height:1.8;color:var(--dim);padding:14px 18px;border-radius:12px;background:rgba(255,255,255,.025);border:1px solid var(--line)}
+.s4-cap b{color:var(--ink)}
+.s4-note{margin-top:10px;font-size:11px;color:var(--dim2);line-height:1.6;letter-spacing:.02em}
+
+/* ---------- scene 5 ---------- */
+.s5-body{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:22px}
+.rc{padding:16px 16px 14px;display:flex;flex-direction:column;min-height:286px;position:relative;overflow:hidden}
+.rc .idx{font-size:11px;letter-spacing:.14em;color:var(--dim2)}
+.rc h3{font-size:16px;margin:8px 0 6px;font-weight:650;letter-spacing:-.01em}
+.rc p{font-size:12.2px;line-height:1.75;color:var(--dim);margin:0 0 12px}
+.rc p b{color:var(--ink)}
+.rc .demo{margin-top:auto;height:100px;border-radius:10px;background:#080d14;border:1px solid #16202c;padding:11px 12px;position:relative;overflow:hidden}
+.demo-label{font-size:9.5px;color:var(--dim2);letter-spacing:.08em;text-transform:uppercase}
+.demo-num{font-size:19px;color:var(--ink);margin-top:4px}
+.demo-num small{font-size:10px;color:var(--dim2);margin-left:6px}
+.demo-bar{height:7px;border-radius:4px;background:#141d29;margin-top:9px;overflow:hidden}
+.demo-bar i{display:block;height:100%;width:0;transition:width 1.4s ease .5s}
+.scene.on .demo-bar i{width:var(--w)}
+.flash{opacity:0}
+.scene.on .flash{animation:flashIn .5s ease 1.9s forwards}
+@keyframes flashIn{to{opacity:1}}
+.gc-grid{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;margin-top:10px}
+.gc-grid i{height:14px;border-radius:2px;background:rgba(255,95,109,.55)}
+.scene.on .gc-grid i{animation:gcOut .45s forwards;animation-delay:calc(900ms + var(--i)*38ms)}
+@keyframes gcOut{to{background:rgba(61,220,151,.2);transform:scaleY(.4)}}
+.slot{display:flex;align-items:flex-end;gap:4px;height:32px;margin-top:10px}
+.slot i{width:8px;border-radius:1.5px;background:rgba(255,180,77,.5);transition:height .5s ease,opacity .5s}
+.scene.on .slot i{height:5px;opacity:.15}
+.recover{margin-top:16px;padding:16px 20px}
+.rec-head{font-size:11px;letter-spacing:.1em;color:var(--dim2);text-transform:uppercase;margin-bottom:12px}
+.rec-row{display:grid;grid-template-columns:76px 1fr 130px;align-items:center;gap:16px;margin-bottom:10px}
+.rec-row:last-child{margin-bottom:0}
+.rec-lb{font-size:12px;color:var(--dim)}
+.rec-track{position:relative;height:20px;border-radius:6px;background:#121a25;border:1px solid #1a2431;overflow:hidden}
+.rec-track i{position:absolute;left:0;top:0;bottom:0;border-radius:5px}
+.rec-before{width:100%;background:linear-gradient(90deg,#6e2830,#ff5f6d)}
+.rec-after{width:100%;background:linear-gradient(90deg,#2a7d5a,#3ddc97);transition:width 2.4s cubic-bezier(.4,0,.2,1) .5s}
+.scene.on .rec-after{width:5.2%}
+.rec-v{font-size:14px;text-align:right}
+.rec-v small{color:var(--dim2);font-size:10px;margin-left:5px}
+
+/* ---------- scene 6 ---------- */
+.chain{display:flex;align-items:stretch;gap:0;margin-top:24px}
+.node{flex:1;padding:16px 8px;border-radius:11px;border:1px solid var(--line);background:rgba(255,255,255,.025);text-align:center;
+  display:flex;flex-direction:column;justify-content:center}
+.node .t{font-size:11.5px;color:var(--dim);line-height:1.5}
+.node .t b{display:block;color:var(--ink);font-size:12.5px;margin-bottom:4px}
+.node .v{font-size:12.5px;color:var(--amber);margin-top:6px}
+.node.bad{border-color:rgba(255,95,109,.35);background:rgba(255,95,109,.07)}
+.node.bad .v{color:var(--red)}
+.chain .arw{width:18px;display:grid;place-items:center;color:#39465a;font-size:14px;flex:none}
+.scene.on .node{animation:nodeIn .5s ease both;animation-delay:calc(var(--i)*170ms)}
+@keyframes nodeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.chk{display:grid;grid-template-columns:1fr 1fr;gap:12px 30px;margin-top:30px}
+.chk div{font-size:13px;color:var(--dim);line-height:1.65;padding-left:22px;position:relative}
+.chk div::before{content:'✓';position:absolute;left:0;top:1px;color:var(--green);font-size:12px}
+.chk b{color:var(--ink)}
+.verify{display:flex;align-items:center;gap:9px;margin-top:20px;font-size:11.5px;color:var(--dim2);flex-wrap:wrap}
+.verify .vt{color:var(--dim);margin-right:2px}
+.verify .vp{padding:5px 11px;border-radius:7px;border:1px solid rgba(61,220,151,.25);background:rgba(61,220,151,.06);color:#9fe3c6}
+.motto{margin-top:30px;display:flex;align-items:center;gap:16px;font-size:15px;color:var(--ink)}
+.motto .m{font-size:24px;letter-spacing:.1em;color:var(--amber);font-weight:650}
+.motto .ln{flex:1;height:1px;background:linear-gradient(90deg,rgba(255,180,77,.5),transparent)}
+.motto .sm{color:var(--dim);font-size:12.5px}
+.foot{margin-top:14px;font-size:10.5px;color:var(--dim2);letter-spacing:.02em}
+
+/* ---------- controls ---------- */
+.controls{flex:none;display:flex;align-items:center;gap:14px;padding:12px 26px 16px;border-top:1px solid rgba(255,255,255,.055)}
+.btn{width:34px;height:34px;border-radius:10px;border:1px solid var(--line);background:#0e1621;color:var(--dim);display:grid;place-items:center;cursor:pointer;transition:.16s;flex:none}
+.btn:hover{background:#152030;color:var(--ink);border-color:#2a3a4d}
+.btn.primary{width:40px;height:40px;background:linear-gradient(180deg,#1c2b3d,#111a26);color:var(--ink);border-color:#2d3f55}
+.btn svg{width:15px;height:15px;fill:currentColor}
+.rail{flex:1;display:flex;gap:5px;align-items:center;height:22px}
+.seg{position:relative;height:5px;border-radius:3px;background:#18212d;overflow:hidden;cursor:pointer;flex:var(--g) 1 0%;transition:height .18s}
+.seg:hover{height:9px}
+.seg-fill{position:absolute;inset:0;width:0;border-radius:3px;background:linear-gradient(90deg,var(--blue),#9b8cff)}
+.counter{font-size:11.5px;color:var(--dim2);letter-spacing:.1em;white-space:nowrap}
+.counter b{color:var(--ink);font-weight:600}
+select{background:#0e1621;color:var(--dim);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font-size:11.5px;outline:none;cursor:pointer}
+@media (max-width:720px){ .topbar,.controls{padding-left:14px;padding-right:14px} .kbd{display:none} }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="logo"></div>
+  <div class="brand"><b>60 GB 空数组</b> · IoTDB DataNode 内存事故 · 动画复盘</div>
+  <div class="spacer"></div>
+  <div class="kbd"><b>空格</b> 播放</div>
+  <div class="kbd"><b>← →</b> 切换</div>
+</div>
+
+<div class="main" id="main">
+  <div id="stage">
+    <div class="deck" id="deck">
+
+      <!-- ============ 0 cover ============ -->
+      <section class="scene scene-cover" data-dur="6500">
+        <div class="cover-glow"></div>
+        <div class="cover-inner">
+          <div class="chip">IoTDB · DataNode Dump 复盘 · 动画版</div>
+          <h1>60 GB <span class="grad">空数组</span><br>是怎么堆出来的</h1>
+          <p class="cover-lead">
+            一次“好心”的预分配，被宽表放大了 <b>4750 万倍</b>。<br>
+            顺便讲清楚一件事：这些内存，到底怎么收回去。
+          </p>
+          <div class="stats">
+            <div class="stat"><b class="mono">160</b><span>每个新列预分配的格子数</span></div>
+            <div class="stat"><b class="mono">4757<span class="u">万</span></b><span>被预分配的列数</span></div>
+            <div class="stat danger"><b class="mono">58–60<span class="u">GB</span></b><span>纯空 Object[] 占用</span></div>
+          </div>
+        </div>
+        <div class="cover-cells" id="coverCells"></div>
+        <div class="hint">空格 播放 / 暂停 &nbsp;·&nbsp; ← → 切换 &nbsp;·&nbsp; 点击下方进度条跳转</div>
+      </section>
+
+      <!-- ============ 1 structure ============ -->
+      <section class="scene scene-1" data-dur="12500">
+        <div class="chip">01 · 先认识它</div>
+        <h2>一列数据，就是一串「64 格」的块</h2>
+        <p class="sub">
+          一个设备的某一列，在内存里叫 <b>TVList</b>。它不是一整块大数组，而是一串 <b>double[64]</b> 块拼起来的 ArrayList ——
+          写满一块，才挂上一块。
+        </p>
+
+        <div class="s1-body">
+          <div class="card device">
+            <div class="device-head"><span class="dot"></span> root.sg.d01 <span class="tag">workMemTable</span></div>
+            <div class="colrow">
+              <div class="col" data-blocks="3" style="--c:rgba(61,220,151,.75)">
+                <div class="col-head">s1 <em>DOUBLE</em></div>
+                <div class="blocks"></div>
+                <div class="blk-note">3 块 × 536 B</div>
+              </div>
+              <div class="col" data-blocks="2" style="--c:rgba(90,169,255,.75)">
+                <div class="col-head">s2 <em>DOUBLE</em></div>
+                <div class="blocks"></div>
+                <div class="blk-note">2 块 × 536 B</div>
+              </div>
+              <div class="col" data-blocks="2" style="--c:rgba(180,140,255,.72)">
+                <div class="col-head">s3 <em>DOUBLE</em></div>
+                <div class="blocks"></div>
+                <div class="blk-note">2 块 × 536 B</div>
+              </div>
+              <div class="col" data-blocks="1" style="--c:rgba(255,255,255,0)">
+                <div class="col-head" style="color:#4b5769">s4 <em>NULL</em></div>
+                <div class="blocks" style="opacity:.3"></div>
+                <div class="blk-note" style="color:#4b5769">从来没写过</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="s1-side">
+            <div class="mini-card">
+              <div class="k">Array size</div>
+              <div class="v">一块 = <em>double[64]</em> ≈ <em>536 B</em></div>
+            </div>
+            <div class="mini-card">
+              <div class="k">按需挂块</div>
+              <div class="v">数据来了才分配，<br>空列本来一分钱不花。</div>
+            </div>
+            <div class="s1-note">
+              设计本身没问题。<br>问题出在下一步：<b>新建一列时，先塞 160 块空的。</b>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 2 poisoning ============ -->
+      <section class="scene scene-2" data-dur="14500" style="--accent:var(--amber)">
+        <div class="chip">02 · 根因一（分配端）</div>
+        <h2>一个全局变量，被「高密度表」带偏了</h2>
+        <p class="sub">TVList 的初始容量不只是“一个数”，它取自全机器共用的平均值 —— 少数高密度表把它抬高之后，
+          这个值会作用到这台机器上<b>所有新建的表</b>。</p>
+        <div class="s2-body">
+          <div class="steps">
+            <div class="step">
+              <div class="n mono">1</div>
+              <div class="tx">每次 MemTable 刷盘，顺手算一次平均：<b>总点数 ÷ 序列数</b></div>
+            </div>
+            <div class="step hot">
+              <div class="n mono">2</div>
+              <div class="tx">几张「少列、每列几百万点」的高密度表在疯狂刷盘 → 全局平均被抬到 <b>≈ 1 万点/序列</b></div>
+            </div>
+            <div class="step">
+              <div class="n mono">3</div>
+              <div class="tx">每 10 秒刷新：<b>defaultArrayNum = 全局平均 ÷ 64 ≈ 160</b></div>
+            </div>
+            <div class="step hot">
+              <div class="n mono">4</div>
+              <div class="tx">所有新建 TVList 都拿它当初始容量 —— <b class="hl-r">没有上限</b>，也不管这张表是宽还是窄</div>
+            </div>
+          </div>
+
+          <div>
+            <div class="card meter-card">
+              <div class="meter-title"><span>TVList.defaultArrayNum</span><span class="mono">全局值</span></div>
+              <div class="meter-big mono"><span id="dNum">0</span><small>格 / 每列</small></div>
+              <div class="meter-track"><div class="meter-fill"></div></div>
+              <div class="meter-scale mono"><span>0</span><span>40</span><span>80</span><span>120</span><span>160</span></div>
+              <div class="meter-cap">≈ 10,240 点/序列 ÷ 64。这个值本来只想“少扩容几次”，结果成了一张没有刹车的地图。</div>
+            </div>
+
+            <div class="code-card"><span class="cm">// 每个 TVList 都这么起跳</span>
+defaultArrayNum = (<span class="kw">int</span>)(全局平均点数 / <span class="num">64</span>);  <span class="cm">// ≈160, 无上限</span>
+<span class="kw">new</span> ArrayList&lt;&gt;(defaultArrayNum);       <span class="cm">// 先占 160 格</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 3 explosion ============ -->
+      <section class="scene scene-3" data-dur="14000" style="--accent:var(--red)">
+        <div class="chip">03 · 根因二（放大端）</div>
+        <h2>160 格 × 4,757 万列 ≈ 59 GB 空气</h2>
+
+        <div class="s3-eq">
+          <span class="eq-pill">44 个宽表 workMemTable</span><span class="eq-op">×</span>
+          <span class="eq-pill">~290 列 / 设备</span><span class="eq-op">×</span>
+          <span class="eq-pill">163,742 设备</span><span class="eq-op">=</span>
+          <span class="eq-pill">4,757 万列</span><span class="eq-op">×</span>
+          <span class="eq-pill">1,304 B</span><span class="eq-op">=</span>
+          <span class="eq-pill hot mono"><span id="gNum">0.0</span> GB</span>
+        </div>
+
+        <div class="s3-body">
+          <div class="card wall-card" id="wallCard">
+            <canvas id="wall"></canvas>
+            <div class="wall-cap">每个小格 ≈ 2.5 万列</div>
+          </div>
+
+          <div class="card cost-card">
+            <div class="cost-line">
+              <span class="sw" style="background:rgba(255,150,90,.9)"></span>
+              <span class="nm"><b>Object[160]</b>空着也要建</span>
+              <span class="vv mono">1,304 B</span>
+            </div>
+            <div class="cost-line dim">
+              <span class="sw" style="background:rgba(90,169,255,.6)"></span>
+              <span class="nm"><b>double[64]</b>按需分配，省掉了</span>
+              <span class="vv mono">536 B</span>
+            </div>
+            <div class="bigx">比真实数据数组还大 2.4 倍</div>
+            <div class="cost-calc">
+              <div class="cc-row"><span>160 格 × 8 B 引用</span><b class="mono">1,280 B</b></div>
+              <div class="cc-row"><span>+ 数组对象头</span><b class="mono">24 B</b></div>
+              <div class="cc-row tot"><span>= 每列白白占掉</span><b class="mono">1,304 B</b></div>
+            </div>
+            <div class="cost-note">
+              哪怕这一列<b style="color:#ffb3b9">全程是 null</b>，也要先把 160 个格子摆好 ——
+              44 张宽表合起来，就是 58–60 GB 的纯空气。
+            </div>
+          </div>
+        </div>
+
+        <div class="analogy">
+          <span>🍽</span>
+          <div>就像宴会厅里 <b>每张桌子先摆 160 套餐具</b>——哪怕这一桌从头到尾没人来坐。</div>
+        </div>
+      </section>
+
+      <!-- ============ 4 blind spot ============ -->
+      <section class="scene scene-4" data-dur="12500" style="--accent:var(--blue)">
+        <div class="chip">04 · 为什么流控没拦住</div>
+        <h2>账本只数「坐下的人」，不数「摆好的餐具」</h2>
+        <p class="sub">空数组把堆占满了，可它的 <b>size()</b> 还是 0。水位线看到的是“没有数据”，于是谁也不肯刷盘 —— 内存只进不出。</p>
+
+        <div class="s4-body">
+          <div class="card bars">
+            <div class="bar-row">
+              <div class="lb"><b>真实堆占用</b>RSS / Heap</div>
+              <div class="track">
+                <div class="fill red" style="--p1:91%"></div>
+                <div class="thr" style="left:7.8%"></div>
+              </div>
+              <div class="vv mono"><span id="rNum">0</span> GB</div>
+            </div>
+            <div class="bar-row">
+              <div class="lb"><b>memtable 记账</b>只按 size() 算</div>
+              <div class="track">
+                <div class="fill blue" style="--p2:4.8%"></div>
+                <div class="thr" style="left:7.8%"></div>
+              </div>
+              <div class="vv mono">≈ <span id="aNum">0</span> GB</div>
+            </div>
+            <div class="thr-note">↑ 橙色竖线 = memtable 刷盘阈值（示意 5 GB）</div>
+          </div>
+
+          <div class="conseq">
+            <div class="cq"><b>水位一直是绿的</b><br>44 张表谁都不触发刷盘</div>
+            <div class="cq"><b>堆只涨不降</b><br>空数组没人释放，GC 也回收不掉</div>
+            <div class="cq"><b>最终 OOM</b><br>或长时间停顿、被系统 kill</div>
+          </div>
+        </div>
+
+        <div class="s4-cap">
+          <b>size() 只数真正写过数据的格子</b>，预分配的容量一个都不算 —— 于是“内存快满了”和“账本还很空”
+          同时成立。流控看不见的内存，等于没被管。
+        </div>
+        <div class="s4-note">注：复盘里提到，线上其实已经有对齐 TVList 的内存对账逻辑（AlignedTVListRamCostSnapshot），但预分配的容量没有被算进水位，所以依然拦不住。</div>
+      </section>
+
+      <!-- ============ 5 reclaim ============ -->
+      <section class="scene scene-5" data-dur="17000" style="--accent:var(--green)">
+        <div class="chip">05 · 怎么回收</div>
+        <h2>三招：看得见 → 放得掉 → 造不出</h2>
+        <p class="sub">回收不是等 GC 自己来，而是三步设计出来的：先让账本<b>看见</b>，再让引用<b>断开</b>，最后干脆<b>别再产生</b>。</p>
+
+        <div class="s5-body">
+          <div class="card rc">
+            <div class="idx mono">01 / ACCOUNT</div>
+            <h3>让它看得见</h3>
+            <p>记账改成按<b>容量（capacity）</b>算，而不是 size()。水位瞬间到顶，flush 才会真的被触发。</p>
+            <div class="demo">
+              <div class="demo-label">memtable 水位</div>
+              <div class="demo-num mono">2.9 → 58.4 <small>GB</small></div>
+              <div class="demo-bar"><i style="--w:100%;background:linear-gradient(90deg,#5aa9ff,#ff5f6d)"></i></div>
+              <div class="flash mono" style="font-size:10.5px;color:var(--green);margin-top:8px">▸ flush triggered</div>
+            </div>
+          </div>
+
+          <div class="card rc">
+            <div class="idx mono">02 / RELEASE</div>
+            <h3>让它放得掉</h3>
+            <p>刷盘完成 → <b>TVList.clear()</b> → 数组失去引用 → 下一次 GC 直接收走。内存是<b>刷完盘</b>才还回来的。</p>
+            <div class="demo">
+              <div class="demo-label">堆内存</div>
+              <div class="demo-num mono">58.4 → 0 <small>GB · after GC</small></div>
+              <div class="gc-grid" id="gcGrid"></div>
+            </div>
+          </div>
+
+          <div class="card rc">
+            <div class="idx mono">03 / PREVENT</div>
+            <h3>让它造不出</h3>
+            <p><b>预分配封顶</b>（比如 16–32 格）＋ <b>惰性分配</b>：第一笔数据真的写进这一列，才建 ArrayList。</p>
+            <div class="demo">
+              <div class="demo-label">每列初始占用</div>
+              <div class="demo-num mono">1,304 B → 0 <small>B · on demand</small></div>
+              <div class="slot" id="slot"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card recover">
+          <div class="rec-head">内存真正被还回去的那一刻：刷盘 → clear → 引用断开 → GC</div>
+          <div class="rec-row">
+            <span class="rec-lb">修复前</span>
+            <div class="rec-track"><i class="rec-before"></i></div>
+            <span class="rec-v mono">58.4 GB</span>
+          </div>
+          <div class="rec-row">
+            <span class="rec-lb">回收后</span>
+            <div class="rec-track"><i class="rec-after"></i></div>
+            <span class="rec-v mono"><span id="recNum">58.4</span> GB <small>只剩真实数据</small></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 6 summary ============ -->
+      <section class="scene scene-6" data-dur="14500" style="--accent:var(--violet)">
+        <div class="chip">06 · 记住这条链</div>
+        <h2>一条因果链，七个环</h2>
+
+        <div class="chain">
+          <div class="node" style="--i:0"><div class="t"><b>高密度表</b>疯狂刷盘</div><div class="v mono">418 万点/序列</div></div>
+          <div class="arw">›</div>
+          <div class="node" style="--i:1"><div class="t"><b>全局均值</b>被抬高</div><div class="v mono">≈ 1 万点</div></div>
+          <div class="arw">›</div>
+          <div class="node" style="--i:2"><div class="t"><b>defaultArrayNum</b></div><div class="v mono">160 · 无上限</div></div>
+          <div class="arw">›</div>
+          <div class="node" style="--i:3"><div class="t"><b>× 4,757 万列</b>每列都预建</div><div class="v mono">1,304 B</div></div>
+          <div class="arw">›</div>
+          <div class="node bad" style="--i:4"><div class="t"><b>58 GB</b>空 Object[]</div><div class="v mono">纯空气</div></div>
+          <div class="arw">›</div>
+          <div class="node bad" style="--i:5"><div class="t"><b>记账只算 size()</b></div><div class="v mono">看不见容量</div></div>
+          <div class="arw">›</div>
+          <div class="node bad" style="--i:6"><div class="t"><b>不刷盘 → OOM</b></div><div class="v mono">只涨不降</div></div>
+        </div>
+
+        <div class="chk">
+          <div><b>预分配必须有上限</b>：任何“全局均值”都不能直接当容量用。</div>
+          <div><b>记账必须按容量</b>：流控看不见的内存，等于没有管理。</div>
+          <div><b>回收 = 刷盘 + clear + GC</b>：数组是刷盘后才释放的，不是自己消失的。</div>
+          <div><b>现场止血</b>：重启 / 强制刷盘 / 限制宽表写入并发 —— 只是拖延，不是修复。</div>
+        </div>
+
+        <div class="verify">
+          <span class="vt">修好之后，盯这三个指标：</span>
+          <span class="vp">堆曲线不再阶梯式上涨</span>
+          <span class="vp">memtable 水位 ≈ 真实堆占用</span>
+          <span class="vp">flush 队列不再积压</span>
+        </div>
+
+        <div class="motto">
+          <span class="m">上限 · 容量 · 刷盘</span>
+          <span class="ln"></span>
+          <span class="sm">三个词，记住这次事故</span>
+        </div>
+        <div class="foot">数据与结论来自《DataNode Dump Object Reference Analysis》；按 1,304 B × 4,757 万列 ≈ 59 GB 估算，实际观测 58–60 GB。图中“记账 3.1 GB / 阈值 5 GB / 回收后 2.8 GB”为示意值。</div>
+      </section>
+
+    </div>
+  </div>
+</div>
+
+<div class="controls">
+  <button class="btn" id="replay" title="重播 (R)" aria-label="重播">
+    <svg viewBox="0 0 24 24"><path d="M12 5V1L7 6l5 5V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg>
+  </button>
+  <button class="btn" id="prev" title="上一页 (←)" aria-label="上一页">
+    <svg viewBox="0 0 24 24"><path d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4L10.8 12z"/></svg>
+  </button>
+  <button class="btn primary" id="play" title="播放 / 暂停 (空格)" aria-label="播放">
+    <svg id="playIcon" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+  </button>
+  <button class="btn" id="next" title="下一页 (→)" aria-label="下一页">
+    <svg viewBox="0 0 24 24"><path d="M8.6 16.6 10 18l6-6-6-6-1.4 1.4L13.2 12z"/></svg>
+  </button>
+  <div class="rail" id="rail"></div>
+  <div class="counter mono"><b id="cIdx">01</b> / <span id="cTot">07</span></div>
+  <select id="speed" aria-label="播放速度">
+    <option value="0.75">0.75×</option>
+    <option value="1" selected>1×</option>
+    <option value="1.5">1.5×</option>
+    <option value="2">2×</option>
+  </select>
+</div>
+
+<script>
+(function(){
+  'use strict';
+
+  var deck   = document.getElementById('deck');
+  var stage  = document.getElementById('stage');
+  var main   = document.getElementById('main');
+  var scenes = Array.prototype.slice.call(deck.querySelectorAll('.scene'));
+  var N      = scenes.length;
+  var DUR    = scenes.map(function(s){ return parseInt(s.dataset.dur,10) || 10000; });
+
+  var idx = -1, t = 0, playing = true, speed = 1, ended = false;
+  var token = 0, lastTs = 0;
+
+  /* ---------- decorative bits ---------- */
+  var cc = document.getElementById('coverCells');
+  for (var i = 0; i < 60; i++) {
+    var cell = document.createElement('i');
+    cell.style.setProperty('--i', i);
+    cc.appendChild(cell);
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.scene-1 .col'), function(col){
+    var n = parseInt(col.dataset.blocks, 10) || 1;
+    var wrap = col.querySelector('.blocks');
+    for (var b = 0; b < n; b++) {
+      var blk = document.createElement('div');
+      blk.className = 'blk';
+      for (var c = 0; c < 64; c++) {
+        var el = document.createElement('i');
+        el.style.setProperty('--i', b * 64 + c);
+        blk.appendChild(el);
+      }
+      wrap.appendChild(blk);
+    }
+  });
+
+  var gg = document.getElementById('gcGrid');
+  for (var g = 0; g < 24; g++) {
+    var gi = document.createElement('i');
+    gi.style.setProperty('--i', g);
+    gg.appendChild(gi);
+  }
+  var sl = document.getElementById('slot');
+  for (var s = 0; s < 16; s++) {
+    var si = document.createElement('i');
+    si.style.height = (10 + (s % 5) * 5) + 'px';
+    sl.appendChild(si);
+  }
+
+  /* ---------- rail ---------- */
+  var rail = document.getElementById('rail');
+  var fills = [];
+  DUR.forEach(function(d, k){
+    var seg = document.createElement('div');
+    seg.className = 'seg';
+    seg.style.setProperty('--g', d);
+    seg.title = '第 ' + (k + 1) + ' 幕';
+    var f = document.createElement('div');
+    f.className = 'seg-fill';
+    seg.appendChild(f);
+    seg.addEventListener('click', function(){ go(k); });
+    rail.appendChild(seg);
+    fills.push(f);
+  });
+
+  /* ---------- fit ---------- */
+  function fit(){
+    var r = main.getBoundingClientRect();
+    var availW = Math.max(320, r.width - 48);
+    var availH = Math.max(200, r.height - 32);
+    var sc = Math.min(availW / 1200, availH / 675, 1.25);
+    stage.style.width  = (1200 * sc) + 'px';
+    stage.style.height = (675 * sc) + 'px';
+    deck.style.transform = 'scale(' + sc + ')';
+  }
+  window.addEventListener('resize', fit);
+
+  /* ---------- counters ---------- */
+  function countUp(el, to, dur, dec, tk){
+    if (!el) return;
+    var st = performance.now();
+    (function step(now){
+      if (tk !== token) return;
+      var p = Math.min(1, (now - st) / dur);
+      var e = 1 - Math.pow(1 - p, 3);
+      el.textContent = (to * e).toFixed(dec);
+      if (p < 1) requestAnimationFrame(step);
+      else el.textContent = to.toFixed(dec);
+    })(st);
+  }
+  function countDown(el, from, to, dur, dec, tk){
+    if (!el) return;
+    var st = performance.now();
+    (function step(now){
+      if (tk !== token) return;
+      var p = Math.min(1, (now - st) / dur);
+      var e = 1 - Math.pow(1 - p, 3);
+      el.textContent = (from + (to - from) * e).toFixed(dec);
+      if (p < 1) requestAnimationFrame(step);
+      else el.textContent = to.toFixed(dec);
+    })(st);
+  }
+
+  /* ---------- explosion wall ---------- */
+  function startWall(tk){
+    var cv = document.getElementById('wall');
+    var card = document.getElementById('wallCard');
+    var W = Math.max(420, Math.floor(card.clientWidth - 24));
+    var H = 306;
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+
+    cv.width = W * dpr; cv.height = H * dpr;
+    cv.style.width = W + 'px'; cv.style.height = H + 'px';
+    var ctx = cv.getContext('2d');
+    ctx.scale(dpr, dpr);
+
+    var cell = 7, gap = 1.9, stepPx = cell + gap;
+    var cols = Math.floor((W - 8) / stepPx);
+    var rows = Math.floor((H - 8) / stepPx);
+    var total = cols * rows;
+
+    var jit = [];
+    for (var k = 0; k < total; k++) jit.push(Math.random());
+
+    var numEl = document.getElementById('gNum');
+    var dur = 4200, st0 = performance.now();
+
+    function draw(p){
+      ctx.clearRect(0, 0, W, H);
+      for (var r = 0; r < rows; r++) {
+        for (var c = 0; c < cols; c++) {
+          var kk = r * cols + c;
+          var th = 0.01 + (kk / total) * 0.88 + jit[kk] * 0.05;
+          var l = Math.max(0, Math.min(1, (p - th) / 0.06));
+          var x = 4 + c * stepPx, y = 4 + r * stepPx;
+          if (l <= 0) {
+            ctx.fillStyle = 'rgba(148,170,200,.10)';
+          } else {
+            var hue = 46 - 36 * l;
+            var light = 36 + 16 * jit[(kk * 7) % total] + 10 * l;
+            ctx.fillStyle = 'hsla(' + hue + ',92%,' + light + '%,' + (0.45 + 0.55 * l) + ')';
+          }
+          ctx.fillRect(x, y, cell, cell);
+        }
+      }
+      if (p > 0 && p < 0.99) {
+        var fy = 4 + Math.min(rows - 1, Math.floor(p * rows)) * stepPx;
+        var grd = ctx.createLinearGradient(0, fy - 30, 0, fy + 12);
+        grd.addColorStop(0, 'rgba(255,120,80,0)');
+        grd.addColorStop(1, 'rgba(255,120,80,.24)');
+        ctx.fillStyle = grd;
+        ctx.fillRect(0, fy - 30, W, 42);
+      }
+    }
+
+    draw(0);
+    (function frame(now){
+      if (tk !== token || idx !== 3) return;
+      var p = Math.min(1, (now - st0) / dur);
+      var e = 1 - Math.pow(1 - p, 3);
+      draw(e);
+      numEl.textContent = (59.0 * e).toFixed(1);
+      if (p < 1) requestAnimationFrame(frame);
+      else numEl.textContent = '59.0';
+    })(st0);
+  }
+
+  /* ---------- per-scene anims ---------- */
+  function runScene(i, tk){
+    if (i === 2) {
+      countUp(document.getElementById('dNum'), 160, 2600, 0, tk);
+    } else if (i === 3) {
+      startWall(tk);
+    } else if (i === 4) {
+      countUp(document.getElementById('rNum'), 58.4, 2200, 1, tk);
+      countUp(document.getElementById('aNum'), 3.1, 2800, 1, tk);
+    } else if (i === 5) {
+      countDown(document.getElementById('recNum'), 58.4, 2.8, 2400, 1, tk);
+    }
+  }
+
+  /* ---------- navigation ---------- */
+  function paint(){
+    for (var k = 0; k < N; k++) {
+      var w = k < idx ? 100 : (k > idx ? 0 : Math.min(100, (t / DUR[k]) * 100));
+      fills[k].style.width = w + '%';
+    }
+  }
+
+  function go(i){
+    i = Math.max(0, Math.min(N - 1, i));
+    var wasEnded = ended;
+    if (scenes[idx]) scenes[idx].classList.remove('on');
+    idx = i; t = 0; ended = false;
+    var el = scenes[i];
+    void el.offsetWidth;
+    el.classList.add('on');
+    token++;
+    runScene(i, token);
+    paint();
+    if (wasEnded) setPlaying(true);
+    document.getElementById('cIdx').textContent = ('0' + (i + 1)).slice(-2);
+  }
+
+  function setPlaying(v){
+    playing = v;
+    document.getElementById('playIcon').innerHTML = v
+      ? '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>'
+      : '<path d="M8 5v14l11-7z"/>';
+  }
+
+  /* ---------- clock ---------- */
+  function tick(ts){
+    if (!lastTs) lastTs = ts;
+    var dt = Math.min(80, ts - lastTs);
+    lastTs = ts;
+    if (playing && !ended && idx >= 0) {
+      t += dt * speed;
+      if (t >= DUR[idx]) {
+        if (idx < N - 1) { go(idx + 1); }
+        else { t = DUR[idx]; ended = true; setPlaying(false); }
+      }
+      paint();
+    }
+    requestAnimationFrame(tick);
+  }
+
+  /* ---------- wiring ---------- */
+  document.getElementById('play').addEventListener('click', function(){
+    if (ended) { go(0); setPlaying(true); return; }
+    setPlaying(!playing);
+  });
+  document.getElementById('prev').addEventListener('click', function(){ go(idx - 1); });
+  document.getElementById('next').addEventListener('click', function(){ go(idx + 1); });
+  document.getElementById('replay').addEventListener('click', function(){ go(0); setPlaying(true); });
+  document.getElementById('speed').addEventListener('change', function(e){ speed = parseFloat(e.target.value) || 1; });
+
+  document.addEventListener('keydown', function(e){
+    if (e.code === 'Space') { e.preventDefault();
+      if (ended) { go(0); setPlaying(true); } else setPlaying(!playing);
+    }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); go(idx + 1); }
+    else if (e.key === 'ArrowLeft')  { e.preventDefault(); go(idx - 1); }
+    else if (e.key === 'r' || e.key === 'R') { go(0); setPlaying(true); }
+  });
+
+  document.getElementById('cTot').textContent = ('0' + N).slice(-2);
+
+  fit();
+  setPlaying(true);
+  go(0);
+  requestAnimationFrame(tick);
+
+  // ?s=3 直接跳到第 4 幕（0 基），方便截图 / 分享
+  var m = /[?&]s=(\d+)/.exec(location.search);
+  if (m) { go(Math.min(N - 1, parseInt(m[1], 10))); setPlaying(false); }
+})();
+</script>
+</body>
+</html>

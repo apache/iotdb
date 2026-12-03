@@ -21,6 +21,7 @@ package org.apache.iotdb.db.pipe.event.common.tsfile.parser.table;
 
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
+import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 
 import org.apache.tsfile.encoding.decoder.Decoder;
 import org.apache.tsfile.encrypt.EncryptParameter;
@@ -578,7 +579,9 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
       final String deviceIdSegment,
       final int rowIndex) {
     if (deviceIdSegment == null) {
-      PipeTabletUtils.putValue(tablet, rowIndex, columnIndex, dataType, Binary.EMPTY_VALUE);
+      // The device id column is null: only the bitmap is marked, the array slot keeps its default.
+      // Writing a Binary placeholder here would be a value of the wrong type for every column that
+      // is not a text column
       PipeTabletUtils.markNullValue(tablet, rowIndex, columnIndex);
     } else {
       PipeTabletUtils.putValue(tablet, rowIndex, columnIndex, dataType, deviceIdSegment);
@@ -711,8 +714,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
     if (modsInfo == null) {
       return false;
     }
-    final List<org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry> mods =
-        modsInfo.getMods();
+    final List<ModEntry> mods = modsInfo.getMods();
     if (mods == null || mods.isEmpty()) {
       return false;
     }

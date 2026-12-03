@@ -1540,6 +1540,67 @@ public class TsFileInsertionEventParserTest {
     }
   }
 
+  /**
+   * The table model only accepts STRING tag columns (see TableHeaderSchemaValidator) and the device
+   * id encodes a tag as the string form of its value, so a TsFile that carries a tag of another
+   * type cannot be restored here: the parser reports it instead of writing a value of the wrong
+   * type.
+   */
+  @Test
+  public void testTableParserRejectsATagColumnThatIsNotString() throws Exception {
+    alignedTsFile = new File("table-parser-numeric-tag.tsfile");
+    deleteTsFileAndMods(alignedTsFile);
+
+    try (final TsFileWriter writer = new TsFileWriter(alignedTsFile)) {
+      writer.registerTableSchema(
+          new TableSchema(
+              "numeric_tag_table",
+              Arrays.asList(
+                  new MeasurementSchema(
+                      "tag0", TSDataType.INT64, TSEncoding.PLAIN, CompressionType.LZ4),
+                  new MeasurementSchema(
+                      "s0", TSDataType.INT64, TSEncoding.PLAIN, CompressionType.LZ4)),
+              Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD)));
+      final Tablet tablet =
+          new Tablet(
+              "numeric_tag_table",
+              Arrays.asList("tag0", "s0"),
+              Arrays.asList(TSDataType.INT64, TSDataType.INT64),
+              Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD),
+              4);
+      for (int row = 0; row < 4; ++row) {
+        tablet.addTimestamp(row, row);
+        tablet.addValue(row, 0, 5L);
+        tablet.addValue(row, 1, (long) row);
+      }
+      writer.writeTable(tablet);
+    }
+
+    try (final TsFileInsertionEventTableParser parser =
+        new TsFileInsertionEventTableParser(
+            alignedTsFile,
+            new TablePattern(true, null, null),
+            Long.MIN_VALUE,
+            Long.MAX_VALUE,
+            null,
+            null,
+            null,
+            true)) {
+      final PipeException exception =
+          Assert.assertThrows(
+              PipeException.class, () -> parser.toTabletInsertionEvents().iterator().hasNext());
+      // The message may be wrapped by the iterator of the parser, so the whole chain is checked
+      boolean reported = false;
+      for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+        if (cause.getMessage() != null && cause.getMessage().contains("STRING")) {
+          reported = true;
+          break;
+        }
+      }
+      Assert.assertTrue(reported);
+    }
+  }
+
   @Test
   public void testTableParserKeepsRowsThatOnlyCarryTags() throws Exception {
     alignedTsFile = new File("table-parser-tag-only.tsfile");

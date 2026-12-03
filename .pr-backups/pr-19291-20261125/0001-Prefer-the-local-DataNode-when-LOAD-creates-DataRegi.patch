@@ -1,0 +1,2586 @@
+From af2a84730285acf14cf95e1bc6b9bda024047234 Mon Sep 17 00:00:00 2001
+From: luoluoyuyu <zhenyu@apache.org>
+Date: Mon, 16 Nov 2026 11:51:40 +0800
+Subject: [PATCH] Prefer the local DataNode when LOAD creates DataRegions
+
+When a LOAD has to create the DataRegions of the TsFile it is loading,
+the Region allocator picks the replicas purely by the configured policy
+(GCR random weight, GREEDY free disk, PGP subgraph). Data that is
+partitioned by DataNode and loaded on the DataNode that produced it
+therefore usually ends up on another node, and every read of it has to
+cross the network.
+
+LOAD now accepts an opt-in attribute that pins the local DataNode as the
+first replica of each DataRegion created by that request:
+
+  LOAD '/data/example.tsfile' WITH ('prefer-local-node'='true')
+
+The first replica is the DataNode that the write path routes the
+RegionGroup to, so the loaded data is also written locally. The remaining
+rf - 1 replicas are still chosen by the configured policy (GCR, GREEDY or
+PGP), which keeps all of its balancing keys in charge and only steers one
+slot.
+
+The preference is off by default and best-effort:
+
+- it only affects the DataRegions created by that request; existing
+  Regions are never moved and SchemaRegions are never hinted;
+- it is honoured only while the local DataNode is Running and still a
+  placement candidate, so it can neither place a replica on a DataNode
+  that went down nor fail an otherwise servable request. A DataNode that
+  fails while the RegionGroups are being created is repaired by the Region
+  creation procedure with a regular replica re-allocation;
+- the replica order is re-sorted when a replica is added or removed later,
+  so the locality is best-effort rather than sticky;
+- the attribute is carried through statement splitting, the tree-to-table
+  conversion, the analysis-time tablet conversion, the fallback and
+  rewrite conversions, the asynchronous load handoff and the active-load
+  retry path. Pipe-generated loads never set it.
+
+The hint travels as TDataPartitionReq.preferredDataNodeId to the
+ConfigNode, where each allocator seeds the pinned replica and keeps its
+own policy for the rest of the replica set.
+---
+ .../read/partition/GetDataPartitionPlan.java  |  19 ++-
+ .../GetOrCreateDataPartitionPlan.java         |  11 +-
+ .../confignode/manager/load/LoadManager.java  |  13 ++
+ .../manager/load/balancer/RegionBalancer.java |  56 ++++++-
+ .../GreedyCopySetRegionGroupAllocator.java    |  32 +++-
+ .../region/GreedyRegionGroupAllocator.java    |  26 ++-
+ .../region/IRegionGroupAllocator.java         |  42 ++++-
+ ...iteGraphPlacementRegionGroupAllocator.java |  77 +++++++--
+ .../manager/partition/PartitionManager.java   |  58 +++++--
+ .../GetOrCreateDataPartitionPlanTest.java     |  69 ++++++++
+ .../load/balancer/RegionBalancerTest.java     | 153 ++++++++++++++++++
+ ...GreedyCopySetRegionGroupAllocatorTest.java |  90 +++++++++++
+ .../GreedyRegionGroupAllocatorTest.java       |  81 ++++++++++
+ ...raphPlacementRegionGroupAllocatorTest.java |  67 ++++++++
+ ...artitionManagerProactiveExtensionTest.java |  19 +++
+ .../thrift/IoTDBDataNodeReceiver.java         |   3 +
+ .../plan/analyze/ClusterPartitionFetcher.java |  35 ++++
+ .../plan/analyze/IPartitionFetcher.java       |  15 ++
+ .../plan/analyze/load/LoadTsFileAnalyzer.java |  15 +-
+ .../plan/planner/TreeModelPlanner.java        |   7 +-
+ .../relational/planner/TableModelPlanner.java |   7 +-
+ .../plan/relational/sql/ast/LoadTsFile.java   |   7 +
+ .../load/DataPartitionBatchFetcher.java       |  22 ++-
+ .../scheduler/load/LoadFallbackHandler.java   |  38 +++--
+ .../scheduler/load/LoadTsFileScheduler.java   |  12 +-
+ .../load/TabletRewriteLoadStrategy.java       |  11 +-
+ .../statement/crud/LoadTsFileStatement.java   |  15 ++
+ .../load/active/ActiveLoadPathHelper.java     |  14 +-
+ .../load/config/LoadTsFileConfigurator.java   |  30 ++++
+ .../LoadTsFileDataTypeConverter.java          |  46 ++++--
+ .../load/DataPartitionBatchFetcherTest.java   | 108 +++++++++++++
+ .../load/DataPartitionRouterTest.java         |   2 +-
+ .../load/LoadFallbackHandlerTest.java         |  12 +-
+ .../load/LoadTsFileSchedulerTest.java         |   7 +-
+ .../load/TabletRewriteLoadStrategyTest.java   |   4 +-
+ .../crud/LoadTsFileStatementTest.java         |  41 +++++
+ .../load/active/ActiveLoadDirScannerTest.java |   3 +-
+ .../load/active/ActiveLoadPathHelperTest.java |  36 ++++-
+ .../config/LoadTsFileConfiguratorTest.java    |  65 ++++++++
+ .../src/main/thrift/confignode.thrift         |   6 +
+ 40 files changed, 1283 insertions(+), 91 deletions(-)
+ create mode 100644 iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/consensus/request/read/partition/GetOrCreateDataPartitionPlanTest.java
+ create mode 100644 iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/DataPartitionBatchFetcherTest.java
+ create mode 100644 iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/config/LoadTsFileConfiguratorTest.java
+
+diff --git a/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/consensus/request/read/partition/GetDataPartitionPlan.java b/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/consensus/request/read/partition/GetDataPartitionPlan.java
+index cce8e146114..10710a3e814 100644
+--- a/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/consensus/request/read/partition/GetDataPartitionPlan.java
++++ b/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/consensus/request/read/partition/GetDataPartitionPlan.java
+@@ -35,6 +35,12 @@ public class GetDataPartitionPlan extends ConfigPhysicalReadPlan {
+   // Map<StorageGroup, Map<TSeriesPartitionSlot, List<TTimePartitionSlot>>>
+   protected Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> partitionSlotsMap;
+ 
++  /**
++   * The DataNode that issued the request, when it asks to host the first replica of the DataRegions
++   * created for the request. {@code -1} means no preference.
++   */
++  protected int preferredDataNodeId = -1;
++
+   public GetDataPartitionPlan(final ConfigPhysicalPlanType configPhysicalPlanType) {
+     super(configPhysicalPlanType);
+   }
+@@ -49,6 +55,14 @@ public class GetDataPartitionPlan extends ConfigPhysicalReadPlan {
+     return partitionSlotsMap;
+   }
+ 
++  public int getPreferredDataNodeId() {
++    return preferredDataNodeId;
++  }
++
++  public void setPreferredDataNodeId(final int preferredDataNodeId) {
++    this.preferredDataNodeId = preferredDataNodeId;
++  }
++
+   /**
+    * Convert TDataPartitionReq to GetDataPartitionPlan.
+    *
+@@ -68,11 +82,12 @@ public class GetDataPartitionPlan extends ConfigPhysicalReadPlan {
+       return false;
+     }
+     final GetDataPartitionPlan that = (GetDataPartitionPlan) o;
+-    return partitionSlotsMap.equals(that.partitionSlotsMap);
++    return preferredDataNodeId == that.preferredDataNodeId
++        && partitionSlotsMap.equals(that.partitionSlotsMap);
+   }
+ 
+   @Override
+   public int hashCode() {
+-    return Objects.hash(partitionSlotsMap);
++    return Objects.hash(partitionSlotsMap, preferredDataNodeId);
+   }
+ }
+diff --git a/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/consensus/request/read/partition/GetOrCreateDataPartitionPlan.java b/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/consensus/request/read/partition/GetOrCreateDataPartitionPlan.java
+index 800b7e0e19a..65229ce02a5 100644
+--- a/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/consensus/request/read/partition/GetOrCreateDataPartitionPlan.java
++++ b/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/consensus/request/read/partition/GetOrCreateDataPartitionPlan.java
+@@ -35,6 +35,13 @@ public class GetOrCreateDataPartitionPlan extends GetDataPartitionPlan {
+     this.partitionSlotsMap = partitionSlotsMap;
+   }
+ 
++  public GetOrCreateDataPartitionPlan(
++      final Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> partitionSlotsMap,
++      final int preferredDataNodeId) {
++    this(partitionSlotsMap);
++    this.preferredDataNodeId = preferredDataNodeId;
++  }
++
+   /**
+    * Convert TDataPartitionReq to GetOrCreateDataPartitionPlan.
+    *
+@@ -43,6 +50,8 @@ public class GetOrCreateDataPartitionPlan extends GetDataPartitionPlan {
+    */
+   public static GetOrCreateDataPartitionPlan convertFromRpcTDataPartitionReq(
+       final TDataPartitionReq req) {
+-    return new GetOrCreateDataPartitionPlan(new ConcurrentHashMap<>(req.getPartitionSlotsMap()));
++    return new GetOrCreateDataPartitionPlan(
++        new ConcurrentHashMap<>(req.getPartitionSlotsMap()),
++        req.isSetPreferredDataNodeId() ? req.getPreferredDataNodeId() : -1);
+   }
+ }
+diff --git a/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/LoadManager.java b/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/LoadManager.java
+index f6da1caf77f..94f0b1fa842 100644
+--- a/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/LoadManager.java
++++ b/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/LoadManager.java
+@@ -132,6 +132,19 @@ public class LoadManager {
+     return regionBalancer.genRegionGroupsAllocationPlan(allotmentMap, consensusGroupType);
+   }
+ 
++  /**
++   * Allocate RegionGroups with a hint that prefers the DataNode that issued the request as a
++   * replica of the newly created DataRegions.
++   */
++  public CreateRegionGroupsPlan allocateRegionGroups(
++      final Map<String, Integer> allotmentMap,
++      final TConsensusGroupType consensusGroupType,
++      final int preferredDataNodeId)
++      throws NotEnoughDataNodeException, DatabaseNotExistsException {
++    return regionBalancer.genRegionGroupsAllocationPlan(
++        allotmentMap, consensusGroupType, preferredDataNodeId);
++  }
++
+   /**
+    * Allocate SchemaPartitions.
+    *
+diff --git a/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/RegionBalancer.java b/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/RegionBalancer.java
+index 44dbcc37912..92672509f15 100644
+--- a/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/RegionBalancer.java
++++ b/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/RegionBalancer.java
+@@ -82,6 +82,39 @@ public class RegionBalancer {
+   public CreateRegionGroupsPlan genRegionGroupsAllocationPlan(
+       final Map<String, Integer> allotmentMap, final TConsensusGroupType consensusGroupType)
+       throws NotEnoughDataNodeException, DatabaseNotExistsException {
++    return genRegionGroupsAllocationPlan(allotmentMap, consensusGroupType, -1);
++  }
++
++  /**
++   * Generate a RegionGroups' allocation plan with an optional placement preference.
++   *
++   * <p>The preferred DataNode is pinned as the first replica of every DataRegion created by this
++   * plan, which is also the DataNode that the write path routes the RegionGroup to, and the
++   * remaining replicas are still selected by the configured {@link IRegionGroupAllocator}, so the
++   * usual balancing keys (the number of replicas on a DataNode, the number of replicas of the same
++   * Database on a DataNode, the scatter of 2-Region combinations, the free disk space and the
++   * random tie-breaker) keep guiding the placement. The preference never changes an existing
++   * RegionGroup.
++   *
++   * <p>The preference is best-effort and health first: it is silently ignored unless the preferred
++   * DataNode is Running and still a placement candidate at allocation time, so a hint can neither
++   * place a replica on a DataNode that cannot serve it nor turn a servable request into a {@link
++   * NotEnoughDataNodeException}. A DataNode that fails while the RegionGroups are being created is
++   * repaired by the Region creation procedure with a regular replica re-allocation.
++   *
++   * @param allotmentMap Map<DatabaseName, RegionGroup allotment>
++   * @param consensusGroupType {@link TConsensusGroupType} of the new RegionGroups
++   * @param preferredDataNodeId the DataNode to pin as the first replica of every new DataRegion, or
++   *     -1 for no preference
++   * @return CreateRegionGroupsPlan
++   * @throws NotEnoughDataNodeException When the number of DataNodes is not enough for allocation
++   * @throws DatabaseNotExistsException When some Databases don't exist
++   */
++  public CreateRegionGroupsPlan genRegionGroupsAllocationPlan(
++      final Map<String, Integer> allotmentMap,
++      final TConsensusGroupType consensusGroupType,
++      final int preferredDataNodeId)
++      throws NotEnoughDataNodeException, DatabaseNotExistsException {
+ 
+     // Some new RegionGroups will have to occupy unknown DataNodes if the number of online
+     // DataNodes is insufficient (Unknown and Stopped DataNodes are intentionally kept as
+@@ -97,6 +130,26 @@ public class RegionBalancer {
+                 dataNode -> !removingDataNodeIds.contains(dataNode.getLocation().getDataNodeId()))
+             .collect(Collectors.toList());
+ 
++    // The preference only applies to newly created DataRegions, and it is honoured only while the
++    // preferred DataNode is Running and still a placement candidate. Region candidates normally
++    // include Unknown and Stopped DataNodes so that RegionGroups can be created with too few online
++    // DataNodes, but a placement hint must not do that: pinning a replica on a DataNode that cannot
++    // serve it would leave the new RegionGroup with a dead replica, and with replication factor 1
++    // without any working replica at all. The hint is silently dropped instead, so the request
++    // still succeeds with a regular balanced allocation.
++    final Set<Integer> runningDataNodeIds =
++        getNodeManager().filterDataNodeThroughStatus(NodeStatus::isNormalStatus).stream()
++            .map(dataNode -> dataNode.getLocation().getDataNodeId())
++            .collect(Collectors.toSet());
++    final int dataRegionPreference =
++        TConsensusGroupType.DataRegion.equals(consensusGroupType)
++                && runningDataNodeIds.contains(preferredDataNodeId)
++                && availableDataNodes.stream()
++                    .anyMatch(
++                        dataNode -> dataNode.getLocation().getDataNodeId() == preferredDataNodeId)
++            ? preferredDataNodeId
++            : -1;
++
+     // Make sure the number of available DataNodes is enough for allocating new RegionGroups
+     for (final String database : allotmentMap.keySet()) {
+       final int replicationFactor =
+@@ -141,7 +194,8 @@ public class RegionBalancer {
+                 databaseAllocatedRegionGroups,
+                 replicationFactor,
+                 new TConsensusGroupId(
+-                    consensusGroupType, getPartitionManager().generateNextRegionGroupId()));
++                    consensusGroupType, getPartitionManager().generateNextRegionGroupId()),
++                dataRegionPreference);
+         createRegionGroupsPlan.addRegionGroup(database, newRegionGroup);
+ 
+         // Mark the new RegionGroup as allocated
+diff --git a/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/region/GreedyCopySetRegionGroupAllocator.java b/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/region/GreedyCopySetRegionGroupAllocator.java
+index d185fcfbe7a..7d8ba97d969 100644
+--- a/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/region/GreedyCopySetRegionGroupAllocator.java
++++ b/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/region/GreedyCopySetRegionGroupAllocator.java
+@@ -122,11 +122,29 @@ public class GreedyCopySetRegionGroupAllocator implements IRegionGroupAllocator
+       List<TRegionReplicaSet> allocatedRegionGroups,
+       List<TRegionReplicaSet> databaseAllocatedRegionGroups,
+       int replicationFactor,
+-      TConsensusGroupId consensusGroupId) {
++      TConsensusGroupId consensusGroupId,
++      int preferredDataNodeId) {
+     try {
+       this.replicationFactor = replicationFactor;
+       prepare(availableDataNodeMap, allocatedRegionGroups, databaseAllocatedRegionGroups);
+-      dfsAllocateReplica(-1, 0, new int[replicationFactor], 0, 0);
++      final int fixedDataNodeId =
++          availableDataNodeMap.containsKey(preferredDataNodeId) ? preferredDataNodeId : -1;
++      if (fixedDataNodeId >= 0) {
++        // Pin the preferred DataNode as the first replica (the write entry point of the new
++        // RegionGroup), then let the original DFS select the remaining replicas with the usual
++        // counters, so only the pinned replica is forced.
++        final int[] fixedReplicaSet = new int[replicationFactor];
++        fixedReplicaSet[0] = fixedDataNodeId;
++        dfsAllocateReplica(
++            -1,
++            1,
++            fixedReplicaSet,
++            databaseRegionCounter[fixedDataNodeId],
++            regionCounter[fixedDataNodeId],
++            fixedDataNodeId);
++      } else {
++        dfsAllocateReplica(-1, 0, new int[replicationFactor], 0, 0, -1);
++      }
+ 
+       // Randomly pick one optimal plan as result
+       Collections.shuffle(optimalReplicaSets);
+@@ -559,7 +577,8 @@ public class GreedyCopySetRegionGroupAllocator implements IRegionGroupAllocator
+       int currentReplica,
+       int[] currentReplicaSet,
+       int databaseRegionSum,
+-      int regionSum) {
++      int regionSum,
++      int fixedDataNodeId) {
+     if (regionSum > optimalRegionSum) {
+       // Pruning: no needs for further searching when the first key
+       // is bigger than the historical optimal result
+@@ -601,6 +620,10 @@ public class GreedyCopySetRegionGroupAllocator implements IRegionGroupAllocator
+     }
+ 
+     for (int i = lastIndex + 1; i < dataNodeIds.length; i++) {
++      if (dataNodeIds[i] == fixedDataNodeId) {
++        // The pinned replica is already part of the allocation plan
++        continue;
++      }
+       // Decide the next DataNodeId in the allocation plan
+       currentReplicaSet[currentReplica] = dataNodeIds[i];
+       dfsAllocateReplica(
+@@ -608,7 +631,8 @@ public class GreedyCopySetRegionGroupAllocator implements IRegionGroupAllocator
+           currentReplica + 1,
+           currentReplicaSet,
+           databaseRegionSum + databaseRegionCounter[dataNodeIds[i]],
+-          regionSum + regionCounter[dataNodeIds[i]]);
++          regionSum + regionCounter[dataNodeIds[i]],
++          fixedDataNodeId);
+       if (optimalReplicaSets.size() == GCR_MAX_OPTIMAL_PLAN_NUM) {
+         // Pruning: no needs for further searching when
+         // the number of optimal plans reaches the limitation
+diff --git a/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/region/GreedyRegionGroupAllocator.java b/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/region/GreedyRegionGroupAllocator.java
+index 4e940795418..2a89a189d6b 100644
+--- a/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/region/GreedyRegionGroupAllocator.java
++++ b/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/region/GreedyRegionGroupAllocator.java
+@@ -80,7 +80,8 @@ public class GreedyRegionGroupAllocator implements IRegionGroupAllocator {
+       List<TRegionReplicaSet> allocatedRegionGroups,
+       List<TRegionReplicaSet> databaseAllocatedRegionGroups,
+       int replicationFactor,
+-      TConsensusGroupId consensusGroupId) {
++      TConsensusGroupId consensusGroupId,
++      int preferredDataNodeId) {
+     // Build weightList ordered by (regionCount asc, databaseRegionCount asc, freeDiskSpace desc)
+     List<TDataNodeLocation> weightList =
+         buildWeightList(
+@@ -88,9 +89,26 @@ public class GreedyRegionGroupAllocator implements IRegionGroupAllocator {
+             freeDiskSpaceMap,
+             allocatedRegionGroups,
+             databaseAllocatedRegionGroups);
+-    return new TRegionReplicaSet(
+-        consensusGroupId,
+-        weightList.stream().limit(replicationFactor).collect(Collectors.toList()));
++
++    // Pin the preferred DataNode as the first replica (the write entry point of the new
++    // RegionGroup) and keep the rest in the original weight order, so the other balancing keys
++    // still decide the remaining replicas.
++    final TDataNodeConfiguration preferredDataNode =
++        preferredDataNodeId >= 0 ? availableDataNodeMap.get(preferredDataNodeId) : null;
++    final List<TDataNodeLocation> replicaLocations = new ArrayList<>(replicationFactor);
++    if (preferredDataNode != null) {
++      replicaLocations.add(preferredDataNode.getLocation());
++    }
++    for (final TDataNodeLocation location : weightList) {
++      if (replicaLocations.size() >= replicationFactor) {
++        break;
++      }
++      if (location.getDataNodeId() == preferredDataNodeId) {
++        continue;
++      }
++      replicaLocations.add(location);
++    }
++    return new TRegionReplicaSet(consensusGroupId, replicaLocations);
+   }
+ 
+   @Override
+diff --git a/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/region/IRegionGroupAllocator.java b/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/region/IRegionGroupAllocator.java
+index 24200548163..95055599434 100644
+--- a/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/region/IRegionGroupAllocator.java
++++ b/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/region/IRegionGroupAllocator.java
+@@ -40,13 +40,53 @@ public interface IRegionGroupAllocator {
+    * @param consensusGroupId TConsensusGroupId of result TRegionReplicaSet
+    * @return The optimal TRegionReplicaSet derived by the specified algorithm
+    */
++  default TRegionReplicaSet generateOptimalRegionReplicasDistribution(
++      Map<Integer, TDataNodeConfiguration> availableDataNodeMap,
++      Map<Integer, Double> freeDiskSpaceMap,
++      List<TRegionReplicaSet> allocatedRegionGroups,
++      List<TRegionReplicaSet> databaseAllocatedRegionGroups,
++      int replicationFactor,
++      TConsensusGroupId consensusGroupId) {
++    return generateOptimalRegionReplicasDistribution(
++        availableDataNodeMap,
++        freeDiskSpaceMap,
++        allocatedRegionGroups,
++        databaseAllocatedRegionGroups,
++        replicationFactor,
++        consensusGroupId,
++        -1);
++  }
++
++  /**
++   * Generate an optimal RegionReplicas' distribution for a new RegionGroup with an optional pinned
++   * replica.
++   *
++   * <p>When {@code preferredDataNodeId} is a member of {@code availableDataNodeMap}, the
++   * implementation must place it as the first replica and then select the remaining {@code
++   * replicationFactor - 1} replicas with its usual allocation algorithm and balancing keys, so the
++   * preference does not replace a replica that the algorithm would otherwise have chosen. The first
++   * replica is the one the write path routes the RegionGroup to, so the pinned DataNode is also the
++   * write entry point of the new RegionGroup. Callers pass -1 when the DataNode is not a healthy
++   * placement candidate.
++   *
++   * @param availableDataNodeMap DataNodes that can be used for allocation
++   * @param freeDiskSpaceMap The free disk space of the DataNodes
++   * @param allocatedRegionGroups Allocated RegionGroups
++   * @param databaseAllocatedRegionGroups Allocated RegionGroups within the same Database with the
++   *     result
++   * @param replicationFactor Replication factor of TRegionReplicaSet
++   * @param consensusGroupId TConsensusGroupId of result TRegionReplicaSet
++   * @param preferredDataNodeId the DataNode to pin as the first replica, or -1 for no preference
++   * @return The optimal TRegionReplicaSet derived by the specified algorithm
++   */
+   TRegionReplicaSet generateOptimalRegionReplicasDistribution(
+       Map<Integer, TDataNodeConfiguration> availableDataNodeMap,
+       Map<Integer, Double> freeDiskSpaceMap,
+       List<TRegionReplicaSet> allocatedRegionGroups,
+       List<TRegionReplicaSet> databaseAllocatedRegionGroups,
+       int replicationFactor,
+-      TConsensusGroupId consensusGroupId);
++      TConsensusGroupId consensusGroupId,
++      int preferredDataNodeId);
+ 
+   /**
+    * Select the optimal DataNode to place the new replica on along with the remaining replica set.
+diff --git a/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/region/PartiteGraphPlacementRegionGroupAllocator.java b/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/region/PartiteGraphPlacementRegionGroupAllocator.java
+index d036c6eda0a..bd3dba3ecc0 100644
+--- a/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/region/PartiteGraphPlacementRegionGroupAllocator.java
++++ b/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/load/balancer/region/PartiteGraphPlacementRegionGroupAllocator.java
+@@ -54,6 +54,7 @@ public class PartiteGraphPlacementRegionGroupAllocator implements IRegionGroupAl
+   // Whether there exists a region with both i and j as replicas (fake-id indexed, binary)
+   private int[][] combinationCounter;
+   private Map<Integer, Integer> fakeToRealIdMap;
++  private Map<Integer, Integer> realToFakeIdMap;
+ 
+   private int alphaDataNodeNum;
+   // The best valuation found so far
+@@ -67,7 +68,8 @@ public class PartiteGraphPlacementRegionGroupAllocator implements IRegionGroupAl
+       List<TRegionReplicaSet> allocatedRegionGroups,
+       List<TRegionReplicaSet> databaseAllocatedRegionGroups,
+       int replicationFactor,
+-      TConsensusGroupId consensusGroupId) {
++      TConsensusGroupId consensusGroupId,
++      int preferredDataNodeId) {
+     this.regionPerDataNode =
+         consensusGroupId.getType().equals(TConsensusGroupType.DataRegion)
+             ? ConfigNodeDescriptor.getInstance().getConf().getDataRegionPerDataNode()
+@@ -78,9 +80,29 @@ public class PartiteGraphPlacementRegionGroupAllocator implements IRegionGroupAl
+         allocatedRegionGroups,
+         databaseAllocatedRegionGroups);
+ 
++    final Integer fixedFakeId =
++        preferredDataNodeId >= 0 ? realToFakeIdMap.get(preferredDataNodeId) : null;
++    // A DataNode that is not part of the candidate map is dropped by the mapping above.
++    // A filled DataNode is not a replica candidate of this algorithm, so the preference is dropped
++    // in that case and the original search runs unchanged.
++    // A configured value <= 0 means that the per-DataNode cap is not set, so the DataNode is not
++    // considered filled.
++    final boolean pinPreferredDataNode =
++        fixedFakeId != null
++            && (regionPerDataNode <= 0 || regionCounter[fixedFakeId] < regionPerDataNode);
++    final int fallbackPreferredDataNodeId = pinPreferredDataNode ? preferredDataNodeId : -1;
++
+     // Select alpha nodes set
+-    for (int i = 0; i < subGraphCount; i++) {
+-      subGraphSearch(i, freeDiskSpaceMap);
++    if (pinPreferredDataNode) {
++      // The pinned DataNode occupies the first alpha slot, which is also the write entry point of
++      // the new RegionGroup. It fixes the sub-graph, so only the alpha sets of that sub-graph are
++      // valued, which trades some optimality for the preference. The remaining alpha and beta nodes
++      // are still chosen by the partite-graph valuation.
++      subGraphSearch(fixedFakeId % subGraphCount, freeDiskSpaceMap, fixedFakeId);
++    } else {
++      for (int i = 0; i < subGraphCount; i++) {
++        subGraphSearch(i, freeDiskSpaceMap, -1);
++      }
+     }
+     if (bestValue.regionSum == Integer.MAX_VALUE) {
+       // Use greedy allocator as alternative if no alpha nodes set is found
+@@ -90,7 +112,8 @@ public class PartiteGraphPlacementRegionGroupAllocator implements IRegionGroupAl
+           allocatedRegionGroups,
+           databaseAllocatedRegionGroups,
+           replicationFactor,
+-          consensusGroupId);
++          consensusGroupId,
++          fallbackPreferredDataNodeId);
+     }
+ 
+     // Select the beta nodes sets
+@@ -103,7 +126,8 @@ public class PartiteGraphPlacementRegionGroupAllocator implements IRegionGroupAl
+           allocatedRegionGroups,
+           databaseAllocatedRegionGroups,
+           replicationFactor,
+-          consensusGroupId);
++          consensusGroupId,
++          fallbackPreferredDataNodeId);
+     }
+ 
+     // The next placement scheme is alpha \cup beta
+@@ -145,7 +169,7 @@ public class PartiteGraphPlacementRegionGroupAllocator implements IRegionGroupAl
+     // Initialize the fake index for each DataNode,
+     // since the index of DataNode might not be continuous
+     this.fakeToRealIdMap = new TreeMap<>();
+-    Map<Integer, Integer> realToFakeIdMap = new TreeMap<>();
++    this.realToFakeIdMap = new TreeMap<>();
+     this.dataNodeNum = availableDataNodeMap.size();
+     List<Integer> dataNodeIdList =
+         availableDataNodeMap.values().stream()
+@@ -215,9 +239,14 @@ public class PartiteGraphPlacementRegionGroupAllocator implements IRegionGroupAl
+     return new Value(regionSum, databaseRegionSum, edgeSum);
+   }
+ 
+-  private void subGraphSearch(int firstIndex, Map<Integer, Double> freeDiskSpaceMap) {
++  private void subGraphSearch(
++      int firstIndex, Map<Integer, Double> freeDiskSpaceMap, int fixedDataNodeId) {
+     List<PgpDataNodeEntry> entryList = new ArrayList<>();
+     for (int index = firstIndex; index < dataNodeNum; index += subGraphCount) {
++      if (index == fixedDataNodeId) {
++        // The pinned DataNode occupies one alpha slot and is not part of the sorted candidates
++        continue;
++      }
+       // Prune: skip filled DataNodes
+       if (regionCounter[index] < regionPerDataNode) {
+         entryList.add(
+@@ -228,22 +257,38 @@ public class PartiteGraphPlacementRegionGroupAllocator implements IRegionGroupAl
+                 freeDiskSpaceMap.get(fakeToRealIdMap.get(index))));
+       }
+     }
+-    if (entryList.size() < alphaDataNodeNum) {
++    final int fixedNodeCount = fixedDataNodeId >= 0 ? 1 : 0;
++    if (entryList.size() + fixedNodeCount < alphaDataNodeNum) {
+       // Skip: not enough DataNodes
+       return;
+     }
+     Collections.sort(entryList);
+     int[] alphaNodes = new int[alphaDataNodeNum];
+-    for (int i = 0; i < alphaDataNodeNum - 1; i++) {
+-      alphaNodes[i] = entryList.get(i).dataNodeId;
++    if (fixedNodeCount == 1) {
++      alphaNodes[0] = fixedDataNodeId;
++    }
++    // The pinned DataNode is part of the alpha set, so at most one fewer alpha node is chosen by
++    // the sorted order and by varying the last slot.
++    final int sortedAlphaSlots = alphaDataNodeNum - fixedNodeCount - 1;
++    if (sortedAlphaSlots < 0) {
++      // The only alpha slot is the pinned DataNode
++      updateBestAlphaNodes(alphaNodes);
++      return;
+     }
+-    for (int i = alphaDataNodeNum - 1; i < entryList.size(); i++) {
++    for (int i = 0; i < sortedAlphaSlots; i++) {
++      alphaNodes[fixedNodeCount + i] = entryList.get(i).dataNodeId;
++    }
++    for (int i = sortedAlphaSlots; i < entryList.size(); i++) {
+       alphaNodes[alphaDataNodeNum - 1] = entryList.get(i).dataNodeId;
+-      Value currentValue = valuation(alphaNodes);
+-      if (currentValue.compareTo(bestValue) < 0) {
+-        bestValue = currentValue;
+-        System.arraycopy(alphaNodes, 0, bestAlphaNodes, 0, alphaDataNodeNum);
+-      }
++      updateBestAlphaNodes(alphaNodes);
++    }
++  }
++
++  private void updateBestAlphaNodes(int[] alphaNodes) {
++    Value currentValue = valuation(alphaNodes);
++    if (currentValue.compareTo(bestValue) < 0) {
++      bestValue = currentValue;
++      System.arraycopy(alphaNodes, 0, bestAlphaNodes, 0, alphaDataNodeNum);
+     }
+   }
+ 
+diff --git a/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/partition/PartitionManager.java b/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/partition/PartitionManager.java
+index 488a1e00f58..7ec48a6c118 100644
+--- a/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/partition/PartitionManager.java
++++ b/iotdb-core/confignode/src/main/java/org/apache/iotdb/confignode/manager/partition/PartitionManager.java
+@@ -446,7 +446,9 @@ public class PartitionManager {
+                       .collect(Collectors.toSet())));
+       TSStatus status =
+           extendRegionGroupIfNecessary(
+-              unassignedDataSeriesPartitionSlotsMap, TConsensusGroupType.DataRegion);
++              unassignedDataSeriesPartitionSlotsMap,
++              TConsensusGroupType.DataRegion,
++              req.getPreferredDataNodeId());
+       if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+         // Return an error code if Region extension failed
+         resp.setStatus(status);
+@@ -607,6 +609,24 @@ public class PartitionManager {
+   TSStatus extendRegionGroupIfNecessary(
+       final Map<String, ? extends Collection<TSeriesPartitionSlot>> unassignedPartitionSlotsMap,
+       final TConsensusGroupType consensusGroupType) {
++    return extendRegionGroupIfNecessary(unassignedPartitionSlotsMap, consensusGroupType, -1);
++  }
++
++  /**
++   * Allocate more RegionGroup to the specified StorageGroups if necessary.
++   *
++   * @param unassignedPartitionSlotsMap Map<StorageGroup, unassigned series slots>
++   * @param consensusGroupType SchemaRegion or DataRegion
++   * @param preferredDataNodeId the DataNode that issued the request when it prefers to host the
++   *     first replica of the DataRegions created for the request, or -1 for no preference. It is
++   *     ignored for SchemaRegions.
++   * @return SUCCESS_STATUS when RegionGroup extension successful; NOT_ENOUGH_DATA_NODE when there
++   *     are not enough DataNodes; STORAGE_GROUP_NOT_EXIST when some StorageGroups don't exist
++   */
++  TSStatus extendRegionGroupIfNecessary(
++      final Map<String, ? extends Collection<TSeriesPartitionSlot>> unassignedPartitionSlotsMap,
++      final TConsensusGroupType consensusGroupType,
++      final int preferredDataNodeId) {
+ 
+     final TSStatus result = new TSStatus();
+ 
+@@ -615,27 +635,27 @@ public class PartitionManager {
+         switch (CONF.getSchemaRegionGroupExtensionPolicy()) {
+           case PROACTIVE:
+             return proactiveExtendRegionGroupIfNecessary(
+-                unassignedPartitionSlotsMap, consensusGroupType);
++                unassignedPartitionSlotsMap, consensusGroupType, preferredDataNodeId);
+           case CUSTOM:
+             return customExtendRegionGroupIfNecessary(
+-                unassignedPartitionSlotsMap, consensusGroupType);
++                unassignedPartitionSlotsMap, consensusGroupType, preferredDataNodeId);
+           case AUTO:
+           default:
+             return autoExtendRegionGroupIfNecessary(
+-                unassignedPartitionSlotsMap, consensusGroupType);
++                unassignedPartitionSlotsMap, consensusGroupType, preferredDataNodeId);
+         }
+       } else {
+         switch (CONF.getDataRegionGroupExtensionPolicy()) {
+           case PROACTIVE:
+             return proactiveExtendRegionGroupIfNecessary(
+-                unassignedPartitionSlotsMap, consensusGroupType);
++                unassignedPartitionSlotsMap, consensusGroupType, preferredDataNodeId);
+           case CUSTOM:
+             return customExtendRegionGroupIfNecessary(
+-                unassignedPartitionSlotsMap, consensusGroupType);
++                unassignedPartitionSlotsMap, consensusGroupType, preferredDataNodeId);
+           case AUTO:
+           default:
+             return autoExtendRegionGroupIfNecessary(
+-                unassignedPartitionSlotsMap, consensusGroupType);
++                unassignedPartitionSlotsMap, consensusGroupType, preferredDataNodeId);
+         }
+       }
+     } catch (NotEnoughDataNodeException e) {
+@@ -653,7 +673,8 @@ public class PartitionManager {
+ 
+   private TSStatus proactiveExtendRegionGroupIfNecessary(
+       final Map<String, ? extends Collection<TSeriesPartitionSlot>> unassignedPartitionSlotsMap,
+-      final TConsensusGroupType consensusGroupType)
++      final TConsensusGroupType consensusGroupType,
++      final int preferredDataNodeId)
+       throws DatabaseNotExistsException, NotEnoughDataNodeException {
+     final Map<String, Integer> allotmentMap = new HashMap<>();
+     for (Map.Entry<String, ? extends Collection<TSeriesPartitionSlot>> entry :
+@@ -695,12 +716,13 @@ public class PartitionManager {
+         allotmentMap.put(database, 1);
+       }
+     }
+-    return generateAndAllocateRegionGroups(allotmentMap, consensusGroupType);
++    return generateAndAllocateRegionGroups(allotmentMap, consensusGroupType, preferredDataNodeId);
+   }
+ 
+   private TSStatus customExtendRegionGroupIfNecessary(
+       final Map<String, ? extends Collection<TSeriesPartitionSlot>> unassignedPartitionSlotsMap,
+-      final TConsensusGroupType consensusGroupType)
++      final TConsensusGroupType consensusGroupType,
++      final int preferredDataNodeId)
+       throws DatabaseNotExistsException, NotEnoughDataNodeException {
+ 
+     // Map<Database, Region allotment>
+@@ -718,12 +740,13 @@ public class PartitionManager {
+       }
+     }
+ 
+-    return generateAndAllocateRegionGroups(allotmentMap, consensusGroupType);
++    return generateAndAllocateRegionGroups(allotmentMap, consensusGroupType, preferredDataNodeId);
+   }
+ 
+   private TSStatus autoExtendRegionGroupIfNecessary(
+       final Map<String, ? extends Collection<TSeriesPartitionSlot>> unassignedPartitionSlotsMap,
+-      final TConsensusGroupType consensusGroupType)
++      final TConsensusGroupType consensusGroupType,
++      final int preferredDataNodeId)
+       throws NotEnoughDataNodeException, DatabaseNotExistsException {
+ 
+     // Map<Database, Region allotment>
+@@ -790,15 +813,20 @@ public class PartitionManager {
+       }
+     }
+ 
+-    return generateAndAllocateRegionGroups(allotmentMap, consensusGroupType);
++    return generateAndAllocateRegionGroups(allotmentMap, consensusGroupType, preferredDataNodeId);
+   }
+ 
+   private TSStatus generateAndAllocateRegionGroups(
+-      final Map<String, Integer> allotmentMap, final TConsensusGroupType consensusGroupType)
++      final Map<String, Integer> allotmentMap,
++      final TConsensusGroupType consensusGroupType,
++      final int preferredDataNodeId)
+       throws NotEnoughDataNodeException, DatabaseNotExistsException {
+     if (!allotmentMap.isEmpty()) {
+       final CreateRegionGroupsPlan createRegionGroupsPlan =
+-          getLoadManager().allocateRegionGroups(allotmentMap, consensusGroupType);
++          preferredDataNodeId >= 0
++              ? getLoadManager()
++                  .allocateRegionGroups(allotmentMap, consensusGroupType, preferredDataNodeId)
++              : getLoadManager().allocateRegionGroups(allotmentMap, consensusGroupType);
+       LOGGER.info(ManagerMessages.CREATEREGIONGROUPS_STARTING_TO_CREATE_THE_FOLLOWING_REGIONGROUPS);
+       createRegionGroupsPlan.planLog(LOGGER);
+       return getProcedureManager().createRegionGroups(consensusGroupType, createRegionGroupsPlan);
+diff --git a/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/consensus/request/read/partition/GetOrCreateDataPartitionPlanTest.java b/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/consensus/request/read/partition/GetOrCreateDataPartitionPlanTest.java
+new file mode 100644
+index 00000000000..6e5e74d9b60
+--- /dev/null
++++ b/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/consensus/request/read/partition/GetOrCreateDataPartitionPlanTest.java
+@@ -0,0 +1,69 @@
++/*
++ * Licensed to the Apache Software Foundation (ASF) under one
++ * or more contributor license agreements.  See the NOTICE file
++ * distributed with this work for additional information
++ * regarding copyright ownership.  The ASF licenses this file
++ * to you under the Apache License, Version 2.0 (the
++ * "License"); you may not use this file except in compliance
++ * with the License.  You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing,
++ * software distributed under the License is distributed on an
++ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
++ * KIND, either express or implied.  See the License for the
++ * specific language governing permissions and limitations
++ * under the License.
++ */
++
++package org.apache.iotdb.confignode.consensus.request.read.partition;
++
++import org.apache.iotdb.common.rpc.thrift.TSeriesPartitionSlot;
++import org.apache.iotdb.confignode.rpc.thrift.TDataPartitionReq;
++import org.apache.iotdb.confignode.rpc.thrift.TTimeSlotList;
++
++import org.junit.Assert;
++import org.junit.Test;
++
++import java.util.HashMap;
++import java.util.Map;
++
++public class GetOrCreateDataPartitionPlanTest {
++
++  @Test
++  public void testPreferredDataNodeIdIsConverted() {
++    // A request from a client that does not prefer a DataNode keeps the "no preference" value
++    final TDataPartitionReq req = new TDataPartitionReq(samplePartitionSlotsMap());
++    Assert.assertFalse(req.isSetPreferredDataNodeId());
++    final GetOrCreateDataPartitionPlan planWithoutPreference =
++        GetOrCreateDataPartitionPlan.convertFromRpcTDataPartitionReq(req);
++    Assert.assertEquals(-1, planWithoutPreference.getPreferredDataNodeId());
++
++    // A request from a LOAD that prefers its local DataNode carries the hint into the plan
++    req.setPreferredDataNodeId(7);
++    final GetOrCreateDataPartitionPlan planWithPreference =
++        GetOrCreateDataPartitionPlan.convertFromRpcTDataPartitionReq(req);
++    Assert.assertEquals(7, planWithPreference.getPreferredDataNodeId());
++
++    // The hint is part of the plan identity, so plans that allocate differently are not equal
++    Assert.assertNotEquals(planWithoutPreference, planWithPreference);
++    Assert.assertEquals(
++        planWithPreference,
++        GetOrCreateDataPartitionPlan.convertFromRpcTDataPartitionReq(
++            new TDataPartitionReq(samplePartitionSlotsMap()).setPreferredDataNodeId(7)));
++    Assert.assertEquals(
++        planWithPreference.hashCode(),
++        GetOrCreateDataPartitionPlan.convertFromRpcTDataPartitionReq(
++                new TDataPartitionReq(samplePartitionSlotsMap()).setPreferredDataNodeId(7))
++            .hashCode());
++  }
++
++  private static Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> samplePartitionSlotsMap() {
++    final Map<TSeriesPartitionSlot, TTimeSlotList> seriesSlotsMap = new HashMap<>();
++    seriesSlotsMap.put(new TSeriesPartitionSlot(0), new TTimeSlotList());
++    final Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> partitionSlotsMap = new HashMap<>();
++    partitionSlotsMap.put("db1", seriesSlotsMap);
++    return partitionSlotsMap;
++  }
++}
+diff --git a/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/load/balancer/RegionBalancerTest.java b/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/load/balancer/RegionBalancerTest.java
+index 536379d79c5..19d0ba001f9 100644
+--- a/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/load/balancer/RegionBalancerTest.java
++++ b/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/load/balancer/RegionBalancerTest.java
+@@ -23,7 +23,9 @@ import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
+ import org.apache.iotdb.common.rpc.thrift.TDataNodeConfiguration;
+ import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
+ import org.apache.iotdb.common.rpc.thrift.TEndPoint;
++import org.apache.iotdb.common.rpc.thrift.TRegionReplicaSet;
+ import org.apache.iotdb.commons.cluster.NodeStatus;
++import org.apache.iotdb.confignode.consensus.request.write.region.CreateRegionGroupsPlan;
+ import org.apache.iotdb.confignode.exception.NotEnoughDataNodeException;
+ import org.apache.iotdb.confignode.manager.IManager;
+ import org.apache.iotdb.confignode.manager.ProcedureManager;
+@@ -37,10 +39,15 @@ import org.junit.Before;
+ import org.junit.Test;
+ import org.mockito.ArgumentMatchers;
+ 
++import java.util.ArrayList;
+ import java.util.Arrays;
+ import java.util.Collections;
+ import java.util.HashSet;
++import java.util.List;
++import java.util.Set;
++import java.util.concurrent.atomic.AtomicInteger;
+ import java.util.function.Function;
++import java.util.stream.Collectors;
+ 
+ import static org.mockito.ArgumentMatchers.argThat;
+ import static org.mockito.ArgumentMatchers.eq;
+@@ -141,4 +148,150 @@ public class RegionBalancerTest {
+           e.getMessage().contains("dataNodeId:" + REMOVING_DATA_NODE_ID));
+     }
+   }
++
++  @Test
++  public void testPreferredDataNodeIsPinnedForDataRegions() throws Exception {
++    mockDataNodeCandidates(1, 2, 3, 4, 5);
++    when(partitionManager.getAllReplicaSets(TConsensusGroupType.DataRegion))
++        .thenReturn(new ArrayList<>());
++    when(partitionManager.getAllReplicaSets(eq("db1"), eq(TConsensusGroupType.DataRegion)))
++        .thenReturn(new ArrayList<>());
++    when(clusterSchemaManager.getReplicationFactor(eq("db1"), eq(TConsensusGroupType.DataRegion)))
++        .thenReturn(3);
++    when(partitionManager.generateNextRegionGroupId()).thenReturn(0, 1, 2);
++
++    final CreateRegionGroupsPlan plan =
++        regionBalancer.genRegionGroupsAllocationPlan(
++            Collections.singletonMap("db1", 3), TConsensusGroupType.DataRegion, 4);
++
++    final List<TRegionReplicaSet> regionGroups = plan.getRegionGroupMap().get("db1");
++    Assert.assertEquals(3, regionGroups.size());
++    for (final TRegionReplicaSet regionGroup : regionGroups) {
++      Assert.assertEquals(3, regionGroup.getDataNodeLocationsSize());
++      // The preferred DataNode is pinned as the first replica
++      Assert.assertEquals(4, regionGroup.getDataNodeLocations().get(0).getDataNodeId());
++      // The remaining replicas are still chosen by the allocator, without duplicates
++      Assert.assertEquals(
++          3,
++          regionGroup.getDataNodeLocations().stream()
++              .map(location -> location.getDataNodeId())
++              .collect(Collectors.toSet())
++              .size());
++    }
++  }
++
++  @Test
++  public void testPreferredDataNodeOutsideCandidatesIsIgnored() throws Exception {
++    mockDataNodeCandidates(1, 2, 3);
++    when(partitionManager.getAllReplicaSets(TConsensusGroupType.DataRegion))
++        .thenReturn(new ArrayList<>());
++    when(partitionManager.getAllReplicaSets(eq("db1"), eq(TConsensusGroupType.DataRegion)))
++        .thenReturn(new ArrayList<>());
++    when(clusterSchemaManager.getReplicationFactor(eq("db1"), eq(TConsensusGroupType.DataRegion)))
++        .thenReturn(3);
++    when(partitionManager.generateNextRegionGroupId()).thenReturn(0);
++
++    // The preferred DataNode is not a placement candidate, so the allocation must still succeed
++    // without placing a replica on it
++    final CreateRegionGroupsPlan plan =
++        regionBalancer.genRegionGroupsAllocationPlan(
++            Collections.singletonMap("db1", 1), TConsensusGroupType.DataRegion, 9);
++    final TRegionReplicaSet regionGroup = plan.getRegionGroupMap().get("db1").get(0);
++    Assert.assertEquals(3, regionGroup.getDataNodeLocationsSize());
++    Assert.assertEquals(
++        new HashSet<>(Arrays.asList(1, 2, 3)),
++        regionGroup.getDataNodeLocations().stream()
++            .map(location -> location.getDataNodeId())
++            .collect(Collectors.toSet()));
++  }
++
++  @Test
++  public void testPreferredDataNodeThatIsNotRunningIsIgnored() throws Exception {
++    // DataNode 4 is stopped. It stays a Region candidate -- RegionGroups are still created while
++    // too few DataNodes are online -- but it must never be pinned: with replication factor 1 the
++    // new RegionGroup would otherwise be created without any working replica.
++    when(procedureManager.getRemovingDataNodeIds()).thenReturn(Collections.emptySet());
++    when(nodeManager.filterDataNodeThroughStatus(
++            ArgumentMatchers.<Function<NodeStatus, Boolean>>any()))
++        .thenAnswer(
++            invocation -> {
++              final Function<NodeStatus, Boolean> predicate = invocation.getArgument(0);
++              final boolean runningOnly = !predicate.apply(NodeStatus.Stopped);
++              final List<Integer> dataNodeIds =
++                  runningOnly ? Arrays.asList(1, 2, 3, 5) : Arrays.asList(1, 2, 3, 4, 5);
++              return dataNodeIds.stream()
++                  .map(
++                      dataNodeId ->
++                          new TDataNodeConfiguration()
++                              .setLocation(new TDataNodeLocation().setDataNodeId(dataNodeId)))
++                  .collect(Collectors.toList());
++            });
++    when(partitionManager.getAllReplicaSets(TConsensusGroupType.DataRegion))
++        .thenReturn(new ArrayList<>());
++    when(partitionManager.getAllReplicaSets(eq("db1"), eq(TConsensusGroupType.DataRegion)))
++        .thenReturn(new ArrayList<>());
++    when(clusterSchemaManager.getReplicationFactor(eq("db1"), eq(TConsensusGroupType.DataRegion)))
++        .thenReturn(1);
++
++    final int allotment = 20;
++    final AtomicInteger nextRegionGroupId = new AtomicInteger();
++    when(partitionManager.generateNextRegionGroupId())
++        .thenAnswer(invocation -> nextRegionGroupId.getAndIncrement());
++
++    final CreateRegionGroupsPlan plan =
++        regionBalancer.genRegionGroupsAllocationPlan(
++            Collections.singletonMap("db1", allotment), TConsensusGroupType.DataRegion, 4);
++
++    final List<TRegionReplicaSet> regionGroups = plan.getRegionGroupMap().get("db1");
++    Assert.assertEquals(allotment, regionGroups.size());
++    // With replication factor 1 the preference would select DataNode 4 for every RegionGroup if it
++    // were applied, so at least one RegionGroup must land elsewhere
++    final long pinnedCount =
++        regionGroups.stream()
++            .filter(regionGroup -> regionGroup.getDataNodeLocations().get(0).getDataNodeId() == 4)
++            .count();
++    Assert.assertTrue(
++        "The preference of a stopped DataNode must be dropped, but all RegionGroups were pinned",
++        pinnedCount < allotment);
++  }
++
++  @Test
++  public void testPreferredDataNodeIsIgnoredForSchemaRegions() throws Exception {
++    mockDataNodeCandidates(1, 2, 3, 4, 5);
++    when(partitionManager.getAllReplicaSets(TConsensusGroupType.SchemaRegion))
++        .thenReturn(new ArrayList<>());
++    when(partitionManager.getAllReplicaSets(eq("db1"), eq(TConsensusGroupType.SchemaRegion)))
++        .thenReturn(new ArrayList<>());
++    when(clusterSchemaManager.getReplicationFactor(eq("db1"), eq(TConsensusGroupType.SchemaRegion)))
++        .thenReturn(1);
++    when(partitionManager.generateNextRegionGroupId()).thenReturn(0);
++
++    // With replication factor 1 the preference would always select DataNode 5 if it were applied.
++    // SchemaRegions must ignore it, so the selected DataNode varies with the random tie-breaker.
++    final Set<Integer> selectedDataNodes = new HashSet<>();
++    for (int i = 0; i < 50; i++) {
++      final CreateRegionGroupsPlan plan =
++          regionBalancer.genRegionGroupsAllocationPlan(
++              Collections.singletonMap("db1", 1), TConsensusGroupType.SchemaRegion, 5);
++      final TRegionReplicaSet regionGroup = plan.getRegionGroupMap().get("db1").get(0);
++      Assert.assertEquals(1, regionGroup.getDataNodeLocationsSize());
++      selectedDataNodes.add(regionGroup.getDataNodeLocations().get(0).getDataNodeId());
++    }
++    Assert.assertTrue(
++        "SchemaRegion allocation should ignore the DataRegion preference: " + selectedDataNodes,
++        selectedDataNodes.size() > 1);
++  }
++
++  private void mockDataNodeCandidates(int... dataNodeIds) {
++    when(procedureManager.getRemovingDataNodeIds()).thenReturn(Collections.emptySet());
++    when(nodeManager.filterDataNodeThroughStatus(
++            ArgumentMatchers.<Function<NodeStatus, Boolean>>any()))
++        .thenReturn(
++            Arrays.stream(dataNodeIds)
++                .mapToObj(
++                    dataNodeId ->
++                        new TDataNodeConfiguration()
++                            .setLocation(new TDataNodeLocation().setDataNodeId(dataNodeId)))
++                .collect(Collectors.toList()));
++  }
+ }
+diff --git a/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/load/balancer/region/GreedyCopySetRegionGroupAllocatorTest.java b/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/load/balancer/region/GreedyCopySetRegionGroupAllocatorTest.java
+index b807b98986a..6fa468545d5 100644
+--- a/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/load/balancer/region/GreedyCopySetRegionGroupAllocatorTest.java
++++ b/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/load/balancer/region/GreedyCopySetRegionGroupAllocatorTest.java
+@@ -248,4 +248,94 @@ public class GreedyCopySetRegionGroupAllocatorTest {
+     Assert.assertTrue(greedyCopySetMaxScatterWidth >= greedyMaxScatterWidth);
+     Assert.assertTrue(greedyCopySetMinScatterWidth >= greedyMinScatterWidth);
+   }
++
++  @Test
++  public void testPreferredDataNodeWith2Factor() {
++    testPreferredDataNode(2);
++  }
++
++  @Test
++  public void testPreferredDataNodeWith3Factor() {
++    testPreferredDataNode(3);
++  }
++
++  /**
++   * The preferred DataNode is pinned as the first replica of every new RegionGroup, while the other
++   * replicas are still selected by the original keys and therefore stay evenly distributed.
++   */
++  private void testPreferredDataNode(int replicationFactor) {
++    final int preferredDataNodeId = 7;
++    final int regionGroupNum = 30;
++    final List<TRegionReplicaSet> allocatedRegionGroups = new ArrayList<>();
++    final List<TRegionReplicaSet> databaseAllocatedRegionGroups = new ArrayList<>();
++
++    for (int index = 0; index < regionGroupNum; index++) {
++      final TRegionReplicaSet newRegionGroup =
++          GREEDY_COPY_SET_ALLOCATOR.generateOptimalRegionReplicasDistribution(
++              AVAILABLE_DATA_NODE_MAP,
++              FREE_SPACE_MAP,
++              allocatedRegionGroups,
++              databaseAllocatedRegionGroups,
++              replicationFactor,
++              new TConsensusGroupId(TConsensusGroupType.DataRegion, index),
++              preferredDataNodeId);
++      Assert.assertEquals(replicationFactor, newRegionGroup.getDataNodeLocationsSize());
++      Assert.assertEquals(
++          preferredDataNodeId, newRegionGroup.getDataNodeLocations().get(0).getDataNodeId());
++      Assert.assertEquals(
++          replicationFactor,
++          newRegionGroup.getDataNodeLocations().stream()
++              .map(TDataNodeLocation::getDataNodeId)
++              .collect(Collectors.toSet())
++              .size());
++      allocatedRegionGroups.add(newRegionGroup);
++      databaseAllocatedRegionGroups.add(newRegionGroup);
++    }
++
++    final Map<Integer, Integer> replicaCounter = new HashMap<>();
++    allocatedRegionGroups.forEach(
++        regionReplicaSet ->
++            regionReplicaSet
++                .getDataNodeLocations()
++                .forEach(
++                    location -> replicaCounter.merge(location.getDataNodeId(), 1, Integer::sum)));
++    Assert.assertEquals(
++        regionGroupNum, replicaCounter.getOrDefault(preferredDataNodeId, 0).intValue());
++
++    int minRegionCount = Integer.MAX_VALUE;
++    int maxRegionCount = 0;
++    for (int dataNodeId = 1; dataNodeId <= TEST_DATA_NODE_NUM; dataNodeId++) {
++      if (dataNodeId == preferredDataNodeId) {
++        continue;
++      }
++      final int regionCount = replicaCounter.getOrDefault(dataNodeId, 0);
++      minRegionCount = Math.min(minRegionCount, regionCount);
++      maxRegionCount = Math.max(maxRegionCount, regionCount);
++    }
++    LOGGER.info(
++        "replicationFactor: {}, preferred DataNode replicas: {}, other DataNodes: min={}, max={}",
++        replicationFactor,
++        regionGroupNum,
++        minRegionCount,
++        maxRegionCount);
++    Assert.assertTrue(maxRegionCount - minRegionCount <= 1);
++  }
++
++  @Test
++  public void testPreferredDataNodeNotAvailable() {
++    final int replicationFactor = 3;
++    final TRegionReplicaSet newRegionGroup =
++        GREEDY_COPY_SET_ALLOCATOR.generateOptimalRegionReplicasDistribution(
++            AVAILABLE_DATA_NODE_MAP,
++            FREE_SPACE_MAP,
++            new ArrayList<>(),
++            new ArrayList<>(),
++            replicationFactor,
++            new TConsensusGroupId(TConsensusGroupType.DataRegion, 0),
++            TEST_DATA_NODE_NUM + 1);
++    Assert.assertEquals(replicationFactor, newRegionGroup.getDataNodeLocationsSize());
++    Assert.assertFalse(
++        newRegionGroup.getDataNodeLocations().stream()
++            .anyMatch(location -> location.getDataNodeId() > TEST_DATA_NODE_NUM));
++  }
+ }
+diff --git a/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/load/balancer/region/GreedyRegionGroupAllocatorTest.java b/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/load/balancer/region/GreedyRegionGroupAllocatorTest.java
+index 55111efa09f..3553124b5b3 100644
+--- a/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/load/balancer/region/GreedyRegionGroupAllocatorTest.java
++++ b/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/load/balancer/region/GreedyRegionGroupAllocatorTest.java
+@@ -38,6 +38,7 @@ import java.util.Set;
+ import java.util.TreeMap;
+ import java.util.concurrent.ConcurrentHashMap;
+ import java.util.concurrent.atomic.AtomicInteger;
++import java.util.stream.Collectors;
+ 
+ public class GreedyRegionGroupAllocatorTest {
+ 
+@@ -217,4 +218,84 @@ public class GreedyRegionGroupAllocatorTest {
+     Assert.assertTrue(dataNodeIdSet.contains(1));
+     Assert.assertTrue(dataNodeIdSet.contains(2));
+   }
++
++  @Test
++  public void testPreferredDataNode() {
++    final int dataNodeNum = 6;
++    final int preferredDataNodeId = 3;
++    final Map<Integer, TDataNodeConfiguration> availableDataNodeMap = new ConcurrentHashMap<>();
++    final Map<Integer, Double> freeSpaceMap = new ConcurrentHashMap<>();
++    for (int i = 1; i <= dataNodeNum; i++) {
++      availableDataNodeMap.put(
++          i, new TDataNodeConfiguration().setLocation(new TDataNodeLocation().setDataNodeId(i)));
++      freeSpaceMap.put(i, (double) dataNodeNum - i);
++    }
++
++    final List<TRegionReplicaSet> allocatedRegionGroups = new ArrayList<>();
++    for (int index = 0; index < dataNodeNum; index++) {
++      final TRegionReplicaSet newRegionGroup =
++          ALLOCATOR.generateOptimalRegionReplicasDistribution(
++              availableDataNodeMap,
++              freeSpaceMap,
++              allocatedRegionGroups,
++              allocatedRegionGroups,
++              TEST_REPLICATION_FACTOR,
++              new TConsensusGroupId(TConsensusGroupType.DataRegion, index),
++              preferredDataNodeId);
++      Assert.assertEquals(TEST_REPLICATION_FACTOR, newRegionGroup.getDataNodeLocationsSize());
++      Assert.assertEquals(
++          preferredDataNodeId, newRegionGroup.getDataNodeLocations().get(0).getDataNodeId());
++      Assert.assertEquals(
++          TEST_REPLICATION_FACTOR,
++          newRegionGroup.getDataNodeLocations().stream()
++              .map(TDataNodeLocation::getDataNodeId)
++              .collect(Collectors.toSet())
++              .size());
++      allocatedRegionGroups.add(newRegionGroup);
++    }
++
++    final Map<Integer, Integer> replicaCounter = new HashMap<>();
++    allocatedRegionGroups.forEach(
++        regionReplicaSet ->
++            regionReplicaSet
++                .getDataNodeLocations()
++                .forEach(
++                    location -> replicaCounter.merge(location.getDataNodeId(), 1, Integer::sum)));
++    // The pinned DataNode hosts all the new Regions; the remaining replicas keep the weight order
++    Assert.assertEquals(dataNodeNum, replicaCounter.get(preferredDataNodeId).intValue());
++    for (int dataNodeId = 1; dataNodeId <= dataNodeNum; dataNodeId++) {
++      if (dataNodeId == preferredDataNodeId) {
++        continue;
++      }
++      final int regionCount = replicaCounter.getOrDefault(dataNodeId, 0);
++      Assert.assertTrue(
++          "DataNode " + dataNodeId + " has " + regionCount + " replicas",
++          regionCount >= 2 && regionCount <= 3);
++    }
++  }
++
++  @Test
++  public void testPreferredDataNodeNotAvailable() {
++    final Map<Integer, TDataNodeConfiguration> availableDataNodeMap = new ConcurrentHashMap<>();
++    final Map<Integer, Double> freeSpaceMap = new ConcurrentHashMap<>();
++    for (int i = 1; i <= 4; i++) {
++      availableDataNodeMap.put(
++          i, new TDataNodeConfiguration().setLocation(new TDataNodeLocation().setDataNodeId(i)));
++      freeSpaceMap.put(i, 1d);
++    }
++
++    final TRegionReplicaSet newRegionGroup =
++        ALLOCATOR.generateOptimalRegionReplicasDistribution(
++            availableDataNodeMap,
++            freeSpaceMap,
++            new ArrayList<>(),
++            new ArrayList<>(),
++            TEST_REPLICATION_FACTOR,
++            new TConsensusGroupId(TConsensusGroupType.DataRegion, 0),
++            5);
++    Assert.assertEquals(TEST_REPLICATION_FACTOR, newRegionGroup.getDataNodeLocationsSize());
++    Assert.assertFalse(
++        newRegionGroup.getDataNodeLocations().stream()
++            .anyMatch(location -> location.getDataNodeId() == 5));
++  }
+ }
+diff --git a/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/load/balancer/region/PartiteGraphPlacementRegionGroupAllocatorTest.java b/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/load/balancer/region/PartiteGraphPlacementRegionGroupAllocatorTest.java
+index df086659d7f..dbfabfb5e51 100644
+--- a/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/load/balancer/region/PartiteGraphPlacementRegionGroupAllocatorTest.java
++++ b/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/load/balancer/region/PartiteGraphPlacementRegionGroupAllocatorTest.java
+@@ -24,6 +24,7 @@ import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
+ import org.apache.iotdb.common.rpc.thrift.TDataNodeConfiguration;
+ import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
+ import org.apache.iotdb.common.rpc.thrift.TRegionReplicaSet;
++import org.apache.iotdb.confignode.conf.ConfigNodeDescriptor;
+ 
+ import org.junit.Assert;
+ import org.junit.BeforeClass;
+@@ -228,4 +229,70 @@ public class PartiteGraphPlacementRegionGroupAllocatorTest {
+     }
+     return counter;
+   }
++
++  /**
++   * The preferred DataNode is pinned into the alpha set, so it becomes the first replica of every
++   * new RegionGroup while the other alpha and beta nodes are still chosen by the partite-graph
++   * valuation.
++   */
++  @Test
++  public void testPreferredDataNodeIsPinned() {
++    final int replicationFactor = 3;
++    final int preferredDataNodeId = 5;
++    final int regionGroups = 40;
++    final int originDataRegionPerDataNode =
++        ConfigNodeDescriptor.getInstance().getConf().getDataRegionPerDataNode();
++    ConfigNodeDescriptor.getInstance().getConf().setDataRegionPerDataNode(regionGroups);
++    try {
++      final List<TRegionReplicaSet> allocatedRegionGroups = new ArrayList<>();
++      final List<TRegionReplicaSet> databaseAllocatedRegionGroups = new ArrayList<>();
++      for (int index = 0; index < regionGroups; index++) {
++        final TRegionReplicaSet newRegionGroup =
++            ALLOCATOR.generateOptimalRegionReplicasDistribution(
++                AVAILABLE_DATA_NODE_MAP,
++                FREE_SPACE_MAP,
++                allocatedRegionGroups,
++                databaseAllocatedRegionGroups,
++                replicationFactor,
++                new TConsensusGroupId(TConsensusGroupType.DataRegion, index),
++                preferredDataNodeId);
++        Assert.assertEquals(replicationFactor, newRegionGroup.getDataNodeLocationsSize());
++        Assert.assertEquals(
++            preferredDataNodeId, newRegionGroup.getDataNodeLocations().get(0).getDataNodeId());
++        Assert.assertEquals(
++            replicationFactor,
++            newRegionGroup.getDataNodeLocations().stream()
++                .map(TDataNodeLocation::getDataNodeId)
++                .distinct()
++                .count());
++        allocatedRegionGroups.add(newRegionGroup);
++        databaseAllocatedRegionGroups.add(newRegionGroup);
++      }
++
++      final Map<Integer, Integer> replicaCounter = countReplicasPerDataNode(allocatedRegionGroups);
++      Assert.assertEquals(regionGroups, replicaCounter.get(preferredDataNodeId).intValue());
++      int minCount = Integer.MAX_VALUE;
++      int maxCount = 0;
++      for (int dataNodeId = 1; dataNodeId <= TEST_DATA_NODE_NUM; dataNodeId++) {
++        if (dataNodeId == preferredDataNodeId) {
++          continue;
++        }
++        final int regionCount = replicaCounter.getOrDefault(dataNodeId, 0);
++        minCount = Math.min(minCount, regionCount);
++        maxCount = Math.max(maxCount, regionCount);
++      }
++      LOGGER.info(
++          "preferred DataNode replicas: {}, other DataNodes: min={}, max={}",
++          regionGroups,
++          minCount,
++          maxCount);
++      // The pinned DataNode removes one candidate from the balance of the other replicas, but PGP
++      // still spreads them over the remaining DataNodes.
++      Assert.assertTrue(maxCount - minCount <= 3);
++    } finally {
++      ConfigNodeDescriptor.getInstance()
++          .getConf()
++          .setDataRegionPerDataNode(originDataRegionPerDataNode);
++    }
++  }
+ }
+diff --git a/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/partition/PartitionManagerProactiveExtensionTest.java b/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/partition/PartitionManagerProactiveExtensionTest.java
+index 1eb9c7acb20..5bff5ce143a 100644
+--- a/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/partition/PartitionManagerProactiveExtensionTest.java
++++ b/iotdb-core/confignode/src/test/java/org/apache/iotdb/confignode/manager/partition/PartitionManagerProactiveExtensionTest.java
+@@ -208,6 +208,25 @@ public class PartitionManagerProactiveExtensionTest {
+     verify(loadManager, never()).allocateRegionGroups(anyMap(), any());
+   }
+ 
++  @Test
++  public void testPreferredDataNodeIsForwardedToTheRegionAllocation() throws Exception {
++    assumeTrue(type == TConsensusGroupType.DataRegion);
++    configureDataPartitionConsensusAndAllocation();
++    when(loadManager.allocateRegionGroups(anyMap(), any(TConsensusGroupType.class), eq(7)))
++        .thenAnswer(invocation -> regionPlan(invocation.getArgument(0), invocation.getArgument(1)));
++
++    assertSuccess(
++        partitionManager
++            .getOrCreateDataPartition(
++                new GetOrCreateDataPartitionPlan(
++                    Collections.singletonMap(DATABASE, dataRequest(0, 0)), 7))
++            .getStatus());
++
++    // The hint reaches the allocation, which pins DataNode 7 as a replica of the new DataRegions
++    verify(loadManager).allocateRegionGroups(anyMap(), eq(type), eq(7));
++    verify(loadManager, never()).allocateRegionGroups(anyMap(), any(TConsensusGroupType.class));
++  }
++
+   @Test
+   public void testSatisfiedDatabaseDoesNotGrowForAnotherDatabasesPendingSlots() throws Exception {
+     assumeTrue(type == TConsensusGroupType.DataRegion);
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/pipe/receiver/protocol/thrift/IoTDBDataNodeReceiver.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/pipe/receiver/protocol/thrift/IoTDBDataNodeReceiver.java
+index 57c5de46c7a..aeaa28c62b8 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/pipe/receiver/protocol/thrift/IoTDBDataNodeReceiver.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/pipe/receiver/protocol/thrift/IoTDBDataNodeReceiver.java
+@@ -954,6 +954,9 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
+         !shouldWaitForSchemaBeforeLoad,
+         null,
+         shouldMarkAsPipeRequest,
++        // Pipe-generated loads must not pin the receiving DataNode: the sink DataNode is not the
++        // owner of the forwarded data and pinning it would concentrate the replicas there.
++        false,
+         // The user executing the asynchronous load. It must always be the authenticated sender: a
+         // privileged default here would let any authenticated account load data as that user.
+         userName,
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/analyze/ClusterPartitionFetcher.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/analyze/ClusterPartitionFetcher.java
+index 824e3a4fbe0..953a6e306e2 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/analyze/ClusterPartitionFetcher.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/analyze/ClusterPartitionFetcher.java
+@@ -76,6 +76,29 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
+ 
+   private static final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
+ 
++  /**
++   * The DataNode preference of the LOAD execution on the current thread.
++   *
++   * <p>The LOAD analysis path reaches this fetcher through statement visitors, so the
++   * request-scoped hint is carried by a thread-local instead of being passed through every visitor.
++   * It is only set by the LOAD conversion path and cleared in a finally block, so requests that do
++   * not create DataRegions on behalf of a LOAD are never affected.
++   */
++  private static final ThreadLocal<Integer> LOAD_PREFERRED_DATA_NODE_ID = new ThreadLocal<>();
++
++  public static void setLoadPreferredDataNodeId(final int preferredDataNodeId) {
++    LOAD_PREFERRED_DATA_NODE_ID.set(preferredDataNodeId);
++  }
++
++  public static void clearLoadPreferredDataNodeId() {
++    LOAD_PREFERRED_DATA_NODE_ID.remove();
++  }
++
++  private static int currentLoadPreferredDataNodeId() {
++    final Integer preferredDataNodeId = LOAD_PREFERRED_DATA_NODE_ID.get();
++    return preferredDataNodeId == null ? -1 : preferredDataNodeId;
++  }
++
+   private final SeriesPartitionExecutor partitionExecutor;
+ 
+   private final PartitionCache partitionCache;
+@@ -319,6 +342,15 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
+   @Override
+   public DataPartition getOrCreateDataPartition(
+       final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
++    return getOrCreateDataPartition(
++        dataPartitionQueryParams, userName, currentLoadPreferredDataNodeId());
++  }
++
++  @Override
++  public DataPartition getOrCreateDataPartition(
++      final List<DataPartitionQueryParam> dataPartitionQueryParams,
++      final String userName,
++      final int preferredDataNodeId) {
+     final Map<String, List<DataPartitionQueryParam>> splitDataPartitionQueryParams =
+         splitDataPartitionQueryParam(
+             dataPartitionQueryParams, config.isAutoCreateSchemaEnabled(), userName);
+@@ -330,6 +362,9 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
+     try (final ConfigNodeClient client =
+         configNodeClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+       final TDataPartitionReq req = constructDataPartitionReq(splitDataPartitionQueryParams);
++      if (preferredDataNodeId >= 0) {
++        req.setPreferredDataNodeId(preferredDataNodeId);
++      }
+       final TDataPartitionTableResp dataPartitionTableResp =
+           client.getOrCreateDataPartitionTable(req);
+ 
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/analyze/IPartitionFetcher.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/analyze/IPartitionFetcher.java
+index 6d6f59133af..f83d261df15 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/analyze/IPartitionFetcher.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/analyze/IPartitionFetcher.java
+@@ -100,6 +100,21 @@ public interface IPartitionFetcher {
+   DataPartition getOrCreateDataPartition(
+       final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName);
+ 
++  /**
++   * Get or create data partition with an optional placement hint.
++   *
++   * @param dataPartitionQueryParams the list of DataPartitionQueryParams
++   * @param userName the name of the user that issues the request
++   * @param preferredDataNodeId the DataNode that prefers to host the first replica of the
++   *     DataRegions created for the request, or -1 for no preference
++   */
++  default DataPartition getOrCreateDataPartition(
++      final List<DataPartitionQueryParam> dataPartitionQueryParams,
++      final String userName,
++      final int preferredDataNodeId) {
++    return getOrCreateDataPartition(dataPartitionQueryParams, userName);
++  }
++
+   /** Get schema partition and matched nodes according to path pattern tree. */
+   default SchemaNodeManagementPartition getSchemaNodeManagementPartition(
+       PathPatternTree patternTree, PathPatternTree scope, boolean needAuditDB) {
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/analyze/load/LoadTsFileAnalyzer.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/analyze/load/LoadTsFileAnalyzer.java
+index 5193a352acb..db9c315f6d0 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/analyze/load/LoadTsFileAnalyzer.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/analyze/load/LoadTsFileAnalyzer.java
+@@ -78,6 +78,7 @@ import java.nio.file.Files;
+ import java.util.ArrayList;
+ import java.util.Arrays;
+ import java.util.Collections;
++import java.util.HashMap;
+ import java.util.List;
+ import java.util.Map;
+ import java.util.Objects;
+@@ -85,6 +86,7 @@ import java.util.Optional;
+ 
+ import static org.apache.iotdb.db.queryengine.plan.execution.config.TableConfigTaskVisitor.DATABASE_NOT_SPECIFIED;
+ import static org.apache.iotdb.db.storageengine.load.config.LoadTsFileConfigurator.AUTO_CREATE_SCHEMA_KEY;
++import static org.apache.iotdb.db.storageengine.load.config.LoadTsFileConfigurator.PREFER_LOCAL_NODE_KEY;
+ import static org.apache.iotdb.db.storageengine.load.metrics.LoadTsFileCostMetricsSet.ANALYSIS;
+ import static org.apache.iotdb.db.storageengine.load.metrics.LoadTsFileCostMetricsSet.ANALYSIS_ASYNC_MOVE;
+ 
+@@ -123,6 +125,7 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
+   private final boolean isAsyncLoad;
+   private final boolean isVerifySchema;
+   private final boolean isAutoCreateSchemaRequested;
++  private final boolean isPreferLocalNode;
+   private final boolean isAutoCreateSchemaEnabled;
+   private final boolean isAutoCreateDatabase;
+   private final boolean isDeleteAfterLoad;
+@@ -160,6 +163,7 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
+                 || context.getSession().isEnableAutoCreateSchema());
+     this.isAutoCreateDatabase = loadTsFileStatement.isAutoCreateDatabase();
+     this.isDeleteAfterLoad = loadTsFileStatement.isDeleteAfterLoad();
++    this.isPreferLocalNode = loadTsFileStatement.isPreferLocalNode();
+     this.isConvertOnTypeMismatch = loadTsFileStatement.isConvertOnTypeMismatch();
+     this.tabletConversionThresholdBytes = loadTsFileStatement.getTabletConversionThresholdBytes();
+   }
+@@ -183,6 +187,7 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
+     this.isAsyncLoad = loadTsFileTableStatement.isAsyncLoad();
+     this.isVerifySchema = loadTsFileTableStatement.isVerifySchema();
+     this.isAutoCreateSchemaRequested = loadTsFileTableStatement.isAutoCreateSchema();
++    this.isPreferLocalNode = loadTsFileTableStatement.isPreferLocalNode();
+     this.isAutoCreateSchemaEnabled =
+         IoTDBDescriptor.getInstance().getConfig().isAutoCreateSchemaEnabled()
+             && isAutoCreateSchemaRequested
+@@ -336,6 +341,7 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
+               isAutoCreateSchemaEnabled,
+               tabletConversionThresholdBytes,
+               isGeneratedByPipe,
++              isPreferLocalNode,
+               Objects.nonNull(context) && Objects.nonNull(context.getSession())
+                   ? context.getUsername()
+                   : null);
+@@ -892,15 +898,16 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
+                 ? LoadTsFileStatement.createForPipe(tsFile.getPath())
+                 : LoadTsFileStatement.createUnchecked(tsFile.getPath()))
+             .setDeleteAfterLoad(isDeleteAfterLoad)
+-            .setConvertOnTypeMismatch(isConvertOnTypeMismatch);
++            .setConvertOnTypeMismatch(isConvertOnTypeMismatch)
++            .setPreferLocalNode(isPreferLocalNode);
+     statement.setAutoCreateSchema(isAutoCreateSchemaRequested);
+     return statement;
+   }
+ 
+   private LoadTsFile createTableConversionStatement(final File tsFile) {
+-    final Map<String, String> attributes =
+-        Collections.singletonMap(
+-            AUTO_CREATE_SCHEMA_KEY, String.valueOf(isAutoCreateSchemaRequested));
++    final Map<String, String> attributes = new HashMap<>();
++    attributes.put(AUTO_CREATE_SCHEMA_KEY, String.valueOf(isAutoCreateSchemaRequested));
++    attributes.put(PREFER_LOCAL_NODE_KEY, String.valueOf(isPreferLocalNode));
+     return (isGeneratedByPipe
+             ? LoadTsFile.createForPipe(null, tsFile.getPath(), attributes)
+             : LoadTsFile.createUnchecked(null, tsFile.getPath(), attributes))
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/planner/TreeModelPlanner.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/planner/TreeModelPlanner.java
+index 464f6082ecd..7a4fe6be2fe 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/planner/TreeModelPlanner.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/planner/TreeModelPlanner.java
+@@ -148,6 +148,10 @@ public class TreeModelPlanner implements IPlanner {
+             && ((PipeEnrichedStatement) statement).getInnerStatement()
+                 instanceof LoadTsFileStatement;
+     if (statement instanceof LoadTsFileStatement || isPipeEnrichedTsFileLoad) {
++      final LoadTsFileStatement loadStatement =
++          isPipeEnrichedTsFileLoad
++              ? (LoadTsFileStatement) ((PipeEnrichedStatement) statement).getInnerStatement()
++              : (LoadTsFileStatement) statement;
+       scheduler =
+           new LoadTsFileScheduler(
+               distributedPlan,
+@@ -155,7 +159,8 @@ public class TreeModelPlanner implements IPlanner {
+               stateMachine,
+               syncInternalServiceClientManager,
+               partitionFetcher,
+-              isPipeEnrichedTsFileLoad);
++              isPipeEnrichedTsFileLoad,
++              loadStatement.isPreferLocalNode());
+     } else {
+       scheduler =
+           new ClusterScheduler(
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/relational/planner/TableModelPlanner.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/relational/planner/TableModelPlanner.java
+index f2710e28be4..0e265039c41 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/relational/planner/TableModelPlanner.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/relational/planner/TableModelPlanner.java
+@@ -191,6 +191,10 @@ public class TableModelPlanner implements IPlanner {
+         statement instanceof PipeEnriched
+             && ((PipeEnriched) statement).getInnerStatement() instanceof LoadTsFile;
+     if (statement instanceof LoadTsFile || isPipeEnrichedTsFileLoad) {
++      final LoadTsFile loadStatement =
++          isPipeEnrichedTsFileLoad
++              ? (LoadTsFile) ((PipeEnriched) statement).getInnerStatement()
++              : (LoadTsFile) statement;
+       scheduler =
+           new LoadTsFileScheduler(
+               distributedPlan,
+@@ -198,7 +202,8 @@ public class TableModelPlanner implements IPlanner {
+               stateMachine,
+               syncInternalServiceClientManager,
+               ClusterPartitionFetcher.getInstance(),
+-              isPipeEnrichedTsFileLoad);
++              isPipeEnrichedTsFileLoad,
++              loadStatement.isPreferLocalNode());
+     } else {
+       scheduler =
+           new ClusterScheduler(
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/relational/sql/ast/LoadTsFile.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/relational/sql/ast/LoadTsFile.java
+index 2e9adadb576..5ca0a2ddeae 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/relational/sql/ast/LoadTsFile.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/relational/sql/ast/LoadTsFile.java
+@@ -63,6 +63,8 @@ public class LoadTsFile extends Statement {
+   private boolean verify;
+   private boolean autoCreateSchema;
+   private boolean isAsyncLoad = false;
++  // Whether the DataRegions created by this LOAD pin the local DataNode as a replica
++  private boolean preferLocalNode = false;
+ 
+   private boolean isGeneratedByPipe = false;
+ 
+@@ -195,6 +197,10 @@ public class LoadTsFile extends Statement {
+     return isGeneratedByPipe;
+   }
+ 
++  public boolean isPreferLocalNode() {
++    return preferLocalNode;
++  }
++
+   public List<Boolean> getIsTableModel() {
+     return isTableModel;
+   }
+@@ -243,6 +249,7 @@ public class LoadTsFile extends Statement {
+     this.autoCreateSchema =
+         LoadTsFileConfigurator.parseOrGetDefaultAutoCreateSchema(loadAttributes);
+     this.isAsyncLoad = LoadTsFileConfigurator.parseOrGetDefaultAsyncLoad(loadAttributes);
++    this.preferLocalNode = LoadTsFileConfigurator.parseOrGetDefaultPreferLocalNode(loadAttributes);
+   }
+ 
+   public boolean reconstructStatementIfMiniFileConverted(final List<Boolean> isMiniTsFile) {
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/DataPartitionBatchFetcher.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/DataPartitionBatchFetcher.java
+index d7e5c5f1993..2084d318b4f 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/DataPartitionBatchFetcher.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/DataPartitionBatchFetcher.java
+@@ -24,6 +24,8 @@ import org.apache.iotdb.common.rpc.thrift.TTimePartitionSlot;
+ import org.apache.iotdb.commons.conf.CommonDescriptor;
+ import org.apache.iotdb.commons.partition.DataPartition;
+ import org.apache.iotdb.commons.partition.DataPartitionQueryParam;
++import org.apache.iotdb.db.conf.IoTDBConfig;
++import org.apache.iotdb.db.conf.IoTDBDescriptor;
+ import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
+ import org.apache.iotdb.db.queryengine.plan.analyze.IPartitionFetcher;
+ 
+@@ -50,12 +52,14 @@ class DataPartitionBatchFetcher {
+       CommonDescriptor.getInstance().getConfig().getTTimePartitionSlotTransmitLimit();
+ 
+   private final IPartitionFetcher fetcher;
++  private final boolean preferLocalNode;
+   private volatile String database;
+ 
+-  DataPartitionBatchFetcher(final IPartitionFetcher fetcher) {
++  DataPartitionBatchFetcher(final IPartitionFetcher fetcher, final boolean preferLocalNode) {
+     this.fetcher =
+         Objects.requireNonNull(
+             fetcher, DataNodeQueryMessages.EXCEPTION_FETCHER_CANNOT_BE_NULL_6C143C90);
++    this.preferLocalNode = preferLocalNode;
+   }
+ 
+   void setDatabase(final String database) {
+@@ -70,6 +74,18 @@ class DataPartitionBatchFetcher {
+   // Partition Querying
+   // -------------------------------------------------------------------------
+ 
++  /**
++   * The DataNode that the LOAD request prefers as a replica of the DataRegions it has to create, or
++   * -1 when the request does not ask for the preference.
++   */
++  private int getPreferredDataNodeId() {
++    if (!preferLocalNode) {
++      return -1;
++    }
++    final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
++    return config.getDataNodeId();
++  }
++
+   /**
+    * Queries or creates data partition replica sets for the supplied (device, time-partition) slots.
+    * Guarantees 1:1 order-matching between input slots and returned replica sets.
+@@ -85,6 +101,7 @@ class DataPartitionBatchFetcher {
+     final int totalSlots = slotList.size();
+     final List<TRegionReplicaSet> replicaSets = new ArrayList<>(totalSlots);
+     final String currentDatabase = this.database;
++    final int preferredDataNodeId = getPreferredDataNodeId();
+ 
+     for (int fromIndex = 0; fromIndex < totalSlots; fromIndex += TRANSMIT_LIMIT) {
+       final int toIndex = Math.min(totalSlots, fromIndex + TRANSMIT_LIMIT);
+@@ -92,7 +109,8 @@ class DataPartitionBatchFetcher {
+           slotList.subList(fromIndex, toIndex);
+ 
+       final List<DataPartitionQueryParam> queryParams = toQueryParams(batchSlots, currentDatabase);
+-      final DataPartition dataPartition = fetcher.getOrCreateDataPartition(queryParams, userName);
++      final DataPartition dataPartition =
++          fetcher.getOrCreateDataPartition(queryParams, userName, preferredDataNodeId);
+ 
+       if (dataPartition == null) {
+         throw new IllegalStateException(
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/LoadFallbackHandler.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/LoadFallbackHandler.java
+index 52049414517..f5d5ad9afb3 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/LoadFallbackHandler.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/LoadFallbackHandler.java
+@@ -35,7 +35,7 @@ import org.slf4j.LoggerFactory;
+ 
+ import java.io.FileNotFoundException;
+ import java.util.ArrayList;
+-import java.util.Collections;
++import java.util.HashMap;
+ import java.util.Iterator;
+ import java.util.List;
+ import java.util.Map;
+@@ -43,6 +43,7 @@ import java.util.Objects;
+ import java.util.stream.Collectors;
+ 
+ import static org.apache.iotdb.db.storageengine.load.config.LoadTsFileConfigurator.AUTO_CREATE_SCHEMA_KEY;
++import static org.apache.iotdb.db.storageengine.load.config.LoadTsFileConfigurator.PREFER_LOCAL_NODE_KEY;
+ 
+ /**
+  * Fallback execution handler for the LOAD scheduler. When direct chunk staging fails, converts
+@@ -58,6 +59,7 @@ public class LoadFallbackHandler {
+ 
+   private final MPPQueryContext queryContext;
+   private final boolean isGeneratedByPipe;
++  private final boolean preferLocalNode;
+   private final List<LoadSingleTsFileNode> tsFileNodeList;
+   private final List<Integer> failedTsFileNodeIndexes;
+   private final QueryStateMachine stateMachine;
+@@ -65,6 +67,7 @@ public class LoadFallbackHandler {
+   public LoadFallbackHandler(
+       final MPPQueryContext queryContext,
+       final boolean isGeneratedByPipe,
++      final boolean preferLocalNode,
+       final List<LoadSingleTsFileNode> tsFileNodeList,
+       final List<Integer> failedTsFileNodeIndexes,
+       final QueryStateMachine stateMachine) {
+@@ -72,6 +75,7 @@ public class LoadFallbackHandler {
+         Objects.requireNonNull(
+             queryContext, DataNodeQueryMessages.EXCEPTION_QUERYCONTEXT_CANNOT_BE_NULL_C2B25B22);
+     this.isGeneratedByPipe = isGeneratedByPipe;
++    this.preferLocalNode = preferLocalNode;
+     this.tsFileNodeList =
+         Objects.requireNonNull(
+             tsFileNodeList, DataNodeQueryMessages.EXCEPTION_TSFILENODELIST_CANNOT_BE_NULL_7562FDB4);
+@@ -136,7 +140,11 @@ public class LoadFallbackHandler {
+       try {
+         final TSStatus status =
+             convertTsFileToTablets(
+-                converter, failedNode, isGeneratedByPipe, failedNode.isDeleteAfterLoad());
++                converter,
++                failedNode,
++                isGeneratedByPipe,
++                preferLocalNode,
++                failedNode.isDeleteAfterLoad());
+ 
+         if (converter.isSuccessful(status)) {
+           iterator.remove();
+@@ -179,12 +187,15 @@ public class LoadFallbackHandler {
+       final LoadTsFileDataTypeConverter converter,
+       final LoadSingleTsFileNode node,
+       final boolean isGeneratedByPipe,
++      final boolean preferLocalNode,
+       final boolean deleteAfterLoad)
+       throws FileNotFoundException {
+     final String filePath = node.getTsFileResource().getTsFilePath();
+     return node.isTableModel()
+-        ? executeTableModelConversion(converter, node, filePath, isGeneratedByPipe, deleteAfterLoad)
+-        : executeTreeModelConversion(converter, node, filePath, isGeneratedByPipe, deleteAfterLoad);
++        ? executeTableModelConversion(
++            converter, node, filePath, isGeneratedByPipe, preferLocalNode, deleteAfterLoad)
++        : executeTreeModelConversion(
++            converter, node, filePath, isGeneratedByPipe, preferLocalNode, deleteAfterLoad);
+   }
+ 
+   private static TSStatus executeTableModelConversion(
+@@ -192,9 +203,11 @@ public class LoadFallbackHandler {
+       final LoadSingleTsFileNode node,
+       final String filePath,
+       final boolean isGeneratedByPipe,
++      final boolean preferLocalNode,
+       final boolean deleteAfterLoad) {
+-    final Map<String, String> attributes =
+-        Collections.singletonMap(AUTO_CREATE_SCHEMA_KEY, String.valueOf(node.isAutoCreateSchema()));
++    final Map<String, String> attributes = new HashMap<>();
++    attributes.put(AUTO_CREATE_SCHEMA_KEY, String.valueOf(node.isAutoCreateSchema()));
++    attributes.put(PREFER_LOCAL_NODE_KEY, String.valueOf(preferLocalNode));
+     final LoadTsFile statement =
+         (isGeneratedByPipe
+                 ? LoadTsFile.createForPipe(null, filePath, attributes)
+@@ -214,11 +227,13 @@ public class LoadFallbackHandler {
+       final LoadSingleTsFileNode node,
+       final String filePath,
+       final boolean isGeneratedByPipe,
++      final boolean preferLocalNode,
+       final boolean deleteAfterLoad)
+       throws FileNotFoundException {
+     final String database = LoadTsFileScheduler.getPartitionQueryDatabase(node, isGeneratedByPipe);
+     final LoadTsFileStatement statement =
+-        buildRetryTreeLoadStatement(filePath, deleteAfterLoad, database, isGeneratedByPipe);
++        buildRetryTreeLoadStatement(
++            filePath, deleteAfterLoad, database, isGeneratedByPipe, preferLocalNode);
+     statement.setAutoCreateSchema(node.isAutoCreateSchema());
+ 
+     return converter.convertForTreeModel(statement).orElse(null);
+@@ -254,21 +269,24 @@ public class LoadFallbackHandler {
+   private LoadTsFileStatement buildRetryTreeLoadStatement(
+       final String filePath, final boolean deleteAfterLoad, final String database)
+       throws FileNotFoundException {
+-    return buildRetryTreeLoadStatement(filePath, deleteAfterLoad, database, isGeneratedByPipe);
++    return buildRetryTreeLoadStatement(
++        filePath, deleteAfterLoad, database, isGeneratedByPipe, preferLocalNode);
+   }
+ 
+   private static LoadTsFileStatement buildRetryTreeLoadStatement(
+       final String filePath,
+       final boolean deleteAfterLoad,
+       final String database,
+-      final boolean isGeneratedByPipe)
++      final boolean isGeneratedByPipe,
++      final boolean preferLocalNode)
+       throws FileNotFoundException {
+     final LoadTsFileStatement statement =
+         (isGeneratedByPipe
+                 ? LoadTsFileStatement.createForPipe(filePath)
+                 : LoadTsFileStatement.createUnchecked(filePath))
+             .setDeleteAfterLoad(deleteAfterLoad)
+-            .setConvertOnTypeMismatch(true);
++            .setConvertOnTypeMismatch(true)
++            .setPreferLocalNode(preferLocalNode);
+ 
+     if (database != null) {
+       statement.setDatabase(database);
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/LoadTsFileScheduler.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/LoadTsFileScheduler.java
+index 24c78410dd5..88496b3298e 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/LoadTsFileScheduler.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/LoadTsFileScheduler.java
+@@ -286,6 +286,7 @@ public class LoadTsFileScheduler implements IScheduler {
+   private final List<Integer> failedTsFileNodeIndexes;
+   private final PlanFragmentId fragmentId;
+   private final boolean isGeneratedByPipe;
++  private final boolean preferLocalNode;
+   private final LoadTsFileDataCacheMemoryBlock memoryBlock;
+   private final LoadConsensusSubmitter consensusSubmitter;
+ 
+@@ -309,6 +310,8 @@ public class LoadTsFileScheduler implements IScheduler {
+    * @param clientManager RPC client manager for remote DataNode communication
+    * @param partitionFetcher cluster partition fetcher
+    * @param isGeneratedByPipe whether this load operation is initiated by the Pipe subsystem
++   * @param preferLocalNode whether the DataRegions created by this LOAD pin the local DataNode as a
++   *     replica, which follows the {@code prefer-local-node} LOAD attribute
+    */
+   public LoadTsFileScheduler(
+       final DistributedQueryPlan distributedQueryPlan,
+@@ -316,7 +319,8 @@ public class LoadTsFileScheduler implements IScheduler {
+       final QueryStateMachine stateMachine,
+       final IClientManager<TEndPoint, SyncDataNodeInternalServiceClient> clientManager,
+       final IPartitionFetcher partitionFetcher,
+-      final boolean isGeneratedByPipe) {
++      final boolean isGeneratedByPipe,
++      final boolean preferLocalNode) {
+     Objects.requireNonNull(
+         distributedQueryPlan,
+         DataNodeQueryMessages.EXCEPTION_DISTRIBUTEDQUERYPLAN_CANNOT_BE_NULL_A54D99CB);
+@@ -335,8 +339,9 @@ public class LoadTsFileScheduler implements IScheduler {
+     this.failedTsFileNodeIndexes = new ArrayList<>();
+     this.fragmentId = distributedQueryPlan.getRootSubPlan().getPlanFragment().getId();
+     this.dispatcher = new LoadTsFileDispatcherImpl(clientManager, isGeneratedByPipe);
+-    this.partitionFetcher = new DataPartitionBatchFetcher(partitionFetcher);
++    this.partitionFetcher = new DataPartitionBatchFetcher(partitionFetcher, preferLocalNode);
+     this.isGeneratedByPipe = isGeneratedByPipe;
++    this.preferLocalNode = preferLocalNode;
+     this.memoryBlock = LoadTsFileMemoryManager.getInstance().allocateDataCacheMemoryBlock();
+     this.consensusSubmitter = new LoadConsensusSubmitter(clientManager);
+ 
+@@ -390,6 +395,7 @@ public class LoadTsFileScheduler implements IScheduler {
+         new LoadFallbackHandler(
+                 queryContext,
+                 isGeneratedByPipe,
++                preferLocalNode,
+                 tsFileNodeList,
+                 failedTsFileNodeIndexes,
+                 stateMachine)
+@@ -472,7 +478,7 @@ public class LoadTsFileScheduler implements IScheduler {
+   private TsFileLoadStrategy resolveStrategy(final LoadSingleTsFileNode node, final String userName)
+       throws Exception {
+     if (EncryptDBUtils.requiresFileRewrite()) {
+-      return new TabletRewriteLoadStrategy(queryContext, isGeneratedByPipe);
++      return new TabletRewriteLoadStrategy(queryContext, isGeneratedByPipe, preferLocalNode);
+     }
+     // The judgement resolves the partitions of the devices anyway, so the routing reuses them.
+     final DataPartitionResolver partitionResolver =
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/TabletRewriteLoadStrategy.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/TabletRewriteLoadStrategy.java
+index 07089dab53a..5c4cd5ef2b1 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/TabletRewriteLoadStrategy.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/TabletRewriteLoadStrategy.java
+@@ -30,22 +30,28 @@ public class TabletRewriteLoadStrategy implements TsFileLoadStrategy {
+ 
+   private final LoadTsFileDataTypeConverter converter;
+   private final boolean isGeneratedByPipe;
++  private final boolean preferLocalNode;
+   private final LoadTsFileCostMetricsSet costMetrics;
+ 
+   public TabletRewriteLoadStrategy(
+-      final MPPQueryContext queryContext, final boolean isGeneratedByPipe) {
++      final MPPQueryContext queryContext,
++      final boolean isGeneratedByPipe,
++      final boolean preferLocalNode) {
+     this(
+         new LoadTsFileDataTypeConverter(queryContext, isGeneratedByPipe),
+         isGeneratedByPipe,
++        preferLocalNode,
+         LoadTsFileCostMetricsSet.getInstance());
+   }
+ 
+   TabletRewriteLoadStrategy(
+       final LoadTsFileDataTypeConverter converter,
+       final boolean isGeneratedByPipe,
++      final boolean preferLocalNode,
+       final LoadTsFileCostMetricsSet costMetrics) {
+     this.converter = converter;
+     this.isGeneratedByPipe = isGeneratedByPipe;
++    this.preferLocalNode = preferLocalNode;
+     this.costMetrics = costMetrics;
+   }
+ 
+@@ -55,7 +61,8 @@ public class TabletRewriteLoadStrategy implements TsFileLoadStrategy {
+     try {
+       // Only the scheduler may delete the source, after the entire strategy has succeeded.
+       return converter.isSuccessful(
+-          LoadFallbackHandler.convertTsFileToTablets(converter, node, isGeneratedByPipe, false));
++          LoadFallbackHandler.convertTsFileToTablets(
++              converter, node, isGeneratedByPipe, preferLocalNode, false));
+     } catch (final Exception e) {
+       throw new LoadFileException(e);
+     } finally {
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/statement/crud/LoadTsFileStatement.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/statement/crud/LoadTsFileStatement.java
+index cacbe36cdbb..b4d73c10bd6 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/statement/crud/LoadTsFileStatement.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/statement/crud/LoadTsFileStatement.java
+@@ -57,6 +57,7 @@ import static org.apache.iotdb.db.storageengine.load.config.LoadTsFileConfigurat
+ import static org.apache.iotdb.db.storageengine.load.config.LoadTsFileConfigurator.ON_SUCCESS_KEY;
+ import static org.apache.iotdb.db.storageengine.load.config.LoadTsFileConfigurator.ON_SUCCESS_NONE_VALUE;
+ import static org.apache.iotdb.db.storageengine.load.config.LoadTsFileConfigurator.PIPE_GENERATED_KEY;
++import static org.apache.iotdb.db.storageengine.load.config.LoadTsFileConfigurator.PREFER_LOCAL_NODE_KEY;
+ import static org.apache.iotdb.db.storageengine.load.config.LoadTsFileConfigurator.TABLET_CONVERSION_THRESHOLD_KEY;
+ 
+ public class LoadTsFileStatement extends Statement {
+@@ -72,6 +73,8 @@ public class LoadTsFileStatement extends Statement {
+   private boolean autoCreateDatabase = true;
+   private boolean isGeneratedByPipe = false;
+   private boolean isAsyncLoad = false;
++  // Whether the DataRegions created by this LOAD pin the local DataNode as a replica
++  private boolean preferLocalNode = false;
+ 
+   private List<File> tsFiles;
+   private List<Boolean> isTableModel;
+@@ -321,6 +324,11 @@ public class LoadTsFileStatement extends Statement {
+     return deleteAfterLoad;
+   }
+ 
++  public LoadTsFileStatement setPreferLocalNode(final boolean preferLocalNode) {
++    this.preferLocalNode = preferLocalNode;
++    return this;
++  }
++
+   public LoadTsFileStatement setConvertOnTypeMismatch(boolean convertOnTypeMismatch) {
+     this.convertOnTypeMismatch = convertOnTypeMismatch;
+     return this;
+@@ -362,6 +370,10 @@ public class LoadTsFileStatement extends Statement {
+     return isGeneratedByPipe;
+   }
+ 
++  public boolean isPreferLocalNode() {
++    return preferLocalNode;
++  }
++
+   public boolean isNeedDecode4TimeColumn() {
+     return needDecode4TimeColumn;
+   }
+@@ -410,6 +422,7 @@ public class LoadTsFileStatement extends Statement {
+     this.autoCreateSchema =
+         LoadTsFileConfigurator.parseOrGetDefaultAutoCreateSchema(loadAttributes);
+     this.isAsyncLoad = LoadTsFileConfigurator.parseOrGetDefaultAsyncLoad(loadAttributes);
++    this.preferLocalNode = LoadTsFileConfigurator.parseOrGetDefaultPreferLocalNode(loadAttributes);
+     if (LoadTsFileConfigurator.parseOrGetDefaultPipeGenerated(loadAttributes)) {
+       markIsGeneratedByPipe();
+     }
+@@ -512,6 +525,7 @@ public class LoadTsFileStatement extends Statement {
+       statement.autoCreateDatabase = this.autoCreateDatabase;
+       statement.isAsyncLoad = this.isAsyncLoad;
+       statement.isGeneratedByPipe = this.isGeneratedByPipe;
++      statement.preferLocalNode = this.preferLocalNode;
+ 
+       statement.tsFiles = new ArrayList<>(batchFiles);
+       statement.resources = new ArrayList<>(batchFiles.size());
+@@ -549,6 +563,7 @@ public class LoadTsFileStatement extends Statement {
+         TABLET_CONVERSION_THRESHOLD_KEY, String.valueOf(tabletConversionThresholdBytes));
+     loadAttributes.put(ASYNC_LOAD_KEY, String.valueOf(isAsyncLoad));
+     loadAttributes.put(AUTO_CREATE_SCHEMA_KEY, String.valueOf(autoCreateSchema));
++    loadAttributes.put(PREFER_LOCAL_NODE_KEY, String.valueOf(preferLocalNode));
+     if (isGeneratedByPipe) {
+       loadAttributes.put(PIPE_GENERATED_KEY, String.valueOf(true));
+     }
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/active/ActiveLoadPathHelper.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/active/ActiveLoadPathHelper.java
+index f7bbc59f632..bef0495e6bf 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/active/ActiveLoadPathHelper.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/active/ActiveLoadPathHelper.java
+@@ -70,7 +70,8 @@ public final class ActiveLoadPathHelper {
+               LoadTsFileConfigurator.VERIFY_KEY,
+               LoadTsFileConfigurator.AUTO_CREATE_SCHEMA_KEY,
+               LoadTsFileConfigurator.DATABASE_KEY,
+-              LoadTsFileConfigurator.PIPE_GENERATED_KEY));
++              LoadTsFileConfigurator.PIPE_GENERATED_KEY,
++              LoadTsFileConfigurator.PREFER_LOCAL_NODE_KEY));
+ 
+   private ActiveLoadPathHelper() {
+     throw new IllegalStateException(StorageEngineMessages.UTILITY_CLASS);
+@@ -84,6 +85,7 @@ public final class ActiveLoadPathHelper {
+       final Boolean autoCreateSchema,
+       final Long tabletConversionThresholdBytes,
+       final Boolean pipeGenerated,
++      final Boolean preferLocalNode,
+       final String userName) {
+     final Map<String, String> attributes = new LinkedHashMap<>();
+     if (Objects.nonNull(userName) && !userName.isEmpty()) {
+@@ -122,6 +124,11 @@ public final class ActiveLoadPathHelper {
+     if (Objects.nonNull(pipeGenerated) && pipeGenerated) {
+       attributes.put(LoadTsFileConfigurator.PIPE_GENERATED_KEY, Boolean.TRUE.toString());
+     }
++
++    if (Objects.nonNull(preferLocalNode)) {
++      attributes.put(
++          LoadTsFileConfigurator.PREFER_LOCAL_NODE_KEY, Boolean.toString(preferLocalNode));
++    }
+     return attributes;
+   }
+ 
+@@ -133,6 +140,7 @@ public final class ActiveLoadPathHelper {
+       final Boolean autoCreateSchema,
+       final Long tabletConversionThresholdBytes,
+       final Boolean pipeGenerated,
++      final Boolean preferLocalNode,
+       final String userName,
+       final String conversionTaskId) {
+     final Map<String, String> attributes =
+@@ -144,6 +152,7 @@ public final class ActiveLoadPathHelper {
+             autoCreateSchema,
+             tabletConversionThresholdBytes,
+             pipeGenerated,
++            preferLocalNode,
+             userName);
+     if (conversionTaskId != null && !conversionTaskId.isEmpty()) {
+       attributes.put(PIPE_CONVERSION_TASK_ID_KEY, conversionTaskId);
+@@ -305,6 +314,9 @@ public final class ActiveLoadPathHelper {
+     Optional.ofNullable(attributes.get(LoadTsFileConfigurator.AUTO_CREATE_SCHEMA_KEY))
+         .ifPresent(value -> statement.setAutoCreateSchema(Boolean.parseBoolean(value)));
+ 
++    Optional.ofNullable(attributes.get(LoadTsFileConfigurator.PREFER_LOCAL_NODE_KEY))
++        .ifPresent(value -> statement.setPreferLocalNode(Boolean.parseBoolean(value)));
++
+     if (attributes.containsKey(LoadTsFileConfigurator.PIPE_GENERATED_KEY)
+         && Boolean.parseBoolean(attributes.get(LoadTsFileConfigurator.PIPE_GENERATED_KEY))) {
+       statement.markIsGeneratedByPipe();
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/config/LoadTsFileConfigurator.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/config/LoadTsFileConfigurator.java
+index 8d4755aaf70..3d1c0213529 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/config/LoadTsFileConfigurator.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/config/LoadTsFileConfigurator.java
+@@ -64,6 +64,9 @@ public class LoadTsFileConfigurator {
+       case ASYNC_LOAD_KEY:
+         validateAsyncLoadParam(value);
+         break;
++      case PREFER_LOCAL_NODE_KEY:
++        validatePreferLocalNodeParam(value);
++        break;
+       default:
+         throw new SemanticException(
+             String.format(StorageEngineMessages.INVALID_PARAMETER_FOR_LOAD_TSFILE_COMMAND, key));
+@@ -241,6 +244,33 @@ public class LoadTsFileConfigurator {
+         loadAttributes.getOrDefault(ASYNC_LOAD_KEY, String.valueOf(ASYNC_LOAD_DEFAULT_VALUE)));
+   }
+ 
++  public static final String PREFER_LOCAL_NODE_KEY = "prefer-local-node";
++  private static final boolean PREFER_LOCAL_NODE_DEFAULT_VALUE = false;
++
++  public static void validatePreferLocalNodeParam(final String preferLocalNode) {
++    if (!"true".equalsIgnoreCase(preferLocalNode) && !"false".equalsIgnoreCase(preferLocalNode)) {
++      throw new SemanticException(
++          String.format(
++              StorageEngineMessages.PARAMETER_VALUE_NOT_SUPPORTED_BOOLEAN,
++              PREFER_LOCAL_NODE_KEY,
++              preferLocalNode));
++    }
++  }
++
++  /**
++   * Whether the LOAD request pins the local DataNode as the first replica of the DataRegions it
++   * creates; the first replica is also the write entry point of a RegionGroup.
++   *
++   * <p>The preference is opt-in per request and best-effort: it stays disabled unless the LOAD
++   * statement asks for it, it only affects the DataRegions created by that request, and the
++   * ConfigNode drops it while the local DataNode is not a healthy placement candidate.
++   */
++  public static boolean parseOrGetDefaultPreferLocalNode(final Map<String, String> loadAttributes) {
++    return Boolean.parseBoolean(
++        loadAttributes.getOrDefault(
++            PREFER_LOCAL_NODE_KEY, String.valueOf(PREFER_LOCAL_NODE_DEFAULT_VALUE)));
++  }
++
+   private LoadTsFileConfigurator() {
+     throw new IllegalStateException(StorageEngineMessages.UTILITY_CLASS);
+   }
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/converter/LoadTsFileDataTypeConverter.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/converter/LoadTsFileDataTypeConverter.java
+index 3b16720b4a4..c98838e2480 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/converter/LoadTsFileDataTypeConverter.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/converter/LoadTsFileDataTypeConverter.java
+@@ -27,6 +27,7 @@ import org.apache.iotdb.commons.pipe.config.PipeConfig;
+ import org.apache.iotdb.commons.queryengine.common.SessionInfo;
+ import org.apache.iotdb.commons.queryengine.common.SqlDialect;
+ import org.apache.iotdb.db.auth.AuthorityChecker;
++import org.apache.iotdb.db.conf.IoTDBConfig;
+ import org.apache.iotdb.db.conf.IoTDBDescriptor;
+ import org.apache.iotdb.db.exception.load.LoadRuntimeOutOfMemoryException;
+ import org.apache.iotdb.db.i18n.StorageEngineMessages;
+@@ -170,12 +171,18 @@ public class LoadTsFileDataTypeConverter {
+     try {
+       getTabletConversionSemaphore().acquire();
+       isPermitAcquired = true;
+-      return loadTsFileTableStatement.accept(
+-          new LoadTableStatementDataTypeConvertExecutionVisitor(
+-              (statement, databaseName) ->
+-                  executeForTableModel(
+-                      statement, databaseName, loadTsFileTableStatement.isAutoCreateSchema())),
+-          loadTsFileTableStatement.getDatabase());
++      ClusterPartitionFetcher.setLoadPreferredDataNodeId(
++          getPreferredDataNodeIdForLoad(loadTsFileTableStatement.isPreferLocalNode()));
++      try {
++        return loadTsFileTableStatement.accept(
++            new LoadTableStatementDataTypeConvertExecutionVisitor(
++                (statement, databaseName) ->
++                    executeForTableModel(
++                        statement, databaseName, loadTsFileTableStatement.isAutoCreateSchema())),
++            loadTsFileTableStatement.getDatabase());
++      } finally {
++        ClusterPartitionFetcher.clearLoadPreferredDataNodeId();
++      }
+     } catch (final InterruptedException e) {
+       return getInterruptedConversionStatus(e);
+     } catch (Exception e) {
+@@ -291,11 +298,17 @@ public class LoadTsFileDataTypeConverter {
+     try {
+       getTabletConversionSemaphore().acquire();
+       isPermitAcquired = true;
+-      return loadTsFileTreeStatement.accept(
+-          new LoadTreeStatementDataTypeConvertExecutionVisitor(
+-              statement ->
+-                  executeForTreeModel(statement, loadTsFileTreeStatement.isAutoCreateSchema())),
+-          null);
++      ClusterPartitionFetcher.setLoadPreferredDataNodeId(
++          getPreferredDataNodeIdForLoad(loadTsFileTreeStatement.isPreferLocalNode()));
++      try {
++        return loadTsFileTreeStatement.accept(
++            new LoadTreeStatementDataTypeConvertExecutionVisitor(
++                statement ->
++                    executeForTreeModel(statement, loadTsFileTreeStatement.isAutoCreateSchema())),
++            null);
++      } finally {
++        ClusterPartitionFetcher.clearLoadPreferredDataNodeId();
++      }
+     } catch (final InterruptedException e) {
+       return getInterruptedConversionStatus(e);
+     } catch (Exception e) {
+@@ -365,6 +378,17 @@ public class LoadTsFileDataTypeConverter {
+     }
+   }
+ 
++  /**
++   * The DataNode preference for the DataRegions created by the conversion.
++   *
++   * @param preferLocalNode whether the LOAD statement asks for the preference, which is disabled
++   *     unless the <code>prefer-local-node</code> attribute enables it
++   */
++  private static int getPreferredDataNodeIdForLoad(final boolean preferLocalNode) {
++    final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
++    return preferLocalNode ? config.getDataNodeId() : -1;
++  }
++
+   public boolean isSuccessful(final TSStatus status) {
+     return status != null
+         && (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()
+diff --git a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/DataPartitionBatchFetcherTest.java b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/DataPartitionBatchFetcherTest.java
+new file mode 100644
+index 00000000000..31b30c4a1a9
+--- /dev/null
++++ b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/DataPartitionBatchFetcherTest.java
+@@ -0,0 +1,108 @@
++/*
++ * Licensed to the Apache Software Foundation (ASF) under one
++ * or more contributor license agreements.  See the NOTICE file
++ * distributed with this work for additional information
++ * regarding copyright ownership.  The ASF licenses this file
++ * to you under the Apache License, Version 2.0 (the
++ * "License"); you may not use this file except in compliance
++ * with the License.  You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing,
++ * software distributed under the License is distributed on an
++ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
++ * KIND, either express or implied.  See the License for the
++ * specific language governing permissions and limitations
++ * under the License.
++ */
++
++package org.apache.iotdb.db.queryengine.plan.scheduler.load;
++
++import org.apache.iotdb.common.rpc.thrift.TConsensusGroupId;
++import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
++import org.apache.iotdb.common.rpc.thrift.TRegionReplicaSet;
++import org.apache.iotdb.common.rpc.thrift.TTimePartitionSlot;
++import org.apache.iotdb.commons.partition.DataPartition;
++import org.apache.iotdb.db.conf.IoTDBConfig;
++import org.apache.iotdb.db.conf.IoTDBDescriptor;
++import org.apache.iotdb.db.queryengine.plan.analyze.IPartitionFetcher;
++
++import org.apache.tsfile.file.metadata.IDeviceID;
++import org.apache.tsfile.utils.Pair;
++import org.junit.Assert;
++import org.junit.Test;
++
++import java.util.Collections;
++import java.util.List;
++
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.anyInt;
++import static org.mockito.ArgumentMatchers.anyList;
++import static org.mockito.ArgumentMatchers.anyString;
++import static org.mockito.ArgumentMatchers.eq;
++import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.verify;
++import static org.mockito.Mockito.when;
++
++public class DataPartitionBatchFetcherTest {
++
++  private static final IDeviceID DEVICE = IDeviceID.Factory.DEFAULT_FACTORY.create("root.sg.d1");
++  private static final TTimePartitionSlot SLOT = new TTimePartitionSlot(0);
++
++  private final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
++
++  @Test
++  public void testPreferredDataNodeIsForwarded() {
++    // dataNodeId is -1 before the DataNode joins, which would make this assertion vacuous
++    final int originDataNodeId = config.getDataNodeId();
++    config.setDataNodeId(3);
++    try {
++      assertEqualsPreferredDataNodeForwarded(3);
++    } finally {
++      config.setDataNodeId(originDataNodeId);
++    }
++  }
++
++  private void assertEqualsPreferredDataNodeForwarded(final int expectedDataNodeId) {
++    final IPartitionFetcher fetcher = mock(IPartitionFetcher.class);
++    final DataPartition dataPartition = mock(DataPartition.class);
++    when(fetcher.getOrCreateDataPartition(anyList(), anyString(), anyInt()))
++        .thenReturn(dataPartition);
++    when(dataPartition.getDataRegionReplicaSetForWriting(
++            any(IDeviceID.class), any(TTimePartitionSlot.class), anyString()))
++        .thenReturn(
++            new TRegionReplicaSet()
++                .setRegionId(new TConsensusGroupId(TConsensusGroupType.DataRegion, 0)));
++
++    final DataPartitionBatchFetcher batchFetcher = new DataPartitionBatchFetcher(fetcher, true);
++    batchFetcher.setDatabase("db1");
++    final List<TRegionReplicaSet> replicaSets =
++        batchFetcher.queryDataPartition(
++            Collections.singletonList(new Pair<>(DEVICE, SLOT)), "root");
++
++    Assert.assertEquals(1, replicaSets.size());
++    // The local DataNode is the placement preference when the LOAD statement asks for it
++    verify(fetcher).getOrCreateDataPartition(anyList(), eq("root"), eq(expectedDataNodeId));
++  }
++
++  @Test
++  public void testPreferenceIsDisabledByStatement() {
++    final IPartitionFetcher fetcher = mock(IPartitionFetcher.class);
++    final DataPartition dataPartition = mock(DataPartition.class);
++    when(fetcher.getOrCreateDataPartition(anyList(), anyString(), anyInt()))
++        .thenReturn(dataPartition);
++    when(dataPartition.getDataRegionReplicaSetForWriting(
++            any(IDeviceID.class), any(TTimePartitionSlot.class), anyString()))
++        .thenReturn(
++            new TRegionReplicaSet()
++                .setRegionId(new TConsensusGroupId(TConsensusGroupType.DataRegion, 0)));
++
++    final DataPartitionBatchFetcher batchFetcher = new DataPartitionBatchFetcher(fetcher, false);
++    batchFetcher.setDatabase("db1");
++    batchFetcher.queryDataPartition(Collections.singletonList(new Pair<>(DEVICE, SLOT)), "root");
++
++    // -1 keeps the allocation plan free of any placement preference
++    verify(fetcher).getOrCreateDataPartition(anyList(), eq("root"), eq(-1));
++  }
++}
+diff --git a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/DataPartitionRouterTest.java b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/DataPartitionRouterTest.java
+index d1de87ba21e..878507e979b 100644
+--- a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/DataPartitionRouterTest.java
++++ b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/DataPartitionRouterTest.java
+@@ -151,7 +151,7 @@ public class DataPartitionRouterTest {
+     private boolean dropAnswers;
+ 
+     private RecordingPartitionFetcher() {
+-      super(mock(IPartitionFetcher.class));
++      super(mock(IPartitionFetcher.class), true);
+     }
+ 
+     @Override
+diff --git a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/LoadFallbackHandlerTest.java b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/LoadFallbackHandlerTest.java
+index 97aee5857b1..7b793de0e6b 100644
+--- a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/LoadFallbackHandlerTest.java
++++ b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/LoadFallbackHandlerTest.java
+@@ -109,7 +109,8 @@ public class LoadFallbackHandlerTest {
+     final List<Integer> failedIndexes = new ArrayList<>(Arrays.asList(0, 1, 2, 3));
+     final QueryStateMachine stateMachine = newStateMachine();
+ 
+-    new LoadFallbackHandler(mock(MPPQueryContext.class), false, nodes, failedIndexes, stateMachine)
++    new LoadFallbackHandler(
++            mock(MPPQueryContext.class), false, true, nodes, failedIndexes, stateMachine)
+         .convertFailedTsFilesToTablets();
+ 
+     Assert.assertEquals(QueryState.FAILED, stateMachine.getState());
+@@ -138,7 +139,8 @@ public class LoadFallbackHandlerTest {
+     final List<Integer> failedIndexes = new ArrayList<>(Arrays.asList(0, 1));
+     final QueryStateMachine stateMachine = newStateMachine();
+ 
+-    new LoadFallbackHandler(mock(MPPQueryContext.class), false, nodes, failedIndexes, stateMachine)
++    new LoadFallbackHandler(
++            mock(MPPQueryContext.class), false, true, nodes, failedIndexes, stateMachine)
+         .convertFailedTsFilesToTablets();
+ 
+     Assert.assertEquals(QueryState.FINISHED, stateMachine.getState());
+@@ -170,6 +172,7 @@ public class LoadFallbackHandlerTest {
+           new LoadFallbackHandler(
+                   mock(MPPQueryContext.class),
+                   generatedByPipe,
++                  true,
+                   Collections.singletonList(node),
+                   failedIndexes,
+                   stateMachine)
+@@ -181,6 +184,7 @@ public class LoadFallbackHandlerTest {
+           verify(converter).convertForTreeModel(statement.capture());
+           Assert.assertEquals(requested, statement.getValue().isAutoCreateSchema());
+           Assert.assertEquals(generatedByPipe, statement.getValue().isGeneratedByPipe());
++          Assert.assertTrue(statement.getValue().isPreferLocalNode());
+           Assert.assertTrue(statement.getValue().isDeleteAfterLoad());
+           Assert.assertEquals(Collections.singletonList(file), statement.getValue().getTsFiles());
+           Assert.assertTrue(file.exists());
+@@ -202,7 +206,7 @@ public class LoadFallbackHandlerTest {
+           if (rewrite) {
+             Assert.assertTrue(
+                 new TabletRewriteLoadStrategy(
+-                        converter, generatedByPipe, mock(LoadTsFileCostMetricsSet.class))
++                        converter, generatedByPipe, true, mock(LoadTsFileCostMetricsSet.class))
+                     .execute(node));
+           } else {
+             final List<Integer> failedIndexes = new ArrayList<>(Collections.singletonList(0));
+@@ -210,6 +214,7 @@ public class LoadFallbackHandlerTest {
+             new LoadFallbackHandler(
+                     mock(MPPQueryContext.class),
+                     generatedByPipe,
++                    true,
+                     Collections.singletonList(node),
+                     failedIndexes,
+                     stateMachine)
+@@ -222,6 +227,7 @@ public class LoadFallbackHandlerTest {
+           Assert.assertEquals(requested, statement.getValue().isAutoCreateSchema());
+           Assert.assertEquals("test", statement.getValue().getDatabase());
+           Assert.assertEquals(generatedByPipe, statement.getValue().isGeneratedByPipe());
++          Assert.assertTrue(statement.getValue().isPreferLocalNode());
+           Assert.assertEquals(!rewrite, statement.getValue().isDeleteAfterLoad());
+           Assert.assertTrue(file.exists());
+         }
+diff --git a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/LoadTsFileSchedulerTest.java b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/LoadTsFileSchedulerTest.java
+index 153c23df4ad..016e2945cbc 100644
+--- a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/LoadTsFileSchedulerTest.java
++++ b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/LoadTsFileSchedulerTest.java
+@@ -75,7 +75,8 @@ public class LoadTsFileSchedulerTest {
+                 newStateMachine("load_start"),
+                 mock(IClientManager.class),
+                 mock(IPartitionFetcher.class),
+-                false));
++                false,
++                true));
+     t.start();
+     Assert.assertNull(t.getTotalCpuTime());
+     Assert.assertNull(t.getFragmentInfo());
+@@ -140,7 +141,8 @@ public class LoadTsFileSchedulerTest {
+         stateMachine,
+         mock(IClientManager.class),
+         mock(IPartitionFetcher.class),
+-        false);
++        false,
++        true);
+   }
+ 
+   /**
+@@ -177,6 +179,7 @@ public class LoadTsFileSchedulerTest {
+         new LoadFallbackHandler(
+             mock(MPPQueryContext.class),
+             true,
++            true,
+             Collections.emptyList(),
+             new ArrayList<>(),
+             mock(QueryStateMachine.class));
+diff --git a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/TabletRewriteLoadStrategyTest.java b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/TabletRewriteLoadStrategyTest.java
+index 6f33a1c7a1a..4a178ab1732 100644
+--- a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/TabletRewriteLoadStrategyTest.java
++++ b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/TabletRewriteLoadStrategyTest.java
+@@ -139,7 +139,7 @@ public class TabletRewriteLoadStrategyTest {
+     when(converter.convertForTreeModel(any()))
+         .thenReturn(Optional.of(status(TSStatusCode.SUCCESS_STATUS)));
+ 
+-    LoadFallbackHandler.convertTsFileToTablets(converter, node, false, true);
++    LoadFallbackHandler.convertTsFileToTablets(converter, node, false, true, true);
+ 
+     final ArgumentCaptor<LoadTsFileStatement> statement =
+         ArgumentCaptor.forClass(LoadTsFileStatement.class);
+@@ -148,7 +148,7 @@ public class TabletRewriteLoadStrategyTest {
+   }
+ 
+   private TabletRewriteLoadStrategy strategy(final boolean isGeneratedByPipe) {
+-    return new TabletRewriteLoadStrategy(converter, isGeneratedByPipe, costMetrics);
++    return new TabletRewriteLoadStrategy(converter, isGeneratedByPipe, true, costMetrics);
+   }
+ 
+   @Test
+diff --git a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/statement/crud/LoadTsFileStatementTest.java b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/statement/crud/LoadTsFileStatementTest.java
+index 98b54ea5303..1b9c43bc955 100644
+--- a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/statement/crud/LoadTsFileStatementTest.java
++++ b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/queryengine/plan/statement/crud/LoadTsFileStatementTest.java
+@@ -22,6 +22,7 @@ package org.apache.iotdb.db.queryengine.plan.statement.crud;
+ import org.apache.iotdb.db.conf.IoTDBConfig;
+ import org.apache.iotdb.db.conf.IoTDBDescriptor;
+ import org.apache.iotdb.db.queryengine.plan.parser.StatementGenerator;
++import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.LoadTsFile;
+ 
+ import org.junit.Assert;
+ import org.junit.Test;
+@@ -32,9 +33,13 @@ import java.nio.file.Files;
+ import java.nio.file.Path;
+ import java.time.ZoneId;
+ import java.util.Comparator;
++import java.util.HashMap;
+ import java.util.List;
++import java.util.Map;
+ import java.util.stream.Stream;
+ 
++import static org.apache.iotdb.db.storageengine.load.config.LoadTsFileConfigurator.PREFER_LOCAL_NODE_KEY;
++
+ public class LoadTsFileStatementTest {
+ 
+   @Test
+@@ -64,6 +69,42 @@ public class LoadTsFileStatementTest {
+     }
+   }
+ 
++  @Test
++  public void testPreferLocalNodeAttributeIsParsedAndPropagated() throws Exception {
++    final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
++    final int originalBatchSize = config.getLoadTsFileSubStatementBatchSize();
++    final String[] originalAllowedDirs = config.getLoadTsFileAllowedDirs().clone();
++    final Path tempDir = Files.createTempDirectory("load-tsfile-prefer-local-node");
++
++    try {
++      config.setLoadTsFileSubStatementBatchSize(1);
++      config.setLoadTsFileAllowedDirs(new String[] {tempDir.toString()});
++      Files.createFile(tempDir.resolve("a.tsfile"));
++      Files.createFile(tempDir.resolve("b.tsfile"));
++
++      final Map<String, String> attributes = new HashMap<>();
++      attributes.put(PREFER_LOCAL_NODE_KEY, "true");
++
++      final LoadTsFileStatement statement = new LoadTsFileStatement(tempDir.toString());
++      Assert.assertFalse(statement.isPreferLocalNode());
++      statement.setLoadAttributes(attributes);
++      Assert.assertTrue(statement.isPreferLocalNode());
++
++      statement
++          .getSubStatements()
++          .forEach(subStatement -> Assert.assertTrue(subStatement.isPreferLocalNode()));
++
++      final LoadTsFile relationalStatement = (LoadTsFile) statement.toRelationalStatement(null);
++      Assert.assertTrue(relationalStatement.isPreferLocalNode());
++      Assert.assertEquals(
++          "true", relationalStatement.getLoadAttributes().get(PREFER_LOCAL_NODE_KEY));
++    } finally {
++      config.setLoadTsFileSubStatementBatchSize(originalBatchSize);
++      config.setLoadTsFileAllowedDirs(originalAllowedDirs);
++      deleteRecursively(tempDir);
++    }
++  }
++
+   @Test
+   public void testLoadSourcePathMustBeInAllowedDirs() throws Exception {
+     final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
+diff --git a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/active/ActiveLoadDirScannerTest.java b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/active/ActiveLoadDirScannerTest.java
+index 7877dbf3187..3043a559f52 100644
+--- a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/active/ActiveLoadDirScannerTest.java
++++ b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/active/ActiveLoadDirScannerTest.java
+@@ -116,7 +116,8 @@ public class ActiveLoadDirScannerTest {
+     // Async tree loads add attribute and per-handoff transfer directories below pending. These are
+     // internal directories, not table database names inferred from a user-created subdirectory.
+     final Map<String, String> attributes =
+-        ActiveLoadPathHelper.buildAttributes(null, 2, false, false, null, null, false, "test-user");
++        ActiveLoadPathHelper.buildAttributes(
++            null, 2, false, false, null, null, false, null, "test-user");
+     final File attributeDir = ActiveLoadPathHelper.resolveTargetDir(pendingDir, attributes);
+     final File transferDir = new File(attributeDir, "transfer-id");
+     Assert.assertTrue(transferDir.mkdirs());
+diff --git a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/active/ActiveLoadPathHelperTest.java b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/active/ActiveLoadPathHelperTest.java
+index 167c32af1ba..c0a1bc18695 100644
+--- a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/active/ActiveLoadPathHelperTest.java
++++ b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/active/ActiveLoadPathHelperTest.java
+@@ -40,7 +40,7 @@ public class ActiveLoadPathHelperTest {
+           ActiveLoadPathHelper.resolveTargetDir(
+               pendingDir,
+               ActiveLoadPathHelper.buildAttributes(
+-                  null, null, null, null, null, null, null, userName));
++                  null, null, null, null, null, null, null, null, userName));
+       final File tsFile = new File(targetDir, "1-0-0-0.tsfile");
+ 
+       Assert.assertTrue(targetDir.getAbsolutePath().contains("user-v1-"));
+@@ -133,7 +133,7 @@ public class ActiveLoadPathHelperTest {
+     try {
+       final Map<String, String> attributes =
+           ActiveLoadPathHelper.buildAttributes(
+-              null, null, true, true, true, null, true, "root", "task-123");
++              null, null, true, true, true, null, true, null, "root", "task-123");
+       final File targetDir = ActiveLoadPathHelper.resolveTargetDir(pendingDir, attributes);
+       final File tsFile = new File(targetDir, "1-0-0-0.tsfile");
+       createFile(tsFile);
+@@ -163,7 +163,8 @@ public class ActiveLoadPathHelperTest {
+     final File pendingDir = Files.createTempDirectory("active-load-schema").toFile();
+     try {
+       final Map<String, String> attributes =
+-          ActiveLoadPathHelper.buildAttributes(null, null, null, true, false, null, true, "root");
++          ActiveLoadPathHelper.buildAttributes(
++              null, null, null, true, false, null, true, null, "root");
+       final File targetDir = ActiveLoadPathHelper.resolveTargetDir(pendingDir, attributes);
+       final File tsFile = new File(targetDir, "1-0-0-0.tsfile");
+       createFile(tsFile);
+@@ -184,6 +185,35 @@ public class ActiveLoadPathHelperTest {
+     }
+   }
+ 
++  @Test
++  public void testPreferLocalNodeAttributeShouldSurviveActiveLoadPath() throws Exception {
++    final File pendingDir = Files.createTempDirectory("active-load-prefer-local").toFile();
++    try {
++      final Map<String, String> attributes =
++          ActiveLoadPathHelper.buildAttributes(
++              null, null, null, null, null, null, false, true, "root");
++      final File targetDir = ActiveLoadPathHelper.resolveTargetDir(pendingDir, attributes);
++      final File tsFile = new File(targetDir, "1-0-0-0.tsfile");
++      createFile(tsFile);
++
++      // The asynchronous load and the active-load retry rebuild the statement from these
++      // attributes, so the preference must be encoded in the pending directory
++      final Map<String, String> parsedAttributes =
++          ActiveLoadPathHelper.parseAttributes(tsFile, pendingDir);
++      Assert.assertEquals(
++          Boolean.TRUE.toString(),
++          parsedAttributes.get(LoadTsFileConfigurator.PREFER_LOCAL_NODE_KEY));
++
++      final LoadTsFileStatement statement =
++          LoadTsFileStatement.createUnchecked(tsFile.getAbsolutePath());
++      Assert.assertFalse(statement.isPreferLocalNode());
++      ActiveLoadPathHelper.applyAttributesToStatement(parsedAttributes, statement, false);
++      Assert.assertTrue(statement.isPreferLocalNode());
++    } finally {
++      deleteRecursively(pendingDir);
++    }
++  }
++
+   private static void deleteRecursively(final File file) {
+     if (file == null || !file.exists()) {
+       return;
+diff --git a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/config/LoadTsFileConfiguratorTest.java b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/config/LoadTsFileConfiguratorTest.java
+new file mode 100644
+index 00000000000..5a2e450a47e
+--- /dev/null
++++ b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/config/LoadTsFileConfiguratorTest.java
+@@ -0,0 +1,65 @@
++/*
++ * Licensed to the Apache Software Foundation (ASF) under one
++ * or more contributor license agreements.  See the NOTICE file
++ * distributed with this work for additional information
++ * regarding copyright ownership.  The ASF licenses this file
++ * to you under the Apache License, Version 2.0 (the
++ * "License"); you may not use this file except in compliance
++ * with the License.  You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing,
++ * software distributed under the License is distributed on an
++ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
++ * KIND, either express or implied.  See the License for the
++ * specific language governing permissions and limitations
++ * under the License.
++ */
++
++package org.apache.iotdb.db.storageengine.load.config;
++
++import org.apache.iotdb.commons.exception.SemanticException;
++
++import org.junit.Assert;
++import org.junit.Test;
++
++import java.util.Collections;
++import java.util.HashMap;
++import java.util.Map;
++
++public class LoadTsFileConfiguratorTest {
++
++  @Test
++  public void testPreferLocalNodeIsDisabledByDefault() {
++    Assert.assertFalse(
++        LoadTsFileConfigurator.parseOrGetDefaultPreferLocalNode(Collections.emptyMap()));
++    Assert.assertFalse(
++        LoadTsFileConfigurator.parseOrGetDefaultPreferLocalNode(
++            Collections.singletonMap("verify", "true")));
++  }
++
++  @Test
++  public void testPreferLocalNodeAttributeIsParsed() {
++    for (final boolean requested : new boolean[] {false, true, false}) {
++      final Map<String, String> attributes = new HashMap<>();
++      attributes.put(LoadTsFileConfigurator.PREFER_LOCAL_NODE_KEY, String.valueOf(requested));
++      Assert.assertEquals(
++          requested, LoadTsFileConfigurator.parseOrGetDefaultPreferLocalNode(attributes));
++    }
++  }
++
++  @Test
++  public void testInvalidPreferLocalNodeValueIsRejected() {
++    for (final String value : new String[] {"yes", "no", "1", "0", "", "true "}) {
++      try {
++        LoadTsFileConfigurator.validatePreferLocalNodeParam(value);
++        Assert.fail("Expected SemanticException for " + value);
++      } catch (final SemanticException e) {
++        // expected
++      }
++    }
++    LoadTsFileConfigurator.validatePreferLocalNodeParam("true");
++    LoadTsFileConfigurator.validatePreferLocalNodeParam("FALSE");
++  }
++}
+diff --git a/iotdb-protocol/thrift-confignode/src/main/thrift/confignode.thrift b/iotdb-protocol/thrift-confignode/src/main/thrift/confignode.thrift
+index 41da9c53b00..26bcfdf08c1 100644
+--- a/iotdb-protocol/thrift-confignode/src/main/thrift/confignode.thrift
++++ b/iotdb-protocol/thrift-confignode/src/main/thrift/confignode.thrift
+@@ -279,6 +279,12 @@ struct TTimeSlotList {
+ struct TDataPartitionReq {
+   // map<DatabaseName, map<TSeriesPartitionSlot, TTimePartionSlotList>>
+   1: required map<string, map<common.TSeriesPartitionSlot, TTimeSlotList>> partitionSlotsMap
++  // Optional best-effort hint: the DataNode that issues the request prefers to host the first
++  // replica of the DataRegions that have to be created for this request. The first replica is the
++  // one the write path routes the RegionGroup to, so this also steers the write entry point. The
++  // hint never moves existing DataRegions and the ConfigNode ignores it while the DataNode is not
++  // Running, so it can neither place a replica on a dead node nor fail the request.
++  2: optional i32 preferredDataNodeId
+ }
+ 
+ struct TDataPartitionTableResp {

@@ -312,6 +312,18 @@ public class TsFileInsertionEventTableParserTabletIterator
                     && !schema.getMeasurementName().isEmpty()) {
                   final String measurementName = internMeasurementName(schema);
                   if (ColumnCategory.TAG.equals(columnCategory)) {
+                    if (schema.getType() != TSDataType.STRING) {
+                      // The table model only accepts STRING tag columns (see
+                      // TableHeaderSchemaValidator), and the device id encodes a tag as the string
+                      // form of its value, so a column of another type cannot be restored here
+                      throw new PipeException(
+                          String.format(
+                              DataNodePipeMessages
+                                  .EXCEPTION_TAG_COLUMN_OF_TABLE_IS_OF_TYPE_BUT_A_TAG_COLUMN_CAN_ONLY_BE_OF_TYPE_STRING_166AB257,
+                              measurementName,
+                              tableName,
+                              schema.getType()));
+                    }
                     columnTypes.add(ColumnCategory.TAG);
                     measurementList.add(measurementName);
                     dataTypeList.add(schema.getType());

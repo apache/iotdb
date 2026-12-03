@@ -1,0 +1,88 @@
+From 11bc8f6a4f15e45a5e6ba0671b821c47690b1483 Mon Sep 17 00:00:00 2001
+From: luoluoyuyu <zhenyu@apache.org>
+Date: Thu, 19 Nov 2026 15:09:42 +0800
+Subject: [PATCH 6/6] perf: cache hash codes in the dictionary probe table
+
+Linear probing visits slots with unrelated hashes, so comparing bytes on
+every probe made the open-addressing dictionary slower than the previous
+HashMap. Store the spread hash next to each key and compare it first.
+Dictionary output is unchanged.
+---
+ .../encoding/encoder/DictionaryEncoder.java      | 16 +++++++++++++---
+ 1 file changed, 13 insertions(+), 3 deletions(-)
+
+diff --git a/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/DictionaryEncoder.java b/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/DictionaryEncoder.java
+index a78b16c5..6149d01d 100644
+--- a/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/DictionaryEncoder.java
++++ b/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/DictionaryEncoder.java
+@@ -51,6 +51,7 @@ public class DictionaryEncoder extends Encoder {
+   // Open addressing map from value to index. It avoids the HashMap node and Integer allocations
+   // that dominated the dictionary encoder's allocation when every value is a new key.
+   private Binary[] keys;
++  private int[] hashes;
+   private int[] keyIndexes;
+   private int size;
+ 
+@@ -62,6 +63,7 @@ public class DictionaryEncoder extends Encoder {
+     super(TSEncoding.DICTIONARY);
+ 
+     keys = new Binary[INITIAL_CAPACITY];
++    hashes = new int[INITIAL_CAPACITY];
+     keyIndexes = new int[INITIAL_CAPACITY];
+     indexEntry = new ArrayList<>();
+     valuesEncoder = new IntRleEncoder();
+@@ -76,6 +78,7 @@ public class DictionaryEncoder extends Encoder {
+       slot = ~slot;
+       index = size;
+       keys[slot] = value;
++      hashes[slot] = spread(value.hashCode());
+       keyIndexes[slot] = index;
+       indexEntry.add(value);
+       mapSize += value.getLength();
+@@ -91,8 +94,7 @@ public class DictionaryEncoder extends Encoder {
+ 
+   /** Returns the slot of {@code value}, or {@code ~insertionSlot} when it is absent. */
+   private int findSlot(Binary value) {
+-    int hash = value.hashCode();
+-    hash ^= (hash >>> 16);
++    int hash = spread(value.hashCode());
+     int mask = keys.length - 1;
+     int slot = hash & mask;
+     while (true) {
+@@ -100,17 +102,24 @@ public class DictionaryEncoder extends Encoder {
+       if (key == null) {
+         return ~slot;
+       }
+-      if (key.equals(value)) {
++      // Compare the cached hash first: linear probing visits slots with other hashes often, and a
++      // byte-wise equals on every probe is much more expensive than an int compare.
++      if (key == value || (hashes[slot] == hash && key.equals(value))) {
+         return slot;
+       }
+       slot = (slot + 1) & mask;
+     }
+   }
+ 
++  private static int spread(int hash) {
++    return hash ^ (hash >>> 16);
++  }
++
+   private void rehash() {
+     Binary[] oldKeys = keys;
+     int[] oldIndexes = keyIndexes;
+     keys = new Binary[oldKeys.length << 1];
++    hashes = new int[keys.length];
+     keyIndexes = new int[keys.length];
+     for (int i = 0; i < oldKeys.length; i++) {
+       Binary key = oldKeys[i];
+@@ -120,6 +129,7 @@ public class DictionaryEncoder extends Encoder {
+           slot = ~slot;
+         }
+         keys[slot] = key;
++        hashes[slot] = spread(key.hashCode());
+         keyIndexes[slot] = oldIndexes[i];
+       }
+     }
+-- 
+2.50.1 (Apple Git-155)
+

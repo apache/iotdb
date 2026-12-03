@@ -1,0 +1,333 @@
+From 569ef7afc28efb963ce894bd9b70bfd1b07fa84f Mon Sep 17 00:00:00 2001
+From: luoluoyuyu <zhenyu@apache.org>
+Date: Fri, 20 Nov 2026 16:36:15 +0800
+Subject: [PATCH 06/11] fix(load): persist whole-file applied ranges for
+ snapshot and recovery
+
+Whole-file slices had no durable applied range, so a snapshot that overlapped an in-flight append could preserve a torn prefix and a restart could keep bytes that were never acknowledged. LoadTsFileProgress now records WHOLE_FILE_RANGE entries (offset, length, searchIndex) for both the staged TsFile and its .mods sidecar; the snapshot catch-up copies to the recorded applied end and recovery truncates to it. This also removes the mods declared-length mismatch by recording ranges instead of comparing a declared total with the staged prefix.
+---
+ .../load/LoadTsFileProgress.java              | 61 +++++++++++++++++++
+ .../load/LoadTsFileSnapshot.java              | 20 ++++--
+ .../load/TsFileWriterManager.java             | 44 +++++++++++++
+ .../load/LoadTsFileProgressTest.java          | 23 +++++++
+ .../load/LoadTsFileSnapshotTest.java          | 13 ++++
+ .../TsFileWriterManagerWholeFileTest.java     |  3 +
+ 6 files changed, 158 insertions(+), 6 deletions(-)
+
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgress.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgress.java
+index abfdcd91611..ae638d683a5 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgress.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgress.java
+@@ -84,6 +84,9 @@ public class LoadTsFileProgress {
+   // Unified Version 1 entry markers
+   private static final byte ENTRY_VERSION_CHUNK = 1;
+   private static final byte ENTRY_VERSION_TERMINAL = 2;
++  private static final byte ENTRY_VERSION_WHOLE_FILE_RANGE = 3;
++
++  private static final int WHOLE_FILE_RANGE_ENTRY_BODY_SIZE = Byte.BYTES + 3 * Long.BYTES;
+ 
+   private static final long TS_FILE_HEADER_SIZE = 7L;
+ 
+@@ -93,6 +96,11 @@ public class LoadTsFileProgress {
+   private final List<ChunkRangeRecord> records = new ArrayList<>();
+   private final Set<Long> recordedChunkOffsets = new HashSet<>();
+ 
++  /** Ranges of a whole-file staging, whose unit is a byte range rather than a chunk. */
++  private final List<WholeFileRangeRecord> wholeFileRanges = new ArrayList<>();
++
++  private long wholeFileAppliedLength = -1L;
++
+   /**
+    * Records built by {@link #queueChunk} and not yet appended by {@link #flushQueuedRecords}. The
+    * search index travels in the record itself, so nothing else has to be kept in step with it.
+@@ -262,6 +270,47 @@ public class LoadTsFileProgress {
+     flushQueuedRecords();
+   }
+ 
++  /**
++   * Appends one applied whole-file range. Unlike a chunk record this has no device or chunk
++   * metadata: the receiver only needs to know which bytes of the staged file are durable, both for
++   * snapshot catch-up and for recovery.
++   */
++  public void recordWholeFileRange(final long offset, final long length, final long searchIndex)
++      throws IOException {
++    ensureActivated();
++    try (final FileOutputStream fos = new FileOutputStream(progressFile, true);
++        final DataOutputStream out = new DataOutputStream(new BufferedOutputStream(fos))) {
++      ReadWriteIOUtils.write(WHOLE_FILE_RANGE_ENTRY_BODY_SIZE, out);
++      out.writeByte(ENTRY_VERSION_WHOLE_FILE_RANGE);
++      ReadWriteIOUtils.write(offset, out);
++      ReadWriteIOUtils.write(length, out);
++      ReadWriteIOUtils.write(searchIndex, out);
++      out.flush();
++    }
++    wholeFileRanges.add(new WholeFileRangeRecord(offset, length, searchIndex));
++    recomputeWholeFileAppliedLength();
++    lastRecordedSearchIndex = Math.max(lastRecordedSearchIndex, searchIndex);
++  }
++
++  /** The contiguous end of the whole-file ranges written so far, or -1 when there is none. */
++  public long getWholeFileAppliedLength() {
++    return wholeFileAppliedLength;
++  }
++
++  private void recomputeWholeFileAppliedLength() {
++    wholeFileRanges.sort(Comparator.comparingLong(WholeFileRangeRecord::offset));
++    long contiguousEnd = 0L;
++    boolean any = false;
++    for (final WholeFileRangeRecord range : wholeFileRanges) {
++      if (range.offset > contiguousEnd) {
++        break;
++      }
++      contiguousEnd = Math.max(contiguousEnd, range.offset + range.length);
++      any = true;
++    }
++    wholeFileAppliedLength = any ? contiguousEnd : -1L;
++  }
++
+   /**
+    * Appends the command a task ended with to the tail of this progress file, and forces it: it is
+    * the last entry of the file, and what a restart reads to release the directory instead of
+@@ -399,6 +448,8 @@ public class LoadTsFileProgress {
+     }
+ 
+     final List<ChunkRangeRecord> loadedRecords = new ArrayList<>();
++    wholeFileRanges.clear();
++    wholeFileAppliedLength = -1L;
+     try (final CountingInputStream countingIn =
+             new CountingInputStream(new BufferedInputStream(new FileInputStream(progressFile)));
+         final DataInputStream in = new DataInputStream(countingIn)) {
+@@ -426,6 +477,12 @@ public class LoadTsFileProgress {
+           final ChunkRangeRecord record = ChunkRangeRecord.deserializePayload(in);
+           loadedRecords.add(record);
+           lastRecordedSearchIndex = Math.max(lastRecordedSearchIndex, record.searchIndex());
++        } else if (version == ENTRY_VERSION_WHOLE_FILE_RANGE) {
++          final long offset = ReadWriteIOUtils.readLong(in);
++          final long length = ReadWriteIOUtils.readLong(in);
++          final long searchIndex = ReadWriteIOUtils.readLong(in);
++          wholeFileRanges.add(new WholeFileRangeRecord(offset, length, searchIndex));
++          lastRecordedSearchIndex = Math.max(lastRecordedSearchIndex, searchIndex);
+         }
+         // Step over whatever is left of the entry: a version this build does not know, or a known
+         // one that gained a field, is skipped instead of being misread as the next entry.
+@@ -450,6 +507,7 @@ public class LoadTsFileProgress {
+       recordedChunkOffsets.add(pending.chunkOffset());
+       maxPhysicalEnd = Math.max(maxPhysicalEnd, pending.physicalEnd());
+     }
++    recomputeWholeFileAppliedLength();
+     recordsLoaded = true;
+     return loadedRecords;
+   }
+@@ -687,6 +745,9 @@ public class LoadTsFileProgress {
+   // Records & Stream Helpers
+   // -------------------------------------------------------------------------
+ 
++  /** One applied byte range of a whole-file staging. */
++  private record WholeFileRangeRecord(long offset, long length, long searchIndex) {}
++
+   /** Represents a physically placed chunk interval and the metadata needed to rebuild it. */
+   public static final class ChunkRangeRecord {
+     private final IDeviceID device;
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileSnapshot.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileSnapshot.java
+index dedb766ce87..80e4e392b37 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileSnapshot.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileSnapshot.java
+@@ -230,13 +230,21 @@ public final class LoadTsFileSnapshot {
+     }
+   }
+ 
+-  private static long recordedLengthOf(final File snapshotStagedFile) {
++  static long recordedLengthOf(final File snapshotStagedFile) {
+     try {
+-      return new LoadTsFileProgress(snapshotStagedFile)
+-          .readAllRecordsRepairingTornTail().stream()
+-              .mapToLong(LoadTsFileProgress.ChunkRangeRecord::physicalEnd)
+-              .max()
+-              .orElse(-1L);
++      final LoadTsFileProgress progress = new LoadTsFileProgress(snapshotStagedFile);
++      final List<LoadTsFileProgress.ChunkRangeRecord> records =
++          progress.readAllRecordsRepairingTornTail();
++      // A whole-file staging records byte ranges instead of chunks; its applied end is what the
++      // snapshot has to reach.
++      final long wholeFileAppliedLength = progress.getWholeFileAppliedLength();
++      if (wholeFileAppliedLength >= 0L) {
++        return wholeFileAppliedLength;
++      }
++      return records.stream()
++          .mapToLong(LoadTsFileProgress.ChunkRangeRecord::physicalEnd)
++          .max()
++          .orElse(-1L);
+     } catch (final IOException e) {
+       LOGGER.warn(
+           StorageEngineMessages.LOG_LOAD_CONSENSUS_SNAPSHOT_PROGRESS_UNREADABLE_ARG_ARG_770B7481,
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManager.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManager.java
+index ee467425617..9271f282159 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManager.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManager.java
+@@ -142,6 +142,7 @@ final class TsFileWriterManager {
+   private long wholeFileTimePartitionStart = Long.MIN_VALUE;
+   private boolean wholeFileGeneratedByPipe;
+   private ModificationFile wholeFileModificationFile;
++  private LoadTsFileProgress wholeFileModsProgress;
+   private TsFileResource wholeFileResource;
+   private LoadTsFileProgress wholeFileProgress;
+   private TTimePartitionSlot wholeFileTimePartition;
+@@ -295,6 +296,8 @@ final class TsFileWriterManager {
+ 
+     ensureWholeFile(data);
+     appendWholeFile(wholeFile, wholeFileChannel, data);
++    wholeFileProgress.recordWholeFileRange(
++        data.getOffset(), data.getPayload().length, currentSearchIndex);
+   }
+ 
+   /**
+@@ -317,7 +320,13 @@ final class TsFileWriterManager {
+       }
+       wholeFileModificationFile = new ModificationFile(modsFile, false);
+     }
++    final long before = wholeFileModificationFile.getFile().length();
+     deletionData.writeToModificationFile(wholeFileModificationFile);
++    if (wholeFileModsProgress == null) {
++      wholeFileModsProgress = new LoadTsFileProgress(wholeFileModificationFile.getFile());
++    }
++    wholeFileModsProgress.recordWholeFileRange(
++        before, wholeFileModificationFile.getFile().length() - before, currentSearchIndex);
+   }
+ 
+   private void ensureWholeFile(final WholeFileData data) throws IOException {
+@@ -1184,9 +1193,27 @@ final class TsFileWriterManager {
+     wholeFileTimePartition = new TTimePartitionSlot(wholeFileTimePartitionStart);
+     wholeFileGeneratedByPipe = meta.generatedByPipe;
+     wholeFileProgress = new LoadTsFileProgress(wholeFile);
++    wholeFileProgress.readAllRecordsRepairingTornTail();
++    final long appliedTsFileLength = wholeFileProgress.getWholeFileAppliedLength();
++    if (appliedTsFileLength >= 0L) {
++      if (wholeFile.length() > appliedTsFileLength) {
++        truncateTo(wholeFile, appliedTsFileLength);
++      }
++    } else if (wholeFile.length() > 0L) {
++      // A snapshot may have copied the first slice before its range record was durable; replay
++      // the task from offset 0 instead of keeping a possibly torn prefix.
++      truncateTo(wholeFile, 0L);
++    }
++
+     final File modsFile = ModificationFile.getExclusiveMods(wholeFile);
+     if (modsFile.isFile()) {
+       wholeFileModificationFile = new ModificationFile(modsFile, false);
++      wholeFileModsProgress = new LoadTsFileProgress(modsFile);
++      wholeFileModsProgress.readAllRecordsRepairingTornTail();
++      final long appliedModsLength = wholeFileModsProgress.getWholeFileAppliedLength();
++      if (appliedModsLength >= 0L && modsFile.length() > appliedModsLength) {
++        truncateTo(modsFile, appliedModsLength);
++      }
+     }
+ 
+     if (new File(wholeFile.getAbsolutePath() + TsFileResource.RESOURCE_SUFFIX).isFile()) {
+@@ -1304,6 +1331,16 @@ final class TsFileWriterManager {
+               e);
+         }
+       }
++      if (wholeFileModsProgress != null) {
++        try {
++          deleteIfExistsWithRetry(wholeFileModsProgress.getProgressFile().toPath());
++        } catch (final IOException e) {
++          LOGGER.warn(
++              StorageEngineMessages.LOG_FAILED_TO_DELETE_ARG_3A7BD6FD,
++              wholeFileModsProgress.getProgressFile().getAbsolutePath(),
++              e);
++        }
++      }
+     }
+ 
+     for (final TsFilePrecalculatedChunkWriter writer : timePartition2Writer.values()) {
+@@ -1362,6 +1399,7 @@ final class TsFileWriterManager {
+     timePartition2ModificationFile.clear();
+     wholeFile = null;
+     wholeFileModificationFile = null;
++    wholeFileModsProgress = null;
+     wholeFileResource = null;
+     wholeFileProgress = null;
+     wholeFileTimePartition = null;
+@@ -1386,6 +1424,12 @@ final class TsFileWriterManager {
+     }
+   }
+ 
++  private static void truncateTo(final File file, final long length) throws IOException {
++    try (final FileChannel channel = FileChannel.open(file.toPath(), StandardOpenOption.WRITE)) {
++      channel.truncate(length);
++    }
++  }
++
+   private static void deleteIfExistsWithRetry(final Path path) throws IOException {
+     if (Files.exists(path)) {
+       RetryUtils.retryOnException(
+diff --git a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgressTest.java b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgressTest.java
+index 78a182654c7..4d9c26fa5af 100644
+--- a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgressTest.java
++++ b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgressTest.java
+@@ -84,6 +84,29 @@ public class LoadTsFileProgressTest {
+     Files.deleteIfExists(LoadTsFileProgress.progressFileFor(tsFile).toPath());
+   }
+ 
++  @Test
++  public void testWholeFileRangeKeepsTheContiguousAppliedLength() throws Exception {
++    final File tsFile = Files.createTempFile("load-progress-whole-file", ".tsfile").toFile();
++    try {
++      final LoadTsFileProgress progress = new LoadTsFileProgress(tsFile);
++      progress.recordWholeFileRange(0L, 3L, 1L);
++      progress.recordWholeFileRange(3L, 5L, 2L);
++      Assert.assertEquals(8L, progress.getWholeFileAppliedLength());
++
++      // A slice beyond the contiguous prefix does not extend the applied length.
++      progress.recordWholeFileRange(10L, 2L, 3L);
++      Assert.assertEquals(8L, progress.getWholeFileAppliedLength());
++
++      final LoadTsFileProgress recovered = new LoadTsFileProgress(tsFile);
++      recovered.readAllRecordsRepairingTornTail();
++      Assert.assertEquals(8L, recovered.getWholeFileAppliedLength());
++      Assert.assertEquals(3L, recovered.getLastRecordedSearchIndex());
++    } finally {
++      Files.deleteIfExists(tsFile.toPath());
++      Files.deleteIfExists(LoadTsFileProgress.progressFileFor(tsFile).toPath());
++    }
++  }
++
+   @Test
+   public void testAnEntryOfAnUnknownVersionIsSteppedOver() throws Exception {
+     final File tsFile = Files.createTempFile("load-progress-unknown", ".tsfile").toFile();
+diff --git a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/LoadTsFileSnapshotTest.java b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/LoadTsFileSnapshotTest.java
+index f78eb8ff244..b6667d35ed9 100644
+--- a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/LoadTsFileSnapshotTest.java
++++ b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/LoadTsFileSnapshotTest.java
+@@ -851,4 +851,17 @@ public class LoadTsFileSnapshotTest {
+     }
+     file.delete();
+   }
++
++  @Test
++  public void testRecordedLengthOfWholeFileRange() throws Exception {
++    final File staged = Files.createTempFile("snapshot-whole-file", ".tsfile").toFile();
++    try {
++      final LoadTsFileProgress progress = new LoadTsFileProgress(staged);
++      progress.recordWholeFileRange(0L, 5L, 1L);
++      assertEquals(5L, LoadTsFileSnapshot.recordedLengthOf(staged));
++    } finally {
++      Files.deleteIfExists(staged.toPath());
++      Files.deleteIfExists(LoadTsFileProgress.progressFileFor(staged).toPath());
++    }
++  }
+ }
+diff --git a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManagerWholeFileTest.java b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManagerWholeFileTest.java
+index 7181108a266..41dfc4cfc9e 100644
+--- a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManagerWholeFileTest.java
++++ b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManagerWholeFileTest.java
+@@ -73,6 +73,9 @@ public class TsFileWriterManagerWholeFileTest {
+     Assert.assertTrue(staged.isFile());
+     Assert.assertArrayEquals(source, Files.readAllBytes(staged.toPath()));
+     Assert.assertTrue(writerManager.hasStagedData());
++    final LoadTsFileProgress progress = new LoadTsFileProgress(staged);
++    progress.readAllRecordsRepairingTornTail();
++    Assert.assertEquals(source.length, progress.getWholeFileAppliedLength());
+   }
+ 
+   @Test

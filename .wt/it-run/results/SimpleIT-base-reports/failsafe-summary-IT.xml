@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<failsafe-summary xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/failsafe-summary.xsd" result="255" timeout="false">
+    <completed>3305</completed>
+    <errors>0</errors>
+    <failures>3</failures>
+    <skipped>81</skipped>
+    <failureMessage xsi:nil="true"/>
+</failsafe-summary>

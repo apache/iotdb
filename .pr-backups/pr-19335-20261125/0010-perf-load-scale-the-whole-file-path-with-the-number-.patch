@@ -1,0 +1,107 @@
+From 1c4f6af6069c2680d557f39f4ad84f42de6c00ce Mon Sep 17 00:00:00 2001
+From: luoluoyuyu <zhenyu@apache.org>
+Date: Mon, 23 Nov 2026 12:01:27 +0800
+Subject: [PATCH 10/11] perf(load): scale the whole-file path with the number
+ of slices
+
+- Extend the contiguous whole-file applied end incrementally instead of
+  sorting every range on each 4 MiB slice.
+- Hand a full slice's read buffer over without copying it again.
+- Do not force the staged whole file twice per piece; appendWholeFile
+  already forces the bytes before the range is recorded.
+- Retry a deferred chunk PREPARE only once every announced piece arrived,
+  instead of validating all partitions after each piece.
+---
+ .../load/TwoPhaseConsensusLoadStrategy.java   |  4 +++-
+ .../storageengine/load/LoadTsFileManager.java |  5 ++++
+ .../load/LoadTsFileProgress.java              | 23 ++++++++++++++++++-
+ .../load/TsFileWriterManager.java             |  4 +---
+ 4 files changed, 31 insertions(+), 5 deletions(-)
+
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/TwoPhaseConsensusLoadStrategy.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/TwoPhaseConsensusLoadStrategy.java
+index 80b5e2f1bb3..ccf1741f346 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/TwoPhaseConsensusLoadStrategy.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/TwoPhaseConsensusLoadStrategy.java
+@@ -473,7 +473,9 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
+                   DataNodeQueryMessages.PARSE_OR_SEND_TSFILE_S_ERROR, file.getAbsolutePath()));
+           return false;
+         }
+-        final byte[] payload = Arrays.copyOf(buffer.array(), read);
++        // The buffer is not reused: a full slice can hand its array over without a copy.
++        final byte[] payload =
++            read == expected ? buffer.array() : Arrays.copyOf(buffer.array(), read);
+         final LoadTsFilePieceNode pieceNode =
+             LoadTsFilePieceNode.wholeFilePiece(node.getPlanNodeId(), file, pieceIndex++);
+         pieceNode.addTsFileData(
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileManager.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileManager.java
+index b920134804d..47f4787088e 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileManager.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileManager.java
+@@ -536,6 +536,11 @@ public class LoadTsFileManager {
+     if (command == null || writerManager.isPrepared()) {
+       return;
+     }
++    if (!writerManager.isWholeFileTask() && !allPiecesApplied(progress)) {
++      // A chunk PREPARE validates every partition; retrying it for each missing piece would be
++      // quadratic. The last piece triggers it instead.
++      return;
++    }
+     final LoadTsFileConsensusNode node;
+     try {
+       node = deserializeTaskCommand(command);
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgress.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgress.java
+index 73d9f405e12..19043423834 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgress.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgress.java
+@@ -347,7 +347,7 @@ public class LoadTsFileProgress {
+       out.flush();
+     }
+     wholeFileRanges.add(new WholeFileRangeRecord(offset, length, searchIndex));
+-    recomputeWholeFileAppliedLength();
++    extendWholeFileAppliedLength(offset, length);
+   }
+ 
+   /**
+@@ -494,6 +494,27 @@ public class LoadTsFileProgress {
+     return wholeFileAppliedLength;
+   }
+ 
++  /**
++   * Extends the applied end for the common in-order slice. The old code sorted every range on each
++   * slice, which is quadratic for a file with thousands of 4 MiB slices; an out-of-order range
++   * still falls back to the full recomputation.
++   */
++  private void extendWholeFileAppliedLength(final long offset, final long length) {
++    if (wholeFileAppliedLength < 0L) {
++      if (offset == 0L) {
++        wholeFileAppliedLength = length;
++      } else {
++        recomputeWholeFileAppliedLength();
++      }
++      return;
++    }
++    if (offset <= wholeFileAppliedLength) {
++      wholeFileAppliedLength = Math.max(wholeFileAppliedLength, offset + length);
++      return;
++    }
++    recomputeWholeFileAppliedLength();
++  }
++
+   private void recomputeWholeFileAppliedLength() {
+     wholeFileRanges.sort(Comparator.comparingLong(WholeFileRangeRecord::offset));
+     long contiguousEnd = 0L;
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManager.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManager.java
+index 13e95f25c0e..62ac1cb7f5b 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManager.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManager.java
+@@ -297,9 +297,7 @@ final class TsFileWriterManager {
+       }
+       writeWholeFileData((WholeFileData) data);
+     }
+-    if (wholeFileChannel != null) {
+-      wholeFileChannel.force(false);
+-    }
++    // appendWholeFile already forces each slice's bytes before its range is recorded.
+     maybeSealWholeFileOnMarker();
+   }
+ 

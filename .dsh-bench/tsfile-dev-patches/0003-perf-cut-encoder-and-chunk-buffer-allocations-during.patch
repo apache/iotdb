@@ -1,0 +1,767 @@
+From 743d3c7ec184e1a7f5d8f24c2fad44af74cce9bf Mon Sep 17 00:00:00 2001
+From: luoluoyuyu <zhenyu@apache.org>
+Date: Thu, 19 Nov 2026 14:19:28 +0800
+Subject: [PATCH 3/6] perf: cut encoder and chunk buffer allocations during
+ page writes
+
+Avoid the per-value lambda in the dictionary encoder, buffer int RLE
+values and packed groups without boxing or per-group arrays, pre-size
+the page writer buffers, and grow the chunk page buffer once after the
+first page using the expected page count. Produced bytes are unchanged.
+---
+ .../encoding/encoder/DictionaryEncoder.java   |  18 +--
+ .../encoding/encoder/IntRleEncoder.java       | 106 +++++++++++++++---
+ .../encoding/encoder/LongRleEncoder.java      |  53 ++++++---
+ .../tsfile/encoding/encoder/RleEncoder.java   |  41 +++++--
+ .../write/chunk/AlignedChunkWriterImpl.java   |   8 ++
+ .../tsfile/write/chunk/ChunkWriterImpl.java   |  25 ++++-
+ .../tsfile/write/chunk/IChunkWriter.java      |   6 +
+ .../tsfile/write/chunk/TimeChunkWriter.java   |  22 ++++
+ .../tsfile/write/chunk/ValueChunkWriter.java  |  24 +++-
+ .../apache/tsfile/write/page/PageWriter.java  |  14 ++-
+ .../tsfile/write/page/TimePageWriter.java     |  10 +-
+ .../tsfile/write/page/ValuePageWriter.java    |  18 ++-
+ 12 files changed, 278 insertions(+), 67 deletions(-)
+
+diff --git a/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/DictionaryEncoder.java b/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/DictionaryEncoder.java
+index b1fc56ff..d1c69c27 100644
+--- a/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/DictionaryEncoder.java
++++ b/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/DictionaryEncoder.java
+@@ -62,14 +62,16 @@ public class DictionaryEncoder extends Encoder {
+ 
+   @Override
+   public void encode(Binary value, ByteArrayOutputStream out) {
+-    int i =
+-        entryIndex.computeIfAbsent(
+-            value,
+-            v -> {
+-              indexEntry.add(v);
+-              mapSize += v.getLength();
+-              return entryIndex.size();
+-            });
++    // Avoid computeIfAbsent: its capturing lambda is allocated on every call, which shows up as
++    // one of the largest allocation sites when encoding a TEXT column.
++    Integer i = entryIndex.get(value);
++    if (i == null) {
++      indexEntry.add(value);
++      mapSize += value.getLength();
++      // The index must be the size before inserting, matching the original 0-based indexes.
++      i = entryIndex.size();
++      entryIndex.put(value, i);
++    }
+     valuesEncoder.encode(i, out);
+   }
+ 
+diff --git a/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/IntRleEncoder.java b/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/IntRleEncoder.java
+index 4feac394..3cc13188 100644
+--- a/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/IntRleEncoder.java
++++ b/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/IntRleEncoder.java
+@@ -21,8 +21,12 @@ package org.apache.tsfile.encoding.encoder;
+ 
+ import org.apache.tsfile.common.conf.TSFileConfig;
+ import org.apache.tsfile.encoding.bitpacking.IntPacker;
++import org.apache.tsfile.i18n.Messages;
+ import org.apache.tsfile.utils.ReadWriteForEncodingUtils;
+ 
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++
+ import java.io.ByteArrayOutputStream;
+ import java.io.IOException;
+ import java.util.ArrayList;
+@@ -30,22 +34,43 @@ import java.util.ArrayList;
+ /** Encoder for int value using rle or bit-packing. */
+ public class IntRleEncoder extends RleEncoder<Integer> {
+ 
++  private static final Logger logger = LoggerFactory.getLogger(IntRleEncoder.class);
++
+   /** Packer for packing int values. */
+   private IntPacker packer;
+ 
+   /** Scratch array for packing one group, reused so each group does not allocate it. */
+   private final int[] packBuffer = new int[TSFileConfig.RLE_MIN_REPEATED_NUM];
+ 
++  /**
++   * Values buffered until {@link #flush(ByteArrayOutputStream)}. A primitive array avoids boxing
++   * every dictionary index (the dictionary encoder feeds one index per value).
++   */
++  private int[] intValues = new int[TSFileConfig.RLE_MIN_REPEATED_NUM * 4];
++
++  private int intValueCount;
++
++  /** Primitive mirror of {@code bufferedValues} so encoding an int never boxes it. */
++  private final int[] intBufferedValues = new int[TSFileConfig.RLE_MIN_REPEATED_NUM];
++
++  private int intPreValue;
++
+   public IntRleEncoder() {
+     super();
+     bufferedValues = new Integer[TSFileConfig.RLE_MIN_REPEATED_NUM];
+     preValue = 0;
++    // Kept non-null for RleEncoder.reset(); the values themselves are buffered in intValues.
+     values = new ArrayList<>();
+   }
+ 
+   @Override
+   public void encode(int value, ByteArrayOutputStream out) {
+-    values.add(value);
++    if (intValueCount == intValues.length) {
++      int[] grown = new int[intValues.length << 1];
++      System.arraycopy(intValues, 0, grown, 0, intValueCount);
++      intValues = grown;
++    }
++    intValues[intValueCount++] = value;
+   }
+ 
+   @Override
+@@ -66,18 +91,68 @@ public class IntRleEncoder extends RleEncoder<Integer> {
+   @Override
+   public void flush(ByteArrayOutputStream out) throws IOException {
+     // we get bit width after receiving all data
+-    this.bitWidth = ReadWriteForEncodingUtils.getIntMaxBitWidth(values);
++    this.bitWidth = getIntMaxBitWidth(intValues, intValueCount);
+     packer = new IntPacker(bitWidth);
+-    for (Integer value : values) {
+-      encodeValue(value);
++    for (int i = 0; i < intValueCount; i++) {
++      encodeIntValue(intValues[i]);
+     }
+     super.flush(out);
+   }
+ 
++  /** Primitive version of {@link RleEncoder#encodeValue(Comparable)} that avoids boxing. */
++  @SuppressWarnings("squid:S3776")
++  private void encodeIntValue(int value) {
++    if (!isBitWidthSaved) {
++      byteCache.write(bitWidth);
++      isBitWidthSaved = true;
++    }
++    if (value == intPreValue) {
++      repeatCount++;
++      if (repeatCount >= TSFileConfig.RLE_MIN_REPEATED_NUM
++          && repeatCount <= TSFileConfig.RLE_MAX_REPEATED_NUM) {
++        return;
++      } else if (repeatCount == TSFileConfig.RLE_MAX_REPEATED_NUM + 1) {
++        repeatCount = TSFileConfig.RLE_MAX_REPEATED_NUM;
++        try {
++          writeRleRun();
++        } catch (IOException e) {
++          logger.error(Messages.get("log.encoding.rle_full_rle_run_error"), repeatCount, e);
++        }
++        repeatCount = 1;
++        intPreValue = value;
++      }
++    } else {
++      if (repeatCount >= TSFileConfig.RLE_MIN_REPEATED_NUM) {
++        try {
++          writeRleRun();
++        } catch (IOException e) {
++          logger.error(Messages.get("log.encoding.rle_write_num_error"), repeatCount, e);
++        }
++      }
++      repeatCount = 1;
++      intPreValue = value;
++    }
++    intBufferedValues[numBufferedValues] = value;
++    numBufferedValues++;
++    if (numBufferedValues == TSFileConfig.RLE_MIN_REPEATED_NUM) {
++      writeOrAppendBitPackedRun();
++    }
++  }
++
++  private static int getIntMaxBitWidth(int[] values, int count) {
++    int max = 1;
++    for (int i = 0; i < count; i++) {
++      max = Math.max(max, Integer.SIZE - Integer.numberOfLeadingZeros(values[i]));
++    }
++    return max;
++  }
++
+   @Override
+   protected void reset() {
+     super.reset();
+     preValue = 0;
++    intPreValue = 0;
++    intValueCount = 0;
+   }
+ 
+   /** write bytes to an outputStream using rle format: [header][value]. */
+@@ -85,30 +160,28 @@ public class IntRleEncoder extends RleEncoder<Integer> {
+   protected void writeRleRun() throws IOException {
+     endPreviousBitPackedRun(TSFileConfig.RLE_MIN_REPEATED_NUM);
+     ReadWriteForEncodingUtils.writeUnsignedVarInt(repeatCount << 1, byteCache);
+-    ReadWriteForEncodingUtils.writeIntLittleEndianPaddedOnBitWidth(preValue, byteCache, bitWidth);
++    ReadWriteForEncodingUtils.writeIntLittleEndianPaddedOnBitWidth(
++        intPreValue, byteCache, bitWidth);
+     repeatCount = 0;
+     numBufferedValues = 0;
+   }
+ 
+   @Override
+   protected void clearBuffer() {
+-
+     for (int i = numBufferedValues; i < TSFileConfig.RLE_MIN_REPEATED_NUM; i++) {
+-      bufferedValues[i] = 0;
++      intBufferedValues[i] = 0;
+     }
+   }
+ 
+   @Override
+   protected void convertBuffer() {
+-    byte[] bytes = new byte[bitWidth];
+-
++    byte[] bytes = packScratch(bitWidth);
+     for (int i = 0; i < TSFileConfig.RLE_MIN_REPEATED_NUM; i++) {
+-      packBuffer[i] = bufferedValues[i];
++      packBuffer[i] = intBufferedValues[i];
+     }
+     packer.pack8Values(packBuffer, 0, bytes);
+-    // we'll not write bit-packing group to OutputStream immediately
+-    // we buffer them in list
+-    bytesBuffer.add(bytes);
++    // the packed group is appended to the reusable bit-packing buffer
++    appendBitPackedGroup(bytes, bitWidth);
+   }
+ 
+   @Override
+@@ -121,11 +194,8 @@ public class IntRleEncoder extends RleEncoder<Integer> {
+ 
+   @Override
+   public long getMaxByteSize() {
+-    if (values == null) {
+-      return 0;
+-    }
+     // try to calculate max value
+-    int groupNum = (values.size() / 8 + 1) / 63 + 1;
+-    return (long) 8 + groupNum * 5 + values.size() * 4;
++    int groupNum = (intValueCount / 8 + 1) / 63 + 1;
++    return (long) 8 + groupNum * 5 + (long) intValueCount * 4;
+   }
+ }
+diff --git a/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/LongRleEncoder.java b/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/LongRleEncoder.java
+index f9e9c557..5148a07a 100644
+--- a/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/LongRleEncoder.java
++++ b/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/LongRleEncoder.java
+@@ -33,17 +33,33 @@ public class LongRleEncoder extends RleEncoder<Long> {
+   /** Packer for packing long value. */
+   private LongPacker packer;
+ 
++  /** Scratch array for packing one group, reused so each group does not allocate it. */
++  private final long[] packBuffer = new long[TSFileConfig.RLE_MIN_REPEATED_NUM];
++
++  /**
++   * Values buffered until {@link #flush(ByteArrayOutputStream)}. A primitive array avoids boxing.
++   */
++  private long[] longValues = new long[TSFileConfig.RLE_MIN_REPEATED_NUM * 4];
++
++  private int longValueCount;
++
+   /** Constructor of LongRleEncoder. */
+   public LongRleEncoder() {
+     super();
+     bufferedValues = new Long[TSFileConfig.RLE_MIN_REPEATED_NUM];
+     preValue = (long) 0;
+-    values = new ArrayList<Long>();
++    // Kept non-null for RleEncoder.reset(); values are buffered in longValues.
++    values = new ArrayList<>();
+   }
+ 
+   @Override
+   public void encode(long value, ByteArrayOutputStream out) {
+-    values.add(value);
++    if (longValueCount == longValues.length) {
++      long[] grown = new long[longValues.length << 1];
++      System.arraycopy(longValues, 0, grown, 0, longValueCount);
++      longValues = grown;
++    }
++    longValues[longValueCount++] = value;
+   }
+ 
+   /**
+@@ -55,18 +71,27 @@ public class LongRleEncoder extends RleEncoder<Long> {
+   @Override
+   public void flush(ByteArrayOutputStream out) throws IOException {
+     // we get bit width after receiving all data
+-    this.bitWidth = ReadWriteForEncodingUtils.getLongMaxBitWidth(values);
++    this.bitWidth = getLongMaxBitWidth(longValues, longValueCount);
+     packer = new LongPacker(bitWidth);
+-    for (Long value : values) {
+-      encodeValue(value);
++    for (int i = 0; i < longValueCount; i++) {
++      encodeValue(longValues[i]);
+     }
+     super.flush(out);
+   }
+ 
++  private static int getLongMaxBitWidth(long[] values, int count) {
++    int max = 1;
++    for (int i = 0; i < count; i++) {
++      max = Math.max(max, Long.SIZE - Long.numberOfLeadingZeros(values[i]));
++    }
++    return max;
++  }
++
+   @Override
+   protected void reset() {
+     super.reset();
+     preValue = (long) 0;
++    longValueCount = 0;
+   }
+ 
+   /**
+@@ -92,15 +117,12 @@ public class LongRleEncoder extends RleEncoder<Long> {
+ 
+   @Override
+   protected void convertBuffer() {
+-    byte[] bytes = new byte[bitWidth];
+-    long[] tmpBuffer = new long[TSFileConfig.RLE_MIN_REPEATED_NUM];
++    byte[] bytes = packScratch(bitWidth);
+     for (int i = 0; i < TSFileConfig.RLE_MIN_REPEATED_NUM; i++) {
+-      tmpBuffer[i] = bufferedValues[i];
++      packBuffer[i] = bufferedValues[i];
+     }
+-    packer.pack8Values(tmpBuffer, 0, bytes);
+-    // we'll not write bit-packing group to OutputStream immediately
+-    // we buffer them in list
+-    bytesBuffer.add(bytes);
++    packer.pack8Values(packBuffer, 0, bytes);
++    appendBitPackedGroup(bytes, bitWidth);
+   }
+ 
+   @Override
+@@ -112,11 +134,8 @@ public class LongRleEncoder extends RleEncoder<Long> {
+ 
+   @Override
+   public long getMaxByteSize() {
+-    if (values == null) {
+-      return 0;
+-    }
+     // try to calculate max value
+-    int groupNum = (values.size() / 8 + 1) / 63 + 1;
+-    return (long) 8 + groupNum * 5 + values.size() * 8;
++    int groupNum = (longValueCount / 8 + 1) / 63 + 1;
++    return (long) 8 + groupNum * 5 + (long) longValueCount * 8;
+   }
+ }
+diff --git a/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/RleEncoder.java b/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/RleEncoder.java
+index f3a8be7c..4872361f 100644
+--- a/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/RleEncoder.java
++++ b/java/tsfile/src/main/java/org/apache/tsfile/encoding/encoder/RleEncoder.java
+@@ -25,6 +25,7 @@ import org.apache.tsfile.exception.encoding.TsFileEncodingException;
+ import org.apache.tsfile.file.metadata.enums.TSEncoding;
+ import org.apache.tsfile.i18n.Messages;
+ import org.apache.tsfile.utils.Binary;
++import org.apache.tsfile.utils.PublicBAOS;
+ import org.apache.tsfile.utils.ReadWriteForEncodingUtils;
+ 
+ import org.slf4j.Logger;
+@@ -33,7 +34,6 @@ import org.slf4j.LoggerFactory;
+ import java.io.ByteArrayOutputStream;
+ import java.io.IOException;
+ import java.math.BigDecimal;
+-import java.util.ArrayList;
+ import java.util.List;
+ 
+ /**
+@@ -78,10 +78,13 @@ public abstract class RleEncoder<T extends Comparable<T>> extends Encoder {
+   protected int numBufferedValues;
+ 
+   /**
+-   * we will write all bytes using bit-packing to OutputStream once. Before that, all bytes are
+-   * saved in list.
++   * Buffers the packed bytes of the current bit-packing run. It is reused across pages so that
++   * packing a group does not allocate a new byte array per group.
+    */
+-  protected List<byte[]> bytesBuffer;
++  protected PublicBAOS bitPackedBuffer;
++
++  /** Scratch array for packing one group of {@code RLE_MIN_REPEATED_NUM} values. */
++  private byte[] packScratch = new byte[32];
+ 
+   /** flag which indicate encoding mode false -- rle true -- bit-packing. */
+   protected boolean isBitPackRun;
+@@ -102,7 +105,7 @@ public abstract class RleEncoder<T extends Comparable<T>> extends Encoder {
+   /** constructor. */
+   protected RleEncoder() {
+     super(TSEncoding.RLE);
+-    bytesBuffer = new ArrayList<>();
++    bitPackedBuffer = new PublicBAOS();
+     isBitPackRun = false;
+     isBitWidthSaved = false;
+     byteCache = new ByteArrayOutputStream();
+@@ -112,7 +115,7 @@ public abstract class RleEncoder<T extends Comparable<T>> extends Encoder {
+     numBufferedValues = 0;
+     repeatCount = 0;
+     bitPackedGroupCount = 0;
+-    bytesBuffer.clear();
++    bitPackedBuffer.reset();
+     isBitPackRun = false;
+     isBitWidthSaved = false;
+     byteCache.reset();
+@@ -183,8 +186,8 @@ public abstract class RleEncoder<T extends Comparable<T>> extends Encoder {
+ 
+   /**
+    * End a bit-packing run write all bit-packing group to OutputStream bit-packing format: {@code
+-   * [header][lastBitPackedNum][bit-packing group]+ [bit-packing group]+ are saved in List<byte[]>
+-   * bytesBuffer }.
++   * [header][lastBitPackedNum][bit-packing group]+ [bit-packing group]+ are appended to the reusable
++   * bit-packing buffer.
+    *
+    * @param lastBitPackedNum - in last bit-packing group, it may have useful values less than 8.
+    *     This param indicates how many values are useful
+@@ -196,14 +199,28 @@ public abstract class RleEncoder<T extends Comparable<T>> extends Encoder {
+     byte bitPackHeader = (byte) ((bitPackedGroupCount << 1) | 1);
+     byteCache.write(bitPackHeader);
+     byteCache.write(lastBitPackedNum);
+-    for (byte[] bytes : bytesBuffer) {
+-      byteCache.write(bytes, 0, bytes.length);
+-    }
+-    bytesBuffer.clear();
++    byteCache.write(bitPackedBuffer.getBuf(), 0, bitPackedBuffer.size());
++    bitPackedBuffer.reset();
+     isBitPackRun = false;
+     bitPackedGroupCount = 0;
+   }
+ 
++  /**
++   * Returns a scratch array with at least {@code length} bytes for packing one group, then appends
++   * the packed bytes to the current bit-packing run.
++   */
++  protected byte[] packScratch(int length) {
++    if (packScratch.length < length) {
++      packScratch = new byte[length];
++    }
++    return packScratch;
++  }
++
++  /** Appends one packed group to the current bit-packing run. */
++  protected void appendBitPackedGroup(byte[] bytes, int length) {
++    bitPackedBuffer.write(bytes, 0, length);
++  }
++
+   /**
+    * Encode T value using rle or bit-packing. It may not write to OutputStream immediately
+    *
+diff --git a/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/AlignedChunkWriterImpl.java b/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/AlignedChunkWriterImpl.java
+index ecdf1415..71143ded 100644
+--- a/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/AlignedChunkWriterImpl.java
++++ b/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/AlignedChunkWriterImpl.java
+@@ -481,6 +481,14 @@ public class AlignedChunkWriterImpl implements IChunkWriter {
+     valueChunkWriterList.get(valueIndex).sealCurrentPage();
+   }
+ 
++  @Override
++  public void setExpectedPageCount(int expectedPageCount) {
++    timeChunkWriter.setExpectedPageCount(expectedPageCount);
++    for (ValueChunkWriter valueChunkWriter : valueChunkWriterList) {
++      valueChunkWriter.setExpectedPageCount(expectedPageCount);
++    }
++  }
++
+   @Override
+   public void clearPageWriter() {
+     timeChunkWriter.clearPageWriter();
+diff --git a/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/ChunkWriterImpl.java b/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/ChunkWriterImpl.java
+index f312a071..c3127406 100644
+--- a/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/ChunkWriterImpl.java
++++ b/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/ChunkWriterImpl.java
+@@ -58,7 +58,10 @@ public class ChunkWriterImpl implements IChunkWriter {
+   private long chunkOrdinal = -1;
+ 
+   /** all pages of this chunk. */
+-  private final PublicBAOS pageBuffer;
++  private PublicBAOS pageBuffer;
++
++  /** Expected number of pages of the next chunk, used to size the chunk buffer once. */
++  private int expectedPageCount;
+ 
+   private int numOfPages;
+ 
+@@ -347,6 +350,9 @@ public class ChunkWriterImpl implements IChunkWriter {
+         pageWriter.writePageHeaderAndDataIntoBuff(pageBuffer, false, numOfPages);
+       }
+ 
++      if (numOfPages == 0) {
++        growPageBufferAfterFirstPage();
++      }
+       // update statistics of this chunk
+       numOfPages++;
+       this.statistics.mergeStatistics(pageWriter.getStatistics());
+@@ -419,6 +425,23 @@ public class ChunkWriterImpl implements IChunkWriter {
+     pageWriter = null;
+   }
+ 
++  @Override
++  public void setExpectedPageCount(int expectedPageCount) {
++    this.expectedPageCount = expectedPageCount;
++  }
++
++  private void growPageBufferAfterFirstPage() {
++    if (expectedPageCount <= 1 || pageBuffer.size() == 0) {
++      return;
++    }
++    long capacity = (long) pageBuffer.size() * expectedPageCount;
++    if (capacity > pageBuffer.getBuf().length && capacity < Integer.MAX_VALUE) {
++      PublicBAOS grown = new PublicBAOS((int) capacity);
++      grown.write(pageBuffer.getBuf(), 0, pageBuffer.size());
++      pageBuffer = grown;
++    }
++  }
++
+   @Override
+   public boolean checkIsUnsealedPageOverThreshold(
+       long size, long pointNum, boolean returnTrueIfPageEmpty) {
+diff --git a/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/IChunkWriter.java b/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/IChunkWriter.java
+index 4a198841..404546e0 100644
+--- a/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/IChunkWriter.java
++++ b/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/IChunkWriter.java
+@@ -54,6 +54,12 @@ public interface IChunkWriter {
+   /** set the current pageWriter to null, friendly for gc */
+   void clearPageWriter();
+ 
++  /**
++   * Gives the writer the expected number of pages of the next chunk. Writers may use it to grow the
++   * chunk buffer once after the first page instead of doubling it repeatedly.
++   */
++  default void setExpectedPageCount(int expectedPageCount) {}
++
+   /**
+    * used for compaction to check whether the chunk is over threshold or not. Return true if there
+    * is no unsealed chunk.
+diff --git a/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/TimeChunkWriter.java b/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/TimeChunkWriter.java
+index c91f943f..62d8b1cf 100644
+--- a/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/TimeChunkWriter.java
++++ b/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/TimeChunkWriter.java
+@@ -62,6 +62,9 @@ public class TimeChunkWriter {
+   /** all pages of this chunk. */
+   private PublicBAOS pageBuffer;
+ 
++  /** Expected number of pages of the next chunk, used to size the chunk buffer once. */
++  private int expectedPageCount;
++
+   private int numOfPages;
+ 
+   /** write data into current page */
+@@ -209,6 +212,9 @@ public class TimeChunkWriter {
+         pageWriter.writePageHeaderAndDataIntoBuff(pageBuffer, false, numOfPages);
+       }
+ 
++      if (numOfPages == 0) {
++        growPageBufferAfterFirstPage();
++      }
+       // update statistics of this chunk
+       numOfPages++;
+       this.statistics.mergeStatistics(pageWriter.getStatistics());
+@@ -316,6 +322,22 @@ public class TimeChunkWriter {
+     pageWriter = null;
+   }
+ 
++  public void setExpectedPageCount(int expectedPageCount) {
++    this.expectedPageCount = expectedPageCount;
++  }
++
++  private void growPageBufferAfterFirstPage() {
++    if (expectedPageCount <= 1 || pageBuffer.size() == 0) {
++      return;
++    }
++    long capacity = (long) pageBuffer.size() * expectedPageCount;
++    if (capacity > pageBuffer.getBuf().length && capacity < Integer.MAX_VALUE) {
++      PublicBAOS grown = new PublicBAOS((int) capacity);
++      grown.write(pageBuffer.getBuf(), 0, pageBuffer.size());
++      pageBuffer = grown;
++    }
++  }
++
+   public int getNumOfPages() {
+     return numOfPages;
+   }
+diff --git a/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/ValueChunkWriter.java b/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/ValueChunkWriter.java
+index c075262b..438cb165 100644
+--- a/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/ValueChunkWriter.java
++++ b/java/tsfile/src/main/java/org/apache/tsfile/write/chunk/ValueChunkWriter.java
+@@ -64,7 +64,10 @@ public class ValueChunkWriter {
+   private long chunkOrdinal = -1;
+ 
+   /** all pages of this chunk. */
+-  private final PublicBAOS pageBuffer;
++  private PublicBAOS pageBuffer;
++
++  /** Expected number of pages of the next chunk, used to size the chunk buffer once. */
++  private int expectedPageCount;
+ 
+   private int numOfPages;
+ 
+@@ -241,6 +244,9 @@ public class ValueChunkWriter {
+         pageWriter.writePageHeaderAndDataIntoBuff(pageBuffer, false, numOfPages);
+       }
+ 
++      if (numOfPages == 0) {
++        growPageBufferAfterFirstPage();
++      }
+       // update statistics of this chunk
+       numOfPages++;
+       this.statistics.mergeStatistics(pageWriter.getStatistics());
+@@ -408,6 +414,22 @@ public class ValueChunkWriter {
+     pageWriter = null;
+   }
+ 
++  public void setExpectedPageCount(int expectedPageCount) {
++    this.expectedPageCount = expectedPageCount;
++  }
++
++  private void growPageBufferAfterFirstPage() {
++    if (expectedPageCount <= 1 || pageBuffer.size() == 0) {
++      return;
++    }
++    long capacity = (long) pageBuffer.size() * expectedPageCount;
++    if (capacity > pageBuffer.getBuf().length && capacity < Integer.MAX_VALUE) {
++      PublicBAOS grown = new PublicBAOS((int) capacity);
++      grown.write(pageBuffer.getBuf(), 0, pageBuffer.size());
++      pageBuffer = grown;
++    }
++  }
++
+   public int getNumOfPages() {
+     return numOfPages;
+   }
+diff --git a/java/tsfile/src/main/java/org/apache/tsfile/write/page/PageWriter.java b/java/tsfile/src/main/java/org/apache/tsfile/write/page/PageWriter.java
+index db145b61..0108e162 100644
+--- a/java/tsfile/src/main/java/org/apache/tsfile/write/page/PageWriter.java
++++ b/java/tsfile/src/main/java/org/apache/tsfile/write/page/PageWriter.java
+@@ -18,6 +18,7 @@
+  */
+ package org.apache.tsfile.write.page;
+ 
++import org.apache.tsfile.common.conf.TSFileDescriptor;
+ import org.apache.tsfile.compress.ICompressor;
+ import org.apache.tsfile.encoding.encoder.Encoder;
+ import org.apache.tsfile.encrypt.EncryptParameter;
+@@ -78,8 +79,8 @@ public class PageWriter {
+   }
+ 
+   private PageWriter(Encoder timeEncoder, Encoder valueEncoder) {
+-    this.timeOut = new PublicBAOS();
+-    this.valueOut = new PublicBAOS();
++    this.timeOut = new PublicBAOS(bufferCapacity());
++    this.valueOut = new PublicBAOS(bufferCapacity());
+     this.timeEncoder = timeEncoder;
+     this.valueEncoder = valueEncoder;
+     this.encryptParam = EncryptUtils.getEncryptParameter();
+@@ -96,13 +97,18 @@ public class PageWriter {
+   }
+ 
+   private PageWriter(Encoder timeEncoder, Encoder valueEncoder, EncryptParameter encryptParam) {
+-    this.timeOut = new PublicBAOS();
+-    this.valueOut = new PublicBAOS();
++    this.timeOut = new PublicBAOS(bufferCapacity());
++    this.valueOut = new PublicBAOS(bufferCapacity());
+     this.timeEncoder = timeEncoder;
+     this.valueEncoder = valueEncoder;
+     this.encryptParam = encryptParam;
+   }
+ 
++  /** Initial capacity for the time and value buffers; avoids repeated growth for the first page. */
++  private static int bufferCapacity() {
++    return Math.max(1024, TSFileDescriptor.getInstance().getConfig().getPageSizeInByte() / 2);
++  }
++
+   /** write a time value pair into encoder */
+   public void write(long time, boolean value) {
+     timeEncoder.encode(time, timeOut);
+diff --git a/java/tsfile/src/main/java/org/apache/tsfile/write/page/TimePageWriter.java b/java/tsfile/src/main/java/org/apache/tsfile/write/page/TimePageWriter.java
+index 2a34a229..694e688b 100644
+--- a/java/tsfile/src/main/java/org/apache/tsfile/write/page/TimePageWriter.java
++++ b/java/tsfile/src/main/java/org/apache/tsfile/write/page/TimePageWriter.java
+@@ -18,6 +18,7 @@
+  */
+ package org.apache.tsfile.write.page;
+ 
++import org.apache.tsfile.common.conf.TSFileDescriptor;
+ import org.apache.tsfile.compress.ICompressor;
+ import org.apache.tsfile.encoding.encoder.Encoder;
+ import org.apache.tsfile.encrypt.EncryptParameter;
+@@ -60,7 +61,7 @@ public class TimePageWriter {
+   private TimeStatistics statistics;
+ 
+   public TimePageWriter(Encoder timeEncoder, ICompressor compressor) {
+-    this.timeOut = new PublicBAOS();
++    this.timeOut = new PublicBAOS(timeBufferCapacity());
+     this.timeEncoder = timeEncoder;
+     this.statistics = new TimeStatistics();
+     this.compressor = compressor;
+@@ -69,13 +70,18 @@ public class TimePageWriter {
+ 
+   public TimePageWriter(
+       Encoder timeEncoder, ICompressor compressor, EncryptParameter encryptParam) {
+-    this.timeOut = new PublicBAOS();
++    this.timeOut = new PublicBAOS(timeBufferCapacity());
+     this.timeEncoder = timeEncoder;
+     this.statistics = new TimeStatistics();
+     this.compressor = compressor;
+     this.encryptParam = encryptParam;
+   }
+ 
++  private static int timeBufferCapacity() {
++    return Math.max(
++        1024, TSFileDescriptor.getInstance().getConfig().getMaxNumberOfPointsInPage() * 2);
++  }
++
+   /** write a time into encoder */
+   public void write(long time) {
+     timeEncoder.encode(time, timeOut);
+diff --git a/java/tsfile/src/main/java/org/apache/tsfile/write/page/ValuePageWriter.java b/java/tsfile/src/main/java/org/apache/tsfile/write/page/ValuePageWriter.java
+index 84ca4cf4..542330a5 100644
+--- a/java/tsfile/src/main/java/org/apache/tsfile/write/page/ValuePageWriter.java
++++ b/java/tsfile/src/main/java/org/apache/tsfile/write/page/ValuePageWriter.java
+@@ -18,6 +18,7 @@
+  */
+ package org.apache.tsfile.write.page;
+ 
++import org.apache.tsfile.common.conf.TSFileDescriptor;
+ import org.apache.tsfile.compress.ICompressor;
+ import org.apache.tsfile.encoding.encoder.Encoder;
+ import org.apache.tsfile.encrypt.EncryptParameter;
+@@ -73,10 +74,10 @@ public class ValuePageWriter {
+   private static final byte[] NULL_BITMAP_BATCH = new byte[1024];
+ 
+   public ValuePageWriter(Encoder valueEncoder, ICompressor compressor, TSDataType dataType) {
+-    this.valueOut = new PublicBAOS();
++    this.valueOut = new PublicBAOS(valueBufferCapacity());
+     this.bitmap = 0;
+     this.size = 0;
+-    this.bitmapOut = new PublicBAOS();
++    this.bitmapOut = new PublicBAOS(bitmapBufferCapacity());
+     this.valueEncoder = valueEncoder;
+     this.statistics = Statistics.getStatsByType(dataType);
+     this.compressor = compressor;
+@@ -88,16 +89,25 @@ public class ValuePageWriter {
+       ICompressor compressor,
+       TSDataType dataType,
+       EncryptParameter encryptParam) {
+-    this.valueOut = new PublicBAOS();
++    this.valueOut = new PublicBAOS(valueBufferCapacity());
+     this.bitmap = 0;
+     this.size = 0;
+-    this.bitmapOut = new PublicBAOS();
++    this.bitmapOut = new PublicBAOS(bitmapBufferCapacity());
+     this.valueEncoder = valueEncoder;
+     this.statistics = Statistics.getStatsByType(dataType);
+     this.compressor = compressor;
+     this.encryptParam = encryptParam;
+   }
+ 
++  private static int valueBufferCapacity() {
++    return Math.max(1024, TSFileDescriptor.getInstance().getConfig().getPageSizeInByte());
++  }
++
++  private static int bitmapBufferCapacity() {
++    return Math.max(
++        16, TSFileDescriptor.getInstance().getConfig().getMaxNumberOfPointsInPage() / 8 + 8);
++  }
++
+   /** write a time value pair into encoder */
+   public void write(long time, boolean value, boolean isNull) {
+     setBit(isNull);
+-- 
+2.50.1 (Apple Git-155)
+

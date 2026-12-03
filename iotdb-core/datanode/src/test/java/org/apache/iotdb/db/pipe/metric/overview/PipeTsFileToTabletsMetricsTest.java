@@ -49,6 +49,7 @@ import java.io.File;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -467,8 +468,8 @@ public class PipeTsFileToTabletsMetricsTest {
       final Object value = field.get(metrics);
       if (value instanceof Map) {
         ((Map<Object, Object>) value).clear();
-      } else if (value instanceof java.util.Collection) {
-        ((java.util.Collection<Object>) value).clear();
+      } else if (value instanceof Collection) {
+        ((Collection<Object>) value).clear();
       }
     }
   }

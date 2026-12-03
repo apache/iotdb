@@ -1,0 +1,480 @@
+From ba5482af54e47d7613b01f73bb8a9d3c58dc0d39 Mon Sep 17 00:00:00 2001
+From: luoluoyuyu <zhenyu@apache.org>
+Date: Mon, 23 Nov 2026 10:39:08 +0800
+Subject: [PATCH 07/11] fix(load): dispatch whole-file deletions and recover
+ from durable ranges
+
+- Send the deletion sidecar as DeletionData pieces after the TsFile slices:
+  dispatchWholeFileDeletions existed but was never called, so a whole-file
+  load silently dropped its deletions.
+- Record every applied whole-file slice in LoadTsFileProgress and skip a
+  retried range that the applied prefix already covers.
+- Truncate the staged TsFile and its .mods sidecar to the durable applied
+  end on recovery; trust a PREPAREd resource only when the sealed length
+  still matches the source length.
+- Validate the durable whole-file length at PREPARE so bytes appended
+  without a progress record are never imported.
+- Add unit tests for range dedup, torn TsFile/mod recovery, and the
+  prepared-staging case, plus a cluster IT for whole-file deletions.
+---
+ .../iotdb/db/it/IoTDBLoadTsFileClusterIT.java | 66 +++++++++++++++++
+ .../iotdb/db/i18n/StorageEngineMessages.java  |  7 +-
+ .../iotdb/db/i18n/StorageEngineMessages.java  |  7 +-
+ .../load/TwoPhaseConsensusLoadStrategy.java   | 11 +--
+ .../load/LoadTsFileProgress.java              | 12 +++-
+ .../load/LoadTsFileSnapshot.java              |  6 +-
+ .../load/TsFileWriterManager.java             | 60 ++++++++++++----
+ .../load/LoadTsFileProgressTest.java          | 20 ++++++
+ .../TsFileWriterManagerWholeFileTest.java     | 70 ++++++++++++++++++-
+ 9 files changed, 230 insertions(+), 29 deletions(-)
+
+diff --git a/integration-test/src/test/java/org/apache/iotdb/db/it/IoTDBLoadTsFileClusterIT.java b/integration-test/src/test/java/org/apache/iotdb/db/it/IoTDBLoadTsFileClusterIT.java
+index e85ee0c7be7..b2eacd23cdf 100644
+--- a/integration-test/src/test/java/org/apache/iotdb/db/it/IoTDBLoadTsFileClusterIT.java
++++ b/integration-test/src/test/java/org/apache/iotdb/db/it/IoTDBLoadTsFileClusterIT.java
+@@ -269,6 +269,72 @@ public class IoTDBLoadTsFileClusterIT {
+     awaitAllReplicasHaveData();
+   }
+ 
++  /**
++   * The deletion sidecar of a whole-file task travels in the same transaction as the TsFile slices.
++   * Every replica must apply it, so a deleted point cannot come back through the whole-file path.
++   */
++  @Test
++  public void testLoadWholeTsFileWithDeletionsIntoSingleRegion() throws Exception {
++    final File file = new File(tmpDir, "load-cluster-whole-file-deletions.tsfile");
++    final String device = DEVICES.get(0);
++    final String measurement = MEASUREMENTS.get(0);
++    final int pointCount = 10;
++    try (final TsFileWriter writer = new TsFileWriter(file)) {
++      final List<IMeasurementSchema> schemas =
++          Arrays.asList(new MeasurementSchema(measurement, TSDataType.INT64, TSEncoding.PLAIN));
++      writer.registerTimeseries(new Path(device), schemas);
++      final Tablet tablet = new Tablet(device, schemas);
++      for (int row = 0; row < pointCount; row++) {
++        // One time partition: the whole-file path is the one under test.
++        tablet.addTimestamp(row, row + 1L);
++        tablet.addValue(row, 0, (long) row);
++      }
++      writer.writeTree(tablet);
++    }
++    final TsFileResource resource = new TsFileResource(file);
++    final IDeviceID deviceId = IDeviceID.Factory.DEFAULT_FACTORY.create(device);
++    resource.updateStartTime(deviceId, 1L);
++    resource.updateEndTime(deviceId, pointCount);
++    resource.serialize();
++    try (final ModificationFile mods = resource.getExclusiveModFile()) {
++      // Delete timestamp 2 (value 1).
++      mods.write(new TreeDeletionEntry(new MeasurementPath(device + "." + measurement), 2L, 2L));
++    }
++
++    try (final Connection connection = EnvFactory.getEnv().getConnection();
++        final Statement statement = connection.createStatement()) {
++      createDatabaseAndSchema(statement);
++      statement.execute("load \"" + tmpDir.getAbsolutePath() + "\"");
++    }
++    awaitAllReplicasHaveData();
++
++    for (int dataNodeIndex = 0; dataNodeIndex < DATA_NODE_NUM; dataNodeIndex++) {
++      try (final Connection connection =
++              DriverManager.getConnection(
++                  Config.IOTDB_URL_PREFIX
++                      + EnvFactory.getEnv().getDataNodeWrapper(dataNodeIndex).getIpAndPortString(),
++                  SessionConfig.DEFAULT_USER,
++                  SessionConfig.DEFAULT_PASSWORD);
++          final Statement statement = connection.createStatement();
++          final ResultSet rows =
++              statement.executeQuery("select " + measurement + " from " + device)) {
++        long expectedValue = 0L;
++        while (rows.next()) {
++          if (expectedValue == 1L) {
++            // Timestamp 2 was deleted; the next visible point is value 2.
++            expectedValue = 2L;
++          }
++          Assert.assertEquals(
++              "DataNode " + dataNodeIndex + " did not apply the whole-file deletion",
++              expectedValue,
++              rows.getLong(1));
++          expectedValue++;
++        }
++        Assert.assertEquals(pointCount, expectedValue);
++      }
++    }
++  }
++
+   /** Four concurrent LOADs on separate time partitions must expose their combined point count. */
+   @Test
+   public void testLoadConcurrently() throws Exception {
+diff --git a/iotdb-core/datanode/src/main/i18n/en/org/apache/iotdb/db/i18n/StorageEngineMessages.java b/iotdb-core/datanode/src/main/i18n/en/org/apache/iotdb/db/i18n/StorageEngineMessages.java
+index d8699c8144a..c4898cf6542 100644
+--- a/iotdb-core/datanode/src/main/i18n/en/org/apache/iotdb/db/i18n/StorageEngineMessages.java
++++ b/iotdb-core/datanode/src/main/i18n/en/org/apache/iotdb/db/i18n/StorageEngineMessages.java
+@@ -1928,7 +1928,6 @@ public final class StorageEngineMessages {
+   public static final String EXCEPTION_WHOLE_FILE_SLICE_TIME_PARTITION_IS_MISSING_4EE30E24 =
+       "Whole-file slice time partition is missing.";
+ 
+-
+   public static final String EXCEPTION_WHOLE_FILE_SLICE_HAS_INVALID_PAYLOAD_LENGTH_D_0D04C9C1 =
+       "Whole-file slice has invalid payload length %d.";
+ 
+@@ -1947,9 +1946,6 @@ public final class StorageEngineMessages {
+   public static final String EXCEPTION_WHOLE_FILE_SLICE_SOURCE_LENGTH_D_TIME_PARTITION_D_DOES_NOT_MATCH_THE_STAGED_TASK_SOURCE_LENGTH_D_FCD90EBB =
+       "Whole-file slice (source length %d, time partition %d) does not match the staged task (source length %d).";
+ 
+-
+-
+-
+   public static final String EXCEPTION_WHOLE_FILE_SLICE_OFFSET_D_EXCEEDS_THE_STAGED_LENGTH_D_FOR_TASK_S_8E5B27C5 =
+       "Whole-file slice offset %d exceeds the staged length %d for task %s.";
+ 
+@@ -1959,4 +1955,7 @@ public final class StorageEngineMessages {
+   public static final String EXCEPTION_WHOLE_FILE_STAGING_LENGTH_D_DOES_NOT_MATCH_THE_EXPECTED_LENGTH_D_FOR_TASK_S_89AC32B6 =
+       "Whole-file staging length %d does not match the expected length %d for task %s.";
+ 
++  public static final String EXCEPTION_WHOLE_FILE_STAGING_HAS_ARG_DURABLE_BYTES_BUT_THE_FILE_IS_ARG_BYTES_LONG_FOR_TASK_ARG_42ACAE9E =
++      "Whole-file staging has %d durable bytes but the file is %d bytes long for task %s.";
++
+ }
+diff --git a/iotdb-core/datanode/src/main/i18n/zh/org/apache/iotdb/db/i18n/StorageEngineMessages.java b/iotdb-core/datanode/src/main/i18n/zh/org/apache/iotdb/db/i18n/StorageEngineMessages.java
+index 057231d10e7..a92cc7350e3 100644
+--- a/iotdb-core/datanode/src/main/i18n/zh/org/apache/iotdb/db/i18n/StorageEngineMessages.java
++++ b/iotdb-core/datanode/src/main/i18n/zh/org/apache/iotdb/db/i18n/StorageEngineMessages.java
+@@ -1830,7 +1830,6 @@ public final class StorageEngineMessages {
+   public static final String EXCEPTION_WHOLE_FILE_SLICE_TIME_PARTITION_IS_MISSING_4EE30E24 =
+       "Whole-file 切片缺少时间分区。";
+ 
+-
+   public static final String EXCEPTION_WHOLE_FILE_SLICE_HAS_INVALID_PAYLOAD_LENGTH_D_0D04C9C1 =
+       "Whole-file 切片的 payload 长度非法：%d。";
+ 
+@@ -1849,9 +1848,6 @@ public final class StorageEngineMessages {
+   public static final String EXCEPTION_WHOLE_FILE_SLICE_SOURCE_LENGTH_D_TIME_PARTITION_D_DOES_NOT_MATCH_THE_STAGED_TASK_SOURCE_LENGTH_D_FCD90EBB =
+       "Whole-file 切片（source length %d，time partition %d）与已 staging 的任务（source length %d）不匹配。";
+ 
+-
+-
+-
+   public static final String EXCEPTION_WHOLE_FILE_SLICE_OFFSET_D_EXCEEDS_THE_STAGED_LENGTH_D_FOR_TASK_S_8E5B27C5 =
+       "Whole-file 切片 offset %d 超过已 staging 的长度 %d（任务 %s）。";
+ 
+@@ -1861,4 +1857,7 @@ public final class StorageEngineMessages {
+   public static final String EXCEPTION_WHOLE_FILE_STAGING_LENGTH_D_DOES_NOT_MATCH_THE_EXPECTED_LENGTH_D_FOR_TASK_S_89AC32B6 =
+       "Whole-file staging 长度 %d 与期望长度 %d 不匹配（任务 %s）。";
+ 
++  public static final String EXCEPTION_WHOLE_FILE_STAGING_HAS_ARG_DURABLE_BYTES_BUT_THE_FILE_IS_ARG_BYTES_LONG_FOR_TASK_ARG_42ACAE9E =
++      "Whole-file staging 只有 %d 个已持久化字节，但文件长度为 %d 字节（任务 %s）。";
++
+ }
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/TwoPhaseConsensusLoadStrategy.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/TwoPhaseConsensusLoadStrategy.java
+index 80488837d7d..80b5e2f1bb3 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/TwoPhaseConsensusLoadStrategy.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/queryengine/plan/scheduler/load/TwoPhaseConsensusLoadStrategy.java
+@@ -394,7 +394,11 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
+         .computeIfAbsent(regionId, ignored -> new HashMap<>())
+         .put(timePartitionSlot, sourceLength);
+ 
+-    return dispatchWholeFileSlices(sourceFile, sourceLength, timePartitionSlot, replicaSet, node);
++    // The TsFile slices must arrive first: the receiver creates the whole-file staging from the
++    // first slice, and a deletion piece cannot be staged before that file exists. Both kinds are
++    // part of the same two-phase transaction, so PREPARE still validates the complete result.
++    return dispatchWholeFileSlices(sourceFile, sourceLength, timePartitionSlot, replicaSet, node)
++        && dispatchWholeFileDeletions(sourceFile, replicaSet, node);
+   }
+ 
+   /** How many deletion bytes one PIECE carries; the mods themselves are usually small. */
+@@ -406,10 +410,7 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
+    * whole-file bytes and {@code loadNewTsFile} applies them on COMMIT.
+    */
+   private boolean dispatchWholeFileDeletions(
+-      final File sourceFile,
+-      final TTimePartitionSlot timePartitionSlot,
+-      final TRegionReplicaSet replicaSet,
+-      final LoadSingleTsFileNode node) {
++      final File sourceFile, final TRegionReplicaSet replicaSet, final LoadSingleTsFileNode node) {
+     final List<ModEntry> deletions;
+     try {
+       deletions = ModificationFile.readAllModifications(sourceFile, true);
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgress.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgress.java
+index ae638d683a5..7930bf36bdd 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgress.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgress.java
+@@ -274,9 +274,20 @@ public class LoadTsFileProgress {
+    * Appends one applied whole-file range. Unlike a chunk record this has no device or chunk
+    * metadata: the receiver only needs to know which bytes of the staged file are durable, both for
+    * snapshot catch-up and for recovery.
++   *
++   * <p>A range that is already covered by the contiguous applied prefix is not recorded again: a
++   * retried slice carries the same offset, and appending its range a second time would only grow
++   * the progress file without moving the applied end.
+    */
+   public void recordWholeFileRange(final long offset, final long length, final long searchIndex)
+       throws IOException {
++    lastRecordedSearchIndex = Math.max(lastRecordedSearchIndex, searchIndex);
++    if (offset < 0L || length <= 0L) {
++      return;
++    }
++    if (wholeFileAppliedLength >= 0L && offset + length <= wholeFileAppliedLength) {
++      return;
++    }
+     ensureActivated();
+     try (final FileOutputStream fos = new FileOutputStream(progressFile, true);
+         final DataOutputStream out = new DataOutputStream(new BufferedOutputStream(fos))) {
+@@ -289,7 +300,6 @@ public class LoadTsFileProgress {
+     }
+     wholeFileRanges.add(new WholeFileRangeRecord(offset, length, searchIndex));
+     recomputeWholeFileAppliedLength();
+-    lastRecordedSearchIndex = Math.max(lastRecordedSearchIndex, searchIndex);
+   }
+ 
+   /** The contiguous end of the whole-file ranges written so far, or -1 when there is none. */
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileSnapshot.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileSnapshot.java
+index 80e4e392b37..ef583378b70 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileSnapshot.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/LoadTsFileSnapshot.java
+@@ -161,8 +161,10 @@ public final class LoadTsFileSnapshot {
+     // 3. Catch up staged files if progress logs advanced during file copy
+     catchUpStagedFiles(taskDir, targetDir);
+ 
+-    // A piece is applied only after its chunk records are appended. Without any records, the
+-    // restoring manager cannot resume this staged file; leave replay free to create it again.
++    // A piece is applied only after the records that describe its bytes are appended: chunk
++    // records for a split staging, whole-file ranges for a complete source TsFile. Without any
++    // record, the restoring manager cannot resume this staged file; leave replay free to create it
++    // again.
+     discardUnrecordedStagedFiles(targetDir);
+   }
+ 
+diff --git a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManager.java b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManager.java
+index 9271f282159..8961e6aba16 100644
+--- a/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManager.java
++++ b/iotdb-core/datanode/src/main/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManager.java
+@@ -848,6 +848,7 @@ final class TsFileWriterManager {
+     if (wholeFileChannel != null) {
+       wholeFileChannel.force(false);
+     }
++    final long sealedBeforePrepare = wholeFileSealedLength;
+     final long fileLength = wholeFile.length();
+     wholeFileSealedLength = fileLength;
+     final long expectedDataEnd =
+@@ -862,6 +863,21 @@ final class TsFileWriterManager {
+               expectedDataEnd >= 0L ? expectedDataEnd : wholeFileSourceLength,
+               taskDir.getAbsolutePath()));
+     }
++    // The bytes of a slice are forced before its range is recorded, so the durable end may lag the
++    // file, but it can never run past it. A file longer than the durable end means bytes were
++    // appended without a record; importing them would accept payload that was never acknowledged.
++    // A task recovered from a PREPAREd staging already validated its length and is not checked
++    // again: its range records may have lagged the sealed bytes.
++    final long appliedLength = wholeFileProgress.getWholeFileAppliedLength();
++    if (sealedBeforePrepare < 0L && appliedLength >= 0L && appliedLength != fileLength) {
++      throw new LoadFileException(
++          String.format(
++              StorageEngineMessages
++                  .EXCEPTION_WHOLE_FILE_STAGING_HAS_ARG_DURABLE_BYTES_BUT_THE_FILE_IS_ARG_BYTES_LONG_FOR_TASK_ARG_42ACAE9E,
++              appliedLength,
++              fileLength,
++              taskDir.getAbsolutePath()));
++    }
+ 
+     if (wholeFileChannel != null) {
+       wholeFileChannel.close();
+@@ -1194,29 +1210,49 @@ final class TsFileWriterManager {
+     wholeFileGeneratedByPipe = meta.generatedByPipe;
+     wholeFileProgress = new LoadTsFileProgress(wholeFile);
+     wholeFileProgress.readAllRecordsRepairingTornTail();
+-    final long appliedTsFileLength = wholeFileProgress.getWholeFileAppliedLength();
+-    if (appliedTsFileLength >= 0L) {
+-      if (wholeFile.length() > appliedTsFileLength) {
+-        truncateTo(wholeFile, appliedTsFileLength);
++    // A resource sidecar proves PREPARE validated the complete file, so a range record lost by a
++    // crash must not truncate bytes the coordinator may already have committed. Before PREPARE the
++    // durable ranges are the only evidence of which bytes were acknowledged.
++    final File resourceFile =
++        new File(wholeFile.getAbsolutePath() + TsFileResource.RESOURCE_SUFFIX);
++    boolean prepared = resourceFile.isFile();
++    if (prepared && meta.sourceLength >= 0L && wholeFile.length() != meta.sourceLength) {
++      // The staged file is not the one PREPARE sealed. Drop the seal instead of importing bytes
++      // whose length was never validated, and let the ranges decide how far replay may resume.
++      Files.deleteIfExists(resourceFile.toPath());
++      prepared = false;
++    }
++    if (!prepared) {
++      final long appliedTsFileLength = wholeFileProgress.getWholeFileAppliedLength();
++      if (appliedTsFileLength >= 0L) {
++        if (wholeFile.length() > appliedTsFileLength) {
++          truncateTo(wholeFile, appliedTsFileLength);
++        }
++      } else if (wholeFile.length() > 0L) {
++        // A snapshot may have copied the first slice before its range record was durable; replay
++        // the task from offset 0 instead of keeping a possibly torn prefix.
++        truncateTo(wholeFile, 0L);
+       }
+-    } else if (wholeFile.length() > 0L) {
+-      // A snapshot may have copied the first slice before its range record was durable; replay
+-      // the task from offset 0 instead of keeping a possibly torn prefix.
+-      truncateTo(wholeFile, 0L);
+     }
+ 
+     final File modsFile = ModificationFile.getExclusiveMods(wholeFile);
+     if (modsFile.isFile()) {
+-      wholeFileModificationFile = new ModificationFile(modsFile, false);
+       wholeFileModsProgress = new LoadTsFileProgress(modsFile);
+       wholeFileModsProgress.readAllRecordsRepairingTornTail();
+       final long appliedModsLength = wholeFileModsProgress.getWholeFileAppliedLength();
+-      if (appliedModsLength >= 0L && modsFile.length() > appliedModsLength) {
+-        truncateTo(modsFile, appliedModsLength);
++      // Unlike the TsFile, a deletion sidecar has no footer: each recorded range is one complete
++      // deletion entry, so a partially written entry past the durable end is always dropped.
++      if (appliedModsLength >= 0L) {
++        if (modsFile.length() > appliedModsLength) {
++          truncateTo(modsFile, appliedModsLength);
++        }
++      } else if (modsFile.length() > 0L) {
++        truncateTo(modsFile, 0L);
+       }
++      wholeFileModificationFile = new ModificationFile(modsFile, false);
+     }
+ 
+-    if (new File(wholeFile.getAbsolutePath() + TsFileResource.RESOURCE_SUFFIX).isFile()) {
++    if (prepared) {
+       wholeFileSealedLength = wholeFile.length();
+       final TsFileResource resource = new TsFileResource(wholeFile);
+       resource.deserialize();
+diff --git a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgressTest.java b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgressTest.java
+index 4d9c26fa5af..a88b2217287 100644
+--- a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgressTest.java
++++ b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/LoadTsFileProgressTest.java
+@@ -107,6 +107,26 @@ public class LoadTsFileProgressTest {
+     }
+   }
+ 
++  @Test
++  public void testRetriedWholeFileRangeDoesNotGrowTheProgressFile() throws Exception {
++    final File tsFile = Files.createTempFile("load-progress-whole-file-retry", ".tsfile").toFile();
++    try {
++      final LoadTsFileProgress progress = new LoadTsFileProgress(tsFile);
++      progress.recordWholeFileRange(0L, 4L, 1L);
++      final long lengthAfterFirstRecord = progress.getProgressFile().length();
++
++      // The coordinator retries the same slice: its bytes were already acknowledged, so the range
++      // must not be appended a second time.
++      progress.recordWholeFileRange(0L, 4L, 2L);
++      Assert.assertEquals(lengthAfterFirstRecord, progress.getProgressFile().length());
++      Assert.assertEquals(4L, progress.getWholeFileAppliedLength());
++      Assert.assertEquals(2L, progress.getLastRecordedSearchIndex());
++    } finally {
++      Files.deleteIfExists(tsFile.toPath());
++      Files.deleteIfExists(LoadTsFileProgress.progressFileFor(tsFile).toPath());
++    }
++  }
++
+   @Test
+   public void testAnEntryOfAnUnknownVersionIsSteppedOver() throws Exception {
+     final File tsFile = Files.createTempFile("load-progress-unknown", ".tsfile").toFile();
+diff --git a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManagerWholeFileTest.java b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManagerWholeFileTest.java
+index 41dfc4cfc9e..55691388359 100644
+--- a/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManagerWholeFileTest.java
++++ b/iotdb-core/datanode/src/test/java/org/apache/iotdb/db/storageengine/load/TsFileWriterManagerWholeFileTest.java
+@@ -21,6 +21,7 @@ package org.apache.iotdb.db.storageengine.load;
+ 
+ import org.apache.iotdb.db.queryengine.plan.planner.plan.node.load.LoadTsFileConsensusNode;
+ import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
++import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
+ import org.apache.iotdb.db.storageengine.load.splitter.WholeFileData;
+ 
+ import org.junit.After;
+@@ -32,6 +33,7 @@ import org.mockito.Mockito;
+ import java.io.File;
+ import java.io.IOException;
+ import java.nio.file.Files;
++import java.nio.file.StandardOpenOption;
+ import java.util.Collections;
+ import java.util.List;
+ import java.util.zip.CRC32C;
+@@ -39,12 +41,13 @@ import java.util.zip.CRC32C;
+ public class TsFileWriterManagerWholeFileTest {
+ 
+   private File taskDir;
++  private DataRegion dataRegion;
+   private TsFileWriterManager writerManager;
+ 
+   @Before
+   public void setUp() throws Exception {
+     taskDir = Files.createTempDirectory("whole-file-staging-test").toFile();
+-    final DataRegion dataRegion = Mockito.mock(DataRegion.class);
++    dataRegion = Mockito.mock(DataRegion.class);
+     writerManager = new TsFileWriterManager(dataRegion, taskDir);
+   }
+ 
+@@ -78,6 +81,71 @@ public class TsFileWriterManagerWholeFileTest {
+     Assert.assertEquals(source.length, progress.getWholeFileAppliedLength());
+   }
+ 
++  @Test
++  public void testRecoveryTruncatesUnrecordedWholeFileBytes() throws Exception {
++    final byte[] source = new byte[] {0, 1, 2, 3, 4, 5, 6, 7};
++    writerManager.writePiece(Collections.singletonList(slice(0, source, 0, 4)), 1L);
++    writerManager.writePiece(Collections.singletonList(slice(4, source, 4, 4)), 2L);
++    writerManager.close(true);
++
++    final File staged = new File(taskDir, "whole-file.tsfile");
++    // A snapshot or a crash may leave bytes past the last recorded range: they were never
++    // acknowledged and a replayed slice rewrites them, so recovery drops them.
++    Files.write(staged.toPath(), new byte[] {9, 9, 9}, StandardOpenOption.APPEND);
++
++    writerManager = new TsFileWriterManager(dataRegion, taskDir).recoverFromDisk();
++    Assert.assertEquals(source.length, staged.length());
++    final LoadTsFileProgress progress = new LoadTsFileProgress(staged);
++    progress.readAllRecordsRepairingTornTail();
++    Assert.assertEquals(source.length, progress.getWholeFileAppliedLength());
++  }
++
++  @Test
++  public void testRecoveryTruncatesDeletionSidecarToRecordedRanges() throws Exception {
++    final byte[] source = new byte[] {0, 1, 2, 3};
++    writerManager.writePiece(Collections.singletonList(slice(0, source, 0, 4)), 1L);
++    writerManager.close(true);
++
++    final File mods = ModificationFile.getExclusiveMods(new File(taskDir, "whole-file.tsfile"));
++    Files.write(mods.toPath(), new byte[] {1, 2, 3, 4, 5});
++    final LoadTsFileProgress modsProgress = new LoadTsFileProgress(mods);
++    modsProgress.recordWholeFileRange(0L, 2L, 1L);
++
++    writerManager = new TsFileWriterManager(dataRegion, taskDir).recoverFromDisk();
++    // The first two bytes are one recorded deletion entry; the remaining three were never
++    // acknowledged and must not survive as a torn entry.
++    Assert.assertEquals(2L, mods.length());
++  }
++
++  @Test
++  public void testRecoveryDropsDeletionBytesWithoutAnyRecord() throws Exception {
++    final byte[] source = new byte[] {0, 1, 2, 3};
++    writerManager.writePiece(Collections.singletonList(slice(0, source, 0, 4)), 1L);
++    writerManager.close(true);
++
++    final File mods = ModificationFile.getExclusiveMods(new File(taskDir, "whole-file.tsfile"));
++    Files.write(mods.toPath(), new byte[] {1, 2, 3});
++
++    writerManager = new TsFileWriterManager(dataRegion, taskDir).recoverFromDisk();
++    Assert.assertEquals(0L, mods.length());
++  }
++
++  @Test
++  public void testRecoveryKeepsAPreparedWholeFileWhoseRangesLag() throws Exception {
++    final byte[] source = new byte[] {0, 1, 2, 3};
++    writerManager.writePiece(Collections.singletonList(slice(0, source, 0, 4)), 1L);
++    writerManager.close(true);
++
++    final File staged = new File(taskDir, "whole-file.tsfile");
++    // PREPARE serialized the resource after validating the complete length, but the last range
++    // record was lost: the sealed bytes must not be truncated.
++    new org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource(staged).serialize();
++    Files.deleteIfExists(LoadTsFileProgress.progressFileFor(staged).toPath());
++
++    writerManager = new TsFileWriterManager(dataRegion, taskDir).recoverFromDisk();
++    Assert.assertEquals(source.length, staged.length());
++  }
++
+   @Test
+   public void testHoleIsRejected() throws Exception {
+     final byte[] source = new byte[] {0, 1, 2, 3};
