@@ -136,14 +136,19 @@ public class PipeTaskProcessorStage extends PipeTaskStage {
     pipeProcessorSubtask.prepareForStart();
     try {
       executor.start(pipeProcessorSubtask.getTaskID());
-      pipeProcessorSubtask.awaitFirstExecution();
-    } catch (final InterruptedException e) {
-      Thread.currentThread().interrupt();
-      stopAfterFailedStart(e);
-      throw new PipeException(e.getMessage(), e);
     } catch (final RuntimeException | Error e) {
       stopAfterFailedStart(e);
       throw e;
+    }
+  }
+
+  @Override
+  public void awaitFirstExecutionUntil(final long deadlineNanos) {
+    try {
+      pipeProcessorSubtask.awaitFirstExecutionUntil(deadlineNanos);
+    } catch (final InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new PipeException(e.getMessage(), e);
     }
   }
 

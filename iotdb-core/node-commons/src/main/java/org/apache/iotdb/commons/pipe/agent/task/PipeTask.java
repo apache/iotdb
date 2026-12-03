@@ -27,6 +27,8 @@ public interface PipeTask {
 
   void start();
 
+  default void awaitFirstExecutionUntil(final long deadlineNanos) {}
+
   void stop();
 
   default void registerReceiverRuntimeSessions(final String pipeName, final long creationTime) {

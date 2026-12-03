@@ -20,27 +20,38 @@
 package org.apache.iotdb.commons.pipe.agent.task;
 
 import org.apache.iotdb.common.rpc.thrift.TPipeHeartbeatResp;
+import org.apache.iotdb.commons.conf.CommonDescriptor;
+import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
+import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStatus;
+import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.agent.task.progress.CommitterKey;
 import org.apache.iotdb.commons.pipe.agent.task.progress.PipeEventCommitManager;
 import org.apache.iotdb.commons.pipe.sink.limiter.PipeEndPointRateLimiter;
 import org.apache.iotdb.commons.pipe.sink.protocol.IoTDBSink;
 import org.apache.iotdb.mpp.rpc.thrift.TPipeHeartbeatReq;
+import org.apache.iotdb.mpp.rpc.thrift.TPushPipeMetaRespExceptionMessage;
+import org.apache.iotdb.pipe.api.exception.PipeException;
 
 import org.apache.thrift.TException;
 import org.apache.tsfile.utils.Pair;
 import org.junit.Assert;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 import java.lang.reflect.Field;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -50,6 +61,8 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 public class PipeTaskAgentTest {
+
+  private static final int TEST_REGION_ID = 17;
 
   @Test
   public void testFloatingMemoryUsageSurvivesDropUntilLateRelease() throws IllegalPathException {
@@ -143,6 +156,80 @@ public class PipeTaskAgentTest {
     Assert.assertTrue(
         getMapField(agent, "pipeNameWithCreationTime2FloatingMemoryUsageInByteMap").isEmpty());
     Assert.assertTrue(getMapField(agent, "pipeName2CreationTimeSetMap").isEmpty());
+  }
+
+  @Test
+  public void testBatchFirstExecutionWaitDoesNotHoldWriteLockAndReportsFailure() throws Exception {
+    assertFirstExecutionWaitDoesNotHoldWriteLockAndReportsFailure(false);
+  }
+
+  @Test
+  public void testSingleFirstExecutionWaitDoesNotHoldWriteLockAndReportsFailure() throws Exception {
+    assertFirstExecutionWaitDoesNotHoldWriteLockAndReportsFailure(true);
+  }
+
+  private void assertFirstExecutionWaitDoesNotHoldWriteLockAndReportsFailure(
+      final boolean singlePipeMetaChange) throws Exception {
+    final int previousDnConnectionTimeoutInMs =
+        CommonDescriptor.getInstance().getConfig().getDnConnectionTimeoutInMS();
+    CommonDescriptor.getInstance().getConfig().setDnConnectionTimeoutInMS(300);
+    final CountDownLatch firstExecutionWaitEntered = new CountDownLatch(1);
+    final CountDownLatch allowFirstExecutionWaitToFinish = new CountDownLatch(1);
+    final AtomicBoolean firstExecutionDeadlineIsFresh = new AtomicBoolean();
+    final PipeException waitFailure = new PipeException("failed to await first execution");
+    final PipeTask waitingTask = Mockito.mock(PipeTask.class);
+    Mockito.doAnswer(
+            invocation -> {
+              TimeUnit.MILLISECONDS.sleep(100);
+              return null;
+            })
+        .when(waitingTask)
+        .start();
+    Mockito.doAnswer(
+            invocation -> {
+              final long deadlineNanos = invocation.getArgument(0);
+              firstExecutionDeadlineIsFresh.set(deadlineNanos > System.nanoTime());
+              firstExecutionWaitEntered.countDown();
+              Assert.assertTrue(allowFirstExecutionWaitToFinish.await(10, TimeUnit.SECONDS));
+              throw waitFailure;
+            })
+        .when(waitingTask)
+        .awaitFirstExecutionUntil(Mockito.anyLong());
+
+    final WaitingPipeTaskAgent agent = new WaitingPipeTaskAgent(waitingTask);
+    final PipeMeta pipeMeta = generatePipeMeta("waitOutsideLock", 1L);
+    pipeMeta.getRuntimeMeta().getStatus().set(PipeStatus.RUNNING);
+    pipeMeta
+        .getRuntimeMeta()
+        .getConsensusGroupId2TaskMetaMap()
+        .put(TEST_REGION_ID, new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1));
+
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      final Future<List<TPushPipeMetaRespExceptionMessage>> metaChange =
+          executor.submit(
+              () -> {
+                if (!singlePipeMetaChange) {
+                  return agent.handlePipeMetaChanges(List.of(pipeMeta));
+                }
+                final TPushPipeMetaRespExceptionMessage exceptionMessage =
+                    agent.handleSinglePipeMetaChangesForTest(pipeMeta);
+                return exceptionMessage == null ? List.of() : List.of(exceptionMessage);
+              });
+      Assert.assertTrue(firstExecutionWaitEntered.await(10, TimeUnit.SECONDS));
+      Assert.assertTrue(agent.canAcquireReadLockForTest());
+      Assert.assertTrue(firstExecutionDeadlineIsFresh.get());
+
+      allowFirstExecutionWaitToFinish.countDown();
+      Assert.assertEquals(1, metaChange.get(10, TimeUnit.SECONDS).size());
+      Mockito.verify(waitingTask).start();
+    } finally {
+      allowFirstExecutionWaitToFinish.countDown();
+      executor.shutdownNow();
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setDnConnectionTimeoutInMS(previousDnConnectionTimeoutInMs);
+    }
   }
 
   @Test
@@ -356,6 +443,19 @@ public class PipeTaskAgentTest {
 
   private static class DummyPipeTaskAgent extends PipeTaskAgent {
 
+    protected TPushPipeMetaRespExceptionMessage handleSinglePipeMetaChangesForTest(
+        final PipeMeta pipeMeta) {
+      return handleSinglePipeMetaChanges(pipeMeta);
+    }
+
+    protected boolean canAcquireReadLockForTest() {
+      if (!tryReadLockWithTimeOutInMs(100)) {
+        return false;
+      }
+      releaseReadLock();
+      return true;
+    }
+
     private boolean createPipeForTest(final PipeMeta pipeMeta) throws IllegalPathException {
       return createPipe(pipeMeta);
     }
@@ -410,6 +510,20 @@ public class PipeTaskAgentTest {
     public void runPipeTasks(
         final Collection<PipeTask> pipeTasks, final Consumer<PipeTask> runSingle) {
       pipeTasks.forEach(runSingle);
+    }
+  }
+
+  private static class WaitingPipeTaskAgent extends DummyPipeTaskAgent {
+
+    private final PipeTask pipeTask;
+
+    private WaitingPipeTaskAgent(final PipeTask pipeTask) {
+      this.pipeTask = pipeTask;
+    }
+
+    @Override
+    protected Map<Integer, PipeTask> buildPipeTasks(final PipeMeta pipeMetaFromCoordinator) {
+      return Map.of(TEST_REGION_ID, pipeTask);
     }
   }
 
