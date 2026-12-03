@@ -191,9 +191,12 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
                 : PageHeader.deserializeFrom(buffer, header.getDataType());
         maxPageBytes = Math.max(maxPageBytes, pageHeader.getUncompressedSize());
         final int compressedSize = pageHeader.getCompressedSize();
-        if (singlePageChunk || compressedSize <= 0 || compressedSize > buffer.remaining()) {
+        if (singlePageChunk || compressedSize < 0 || compressedSize > buffer.remaining()) {
           break;
         }
+        // An all-null page is stored as a header without a body (compressedSize == 0), so the next
+        // header follows immediately and the walk must not stop at it: the largest page may be
+        // stored after an empty one
         buffer.position(buffer.position() + compressedSize);
       }
       return maxPageBytes > 0 ? maxPageBytes : chunk.getData().remaining();
@@ -447,6 +450,127 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
     }
 
     tablet.setRowSize(destRowIndex + count);
+    if (hasMods) {
+      // The aligned reader discards a row whose every value is null or deleted when the file has
+      // modifications (AlignedPageReader.constructResult), so inserting such a row would ship a row
+      // that a query of the source never returns
+      dropRowsWithoutValues(tablet, destRowIndex, count);
+    }
+  }
+
+  /**
+   * Drops the rows of [fromRow, fromRow + rowCount) that have no value left after the modifications
+   * are applied, matching the rows an aligned query returns.
+   */
+  private void dropRowsWithoutValues(final Tablet tablet, final int fromRow, final int rowCount) {
+    if (fieldCount == 0 || rowCount <= 0) {
+      return;
+    }
+    final BitMap[] bitMaps = tablet.getBitMaps();
+    final boolean[] keep = new boolean[rowCount];
+    int kept = 0;
+    for (int offset = 0; offset < rowCount; ++offset) {
+      final int row = fromRow + offset;
+      for (int i = 0; i < fieldCount; ++i) {
+        final BitMap bitMap = bitMaps == null ? null : bitMaps[deviceIdSize + i];
+        if (bitMap == null || !bitMap.isMarked(row)) {
+          keep[offset] = true;
+          ++kept;
+          break;
+        }
+      }
+    }
+    if (kept == rowCount) {
+      return;
+    }
+    compactRows(tablet, fromRow, keep, kept);
+  }
+
+  /** Moves the kept rows of [fromRow, fromRow + keep.length) down, closing the gaps. */
+  private static void compactRows(
+      final Tablet tablet, final int fromRow, final boolean[] keep, final int kept) {
+    compact(tablet.getTimestamps(), fromRow, keep);
+    final Object[] values = tablet.getValues();
+    final BitMap[] bitMaps = tablet.getBitMaps();
+    for (int column = 0; column < values.length; ++column) {
+      compact(values[column], fromRow, keep);
+      if (bitMaps != null && bitMaps[column] != null) {
+        compact(bitMaps[column], fromRow, keep);
+      }
+    }
+    tablet.setRowSize(fromRow + kept);
+  }
+
+  private static void compact(final long[] array, final int fromRow, final boolean[] keep) {
+    int destination = fromRow;
+    for (int i = 0; i < keep.length; ++i) {
+      if (keep[i]) {
+        array[destination++] = array[fromRow + i];
+      }
+    }
+  }
+
+  private static void compact(final Object column, final int fromRow, final boolean[] keep) {
+    if (column instanceof long[]) {
+      compact((long[]) column, fromRow, keep);
+    } else if (column instanceof int[]) {
+      final int[] array = (int[]) column;
+      int destination = fromRow;
+      for (int i = 0; i < keep.length; ++i) {
+        if (keep[i]) {
+          array[destination++] = array[fromRow + i];
+        }
+      }
+    } else if (column instanceof float[]) {
+      final float[] array = (float[]) column;
+      int destination = fromRow;
+      for (int i = 0; i < keep.length; ++i) {
+        if (keep[i]) {
+          array[destination++] = array[fromRow + i];
+        }
+      }
+    } else if (column instanceof double[]) {
+      final double[] array = (double[]) column;
+      int destination = fromRow;
+      for (int i = 0; i < keep.length; ++i) {
+        if (keep[i]) {
+          array[destination++] = array[fromRow + i];
+        }
+      }
+    } else if (column instanceof boolean[]) {
+      final boolean[] array = (boolean[]) column;
+      int destination = fromRow;
+      for (int i = 0; i < keep.length; ++i) {
+        if (keep[i]) {
+          array[destination++] = array[fromRow + i];
+        }
+      }
+    } else {
+      final Object[] array = (Object[]) column;
+      int destination = fromRow;
+      for (int i = 0; i < keep.length; ++i) {
+        if (keep[i]) {
+          array[destination++] = array[fromRow + i];
+        }
+      }
+    }
+  }
+
+  private static void compact(final BitMap bitMap, final int fromRow, final boolean[] keep) {
+    final boolean[] marked = new boolean[keep.length];
+    for (int i = 0; i < keep.length; ++i) {
+      marked[i] = bitMap.isMarked(fromRow + i);
+      bitMap.unmark(fromRow + i);
+    }
+    int destination = fromRow;
+    for (int i = 0; i < keep.length; ++i) {
+      if (keep[i]) {
+        if (marked[i]) {
+          bitMap.mark(destination);
+        }
+        ++destination;
+      }
+    }
   }
 
   /** Marks the cells of the segment that the modifications of the column deleted as null. */
@@ -635,6 +759,11 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
     cursor = 0;
     endRow = 0;
     currentPageRamBytes = 0;
+    // The page bodies of the columns are not part of the reported page memory anymore, so the
+    // buffers must not stay reachable while the reader skips pages
+    for (final TableValuePage state : pageStates) {
+      state.setEmpty();
+    }
   }
 
   private int firstRowAtOrAfter(final long time) {

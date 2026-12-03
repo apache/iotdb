@@ -1713,9 +1713,15 @@ public class TsFileInsertionEventParserTest {
           }
         }
 
-        Assert.assertEquals(rowCount, times.size());
+        // A row whose every field is deleted is discarded by an aligned query of the modified file,
+        // so the parser must not emit it either
+        Assert.assertEquals(rowCount - (int) (allDeletedTo - allDeletedFrom + 1), times.size());
         for (int row = 0; row < rowCount; ++row) {
-          Assert.assertTrue("Missing row " + row, times.contains((long) row));
+          if (row >= allDeletedFrom && row <= allDeletedTo) {
+            Assert.assertFalse("Unexpected row " + row, times.contains((long) row));
+          } else {
+            Assert.assertTrue("Missing row " + row, times.contains((long) row));
+          }
         }
         Assert.assertEquals(
             rowCount

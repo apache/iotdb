@@ -77,6 +77,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
+import static com.google.common.base.MoreObjects.toStringHelper;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_END_TIME_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_MODS_DEFAULT_VALUE;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_MODS_ENABLE_DEFAULT_VALUE;
@@ -99,7 +100,6 @@ import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.S
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_TSFILE_PARSER_PRE_ALLOCATED_MEMORY_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.TSFILE_PARSER_PRE_ALLOCATED_MEMORY_DEFAULT_VALUE;
 import static org.apache.iotdb.commons.pipe.source.IoTDBSource.getSkipIfNoPrivileges;
-import static org.apache.ratis.thirdparty.com.google.common.base.MoreObjects.toStringHelper;
 
 public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
 
@@ -260,15 +260,21 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
     tsFileParser =
         parameters.getStringByKeys(EXTRACTOR_TSFILE_PARSER_KEY, SOURCE_TSFILE_PARSER_KEY);
     tsFileParserPreAllocatedMemorySizeInBytes =
-        Math.min(
-            Math.max(
-                0,
-                parameters.getLongOrDefault(
-                    Arrays.asList(
-                        EXTRACTOR_TSFILE_PARSER_PRE_ALLOCATED_MEMORY_KEY,
-                        SOURCE_TSFILE_PARSER_PRE_ALLOCATED_MEMORY_KEY),
-                    TSFILE_PARSER_PRE_ALLOCATED_MEMORY_DEFAULT_VALUE)),
-            PipeConfig.getInstance().getPipeMaxReaderChunkSize());
+        Math.max(
+            0,
+            parameters.getLongOrDefault(
+                Arrays.asList(
+                    EXTRACTOR_TSFILE_PARSER_PRE_ALLOCATED_MEMORY_KEY,
+                    SOURCE_TSFILE_PARSER_PRE_ALLOCATED_MEMORY_KEY),
+                TSFILE_PARSER_PRE_ALLOCATED_MEMORY_DEFAULT_VALUE));
+    // A non-positive reader chunk budget means that the pipe has no limit, so it must not clamp the
+    // requested pre-allocation to 0
+    if (PipeConfig.getInstance().getPipeMaxReaderChunkSize() > 0) {
+      tsFileParserPreAllocatedMemorySizeInBytes =
+          Math.min(
+              tsFileParserPreAllocatedMemorySizeInBytes,
+              PipeConfig.getInstance().getPipeMaxReaderChunkSize());
+    }
 
     final DataRegion dataRegion =
         StorageEngine.getInstance().getDataRegion(new DataRegionId(environment.getRegionId()));

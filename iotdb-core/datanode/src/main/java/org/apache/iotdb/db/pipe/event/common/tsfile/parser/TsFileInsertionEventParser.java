@@ -180,11 +180,11 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
     final long configured =
         ((PipeTsFileInsertionEvent) sourceEvent).getTsFileParserPreAllocatedMemorySizeInBytes();
     // The block never has to hold more than the reader chunk budget of one subset, and the chunks
-    // that one subset can hold are a part of the file, so a small file does not reserve the budget
+    // that one subset can hold are a part of the file, so a small file does not reserve the budget.
+    // A non-positive budget means that the pipe has no limit, so it must not clamp the value to 0.
+    final long budget = PipeConfig.getInstance().getPipeMaxReaderChunkSize();
     return Math.min(
-        Math.min(
-            Math.max(0L, configured),
-            Math.max(0L, PipeConfig.getInstance().getPipeMaxReaderChunkSize())),
+        budget > 0 ? Math.min(Math.max(0L, configured), budget) : Math.max(0L, configured),
         Math.max(0L, tsFileBytes));
   }
 

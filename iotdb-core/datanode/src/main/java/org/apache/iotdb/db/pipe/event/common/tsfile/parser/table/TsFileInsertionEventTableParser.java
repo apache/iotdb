@@ -244,10 +244,12 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
                     nextEvent =
                         buildTabletInsertionEvent(currentTablet, !prepareNextNonEmptyTablet());
                     currentTablet = null;
-                    // The raw tablet event accounts the tablet from here on, and the buffered
-                    // tablet
-                    // of the lookahead is still charged to the tablet block, so the block keeps the
-                    // peak of the tablets that this parser holds instead of being zeroed here
+                    // The raw tablet event accounts the tablet from here on; the block stays
+                    // charged
+                    // only while the lookahead still holds a tablet of this parser
+                    if (bufferedTablet == null) {
+                      releaseTabletMemoryBlock();
+                    }
                     return true;
                   } catch (final PipeRuntimeOutOfMemoryCriticalException
                       | LoadRuntimeOutOfMemoryException e) {

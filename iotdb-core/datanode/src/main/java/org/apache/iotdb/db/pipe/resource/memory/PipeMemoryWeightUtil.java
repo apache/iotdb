@@ -286,8 +286,10 @@ public class PipeMemoryWeightUtil {
                 IoTDBDescriptor.getInstance().getConfig().getPipeDataStructureTabletSizeInBytes(),
                 Math.min(Integer.MAX_VALUE, inputSizeLimit));
 
-    int rowNumber = 8 * (sizeLimit - 100) / (8 * rowBytesUsed + schemaCount);
-    rowNumber = Math.max(1, rowNumber);
+    // The operands can exceed the range of an int (a huge page or a huge tablet size limit), so the
+    // row count is computed in long and only clamped when it is returned
+    final long rowNumberInLong = 8L * (sizeLimit - 100L) / (8L * rowBytesUsed + schemaCount);
+    int rowNumber = (int) Math.min(Integer.MAX_VALUE, Math.max(1L, rowNumberInLong));
 
     // This means the row number is larger than the max row count of a pipe tablet.
     if (hasTabletRowSizeLimit && rowNumber > configuredTabletRowSize) {

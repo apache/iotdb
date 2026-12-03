@@ -121,6 +121,10 @@ public class TsFileInsertionEventTableParserTabletIterator
   private long timeChunkSize;
   private int offset;
 
+  // Set by close(), so that a poll after the parser is closed returns false instead of reading
+  // through the closed reader
+  private boolean closed;
+
   // Whether the pages that the reader holds are charged to the page block already. The pages are
   // decoded before the block is resized, so a retry can find rows whose reservation is still due
   private boolean pageMemoryReserved;
@@ -197,6 +201,9 @@ public class TsFileInsertionEventTableParserTabletIterator
 
   @Override
   public boolean hasNext() {
+    if (closed) {
+      return false;
+    }
     try {
       State state = State.CHECK_DATA;
       while (true) {
@@ -645,8 +652,9 @@ public class TsFileInsertionEventTableParserTabletIterator
       return;
     }
 
+    Chunk retainedTimeChunk = null;
     try {
-      final Chunk retainedTimeChunk =
+      retainedTimeChunk =
           new Chunk(
               timeChunk.getHeader(),
               timeChunk.getData().duplicate(),
@@ -680,7 +688,10 @@ public class TsFileInsertionEventTableParserTabletIterator
     } catch (final RuntimeException | Error failure) {
       // The subset is not owned by a reader yet: a column type that a tablet cannot hold, or a
       // failure while the modifications are prepared, must not abandon the chunk buffers that the
-      // subset reserved
+      // subset reserved, including the view of the time chunk
+      if (retainedTimeChunk != null) {
+        retainedTimeChunk.close();
+      }
       closeChunks(valueChunkList);
       throw failure;
     }
@@ -765,7 +776,14 @@ public class TsFileInsertionEventTableParserTabletIterator
 
   @Override
   public void close() {
+    closed = true;
     pendingTablet = null;
+    currentChunkMetadata = null;
+    chunkMetadataList = null;
+    pendingAlignedChunkMetadataList = null;
+    pendingDeviceID = null;
+    deviceMetaIterator = null;
+    offset = 0;
     closePendingSubsetBoundaryChunk();
     try {
       closeDirectReader();
