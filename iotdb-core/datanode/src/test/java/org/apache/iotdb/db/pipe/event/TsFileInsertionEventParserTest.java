@@ -31,6 +31,7 @@ import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParser;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryManager;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserProvider;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.query.TsFileInsertionEventQueryParser;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.scan.AlignedSinglePageWholeChunkReader;
@@ -2387,6 +2388,92 @@ public class TsFileInsertionEventParserTest {
             null,
             false)) {
       Assert.assertEquals(0L, getParsersPreAllocatedMemorySize(parser));
+    }
+  }
+
+  /**
+   * The pre-allocation is an optimization, not a requirement: when the pipe cannot satisfy it the
+   * parser falls back to growing the chunk block on demand, so the TsFile event is not failed while
+   * memory is short (which is the waiting allocation that must not come back).
+   */
+  @Test
+  public void testTableParserFallsBackWhenThePreAllocationIsNotSatisfiable() throws Exception {
+    generateWideTableTsFile();
+
+    final PipeTsFileInsertionEvent event = Mockito.mock(PipeTsFileInsertionEvent.class);
+    Mockito.when(event.getTsFileParserPreAllocatedMemorySizeInBytes()).thenReturn(3L * 1024 * 1024);
+
+    final AtomicInteger preAllocationAttempts = new AtomicInteger(0);
+    final TsFileInsertionEventParserMemoryManager memoryManager =
+        new TsFileInsertionEventParserMemoryManager() {
+          @Override
+          public TsFileInsertionEventParserMemoryBlock forceAllocateForTabletWithRetry(
+              final String name, final long sizeInBytes) {
+            // Only the pre-allocation of the chunk block has to fail, the other blocks of the
+            // parser are allocated as usual
+            if (name.endsWith("#chunk") && sizeInBytes > 0) {
+              preAllocationAttempts.incrementAndGet();
+              throw new PipeRuntimeOutOfMemoryCriticalException("expected oom");
+            }
+            return new InMemoryParserMemoryBlock(sizeInBytes);
+          }
+
+          @Override
+          public TsFileInsertionEventParserMemoryBlock forceAllocate(
+              final String name, final long sizeInBytes) {
+            return new InMemoryParserMemoryBlock(sizeInBytes);
+          }
+        };
+
+    try (final TsFileInsertionEventTableParser parser =
+        new TsFileInsertionEventTableParser(
+            "test_pipe",
+            1L,
+            alignedTsFile,
+            new TablePattern(true, null, null),
+            Long.MIN_VALUE,
+            Long.MAX_VALUE,
+            null,
+            null,
+            event,
+            false,
+            memoryManager)) {
+      // The pipe asked for 3 MiB, the allocation failed once and the block then grew on demand
+      Assert.assertEquals(1, preAllocationAttempts.get());
+      Assert.assertEquals(3L * 1024 * 1024, getParsersPreAllocatedMemorySize(parser));
+      Assert.assertEquals(0L, getAllocatedChunkMemory(parser).getMemoryUsageInBytes());
+    }
+  }
+
+  private static TsFileInsertionEventParserMemoryBlock getAllocatedChunkMemory(
+      final TsFileInsertionEventTableParser parser) throws Exception {
+    final Field field =
+        TsFileInsertionEventTableParser.class.getDeclaredField("allocatedMemoryBlockForChunk");
+    field.setAccessible(true);
+    return (TsFileInsertionEventParserMemoryBlock) field.get(parser);
+  }
+
+  private static class InMemoryParserMemoryBlock implements TsFileInsertionEventParserMemoryBlock {
+
+    private long memoryUsageInBytes;
+
+    private InMemoryParserMemoryBlock(final long sizeInBytes) {
+      this.memoryUsageInBytes = sizeInBytes;
+    }
+
+    @Override
+    public long getMemoryUsageInBytes() {
+      return memoryUsageInBytes;
+    }
+
+    @Override
+    public void forceResize(final long newSizeInBytes) {
+      memoryUsageInBytes = newSizeInBytes;
+    }
+
+    @Override
+    public void close() {
+      memoryUsageInBytes = 0;
     }
   }
 

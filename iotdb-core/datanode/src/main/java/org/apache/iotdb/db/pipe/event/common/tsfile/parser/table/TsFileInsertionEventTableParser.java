@@ -134,7 +134,7 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
               TsFileInsertionEventTableParser.class.getSimpleName() + "#modifications",
               currentModifications.ramBytesUsed());
       this.allocatedMemoryBlockForChunk =
-          allocateTabletMemory(
+          allocateWithPreAllocationFallback(
               TsFileInsertionEventTableParser.class.getSimpleName() + "#chunk",
               tsFileParserPreAllocatedMemorySizeInBytes);
       this.allocatedMemoryBlockForBatchData =

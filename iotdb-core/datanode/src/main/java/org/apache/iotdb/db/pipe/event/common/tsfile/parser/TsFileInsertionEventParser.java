@@ -20,11 +20,13 @@
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser;
 
 import org.apache.iotdb.commons.audit.IAuditEntity;
+import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
 import org.apache.iotdb.commons.path.PatternTreeMap;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TreePattern;
+import org.apache.iotdb.db.exception.load.LoadRuntimeOutOfMemoryException;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.PipeInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
@@ -179,6 +181,31 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
     return Math.min(
         Math.max(0L, configured),
         Math.max(0L, PipeConfig.getInstance().getPipeMaxReaderChunkSize()));
+  }
+
+  /**
+   * Allocates the block with the parser memory that the pipe pre-allocated, and falls back to
+   * growing on demand when the pre-allocation cannot be satisfied: the reservation is an
+   * optimization that avoids growing the block column by column, so memory pressure must not fail
+   * the parse of the whole TsFile here. This is also why the pre-allocation does not bring back the
+   * waiting allocation that used to form a self-lock between parsers.
+   */
+  protected TsFileInsertionEventParserMemoryBlock allocateWithPreAllocationFallback(
+      final String name, final long preAllocatedSizeInBytes) {
+    if (preAllocatedSizeInBytes <= 0) {
+      return allocateTabletMemory(name, 0);
+    }
+    try {
+      return allocateTabletMemory(name, preAllocatedSizeInBytes);
+    } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
+      LOGGER.warn(
+          DataNodePipeMessages
+              .LOG_FAILED_TO_PRE_ALLOCATE_ARG_BYTES_OF_PARSER_MEMORY_FOR_ARG_FALLING_BACK_TO_GROWING_THE_CHUNK_MEMORY_ON_DEMAND_ARG_4713398A,
+          preAllocatedSizeInBytes,
+          name,
+          e.getMessage());
+      return allocateTabletMemory(name, 0);
+    }
   }
 
   protected PipeMemoryBlock getParentMemoryBlock() {

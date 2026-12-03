@@ -225,7 +225,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         allocateTabletMemory(
             TsFileInsertionEventScanParser.class.getSimpleName() + "#batchData", 0);
     this.allocatedMemoryBlockForChunk =
-        allocateTabletMemory(
+        allocateWithPreAllocationFallback(
             TsFileInsertionEventScanParser.class.getSimpleName() + "#chunk",
             tsFileParserPreAllocatedMemorySizeInBytes);
 
