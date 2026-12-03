@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.pipe.agent.task.subtask.sink;
 
+import org.apache.iotdb.commons.concurrent.ThreadName;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeSinkNonReportTimeConfigurableException;
@@ -547,7 +548,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
                 outputPipeSinkOperationLock.unlock();
               }
             },
-            "PipeSinkSubtaskClose-" + getDisplayTaskID());
+            ThreadName.PIPE_SINK_SUBTASK_CLOSE.getName() + "-" + getDisplayTaskID());
     closeThread.setDaemon(true);
     outputPipeSinkOperationLock.unlock();
     closeThread.start();
@@ -596,7 +597,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
                 outputPipeSinkOperationLock.unlock();
               }
             },
-            "PipeSinkSubtaskClose-" + getDisplayTaskID());
+            ThreadName.PIPE_SINK_SUBTASK_CLOSE.getName() + "-" + getDisplayTaskID());
     closeThread.setDaemon(true);
     closeThread.start();
   }
@@ -722,7 +723,9 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
                 }
               }
             },
-            "PipeSinkSubtaskReceiverSessionCleanup-" + getDisplayTaskID());
+            ThreadName.PIPE_SINK_SUBTASK_RECEIVER_SESSION_CLEANUP.getName()
+                + "-"
+                + getDisplayTaskID());
     cleanupThread.setDaemon(true);
     cleanupThread.start();
   }
