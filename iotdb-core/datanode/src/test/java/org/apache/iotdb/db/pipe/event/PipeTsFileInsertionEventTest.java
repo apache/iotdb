@@ -699,17 +699,25 @@ public class PipeTsFileInsertionEventTest {
   }
 
   @Test
-  public void testSealedTsFileDoesNotWaitForCloseWhenNoFailureIsRecorded() throws Exception {
+  public void testSealedTsFileWaitsForCloseWhenSkipOnFailedCloseIsEnabled() throws Exception {
     final File tempDir = Files.createTempDirectory("pipeTsFileSealedCloseWait").toFile();
     final TsFileResource resource =
         createNonEmptyTsFileResource(tempDir, "sealed-close-waits.tsfile", 1L, 1);
     resource.setStatusForTest(TsFileResourceStatus.UNCLOSED);
     final PipeTsFileInsertionEvent event =
         new PipeTsFileInsertionEvent(false, "root.db", resource, false).setSkipOnFailedClose(true);
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
 
     try {
-      Assert.assertTrue(event.waitForTsFileClose());
+      final Future<Boolean> closeFuture =
+          executor.submit((Callable<Boolean>) event::waitForTsFileClose);
+      Assert.assertThrows(
+          TimeoutException.class, () -> closeFuture.get(300, TimeUnit.MILLISECONDS));
+
+      resource.setStatusForTest(TsFileResourceStatus.NORMAL);
+      Assert.assertTrue(closeFuture.get(5, TimeUnit.SECONDS));
     } finally {
+      executor.shutdownNow();
       event.close();
       FileUtils.deleteFileOrDirectory(tempDir);
     }
@@ -744,7 +752,6 @@ public class PipeTsFileInsertionEventTest {
       final TsFileResource resource =
           createNonEmptyTsFileResource(tempDir, "failed-close.tsfile", 1L, 1);
       resource.setStatusForTest(TsFileResourceStatus.UNCLOSED);
-      resource.markCloseFailed(new IOException("close failed"));
 
       manager.pinTsFileResource(resource, false, pipeTsFileResourcePipeName);
       final File pipeTsFile =
@@ -767,6 +774,18 @@ public class PipeTsFileInsertionEventTest {
               .setSkipOnFailedClose(true);
 
       Assert.assertTrue(event.increaseReferenceCount(getClass().getName()));
+      final ExecutorService executor = Executors.newSingleThreadExecutor();
+      try {
+        final Future<Boolean> closeFuture =
+            executor.submit((Callable<Boolean>) event::waitForTsFileClose);
+        Assert.assertThrows(
+            TimeoutException.class, () -> closeFuture.get(300, TimeUnit.MILLISECONDS));
+        resource.markCloseFailed(new IOException("close failed"));
+        Assert.assertFalse(closeFuture.get(5, TimeUnit.SECONDS));
+      } finally {
+        executor.shutdownNow();
+      }
+
       final UnboundedBlockingPendingQueue<Event> queue =
           new UnboundedBlockingPendingQueue<>(new PipeFakeEventCounter());
       final PipeEventCollector collector =

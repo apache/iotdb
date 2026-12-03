@@ -378,9 +378,7 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
       return true;
     }
 
-    if (isTsFileSealed
-        && !resource.isEmpty()
-        && (!skipOnFailedClose || resource.isClosed() || resource.getCloseFailure() == null)) {
+    if (isTsFileSealed && !resource.isEmpty() && (!skipOnFailedClose || resource.isClosed())) {
       return true;
     }
 
