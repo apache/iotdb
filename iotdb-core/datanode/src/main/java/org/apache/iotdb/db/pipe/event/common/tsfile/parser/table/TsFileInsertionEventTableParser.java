@@ -333,11 +333,13 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
                   while (tabletIterator.hasNext()) {
 
                     final Tablet tablet = tabletIterator.next();
-                    recordTabletMetrics(tablet, tabletIterator.getLastTabletBuildTimeNanos());
                     if (!PipeRawTabletInsertionEvent.isTabletEmpty(tablet)) {
+                      recordTabletMetrics(tablet, tabletIterator.getLastTabletBuildTimeNanos());
                       bufferedTablet = tablet;
                       return true;
                     }
+                    // The tablet carries no insertable row: it is counted as empty instead of as a
+                    // produced tablet, so the tablet rate and memory describe what reaches the sink
                     recordEmptyTablet();
                   }
 

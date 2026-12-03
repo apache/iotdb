@@ -247,6 +247,21 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
         pipeID);
   }
 
+  private void removeMetricMaps(final String pipeID) {
+    pipeTimerMap.remove(pipeID);
+    pipeRateMap.remove(pipeID);
+    pipeTabletCountMap.remove(pipeID);
+    pipeTabletMemoryMap.remove(pipeID);
+    pipeTabletRowCountMap.remove(pipeID);
+    pipeTabletRowRateMap.remove(pipeID);
+    pipeTabletRateMap.remove(pipeID);
+    pipeTabletTimeMap.remove(pipeID);
+    pipeParseFileCountMap.remove(pipeID);
+    pipeParseBytesMap.remove(pipeID);
+    pipeParseBytesRateMap.remove(pipeID);
+    pipeEmptyTabletCountMap.remove(pipeID);
+  }
+
   //////////////////////////// register & deregister ////////////////////////////
 
   public synchronized void register(final IoTDBDataRegionSource extractor) {
@@ -263,9 +278,9 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
       return;
     }
     try {
-      if (Objects.nonNull(metricService)) {
-        removeMetrics(pipeID);
-      }
+      // The maps of the counters are cleared even when the service is not bound, otherwise a
+      // deregistered pipe leaves its entries behind
+      removeMetrics(pipeID);
     } finally {
       pipe.remove(pipeID);
     }

@@ -271,12 +271,24 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
       for (int i = 0; i < fieldCount; ++i) {
         final TableValuePage state = pageStates[i];
         final PageHeader valuePageHeader = valuePageHeaders[i];
-        if (valuePageHeader == null || valuePageHeader.getUncompressedSize() == 0) {
-          // The column has no chunk in this group, or an empty page: every cell is null
+        final Chunk valueChunk = valueChunks.get(i);
+        if (valuePageHeader == null
+            || valueChunk == null
+            || valuePageHeader.getUncompressedSize() == 0) {
+          // The column has no chunk in this group, or an empty page: every cell is null. The body
+          // is
+          // normally absent, but a page that carries one has to be consumed, otherwise the next
+          // header is read from the middle of its body
+          if (valueChunk != null
+              && valuePageHeader != null
+              && valuePageHeader.getCompressedSize() > 0) {
+            valueChunk
+                .getData()
+                .position(valueChunk.getData().position() + valuePageHeader.getCompressedSize());
+          }
           state.setEmpty();
           continue;
         }
-        final Chunk valueChunk = valueChunks.get(i);
         if (isPageDeleted(valuePageHeader, valueTableDeleteIntervals[i])) {
           valueChunk
               .getData()
@@ -582,7 +594,15 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
       // Empty page, there is no row to read
       return false;
     }
-    if (pageHeader.getEndTime() < startTime || pageHeader.getStartTime() > endTime) {
+    final Statistics<?> statistics = pageHeader.getStatistics();
+    if (statistics == null) {
+      // A page without statistics has no time range to prune with, so it has to be read
+      return true;
+    }
+    if (statistics.getCount() == 0) {
+      return false;
+    }
+    if (statistics.getEndTime() < startTime || statistics.getStartTime() > endTime) {
       return false;
     }
     return !isPageDeleted(pageHeader, timeTableDeleteIntervals);
