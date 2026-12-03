@@ -2056,6 +2056,191 @@ public class TsFileInsertionEventParserTest {
     }
   }
 
+  /**
+   * The chunks of a highly compressed wide table are far below the reader chunk budget while the
+   * pages that they decode to are not, which is the shape of an L2 compacted TsFile. The columns
+   * must then be split by the page estimate, otherwise a page of every column is decompressed at
+   * once and the parse exceeds the memory of the parser.
+   */
+  @Test
+  public void testTableParserSplitsWideTableColumnsByEstimatedPageMemory() throws Exception {
+    final long originalPipeMaxReaderChunkSize =
+        PipeConfig.getInstance().getPipeMaxReaderChunkSize();
+    final File file = new File("table-parser-page-memory.tsfile");
+    try {
+      generateHighlyCompressedWideTableTsFile(file, WIDE_TABLE_FIELD_COUNT, 4_096);
+
+      // The whole file, and therefore all of its chunks, fits in the budget of one subset, so the
+      // split below can only come from the pages that the chunks decode to
+      CommonDescriptor.getInstance().getConfig().setPipeMaxReaderChunkSize(256 * 1024L);
+      Assert.assertTrue(file.length() < 128L * 1024L);
+
+      int tabletCount = 0;
+      int maxFieldCount = 0;
+      long pointCount = 0;
+      final Map<String, Integer> fieldTabletCount = new HashMap<>();
+      try (final TsFileInsertionEventTableParser parser =
+          new TsFileInsertionEventTableParser(
+              file,
+              new TablePattern(true, null, null),
+              Long.MIN_VALUE,
+              Long.MAX_VALUE,
+              null,
+              null,
+              null,
+              false)) {
+        final Iterator<TabletInsertionEvent> iterator = parser.toTabletInsertionEvents().iterator();
+        while (iterator.hasNext()) {
+          final Tablet tablet = ((PipeRawTabletInsertionEvent) iterator.next()).convertToTablet();
+          ++tabletCount;
+
+          final int fieldCount = tablet.getSchemas().size() - 1;
+          maxFieldCount = Math.max(maxFieldCount, fieldCount);
+          pointCount += (long) fieldCount * tablet.getRowSize();
+          final Set<String> fieldNames = new HashSet<>();
+          for (int fieldIndex = 1; fieldIndex <= fieldCount; ++fieldIndex) {
+            final String fieldName = tablet.getSchemas().get(fieldIndex).getMeasurementName();
+            fieldNames.add(fieldName);
+            fieldTabletCount.merge(fieldName, 1, Integer::sum);
+          }
+          // A column that is added to a tablet twice would show up here
+          Assert.assertEquals(fieldCount, fieldNames.size());
+        }
+      }
+
+      Assert.assertTrue(tabletCount > 1);
+      Assert.assertTrue(maxFieldCount < WIDE_TABLE_FIELD_COUNT);
+      // Every field is parsed and no point is lost. A field may appear in more than one tablet
+      // because every page of a chunk is a tablet of its own, but never twice inside one tablet
+      Assert.assertEquals(WIDE_TABLE_FIELD_COUNT, fieldTabletCount.size());
+      Assert.assertEquals(WIDE_TABLE_FIELD_COUNT * 4_096L, pointCount);
+    } finally {
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setPipeMaxReaderChunkSize(originalPipeMaxReaderChunkSize);
+      if (file.exists()) {
+        Assert.assertTrue(file.delete());
+      }
+    }
+  }
+
+  /**
+   * When the pipe cannot grow the chunk memory block any further, the columns that are already
+   * selected have to be flushed as their own tablet and the remaining columns retried later,
+   * instead of failing the parse or dropping a column.
+   */
+  @Test
+  public void testTableParserFlushesPartialColumnBatchWhenChunkBudgetIsExhausted()
+      throws Exception {
+    generateWideTableTsFile();
+
+    // Enough for the time chunk and the first columns of the wide table, but not for all of them
+    final long chunkQuotaInBytes = 8 * 1024L;
+    try (final TsFileInsertionEventTableParser parser =
+        new TsFileInsertionEventTableParser(
+            alignedTsFile,
+            new TablePattern(true, null, null),
+            Long.MIN_VALUE,
+            Long.MAX_VALUE,
+            null,
+            null,
+            null,
+            false)) {
+      replaceAllocatedChunkMemory(
+          parser,
+          new TsFileInsertionEventParserMemoryBlock() {
+            private long memoryUsageInBytes;
+
+            @Override
+            public long getMemoryUsageInBytes() {
+              return memoryUsageInBytes;
+            }
+
+            @Override
+            public void forceResize(final long newSizeInBytes) {
+              if (newSizeInBytes > chunkQuotaInBytes) {
+                throw new PipeRuntimeOutOfMemoryCriticalException("expected chunk memory pressure");
+              }
+              memoryUsageInBytes = newSizeInBytes;
+            }
+
+            @Override
+            public void close() {
+              memoryUsageInBytes = 0;
+            }
+          });
+
+      int tabletCount = 0;
+      int maxFieldCount = 0;
+      long pointCount = 0;
+      final Map<String, Integer> fieldTabletCount = new HashMap<>();
+      final Iterator<TabletInsertionEvent> iterator = parser.toTabletInsertionEvents().iterator();
+      while (iterator.hasNext()) {
+        final Tablet tablet = ((PipeRawTabletInsertionEvent) iterator.next()).convertToTablet();
+        ++tabletCount;
+
+        final int fieldCount = tablet.getSchemas().size() - 1;
+        maxFieldCount = Math.max(maxFieldCount, fieldCount);
+        pointCount += (long) fieldCount * tablet.getRowSize();
+        for (int fieldIndex = 1; fieldIndex <= fieldCount; ++fieldIndex) {
+          fieldTabletCount.merge(
+              tablet.getSchemas().get(fieldIndex).getMeasurementName(), 1, Integer::sum);
+        }
+      }
+
+      // The partial batch is flushed instead of the parse failing, and no column is lost or doubled
+      Assert.assertTrue(tabletCount > 1);
+      Assert.assertTrue(maxFieldCount < WIDE_TABLE_FIELD_COUNT);
+      Assert.assertEquals(WIDE_TABLE_FIELD_COUNT, fieldTabletCount.size());
+      Assert.assertEquals(WIDE_TABLE_FIELD_COUNT * WIDE_TABLE_ROW_COUNT, pointCount);
+      for (final Integer count : fieldTabletCount.values()) {
+        Assert.assertEquals(Integer.valueOf(1), count);
+      }
+    }
+  }
+
+  /** A wide table whose fields are constant, so its chunks stay small when they are compressed. */
+  private void generateHighlyCompressedWideTableTsFile(
+      final File file, final int fieldCount, final int rowCount) throws Exception {
+    if (file.exists()) {
+      Assert.assertTrue(file.delete());
+    }
+
+    final List<IMeasurementSchema> schemaList = new ArrayList<>();
+    final List<String> columnNameList = new ArrayList<>();
+    final List<TSDataType> dataTypeList = new ArrayList<>();
+    final List<ColumnCategory> columnCategoryList = new ArrayList<>();
+    schemaList.add(
+        new MeasurementSchema("tag0", TSDataType.STRING, TSEncoding.PLAIN, CompressionType.LZ4));
+    columnNameList.add("tag0");
+    dataTypeList.add(TSDataType.STRING);
+    columnCategoryList.add(ColumnCategory.TAG);
+    for (int fieldIndex = 0; fieldIndex < fieldCount; ++fieldIndex) {
+      schemaList.add(
+          new MeasurementSchema(
+              "s" + fieldIndex, TSDataType.INT64, TSEncoding.PLAIN, CompressionType.LZ4));
+      columnNameList.add("s" + fieldIndex);
+      dataTypeList.add(TSDataType.INT64);
+      columnCategoryList.add(ColumnCategory.FIELD);
+    }
+
+    try (final TsFileWriter writer = new TsFileWriter(file)) {
+      writer.registerTableSchema(
+          new TableSchema("compressed_wide_table", schemaList, columnCategoryList));
+      final Tablet tablet =
+          new Tablet(
+              "compressed_wide_table", columnNameList, dataTypeList, columnCategoryList, rowCount);
+      for (int row = 0; row < rowCount; ++row) {
+        tablet.addTimestamp(row, row);
+        tablet.addValue(row, 0, "d0");
+        for (int fieldIndex = 0; fieldIndex < fieldCount; ++fieldIndex) {
+          tablet.addValue(row, fieldIndex + 1, 7L);
+        }
+      }
+      writer.writeTable(tablet);
+    }
+  }
+
   private void generateWideTableTsFile() throws Exception {
     alignedTsFile = new File("table-parser-wide-table.tsfile");
     if (alignedTsFile.exists()) {
@@ -3645,6 +3830,17 @@ public class TsFileInsertionEventParserTest {
       throws NoSuchFieldException, IllegalAccessException {
     final Field field =
         TsFileInsertionEventScanParser.class.getDeclaredField("allocatedMemoryBlockForChunk");
+    field.setAccessible(true);
+    ((TsFileInsertionEventParserMemoryBlock) field.get(parser)).close();
+    field.set(parser, replacement);
+  }
+
+  private void replaceAllocatedChunkMemory(
+      final TsFileInsertionEventTableParser parser,
+      final TsFileInsertionEventParserMemoryBlock replacement)
+      throws NoSuchFieldException, IllegalAccessException {
+    final Field field =
+        TsFileInsertionEventTableParser.class.getDeclaredField("allocatedMemoryBlockForChunk");
     field.setAccessible(true);
     ((TsFileInsertionEventParserMemoryBlock) field.get(parser)).close();
     field.set(parser, replacement);
