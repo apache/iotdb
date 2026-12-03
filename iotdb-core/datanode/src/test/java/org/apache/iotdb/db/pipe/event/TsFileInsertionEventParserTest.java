@@ -110,6 +110,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.TSFILE_PARSER_PRE_ALLOCATED_MEMORY_DEFAULT_VALUE;
 import static org.junit.Assert.fail;
 
 public class TsFileInsertionEventParserTest {
@@ -2315,6 +2316,8 @@ public class TsFileInsertionEventParserTest {
    */
   @Test
   public void testTableParserPreAllocatesTheParserMemoryOfItsEvent() throws Exception {
+    // The default of the pipe attribute, which the source of a pipe applies when it is not set
+    Assert.assertEquals(2L * 1024 * 1024, TSFILE_PARSER_PRE_ALLOCATED_MEMORY_DEFAULT_VALUE);
     generateWideTableTsFile();
     final long maxReaderChunkSize =
         Math.max(0L, PipeConfig.getInstance().getPipeMaxReaderChunkSize());

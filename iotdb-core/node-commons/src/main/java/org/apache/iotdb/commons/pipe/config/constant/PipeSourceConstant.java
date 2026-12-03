@@ -132,7 +132,7 @@ public class PipeSourceConstant {
       "extractor.tsfile.parser.pre-allocated-memory";
   public static final String SOURCE_TSFILE_PARSER_PRE_ALLOCATED_MEMORY_KEY =
       "source.tsfile.parser.pre-allocated-memory";
-  public static final long TSFILE_PARSER_PRE_ALLOCATED_MEMORY_DEFAULT_VALUE = 8L * 1024 * 1024;
+  public static final long TSFILE_PARSER_PRE_ALLOCATED_MEMORY_DEFAULT_VALUE = 2L * 1024 * 1024;
 
   public static final String EXTRACTOR_REALTIME_ENABLE_KEY = "extractor.realtime.enable";
   public static final String SOURCE_REALTIME_ENABLE_KEY = "source.realtime.enable";
