@@ -175,6 +175,9 @@ public abstract class Expression extends Node {
       case 33:
         expression = new FloatLiteral(byteBuffer);
         break;
+      case 35:
+        expression = new NullIfExpression(byteBuffer);
+        break;
       default:
         throw new IllegalArgumentException(
             String.format(QueryMessages.INVALID_EXPRESSION_TYPE, type));

@@ -149,6 +149,11 @@ public class BinaryLiteral extends Literal {
   }
 
   @Override
+  public String getLiteralTypeName() {
+    return "BLOB";
+  }
+
+  @Override
   public long ramBytesUsed() {
     return INSTANCE_SIZE
         + AstMemoryEstimationHelper.getEstimatedSizeOfNodeLocation(getLocationInternal())
