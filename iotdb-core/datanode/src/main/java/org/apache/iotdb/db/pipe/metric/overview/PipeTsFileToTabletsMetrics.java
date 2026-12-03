@@ -199,60 +199,52 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
         Metric.PIPE_TSFILE_PARSE_FILE_COUNT.toString(),
         Tag.NAME.toString(),
         pipeID);
-  }
 
-  private void removePipeStats(final String pipeID) {
-    pipeTimerMap.remove(pipeID);
-    pipeRateMap.remove(pipeID);
-    pipeTabletCountMap.remove(pipeID);
-    pipeTabletMemoryMap.remove(pipeID);
-    pipeParseFileCountMap.remove(pipeID);
-
+    pipeParseBytesMap.remove(pipeID);
     metricService.remove(
         MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_BYTES.toString(), Tag.NAME.toString(), pipeID);
-    pipeParseBytesMap.remove(pipeID);
 
+    pipeParseBytesRateMap.remove(pipeID);
     metricService.remove(
         MetricType.RATE,
         Metric.PIPE_TSFILE_PARSE_BYTES_RATE.toString(),
         Tag.NAME.toString(),
         pipeID);
-    pipeParseBytesRateMap.remove(pipeID);
 
+    pipeTabletRowCountMap.remove(pipeID);
     metricService.remove(
         MetricType.COUNTER,
         Metric.PIPE_TSFILE_TO_TABLETS_ROW_COUNT.toString(),
         Tag.NAME.toString(),
         pipeID);
-    pipeTabletRowCountMap.remove(pipeID);
 
+    pipeTabletRowRateMap.remove(pipeID);
     metricService.remove(
         MetricType.RATE,
         Metric.PIPE_TSFILE_TO_TABLETS_ROW_RATE.toString(),
         Tag.NAME.toString(),
         pipeID);
-    pipeTabletRowRateMap.remove(pipeID);
 
+    pipeTabletRateMap.remove(pipeID);
     metricService.remove(
         MetricType.RATE,
         Metric.PIPE_TSFILE_TO_TABLETS_TABLET_RATE.toString(),
         Tag.NAME.toString(),
         pipeID);
-    pipeTabletRateMap.remove(pipeID);
 
+    pipeTabletTimeMap.remove(pipeID);
     metricService.remove(
         MetricType.TIMER,
         Metric.PIPE_TSFILE_TO_TABLETS_TABLET_TIME.toString(),
         Tag.NAME.toString(),
         pipeID);
-    pipeTabletTimeMap.remove(pipeID);
 
+    pipeEmptyTabletCountMap.remove(pipeID);
     metricService.remove(
         MetricType.COUNTER,
         Metric.PIPE_TSFILE_TO_TABLETS_EMPTY_COUNT.toString(),
         Tag.NAME.toString(),
         pipeID);
-    pipeEmptyTabletCountMap.remove(pipeID);
   }
 
   //////////////////////////// register & deregister ////////////////////////////
@@ -273,8 +265,6 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
     try {
       if (Objects.nonNull(metricService)) {
         removeMetrics(pipeID);
-      } else {
-        removePipeStats(pipeID);
       }
     } finally {
       pipe.remove(pipeID);

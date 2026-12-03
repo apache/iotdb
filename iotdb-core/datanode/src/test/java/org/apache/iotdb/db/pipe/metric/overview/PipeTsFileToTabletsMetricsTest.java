@@ -64,6 +64,25 @@ import static org.mockito.Mockito.when;
 public class PipeTsFileToTabletsMetricsTest {
 
   /**
+   * Every metric that a pipe creates has to be removed when the pipe is deregistered, so a metric
+   * that is added here without a matching removal fails the test below.
+   */
+  private static final Object[][] PIPE_METRICS = {
+    {MetricType.TIMER, Metric.PIPE_TSFILE_TO_TABLETS_TIME},
+    {MetricType.RATE, Metric.PIPE_TSFILE_TO_TABLETS_RATE},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_TO_TABLETS_COUNT},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_TO_TABLETS_TOTAL_MEMORY},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_FILE_COUNT},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_BYTES},
+    {MetricType.RATE, Metric.PIPE_TSFILE_PARSE_BYTES_RATE},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_TO_TABLETS_ROW_COUNT},
+    {MetricType.RATE, Metric.PIPE_TSFILE_TO_TABLETS_ROW_RATE},
+    {MetricType.RATE, Metric.PIPE_TSFILE_TO_TABLETS_TABLET_RATE},
+    {MetricType.TIMER, Metric.PIPE_TSFILE_TO_TABLETS_TABLET_TIME},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_TO_TABLETS_EMPTY_COUNT},
+  };
+
+  /**
    * The throughput of a parse is the rate of the bytes of the TsFile, of the rows of the tablets
    * and of the tablets themselves, and the cost of one tablet is the timer of the tablets, so that
    * a slow disk and a slow decode can be told apart from the outside.
@@ -185,18 +204,7 @@ public class PipeTsFileToTabletsMetricsTest {
 
       metrics.deregister(taskId);
       deregistered = true;
-      verify(metricService)
-          .remove(
-              MetricType.RATE,
-              Metric.PIPE_TSFILE_PARSE_BYTES_RATE.toString(),
-              Tag.NAME.toString(),
-              taskId);
-      verify(metricService)
-          .remove(
-              MetricType.TIMER,
-              Metric.PIPE_TSFILE_TO_TABLETS_TABLET_TIME.toString(),
-              Tag.NAME.toString(),
-              taskId);
+      verifyAllMetricsRemoved(metricService, taskId);
     } finally {
       if (!deregistered) {
         metrics.deregister(taskId);
@@ -344,6 +352,15 @@ public class PipeTsFileToTabletsMetricsTest {
         tablet.addValue(row, 1, (long) row);
       }
       writer.writeTable(tablet);
+    }
+  }
+
+  private static void verifyAllMetricsRemoved(
+      final AbstractMetricService metricService, final String taskId) {
+    for (final Object[] metric : PIPE_METRICS) {
+      verify(metricService)
+          .remove(
+              (MetricType) metric[0], ((Metric) metric[1]).toString(), Tag.NAME.toString(), taskId);
     }
   }
 
