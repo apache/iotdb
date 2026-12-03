@@ -19,12 +19,16 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.analyzer;
 
+import org.apache.iotdb.calc.plan.relational.utils.matching.Captures;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
+import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
+import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.CollectNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.LimitNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OffsetNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ProjectNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.StreamSortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKNode;
@@ -37,6 +41,8 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.PlanTester;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.SymbolAllocator;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.TableLogicalPlanner;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.distribute.TableDistributedPlanner;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.Lookup;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PushDownOffsetIntoTableScan;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.DeviceTableScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.ExchangeNode;
 
@@ -44,6 +50,7 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 
 import java.time.ZoneId;
+import java.util.Collections;
 
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.AnalyzerTest.analyzeSQL;
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.MockTableModelDataPartition.DEVICES_REGION_GROUP;
@@ -322,5 +329,26 @@ public class LimitOffsetPushDownTest {
     logicalQueryPlan = planTester.createPlan(sql);
     // the offset node has been push down into TableScanNode
     assertPlan(planTester.getFragmentPlan(0), output(tableScan("testdb.table1")));
+  }
+
+  @Test
+  public void keepOffsetWhenItExhaustsScanLimit() {
+    PushDownOffsetIntoTableScan rule = new PushDownOffsetIntoTableScan();
+    DeviceTableScanNode scan =
+        new DeviceTableScanNode(
+            new PlanNodeId("scan"),
+            new QualifiedObjectName("db", "table1"),
+            Collections.emptyList(),
+            Collections.emptyMap(),
+            Collections.emptyMap());
+    scan.setPushDownLimit(1);
+    for (long offset : new long[] {1, 2}) {
+      OffsetNode parent = new OffsetNode(new PlanNodeId("offset"), scan, offset);
+      Captures captures =
+          rule.getPattern().match(parent, Lookup.noLookup()).findFirst().get().captures();
+      assertTrue(rule.apply(parent, captures, null).isEmpty());
+      assertEquals(1, scan.getPushDownLimit());
+      assertEquals(0, scan.getPushDownOffset());
+    }
   }
 }

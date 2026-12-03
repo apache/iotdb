@@ -59,12 +59,16 @@ public class PushDownOffsetIntoTableScan implements Rule<OffsetNode> {
         || ((tableScanNode instanceof DeviceTableScanNode
                 && !(tableScanNode instanceof AggregationTableScanNode))
             && !((DeviceTableScanNode) tableScanNode).isPushLimitToEachDevice())) {
-      tableScanNode.setPushDownOffset(parent.getCount());
-      // consider case that there is no limit
-      tableScanNode.setPushDownLimit(
-          tableScanNode.getPushDownLimit() == 0
-              ? 0
-              : tableScanNode.getPushDownLimit() - parent.getCount());
+      long limit = tableScanNode.getPushDownLimit();
+      long offset = parent.getCount();
+      if (limit > 0) {
+        // Zero means unlimited in the scan, so keep the OffsetNode when no rows would remain.
+        if (offset >= limit) {
+          return Result.empty();
+        }
+        tableScanNode.setPushDownLimit(limit - offset);
+      }
+      tableScanNode.setPushDownOffset(offset);
       return Result.ofPlanNode(tableScanNode);
     }
 
