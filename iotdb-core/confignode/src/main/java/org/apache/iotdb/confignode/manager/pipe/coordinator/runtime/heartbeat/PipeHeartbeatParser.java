@@ -85,9 +85,7 @@ public class PipeHeartbeatParser {
       registeredNodeNumber = getExpectedHeartbeatNodeCount();
     }
 
-    if (pipeHeartbeat.isEmpty()
-        && !(canSubmitHandleMetaChangeProcedure.get()
-            && (needWriteConsensusOnConfigNodes.get() || needPushPipeMetaToDataNodes.get()))) {
+    if (pipeHeartbeat.isEmpty() && !canSubmitHandleMetaChangeProcedure.get()) {
       return;
     }
 

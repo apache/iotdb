@@ -94,6 +94,8 @@ public class PipeCompactedTsFileInsertionEvent extends PipeTsFileInsertionEvent 
     overridingProgressIndex = bindOverridingProgressIndex(originalEvents);
     bindTsFileDedupScopeID(anyOfOriginalEvents.getTsFileDedupScopeID());
     setTsFileParser(anyOfOriginalEvents.getTsFileParser());
+    setTsFileParserPreAllocatedMemorySizeInBytes(
+        anyOfOriginalEvents.getTsFileParserPreAllocatedMemorySizeInBytes());
   }
 
   private static boolean bindIsWithMod(Set<PipeTsFileInsertionEvent> originalEvents) {

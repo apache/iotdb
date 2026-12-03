@@ -26,7 +26,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement;
 
 import org.apache.tsfile.utils.RamUsageEstimator;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 import java.util.List;
 import java.util.Objects;
@@ -38,7 +38,7 @@ public class PipeEnriched extends Statement {
 
   private final Statement innerStatement;
 
-  public PipeEnriched(final @NotNull Statement innerstatement) {
+  public PipeEnriched(final @Nonnull Statement innerstatement) {
     super(innerstatement.getLocation().isPresent() ? innerstatement.getLocation().get() : null);
     this.innerStatement = innerstatement;
   }

@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.conf.ConfigurationFileUtils;
 import org.apache.iotdb.commons.conf.TrimProperties;
+import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.utils.RegionMigrationFileRemoveRateLimiter;
 import org.apache.iotdb.db.conf.rest.IoTDBRestServiceConfig;
 import org.apache.iotdb.db.conf.rest.IoTDBRestServiceDescriptor;
@@ -114,6 +115,36 @@ public class PropertiesTest {
     } finally {
       descriptor.getConfig().setEnableTVListBlockPreallocation(originalValue);
       descriptor.getConfig().setTvListPreallocationEwmaWeight(originalWeight);
+    }
+  }
+
+  /**
+   * The memory budget of a parser and the tablet estimate cap of a pipe are hot reloadable: a
+   * running parse reads them at the beginning of every chunk group, so a change applies to the next
+   * group without a restart.
+   */
+  @Test
+  public void testPipeParserMemoryBudgetDefaultsAndReloads() throws Exception {
+    final CommonConfig commonConfig = CommonDescriptor.getInstance().getConfig();
+    final long originalReaderChunkSize = commonConfig.getPipeMaxReaderChunkSize();
+    final int originalTabletSize = commonConfig.getPipeDataStructureTabletSizeInBytes();
+
+    try {
+      // The code defaults of the two budgets, which the shipped template repeats
+      Assert.assertEquals(16L * 1024 * 1024, commonConfig.getPipeMaxReaderChunkSize());
+      Assert.assertEquals(16 * 1024 * 1024, commonConfig.getPipeDataStructureTabletSizeInBytes());
+
+      final TrimProperties properties = new TrimProperties();
+      properties.setProperty("pipe_max_reader_chunk_size", "33554432");
+      properties.setProperty("pipe_data_structure_tablet_size_in_bytes", "8388608");
+      IoTDBDescriptor.getInstance().loadHotModifiedProps(properties);
+
+      Assert.assertEquals(32L * 1024 * 1024, PipeConfig.getInstance().getPipeMaxReaderChunkSize());
+      Assert.assertEquals(
+          8 * 1024 * 1024, PipeConfig.getInstance().getPipeDataStructureTabletSizeInBytes());
+    } finally {
+      commonConfig.setPipeMaxReaderChunkSize(originalReaderChunkSize);
+      commonConfig.setPipeDataStructureTabletSizeInBytes(originalTabletSize);
     }
   }
 
