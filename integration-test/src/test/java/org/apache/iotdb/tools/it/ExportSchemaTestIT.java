@@ -20,10 +20,14 @@ package org.apache.iotdb.tools.it;
 
 import org.apache.iotdb.cli.it.AbstractScriptIT;
 import org.apache.iotdb.isession.ISession;
+import org.apache.iotdb.isession.ITableSession;
+import org.apache.iotdb.isession.SessionDataSet;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
+import org.apache.iotdb.itbase.category.TableClusterIT;
+import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.rpc.IoTDBConnectionException;
 import org.apache.iotdb.rpc.StatementExecutionException;
 import org.apache.iotdb.tool.common.Constants;
@@ -33,16 +37,26 @@ import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 @RunWith(IoTDBTestRunner.class)
-@Category({LocalStandaloneIT.class, ClusterIT.class})
 public class ExportSchemaTestIT extends AbstractScriptIT {
+  @Rule public TemporaryFolder folder = new TemporaryFolder();
   private static String ip;
 
   private static String port;
@@ -70,6 +84,7 @@ public class ExportSchemaTestIT extends AbstractScriptIT {
   }
 
   @Test
+  @Category({LocalStandaloneIT.class, ClusterIT.class})
   public void test() throws IOException {
     String os = System.getProperty("os.name").toLowerCase();
     if (os.startsWith("windows")) {
@@ -135,6 +150,90 @@ public class ExportSchemaTestIT extends AbstractScriptIT {
             "root.**");
     builder.environment().put("IOTDB_HOME", homePath);
     testOutput(builder, output, 0);
+  }
+
+  @Test
+  @Category({TableLocalStandaloneIT.class, TableClusterIT.class})
+  public void testTableExportOutputPath() throws Exception {
+    String database = "schema_export_path";
+    String ddl;
+    try (ITableSession session = EnvFactory.getEnv().getTableSessionConnection()) {
+      session.executeNonQueryStatement("CREATE DATABASE " + database);
+      session.executeNonQueryStatement("USE " + database);
+      session.executeNonQueryStatement("CREATE TABLE sensors (v INT64 FIELD)");
+      try (SessionDataSet result = session.executeQueryStatement("SHOW CREATE TABLE sensors")) {
+        assertTrue(result.hasNext());
+        ddl = result.next().getField(1).getStringValue();
+      }
+    }
+    String fileName = "dump_" + database + ".sql";
+    String expectedSql = "DROP TABLE IF EXISTS \"sensors\";\n" + ddl + ";\n";
+    Path target = folder.getRoot().toPath().resolve("parent").resolve("schemas");
+    String output = exportTableSchema(database, target, Constants.CODE_OK);
+    assertTrue(output, output.contains(Constants.EXPORT_COMPLETELY));
+    assertEquals(expectedSql, Files.readString(target.resolve(fileName)));
+
+    // Creating a symbolic link on Windows can require elevated privileges.
+    if (File.separatorChar != '\\') {
+      Path archive = folder.newFolder("archive").toPath();
+      Path link = Files.createSymbolicLink(folder.getRoot().toPath().resolve("latest"), archive);
+      exportTableSchema(database, link, Constants.CODE_OK);
+      assertEquals(expectedSql, Files.readString(archive.resolve(fileName)));
+    }
+
+    Path blocked = folder.newFolder("blocked").toPath();
+    Files.createDirectory(blocked.resolve(fileName));
+    output = exportTableSchema(database, blocked, Constants.CODE_ERROR);
+    assertTrue(output, output.contains(fileName));
+    assertFalse(output, output.contains(Constants.EXPORT_COMPLETELY));
+  }
+
+  private String exportTableSchema(String database, Path target, int expectedStatus)
+      throws Exception {
+    ProcessBuilder builder = new ProcessBuilder();
+    List<String> command = builder.command();
+    if (File.separatorChar == '\\') {
+      command.addAll(
+          List.of(
+              "cmd.exe",
+              "/c",
+              Path.of(toolsPath, "windows", "schema", "export-schema.bat").toString()));
+    } else {
+      command.addAll(List.of("bash", Path.of(toolsPath, "schema", "export-schema.sh").toString()));
+    }
+    command.addAll(
+        List.of(
+            "-h",
+            ip,
+            "-p",
+            port,
+            "-sql_dialect",
+            "table",
+            "-db",
+            database,
+            "-t",
+            target.toString()));
+    builder.environment().put("IOTDB_HOME", homePath);
+    File console = folder.newFile();
+    Process process = builder.redirectErrorStream(true).redirectOutput(console).start();
+    try {
+      assertTrue("Export command timed out", process.waitFor(60, TimeUnit.SECONDS));
+      String output = Files.readString(console.toPath());
+      assertEquals(output, expectedStatus, process.exitValue());
+      return output;
+    } finally {
+      if (process.isAlive()) {
+        List<ProcessHandle> descendants = process.descendants().toList();
+        try {
+          descendants.forEach(ProcessHandle::destroyForcibly);
+          for (ProcessHandle child : descendants) {
+            child.onExit().orTimeout(10, TimeUnit.SECONDS).join();
+          }
+        } finally {
+          process.destroyForcibly().onExit().orTimeout(10, TimeUnit.SECONDS).join();
+        }
+      }
+    }
   }
 
   public void prepareSchema() {
