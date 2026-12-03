@@ -56,6 +56,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -67,6 +68,43 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
 public class PipeSinkSubtaskTest {
+
+  @Test
+  public void testCleanupPoolRunsTaskOnCallerWhenSaturated() throws Exception {
+    final CountDownLatch cleanupTasksStarted =
+        new CountDownLatch(PipeSinkSubtask.CLEANUP_THREAD_COUNT);
+    final CountDownLatch releaseCleanupTasks = new CountDownLatch(1);
+    final CountDownLatch cleanupTasksFinished =
+        new CountDownLatch(PipeSinkSubtask.CLEANUP_THREAD_COUNT);
+
+    for (int i = 0; i < PipeSinkSubtask.CLEANUP_THREAD_COUNT; i++) {
+      PipeSinkSubtask.executeCleanupTask(
+          () -> {
+            cleanupTasksStarted.countDown();
+            try {
+              releaseCleanupTasks.await();
+            } catch (final InterruptedException e) {
+              Thread.currentThread().interrupt();
+            } finally {
+              cleanupTasksFinished.countDown();
+            }
+          });
+    }
+
+    try {
+      Assert.assertTrue(cleanupTasksStarted.await(30, TimeUnit.SECONDS));
+      final Thread submittingThread = Thread.currentThread();
+      final AtomicReference<Thread> cleanupThread = new AtomicReference<>();
+
+      PipeSinkSubtask.executeCleanupTask(() -> cleanupThread.set(Thread.currentThread()));
+
+      Assert.assertSame(submittingThread, cleanupThread.get());
+    } finally {
+      releaseCleanupTasks.countDown();
+    }
+
+    Assert.assertTrue(cleanupTasksFinished.await(30, TimeUnit.SECONDS));
+  }
 
   @Test
   public void testLegacyConstructorDoesNotUseRawAttributesAsDisplayString() {
