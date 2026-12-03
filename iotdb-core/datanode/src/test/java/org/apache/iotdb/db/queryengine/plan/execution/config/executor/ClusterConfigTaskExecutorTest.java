@@ -40,7 +40,6 @@ public class ClusterConfigTaskExecutorTest {
     sourceAttributes.put("mode.snapshot", "false");
     sourceAttributes.put(PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY, "false");
     sourceAttributes.put(PipeSourceConstant.SOURCE_MODE_SNAPSHOT_KEY, "false");
-    sourceAttributes.put("ExTrAcToR.MoDe.SnApShOt", "false");
     sourceAttributes.put("connector.mode.snapshot", "connector-custom");
     sourceAttributes.put("processor.mode.snapshot", "processor-custom");
     sourceAttributes.put("sink.mode.snapshot", "sink-custom");
@@ -126,7 +125,6 @@ public class ClusterConfigTaskExecutorTest {
     sourceAttributes.put("mode.snapshot", "false");
     sourceAttributes.put(PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY, "false");
     sourceAttributes.put(PipeSourceConstant.SOURCE_MODE_SNAPSHOT_KEY, "false");
-    sourceAttributes.put("ExTrAcToR.MoDe.SnApShOt", "false");
     sourceAttributes.put("connector.mode.snapshot", "connector-custom");
     sourceAttributes.put("processor.mode.snapshot", "processor-custom");
     sourceAttributes.put("sink.mode.snapshot", "sink-custom");

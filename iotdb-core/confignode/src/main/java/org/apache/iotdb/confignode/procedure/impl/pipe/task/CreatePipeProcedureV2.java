@@ -174,6 +174,10 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
         PipePluginAgent.normalizeSourceParameters(
                 new PipeParameters(createPipeRequest.getExtractorAttributes()))
             .getAttribute());
+    createPipeRequest.setConnectorAttributes(
+        PipePluginAgent.normalizeSinkParameters(
+                new PipeParameters(createPipeRequest.getConnectorAttributes()))
+            .getAttribute());
 
     final PipeManager pipeManager = env.getConfigManager().getPipeManager();
     pipeManager
