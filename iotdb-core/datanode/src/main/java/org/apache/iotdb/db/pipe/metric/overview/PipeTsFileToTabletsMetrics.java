@@ -165,81 +165,65 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
   }
 
   private void removeMetrics(final String pipeID) {
-    pipeTimerMap.remove(pipeID);
+    // The state of the pipe is dropped here, and the metric service is only told about it when it
+    // is bound: a pipe can be registered before the service is bound, and its drop must neither
+    // fail nor leave the maps behind
+    removeMetricMaps(pipeID);
+    if (Objects.isNull(metricService)) {
+      return;
+    }
     metricService.remove(
         MetricType.TIMER,
         Metric.PIPE_TSFILE_TO_TABLETS_TIME.toString(),
         Tag.NAME.toString(),
         pipeID);
-
-    pipeRateMap.remove(pipeID);
     metricService.remove(
         MetricType.RATE,
         Metric.PIPE_TSFILE_TO_TABLETS_RATE.toString(),
         Tag.NAME.toString(),
         pipeID);
-
-    pipeTabletCountMap.remove(pipeID);
     metricService.remove(
         MetricType.COUNTER,
         Metric.PIPE_TSFILE_TO_TABLETS_COUNT.toString(),
         Tag.NAME.toString(),
         pipeID);
-
-    pipeTabletMemoryMap.remove(pipeID);
     metricService.remove(
         MetricType.COUNTER,
         Metric.PIPE_TSFILE_TO_TABLETS_TOTAL_MEMORY.toString(),
         Tag.NAME.toString(),
         pipeID);
-
-    pipeParseFileCountMap.remove(pipeID);
     metricService.remove(
         MetricType.COUNTER,
         Metric.PIPE_TSFILE_PARSE_FILE_COUNT.toString(),
         Tag.NAME.toString(),
         pipeID);
-
-    pipeParseBytesMap.remove(pipeID);
     metricService.remove(
         MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_BYTES.toString(), Tag.NAME.toString(), pipeID);
-
-    pipeParseBytesRateMap.remove(pipeID);
     metricService.remove(
         MetricType.RATE,
         Metric.PIPE_TSFILE_PARSE_BYTES_RATE.toString(),
         Tag.NAME.toString(),
         pipeID);
-
-    pipeTabletRowCountMap.remove(pipeID);
     metricService.remove(
         MetricType.COUNTER,
         Metric.PIPE_TSFILE_TO_TABLETS_ROW_COUNT.toString(),
         Tag.NAME.toString(),
         pipeID);
-
-    pipeTabletRowRateMap.remove(pipeID);
     metricService.remove(
         MetricType.RATE,
         Metric.PIPE_TSFILE_TO_TABLETS_ROW_RATE.toString(),
         Tag.NAME.toString(),
         pipeID);
-
-    pipeTabletRateMap.remove(pipeID);
     metricService.remove(
         MetricType.RATE,
         Metric.PIPE_TSFILE_TO_TABLETS_TABLET_RATE.toString(),
         Tag.NAME.toString(),
         pipeID);
-
-    pipeTabletTimeMap.remove(pipeID);
     metricService.remove(
         MetricType.TIMER,
         Metric.PIPE_TSFILE_TO_TABLETS_TABLET_TIME.toString(),
         Tag.NAME.toString(),
         pipeID);
-
-    pipeEmptyTabletCountMap.remove(pipeID);
     metricService.remove(
         MetricType.COUNTER,
         Metric.PIPE_TSFILE_TO_TABLETS_EMPTY_COUNT.toString(),
@@ -247,6 +231,10 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
         pipeID);
   }
 
+  /**
+   * Drops the state of the pipe that the recording methods keep: the service entries of a bound
+   * service are removed by {@link #removeMetrics(String)}, the maps are always dropped here.
+   */
   private void removeMetricMaps(final String pipeID) {
     pipeTimerMap.remove(pipeID);
     pipeRateMap.remove(pipeID);

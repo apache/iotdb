@@ -52,7 +52,9 @@ import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -87,6 +89,46 @@ public class PipeTsFileToTabletsMetricsTest {
    * and of the tablets themselves, and the cost of one tablet is the timer of the tablets, so that
    * a slow disk and a slow decode can be told apart from the outside.
    */
+  /**
+   * The metric service is bound when the node starts, but a pipe may be registered before that (the
+   * registration of a metric set is not part of the pipe lifecycle) and dropped after the service
+   * is gone: dropping such a pipe must clear the registration and must not touch the absent
+   * service.
+   */
+  @Test
+  public void testDeregisterWithoutABoundMetricService() throws Exception {
+    final PipeTsFileToTabletsMetrics metrics = PipeTsFileToTabletsMetrics.getInstance();
+    final Field serviceField = PipeTsFileToTabletsMetrics.class.getDeclaredField("metricService");
+    serviceField.setAccessible(true);
+    final Field pipeField = PipeTsFileToTabletsMetrics.class.getDeclaredField("pipe");
+    pipeField.setAccessible(true);
+    @SuppressWarnings("unchecked")
+    final Set<String> registered = (Set<String>) pipeField.get(metrics);
+
+    final Object boundService = serviceField.get(metrics);
+    final IoTDBDataRegionSource source = Mockito.mock(IoTDBDataRegionSource.class);
+    Mockito.when(source.getPipeName()).thenReturn("unbound_pipe");
+    Mockito.when(source.getCreationTime()).thenReturn(7L);
+    final String pipeID = "unbound_pipe_7";
+    try {
+      // Without a bound service the registration keeps the pipe and creates no metric
+      serviceField.set(metrics, null);
+      metrics.register(source);
+      assertTrue(registered.contains(pipeID));
+
+      // The drop neither throws nor leaves the registration behind
+      metrics.deregister(pipeID);
+      assertFalse(registered.contains(pipeID));
+
+      // A drop of a pipe that is already dropped is a no-op
+      metrics.deregister(pipeID);
+      assertFalse(registered.contains(pipeID));
+    } finally {
+      registered.remove(pipeID);
+      serviceField.set(metrics, boundService);
+    }
+  }
+
   @Test
   public void testParseThroughputAndTabletCostAreRecordedPerPipe() throws Exception {
     final String pipeName = "test_pipe_" + System.nanoTime();
