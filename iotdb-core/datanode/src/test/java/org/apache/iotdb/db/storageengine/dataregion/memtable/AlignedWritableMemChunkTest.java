@@ -145,6 +145,26 @@ public class AlignedWritableMemChunkTest {
   }
 
   @Test
+  public void testDeserializeRestoresSortedRowCount() throws IOException {
+    IMeasurementSchema schema = new MeasurementSchema("s0", TSDataType.INT64);
+    AlignedWritableMemChunk chunk =
+        new AlignedWritableMemChunk(new ArrayList<>(Arrays.asList(schema)));
+    chunk.writeAlignedPoints(0, new Object[] {1L}, Arrays.asList(schema));
+    chunk.handoverAlignedTvList();
+    Assert.assertEquals(1, chunk.rowCount());
+
+    WALByteBufferForTest buffer = new WALByteBufferForTest(ByteBuffer.allocate(1024));
+    chunk.serializeToWAL(buffer);
+    buffer.getBuffer().flip();
+    AlignedWritableMemChunk restored =
+        AlignedWritableMemChunk.deserialize(
+            new DataInputStream(new ByteArrayInputStream(buffer.getBuffer().array())));
+    Assert.assertEquals(chunk.rowCount(), restored.rowCount());
+    chunk.release();
+    restored.release();
+  }
+
+  @Test
   public void testTabletWithoutExtensionReordersExistingColumnsAndBitmaps() {
     IMeasurementSchema first = new MeasurementSchema("first", TSDataType.INT64);
     IMeasurementSchema second = new MeasurementSchema("second", TSDataType.INT32);

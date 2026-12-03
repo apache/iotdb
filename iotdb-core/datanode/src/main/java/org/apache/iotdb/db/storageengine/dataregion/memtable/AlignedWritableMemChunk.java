@@ -1235,6 +1235,9 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     AlignedTVList list = AlignedTVList.deserialize(stream);
     AlignedWritableMemChunk chunk = new AlignedWritableMemChunk(schemaList, list);
     chunk.sortedList = sortedList;
+    for (AlignedTVList sortedTvList : sortedList) {
+      chunk.sortedRowCount += sortedTvList.rowCount();
+    }
     return chunk;
   }
 
