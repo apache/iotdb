@@ -425,10 +425,11 @@ public class ClusterTemplateManager implements ITemplateManager {
         }
       }
       if (isConcretePrefix
-          && concretePrefixLength >= 2
+          && concretePrefixLength >= 1
           && (!singleLevelWildcardTail || concretePrefixLength >= maxMountDepth)) {
         final Map<Integer, Template> result = new HashMap<>(2);
-        for (int len = concretePrefixLength; len >= 2; len--) {
+        // up to and including the 1-node prefix "root", which is a legal mount point
+        for (int len = concretePrefixLength; len >= 1; len--) {
           final PartialPath candidate =
               len == nodes.length ? pathPattern : new PartialPath(Arrays.copyOf(nodes, len));
           final Integer templateId = pathSetTemplateMap.get(candidate);
