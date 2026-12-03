@@ -134,11 +134,17 @@ public class SinkChannel implements ISinkChannel {
   /** The actual buffered memory in bytes, including the amount of memory being reserved. */
   private long bufferRetainedSizeInBytes;
 
-  private boolean aborted = false;
+  // Volatile because isClosed(), isClosedNormally(), isAborted(), isNoMoreTsBlocks(), and
+  // checkState() are read without synchronized(this) from Driver and ShuffleSinkHandle threads.
+  private volatile boolean aborted = false;
 
-  private boolean closed = false;
+  private volatile boolean closed = false;
 
-  private boolean noMoreTsBlocks = false;
+  // Set when claimFailure() wins, before FragmentInstanceExecution asynchronously calls abort().
+  // Prevents a late onCloseSinkChannelEvent from marking a failed channel as normally closed.
+  private volatile boolean failed = false;
+
+  private volatile boolean noMoreTsBlocks = false;
 
   // Guarded by this. Normal finish and notification failure compete for one terminal callback.
   private boolean terminalCallbackClaimed;
@@ -335,7 +341,6 @@ public class SinkChannel implements ISinkChannel {
     }
     terminalCallbackClaimed = true;
     stopNotifications(true);
-    sequenceIdToTsBlock.clear();
     if (blocked != null) {
       bufferRetainedSizeInBytes -= localMemoryManager.getQueryPool().tryCancel(blocked);
     }
@@ -349,6 +354,7 @@ public class SinkChannel implements ISinkChannel {
               bufferRetainedSizeInBytes);
       bufferRetainedSizeInBytes = 0;
     }
+    sequenceIdToTsBlock.clear();
     sinkListener.onAborted(this);
     aborted = true;
     if (LOGGER.isDebugEnabled()) {
@@ -358,30 +364,52 @@ public class SinkChannel implements ISinkChannel {
   }
 
   @Override
-  public synchronized boolean close() {
+  public boolean close() {
     if (LOGGER.isDebugEnabled()) {
       LOGGER.debug(DataNodeQueryMessages.START_CLOSE_SINK_CHANNEL);
     }
-    if (closed || aborted) {
-      return false;
+    boolean shouldInvokeOnFinish = false;
+    synchronized (this) {
+      // Reject close() if claimFailure() has already won (failed == true), leaving cleanup and
+      // aborted = true to the upcoming abort() call so ShuffleSinkHandle never treats a failed
+      // channel as normally closed.
+      if (closed || aborted || failed) {
+        return false;
+      }
+      if (blocked != null && blocked != immediateVoidFuture()) {
+        bufferRetainedSizeInBytes -= localMemoryManager.getQueryPool().tryCancel(blocked);
+        blocked = immediateVoidFuture();
+      }
+      if (bufferRetainedSizeInBytes > 0) {
+        localMemoryManager
+            .getQueryPool()
+            .free(
+                localFragmentInstanceId.getQueryId(),
+                fullFragmentInstanceId,
+                localPlanNodeId,
+                bufferRetainedSizeInBytes);
+        bufferRetainedSizeInBytes = 0;
+      }
+      sequenceIdToTsBlock.clear();
+      // Commit terminalCallbackClaimed, stopNotifications, and closed = true only after
+      // MemoryPool cleanup succeeds: if free() throws on the first attempt, a retried
+      // onCloseSinkChannelEvent can still finish releasing memory and deliver onFinish.
+      // If the channel already finished via endOfBlocksSent()/acknowledgeTsBlock(),
+      // terminalCallbackClaimed is true: pass interruptRunning = false so any in-flight RPC can
+      // return its socket cleanly to the client pool.
+      boolean interruptRunning = !terminalCallbackClaimed;
+      if (!terminalCallbackClaimed) {
+        terminalCallbackClaimed = true;
+        shouldInvokeOnFinish = true;
+      }
+      stopNotifications(interruptRunning);
+      closed = true;
     }
-    stopNotifications(!terminalCallbackClaimed);
-    sequenceIdToTsBlock.clear();
-    if (blocked != null) {
-      bufferRetainedSizeInBytes -= localMemoryManager.getQueryPool().tryCancel(blocked);
+    if (shouldInvokeOnFinish) {
+      // Invoke outside synchronized(this) (matching endOfBlocksSent()/acknowledgeTsBlock()) because
+      // onFinish may re-enter the owning ShuffleSinkHandle and close sibling channels.
+      sinkListener.onFinish(this);
     }
-    if (bufferRetainedSizeInBytes > 0) {
-      localMemoryManager
-          .getQueryPool()
-          .free(
-              localFragmentInstanceId.getQueryId(),
-              fullFragmentInstanceId,
-              localPlanNodeId,
-              bufferRetainedSizeInBytes);
-      bufferRetainedSizeInBytes = 0;
-    }
-    invokeOnFinished();
-    closed = true;
     if (LOGGER.isDebugEnabled()) {
       LOGGER.debug(DataNodeQueryMessages.END_CLOSE_SINK_CHANNEL);
     }
@@ -408,6 +436,7 @@ public class SinkChannel implements ISinkChannel {
       if (terminalCallbackClaimed || notificationsStopped) {
         return false;
       }
+      failed = true;
       terminalCallbackClaimed = true;
       stopNotifications(true);
       return true;
@@ -440,7 +469,12 @@ public class SinkChannel implements ISinkChannel {
   }
 
   @Override
-  public synchronized boolean isAborted() {
+  public boolean isClosedNormally() {
+    return closed;
+  }
+
+  @Override
+  public boolean isAborted() {
     return aborted;
   }
 
