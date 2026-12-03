@@ -219,10 +219,11 @@ public class PipeMemoryWeightUtil {
         // of the page is used. A page may hold nulls, hence the floor of one reference.
         ++binaryColumnCount;
       } else {
-        // The fixed size values are padded to the object alignment, and 8 bytes are kept for the
-        // null bit of the cell
+        // A fixed size value is one slot of the typed array of the tablet, padded to the object
+        // alignment. The null of a cell is one bit of the bitmap of the tablet, which the row count
+        // below counts once per schema, so it costs no per cell slack here
         totalSizeInBytes +=
-            roundUpToMultiple(Type.fromTsDataType(dataType).getTsPrimitiveType().getSize() + 8, 8);
+            roundUpToMultiple(Type.fromTsDataType(dataType).getTsPrimitiveType().getSize(), 8);
       }
     }
     if (binaryColumnCount > 0) {
