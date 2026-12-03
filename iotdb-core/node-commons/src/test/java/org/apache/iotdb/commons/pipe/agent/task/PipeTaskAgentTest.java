@@ -31,6 +31,7 @@ import org.apache.iotdb.commons.pipe.agent.task.progress.PipeEventCommitManager;
 import org.apache.iotdb.commons.pipe.sink.limiter.PipeEndPointRateLimiter;
 import org.apache.iotdb.commons.pipe.sink.protocol.IoTDBSink;
 import org.apache.iotdb.mpp.rpc.thrift.TPipeHeartbeatReq;
+import org.apache.iotdb.mpp.rpc.thrift.TPushPipeMetaRespExceptionMessage;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
 import org.apache.thrift.TException;
@@ -40,12 +41,17 @@ import org.junit.Test;
 import org.mockito.Mockito;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -79,8 +85,12 @@ public class PipeTaskAgentTest {
     final Method startPipeTask =
         PipeTaskAgent.class.getDeclaredMethod("startPipeTask", int.class, PipeStaticMeta.class);
     startPipeTask.setAccessible(true);
-    startPipeTask.invoke(agent, TEST_REGION_ID, pipeMeta.getStaticMeta());
+    final InvocationTargetException exception =
+        Assert.assertThrows(
+            InvocationTargetException.class,
+            () -> startPipeTask.invoke(agent, TEST_REGION_ID, pipeMeta.getStaticMeta()));
 
+    Assert.assertSame(startFailure, exception.getCause());
     Mockito.verify(failedTask).drop();
     Assert.assertNull(agent.pipeTaskManager.getPipeTask(pipeMeta.getStaticMeta(), TEST_REGION_ID));
     Assert.assertNull(
@@ -111,6 +121,85 @@ public class PipeTaskAgentTest {
     Assert.assertNull(
         pipeMeta.getRuntimeMeta().getConsensusGroupId2TaskMetaMap().get(TEST_REGION_ID));
     Assert.assertEquals(PipeStatus.STOPPED, pipeMeta.getRuntimeMeta().getStatus().get());
+  }
+
+  @Test
+  public void testFailedTaskStartIsReportedByMetaSync() {
+    final PipeTask failedTask = Mockito.mock(PipeTask.class);
+    Mockito.doThrow(new PipeException("failed to start the task")).when(failedTask).start();
+
+    final WaitingPipeTaskAgent agent = new WaitingPipeTaskAgent(failedTask);
+    final PipeMeta pipeMeta = generatePipeMeta("failedStartPipe", 1L);
+    pipeMeta.getRuntimeMeta().getStatus().set(PipeStatus.RUNNING);
+    pipeMeta
+        .getRuntimeMeta()
+        .getConsensusGroupId2TaskMetaMap()
+        .put(TEST_REGION_ID, new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1));
+
+    final List<TPushPipeMetaRespExceptionMessage> exceptionMessages =
+        agent.handlePipeMetaChanges(List.of(pipeMeta));
+
+    Assert.assertEquals(1, exceptionMessages.size());
+    Assert.assertTrue(exceptionMessages.get(0).getMessage().contains("failed to start"));
+    Mockito.verify(failedTask).drop();
+    Assert.assertNull(agent.pipeTaskManager.getPipeTask(pipeMeta.getStaticMeta(), TEST_REGION_ID));
+  }
+
+  @Test
+  public void testBatchFirstExecutionWaitDoesNotHoldWriteLockAndReportsFailure() throws Exception {
+    assertFirstExecutionWaitDoesNotHoldWriteLockAndReportsFailure(false);
+  }
+
+  @Test
+  public void testSingleFirstExecutionWaitDoesNotHoldWriteLockAndReportsFailure() throws Exception {
+    assertFirstExecutionWaitDoesNotHoldWriteLockAndReportsFailure(true);
+  }
+
+  private void assertFirstExecutionWaitDoesNotHoldWriteLockAndReportsFailure(
+      final boolean singlePipeMetaChange) throws Exception {
+    final CountDownLatch firstExecutionWaitEntered = new CountDownLatch(1);
+    final CountDownLatch allowFirstExecutionWaitToFinish = new CountDownLatch(1);
+    final PipeException waitFailure = new PipeException("failed to await first execution");
+    final PipeTask waitingTask = Mockito.mock(PipeTask.class);
+    Mockito.doAnswer(
+            invocation -> {
+              firstExecutionWaitEntered.countDown();
+              Assert.assertTrue(allowFirstExecutionWaitToFinish.await(10, TimeUnit.SECONDS));
+              throw waitFailure;
+            })
+        .when(waitingTask)
+        .awaitFirstExecution();
+
+    final WaitingPipeTaskAgent agent = new WaitingPipeTaskAgent(waitingTask);
+    final PipeMeta pipeMeta = generatePipeMeta("waitOutsideLock", 1L);
+    pipeMeta.getRuntimeMeta().getStatus().set(PipeStatus.RUNNING);
+    pipeMeta
+        .getRuntimeMeta()
+        .getConsensusGroupId2TaskMetaMap()
+        .put(TEST_REGION_ID, new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1));
+
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      final Future<List<TPushPipeMetaRespExceptionMessage>> metaChange =
+          executor.submit(
+              () -> {
+                if (!singlePipeMetaChange) {
+                  return agent.handlePipeMetaChanges(List.of(pipeMeta));
+                }
+                final TPushPipeMetaRespExceptionMessage exceptionMessage =
+                    agent.handleSinglePipeMetaChangesForTest(pipeMeta);
+                return exceptionMessage == null ? List.of() : List.of(exceptionMessage);
+              });
+      Assert.assertTrue(firstExecutionWaitEntered.await(10, TimeUnit.SECONDS));
+      Assert.assertTrue(agent.canAcquireReadLockForTest());
+
+      allowFirstExecutionWaitToFinish.countDown();
+      Assert.assertEquals(1, metaChange.get(10, TimeUnit.SECONDS).size());
+      Mockito.verify(waitingTask).start();
+    } finally {
+      allowFirstExecutionWaitToFinish.countDown();
+      executor.shutdownNow();
+    }
   }
 
   @Test
@@ -427,6 +516,11 @@ public class PipeTaskAgentTest {
       pipeMetaKeeper.addPipeMeta(pipeMeta.getStaticMeta().getPipeName(), pipeMeta);
     }
 
+    protected TPushPipeMetaRespExceptionMessage handleSinglePipeMetaChangesForTest(
+        final PipeMeta pipeMeta) {
+      return handleSinglePipeMetaChanges(pipeMeta);
+    }
+
     private boolean dropPipeForTest(final String pipeName, final long creationTime) {
       return dropPipe(pipeName, creationTime);
     }
@@ -440,6 +534,14 @@ public class PipeTaskAgentTest {
       return pipeMeta != null && pipeMeta.getStaticMeta().getCreationTime() == creationTime
           ? pipeMeta
           : null;
+    }
+
+    boolean canAcquireReadLockForTest() {
+      if (!tryReadLockWithTimeOutInMs(100)) {
+        return false;
+      }
+      releaseReadLock();
+      return true;
     }
 
     @Override
@@ -480,6 +582,20 @@ public class PipeTaskAgentTest {
     public void runPipeTasks(
         final Collection<PipeTask> pipeTasks, final Consumer<PipeTask> runSingle) {
       pipeTasks.forEach(runSingle);
+    }
+  }
+
+  private static class WaitingPipeTaskAgent extends DummyPipeTaskAgent {
+
+    private final PipeTask pipeTask;
+
+    private WaitingPipeTaskAgent(final PipeTask pipeTask) {
+      this.pipeTask = pipeTask;
+    }
+
+    @Override
+    protected Map<Integer, PipeTask> buildPipeTasks(final PipeMeta pipeMetaFromCoordinator) {
+      return Map.of(TEST_REGION_ID, pipeTask);
     }
   }
 
