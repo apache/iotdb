@@ -19,12 +19,15 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.analyzer;
 
+import org.apache.iotdb.calc.execution.operator.Operator;
+import org.apache.iotdb.calc.plan.planner.memory.MemoryReservationManager;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchema;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.TableSchema;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.LimitNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OutputNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ProjectNode;
@@ -33,17 +36,32 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKNod
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
+import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
+import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.common.PlanFragmentId;
+import org.apache.iotdb.db.queryengine.execution.fragment.DataNodeQueryContext;
+import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceContext;
+import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceStateMachine;
+import org.apache.iotdb.db.queryengine.execution.operator.process.TableIntoOperator;
+import org.apache.iotdb.db.queryengine.plan.analyze.TypeProvider;
+import org.apache.iotdb.db.queryengine.plan.planner.DataNodeTableOperatorGenerator;
+import org.apache.iotdb.db.queryengine.plan.planner.LocalExecutionPlanContext;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.DistributedQueryPlan;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.LogicalQueryPlan;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.PlanFragment;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.sink.IdentitySinkNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.SymbolAllocator;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.TableLogicalPlanner;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.distribute.TableDistributedPlanner;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.distribute.TableModelTypeProviderExtractor;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.DeviceTableScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.ExchangeNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.IntoNode;
 
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.read.common.type.DateType;
+import org.apache.tsfile.read.common.type.LongType;
+import org.apache.tsfile.read.common.type.StringType;
 import org.apache.tsfile.read.common.type.TypeFactory;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -55,6 +73,7 @@ import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.AnalyzerT
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.MockTableModelDataPartition.DEVICES_REGION_GROUP;
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.TestUtils.DEFAULT_WARNING;
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.TestUtils.QUERY_CONTEXT;
+import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.TestUtils.QUERY_ID;
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.TestUtils.SESSION_INFO;
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.TestUtils.TEST_MATADATA;
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.TestUtils.assertTableScan;
@@ -65,6 +84,10 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 public class InsertIntoQueryTest {
   String sql;
@@ -171,6 +194,270 @@ public class InsertIntoQueryTest {
     assertIncompatibleInsert(TSDataType.FLOAT, TSDataType.INT64);
     assertIncompatibleInsert(TSDataType.DATE, TSDataType.INT32);
     assertIncompatibleInsert(TSDataType.INT32, TSDataType.DATE);
+  }
+
+  @Test
+  public void lossyNumericPromotionsAreAcceptedWithoutCast() {
+    TSDataType[][] pairs = {
+      {TSDataType.INT64, TSDataType.DOUBLE},
+      {TSDataType.TIMESTAMP, TSDataType.DOUBLE},
+      {TSDataType.INT32, TSDataType.FLOAT},
+    };
+    String insertSql = "INSERT INTO testdb.compat_target SELECT * FROM testdb.compat_source";
+    for (TSDataType[] pair : pairs) {
+      TSDataType sourceType = pair[0];
+      TSDataType targetType = pair[1];
+      TestMetadata metadata = metadataForInsert(sourceType, targetType);
+      MPPQueryContext localQueryContext =
+          new MPPQueryContext(insertSql, QUERY_ID, SESSION_INFO, null, null);
+      Analysis localAnalysis = analyzeSQL(insertSql, metadata, localQueryContext);
+      assertNotNull(localAnalysis.getInsert());
+
+      SymbolAllocator symbolAllocator = new SymbolAllocator();
+      LogicalQueryPlan plan =
+          new TableLogicalPlanner(
+                  localQueryContext, metadata, SESSION_INFO, symbolAllocator, DEFAULT_WARNING)
+              .plan(localAnalysis);
+      IntoNode plannedInto = (IntoNode) getChildrenNode(plan.getRootNode(), 1);
+      Symbol valueInputSymbol = plannedInto.getNeededInputColumnNames().get(1);
+      assertEquals(TypeFactory.getType(targetType), plannedInto.getColumns().get(1).getType());
+      assertEquals(
+          TypeFactory.getType(sourceType),
+          symbolAllocator.getTypes().getTableModelType(valueInputSymbol));
+    }
+  }
+
+  @Test
+  public void blobPromotionToTagColumnIsRejectedWhileFieldIsAllowed() {
+    TableSchema blobSource =
+        new TableSchema(
+            "blob_source",
+            Arrays.asList(
+                new ColumnSchema(
+                    "time",
+                    TypeFactory.getType(TSDataType.TIMESTAMP),
+                    false,
+                    TsTableColumnCategory.TIME),
+                new ColumnSchema(
+                    "raw_blob",
+                    TypeFactory.getType(TSDataType.BLOB),
+                    false,
+                    TsTableColumnCategory.FIELD),
+                new ColumnSchema(
+                    "val",
+                    TypeFactory.getType(TSDataType.INT32),
+                    false,
+                    TsTableColumnCategory.FIELD)));
+    TableSchema blobTagTarget =
+        new TableSchema(
+            "blob_tag_target",
+            Arrays.asList(
+                new ColumnSchema(
+                    "time",
+                    TypeFactory.getType(TSDataType.TIMESTAMP),
+                    false,
+                    TsTableColumnCategory.TIME),
+                new ColumnSchema("tag_id", StringType.STRING, false, TsTableColumnCategory.TAG),
+                new ColumnSchema(
+                    "val",
+                    TypeFactory.getType(TSDataType.INT32),
+                    false,
+                    TsTableColumnCategory.FIELD)));
+    TableSchema blobFieldTarget =
+        new TableSchema(
+            "blob_field_target",
+            Arrays.asList(
+                new ColumnSchema(
+                    "time",
+                    TypeFactory.getType(TSDataType.TIMESTAMP),
+                    false,
+                    TsTableColumnCategory.TIME),
+                new ColumnSchema(
+                    "str_field", StringType.STRING, false, TsTableColumnCategory.FIELD)));
+
+    TestMetadata metadata =
+        new TestMetadata() {
+          @Override
+          public boolean tableExists(QualifiedObjectName name) {
+            String objectName = name.getObjectName();
+            return objectName.equalsIgnoreCase("blob_source")
+                || objectName.equalsIgnoreCase("blob_tag_target")
+                || objectName.equalsIgnoreCase("blob_field_target")
+                || super.tableExists(name);
+          }
+
+          @Override
+          public Optional<TableSchema> getTableSchema(
+              SessionInfo session, QualifiedObjectName name) {
+            if (name.getObjectName().equalsIgnoreCase("blob_source")) {
+              return Optional.of(blobSource);
+            }
+            if (name.getObjectName().equalsIgnoreCase("blob_tag_target")) {
+              return Optional.of(blobTagTarget);
+            }
+            if (name.getObjectName().equalsIgnoreCase("blob_field_target")) {
+              return Optional.of(blobFieldTarget);
+            }
+            return super.getTableSchema(session, name);
+          }
+        };
+
+    SemanticException exception =
+        assertThrows(
+            SemanticException.class,
+            () ->
+                analyzeSQL(
+                    "INSERT INTO testdb.blob_tag_target(time, tag_id, val) SELECT time, raw_blob, val FROM testdb.blob_source",
+                    metadata,
+                    QUERY_CONTEXT));
+    assertTrue(
+        exception.getMessage(),
+        exception.getMessage().contains("Insert query has mismatched column types"));
+
+    Analysis fieldAnalysis =
+        analyzeSQL(
+            "INSERT INTO testdb.blob_field_target(time, str_field) SELECT time, raw_blob FROM testdb.blob_source",
+            metadata,
+            QUERY_CONTEXT);
+    assertNotNull(fieldAnalysis.getInsert());
+  }
+
+  @Test
+  public void logicalDateTypeIsPreservedThroughIntoPlanning() {
+    TestMetadata metadata = metadataForInsert(TSDataType.DATE, TSDataType.STRING);
+    for (String insertSql :
+        Arrays.asList(
+            "INSERT INTO testdb.compat_target SELECT time, value FROM testdb.compat_source",
+            "INSERT INTO testdb.compat_target SELECT time, CAST('2024-01-01' AS DATE) FROM testdb.compat_source")) {
+      MPPQueryContext localQueryContext =
+          new MPPQueryContext(insertSql, QUERY_ID, SESSION_INFO, null, null);
+      Analysis localAnalysis = analyzeSQL(insertSql, metadata, localQueryContext);
+      SymbolAllocator symbolAllocator = new SymbolAllocator();
+      LogicalQueryPlan plan =
+          new TableLogicalPlanner(
+                  localQueryContext, metadata, SESSION_INFO, symbolAllocator, DEFAULT_WARNING)
+              .plan(localAnalysis);
+
+      IntoNode plannedInto = (IntoNode) getChildrenNode(plan.getRootNode(), 1);
+      Symbol valueInputSymbol = plannedInto.getNeededInputColumnNames().get(1);
+      assertEquals(StringType.STRING, plannedInto.getColumns().get(1).getType());
+      assertEquals(DateType.DATE, symbolAllocator.getTypes().getTableModelType(valueInputSymbol));
+
+      DistributedQueryPlan distributedPlan =
+          new TableDistributedPlanner(localAnalysis, symbolAllocator, plan, metadata, null).plan();
+      int verifiedIntoFragments = 0;
+      for (PlanFragment fragment : distributedPlan.getFragments()) {
+        PlanNode fragmentTree = fragment.getPlanNodeTree();
+        IntoNode distributedInto = findIntoNode(fragmentTree);
+        if (distributedInto != null) {
+          TypeProvider extractedTypes =
+              TableModelTypeProviderExtractor.extractor(
+                  fragmentTree, localQueryContext.getTypeProvider());
+          assertEquals(
+              DateType.DATE,
+              extractedTypes.getTableModelType(distributedInto.getNeededInputColumnNames().get(1)));
+          verifiedIntoFragments++;
+        }
+      }
+      assertTrue(verifiedIntoFragments > 0);
+    }
+  }
+
+  private static IntoNode findIntoNode(PlanNode node) {
+    if (node instanceof IntoNode) {
+      return (IntoNode) node;
+    }
+    for (PlanNode child : node.getChildren()) {
+      IntoNode found = findIntoNode(child);
+      if (found != null) {
+        return found;
+      }
+    }
+    return null;
+  }
+
+  @Test
+  public void sharedSourceChannelPlansAndBuildsIntoOperator() {
+    TestMetadata metadata = metadataForDuplicateTargets();
+    for (String insertSql :
+        Arrays.asList(
+            "INSERT INTO testdb.dup_target SELECT time, value, value FROM testdb.compat_source",
+            "INSERT INTO testdb.dup_target SELECT value, value, value FROM testdb.compat_source")) {
+      MPPQueryContext localQueryContext =
+          new MPPQueryContext(insertSql, QUERY_ID, SESSION_INFO, null, null);
+      Analysis localAnalysis = analyzeSQL(insertSql, metadata, localQueryContext);
+      SymbolAllocator symbolAllocator = new SymbolAllocator();
+      LogicalQueryPlan plan =
+          new TableLogicalPlanner(
+                  localQueryContext, metadata, SESSION_INFO, symbolAllocator, DEFAULT_WARNING)
+              .plan(localAnalysis);
+
+      IntoNode plannedInto = (IntoNode) getChildrenNode(plan.getRootNode(), 1);
+      assertEquals(3, plannedInto.getColumns().size());
+      assertEquals(3, plannedInto.getNeededInputColumnNames().size());
+
+      TypeProvider typeProvider = new TypeProvider();
+      symbolAllocator.getTypes().allTableModelTypes().forEach(typeProvider::putTableModelType);
+
+      PlanNode mockChild = mock(PlanNode.class);
+      when(mockChild.getOutputSymbols()).thenReturn(plannedInto.getChild().getOutputSymbols());
+      doReturn(mock(Operator.class)).when(mockChild).accept(any(), any());
+      IntoNode operatorInto =
+          new IntoNode(
+              plannedInto.getPlanNodeId(),
+              mockChild,
+              plannedInto.getDatabase(),
+              plannedInto.getTable(),
+              plannedInto.getColumns(),
+              plannedInto.getNeededInputColumnNames(),
+              plannedInto.getRowCountSymbol());
+
+      FragmentInstanceContext fragmentContext =
+          FragmentInstanceContext.createFragmentInstanceContext(
+              new FragmentInstanceId(new PlanFragmentId(QUERY_ID, 0), "0"),
+              mock(FragmentInstanceStateMachine.class),
+              mock(MemoryReservationManager.class));
+      LocalExecutionPlanContext executionContext =
+          new LocalExecutionPlanContext(typeProvider, fragmentContext, (DataNodeQueryContext) null);
+
+      Operator operator =
+          new DataNodeTableOperatorGenerator(metadata).visitInto(operatorInto, executionContext);
+      assertTrue(operator instanceof TableIntoOperator);
+    }
+  }
+
+  private static TestMetadata metadataForDuplicateTargets() {
+    TableSchema dupTarget =
+        new TableSchema(
+            "dup_target",
+            Arrays.asList(
+                new ColumnSchema(
+                    "time",
+                    TypeFactory.getType(TSDataType.TIMESTAMP),
+                    false,
+                    TsTableColumnCategory.TIME),
+                new ColumnSchema("wide", LongType.INT64, false, TsTableColumnCategory.FIELD),
+                new ColumnSchema(
+                    "formatted", StringType.STRING, false, TsTableColumnCategory.FIELD)));
+    return new TestMetadata() {
+      @Override
+      public boolean tableExists(QualifiedObjectName name) {
+        return name.getObjectName().equalsIgnoreCase("compat_source")
+            || name.getObjectName().equalsIgnoreCase("dup_target")
+            || super.tableExists(name);
+      }
+
+      @Override
+      public Optional<TableSchema> getTableSchema(SessionInfo session, QualifiedObjectName name) {
+        if (name.getObjectName().equalsIgnoreCase("compat_source")) {
+          return Optional.of(tableSchema("compat_source", TSDataType.INT32));
+        }
+        if (name.getObjectName().equalsIgnoreCase("dup_target")) {
+          return Optional.of(dupTarget);
+        }
+        return super.getTableSchema(session, name);
+      }
+    };
   }
 
   private static void assertIncompatibleInsert(TSDataType sourceType, TSDataType targetType) {

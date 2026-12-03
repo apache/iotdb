@@ -1252,18 +1252,19 @@ public class StatementAnalyzer {
       return false;
     }
 
-    private boolean typesMatchForInsert(List<Type> tableTypes, List<Type> queryTypes) {
-      if (tableTypes.size() != queryTypes.size()) {
+    private boolean typesMatchForInsert(List<ColumnSchema> targetColumns, List<Type> queryTypes) {
+      if (targetColumns.size() != queryTypes.size()) {
         return false;
       }
 
-      for (int i = 0; i < tableTypes.size(); i++) {
-        Type tableType = tableTypes.get(i);
+      for (int i = 0; i < targetColumns.size(); i++) {
+        ColumnSchema targetColumn = targetColumns.get(i);
+        Type tableType = targetColumn.getType();
         Type queryType = queryTypes.get(i);
         if (tableType.equals(queryType)) {
           continue;
         }
-        if (!isCompatibleSinkType(tableType, queryType)) {
+        if (!isCompatibleSinkType(targetColumn, queryType)) {
           return false;
         }
       }
@@ -1271,10 +1272,16 @@ public class StatementAnalyzer {
       return true;
     }
 
-    private static boolean isCompatibleSinkType(Type sinkType, Type queryType) {
-      TSDataType sink = toScalarTsDataType(sinkType);
+    private static boolean isCompatibleSinkType(ColumnSchema targetColumn, Type queryType) {
+      TSDataType sink = toScalarTsDataType(targetColumn.getType());
       TSDataType source = toScalarTsDataType(queryType);
-      return sink != null && source != null && sink.isCompatible(source);
+      if (sink == null || source == null || !sink.isCompatible(source)) {
+        return false;
+      }
+      // TAG segments are converted to UTF-8 strings via Binary.toString() for IDeviceID; raw BLOB
+      // bytes containing invalid UTF-8 would decode to '\uFFFD' and collide distinct devices.
+      return !(targetColumn.getColumnCategory() == TsTableColumnCategory.TAG
+          && source == TSDataType.BLOB);
     }
 
     private static TSDataType toScalarTsDataType(Type type) {
@@ -1373,20 +1380,17 @@ public class StatementAnalyzer {
       }
 
       // set Insert in analysis
-      analysis.setInsert(
-          new Analysis.Insert(
-              insert.getTable(),
-              insertColumns.stream().map(columnSchemaMap::get).collect(toImmutableList())));
+      List<ColumnSchema> targetColumns =
+          insertColumns.stream().map(columnSchemaMap::get).collect(toImmutableList());
+      analysis.setInsert(new Analysis.Insert(insert.getTable(), targetColumns));
 
-      List<Type> tableTypes =
-          insertColumns.stream()
-              .map(insertColumn -> tableSchema.get().getColumn(insertColumn).getType())
-              .collect(toImmutableList());
       List<Type> queryTypes =
           queryScope.getRelationType().getVisibleFields().stream()
               .map(Field::getType)
               .collect(toImmutableList());
-      if (!typesMatchForInsert(tableTypes, queryTypes)) {
+      if (!typesMatchForInsert(targetColumns, queryTypes)) {
+        List<Type> tableTypes =
+            targetColumns.stream().map(ColumnSchema::getType).collect(toImmutableList());
         throw new SemanticException(
             String.format(
                 DataNodeQueryMessages.INSERT_QUERY_HAS_MISMATCHED_COLUMN_TYPES_TABLE_S_QUERY_S,
