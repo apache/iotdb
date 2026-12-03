@@ -185,7 +185,13 @@ public class MemTableFlushTask {
     try (SystemInfo.FlushMemoryReservation ignored =
         SystemInfo.getInstance()
             .reserveTemporaryMemoryForFlushing(
-                "Flush[" + storageGroup + "/" + dataRegionIdString + "/" + memTable.getMemTableId() + "]",
+                "Flush["
+                    + storageGroup
+                    + "/"
+                    + dataRegionIdString
+                    + "/"
+                    + memTable.getMemTableId()
+                    + "]",
                 estimatedBytes)) {
       encodingSubTask = new FlushSubTask(encodingTask);
       ioSubTask = new FlushSubTask(ioTask);
