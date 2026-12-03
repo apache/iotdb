@@ -115,6 +115,7 @@ import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.E
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_MODS_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_START_TIME_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_TSFILE_PARSER_KEY;
+import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_TSFILE_PARSER_PRE_ALLOCATED_MEMORY_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_END_TIME_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_HISTORY_ENABLE_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_HISTORY_END_TIME_KEY;
@@ -127,6 +128,8 @@ import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.S
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_MODS_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_START_TIME_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_TSFILE_PARSER_KEY;
+import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_TSFILE_PARSER_PRE_ALLOCATED_MEMORY_KEY;
+import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.TSFILE_PARSER_PRE_ALLOCATED_MEMORY_DEFAULT_VALUE;
 import static org.apache.iotdb.commons.pipe.source.IoTDBSource.getSkipIfNoPrivileges;
 
 public class PipeHistoricalDataRegionTsFileAndDeletionSource
@@ -166,6 +169,9 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
   private boolean shouldExtractDeletion;
   private boolean shouldTransferModFile; // Whether to transfer mods
   private String tsFileParser;
+  // The parser memory that every event of this pipe carries, see
+  // source.tsfile.parser.pre-allocated-memory
+  private long tsFileParserPreAllocatedMemorySizeInBytes;
   protected String userId;
   protected String userName;
   protected String cliHostname;
@@ -378,6 +384,14 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
     tablePattern = TablePattern.parsePipePatternFromSourceParameters(parameters);
     tsFileParser =
         parameters.getStringByKeys(EXTRACTOR_TSFILE_PARSER_KEY, SOURCE_TSFILE_PARSER_KEY);
+    tsFileParserPreAllocatedMemorySizeInBytes =
+        Math.max(
+            0,
+            parameters.getLongOrDefault(
+                Arrays.asList(
+                    EXTRACTOR_TSFILE_PARSER_PRE_ALLOCATED_MEMORY_KEY,
+                    SOURCE_TSFILE_PARSER_PRE_ALLOCATED_MEMORY_KEY),
+                TSFILE_PARSER_PRE_ALLOCATED_MEMORY_DEFAULT_VALUE));
 
     final DataRegion dataRegion =
         StorageEngine.getInstance().getDataRegion(new DataRegionId(environment.getRegionId()));
@@ -1697,6 +1711,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
             historicalDataExtractionStartTime,
             historicalDataExtractionEndTime);
     event.setTsFileParser(tsFileParser);
+    event.setTsFileParserPreAllocatedMemorySizeInBytes(tsFileParserPreAllocatedMemorySizeInBytes);
     return event;
   }
 

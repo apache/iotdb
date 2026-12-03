@@ -2123,6 +2123,19 @@ pipe_lib_dir=ext/pipe
 # Datatype: int
 pipe_subtask_executor_max_thread_num=0
 
+# The memory budget (in bytes) that one parser of a pipe may use for the chunks of a chunk group
+# and for the pages that they decode to. A wide table is parsed as a batch of columns within this
+# budget, and a parser that starts small grows its chunk block up to it.
+# effectiveMode: hot_reload
+# Datatype: long
+pipe_max_reader_chunk_size=16777216
+
+# The upper bound (in bytes) of the memory estimate of one tablet that a pipe parser builds. It is
+# overridden by pipe_data_structure_tablet_row_size for the number of rows.
+# effectiveMode: hot_reload
+# Datatype: int
+pipe_data_structure_tablet_size_in_bytes=16777216
+
 # The connection timeout (in milliseconds) for the thrift client.
 # effectiveMode: restart
 # Datatype: int

@@ -76,6 +76,9 @@ public final class DataNodePipeMessages {
 
   // ===================== CONSENSUS =====================
 
+  public static final String EXCEPTION_TAG_COLUMN_OF_TABLE_IS_OF_TYPE_BUT_A_TAG_COLUMN_CAN_ONLY_BE_OF_TYPE_STRING_166AB257 =
+      "The tag column {} of table {} is of type {}, but a tag column can only be of type STRING.";
+
   public static final String EXCEPTION_DELETION_RESOURCE_EXCEEDS_THE_DAL_BUFFER_SIZE_E2A17CAC =
       "Deletion resource exceeds the DAL buffer size";
 
@@ -411,6 +414,9 @@ public final class DataNodePipeMessages {
       "Failed to record parse end time for pipe {}";
   public static final String FAILED_TO_RECORD_TABLET_METRICS_FOR_PIPE =
       "Failed to record tablet metrics for pipe {}";
+  public static final String LOG_FAILED_TO_PRE_ALLOCATE_ARG_BYTES_OF_PARSER_MEMORY_FOR_ARG_FALLING_BACK_TO_GROWING_THE_CHUNK_MEMORY_ON_DEMAND_ARG_4713398A =
+      "Failed to pre-allocate {} bytes of parser memory for {}, falling back to growing the chunk "
+          + "memory on demand: {}";
   public static final String FOUND_NULL_DEVICEID_REMOVING_ENTRY =
       "Found null deviceId, removing entry";
   public static final String INITIALIZE_DATA_CONTAINER_ERROR = "Initialize data container error.";
@@ -3198,4 +3204,8 @@ public final class DataNodePipeMessages {
       "Deletion resource manager for DataRegion %s is closed or deleted.";
   public static final String LOG_DELETION_PERSIST_ARG_TIMED_OUT_WAITING_FOR_ARG_DELETIONS_TO_FLUSH_BEFORE_SHUTDOWN_52469B0D =
       "Deletion persist-{}: timed out waiting for {} deletions to flush before shutdown.";
+
+  public static final String
+      LOG_TABLET_OF_TABLE_ARG_ESTIMATED_ARG_ROWS_ARG_BYTES_FILLED_ARG_ROWS_ARG_BYTES_B6C86C00 =
+          "Tablet of table {}: estimated {} rows/{} bytes, filled {} rows/{} bytes";
 }
