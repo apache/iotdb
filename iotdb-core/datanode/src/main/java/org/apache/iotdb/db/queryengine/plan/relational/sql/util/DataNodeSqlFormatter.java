@@ -65,6 +65,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.SetProperties;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.SetTableComment;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowClusterId;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateDatabase;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateFunction;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipe;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTopic;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentDatabase;
@@ -176,6 +177,14 @@ public final class DataNodeSqlFormatter extends CommonQuerySqlFormatter
   @Override
   public Void visitShowFunctions(ShowFunctions node, Integer indent) {
     builder.append("SHOW FUNCTIONS");
+    return null;
+  }
+
+  @Override
+  public Void visitShowCreateFunction(ShowCreateFunction node, Integer indent) {
+    builder
+        .append("SHOW CREATE FUNCTION ")
+        .append(ShowCreateTableTask.getIdentifier(node.getFunctionName()));
     return null;
   }
 

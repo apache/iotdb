@@ -83,6 +83,7 @@ statement
 
     // UDF Statement
     | showFunctionsStatement
+    | showCreateFunctionStatement
     | dropFunctionStatement
     | createFunctionStatement
 
@@ -396,6 +397,10 @@ dropFunctionStatement
 
 showFunctionsStatement
     : SHOW FUNCTIONS
+    ;
+
+showCreateFunctionStatement
+    : SHOW CREATE FUNCTION udfName=identifier
     ;
 
 

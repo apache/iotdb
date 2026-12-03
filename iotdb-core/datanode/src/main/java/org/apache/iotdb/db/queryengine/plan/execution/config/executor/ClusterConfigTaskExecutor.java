@@ -97,7 +97,9 @@ import org.apache.iotdb.commons.schema.view.LogicalViewSchema;
 import org.apache.iotdb.commons.schema.view.viewExpression.ViewExpression;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
+import org.apache.iotdb.commons.trigger.TriggerInformation;
 import org.apache.iotdb.commons.trigger.service.TriggerExecutableManager;
+import org.apache.iotdb.commons.udf.UDFInformation;
 import org.apache.iotdb.commons.udf.service.UDFClassLoader;
 import org.apache.iotdb.commons.udf.service.UDFClassLoaderManager;
 import org.apache.iotdb.commons.udf.service.UDFExecutableManager;
@@ -114,6 +116,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TAlterPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterSchemaTemplateReq;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterTimeSeriesReq;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterTopicReq;
+import org.apache.iotdb.confignode.rpc.thrift.TCQEntry;
 import org.apache.iotdb.confignode.rpc.thrift.TCountDatabaseResp;
 import org.apache.iotdb.confignode.rpc.thrift.TCountTimeSlotListReq;
 import org.apache.iotdb.confignode.rpc.thrift.TCountTimeSlotListResp;
@@ -231,6 +234,9 @@ import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCluste
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowClusterTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowConfigNodesTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowContinuousQueriesTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateContinuousQueryTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateFunctionTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateTriggerTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowDataNodesTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowFunctionsTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowPipePluginsTask;
@@ -867,6 +873,42 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   }
 
   @Override
+  public SettableFuture<ConfigTaskResult> showCreateFunction(String functionName, Model model) {
+    SettableFuture<ConfigTaskResult> future = SettableFuture.create();
+    try (ConfigNodeClient client =
+        CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+      TGetUDFTableResp getUDFTableResp = client.getUDFTable(new TGetUdfTableReq(model));
+      if (getUDFTableResp.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+        future.setException(new IoTDBException(getUDFTableResp.getStatus()));
+        return future;
+      }
+
+      UDFInformation udfInformation = null;
+      for (ByteBuffer udfInformationByteBuffer : getUDFTableResp.getAllUDFInformation()) {
+        UDFInformation current = UDFInformation.deserialize(udfInformationByteBuffer);
+        if (current.getFunctionName().equalsIgnoreCase(functionName)) {
+          udfInformation = current;
+          break;
+        }
+      }
+      if (udfInformation == null) {
+        future.setException(
+            new IoTDBException(
+                String.format(
+                    DataNodeQueryMessages
+                        .EXCEPTION_FAILED_TO_SHOW_CREATE_FUNCTION_ARG_THE_FUNCTION_DOES_NOT_EXIST_6E9A8A0B,
+                    functionName),
+                TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode()));
+        return future;
+      }
+      ShowCreateFunctionTask.buildTsBlock(udfInformation, model, future);
+    } catch (ClientManagerException | TException e) {
+      future.setException(e);
+    }
+    return future;
+  }
+
+  @Override
   public SettableFuture<ConfigTaskResult> createTrigger(
       CreateTriggerStatement createTriggerStatement) {
     SettableFuture<ConfigTaskResult> future = SettableFuture.create();
@@ -1041,6 +1083,44 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       future.setException(e);
     }
 
+    return future;
+  }
+
+  @Override
+  public SettableFuture<ConfigTaskResult> showCreateTrigger(String triggerName) {
+    SettableFuture<ConfigTaskResult> future = SettableFuture.create();
+    try (ConfigNodeClient client =
+        CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+      TGetTriggerTableResp getTriggerTableResp = client.getTriggerTable();
+      if (getTriggerTableResp.getStatus().getCode()
+          != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+        future.setException(new IoTDBException(getTriggerTableResp.getStatus()));
+        return future;
+      }
+
+      TriggerInformation triggerInformation = null;
+      for (ByteBuffer triggerInformationByteBuffer :
+          getTriggerTableResp.getAllTriggerInformation()) {
+        TriggerInformation current = TriggerInformation.deserialize(triggerInformationByteBuffer);
+        if (current.getTriggerName().equals(triggerName)) {
+          triggerInformation = current;
+          break;
+        }
+      }
+      if (triggerInformation == null) {
+        future.setException(
+            new IoTDBException(
+                String.format(
+                    DataNodeQueryMessages
+                        .EXCEPTION_FAILED_TO_SHOW_CREATE_TRIGGER_ARG_THE_TRIGGER_DOES_NOT_EXIST_F7121173,
+                    triggerName),
+                TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode()));
+        return future;
+      }
+      ShowCreateTriggerTask.buildTsBlock(triggerInformation, future);
+    } catch (ClientManagerException | TException e) {
+      future.setException(e);
+    }
     return future;
   }
 
@@ -4415,6 +4495,41 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       future.setException(e);
     }
 
+    return future;
+  }
+
+  @Override
+  public SettableFuture<ConfigTaskResult> showCreateContinuousQuery(String cqId) {
+    final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
+    try (final ConfigNodeClient client =
+        CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+      final TShowCQResp showCQResp = client.showCQ();
+      if (showCQResp.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+        future.setException(new IoTDBException(showCQResp.getStatus()));
+        return future;
+      }
+
+      TCQEntry cqEntry = null;
+      for (TCQEntry current : showCQResp.getCqList()) {
+        if (current.getCqId().equals(cqId)) {
+          cqEntry = current;
+          break;
+        }
+      }
+      if (cqEntry == null) {
+        future.setException(
+            new IoTDBException(
+                String.format(
+                    DataNodeQueryMessages
+                        .EXCEPTION_FAILED_TO_SHOW_CREATE_CONTINUOUS_QUERY_ARG_THE_CONTINUOUS_QUERY_DOES_NOT_EXIST_AC12C361,
+                    cqId),
+                TSStatusCode.NO_SUCH_CQ.getStatusCode()));
+        return future;
+      }
+      ShowCreateContinuousQueryTask.buildTsBlock(cqEntry, future);
+    } catch (final ClientManagerException | TException e) {
+      future.setException(e);
+    }
     return future;
   }
 

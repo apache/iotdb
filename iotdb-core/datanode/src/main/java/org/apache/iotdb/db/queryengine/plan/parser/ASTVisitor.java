@@ -180,6 +180,9 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowClusterIdStat
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowClusterStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowConfigNodesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowContinuousQueriesStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateContinuousQueryStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateFunctionStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateTriggerStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCurrentTimestampStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowDataNodesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowDatabaseStatement;
@@ -1092,6 +1095,11 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
     return new ShowFunctionsStatement();
   }
 
+  @Override
+  public Statement visitShowCreateFunction(IoTDBSqlParser.ShowCreateFunctionContext ctx) {
+    return new ShowCreateFunctionStatement(parseIdentifier(ctx.udfName.getText()));
+  }
+
   // Create Trigger =====================================================================
   @Override
   public Statement visitCreateTrigger(IoTDBSqlParser.CreateTriggerContext ctx) {
@@ -1150,6 +1158,11 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
   @Override
   public Statement visitShowTriggers(IoTDBSqlParser.ShowTriggersContext ctx) {
     return new ShowTriggersStatement();
+  }
+
+  @Override
+  public Statement visitShowCreateTrigger(IoTDBSqlParser.ShowCreateTriggerContext ctx) {
+    return new ShowCreateTriggerStatement(parseIdentifier(ctx.triggerName.getText()));
   }
 
   @Override
@@ -1312,6 +1325,12 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
   @Override
   public Statement visitShowContinuousQueries(IoTDBSqlParser.ShowContinuousQueriesContext ctx) {
     return new ShowContinuousQueriesStatement();
+  }
+
+  @Override
+  public Statement visitShowCreateContinuousQuery(
+      IoTDBSqlParser.ShowCreateContinuousQueryContext ctx) {
+    return new ShowCreateContinuousQueryStatement(parseIdentifier(ctx.cqId.getText()));
   }
 
   // Create Logical View

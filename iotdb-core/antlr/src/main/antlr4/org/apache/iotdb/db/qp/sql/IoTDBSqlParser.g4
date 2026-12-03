@@ -49,9 +49,9 @@ ddlStatement
     // TTL
     | setTTL | unsetTTL | showTTL | showAllTTL
     // Function
-    | createFunction | dropFunction | showFunctions
+    | createFunction | dropFunction | showFunctions | showCreateFunction
     // Trigger
-    | createTrigger | dropTrigger | showTriggers | startTrigger | stopTrigger
+    | createTrigger | dropTrigger | showTriggers | showCreateTrigger | startTrigger | stopTrigger
     // ExternalService
     | createService | startService | stopService | dropService | showService
     // Pipe Task
@@ -61,7 +61,7 @@ ddlStatement
     // Subscription
     | createTopic | alterTopic | dropTopic | showTopics | showSubscriptions | dropSubscription
     // CQ
-    | createContinuousQuery | dropContinuousQuery | showContinuousQueries
+    | createContinuousQuery | dropContinuousQuery | showContinuousQueries | showCreateContinuousQuery
     // Cluster
     | showVariables | showCluster | showRegions | showDataNodes | showAvailableUrls | showConfigNodes | showClusterId
     | getRegionId | getTimeSlotList | countTimeSlotList | getSeriesSlotList
@@ -381,6 +381,10 @@ showFunctions
     : SHOW FUNCTIONS
     ;
 
+showCreateFunction
+    : SHOW CREATE FUNCTION udfName=identifier
+    ;
+
 // Quota =========================================================================================
 // Show Space Quota
 showSpaceQuota
@@ -437,6 +441,10 @@ dropTrigger
 // ---- Show Triggers
 showTriggers
     : SHOW TRIGGERS
+    ;
+
+showCreateTrigger
+    : SHOW CREATE TRIGGER triggerName=identifier
     ;
 
 // ---- Start Trigger
@@ -502,6 +510,10 @@ dropContinuousQuery
 // ---- Show Continuous Queries
 showContinuousQueries
     : SHOW (CONTINUOUS QUERIES | CQS)
+    ;
+
+showCreateContinuousQuery
+    : SHOW CREATE (CONTINUOUS QUERY | CQ) cqId=identifier
     ;
 
 

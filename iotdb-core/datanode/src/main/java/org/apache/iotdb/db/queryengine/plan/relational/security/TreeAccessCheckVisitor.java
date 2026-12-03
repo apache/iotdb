@@ -86,6 +86,9 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowClusterIdStat
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowClusterStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowConfigNodesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowContinuousQueriesStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateContinuousQueryStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateFunctionStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateTriggerStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCurrentTimestampStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowDataNodesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowDatabaseStatement;
@@ -832,6 +835,13 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
         () -> statement.getPaths().toString());
   }
 
+  @Override
+  public TSStatus visitShowCreateContinuousQuery(
+      ShowCreateContinuousQueryStatement statement, TreeAccessCheckContext context) {
+    return checkCQManagement(
+        context.setAuditLogOperation(AuditLogOperation.QUERY), statement::getCqId);
+  }
+
   private TSStatus checkCQManagement(IAuditEntity auditEntity, Supplier<String> auditObject) {
     if (AuthorityChecker.SUPER_USER.equals(auditEntity.getUsername())) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
@@ -862,6 +872,15 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
     // anyone can show functions
     AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
         context.setAuditLogOperation(AuditLogOperation.QUERY).setResult(true), null);
+    return SUCCEED;
+  }
+
+  @Override
+  public TSStatus visitShowCreateFunction(
+      ShowCreateFunctionStatement statement, TreeAccessCheckContext context) {
+    AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
+        context.setAuditLogOperation(AuditLogOperation.QUERY).setResult(true),
+        statement::getFunctionName);
     return SUCCEED;
   }
 
@@ -1078,6 +1097,13 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
   public TSStatus visitShowTriggers(
       ShowTriggersStatement statement, TreeAccessCheckContext context) {
     return checkTriggerManagement(context.setAuditLogOperation(AuditLogOperation.QUERY), () -> "");
+  }
+
+  @Override
+  public TSStatus visitShowCreateTrigger(
+      ShowCreateTriggerStatement statement, TreeAccessCheckContext context) {
+    return checkTriggerManagement(
+        context.setAuditLogOperation(AuditLogOperation.QUERY), statement::getTriggerName);
   }
 
   private TSStatus checkTriggerManagement(IAuditEntity auditEntity, Supplier<String> auditObject) {

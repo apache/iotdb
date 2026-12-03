@@ -280,6 +280,18 @@ public class DatasetHeaderFactory {
     return new DatasetHeader(ColumnHeaderConstant.showCreateViewColumnHeaders, true);
   }
 
+  public static DatasetHeader getShowCreateFunctionColumnHeader() {
+    return new DatasetHeader(ColumnHeaderConstant.showCreateFunctionColumnHeaders, true);
+  }
+
+  public static DatasetHeader getShowCreateTriggerColumnHeader() {
+    return new DatasetHeader(ColumnHeaderConstant.showCreateTriggerColumnHeaders, true);
+  }
+
+  public static DatasetHeader getShowCreateContinuousQueryColumnHeader() {
+    return new DatasetHeader(ColumnHeaderConstant.showCreateContinuousQueryColumnHeaders, true);
+  }
+
   public static DatasetHeader getShowCreateTableColumnHeader() {
     return new DatasetHeader(ColumnHeaderConstant.showCreateTableColumnHeaders, true);
   }
