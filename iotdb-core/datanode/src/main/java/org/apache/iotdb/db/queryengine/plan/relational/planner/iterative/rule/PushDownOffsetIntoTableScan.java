@@ -24,6 +24,7 @@ import org.apache.iotdb.calc.plan.relational.utils.matching.Captures;
 import org.apache.iotdb.calc.plan.relational.utils.matching.Pattern;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.TableScanNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OffsetNode;
+import org.apache.iotdb.commons.schema.table.InformationSchema;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.Rule;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.AggregationTableScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.DeviceTableScanNode;
@@ -37,9 +38,7 @@ import static org.apache.iotdb.db.queryengine.plan.relational.planner.node.Patte
 /**
  * <b>Optimization phase:</b> Distributed plan planning.
  *
- * <p>The OFFSET can be eliminated when the following conditions are met:
- * <li>Its child is DeviceTableScan, which means there OFFSET is effect on only one region
- * <li>The query expressions are all scalar expression.
+ * <p>Pushes OFFSET into a scan that can paginate its entire input.
  */
 public class PushDownOffsetIntoTableScan implements Rule<OffsetNode> {
   private static final Capture<TableScanNode> CHILD = newCapture();
@@ -55,9 +54,15 @@ public class PushDownOffsetIntoTableScan implements Rule<OffsetNode> {
   @Override
   public Result apply(OffsetNode parent, Captures captures, Context context) {
     TableScanNode tableScanNode = captures.get(CHILD);
-    if (tableScanNode instanceof InformationSchemaTableScanNode
-        || ((tableScanNode instanceof DeviceTableScanNode
-                && !(tableScanNode instanceof AggregationTableScanNode))
+    // A nested OFFSET applies to the rows left after the scan's own offset and limit.
+    if (tableScanNode.getPushDownOffset() != 0) {
+      return Result.empty();
+    }
+    if ((tableScanNode instanceof InformationSchemaTableScanNode
+            && InformationSchema.supportsPushDownLimitOffset(
+                tableScanNode.getQualifiedObjectName().getObjectName()))
+        || (tableScanNode instanceof DeviceTableScanNode
+            && !(tableScanNode instanceof AggregationTableScanNode)
             && !((DeviceTableScanNode) tableScanNode).isPushLimitToEachDevice())) {
       long limit = tableScanNode.getPushDownLimit();
       long offset = parent.getCount();

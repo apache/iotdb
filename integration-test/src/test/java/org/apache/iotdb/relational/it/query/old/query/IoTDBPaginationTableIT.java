@@ -117,6 +117,21 @@ public class IoTDBPaginationTableIT extends IoTDBPaginationTableViewBase {
   }
 
   @Test
+  public void nestedOffsetPreservesScanOffset() {
+    String ordered = "select time, device from vehicle order by device, time offset 2";
+    tableResultSetEqualTest(
+        "select time from (" + ordered + " limit 1) q offset 0",
+        new String[] {"time"},
+        new String[] {defaultFormatDataTime(3) + ","},
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "select time from (" + ordered + " limit 2) q order by time offset 1",
+        new String[] {"time"},
+        new String[] {defaultFormatDataTime(4) + ","},
+        DATABASE_NAME);
+  }
+
+  @Test
   public void rawDataQueryTest() {
     List<String> querySQLs =
         Arrays.asList(
