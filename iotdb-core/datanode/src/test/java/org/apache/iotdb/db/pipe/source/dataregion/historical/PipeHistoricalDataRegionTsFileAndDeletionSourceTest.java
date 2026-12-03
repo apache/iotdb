@@ -70,6 +70,7 @@ import org.mockito.Mockito;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
@@ -165,10 +166,8 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
   }
 
   @Test
-  public void testActiveUnclosedTsFilePinFailureKeepsResourceForRetry() throws Exception {
+  public void testActiveUnclosedTsFilePinFailureAbortsAfterRefreshRetries() throws Exception {
     final AtomicBoolean failPathResolution = new AtomicBoolean(true);
-    final AtomicBoolean observeNextReadLock = new AtomicBoolean(false);
-    final CountDownLatch retryReadLockAttempted = new CountDownLatch(1);
     final File tempDir = Files.createTempDirectory("pipeHistoricalActivePinFailure").toFile();
     final File partitionDir = new File(tempDir, "sequence/db/2147483645/0");
     Assert.assertTrue(partitionDir.mkdirs());
@@ -181,22 +180,10 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
         new TsFileManager("root.db", "2147483645", tempDir.getAbsolutePath());
     final PipeHistoricalDataRegionTsFileAndDeletionSource source =
         new PipeHistoricalDataRegionTsFileAndDeletionSource();
-    final ExecutorService retryExecutor = Executors.newSingleThreadExecutor();
-    PipeTsFileInsertionEvent event = null;
     try {
       final TsFileResource previouslyPinnedResource =
           createClosedTsFileResource(partitionDir, "1-1-0-0.tsfile", new SimpleProgressIndex(0, 1));
-      final TsFileResource resource =
-          Mockito.spy(createTsFileResource(partitionDir, "2-1-0-0.tsfile"));
-      Mockito.doAnswer(
-              invocation -> {
-                if (observeNextReadLock.get()) {
-                  retryReadLockAttempted.countDown();
-                }
-                return invocation.callRealMethod();
-              })
-          .when(resource)
-          .readLock();
+      final TsFileResource resource = createTsFileResource(partitionDir, "2-1-0-0.tsfile");
       final File previouslyPinnedTsFile =
           PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(
               previouslyPinnedResource.getTsFile(), resourcePipeName);
@@ -229,16 +216,21 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
               List.class);
       extractTsFiles.setAccessible(true);
       final List<PersistentResource> extractedResources = new ArrayList<>();
-      extractTsFiles.invoke(
-          source,
-          null,
-          tsFileManager,
-          Collections.singletonList(previouslyPinnedResource),
-          Collections.singletonList(resource),
-          System.currentTimeMillis(),
-          extractedResources);
-
+      final InvocationTargetException invocationException =
+          Assert.assertThrows(
+              InvocationTargetException.class,
+              () ->
+                  extractTsFiles.invoke(
+                      source,
+                      null,
+                      tsFileManager,
+                      Collections.singletonList(previouslyPinnedResource),
+                      Collections.singletonList(resource),
+                      System.currentTimeMillis(),
+                      extractedResources));
+      Assert.assertTrue(invocationException.getCause() instanceof PipeException);
       failPathResolution.set(false);
+
       final Set<TsFileResource> pinnedResources =
           (Set<TsFileResource>) getPrivateField(source, "resourcesWithPinnedTsFile");
       final Map<TsFileResource, Set<String>> selectedResources =
@@ -248,60 +240,15 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
           PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(
               resource.getTsFile(), resourcePipeName);
 
-      Assert.assertEquals(Arrays.asList(previouslyPinnedResource, resource), extractedResources);
-      Assert.assertTrue(pinnedResources.contains(previouslyPinnedResource));
-      Assert.assertFalse(pinnedResources.contains(resource));
-      Assert.assertTrue(selectedResources.containsKey(resource));
-      Assert.assertNull(selectedResources.get(resource));
+      Assert.assertEquals(Collections.emptyList(), extractedResources);
+      Assert.assertTrue(pinnedResources.isEmpty());
+      Assert.assertTrue(selectedResources.isEmpty());
       Assert.assertEquals(
-          1, resourceManager.getFileReferenceCount(previouslyPinnedTsFile, resourcePipeName));
+          0, resourceManager.getFileReferenceCount(previouslyPinnedTsFile, resourcePipeName));
       Assert.assertEquals(
           0, resourceManager.getFileReferenceCount(unclosedTsFile, resourcePipeName));
-
-      setPrivateField(source, "hasBeenStarted", true);
-      setPrivateField(source, "shouldExtractInsertion", true);
-      setPrivateField(
-          source, "pendingQueue", new ArrayDeque<>(Collections.singletonList(resource)));
-      resource.setStatusForTest(TsFileResourceStatus.NORMAL);
-      failPathResolution.set(true);
-      Assert.assertThrows(PipeException.class, source::supply);
-      Assert.assertEquals(1, source.getPendingQueueSize());
-      Assert.assertTrue(selectedResources.containsKey(resource));
-      Assert.assertFalse(pinnedResources.contains(resource));
-      Assert.assertEquals(
-          MinimumProgressIndex.INSTANCE,
-          getPrivateField(source, "maxSuppliedHistoricalProgressReportIndex"));
-      Assert.assertEquals(
-          0, resourceManager.getFileReferenceCount(unclosedTsFile, resourcePipeName));
-      Mockito.verify(processor, Mockito.never()).addCloseFileListener(Mockito.any());
-
-      failPathResolution.set(false);
-      observeNextReadLock.set(true);
-      final Future<Event> retryEvent;
-      resource.writeLock();
-      try {
-        retryEvent = retryExecutor.submit(source::supply);
-        Assert.assertTrue(retryReadLockAttempted.await(10, TimeUnit.SECONDS));
-        Assert.assertFalse(retryEvent.isDone());
-        Assert.assertEquals(
-            0, resourceManager.getFileReferenceCount(unclosedTsFile, resourcePipeName));
-      } finally {
-        resource.writeUnlock();
-      }
-      observeNextReadLock.set(false);
-      event = (PipeTsFileInsertionEvent) retryEvent.get(10, TimeUnit.SECONDS);
-      Assert.assertNotNull(event);
-      Assert.assertEquals(0, source.getPendingQueueSize());
-      Assert.assertFalse(selectedResources.containsKey(resource));
-      Assert.assertFalse(pinnedResources.contains(resource));
-      Assert.assertEquals(
-          1, resourceManager.getFileReferenceCount(unclosedTsFile, resourcePipeName));
     } finally {
-      if (event != null) {
-        event.clearReferenceCount(getClass().getName());
-      }
-      retryExecutor.shutdownNow();
-      retryExecutor.awaitTermination(10, TimeUnit.SECONDS);
+      failPathResolution.set(false);
       source.close();
       tsFileManager.getTsFileList(true).forEach(resource -> tsFileManager.remove(resource, true));
       resourceManager.cleanPipeTsFileDir(resourcePipeName);
@@ -340,7 +287,8 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
 
   @SuppressWarnings("unchecked")
   @Test
-  public void testHistoricalExtractionRefreshesReplacedPartitionSnapshot() throws Exception {
+  public void testHistoricalExtractionUsesSuppliedSnapshotWhenPartitionIsReplaced()
+      throws Exception {
     final File tempDir = Files.createTempDirectory("pipeHistoricalSnapshotRefresh").toFile();
     final File partitionDir = new File(tempDir, "sequence/db/2147483645/0");
     Assert.assertTrue(partitionDir.mkdirs());
@@ -398,12 +346,23 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
       final Map<TsFileResource, Set<String>> selectedResources =
           (Map<TsFileResource, Set<String>>)
               getPrivateField(source, "filteredTsFileResources2TableNames");
-      Assert.assertEquals(Collections.singletonList(currentResource), originalResources);
-      Assert.assertTrue(selectedResources.containsKey(currentResource));
-      Assert.assertFalse(selectedResources.containsKey(staleResource));
+      final File staleTsFile =
+          PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(
+              staleResource.getTsFile(), resourcePipeName);
+      final File currentTsFile =
+          PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(
+              currentResource.getTsFile(), resourcePipeName);
+      Assert.assertEquals(Collections.singletonList(staleResource), originalResources);
+      Assert.assertTrue(selectedResources.containsKey(staleResource));
+      Assert.assertFalse(selectedResources.containsKey(currentResource));
       Assert.assertEquals(1, selectedResources.size());
       Assert.assertEquals(1, getPrivateField(source, "extractedHistoricalTsFileCount"));
-      Mockito.verify(dataRegion).asyncCloseOneTsFileProcessorForFullFlush(currentProcessor);
+      Assert.assertEquals(
+          1, pipeTsFileResourceManager.getFileReferenceCount(staleTsFile, resourcePipeName));
+      Assert.assertEquals(
+          0, pipeTsFileResourceManager.getFileReferenceCount(currentTsFile, resourcePipeName));
+      Mockito.verify(dataRegion, Mockito.never())
+          .asyncCloseOneTsFileProcessorForFullFlush(currentProcessor);
     } finally {
       source.close();
       tsFileManager.getTsFileList(true).forEach(resource -> tsFileManager.remove(resource, true));
@@ -413,7 +372,8 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
   }
 
   @Test
-  public void testHistoricalExtractionRefreshesPartitionReplacedDuringScan() throws Exception {
+  public void testHistoricalExtractionUsesInitialSnapshotWhenPartitionIsReplacedDuringScan()
+      throws Exception {
     final File tempDir = Files.createTempDirectory("pipeHistoricalConcurrentRefresh").toFile();
     final File partitionDir = new File(tempDir, "sequence/db/2147483645/0");
     Assert.assertTrue(partitionDir.mkdirs());
@@ -441,6 +401,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
       final TsFileResource currentResource =
           createClosedTsFileResource(partitionDir, "3-1-0-0.tsfile", new SimpleProgressIndex(0, 3));
       createExclusiveModFile(firstStaleResource);
+      createExclusiveModFile(blockingResource);
       createExclusiveModFile(currentResource);
 
       tsFileManager.add(firstStaleResource, true);
@@ -501,19 +462,29 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
       final File staleModFile =
           PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(
               firstStaleResource.getExclusiveModFile().getFile(), resourcePipeName);
+      final File blockedTsFile =
+          PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(
+              blockingResource.getTsFile(), resourcePipeName);
+      final File blockedModFile =
+          PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(
+              blockingResource.getExclusiveModFile().getFile(), resourcePipeName);
       final File currentTsFile =
           PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(
               currentResource.getTsFile(), resourcePipeName);
       final File currentModFile =
           PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(
               currentResource.getExclusiveModFile().getFile(), resourcePipeName);
-      Assert.assertEquals(Collections.singletonList(currentResource), originalResources);
-      Assert.assertEquals(0, resourceManager.getFileReferenceCount(staleTsFile, resourcePipeName));
-      Assert.assertEquals(0, resourceManager.getFileReferenceCount(staleModFile, resourcePipeName));
+      Assert.assertEquals(Arrays.asList(firstStaleResource, blockingResource), originalResources);
+      Assert.assertEquals(1, resourceManager.getFileReferenceCount(staleTsFile, resourcePipeName));
+      Assert.assertEquals(1, resourceManager.getFileReferenceCount(staleModFile, resourcePipeName));
       Assert.assertEquals(
-          1, resourceManager.getFileReferenceCount(currentTsFile, resourcePipeName));
+          1, resourceManager.getFileReferenceCount(blockedTsFile, resourcePipeName));
       Assert.assertEquals(
-          1, resourceManager.getFileReferenceCount(currentModFile, resourcePipeName));
+          1, resourceManager.getFileReferenceCount(blockedModFile, resourcePipeName));
+      Assert.assertEquals(
+          0, resourceManager.getFileReferenceCount(currentTsFile, resourcePipeName));
+      Assert.assertEquals(
+          0, resourceManager.getFileReferenceCount(currentModFile, resourcePipeName));
     } finally {
       if (blockingResource != null) {
         blockingResource.allowReadLock();
@@ -528,18 +499,11 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
   }
 
   @Test
-  public void testHistoricalExtractionUsesLockedSnapshotWhenPartitionChangesAgain()
-      throws Exception {
-    assertHistoricalExtractionFallsBackToLockedSnapshot(false);
-  }
-
-  @Test
   public void testHistoricalExtractionRecoversSnapshotChangeAfterPinFailure() throws Exception {
-    assertHistoricalExtractionFallsBackToLockedSnapshot(true);
+    assertHistoricalExtractionRecoversSnapshotChangeAfterPinFailure();
   }
 
-  private void assertHistoricalExtractionFallsBackToLockedSnapshot(
-      final boolean failRefreshedResourcePin) throws Exception {
+  private void assertHistoricalExtractionRecoversSnapshotChangeAfterPinFailure() throws Exception {
     final File tempDir = Files.createTempDirectory("pipeHistoricalRepeatedRefresh").toFile();
     final File partitionDir = new File(tempDir, "sequence/db/2147483645/0");
     Assert.assertTrue(partitionDir.mkdirs());
@@ -552,13 +516,15 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
     final PipeHistoricalDataRegionTsFileAndDeletionSource source =
         new PipeHistoricalDataRegionTsFileAndDeletionSource();
     final ExecutorService executor = Executors.newFixedThreadPool(2);
-    final AtomicBoolean failPathResolution = new AtomicBoolean(failRefreshedResourcePin);
+    final AtomicBoolean failPathResolution = new AtomicBoolean(true);
     BlockingReadLockTsFileResource initialBlockingResource = null;
     BlockingReadLockTsFileResource refreshedBlockingResource = null;
     final CountDownLatch allowLatestReadLock = new CountDownLatch(1);
     try {
       final TsFileResource initialResource =
           createClosedTsFileResource(partitionDir, "1-1-0-0.tsfile", new SimpleProgressIndex(0, 1));
+      initialResource.setFile(
+          new CanonicalPathFailingFile(initialResource.getTsFilePath(), failPathResolution));
       final File initialBlockingFile = new File(partitionDir, "2-1-0-0.tsfile");
       Assert.assertTrue(initialBlockingFile.createNewFile());
       final CountDownLatch initialReadLockEntered = new CountDownLatch(1);
@@ -571,10 +537,8 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
 
       final TsFileResource refreshedResource =
           createClosedTsFileResource(partitionDir, "3-1-0-0.tsfile", new SimpleProgressIndex(0, 3));
-      if (failRefreshedResourcePin) {
-        refreshedResource.setFile(
-            new CanonicalPathFailingFile(refreshedResource.getTsFilePath(), failPathResolution));
-      }
+      refreshedResource.setFile(
+          new CanonicalPathFailingFile(refreshedResource.getTsFilePath(), failPathResolution));
       final File refreshedBlockingFile = new File(partitionDir, "4-1-0-0.tsfile");
       Assert.assertTrue(refreshedBlockingFile.createNewFile());
       final CountDownLatch refreshedReadLockEntered = new CountDownLatch(1);
@@ -787,14 +751,19 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
               long.class,
               List.class);
       method.setAccessible(true);
-      method.invoke(
-          source,
-          null,
-          tsFileManager,
-          tsFileManager.getTsFileList(true),
-          Collections.<TsFileResource>emptyList(),
-          System.currentTimeMillis(),
-          new ArrayList<PersistentResource>());
+      final InvocationTargetException invocationException =
+          Assert.assertThrows(
+              InvocationTargetException.class,
+              () ->
+                  method.invoke(
+                      source,
+                      null,
+                      tsFileManager,
+                      tsFileManager.getTsFileList(true),
+                      Collections.<TsFileResource>emptyList(),
+                      System.currentTimeMillis(),
+                      new ArrayList<PersistentResource>()));
+      Assert.assertTrue(invocationException.getCause() instanceof PipeException);
 
       final File pinnedTsFile =
           PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(
