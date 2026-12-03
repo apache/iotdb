@@ -358,7 +358,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
     if (!connectorMap.containsKey(taskID)) {
       LOGGER.warn(
           "Failed to deregister pipe data region sink metrics, PipeSinkSubtask({}) does not exist",
-          taskID);
+          PipeSinkSubtask.SINK_METRIC_NAME);
       return;
     }
     if (Objects.nonNull(metricService)) {
@@ -375,7 +375,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
     if (rate == null) {
       LOGGER.info(
           "Failed to mark pipe data region sink tablet event, PipeSinkSubtask({}) does not exist",
-          taskID);
+          PipeSinkSubtask.SINK_METRIC_NAME);
       return;
     }
     rate.mark();
@@ -389,7 +389,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
     if (rate == null) {
       LOGGER.info(
           "Failed to mark pipe data region sink tsfile event, PipeSinkSubtask({}) does not exist",
-          taskID);
+          PipeSinkSubtask.SINK_METRIC_NAME);
       return;
     }
     rate.mark();

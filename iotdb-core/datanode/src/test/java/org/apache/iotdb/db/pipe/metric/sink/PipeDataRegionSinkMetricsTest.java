@@ -26,9 +26,13 @@ import org.apache.iotdb.metrics.AbstractMetricService;
 import org.apache.iotdb.metrics.utils.MetricLevel;
 import org.apache.iotdb.metrics.utils.MetricType;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
+import org.slf4j.LoggerFactory;
 
 import java.lang.reflect.Constructor;
 import java.util.concurrent.CountDownLatch;
@@ -43,6 +47,36 @@ import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.when;
 
 public class PipeDataRegionSinkMetricsTest {
+
+  @Test
+  public void testMissingSubtaskLogsDoNotExposeTaskID() throws Exception {
+    final String taskId = "pipe_sink.password=plain-text-password_1_0";
+    final Constructor<PipeDataRegionSinkMetrics> constructor =
+        PipeDataRegionSinkMetrics.class.getDeclaredConstructor();
+    constructor.setAccessible(true);
+    final PipeDataRegionSinkMetrics metrics = constructor.newInstance();
+    metrics.bindTo(Mockito.mock(AbstractMetricService.class));
+
+    final Logger logger = (Logger) LoggerFactory.getLogger(PipeDataRegionSinkMetrics.class);
+    final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
+    try {
+      metrics.deregister(taskId);
+      metrics.markTabletEvent(taskId);
+      metrics.markTsFileEvent(taskId);
+
+      Assert.assertEquals(3, appender.list.size());
+      for (final ILoggingEvent event : appender.list) {
+        Assert.assertFalse(event.getFormattedMessage().contains(taskId));
+        Assert.assertFalse(event.getFormattedMessage().contains("plain-text-password"));
+        Assert.assertTrue(event.getFormattedMessage().contains(PipeSinkSubtask.SINK_METRIC_NAME));
+      }
+    } finally {
+      logger.detachAppender(appender);
+      appender.stop();
+    }
+  }
 
   @Test
   public void testDeregisterWaitsForBind() throws Exception {
