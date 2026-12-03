@@ -997,6 +997,13 @@ public class TimeSeriesMetadataCacheTest {
       fileReaderManager.setReaderForTest(tsFileID, true, reader);
       // Only the time column is present.
       BloomFilter bloomFilter = Mockito.spy(BloomFilter.getEmptyBloomFilter(0.05, 1));
+      Mockito.doAnswer(
+              invocation -> {
+                assertEquals(valueColumns, invocation.getArgument(1));
+                return invocation.callRealMethod();
+              })
+          .when(bloomFilter)
+          .removeNotExistingMeasurements(Mockito.eq(deviceID), Mockito.anySet(), Mockito.any());
       bloomFilter.add(deviceID.toString() + ".");
       Mockito.when(reader.readBloomFilter(Mockito.any(LongConsumer.class))).thenReturn(bloomFilter);
 
@@ -1021,9 +1028,7 @@ public class TimeSeriesMetadataCacheTest {
       assertNull(second.get("s1"));
       assertNull(second.get("s2"));
       Mockito.verify(bloomFilter, Mockito.times(2))
-          .mightContainBatch(
-              Mockito.eq(deviceID),
-              Mockito.argThat(names -> valueColumns.equals(new HashSet<>(names))));
+          .removeNotExistingMeasurements(Mockito.eq(deviceID), Mockito.anySet(), Mockito.any());
       Mockito.verify(reader, Mockito.times(1))
           .readTimeseriesMetadataForMeasurements(
               Mockito.eq(deviceID),
@@ -1131,8 +1136,10 @@ public class TimeSeriesMetadataCacheTest {
                 return invocation.callRealMethod();
               })
           .when(bloomFilter)
-          .mightContainBatch(
-              Mockito.eq(deviceID), Mockito.argThat(names -> names.contains("absent")));
+          .removeNotExistingMeasurements(
+              Mockito.eq(deviceID),
+              Mockito.argThat(names -> names.contains("absent")),
+              Mockito.any());
       allSensors.add("absent");
       QueryContext mixedQuery = new QueryContext(false, false);
       result =

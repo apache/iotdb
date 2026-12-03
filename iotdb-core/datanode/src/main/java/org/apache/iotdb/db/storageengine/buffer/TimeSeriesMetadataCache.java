@@ -48,14 +48,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.BitSet;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -576,24 +573,23 @@ public class TimeSeriesMetadataCache {
     if (bloomFilter == null || pending.isEmpty()) {
       return;
     }
-    // The device gate already checked the time column. Keep a stable order for the result bits.
-    List<String> measurements = new ArrayList<>(pending);
-    measurements.remove("");
-    if (measurements.isEmpty()) {
-      return;
+    // The device gate already checked the time column. The reader still needs its metadata.
+    boolean readTimeColumn = pending.remove("");
+    if (!pending.isEmpty()) {
+      bloomFilter.removeNotExistingMeasurements(
+          device,
+          pending,
+          (deviceID, measurement) -> {
+            if (debug) {
+              DEBUG_LOGGER.info(
+                  StorageEngineMessages.TS_METADATA_FILTERED_BY_BLOOM_FILTER,
+                  new TimeSeriesMetadataCacheKey(tsFileID, deviceID, measurement));
+            }
+            result.put(measurement, null);
+          });
     }
-    BitSet matches = bloomFilter.mightContainBatch(device, measurements);
-    for (int i = matches.nextClearBit(0);
-        i < measurements.size();
-        i = matches.nextClearBit(i + 1)) {
-      String measurement = measurements.get(i);
-      pending.remove(measurement);
-      if (debug) {
-        DEBUG_LOGGER.info(
-            StorageEngineMessages.TS_METADATA_FILTERED_BY_BLOOM_FILTER,
-            new TimeSeriesMetadataCacheKey(tsFileID, device, measurement));
-      }
-      result.put(measurement, null);
+    if (readTimeColumn) {
+      pending.add("");
     }
   }
 
