@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeSinkCriticalException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeSinkNonReportTimeConfigurableException;
+import org.apache.iotdb.commons.exception.pipe.PipeRuntimeSinkResourceException;
 import org.apache.iotdb.commons.pipe.agent.task.connection.UnboundedBlockingPendingQueue;
 import org.apache.iotdb.commons.pipe.agent.task.progress.CommitterKey;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
@@ -31,6 +32,7 @@ import org.apache.iotdb.commons.pipe.resource.PipeResourceFailureType;
 import org.apache.iotdb.commons.pipe.sink.protocol.PipeConnectorWithEventDiscard;
 import org.apache.iotdb.commons.utils.ErrorHandlingCommonUtils;
 import org.apache.iotdb.db.pipe.event.common.heartbeat.PipeHeartbeatEvent;
+import org.apache.iotdb.db.subscription.task.subtask.SubscriptionSinkSubtask;
 import org.apache.iotdb.pipe.api.PipeConnector;
 import org.apache.iotdb.pipe.api.customizer.configuration.PipeConnectorRuntimeConfiguration;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameterValidator;
@@ -40,13 +42,18 @@ import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 import org.apache.iotdb.pipe.api.exception.PipeConnectionException;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.Uninterruptibles;
+import org.apache.thrift.transport.TTransportException;
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
 
+import java.io.IOException;
+import java.net.SocketException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.awaitility.Awaitility.await;
@@ -60,6 +67,98 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
 public class PipeSinkSubtaskTest {
+
+  @Test
+  public void testLegacyConstructorDoesNotUseRawAttributesAsDisplayString() {
+    final PipeConnector connector = mock(PipeConnector.class);
+    final String rawAttributes = "data_connector.token=synthetic-token-value";
+    final long creationTime = System.currentTimeMillis();
+    final PipeSinkSubtask subtask =
+        new PipeSinkSubtask(
+            "PipeSinkSubtaskDisplayTest" + System.nanoTime(),
+            creationTime,
+            rawAttributes,
+            0,
+            mock(UnboundedBlockingPendingQueue.class),
+            connector);
+    final PipeSinkSubtask pipeSpecificSubtask =
+        new PipeSinkSubtask(
+            "pipe",
+            "PipeSinkSubtaskDisplayTestWithPipe" + System.nanoTime(),
+            creationTime,
+            rawAttributes,
+            0,
+            mock(UnboundedBlockingPendingQueue.class),
+            connector);
+    final PipeSinkSubtask explicitDisplaySubtask =
+        new PipeSinkSubtask(
+            null,
+            "PipeSinkSubtaskExplicitDisplayTest" + System.nanoTime(),
+            creationTime,
+            rawAttributes,
+            rawAttributes,
+            0,
+            mock(UnboundedBlockingPendingQueue.class),
+            connector);
+
+    try {
+      Assert.assertEquals(PipeSinkSubtask.SINK_METRIC_NAME, subtask.getAttributeDisplayString());
+      Assert.assertFalse(subtask.getAttributeDisplayString().contains("synthetic-token-value"));
+      Assert.assertEquals(PipeSinkSubtask.SINK_METRIC_NAME, subtask.getMetricName());
+      Assert.assertEquals(
+          PipeSinkSubtask.SINK_METRIC_NAME, pipeSpecificSubtask.getAttributeDisplayString());
+      Assert.assertFalse(
+          pipeSpecificSubtask.getAttributeDisplayString().contains("synthetic-token-value"));
+      Assert.assertTrue(
+          explicitDisplaySubtask.getAttributeDisplayString().contains("synthetic-token-value"));
+      Assert.assertFalse(
+          explicitDisplaySubtask.getDisplayTaskID().contains("synthetic-token-value"));
+      Assert.assertNotEquals(subtask.getDisplayTaskID(), explicitDisplaySubtask.getDisplayTaskID());
+      Assert.assertEquals(PipeSinkSubtask.SINK_METRIC_NAME, explicitDisplaySubtask.getMetricName());
+    } finally {
+      subtask.close();
+      pipeSpecificSubtask.close();
+      explicitDisplaySubtask.close();
+    }
+  }
+
+  @Test
+  public void testSubscriptionMetricNameDoesNotExposeConfigurationAndStaysUnique() {
+    final long creationTime = System.currentTimeMillis();
+    final UnboundedBlockingPendingQueue<Event> pendingQueue =
+        mock(UnboundedBlockingPendingQueue.class);
+    final SubscriptionSinkSubtask firstSubtask =
+        new SubscriptionSinkSubtask(
+            "subscription-first-token=first-secret",
+            creationTime,
+            "subscription.token=first-secret",
+            0,
+            pendingQueue,
+            mock(PipeConnector.class),
+            "topic-one",
+            "group-one");
+    final SubscriptionSinkSubtask secondSubtask =
+        new SubscriptionSinkSubtask(
+            "subscription-second-token=second-secret",
+            creationTime,
+            "subscription.token=second-secret",
+            0,
+            pendingQueue,
+            mock(PipeConnector.class),
+            "topic-two",
+            "group-two");
+
+    try {
+      Assert.assertNotEquals(firstSubtask.getMetricName(), secondSubtask.getMetricName());
+      Assert.assertTrue(firstSubtask.getMetricName().startsWith("subscription_sink_"));
+      Assert.assertFalse(firstSubtask.getMetricName().contains("first-secret"));
+      Assert.assertFalse(firstSubtask.getDisplayTaskID().contains("first-secret"));
+      Assert.assertNotEquals(firstSubtask.getDisplayTaskID(), secondSubtask.getDisplayTaskID());
+    } finally {
+      firstSubtask.close();
+      secondSubtask.close();
+    }
+  }
 
   @Test
   public void testDiscardEventsOfPipeDelegatesToConnector() {
@@ -108,6 +207,7 @@ public class PipeSinkSubtaskTest {
 
     final PipeSinkSubtask subtask =
         new PipeSinkSubtask(
+            null,
             "PipeSinkSubtaskTest",
             System.currentTimeMillis(),
             "data_test",
@@ -258,6 +358,7 @@ public class PipeSinkSubtaskTest {
 
     final PipeSinkSubtask subtask =
         new PipeSinkSubtask(
+            null,
             "PipeSinkSubtaskTest",
             System.currentTimeMillis(),
             "data_test",
@@ -269,12 +370,11 @@ public class PipeSinkSubtaskTest {
     final Thread failureThread =
         new Thread(() -> subtask.onFailure(new PipeConnectionException("connection broken")));
     failureThread.setDaemon(true);
-    final FutureTask<Long> closeTask =
+    final FutureTask<Void> closeTask =
         new FutureTask<>(
             () -> {
-              final long startTime = System.nanoTime();
               subtask.close();
-              return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime);
+              return null;
             });
     final Thread closeThread = new Thread(closeTask);
     closeThread.setDaemon(true);
@@ -287,7 +387,7 @@ public class PipeSinkSubtaskTest {
       closeThread.start();
       closeStarted = true;
 
-      Assert.assertTrue(closeTask.get(30, TimeUnit.SECONDS) < 1000);
+      closeTask.get(1, TimeUnit.SECONDS);
       Assert.assertFalse(closeEntered.await(100, TimeUnit.MILLISECONDS));
       Assert.assertFalse(closeDuringHandshake.get());
     } finally {
@@ -313,17 +413,18 @@ public class PipeSinkSubtaskTest {
   public void testExternalSinkCloseDoesNotWaitForeverForConnectorClose() throws Exception {
     final int originalTimeout =
         CommonDescriptor.getInstance().getConfig().getDnConnectionTimeoutInMS();
-    CommonDescriptor.getInstance().getConfig().setDnConnectionTimeoutInMS(30);
 
     final PipeConnector connector = mock(PipeConnector.class);
     final UnboundedBlockingPendingQueue<?> pendingQueue = mock(UnboundedBlockingPendingQueue.class);
     final CountDownLatch closeEntered = new CountDownLatch(1);
     final CountDownLatch releaseClose = new CountDownLatch(1);
+    final CountDownLatch connectorCloseReturned = new CountDownLatch(1);
 
     doAnswer(
             invocation -> {
               closeEntered.countDown();
-              releaseClose.await(2, TimeUnit.SECONDS);
+              Uninterruptibles.awaitUninterruptibly(releaseClose);
+              connectorCloseReturned.countDown();
               return null;
             })
         .when(connector)
@@ -339,25 +440,38 @@ public class PipeSinkSubtaskTest {
             (UnboundedBlockingPendingQueue) pendingQueue,
             connector);
 
-    try {
-      final long startTime = System.currentTimeMillis();
-      subtask.close();
-      final long closeDuration = System.currentTimeMillis() - startTime;
+    final FutureTask<Void> closeTask =
+        new FutureTask<>(
+            () -> {
+              subtask.close();
+              return null;
+            });
+    final Thread closeThread = new Thread(closeTask);
+    closeThread.setDaemon(true);
 
-      Assert.assertTrue(closeDuration < 1000);
+    try {
+      CommonDescriptor.getInstance().getConfig().setDnConnectionTimeoutInMS(30);
+      closeThread.start();
       Assert.assertTrue(closeEntered.await(30, TimeUnit.SECONDS));
+      closeTask.get(1, TimeUnit.SECONDS);
+      Assert.assertEquals(1L, connectorCloseReturned.getCount());
     } finally {
       releaseClose.countDown();
-      CommonDescriptor.getInstance().getConfig().setDnConnectionTimeoutInMS(originalTimeout);
+      try {
+        closeThread.join(30_000);
+      } finally {
+        CommonDescriptor.getInstance().getConfig().setDnConnectionTimeoutInMS(originalTimeout);
+      }
     }
+
+    Assert.assertFalse(closeThread.isAlive());
+    Assert.assertTrue(connectorCloseReturned.await(30, TimeUnit.SECONDS));
   }
 
   @Test
   public void testBuiltinSinkCloseWaitsForConnectorClose() throws Exception {
     final int originalTimeout =
         CommonDescriptor.getInstance().getConfig().getDnConnectionTimeoutInMS();
-    CommonDescriptor.getInstance().getConfig().setDnConnectionTimeoutInMS(30);
-
     final PipeConnector connector = mock(PipeConnector.class);
     final UnboundedBlockingPendingQueue<?> pendingQueue = mock(UnboundedBlockingPendingQueue.class);
     final CountDownLatch closeEntered = new CountDownLatch(1);
@@ -383,22 +497,20 @@ public class PipeSinkSubtaskTest {
             (UnboundedBlockingPendingQueue) pendingQueue,
             connector,
             false);
-    final CountDownLatch closeReturned = new CountDownLatch(1);
-    final Thread closeThread =
-        new Thread(
+    final FutureTask<Void> closeTask =
+        new FutureTask<>(
             () -> {
-              try {
-                subtask.close();
-              } finally {
-                closeReturned.countDown();
-              }
+              subtask.close();
+              return null;
             });
+    final Thread closeThread = new Thread(closeTask);
     closeThread.setDaemon(true);
 
     try {
+      CommonDescriptor.getInstance().getConfig().setDnConnectionTimeoutInMS(30);
       closeThread.start();
       Assert.assertTrue(closeEntered.await(30, TimeUnit.SECONDS));
-      Assert.assertFalse(closeReturned.await(100, TimeUnit.MILLISECONDS));
+      Assert.assertThrows(TimeoutException.class, () -> closeTask.get(100, TimeUnit.MILLISECONDS));
     } finally {
       releaseClose.countDown();
       try {
@@ -409,7 +521,7 @@ public class PipeSinkSubtaskTest {
     }
 
     Assert.assertFalse(closeThread.isAlive());
-    Assert.assertEquals(0L, closeReturned.getCount());
+    closeTask.get();
   }
 
   @Test
@@ -426,10 +538,10 @@ public class PipeSinkSubtaskTest {
 
     final PipeSinkSubtask subtask =
         new PipeSinkSubtask(
-            "data_{sink=TSFILE_REMOTE_SINK, sink.scp.password=Iotdb@2026}_1701687309493_0",
+            "data_{sink=TSFILE_REMOTE_SINK, sink.token=test-token}_1701687309493_0",
             1701687309493L,
-            "data_{sink=TSFILE_REMOTE_SINK, sink.scp.password=Iotdb@2026}",
-            "data_{sink=TSFILE_REMOTE_SINK, sink.scp.host=172.20.70.119}",
+            "data_{sink=TSFILE_REMOTE_SINK, sink.token=test-token}",
+            "data_{sink=TSFILE_REMOTE_SINK, sink.endpoint=test-endpoint}",
             0,
             pendingQueue,
             connector);
@@ -438,12 +550,11 @@ public class PipeSinkSubtaskTest {
       subtask.executeOnce();
       Assert.fail();
     } catch (final PipeException e) {
-      Assert.assertTrue(e.getMessage().contains("Exception in pipe transfer, subtask: data_{"));
-      Assert.assertTrue(e.getMessage().contains("sink=TSFILE_REMOTE_SINK"));
-      Assert.assertTrue(e.getMessage().contains("sink.scp.host=172.20.70.119"));
+      Assert.assertTrue(e.getMessage().contains("Exception in pipe transfer, subtask: sink_"));
       Assert.assertTrue(e.getMessage().contains("No more authentication methods available"));
-      Assert.assertFalse(e.getMessage().contains("sink.scp.password"));
-      Assert.assertFalse(e.getMessage().contains("Iotdb@2026"));
+      Assert.assertFalse(e.getMessage().contains("sink.token"));
+      Assert.assertFalse(e.getMessage().contains("test-token"));
+      Assert.assertFalse(e.getMessage().contains("test-endpoint"));
     } finally {
       subtask.close();
     }
@@ -579,10 +690,124 @@ public class PipeSinkSubtaskTest {
     }
   }
 
+  @Test
+  public void testBrokenPipeFromReceiverResourcePressureDoesNotReportCriticalException() {
+    final long originalSleepIntervalInitMs =
+        CommonDescriptor.getInstance().getConfig().getPipeSinkSubtaskSleepIntervalInitMs();
+    final long originalSleepIntervalMaxMs =
+        CommonDescriptor.getInstance().getConfig().getPipeSinkSubtaskSleepIntervalMaxMs();
+    CommonDescriptor.getInstance().getConfig().setPipeSinkSubtaskSleepIntervalInitMs(1);
+    CommonDescriptor.getInstance().getConfig().setPipeSinkSubtaskSleepIntervalMaxMs(2);
+
+    final PipeConnector connector = mock(PipeConnector.class);
+    final UnboundedBlockingPendingQueue<Event> pendingQueue =
+        mock(UnboundedBlockingPendingQueue.class);
+    final CapturingPipeSinkSubtask subtask = new CapturingPipeSinkSubtask(pendingQueue, connector);
+
+    try {
+      subtask.handleExceptionForTest(
+          mock(EnrichedEvent.class),
+          new PipeException("transfer failed", new IOException("Broken pipe")));
+
+      Assert.assertEquals(
+          PipeResourceFailureType.NETWORK_TIMEOUT, subtask.getReportedResourceFailureType());
+      Assert.assertNull(subtask.getReportedException());
+    } finally {
+      subtask.close();
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setPipeSinkSubtaskSleepIntervalInitMs(originalSleepIntervalInitMs);
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setPipeSinkSubtaskSleepIntervalMaxMs(originalSleepIntervalMaxMs);
+    }
+  }
+
+  @Test
+  public void testConnectionResetRetriesLocallyWhenConnectionRetryIsDisabled() throws Exception {
+    final long originalSleepIntervalInitMs =
+        CommonDescriptor.getInstance().getConfig().getPipeSinkSubtaskSleepIntervalInitMs();
+    final long originalSleepIntervalMaxMs =
+        CommonDescriptor.getInstance().getConfig().getPipeSinkSubtaskSleepIntervalMaxMs();
+    final boolean originalRetryLocallyForConnectionError =
+        CommonDescriptor.getInstance().getConfig().isPipeSinkRetryLocallyForConnectionError();
+    CommonDescriptor.getInstance().getConfig().setPipeSinkSubtaskSleepIntervalInitMs(1);
+    CommonDescriptor.getInstance().getConfig().setPipeSinkSubtaskSleepIntervalMaxMs(2);
+    CommonDescriptor.getInstance().getConfig().setPipeSinkRetryLocallyForConnectionError(false);
+
+    final PipeConnector connector = mock(PipeConnector.class);
+    final UnboundedBlockingPendingQueue<Event> pendingQueue =
+        mock(UnboundedBlockingPendingQueue.class);
+    final CapturingPipeSinkSubtask subtask = new CapturingPipeSinkSubtask(pendingQueue, connector);
+    final EnrichedEvent event = mock(EnrichedEvent.class);
+    subtask.prepareFailure(event);
+    subtask.allowSubmittingSelf();
+
+    try {
+      subtask.onFailure(
+          new PipeConnectionException(
+              "transfer failed", new TTransportException(new SocketException("Connection reset"))));
+
+      Assert.assertEquals(
+          PipeResourceFailureType.NETWORK_TIMEOUT, subtask.getReportedResourceFailureType());
+      Assert.assertNull(subtask.getReportedException());
+      Assert.assertEquals(1, subtask.getRetrySubmissionCount());
+      verify(connector).handshake();
+    } finally {
+      subtask.close();
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setPipeSinkSubtaskSleepIntervalInitMs(originalSleepIntervalInitMs);
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setPipeSinkSubtaskSleepIntervalMaxMs(originalSleepIntervalMaxMs);
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setPipeSinkRetryLocallyForConnectionError(originalRetryLocallyForConnectionError);
+    }
+  }
+
+  @Test
+  public void testForcedRetryQueueResourceFailureRetriesWithoutCriticalStop() {
+    final long originalSleepIntervalInitMs =
+        CommonDescriptor.getInstance().getConfig().getPipeSinkSubtaskSleepIntervalInitMs();
+    final long originalSleepIntervalMaxMs =
+        CommonDescriptor.getInstance().getConfig().getPipeSinkSubtaskSleepIntervalMaxMs();
+    CommonDescriptor.getInstance().getConfig().setPipeSinkSubtaskSleepIntervalInitMs(1);
+    CommonDescriptor.getInstance().getConfig().setPipeSinkSubtaskSleepIntervalMaxMs(2);
+
+    final PipeConnector connector = mock(PipeConnector.class);
+    final UnboundedBlockingPendingQueue<Event> pendingQueue =
+        mock(UnboundedBlockingPendingQueue.class);
+    final CapturingPipeSinkSubtask subtask = new CapturingPipeSinkSubtask(pendingQueue, connector);
+    final EnrichedEvent event = mock(EnrichedEvent.class);
+    subtask.prepareFailure(event);
+    subtask.allowSubmittingSelf();
+
+    try {
+      subtask.onFailure(
+          new PipeRuntimeSinkResourceException(
+              "retry queue resource failure", PipeResourceFailureType.NETWORK_TIMEOUT, true));
+
+      Assert.assertNull(subtask.getReportedException());
+      Assert.assertNull(subtask.getReportedResourceFailureType());
+      Assert.assertEquals(1, subtask.getRetrySubmissionCount());
+    } finally {
+      subtask.close();
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setPipeSinkSubtaskSleepIntervalInitMs(originalSleepIntervalInitMs);
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setPipeSinkSubtaskSleepIntervalMaxMs(originalSleepIntervalMaxMs);
+    }
+  }
+
   private static class CapturingPipeSinkSubtask extends PipeSinkSubtask {
 
     private PipeRuntimeException reportedException;
     private PipeResourceFailureType reportedResourceFailureType;
+    private int retrySubmissionCount;
 
     private CapturingPipeSinkSubtask(
         final UnboundedBlockingPendingQueue<Event> pendingQueue, final PipeConnector connector) {
@@ -610,9 +835,21 @@ public class PipeSinkSubtaskTest {
       return reportedResourceFailureType;
     }
 
+    private int getRetrySubmissionCount() {
+      return retrySubmissionCount;
+    }
+
     private void handleExceptionForTest(final EnrichedEvent event, final Exception exception) {
       handleException(event, exception);
     }
+
+    @Override
+    public void submitSelf() {
+      retrySubmissionCount++;
+    }
+
+    @Override
+    protected void sleepIfNoHighPriorityTask(final long sleepMillis) {}
 
     @Override
     protected void report(final EnrichedEvent event, final PipeRuntimeException exception) {

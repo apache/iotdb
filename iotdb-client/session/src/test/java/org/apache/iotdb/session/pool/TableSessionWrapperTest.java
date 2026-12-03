@@ -32,6 +32,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -48,11 +49,12 @@ public class TableSessionWrapperTest {
     session.testInsert(tablet, TestInsertStage.UNTIL_PLANNED);
     session.close();
     session.close();
+    assertThrows(IoTDBConnectionException.class, () -> session.testInsert(tablet));
     verify(delegate).testInsertRelationalTablet(tablet, TestInsertStage.UNTIL_RPC_PROCESSED);
     verify(delegate).testInsertRelationalTablet(tablet, TestInsertStage.UNTIL_PLANNED);
     verify(delegate, never()).insertRelationalTablet(any());
-    verify(pool).putBack(delegate);
-    verify(pool, never()).cleanSessionAndMayThrowConnectionException(any());
+    verify(pool).releaseSession(delegate, true);
+    verify(pool, never()).releaseSession(any(), eq(false));
   }
 
   @Test
@@ -74,8 +76,8 @@ public class TableSessionWrapperTest {
             });
     assertSame(failure, actual);
     assertEquals(0, actual.getSuppressed().length);
-    verify(pool).cleanSessionAndMayThrowConnectionException(delegate);
-    verify(pool, never()).putBack(any());
+    verify(pool).releaseSession(delegate, false);
+    verify(pool, never()).releaseSession(any(), eq(true));
   }
 
   @Test
@@ -96,7 +98,7 @@ public class TableSessionWrapperTest {
       session.testInsert(tablet);
     }
     verify(delegate).testInsertRelationalTablet(tablet, TestInsertStage.UNTIL_RPC_PROCESSED);
-    verify(pool, never()).cleanSessionAndMayThrowConnectionException(any());
-    verify(pool).putBack(delegate);
+    verify(pool, never()).releaseSession(any(), eq(false));
+    verify(pool).releaseSession(delegate, true);
   }
 }

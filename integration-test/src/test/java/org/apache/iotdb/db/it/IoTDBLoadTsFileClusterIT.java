@@ -392,13 +392,13 @@ public class IoTDBLoadTsFileClusterIT {
 
     // A pinned connection may still read from another replica, so check the restarted node's own
     // replicas before letting it answer the query.
-    awaitRestartedLocalReplicasHaveTheLoadedFile(restartedDataNode);
+    awaitRestartedLocalReplicasHaveTheLoadedFile(restartedDataNode, expectedPointCount);
     awaitPointCount(restartedDataNode, expectedPointCount);
   }
 
   /**
-   * Waits until every data region replica on the given DataNode holds as many points as the other
-   * replicas of that region.
+   * Waits until every DataRegion replica, including the restarted DataNode, holds all loaded
+   * points.
    *
    * <p>A replica that did not replay the LOAD keeps its pre-LOAD data, but the replicas that stayed
    * up may keep the same points in more physical TsFiles than the restarted one, so on-disk sizes
@@ -406,7 +406,7 @@ public class IoTDBLoadTsFileClusterIT {
    * back point by point instead.
    */
   private static void awaitRestartedLocalReplicasHaveTheLoadedFile(
-      final DataNodeWrapper restartedDataNode) {
+      final DataNodeWrapper restartedDataNode, final long expectedPointCount) {
     Awaitility.await()
         .atMost(5, TimeUnit.MINUTES)
         .pollInterval(5, TimeUnit.SECONDS)
@@ -418,6 +418,7 @@ public class IoTDBLoadTsFileClusterIT {
                   "the loaded database must have data regions", regionReplicas.isEmpty());
 
               final Map<Integer, DataNodeWrapper> dataNodesById = new HashMap<>();
+              final int restartedDataNodeId;
               try (final Connection connection = EnvFactory.getEnv().getConnection();
                   final Statement statement = connection.createStatement()) {
                 for (int dataNodeIndex = 0; dataNodeIndex < DATA_NODE_NUM; dataNodeIndex++) {
@@ -425,6 +426,7 @@ public class IoTDBLoadTsFileClusterIT {
                       EnvFactory.getEnv().getDataNodeWrapper(dataNodeIndex);
                   dataNodesById.put(dataNodeId(statement, dataNode), dataNode);
                 }
+                restartedDataNodeId = dataNodeId(statement, restartedDataNode);
               }
 
               // Create the snapshots beside the DataNode directories, so that the hard links stay
@@ -436,6 +438,21 @@ public class IoTDBLoadTsFileClusterIT {
                       .toFile();
               try {
                 for (final Map.Entry<Integer, Set<Integer>> region : regionReplicas.entrySet()) {
+                  Assert.assertEquals(
+                      "region "
+                          + region.getKey()
+                          + " must have a replica on every DataNode: "
+                          + region.getValue(),
+                      DATA_NODE_NUM,
+                      region.getValue().size());
+                  Assert.assertTrue(
+                      "region "
+                          + region.getKey()
+                          + " must include the restarted DataNode "
+                          + restartedDataNodeId
+                          + ": "
+                          + region.getValue(),
+                      region.getValue().contains(restartedDataNodeId));
                   final Map<Integer, Integer> pointCounts = new TreeMap<>();
                   for (final int dataNodeId : region.getValue()) {
                     final DataNodeWrapper dataNode = dataNodesById.get(dataNodeId);
@@ -449,7 +466,7 @@ public class IoTDBLoadTsFileClusterIT {
                         dataNodeId,
                         readLocalReplicaPointCount(dataNode, region.getKey(), snapshotRoot));
                   }
-                  assertSamePointCounts(region.getKey(), pointCounts);
+                  assertSamePointCounts(region.getKey(), pointCounts, expectedPointCount);
                 }
               } finally {
                 Assert.assertTrue(
@@ -618,14 +635,17 @@ public class IoTDBLoadTsFileClusterIT {
    * not replay the LOAD keeps its pre-LOAD data and stays behind.
    */
   private static void assertSamePointCounts(
-      final int regionId, final Map<Integer, Integer> pointCounts) {
-    if (new HashSet<>(pointCounts.values()).size() <= 1) {
+      final int regionId, final Map<Integer, Integer> pointCounts, final long expectedPointCount) {
+    if (new HashSet<>(pointCounts.values()).size() <= 1
+        && pointCounts.values().stream().allMatch(pointCount -> pointCount == expectedPointCount)) {
       return;
     }
     Assert.fail(
         "region "
             + regionId
-            + " holds a different number of points on its replicas: "
+            + " expected "
+            + expectedPointCount
+            + " points on every replica but found: "
             + pointCounts);
   }
 

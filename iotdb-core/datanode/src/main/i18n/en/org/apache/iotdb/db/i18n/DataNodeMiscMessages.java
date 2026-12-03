@@ -24,6 +24,9 @@ public final class DataNodeMiscMessages {
 
   public static final String MESSAGE_TEST_INSERTION_REQUIRES_A_KNOWN_STAGE_AND_EXACTLY_ONE_INSERTION_PAYLOAD_B0F3D171 =
       "Test insertion requires a known stage and exactly one insertion payload";
+
+  public static final String EXCEPTION_INVALID_IOTCONSENSUS_LOG_COMPRESSION_CODEC_ARG_2B9C27F7 = "Invalid IoTConsensus log compression codec: %s";
+
   public static final String LOG_FAILED_TO_AUTHORIZE_CQ_ARG_FOR_USER_ARG_ARG_B436A81F =
       "Failed to authorize CQ {} for user {}: {}";
 
@@ -2012,4 +2015,8 @@ public final class DataNodeMiscMessages {
   public static final String
       LOG_FAILED_TO_CLEAN_UP_INTERNAL_CLIENT_SESSION_AFTER_CONNECTION_CLOSED_9BD1700E =
           "Failed to clean up internal client session after connection closed";
+
+  public static final String
+      EXCEPTION_THE_FIRST_RESPONSE_OF_A_FRAGMENTED_FAST_LAST_RESULT_MUST_NOT_BE_COMPLETE_DEF121D5 =
+          "The first response of a fragmented Fast LAST result must not be complete";
 }

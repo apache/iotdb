@@ -39,16 +39,22 @@ public class WriterSafeFrontierTracker {
   private static final Logger LOGGER = LoggerFactory.getLogger(WriterSafeFrontierTracker.class);
 
   private final Map<Integer, WriterFrontierState> states = new HashMap<>();
+  private volatile long effectiveSafePtVersion;
+  private volatile long safeFrontierVersion;
 
   public synchronized void recordAppliedProgress(
       final long physicalTime, final int writerNodeId, final long appliedLocalSeq) {
-    final WriterFrontierState state =
-        states.computeIfAbsent(writerNodeId, ignored -> new WriterFrontierState());
-    state.appliedLocalSeq = Math.max(state.appliedLocalSeq, appliedLocalSeq);
-    if (physicalTime > 0) {
-      state.effectiveSafePt = Math.max(state.effectiveSafePt, physicalTime);
+    final WriterFrontierState state = getOrCreateWriterState(writerNodeId);
+    if (appliedLocalSeq > state.appliedLocalSeq) {
+      state.appliedLocalSeq = appliedLocalSeq;
+      safeFrontierVersion++;
     }
-    promotePendingIfReady(state);
+    long effectiveSafePt = Math.max(state.effectiveSafePt, physicalTime);
+    if (state.hasPendingSafeTime() && state.appliedLocalSeq >= state.pendingSafeLocalSeq) {
+      effectiveSafePt = Math.max(effectiveSafePt, state.pendingSafePhysicalTime);
+      state.clearPendingSafeTime();
+    }
+    advanceEffectiveSafePt(state, effectiveSafePt);
   }
 
   public synchronized void observePendingWriterSafeTimeBarrier(
@@ -56,10 +62,9 @@ public class WriterSafeFrontierTracker {
     if (safePhysicalTime <= 0) {
       return;
     }
-    final WriterFrontierState state =
-        states.computeIfAbsent(writerNodeId, ignored -> new WriterFrontierState());
+    final WriterFrontierState state = getOrCreateWriterState(writerNodeId);
     if (state.appliedLocalSeq >= barrierLocalSeq) {
-      state.effectiveSafePt = Math.max(state.effectiveSafePt, safePhysicalTime);
+      advanceEffectiveSafePt(state, safePhysicalTime);
       state.clearPendingSafeTime();
       return;
     }
@@ -107,6 +112,59 @@ public class WriterSafeFrontierTracker {
     return Collections.unmodifiableMap(snapshot);
   }
 
+  public synchronized Snapshot snapshotEffectiveSafePtsWithVersion() {
+    final Map<Integer, Long> snapshot = new HashMap<>();
+    for (final Map.Entry<Integer, WriterFrontierState> entry : states.entrySet()) {
+      snapshot.put(entry.getKey(), entry.getValue().effectiveSafePt);
+    }
+    return new Snapshot(effectiveSafePtVersion, Collections.unmodifiableMap(snapshot));
+  }
+
+  public long getEffectiveSafePtVersion() {
+    return effectiveSafePtVersion;
+  }
+
+  public long getSafeFrontierVersion() {
+    return safeFrontierVersion;
+  }
+
+  private WriterFrontierState getOrCreateWriterState(final int writerNodeId) {
+    WriterFrontierState state = states.get(writerNodeId);
+    if (state == null) {
+      state = new WriterFrontierState();
+      states.put(writerNodeId, state);
+      safeFrontierVersion++;
+    }
+    return state;
+  }
+
+  private void advanceEffectiveSafePt(
+      final WriterFrontierState state, final long safePhysicalTime) {
+    if (safePhysicalTime > state.effectiveSafePt) {
+      state.effectiveSafePt = safePhysicalTime;
+      effectiveSafePtVersion++;
+      safeFrontierVersion++;
+    }
+  }
+
+  public static final class Snapshot {
+    private final long version;
+    private final Map<Integer, Long> effectiveSafePts;
+
+    private Snapshot(final long version, final Map<Integer, Long> effectiveSafePts) {
+      this.version = version;
+      this.effectiveSafePts = effectiveSafePts;
+    }
+
+    public long getVersion() {
+      return version;
+    }
+
+    public Map<Integer, Long> getEffectiveSafePts() {
+      return effectiveSafePts;
+    }
+  }
+
   /**
    * Returns each safe time together with the applied sequence it covers. A subscription may use the
    * safe time only after consuming that sequence; applying records to the state machine does not
@@ -120,6 +178,16 @@ public class WriterSafeFrontierTracker {
           new SafeFrontier(entry.getValue().effectiveSafePt, entry.getValue().appliedLocalSeq));
     }
     return Collections.unmodifiableMap(snapshot);
+  }
+
+  public synchronized SafeFrontierSnapshot snapshotSafeFrontiersWithVersion() {
+    final Map<Integer, SafeFrontier> snapshot = new HashMap<>();
+    for (final Map.Entry<Integer, WriterFrontierState> entry : states.entrySet()) {
+      snapshot.put(
+          entry.getKey(),
+          new SafeFrontier(entry.getValue().effectiveSafePt, entry.getValue().appliedLocalSeq));
+    }
+    return new SafeFrontierSnapshot(safeFrontierVersion, Collections.unmodifiableMap(snapshot));
   }
 
   public static final class SafeFrontier {
@@ -140,13 +208,22 @@ public class WriterSafeFrontierTracker {
     }
   }
 
-  private void promotePendingIfReady(final WriterFrontierState state) {
-    if (!state.hasPendingSafeTime()) {
-      return;
+  public static final class SafeFrontierSnapshot {
+    private final long version;
+    private final Map<Integer, SafeFrontier> safeFrontiers;
+
+    private SafeFrontierSnapshot(
+        final long version, final Map<Integer, SafeFrontier> safeFrontiers) {
+      this.version = version;
+      this.safeFrontiers = safeFrontiers;
     }
-    if (state.appliedLocalSeq >= state.pendingSafeLocalSeq) {
-      state.effectiveSafePt = Math.max(state.effectiveSafePt, state.pendingSafePhysicalTime);
-      state.clearPendingSafeTime();
+
+    public long getVersion() {
+      return version;
+    }
+
+    public Map<Integer, SafeFrontier> getSafeFrontiers() {
+      return safeFrontiers;
     }
   }
 

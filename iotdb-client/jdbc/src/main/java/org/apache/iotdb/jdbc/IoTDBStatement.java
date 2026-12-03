@@ -438,6 +438,9 @@ public class IoTDBStatement implements Statement {
       throw new IoTDBSQLException(e.getMessage(), execResp.getStatus());
     }
 
+    connection.setLastStatementMessage(
+        execResp.getStatus() == null ? null : execResp.getStatus().getMessage());
+
     if (execResp.isSetDatabase()) {
       connection.changeDefaultDatabase(execResp.getDatabase());
     }
@@ -471,7 +474,10 @@ public class IoTDBStatement implements Statement {
                   zoneId,
                   charset,
                   execResp.isSetTableModel() && execResp.isTableModel(),
-                  execResp.getColumnIndex2TsBlockColumnIndexList());
+                  execResp.getColumnIndex2TsBlockColumnIndexList(),
+                  execResp.isSetOffset(),
+                  execResp.offset,
+                  execResp.totalLength);
         } catch (SQLException | RuntimeException e) {
           throw closeQueryOperationOnResultSetCreationFailure(queryId, e);
         }
@@ -617,7 +623,10 @@ public class IoTDBStatement implements Statement {
                 zoneId,
                 charset,
                 execResp.isSetTableModel() && execResp.isTableModel(),
-                execResp.getColumnIndex2TsBlockColumnIndexList());
+                execResp.getColumnIndex2TsBlockColumnIndexList(),
+                execResp.isSetOffset(),
+                execResp.offset,
+                execResp.totalLength);
       } catch (SQLException | RuntimeException e) {
         throw closeQueryOperationOnResultSetCreationFailure(queryId, e);
       }
