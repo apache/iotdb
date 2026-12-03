@@ -36,7 +36,6 @@ import org.apache.iotdb.commons.pipe.sink.protocol.PipeConnectorWithEventDiscard
 import org.apache.iotdb.commons.pipe.sink.protocol.PipeSinkWithSchedulingDelay;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeType;
 import org.apache.iotdb.commons.utils.ErrorHandlingCommonUtils;
-import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.event.UserDefinedEnrichedEvent;
@@ -67,7 +66,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
-import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -78,8 +77,7 @@ import java.util.concurrent.locks.ReentrantLock;
 public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeSinkSubtask.class);
-  static final int CLEANUP_THREAD_COUNT =
-      Math.max(1, IoTDBDescriptor.getInstance().getConfig().getPipeTaskThreadCount());
+  static final int MAX_CLEANUP_THREAD_COUNT = 16;
   private static final ThreadPoolExecutor CLEANUP_EXECUTOR = createCleanupExecutor();
   public static final String SINK_METRIC_NAME = "sink";
   public static final String METRIC_TAG_NO_PIPE = "none";
@@ -115,15 +113,17 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
 
   private static ThreadPoolExecutor createCleanupExecutor() {
     final String poolName = ThreadName.PIPE_SINK_SUBTASK_CLEANUP_POOL.getName();
-    return new WrappedThreadPoolExecutor(
-        0,
-        CLEANUP_THREAD_COUNT,
-        60L,
-        TimeUnit.SECONDS,
-        new SynchronousQueue<>(),
-        new IoTDBDaemonThreadFactory(poolName),
-        poolName,
-        new ThreadPoolExecutor.CallerRunsPolicy());
+    final ThreadPoolExecutor executor =
+        new WrappedThreadPoolExecutor(
+            MAX_CLEANUP_THREAD_COUNT,
+            MAX_CLEANUP_THREAD_COUNT,
+            60L,
+            TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(),
+            new IoTDBDaemonThreadFactory(poolName),
+            poolName);
+    executor.allowCoreThreadTimeOut(true);
+    return executor;
   }
 
   static void executeCleanupTask(final Runnable cleanupTask) {
@@ -583,7 +583,9 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
     try {
       closeTask.get(timeoutInMs, TimeUnit.MILLISECONDS);
     } catch (final InterruptedException e) {
-      closeTask.cancel(true);
+      if (closeStarted.get()) {
+        closeTask.cancel(true);
+      }
       Thread.currentThread().interrupt();
       throw e;
     } catch (final ExecutionException e) {
@@ -593,7 +595,9 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
         try {
           closeTask.get();
         } catch (final InterruptedException interruptedException) {
-          closeTask.cancel(true);
+          if (closeStarted.get()) {
+            closeTask.cancel(true);
+          }
           Thread.currentThread().interrupt();
           throw interruptedException;
         } catch (final ExecutionException executionException) {
@@ -617,7 +621,9 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
     try {
       closeTask.get();
     } catch (final InterruptedException e) {
-      closeTask.cancel(true);
+      if (closeStarted.get()) {
+        closeTask.cancel(true);
+      }
       Thread.currentThread().interrupt();
       throw e;
     } catch (final ExecutionException e) {

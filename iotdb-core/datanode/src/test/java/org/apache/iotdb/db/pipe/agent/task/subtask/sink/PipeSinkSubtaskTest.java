@@ -70,14 +70,17 @@ import static org.mockito.Mockito.withSettings;
 public class PipeSinkSubtaskTest {
 
   @Test
-  public void testCleanupPoolRunsTaskOnCallerWhenSaturated() throws Exception {
+  public void testCleanupPoolQueuesTaskWhenSaturated() throws Exception {
     final CountDownLatch cleanupTasksStarted =
-        new CountDownLatch(PipeSinkSubtask.CLEANUP_THREAD_COUNT);
+        new CountDownLatch(PipeSinkSubtask.MAX_CLEANUP_THREAD_COUNT);
     final CountDownLatch releaseCleanupTasks = new CountDownLatch(1);
     final CountDownLatch cleanupTasksFinished =
-        new CountDownLatch(PipeSinkSubtask.CLEANUP_THREAD_COUNT);
+        new CountDownLatch(PipeSinkSubtask.MAX_CLEANUP_THREAD_COUNT);
+    final CountDownLatch queuedCleanupTaskFinished = new CountDownLatch(1);
+    final AtomicReference<Thread> cleanupThread = new AtomicReference<>();
+    final Thread submittingThread = Thread.currentThread();
 
-    for (int i = 0; i < PipeSinkSubtask.CLEANUP_THREAD_COUNT; i++) {
+    for (int i = 0; i < PipeSinkSubtask.MAX_CLEANUP_THREAD_COUNT; i++) {
       PipeSinkSubtask.executeCleanupTask(
           () -> {
             cleanupTasksStarted.countDown();
@@ -93,17 +96,21 @@ public class PipeSinkSubtaskTest {
 
     try {
       Assert.assertTrue(cleanupTasksStarted.await(30, TimeUnit.SECONDS));
-      final Thread submittingThread = Thread.currentThread();
-      final AtomicReference<Thread> cleanupThread = new AtomicReference<>();
 
-      PipeSinkSubtask.executeCleanupTask(() -> cleanupThread.set(Thread.currentThread()));
+      PipeSinkSubtask.executeCleanupTask(
+          () -> {
+            cleanupThread.set(Thread.currentThread());
+            queuedCleanupTaskFinished.countDown();
+          });
 
-      Assert.assertSame(submittingThread, cleanupThread.get());
+      Assert.assertNull(cleanupThread.get());
     } finally {
       releaseCleanupTasks.countDown();
     }
 
     Assert.assertTrue(cleanupTasksFinished.await(30, TimeUnit.SECONDS));
+    Assert.assertTrue(queuedCleanupTaskFinished.await(30, TimeUnit.SECONDS));
+    Assert.assertNotSame(submittingThread, cleanupThread.get());
   }
 
   @Test

@@ -325,7 +325,7 @@ public final class DataNodePipeMessages {
       "is still running";
   public static final String
       PIPE_SINK_SUBTASK_CLOSE_OPERATION_WILL_RUN_AFTER_CURRENT_CONNECTOR_OPERATION =
-          "will run after the current connector operation finishes";
+          "will run after the current connector operation finishes or when a cleanup thread becomes available";
   public static final String PIPE_SINK_SUBTASK_CLOSE_TIMED_OUT =
       "Timed out after {} ms when closing pipe connector subtask {}. Continue dropping it. "
           + "The close operation {}.";
