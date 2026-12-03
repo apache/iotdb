@@ -2187,18 +2187,17 @@ public class IoTDBDescriptor {
   }
 
   public static String[][] parseDataDirs(String dataDirs) {
-    String[] tiers =
-        Arrays.stream(dataDirs.split(IoTDBConstant.TIER_SEPARATOR))
-            .map(String::trim)
-            .filter(dir -> !dir.isEmpty())
-            .toArray(String[]::new);
+    String[] tiers = dataDirs.split(IoTDBConstant.TIER_SEPARATOR);
     String[][] tierDataDirs = new String[tiers.length][];
     for (int i = 0; i < tiers.length; ++i) {
-      tierDataDirs[i] =
-          Arrays.stream(tiers[i].split(","))
-              .map(String::trim)
-              .filter(dir -> !dir.isEmpty())
-              .toArray(String[]::new);
+      // keep the last empty string if the last tier is empty, so use split(",", -1)
+      // String[] tiers = "hot,;cold".split(";", -1); // ["hot,", "cold"]
+      // String[] firstTier = tiers[0].split(",", -1); // ["hot", ""]
+      // empty string means using IOTDB_HOME
+      tierDataDirs[i] = tiers[i].split(",", -1);
+      for (int j = 0; j < tierDataDirs[i].length; j++) {
+        tierDataDirs[i][j] = tierDataDirs[i][j].trim();
+      }
     }
     return tierDataDirs;
   }

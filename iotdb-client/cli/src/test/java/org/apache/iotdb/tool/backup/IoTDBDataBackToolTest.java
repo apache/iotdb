@@ -63,24 +63,41 @@ public class IoTDBDataBackToolTest {
 
   @Test
   public void testBackupAllDataDirectoriesWithWhitespace() throws Exception {
-    Path second = temporaryFolder.getRoot().toPath().resolve("disk two");
-    writeSample(home.resolve("first"), "first");
-    writeSample(second, "second");
-    writeSample(home.resolve("OBJECT_STORAGE"), "third");
+    assertBackupWithWhitespace("OBJECT_STORAGE");
+  }
+
+  @Test
+  public void testBackupWithLowercaseObjectStorage() throws Exception {
+    assertBackupWithWhitespace("object_storage");
+  }
+
+  private void assertBackupWithWhitespace(String marker) throws Exception {
+    Path first = home.resolve("first");
+    Path second = temporaryFolder.newFolder("disk two").toPath();
+    writeSequenceFile(first, "first");
+    writeSequenceFile(second, "second");
+    writeSequenceFile(home, "home");
+    writeSample(home.resolve(marker), "decoy");
 
     Properties properties = new Properties();
-    properties.setProperty("dn_data_dirs", "first, " + second + " ,; OBJECT_STORAGE");
-    Properties restored = runBackup(properties);
+    properties.setProperty("dn_data_dirs", "first, " + second + " ,; " + marker);
+    String[] tiers = runBackup(properties).getProperty("dn_data_dirs").split(";", -1);
 
+    assertEquals(2, tiers.length);
+    assertTrue(tiers[1], marker.equalsIgnoreCase(tiers[1]));
     Path data = backup.resolve("data").resolve("datanode").resolve("data");
-    String restoredDataDirs = restored.getProperty("dn_data_dirs");
-    assertEquals(
-        data.resolve("data1") + "," + data.resolve("data2") + ";" + data.resolve("data3"),
-        restoredDataDirs);
-    String[] dirs = restoredDataDirs.split("[,;]");
-    assertEquals("first", Files.readString(Path.of(dirs[0], "sample")));
-    assertEquals("second", Files.readString(Path.of(dirs[1], "sample")));
-    assertEquals("third", Files.readString(Path.of(dirs[2], "sample")));
+    String[] dirs = tiers[0].split(",", -1);
+    assertArrayEquals(
+        new String[] {
+          data.resolve("data1").toString(),
+          data.resolve("data2").toString(),
+          data.resolve("data3").toString()
+        },
+        dirs);
+    assertRestoredSequenceFile(first, dirs[0]);
+    assertRestoredSequenceFile(second, dirs[1]);
+    assertRestoredSequenceFile(home, dirs[2]);
+    assertFalse(Files.exists(data.resolve("data4")));
   }
 
   @Test
