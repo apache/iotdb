@@ -89,7 +89,8 @@ public class MemTableFlushTask {
           : new LinkedBlockingQueue<>();
 
   private String storageGroup;
-  private String dataRegionId;
+  private String dataRegionIdString;
+  private DataRegionId metricsDataRegionId;
 
   /**
    * Whether rows whose values are all null should be ignored when flushing. All-null rows are only
@@ -122,7 +123,8 @@ public class MemTableFlushTask {
     this.memTable = memTable;
     this.writer = writer;
     this.storageGroup = storageGroup;
-    this.dataRegionId = dataRegionId;
+    this.dataRegionIdString = dataRegionId;
+    this.metricsDataRegionId = parseDataRegionId(dataRegionId);
     this.ignoreAllNullRows = !isTableModel;
 
     long MAX_NUMBER_OF_POINTS_IN_CHUNK = config.getTargetChunkPointNum();
@@ -183,7 +185,7 @@ public class MemTableFlushTask {
     try (SystemInfo.FlushMemoryReservation ignored =
         SystemInfo.getInstance()
             .reserveTemporaryMemoryForFlushing(
-                "Flush[" + storageGroup + "/" + dataRegionId + "/" + memTable.getMemTableId() + "]",
+                "Flush[" + storageGroup + "/" + dataRegionIdString + "/" + memTable.getMemTableId() + "]",
                 estimatedBytes)) {
       encodingSubTask = new FlushSubTask(encodingTask);
       ioSubTask = new FlushSubTask(ioTask);
@@ -212,7 +214,7 @@ public class MemTableFlushTask {
   }
 
   /** Region of the flushed memtable, or {@code null} for a detached memtable (e.g. pipe). */
-  private DataRegionId getMetricsDataRegionId() {
+  private static DataRegionId parseDataRegionId(String dataRegionId) {
     if (dataRegionId == null) {
       return null;
     }
@@ -229,7 +231,7 @@ public class MemTableFlushTask {
             ? 0
             : memTable.getTotalPointsNum() / memTable.getSeriesNumber();
     WRITING_METRICS.recordFlushingMemTableStatus(
-        getMetricsDataRegionId(),
+        metricsDataRegionId,
         memTable.memSize(),
         memTable.getSeriesNumber(),
         memTable.getTotalPointsNum(),
@@ -376,7 +378,7 @@ public class MemTableFlushTask {
               .ifPresent(
                   databaseName ->
                       recordFlushPointsMetricInternal(
-                          memTable.getTotalPointsNum(), databaseName, dataRegionId));
+                          memTable.getTotalPointsNum(), databaseName, dataRegionIdString));
           WRITING_METRICS.recordFlushCost(WritingMetrics.FLUSH_STAGE_ENCODING, memSerializeTime);
         }
       };
@@ -462,7 +464,7 @@ public class MemTableFlushTask {
             writer.getFile().getName(),
             storageGroup,
             ioTime);
-        WRITING_METRICS.recordFlushTsFileSize(getMetricsDataRegionId(), writer.getFile().length());
+        WRITING_METRICS.recordFlushTsFileSize(metricsDataRegionId, writer.getFile().length());
         WRITING_METRICS.recordFlushCost(WritingMetrics.FLUSH_STAGE_IO, ioTime);
       };
 

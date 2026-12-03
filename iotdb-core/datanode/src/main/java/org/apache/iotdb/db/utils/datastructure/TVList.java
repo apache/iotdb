@@ -155,7 +155,7 @@ public abstract class TVList implements WALEntryValue {
   protected TSDataType dataType;
 
   /** Flushed memtables required before the recent mean is trusted for pre-allocation. */
-  static final int MIN_PREALLOCATION_SAMPLES = 3;
+  static final int MIN_PREALLOCATION_SAMPLES = 100;
 
   protected TVList() {
     timestamps = new ArrayList<>(getDefaultArrayNum());

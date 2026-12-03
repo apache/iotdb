@@ -88,7 +88,7 @@ public class WritingMetricsTest {
     boolean originalSwitch =
         IoTDBDescriptor.getInstance().getConfig().isEnableTVListBlockPreallocation();
     try {
-      for (int sample = 0; sample < 5; sample++) {
+      for (int sample = 0; sample < 100; sample++) {
         WRITING_METRICS.recordFlushingMemTableStatus(sparseRegion, 100, 2, 20, 10);
         WRITING_METRICS.recordFlushingMemTableStatus(denseRegion, 200, 4, 4_000, 1_000);
       }
