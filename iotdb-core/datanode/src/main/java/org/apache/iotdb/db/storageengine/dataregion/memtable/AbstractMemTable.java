@@ -72,11 +72,13 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
 public abstract class AbstractMemTable implements IMemTable {
@@ -179,8 +181,11 @@ public abstract class AbstractMemTable implements IMemTable {
       IDeviceID deviceId, List<IMeasurementSchema> schemaList) {
     IWritableMemChunkGroup memChunkGroup =
         memTableMap.computeIfAbsent(deviceId, k -> new WritableMemChunkGroup(encryptParameter));
+    Set<String> countedMeasurements = new HashSet<>();
     for (IMeasurementSchema schema : schemaList) {
-      if (schema != null && !memChunkGroup.contains(schema.getMeasurementName())) {
+      if (schema != null
+          && countedMeasurements.add(schema.getMeasurementName())
+          && !memChunkGroup.contains(schema.getMeasurementName())) {
         seriesNumber++;
       }
     }
@@ -206,8 +211,11 @@ public abstract class AbstractMemTable implements IMemTable {
               return new AlignedWritableMemChunkGroup(
                   filteredSchemaList, encryptParameter, dataRegionId);
             });
+    Set<String> countedMeasurements = new HashSet<>();
     for (IMeasurementSchema schema : schemaList) {
-      if (schema != null && !memChunkGroup.contains(schema.getMeasurementName())) {
+      if (schema != null
+          && countedMeasurements.add(schema.getMeasurementName())
+          && !memChunkGroup.contains(schema.getMeasurementName())) {
         seriesNumber++;
       }
     }
