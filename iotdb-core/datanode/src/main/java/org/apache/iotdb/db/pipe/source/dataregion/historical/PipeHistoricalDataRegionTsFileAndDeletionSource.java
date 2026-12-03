@@ -832,12 +832,8 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
       for (Map.Entry<Long, TsFileResourcesByPartition> entry : snapshotsByPartition.entrySet()) {
         final long timePartition = entry.getKey();
         currentResult = extractTsFilesInPartition(entry.getValue());
-        if (!currentResult.snapshotInvalid
-            && !isTsFilePartitionSnapshotCurrent(tsFileManager, timePartition, entry.getValue())) {
-          currentResult.snapshotInvalid = true;
-        }
 
-        if (currentResult.snapshotInvalid) {
+        if (currentResult.statistics.pinFailedCount > 0) {
           final Exception unpinException = unpinTsFilesInPartition(currentResult);
           if (unpinException != null) {
             currentResult = null;
@@ -860,12 +856,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
           closeUnclosedTsFilesOnSnapshotRefresh(dataRegion, refreshedResources);
 
           currentResult = extractTsFilesInPartition(refreshedResources);
-          if (!currentResult.snapshotInvalid
-              && !isTsFilePartitionSnapshotCurrent(
-                  tsFileManager, timePartition, refreshedResources)) {
-            currentResult.snapshotInvalid = true;
-          }
-          if (currentResult.snapshotInvalid) {
+          if (currentResult.statistics.pinFailedCount > 0) {
             final String snapshotChangedMessage =
                 MessageFormatter.arrayFormat(
                         DataNodePipeMessages
@@ -1327,7 +1318,6 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
         new HistoricalTsFileExtractionStatistics();
     private int selectedSequenceTsFileCount;
     private int selectedUnsequenceTsFileCount;
-    private boolean snapshotInvalid;
 
     private TsFilePartitionExtractionResult(final TsFileResourcesByPartition resources) {
       this.resources = resources;
