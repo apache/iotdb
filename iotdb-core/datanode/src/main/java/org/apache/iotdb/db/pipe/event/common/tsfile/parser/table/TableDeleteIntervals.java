@@ -37,22 +37,38 @@ final class TableDeleteIntervals {
   private int cursor;
 
   TableDeleteIntervals(final List<TimeRange> intervals) {
-    this.intervals = sorted(intervals);
+    this.intervals = sortedAndMerged(intervals);
   }
 
-  /** The cursor relies on the intervals being ordered by their start time. */
-  private static List<TimeRange> sorted(final List<TimeRange> intervals) {
-    if (intervals == null || intervals.size() < 2) {
+  /**
+   * The cursor relies on the intervals being ordered by their start time, and {@link
+   * #coversPage(long, long)} finds a page deleted only when one interval covers it, so adjacent
+   * ranges are merged as well. The ranges of the chunk are shared with the metadata, so they are
+   * never merged in place.
+   */
+  private static List<TimeRange> sortedAndMerged(final List<TimeRange> intervals) {
+    if (intervals == null || intervals.isEmpty()) {
       return intervals;
     }
-    for (int i = 1; i < intervals.size(); ++i) {
-      if (intervals.get(i - 1).getMin() > intervals.get(i).getMin()) {
-        final List<TimeRange> copy = new ArrayList<>(intervals);
-        copy.sort(null);
-        return copy;
+    final List<TimeRange> sorted = new ArrayList<>(intervals);
+    sorted.sort(null);
+    final List<TimeRange> merged = new ArrayList<>(sorted.size());
+    long currentMin = sorted.get(0).getMin();
+    long currentMax = sorted.get(0).getMax();
+    for (int i = 1; i < sorted.size(); ++i) {
+      final TimeRange next = sorted.get(i);
+      // [1, 3] and [4, 5] delete a contiguous range together
+      if (next.getMin() <= currentMax
+          || (currentMax != Long.MAX_VALUE && currentMax + 1 == next.getMin())) {
+        currentMax = Math.max(currentMax, next.getMax());
+      } else {
+        merged.add(new TimeRange(currentMin, currentMax));
+        currentMin = next.getMin();
+        currentMax = next.getMax();
       }
     }
-    return intervals;
+    merged.add(new TimeRange(currentMin, currentMax));
+    return merged;
   }
 
   boolean isEmpty() {

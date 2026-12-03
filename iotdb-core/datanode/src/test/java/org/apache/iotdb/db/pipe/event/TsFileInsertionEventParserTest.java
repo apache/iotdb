@@ -2489,11 +2489,18 @@ public class TsFileInsertionEventParserTest {
           @Override
           public TsFileInsertionEventParserMemoryBlock forceAllocateForTabletWithRetry(
               final String name, final long sizeInBytes) {
-            // Only the pre-allocation of the chunk block has to fail, the other blocks of the
-            // parser are allocated as usual
-            if (name.endsWith("#chunk") && sizeInBytes > 0) {
-              preAllocationAttempts.incrementAndGet();
-              throw new PipeRuntimeOutOfMemoryCriticalException("expected oom");
+            // The pre-allocation of the chunk block is a single non-blocking grow of the block: it
+            // fails once here and the block stays at 0
+            if (name.endsWith("#chunk") && sizeInBytes == 0) {
+              return new InMemoryParserMemoryBlock(0) {
+                @Override
+                public void forceResize(final long newSizeInBytes) {
+                  if (newSizeInBytes > 0 && preAllocationAttempts.incrementAndGet() == 1) {
+                    throw new PipeRuntimeOutOfMemoryCriticalException("expected oom");
+                  }
+                  super.forceResize(newSizeInBytes);
+                }
+              };
             }
             return new InMemoryParserMemoryBlock(sizeInBytes);
           }

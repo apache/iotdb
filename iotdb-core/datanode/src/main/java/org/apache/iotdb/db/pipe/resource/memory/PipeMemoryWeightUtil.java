@@ -203,7 +203,7 @@ public class PipeMemoryWeightUtil {
       final long binaryValueBytes,
       final int pageRowCount,
       final int inputNum) {
-    int totalSizeInBytes = 0;
+    long totalSizeInBytes = 0;
 
     // The timestamp of a row is one slot of the long array, the null bits are added per schema in
     // calculateTabletRowCountAndMemoryBySize
@@ -230,11 +230,11 @@ public class PipeMemoryWeightUtil {
         // slot: the encoded int is not what the cell holds after it is decoded
         totalSizeInBytes += roundUpToMultiple(Long.BYTES, 8) + DATE_VALUE_OVERHEAD;
       } else {
-        // A fixed size value is one slot of the typed array of the tablet, padded to the object
-        // alignment. The null of a cell is one bit of the bitmap of the tablet, which the row count
-        // below counts once per schema, so it costs no per cell slack here
-        totalSizeInBytes +=
-            roundUpToMultiple(Type.fromTsDataType(dataType).getTsPrimitiveType().getSize(), 8);
+        // A fixed size value is one slot of the typed array of the tablet: int[], float[] and
+        // boolean[] hold one element per cell, so the encoded size is what the array costs. The
+        // null of a cell is one bit of the bitmap of the tablet, which the row count below counts
+        // once per schema, so it costs no per cell slack here
+        totalSizeInBytes += Type.fromTsDataType(dataType).getTsPrimitiveType().getSize();
       }
     }
     if (binaryColumnCount > 0) {
@@ -243,11 +243,12 @@ public class PipeMemoryWeightUtil {
       final long averageBinaryBytes =
           pageRowCount > 0 ? Math.max(8L, binaryValueBytes / pageRowCount) : 8L;
       totalSizeInBytes +=
-          (int) Math.min(Integer.MAX_VALUE, averageBinaryBytes)
-              + binaryColumnCount * BINARY_VALUE_OVERHEAD;
+          Math.min(Integer.MAX_VALUE, averageBinaryBytes)
+              + (long) binaryColumnCount * BINARY_VALUE_OVERHEAD;
     }
 
-    return calculateTabletRowCountAndMemoryBySize(totalSizeInBytes, schemaCount, inputNum);
+    return calculateTabletRowCountAndMemoryBySize(
+        Math.min(Integer.MAX_VALUE, totalSizeInBytes), schemaCount, inputNum);
   }
 
   /**
@@ -264,7 +265,7 @@ public class PipeMemoryWeightUtil {
   }
 
   private static Pair<Integer, Integer> calculateTabletRowCountAndMemoryBySize(
-      int rowBytesUsed, int schemaCount, int inputNum) {
+      final long rowBytesUsed, final int schemaCount, final int inputNum) {
     if (rowBytesUsed <= 0) {
       return new Pair<>(1, 0);
     }
@@ -294,7 +295,9 @@ public class PipeMemoryWeightUtil {
     // This means the row number is larger than the max row count of a pipe tablet.
     if (hasTabletRowSizeLimit && rowNumber > configuredTabletRowSize) {
       // Bound the row number, the memory cost is rowSize * rowNumber
-      return new Pair<>(configuredTabletRowSize, rowBytesUsed * configuredTabletRowSize);
+      return new Pair<>(
+          configuredTabletRowSize,
+          (int) Math.min(Integer.MAX_VALUE, rowBytesUsed * configuredTabletRowSize));
     } else {
       return new Pair<>(rowNumber, sizeLimit);
     }

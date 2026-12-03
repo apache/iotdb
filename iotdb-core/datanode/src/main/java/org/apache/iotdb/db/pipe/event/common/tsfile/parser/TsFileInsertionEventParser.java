@@ -197,11 +197,15 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
    */
   protected TsFileInsertionEventParserMemoryBlock allocateWithPreAllocationFallback(
       final String name, final long preAllocatedSizeInBytes) {
+    // The block is registered without being charged, and the pre-allocation only grows it with a
+    // single attempt (forceResize never waits): waiting here would make every parser sleep for
+    // memory while holding the memory of its event, which is the self-lock the parser avoids
+    final TsFileInsertionEventParserMemoryBlock block = allocateTabletMemory(name, 0);
     if (preAllocatedSizeInBytes <= 0) {
-      return allocateTabletMemory(name, 0);
+      return block;
     }
     try {
-      return allocateTabletMemory(name, preAllocatedSizeInBytes);
+      block.forceResize(preAllocatedSizeInBytes);
     } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
       LOGGER.warn(
           DataNodePipeMessages
@@ -209,8 +213,8 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
           preAllocatedSizeInBytes,
           name,
           e.getMessage());
-      return allocateTabletMemory(name, 0);
     }
+    return block;
   }
 
   protected PipeMemoryBlock getParentMemoryBlock() {

@@ -34,6 +34,7 @@ import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventP
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryManager;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
+import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
 import org.apache.iotdb.db.storageengine.load.converter.LoadTsFileDataTypeConverter;
 import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
@@ -245,11 +246,11 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
                         buildTabletInsertionEvent(currentTablet, !prepareNextNonEmptyTablet());
                     currentTablet = null;
                     // The raw tablet event accounts the tablet from here on; the block stays
-                    // charged
-                    // only while the lookahead still holds a tablet of this parser
-                    if (bufferedTablet == null) {
-                      releaseTabletMemoryBlock();
-                    }
+                    // charged only while the lookahead still holds a tablet of this parser
+                    tabletIterator.setBufferedTabletMemorySize(
+                        bufferedTablet == null
+                            ? 0
+                            : PipeMemoryWeightUtil.calculateTabletSizeInBytes(bufferedTablet));
                     return true;
                   } catch (final PipeRuntimeOutOfMemoryCriticalException
                       | LoadRuntimeOutOfMemoryException e) {
@@ -326,10 +327,10 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
                     activeTabletIterator = tabletIterator;
                   }
 
+                  // The metadata and the first chunk group are read while the iterator is
+                  // constructed and on its first hasNext(), so the time is recorded before both
+                  recordParseStartTime();
                   while (tabletIterator.hasNext()) {
-                    if (!parseStartTimeRecorded) {
-                      recordParseStartTime();
-                    }
 
                     final Tablet tablet = tabletIterator.next();
                     recordTabletMetrics(tablet, tabletIterator.getLastTabletBuildTimeNanos());

@@ -151,9 +151,10 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
         CommonDescriptor.getInstance().getConfig().getPipeMaxReaderChunkSize();
     final int fieldCount = 8;
     try {
-      // A budget in the range of one or two columns, so that the table is split into several
-      // subsets of the same chunk group
-      CommonDescriptor.getInstance().getConfig().setPipeMaxReaderChunkSize(3 * 1024L);
+      // A budget in the range of one or two pages, so that the table is split into several subsets
+      // of the same chunk group by the page dimension while the chunks stay small enough to keep
+      // the boundary chunk of a column
+      CommonDescriptor.getInstance().getConfig().setPipeMaxReaderChunkSize(2 * 1024L);
 
       final File file =
           new File(Files.createTempDirectory("boundary-chunk").toFile(), "boundary.tsfile");
@@ -225,7 +226,9 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
         tablet.addTimestamp(row, row);
         tablet.addValue(row, 0, "d0");
         for (int field = 0; field < fieldCount; ++field) {
-          tablet.addValue(row, field + 1, (long) row + field);
+          // Constant values compress to a tiny chunk while the decoded page keeps its full size, so
+          // the split is driven by the page budget and the boundary chunk fits the chunk budget
+          tablet.addValue(row, field + 1, (long) field);
         }
       }
       writer.writeTable(tablet);

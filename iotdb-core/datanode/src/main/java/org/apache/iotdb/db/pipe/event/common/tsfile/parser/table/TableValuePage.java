@@ -107,8 +107,8 @@ final class TableValuePage {
       }
     }
     if ((valueCount & 7) != 0) {
-      final int usedBits = valueCount & 7;
-      return (nullBitmap[wholeBytes] & (0xFF << (8 - usedBits))) != (0xFF << (8 - usedBits));
+      final int mask = (0xFF << (8 - (valueCount & 7))) & 0xFF;
+      return (nullBitmap[wholeBytes] & mask) != mask;
     }
     return false;
   }

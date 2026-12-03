@@ -30,6 +30,7 @@ import org.apache.tsfile.file.MetaMarker;
 import org.apache.tsfile.file.header.ChunkHeader;
 import org.apache.tsfile.file.header.PageHeader;
 import org.apache.tsfile.file.metadata.IDeviceID;
+import org.apache.tsfile.file.metadata.statistics.Statistics;
 import org.apache.tsfile.read.common.Chunk;
 import org.apache.tsfile.read.reader.chunk.ChunkReader;
 import org.apache.tsfile.utils.Binary;
@@ -590,7 +591,18 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
   /** Whether the page is entirely contained in the deleted intervals of the column. */
   private static boolean isPageDeleted(
       final PageHeader pageHeader, final TableDeleteIntervals deleteIntervals) {
-    return deleteIntervals.coversPage(pageHeader.getStartTime(), pageHeader.getEndTime());
+    if (deleteIntervals.isEmpty()) {
+      return false;
+    }
+    final Statistics<?> statistics = pageHeader.getStatistics();
+    // An all-null page has no time range (its count is 0, so the default range is the whole long
+    // domain), and a page without statistics has none either. Deciding on that range would advance
+    // the cursor of the intervals to the end and would disable the deletions of the following
+    // pages.
+    if (statistics == null || statistics.getCount() == 0) {
+      return false;
+    }
+    return deleteIntervals.coversPage(statistics.getStartTime(), statistics.getEndTime());
   }
 
   /** Skips the bodies of the page of the time column and of the value columns. */

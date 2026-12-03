@@ -24,7 +24,6 @@ import org.apache.iotdb.commons.consensus.index.ProgressIndex;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeNonCriticalException;
 import org.apache.iotdb.commons.pipe.agent.task.connection.UnboundedBlockingPendingQueue;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
-import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.plugin.env.PipeTaskSourceRuntimeEnvironment;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
@@ -273,14 +272,6 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
                     EXTRACTOR_TSFILE_PARSER_PRE_ALLOCATED_MEMORY_KEY,
                     SOURCE_TSFILE_PARSER_PRE_ALLOCATED_MEMORY_KEY),
                 TSFILE_PARSER_PRE_ALLOCATED_MEMORY_DEFAULT_VALUE));
-    // A non-positive reader chunk budget means that the pipe has no limit, so it must not clamp the
-    // requested pre-allocation to 0
-    if (PipeConfig.getInstance().getPipeMaxReaderChunkSize() > 0) {
-      tsFileParserPreAllocatedMemorySizeInBytes =
-          Math.min(
-              tsFileParserPreAllocatedMemorySizeInBytes,
-              PipeConfig.getInstance().getPipeMaxReaderChunkSize());
-    }
 
     final DataRegion dataRegion =
         StorageEngine.getInstance().getDataRegion(new DataRegionId(environment.getRegionId()));

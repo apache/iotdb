@@ -121,6 +121,10 @@ public class TsFileInsertionEventTableParserTabletIterator
   private long timeChunkSize;
   private int offset;
 
+  // The memory of the tablet that the outer iterator buffers while this iterator builds the next
+  // one: the two tablets are live at the same time, so both are charged to the tablet block
+  private long bufferedTabletMemorySize;
+
   // Set by close(), so that a poll after the parser is closed returns false instead of reading
   // through the closed reader
   private boolean closed;
@@ -186,14 +190,17 @@ public class TsFileInsertionEventTableParserTabletIterator
     this.allocatedMemoryBlockForChunkMeta = allocatedMemoryBlockForChunkMeta;
     this.allocatedMemoryBlockForTableSchema = allocatedMemoryBlockForTableSchema;
 
-    long tableSchemaSize = fileMetadata.getBloomFilter().getRetainedSizeInBytes();
+    long tableSchemaSize =
+        fileMetadata.getBloomFilter() == null
+            ? 0
+            : fileMetadata.getBloomFilter().getRetainedSizeInBytes();
     for (Map.Entry<String, TableSchema> tableSchemaEntry : tableSchemaList) {
       tableSchemaSize +=
           tableSchemaEntry.getKey().length()
               + PipeMemoryWeightUtil.calculateTableSchemaBytesUsed(tableSchemaEntry.getValue());
-      if (tableSchemaSize > allocatedMemoryBlockForTableSchema.getMemoryUsageInBytes()) {
-        this.allocatedMemoryBlockForTableSchema.forceResize(tableSchemaSize);
-      }
+    }
+    if (tableSchemaSize > allocatedMemoryBlockForTableSchema.getMemoryUsageInBytes()) {
+      this.allocatedMemoryBlockForTableSchema.forceResize(tableSchemaSize);
     }
 
     filteredTableSchemaIterator = tableSchemaList.iterator();
@@ -350,6 +357,17 @@ public class TsFileInsertionEventTableParserTabletIterator
   }
 
   /**
+   * Accounts for the memory of the tablet that the outer iterator buffers, and shrinks the block to
+   * it once the tablet that this iterator built has been handed over (a size of 0 releases it).
+   */
+  void setBufferedTabletMemorySize(final long sizeInBytes) {
+    bufferedTabletMemorySize = sizeInBytes;
+    if (allocatedMemoryBlockForTablet.getMemoryUsageInBytes() > sizeInBytes) {
+      allocatedMemoryBlockForTablet.forceResize(sizeInBytes);
+    }
+  }
+
+  /**
    * @return the time that the last tablet of {@link #next()} took to be produced, in nanoseconds
    */
   public long getLastTabletBuildTimeNanos() {
@@ -390,8 +408,9 @@ public class TsFileInsertionEventTableParserTabletIterator
                 directReader.remainingRows());
         estimatedRowCount = rowCountAndMemorySize.getLeft();
         estimatedSize = rowCountAndMemorySize.getRight();
-        if (allocatedMemoryBlockForTablet.getMemoryUsageInBytes() < estimatedSize) {
-          allocatedMemoryBlockForTablet.forceResize(estimatedSize);
+        final long requiredTabletMemory = bufferedTabletMemorySize + estimatedSize;
+        if (allocatedMemoryBlockForTablet.getMemoryUsageInBytes() < requiredTabletMemory) {
+          allocatedMemoryBlockForTablet.forceResize(requiredTabletMemory);
         }
 
         tablet =
@@ -581,9 +600,11 @@ public class TsFileInsertionEventTableParserTabletIterator
             && isOverReaderChunkSize(
                 size + chunkBytes, estimatedPageBytes + pageBytes, maxReaderChunkSize)) {
           // The subset is full: the column is left to the next subset of the same chunk group. Its
-          // chunk is already in memory, so it is kept for that subset when the block can hold it,
-          // instead of being read from the file again at every subset boundary.
-          if (reserveChunkMemory(size + chunkBytes, true)) {
+          // chunk is already in memory, so it is kept for that subset when the block can hold it
+          // within the budget of the pipe, instead of being read from the file again at every
+          // subset boundary.
+          if ((maxReaderChunkSize <= 0 || size + chunkBytes <= maxReaderChunkSize)
+              && reserveChunkMemory(size + chunkBytes, true)) {
             closePendingSubsetBoundaryChunk();
             pendingSubsetBoundaryChunk = chunk;
             pendingSubsetBoundaryOffset = offset;
