@@ -27,5 +27,7 @@ public interface PipeTask {
 
   void start();
 
+  default void awaitFirstExecution() {}
+
   void stop();
 }

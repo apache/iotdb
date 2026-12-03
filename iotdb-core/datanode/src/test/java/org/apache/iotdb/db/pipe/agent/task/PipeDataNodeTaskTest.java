@@ -51,6 +51,39 @@ public class PipeDataNodeTaskTest {
     task.start();
 
     Assert.assertEquals(Arrays.asList("sink", "processor", "source"), startedStages);
+    task.awaitFirstExecution();
+    Assert.assertEquals(
+        Arrays.asList("sink", "processor", "source", "await-sink", "await-processor"),
+        startedStages);
+  }
+
+  @Test
+  public void testFirstExecutionFailureStopsStartedStagesInReverseOrder() {
+    final List<String> stageEvents = new ArrayList<>();
+    final PipeDataNodeTask task =
+        new PipeDataNodeTask(
+            "pipe",
+            1,
+            new RecordingStage("source", stageEvents),
+            new FailingAwaitStage(
+                "processor", stageEvents, new IllegalStateException("failed to await")),
+            new RecordingStage("sink", stageEvents));
+
+    task.create();
+    task.start();
+
+    Assert.assertThrows(IllegalStateException.class, task::awaitFirstExecution);
+    Assert.assertEquals(
+        Arrays.asList(
+            "sink",
+            "processor",
+            "source",
+            "await-sink",
+            "await-processor",
+            "stop-source",
+            "stop-processor",
+            "stop-sink"),
+        stageEvents);
   }
 
   @Test
@@ -136,6 +169,11 @@ public class PipeDataNodeTaskTest {
     protected void createSubtask() {}
 
     @Override
+    public void awaitFirstExecution() {
+      startedStages.add("await-" + stageName);
+    }
+
+    @Override
     protected void startSubtask() {
       startedStages.add(stageName);
       if (startException != null) {
@@ -150,6 +188,25 @@ public class PipeDataNodeTaskTest {
 
     @Override
     protected void dropSubtask() {}
+  }
+
+  private static class FailingAwaitStage extends RecordingStage {
+
+    private final RuntimeException awaitException;
+
+    private FailingAwaitStage(
+        final String stageName,
+        final List<String> stageEvents,
+        final RuntimeException awaitException) {
+      super(stageName, stageEvents);
+      this.awaitException = awaitException;
+    }
+
+    @Override
+    public void awaitFirstExecution() {
+      super.awaitFirstExecution();
+      throw awaitException;
+    }
   }
 
   private static class BlockingStage extends RecordingStage {

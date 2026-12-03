@@ -88,6 +88,8 @@ public abstract class PipeTaskStage {
     status = PipeStatus.RUNNING;
   }
 
+  public void awaitFirstExecution() {}
+
   protected abstract void startSubtask() throws PipeException;
 
   /**

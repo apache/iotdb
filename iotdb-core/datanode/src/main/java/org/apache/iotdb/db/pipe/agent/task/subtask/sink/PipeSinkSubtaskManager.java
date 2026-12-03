@@ -226,7 +226,20 @@ public class PipeSinkSubtaskManager {
       lifeCycles = new ArrayList<>(pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey));
       startLifeCycles(lifeCycles);
     }
+  }
 
+  public void awaitFirstExecution(
+      final String pipeName, final long creationTime, final String attributeSortedString) {
+    final PipeSinkSubtaskKey pipeSinkSubtaskKey =
+        new PipeSinkSubtaskKey(pipeName, creationTime, attributeSortedString);
+    final List<PipeSinkSubtaskLifeCycle> lifeCycles;
+    synchronized (this) {
+      if (!pipeSinkSubtaskKey2SubtaskLifeCycleMap.containsKey(pipeSinkSubtaskKey)) {
+        throwNoSuchSubtaskException(pipeSinkSubtaskKey);
+      }
+
+      lifeCycles = new ArrayList<>(pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey));
+    }
     awaitFirstExecution(lifeCycles);
   }
 
@@ -256,11 +269,13 @@ public class PipeSinkSubtaskManager {
       }
     } catch (final InterruptedException e) {
       Thread.currentThread().interrupt();
-      final PipeException failure = new PipeException(e.getMessage(), e);
-      synchronized (this) {
-        stopLifeCycles(lifeCycles, failure);
-      }
-      throw failure;
+      throw new PipeException(e.getMessage(), e);
+    }
+  }
+
+  private void awaitFirstExecutionWithRollback(final List<PipeSinkSubtaskLifeCycle> lifeCycles) {
+    try {
+      awaitFirstExecution(lifeCycles);
     } catch (final RuntimeException | Error e) {
       synchronized (this) {
         stopLifeCycles(lifeCycles, e);
@@ -301,7 +316,7 @@ public class PipeSinkSubtaskManager {
       lifeCycles = new ArrayList<>(pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey));
       startLifeCycles(lifeCycles);
     }
-    awaitFirstExecution(lifeCycles);
+    awaitFirstExecutionWithRollback(lifeCycles);
   }
 
   public synchronized void stop(

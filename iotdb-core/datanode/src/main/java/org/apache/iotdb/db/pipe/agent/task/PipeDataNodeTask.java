@@ -117,6 +117,25 @@ public class PipeDataNodeTask implements PipeTask {
   }
 
   @Override
+  public void awaitFirstExecution() {
+    try {
+      sinkStage.awaitFirstExecution();
+      processorStage.awaitFirstExecution();
+    } catch (final RuntimeException | Error e) {
+      for (final PipeTaskStage startedStage : List.of(sourceStage, processorStage, sinkStage)) {
+        try {
+          startedStage.stop();
+        } catch (final RuntimeException | Error stopException) {
+          if (stopException != e) {
+            e.addSuppressed(stopException);
+          }
+        }
+      }
+      throw e;
+    }
+  }
+
+  @Override
   public synchronized void stop() {
     final long startTime = System.currentTimeMillis();
     sourceStage.stop();
