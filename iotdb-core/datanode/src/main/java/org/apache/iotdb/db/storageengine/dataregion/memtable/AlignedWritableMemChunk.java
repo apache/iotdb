@@ -242,35 +242,32 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
   public void writeAlignedPoints(
       long insertTime, Object[] objectValue, List<IMeasurementSchema> schemaList) {
     int columnCount = ensureColumnsAndCount(schemaList);
-    if (columnCount == list.getTsDataTypes().size()
-        && schemaList.size() == columnCount
-        && isIdentityColumnMapping(schemaList, columnCount)) {
-      // Full coverage with the identity mapping: pass the values through.
-      list.putAlignedValue(insertTime, objectValue);
+    if (columnCount == list.getTsDataTypes().size() && schemaList.size() == columnCount) {
+      // Full coverage: pass the values through with only the destination mapping.
+      if (isIdentityColumnMapping(schemaList, columnCount)) {
+        list.putAlignedValue(insertTime, objectValue);
+      } else {
+        int[] destColumns = new int[columnCount];
+        for (int i = 0; i < columnCount; i++) {
+          destColumns[i] = measurementIndexMap.get(schemaList.get(i).getMeasurementName());
+        }
+        list.putAlignedValue(insertTime, objectValue, destColumns);
+      }
     } else {
-      // Missing or duplicated columns: compact and deduplicate, last occurrence wins.
+      // Missing columns: compact the written values.
       int[] destColumns = new int[columnCount];
       Object[] sparseValues = new Object[columnCount];
-      LinkedHashMap<Integer, Integer> positionByColumn = new LinkedHashMap<>(columnCount * 2);
-      int uniqueColumnCount = 0;
+      int position = 0;
       for (int i = 0; i < schemaList.size(); i++) {
         IMeasurementSchema measurementSchema = schemaList.get(i);
         if (measurementSchema == null) {
           continue;
         }
-        int columnIndex = measurementIndexMap.get(measurementSchema.getMeasurementName());
-        Integer position = positionByColumn.get(columnIndex);
-        if (position == null) {
-          position = uniqueColumnCount++;
-          positionByColumn.put(columnIndex, position);
-          destColumns[position] = columnIndex;
-        }
+        destColumns[position] = measurementIndexMap.get(measurementSchema.getMeasurementName());
         sparseValues[position] = objectValue[i];
+        position++;
       }
-      list.putAlignedValue(
-          insertTime,
-          Arrays.copyOf(sparseValues, uniqueColumnCount),
-          Arrays.copyOf(destColumns, uniqueColumnCount));
+      list.putAlignedValue(insertTime, sparseValues, destColumns);
     }
     if (TVLIST_SORT_THRESHOLD > 0 && list.rowCount() >= TVLIST_SORT_THRESHOLD) {
       handoverAlignedTvList();
@@ -290,33 +287,20 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     int[] destColumns = new int[columnCount];
     Object[] sparseValues = new Object[columnCount];
     BitMap[] sparseBitMaps = bitMaps == null ? null : new BitMap[columnCount];
-    LinkedHashMap<Integer, Integer> positionByColumn = new LinkedHashMap<>(columnCount * 2);
-    int uniqueColumnCount = 0;
+    int position = 0;
     for (int i = 0; i < schemaList.size(); i++) {
       IMeasurementSchema measurementSchema = schemaList.get(i);
       if (measurementSchema == null) {
         continue;
       }
-      int columnIndex = measurementIndexMap.get(measurementSchema.getMeasurementName());
-      Integer position = positionByColumn.get(columnIndex);
-      if (position == null) {
-        position = uniqueColumnCount++;
-        positionByColumn.put(columnIndex, position);
-        destColumns[position] = columnIndex;
-      }
+      destColumns[position] = measurementIndexMap.get(measurementSchema.getMeasurementName());
       sparseValues[position] = valueList[i];
       if (sparseBitMaps != null) {
         sparseBitMaps[position] = bitMaps[i];
       }
+      position++;
     }
-    list.putAlignedValues(
-        times,
-        Arrays.copyOf(sparseValues, uniqueColumnCount),
-        sparseBitMaps == null ? null : Arrays.copyOf(sparseBitMaps, uniqueColumnCount),
-        Arrays.copyOf(destColumns, uniqueColumnCount),
-        start,
-        end,
-        results);
+    list.putAlignedValues(times, sparseValues, sparseBitMaps, destColumns, start, end, results);
     if (TVLIST_SORT_THRESHOLD > 0 && list.rowCount() >= TVLIST_SORT_THRESHOLD) {
       handoverAlignedTvList();
     }

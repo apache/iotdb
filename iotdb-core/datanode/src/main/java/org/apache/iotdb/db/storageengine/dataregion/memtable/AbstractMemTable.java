@@ -72,14 +72,13 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Collectors;
 
 public abstract class AbstractMemTable implements IMemTable {
 
@@ -181,11 +180,8 @@ public abstract class AbstractMemTable implements IMemTable {
       IDeviceID deviceId, List<IMeasurementSchema> schemaList) {
     IWritableMemChunkGroup memChunkGroup =
         memTableMap.computeIfAbsent(deviceId, k -> new WritableMemChunkGroup(encryptParameter));
-    Set<String> countedMeasurements = new HashSet<>();
     for (IMeasurementSchema schema : schemaList) {
-      if (schema != null
-          && countedMeasurements.add(schema.getMeasurementName())
-          && !memChunkGroup.contains(schema.getMeasurementName())) {
+      if (schema != null && !memChunkGroup.contains(schema.getMeasurementName())) {
         seriesNumber++;
       }
     }
@@ -194,28 +190,18 @@ public abstract class AbstractMemTable implements IMemTable {
 
   private IWritableMemChunkGroup createAlignedMemChunkGroupIfNotExistAndGet(
       IDeviceID deviceId, List<IMeasurementSchema> schemaList) {
+    List<IMeasurementSchema> filteredSchemaList =
+        schemaList.stream().filter(Objects::nonNull).collect(Collectors.toList());
     IWritableMemChunkGroup memChunkGroup =
         memTableMap.computeIfAbsent(
             deviceId,
             k -> {
-              // Duplicate column names are allowed in an insert plan; the last one wins, so a
-              // device must not be created with duplicate measurements.
-              LinkedHashMap<String, IMeasurementSchema> uniqueSchemas = new LinkedHashMap<>();
-              for (IMeasurementSchema schema : schemaList) {
-                if (schema != null) {
-                  uniqueSchemas.put(schema.getMeasurementName(), schema);
-                }
-              }
-              List<IMeasurementSchema> filteredSchemaList = new ArrayList<>(uniqueSchemas.values());
               seriesNumber += filteredSchemaList.size();
               return new AlignedWritableMemChunkGroup(
                   filteredSchemaList, encryptParameter, dataRegionId);
             });
-    Set<String> countedMeasurements = new HashSet<>();
     for (IMeasurementSchema schema : schemaList) {
-      if (schema != null
-          && countedMeasurements.add(schema.getMeasurementName())
-          && !memChunkGroup.contains(schema.getMeasurementName())) {
+      if (schema != null && !memChunkGroup.contains(schema.getMeasurementName())) {
         seriesNumber++;
       }
     }

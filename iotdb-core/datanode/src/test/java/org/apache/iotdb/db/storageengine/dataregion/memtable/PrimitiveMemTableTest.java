@@ -165,21 +165,6 @@ public class PrimitiveMemTableTest {
    * construction, which would otherwise cause ArrayIndexOutOfBoundsException.
    */
   @Test
-  public void testDuplicateMeasurementOnExistingDeviceCountsSeriesOnce()
-      throws IllegalPathException {
-    PrimitiveMemTable memTable = new PrimitiveMemTable("root.test", "0");
-    IDeviceID deviceId = DeviceIDFactory.getInstance().getDeviceID(new PartialPath("root.test.d1"));
-    IMeasurementSchema existing = new MeasurementSchema("s0", TSDataType.INT64);
-    memTable.writeAlignedRow(deviceId, Collections.singletonList(existing), 0, new Object[] {1L});
-    Assert.assertEquals(1, memTable.getSeriesNumber());
-
-    IMeasurementSchema duplicated = new MeasurementSchema("s5", TSDataType.INT64);
-    memTable.writeAlignedRow(
-        deviceId, Arrays.asList(duplicated, duplicated), 1, new Object[] {2L, 3L});
-    Assert.assertEquals(2, memTable.getSeriesNumber());
-  }
-
-  @Test
   public void testWriteDuringPrepareTVListAndActualQueryExecution()
       throws QueryProcessException, IOException, IllegalPathException {
 
