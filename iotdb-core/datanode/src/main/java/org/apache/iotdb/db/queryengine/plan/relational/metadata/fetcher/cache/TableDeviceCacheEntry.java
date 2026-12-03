@@ -131,33 +131,6 @@ public class TableDeviceCacheEntry {
     }
   }
 
-  int setMeasurementSchema(
-      final String database,
-      final boolean isAligned,
-      final String[] measurements,
-      final IMeasurementSchema[] schemas) {
-    if (schemas == null) {
-      return 0;
-    }
-    // Safe here because tree schema is invalidated by the whole entry
-    IDeviceSchema schema = deviceSchema.get();
-    int result = 0;
-    if (schema == null) {
-      final TreeDeviceNormalSchema newSchema = new TreeDeviceNormalSchema(database, isAligned);
-      if (deviceSchema.compareAndSet(null, newSchema)) {
-        schema = newSchema;
-        result = TreeDeviceNormalSchema.INSTANCE_SIZE;
-      } else {
-        schema = deviceSchema.get();
-      }
-    }
-    if (!(schema instanceof TreeDeviceNormalSchema)) {
-      return 0;
-    }
-    result += ((TreeDeviceNormalSchema) schema).update(measurements, schemas);
-    return deviceSchema.get() == schema ? result : 0;
-  }
-
   IDeviceSchema getDeviceSchema() {
     return deviceSchema.get();
   }
@@ -180,7 +153,7 @@ public class TableDeviceCacheEntry {
       final String database,
       final String tableName,
       final String[] measurements,
-      final boolean isInvalidate,
+      final boolean invalidateLastCacheValue,
       final boolean isTableModel) {
     int result =
         lastCache.compareAndSet(null, new TableDeviceLastCache(isTableModel))
@@ -189,14 +162,10 @@ public class TableDeviceCacheEntry {
     final TableDeviceLastCache cache = lastCache.get();
     result +=
         Objects.nonNull(cache)
-            ? cache.initOrInvalidate(database, tableName, measurements, isInvalidate)
+            ? cache.initOrInvalidateLastCache(
+                database, tableName, measurements, invalidateLastCacheValue)
             : 0;
     return Objects.nonNull(lastCache.get()) ? result : 0;
-  }
-
-  int tryUpdateLastCache(
-      final String[] measurements, final TimeValuePair[] timeValuePairs, boolean invalidateNull) {
-    return tryUpdateLastCache(measurements, null, timeValuePairs, invalidateNull);
   }
 
   int tryUpdateLastCache(
@@ -212,6 +181,18 @@ public class TableDeviceCacheEntry {
     return Objects.nonNull(lastCache.get()) ? result : 0;
   }
 
+  int updateOrDeleteLastCache(
+      final String[] measurements,
+      final IMeasurementSchema[] measurementSchemas,
+      final TimeValuePair[] timeValuePairs) {
+    final TableDeviceLastCache cache = lastCache.get();
+    final int result =
+        Objects.nonNull(cache)
+            ? cache.updateOrDelete(measurements, measurementSchemas, timeValuePairs)
+            : 0;
+    return Objects.nonNull(lastCache.get()) ? result : 0;
+  }
+
   int tryUpdateLastCache(
       final String[] measurements,
       final @Nullable IMeasurementSchema[] measurementSchemas,
@@ -222,25 +203,6 @@ public class TableDeviceCacheEntry {
             ? cache.tryUpdate(measurements, measurementSchemas, updateSource)
             : 0;
     return Objects.nonNull(lastCache.get()) ? result : 0;
-  }
-
-  int tryUpdateLastCacheFromQuery(
-      final String[] measurements, final TimeValuePair[] timeValuePairs) {
-    final TableDeviceLastCache cache = lastCache.get();
-    final int result =
-        Objects.nonNull(cache) ? cache.tryUpdateFromQuery(measurements, timeValuePairs) : 0;
-    return Objects.nonNull(lastCache.get()) ? result : 0;
-  }
-
-  int tryUpdateLastCache(final String[] measurements, final TimeValuePair[] timeValuePairs) {
-    return tryUpdateLastCache(measurements, timeValuePairs, false);
-  }
-
-  int tryUpdateLastCache(
-      final String[] measurements,
-      final @Nullable IMeasurementSchema[] measurementSchemas,
-      final TimeValuePair[] timeValuePairs) {
-    return tryUpdateLastCache(measurements, measurementSchemas, timeValuePairs, false);
   }
 
   int invalidateLastCache(final String measurement) {
