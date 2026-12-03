@@ -698,8 +698,26 @@ public class PipeTsFileInsertionEventTest {
     }
   }
 
+  @Test
+  public void testSealedTsFileDoesNotWaitForCloseWhenNoFailureIsRecorded() throws Exception {
+    final File tempDir = Files.createTempDirectory("pipeTsFileSealedCloseWait").toFile();
+    final TsFileResource resource =
+        createNonEmptyTsFileResource(tempDir, "sealed-close-waits.tsfile", 1L, 1);
+    resource.setStatusForTest(TsFileResourceStatus.UNCLOSED);
+    final PipeTsFileInsertionEvent event =
+        new PipeTsFileInsertionEvent(false, "root.db", resource, false).setSkipOnFailedClose(true);
+
+    try {
+      Assert.assertTrue(event.waitForTsFileClose());
+    } finally {
+      event.close();
+      FileUtils.deleteFileOrDirectory(tempDir);
+    }
+  }
+
   @Test(timeout = 60000)
-  public void testFailedCloseRetainsPipeTsFileForManualIntervention() throws Exception {
+  public void testFailedCloseRetainsSealedRealtimePipeTsFileForManualIntervention()
+      throws Exception {
     final File tempDir = Files.createTempDirectory("pipeTsFileCloseFailure").toFile();
     final String pipeName = "close_failure_" + System.nanoTime();
     final long creationTime = System.currentTimeMillis();
@@ -733,15 +751,8 @@ public class PipeTsFileInsertionEventTest {
           PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(
               resource.getTsFile(), pipeTsFileResourcePipeName);
       event =
-          new PipeTsFileInsertionEvent(
-                  false,
-                  "root.db",
-                  resource,
-                  pipeTsFile,
-                  false,
-                  false,
-                  true,
-                  Collections.emptySet(),
+          new PipeTsFileInsertionEvent(false, "root.db", resource, false)
+              .shallowCopySelfAndBindPipeTaskMetaForProgressReport(
                   pipeName,
                   creationTime,
                   taskMeta,
