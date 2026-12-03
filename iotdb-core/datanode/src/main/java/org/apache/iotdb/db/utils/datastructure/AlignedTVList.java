@@ -1442,6 +1442,11 @@ public abstract class AlignedTVList extends TVList {
       int start,
       int end,
       TSStatus[] results) {
+    if (start >= end) {
+      // An empty batch (e.g. a recovered memtable) must not append a row-less block: the next
+      // write would land in the previous block and the open-block tail would never be nulled.
+      return;
+    }
     checkExpansion();
     int idx = start;
 

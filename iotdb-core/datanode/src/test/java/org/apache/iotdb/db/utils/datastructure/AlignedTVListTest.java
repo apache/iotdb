@@ -67,6 +67,20 @@ public class AlignedTVListTest {
   }
 
   @Test
+  public void testEmptyBatchDoesNotAppendRowLessBlock() {
+    AlignedTVList list =
+        AlignedTVList.newAlignedList(new ArrayList<>(Collections.singletonList(TSDataType.INT64)));
+    long ramSize = list.getRamSize();
+    list.putAlignedValues(new long[0], new Object[0], null, 0, 0, null);
+    Assert.assertEquals(ramSize, list.getRamSize());
+
+    list.putAlignedValue(0, new Object[] {1L});
+    Assert.assertEquals(1, list.rowCount());
+    Assert.assertFalse(list.isNullValue(0, 0));
+    list.clear();
+  }
+
+  @Test
   public void testExtendColumnsPreservesLazyBlocksAndAccounting() {
     AlignedTVList list =
         AlignedTVList.newAlignedList(
