@@ -1310,11 +1310,16 @@ public abstract class AlignedTVList extends TVList {
   @Override
   protected void checkExpansion() {
     if ((rowCount % ARRAY_SIZE) == 0) {
-      // Close the previous block before it becomes read-only.
+      // Close the previous block before it becomes read-only. The new timestamps block must be
+      // registered before blockLastRow is reset: a concurrent scan uses timestamps.size() - 1 as
+      // the open block, and pairing the old index with a zeroed blockLastRow would read the whole
+      // closed block as null.
       materializeOpenBlockTails(ARRAY_SIZE);
+      super.checkExpansion();
       resetOpenBlockState();
+    } else {
+      super.checkExpansion();
     }
-    super.checkExpansion();
   }
 
   @Override

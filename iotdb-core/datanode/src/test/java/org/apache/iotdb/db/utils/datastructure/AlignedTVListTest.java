@@ -52,6 +52,35 @@ import static org.apache.tsfile.utils.RamUsageEstimator.NUM_BYTES_OBJECT_REF;
 public class AlignedTVListTest {
 
   @Test
+  public void testBlockRolloverKeepsOldBlockVisibleToConcurrentReaders() {
+    ExpansionProbe list = new ExpansionProbe();
+    list.putAlignedValue(0, new Object[] {1L});
+    for (int row = 1; row < ARRAY_SIZE; row++) {
+      list.putAlignedValue(row, new Object[0], new int[0]);
+    }
+    list.oldBlockVisible = false;
+    list.putAlignedValue(ARRAY_SIZE, new Object[] {2L});
+    Assert.assertTrue(
+        "a scan during rollover must not see the closed block as all null", list.oldBlockVisible);
+    list.clear();
+  }
+
+  /** Observes the old block from expandValues(), i.e. after timestamps.size() was reset. */
+  private static final class ExpansionProbe extends TimAlignedTVList {
+    private boolean oldBlockVisible;
+
+    private ExpansionProbe() {
+      super(Collections.singletonList(TSDataType.INT64));
+    }
+
+    @Override
+    protected void expandValues() {
+      super.expandValues();
+      oldBlockVisible = !isNullValue(0, 0);
+    }
+  }
+
+  @Test
   public void testDeleteDoesNotCountImplicitOpenBlockNull() {
     AlignedTVList list =
         AlignedTVList.newAlignedList(new ArrayList<>(Collections.singletonList(TSDataType.INT64)));
