@@ -2483,26 +2483,34 @@ public class TsFileInsertionEventParserTest {
     final PipeTsFileInsertionEvent event = Mockito.mock(PipeTsFileInsertionEvent.class);
     Mockito.when(event.getTsFileParserPreAllocatedMemorySizeInBytes()).thenReturn(3L * 1024 * 1024);
 
-    final AtomicInteger preAllocationAttempts = new AtomicInteger(0);
+    // The block of the chunk is identified by the name that the parser builds for it, so a rename
+    // of the block makes this test fail instead of silently testing nothing
+    final String chunkBlockName = TsFileInsertionEventTableParser.class.getSimpleName() + "#chunk";
+    final AtomicInteger failedPreAllocations = new AtomicInteger(0);
     final TsFileInsertionEventParserMemoryManager memoryManager =
         new TsFileInsertionEventParserMemoryManager() {
           @Override
           public TsFileInsertionEventParserMemoryBlock forceAllocateForTabletWithRetry(
               final String name, final long sizeInBytes) {
-            // The pre-allocation of the chunk block is a single non-blocking grow of the block: it
-            // fails once here and the block stays at 0
-            if (name.endsWith("#chunk") && sizeInBytes == 0) {
-              return new InMemoryParserMemoryBlock(0) {
-                @Override
-                public void forceResize(final long newSizeInBytes) {
-                  if (newSizeInBytes > 0 && preAllocationAttempts.incrementAndGet() == 1) {
-                    throw new PipeRuntimeOutOfMemoryCriticalException("expected oom");
-                  }
-                  super.forceResize(newSizeInBytes);
-                }
-              };
+            if (!chunkBlockName.equals(name)) {
+              return new InMemoryParserMemoryBlock(sizeInBytes);
             }
-            return new InMemoryParserMemoryBlock(sizeInBytes);
+            // The pool cannot satisfy the pre-allocation, whichever way it is asked for: either as
+            // an allocation of the requested size, or as the grow of a block registered at 0
+            if (sizeInBytes > 0) {
+              failedPreAllocations.incrementAndGet();
+              throw new PipeRuntimeOutOfMemoryCriticalException("expected oom");
+            }
+            return new InMemoryParserMemoryBlock(0) {
+              @Override
+              public void forceResize(final long newSizeInBytes) {
+                if (newSizeInBytes > 0) {
+                  failedPreAllocations.incrementAndGet();
+                  throw new PipeRuntimeOutOfMemoryCriticalException("expected oom");
+                }
+                super.forceResize(0);
+              }
+            };
           }
 
           @Override
@@ -2525,9 +2533,12 @@ public class TsFileInsertionEventParserTest {
             event,
             false,
             memoryManager)) {
-      // The pipe asked for 3 MiB (clamped to the file size), the allocation failed once and the
-      // block then grew on demand
-      Assert.assertEquals(1, preAllocationAttempts.get());
+      // The pipe asked for 3 MiB (clamped to the file size) and the pool refused it: the parser is
+      // built anyway, keeps the requested size as its intent, and starts the block at 0 so that it
+      // grows on demand
+      Assert.assertTrue(
+          "The pre-allocation was not attempted on the chunk block",
+          failedPreAllocations.get() > 0);
       Assert.assertEquals(
           Math.min(3L * 1024 * 1024, alignedTsFile.length()),
           getParsersPreAllocatedMemorySize(parser));
