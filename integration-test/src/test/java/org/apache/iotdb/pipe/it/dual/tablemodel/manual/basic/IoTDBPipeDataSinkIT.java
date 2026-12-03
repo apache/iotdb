@@ -66,6 +66,7 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTableModelSharedClusterIT {
   // Two full rounds cover both databases and five tables. One more Tablet per database keeps
   // overlapping writes across flushes, with 12 writes instead of 125 (approximately one tenth).
   private static final int[] TABLETS_PER_ROUND = {5, 5, 1, 1};
+  private static final int FUZZY_TABLET_COUNT = 100;
 
   @Rule public final TestName testName = new TestName();
 
@@ -392,6 +393,19 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTableModelSharedClusterIT {
   @Test
   public void testSinkTsFileFormat10() throws Exception {
     doTest(this::insertTablet9);
+  }
+
+  @Test
+  public void testSinkTsFileFormatFuzzy() throws Exception {
+    final long seed = Long.getLong("iotdb.pipe.fuzzy.seed", System.nanoTime());
+    IoTDBTestLogger.logger.info("Running table-model pipe sink fuzz test with seed: {}", seed);
+    try {
+      doTest(
+          (testResult, test1Result, timings, session) ->
+              insertFuzzyTablets(testResult, test1Result, timings, session, new Random(seed)));
+    } catch (Exception | AssertionError e) {
+      throw new AssertionError("Table-model pipe sink fuzz test failed with seed: " + seed, e);
+    }
   }
 
   private void doTest(final TabletWriter consumer) throws Exception {
@@ -723,6 +737,17 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTableModelSharedClusterIT {
       final ITableSession session,
       final long generationStarted)
       throws Exception {
+    insertTabletWithTiming(database, tablet, timings, session, generationStarted, true);
+  }
+
+  private void insertTabletWithTiming(
+      final String database,
+      final Tablet tablet,
+      final DoTestTimings timings,
+      final ITableSession session,
+      final long generationStarted,
+      final boolean flushAfterInsert)
+      throws Exception {
     long stepStarted = recordTabletTiming(timings, "TABLET_GENERATION", generationStarted);
     String phase = "TABLET_USE_DATABASE";
     try {
@@ -731,11 +756,18 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTableModelSharedClusterIT {
       phase = "TABLET_INSERT";
       session.insert(tablet);
       stepStarted = recordTabletTiming(timings, phase, stepStarted);
-      phase = "TABLET_FLUSH";
-      // Keep a flush after each retained Tablet so the workload still transfers multiple TsFiles.
-      session.executeNonQueryStatement("flush");
+      phase = null;
+      if (flushAfterInsert) {
+        phase = "TABLET_FLUSH";
+        // Keep a flush after each retained Tablet so the workload still transfers multiple TsFiles.
+        session.executeNonQueryStatement("flush");
+        stepStarted = recordTabletTiming(timings, phase, stepStarted);
+        phase = null;
+      }
     } finally {
-      recordTabletTiming(timings, phase, stepStarted);
+      if (phase != null) {
+        recordTabletTiming(timings, phase, stepStarted);
+      }
     }
   }
 
@@ -994,6 +1026,49 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTableModelSharedClusterIT {
         insertTabletWithTiming(dataBaseName, tablet, timings, session, generationStarted);
         Map<String, List<Tablet>> map = j % 2 == 0 ? testResult : test1Result;
         map.computeIfAbsent(tableName, k -> new ArrayList<>()).add(tablet);
+      }
+    }
+  }
+
+  private void insertFuzzyTablets(
+      final Map<String, List<Tablet>> testResult,
+      final Map<String, List<Tablet>> test1Result,
+      final DoTestTimings timings,
+      final ITableSession session,
+      final Random random)
+      throws Exception {
+    for (int iteration = 0; iteration < FUZZY_TABLET_COUNT; iteration++) {
+      final String databaseName = "test" + random.nextInt(2);
+      final String tableName = "test" + random.nextInt(5);
+      final int deviceStartIndex = random.nextInt(1 << 16);
+      final int deviceEndIndex = deviceStartIndex + 1 + random.nextInt(10);
+      final int start = iteration * 20 + random.nextInt(10);
+      final int end = start + 1 + random.nextInt(10);
+      final long generationStarted = System.nanoTime();
+      final Tablet tablet =
+          TableModelUtils.generateTablet(
+              tableName,
+              deviceStartIndex,
+              deviceEndIndex,
+              start,
+              end,
+              random.nextBoolean(),
+              random.nextBoolean(),
+              random);
+
+      insertTabletWithTiming(databaseName, tablet, timings, session, generationStarted, false);
+      final Map<String, List<Tablet>> result =
+          "test0".equals(databaseName) ? testResult : test1Result;
+      result.computeIfAbsent(tableName, key -> new ArrayList<>()).add(tablet);
+
+      if ((iteration + 1) % 10 == 0 || iteration + 1 == FUZZY_TABLET_COUNT) {
+        for (final String database : Arrays.asList("test0", "test1")) {
+          long stepStarted = System.nanoTime();
+          session.executeNonQueryStatement("use " + this.database(database));
+          stepStarted = recordTabletTiming(timings, "FUZZ_DATABASE_SWITCH", stepStarted);
+          session.executeNonQueryStatement("flush");
+          recordTabletTiming(timings, "TABLET_FLUSH", stepStarted);
+        }
       }
     }
   }
