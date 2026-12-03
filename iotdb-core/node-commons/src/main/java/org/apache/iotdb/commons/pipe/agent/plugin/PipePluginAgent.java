@@ -92,6 +92,11 @@ public abstract class PipePluginAgent {
           "new-db-name",
           "opcda.clsid",
           "opcda.progid",
+          "start-time",
+          "end-time",
+          "history.start-time",
+          "history.end-time",
+          "sliding.boundary-time",
           "consensus.group-id",
           "consensus.pipe-name");
 

@@ -20,6 +20,7 @@
 package org.apache.iotdb.commons.pipe.agent.plugin;
 
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
+import org.apache.iotdb.commons.pipe.config.constant.PipeProcessorConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
@@ -76,6 +77,49 @@ public class PipePluginAgentNormalizationTest {
     Assert.assertEquals(
         "DataRegion[1]",
         normalizedSourceParameters.getString(PipeSourceConstant.EXTRACTOR_CONSENSUS_GROUP_ID_KEY));
+  }
+
+  @Test
+  public void testPreserveTimestampParameterValueCase() {
+    final String timestamp = "2024-01-01T00:00:00Z";
+    final PipeParameters normalizedSourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            new PipeParameters(
+                Map.of(
+                    PipeSourceConstant.EXTRACTOR_KEY,
+                    BuiltinPipePlugin.IOTDB_EXTRACTOR.getPipePluginName(),
+                    PipeSourceConstant.EXTRACTOR_START_TIME_KEY,
+                    timestamp,
+                    PipeSourceConstant.SOURCE_END_TIME_KEY,
+                    timestamp,
+                    PipeSourceConstant.EXTRACTOR_HISTORY_START_TIME_KEY,
+                    timestamp,
+                    PipeSourceConstant.SOURCE_HISTORY_END_TIME_KEY,
+                    timestamp)));
+    final PipeParameters normalizedProcessorParameters =
+        PipePluginAgent.normalizeProcessorParameters(
+            new PipeParameters(
+                Map.of(
+                    PipeProcessorConstant.PROCESSOR_KEY,
+                    BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName(),
+                    PipeProcessorConstant.PROCESSOR_SLIDING_BOUNDARY_TIME_KEY,
+                    timestamp)));
+
+    Assert.assertEquals(
+        timestamp,
+        normalizedSourceParameters.getString(PipeSourceConstant.EXTRACTOR_START_TIME_KEY));
+    Assert.assertEquals(
+        timestamp, normalizedSourceParameters.getString(PipeSourceConstant.SOURCE_END_TIME_KEY));
+    Assert.assertEquals(
+        timestamp,
+        normalizedSourceParameters.getString(PipeSourceConstant.EXTRACTOR_HISTORY_START_TIME_KEY));
+    Assert.assertEquals(
+        timestamp,
+        normalizedSourceParameters.getString(PipeSourceConstant.SOURCE_HISTORY_END_TIME_KEY));
+    Assert.assertEquals(
+        timestamp,
+        normalizedProcessorParameters.getString(
+            PipeProcessorConstant.PROCESSOR_SLIDING_BOUNDARY_TIME_KEY));
   }
 
   @Test
