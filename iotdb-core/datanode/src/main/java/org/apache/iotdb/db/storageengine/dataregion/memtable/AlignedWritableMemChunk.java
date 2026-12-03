@@ -685,6 +685,11 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     for (int sortedRowIndex = 0;
         sortedRowIndex < alignedWorkingListForFlush.rowCount();
         sortedRowIndex++) {
+      int valueIndex = alignedWorkingListForFlush.getValueIndex(sortedRowIndex);
+      if ((allValueColDeletedMap != null && allValueColDeletedMap.isMarked(valueIndex))
+          || alignedWorkingListForFlush.isTimeDeleted(valueIndex, false)) {
+        continue;
+      }
       long time = alignedWorkingListForFlush.getTime(sortedRowIndex);
       if (pointNumInPage == 0) {
         pageRange.add(sortedRowIndex);
@@ -799,6 +804,7 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
         valueChunkWriters[columnIndex] = alignedChunkWriter.getValueChunkWriterByIndex(columnIndex);
       }
       int pageCount = pageRange.size() / 2;
+      int chunkPointCount = 0;
       for (int pageNum = 0; pageNum < pageCount; pageNum++) {
         int pageStart = pageRange.get(pageNum * 2);
         int pageEnd = pageRange.get(pageNum * 2 + 1);
@@ -867,14 +873,19 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
           hasPendingGroup = false;
         }
 
-        alignedChunkWriter.write(times, pointsInPage, 0);
+        if (pointsInPage > 0) {
+          alignedChunkWriter.write(times, pointsInPage, 0);
+          chunkPointCount += pointsInPage;
+        }
       }
-      alignedChunkWriter.sealCurrentPage();
-      alignedChunkWriter.clearPageWriter();
-      try {
-        ioTaskQueue.put(alignedChunkWriter);
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
+      if (chunkPointCount > 0) {
+        alignedChunkWriter.sealCurrentPage();
+        alignedChunkWriter.clearPageWriter();
+        try {
+          ioTaskQueue.put(alignedChunkWriter);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
       }
     }
   }
@@ -1049,9 +1060,11 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     long originalMaxNumberOfPointsInChunk = encodeInfo.maxNumberOfPointsInChunk;
     try {
       encodeInfo.maxNumberOfPointsInChunk =
-          Math.min(
-              originalMaxNumberOfPointsInChunk,
-              (encodeInfo.targetChunkSize / getAvgPointSizeOfLargestColumn()));
+          Math.max(
+              1L,
+              Math.min(
+                  originalMaxNumberOfPointsInChunk,
+                  (encodeInfo.targetChunkSize / getAvgPointSizeOfLargestColumn())));
       encodeWithComputedChunkCap(ioTaskQueue, encodeInfo, times, ignoreAllNullRows);
     } finally {
       encodeInfo.maxNumberOfPointsInChunk = originalMaxNumberOfPointsInChunk;

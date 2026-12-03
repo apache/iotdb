@@ -2430,8 +2430,8 @@ public abstract class AlignedTVList extends TVList {
     if (columnValueCnt == 0) {
       return largestPrimitivePointSize;
     }
-    int avgPointSizeOfLargestBinaryColumn = (int) largestBinaryChunkSize / columnValueCnt;
-    return Math.max(avgPointSizeOfLargestBinaryColumn, largestPrimitivePointSize);
+    long avgPointSizeOfLargestBinaryColumn = largestBinaryChunkSize / columnValueCnt;
+    return (int) Math.max(avgPointSizeOfLargestBinaryColumn, largestPrimitivePointSize);
   }
 
   private int getColumnValueCnt(int columnIndex) {

@@ -456,6 +456,83 @@ public class AlignedWritableMemChunkTest {
   }
 
   @Test
+  public void testEncodeSkipsDeletedFirstRowAndEmptyChunk() {
+    IMeasurementSchema schema = new MeasurementSchema("s0", TSDataType.INT64);
+    AlignedWritableMemChunk chunk =
+        new AlignedWritableMemChunk(new ArrayList<>(Collections.singletonList(schema)));
+    for (int i = 0; i < 3; i++) {
+      chunk.writeAlignedPoints(i, new Object[] {(long) i}, Collections.singletonList(schema));
+    }
+    chunk.getWorkingTVList().deleteTime(0, 0);
+    chunk.sortTvListForFlush();
+
+    BlockingQueue<Object> ioTaskQueue = new LinkedBlockingQueue<>();
+    BatchEncodeInfo encodeInfo = new BatchEncodeInfo(0, 0, 0, 1, 1, 10_000_000L);
+    chunk.encode(ioTaskQueue, encodeInfo, new long[1], false);
+
+    long totalPoints = 0;
+    for (Object encodedChunk : ioTaskQueue) {
+      long points = ((AlignedChunkWriterImpl) encodedChunk)
+          .getTimeChunkWriter().getStatistics().getCount();
+      Assert.assertTrue("empty chunk must not be enqueued", points > 0);
+      totalPoints += points;
+    }
+    Assert.assertEquals(2, totalPoints);
+    chunk.release();
+  }
+
+  @Test
+  public void testEncodeDuplicateTimestampSpanningChunks() {
+    IMeasurementSchema schema = new MeasurementSchema("s0", TSDataType.INT64);
+    AlignedWritableMemChunk chunk =
+        new AlignedWritableMemChunk(new ArrayList<>(Collections.singletonList(schema)));
+    for (int i = 0; i < 5; i++) {
+      chunk.writeAlignedPoints(0, new Object[] {(long) i}, Collections.singletonList(schema));
+    }
+    chunk.sortTvListForFlush();
+
+    BlockingQueue<Object> ioTaskQueue = new LinkedBlockingQueue<>();
+    BatchEncodeInfo encodeInfo = new BatchEncodeInfo(0, 0, 0, 3, 3, 10_000_000L);
+    chunk.encode(ioTaskQueue, encodeInfo, new long[3], false);
+
+    long totalPoints = 0;
+    for (Object encodedChunk : ioTaskQueue) {
+      long points = ((AlignedChunkWriterImpl) encodedChunk)
+          .getTimeChunkWriter().getStatistics().getCount();
+      Assert.assertTrue("empty chunk must not be enqueued", points > 0);
+      totalPoints += points;
+    }
+    Assert.assertEquals(1, totalPoints);
+    chunk.release();
+  }
+
+  @Test(timeout = 15_000)
+  public void testEncodeDoesNotLoopWhenOnePointExceedsTargetChunkSize() {
+    int originalThreshold = IoTDBDescriptor.getInstance().getConfig().getTvListSortThreshold();
+    IoTDBDescriptor.getInstance().getConfig().setTVListSortThreshold(100_000);
+    AlignedWritableMemChunk chunk = null;
+    try {
+      IMeasurementSchema schema = new MeasurementSchema("blob", TSDataType.TEXT);
+      chunk = new AlignedWritableMemChunk(new ArrayList<>(Collections.singletonList(schema)));
+      chunk.writeAlignedPoints(
+          0,
+          new Object[] {new Binary(new byte[2 * 1024 * 1024])},
+          Collections.singletonList(schema));
+      chunk.sortTvListForFlush();
+
+      BlockingQueue<Object> ioTaskQueue = new LinkedBlockingQueue<>();
+      BatchEncodeInfo encodeInfo = new BatchEncodeInfo(0, 0, 0, 2048, 100, 1024 * 1024L);
+      chunk.encode(ioTaskQueue, encodeInfo, new long[2048], false);
+      Assert.assertFalse(ioTaskQueue.isEmpty());
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setTVListSortThreshold(originalThreshold);
+      if (chunk != null) {
+        chunk.release();
+      }
+    }
+  }
+
+  @Test
   public void testSingleMeasurementWriteToWideDevice() {
     int columnCount = 10_000;
     List<IMeasurementSchema> schemas = new ArrayList<>(columnCount);
