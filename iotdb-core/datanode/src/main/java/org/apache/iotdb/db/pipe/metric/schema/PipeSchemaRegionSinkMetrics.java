@@ -184,7 +184,7 @@ public class PipeSchemaRegionSinkMetrics implements IMetricSet {
     if (!connectorMap.containsKey(taskID)) {
       LOGGER.warn(
           "Failed to deregister pipe schema region connector metrics, PipeConnectorSubtask({}) does not exist",
-          taskID);
+          PipeSinkSubtask.SINK_METRIC_NAME);
       return;
     }
     if (Objects.nonNull(metricService)) {
@@ -201,7 +201,7 @@ public class PipeSchemaRegionSinkMetrics implements IMetricSet {
     if (rate == null) {
       LOGGER.info(
           "Failed to mark pipe schema region write plan event, PipeConnectorSubtask({}) does not exist",
-          taskID);
+          PipeSinkSubtask.SINK_METRIC_NAME);
       return;
     }
     rate.mark();
