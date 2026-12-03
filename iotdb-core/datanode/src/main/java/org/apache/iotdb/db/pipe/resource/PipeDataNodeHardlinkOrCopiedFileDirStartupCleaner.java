@@ -242,6 +242,9 @@ public class PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner {
         }
       }
       final CleanupRoundResult result = deleteQuietlyWithThrottle(child);
+      if (!result.finished) {
+        stalePipeDirs.add(child);
+      }
       LOGGER.info(
           DataNodePipeMessages.PIPE_HARDLINK_DIR_FOUND_DELETING_IT_RESULT, child, result.finished);
     }

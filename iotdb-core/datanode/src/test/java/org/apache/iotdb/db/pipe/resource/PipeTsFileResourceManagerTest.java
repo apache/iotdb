@@ -511,6 +511,48 @@ public class PipeTsFileResourceManagerTest {
   }
 
   @Test
+  public void testStartupCleanupRetriesAnIncompleteDirectDelete() throws Exception {
+    final File tempDir = Files.createTempDirectory("pipeStartupCleanupRetry").toFile();
+    final File parentFile = new File(tempDir, "not-a-directory");
+    Assert.assertTrue(parentFile.createNewFile());
+    final File pipeDir = new File(parentFile, "tsfile");
+    final File childDir = new File(tempDir, "pipe-child");
+    Assert.assertTrue(childDir.mkdirs());
+    Assert.assertTrue(new File(childDir, "failed.tsfile").createNewFile());
+    final List<File> stalePipeDirs = new ArrayList<>();
+
+    try {
+      Thread.currentThread().interrupt();
+      try {
+        Whitebox.invokeMethod(
+            PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner.class,
+            "moveUnretainedChildrenAside",
+            pipeDir,
+            new File[] {childDir},
+            new ArrayList<File>(),
+            stalePipeDirs);
+      } finally {
+        Thread.interrupted();
+      }
+
+      Assert.assertEquals(1, stalePipeDirs.size());
+      Assert.assertEquals(childDir, stalePipeDirs.get(0));
+      Assert.assertTrue(childDir.exists());
+
+      final Object cleanupResult =
+          Whitebox.invokeMethod(
+              PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner.class,
+              "deleteQuietlyWithThrottle",
+              childDir);
+      Assert.assertTrue(Whitebox.getInternalState(cleanupResult, "finished"));
+      Assert.assertFalse(childDir.exists());
+    } finally {
+      Thread.interrupted();
+      FileUtils.deleteFileOrDirectory(tempDir);
+    }
+  }
+
+  @Test
   public void testStartupCleanupRetainsMarkedPipeDirUntilPipeDrop() throws Exception {
     final File tempDir = Files.createTempDirectory("pipeManualIntervention").toFile();
     final String pipeResourceName = "manual_intervention_" + System.nanoTime();
