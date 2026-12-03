@@ -19,11 +19,13 @@
 package org.apache.iotdb.db.it.schema;
 
 import org.apache.iotdb.commons.schema.column.ColumnHeaderConstant;
+import org.apache.iotdb.db.it.utils.TestUtils;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 
+import org.awaitility.core.ConditionTimeoutException;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -72,7 +74,8 @@ public class IoTDBMetadataFuzzyIT {
     Map<String, String> expected = new HashMap<>();
 
     try (Connection connection = EnvFactory.getEnv().getConnection();
-        Statement statement = connection.createStatement()) {
+        Statement statement = connection.createStatement();
+        Statement progressStatement = TestUtils.createSingleNodeStatement(connection)) {
       statement.execute("CREATE DATABASE " + database);
       try {
         for (int iteration = 0; iteration < ITERATION_COUNT; iteration++) {
@@ -92,7 +95,10 @@ public class IoTDBMetadataFuzzyIT {
 
           try {
             statement.execute(sql);
-          } catch (SQLException e) {
+            if (!create) {
+              TestUtils.waitForTimeSeriesDeletion(progressStatement, sql);
+            }
+          } catch (SQLException | ConditionTimeoutException e) {
             throw new AssertionError(
                 "Metadata fuzz failed with seed "
                     + seed
