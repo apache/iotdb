@@ -84,6 +84,7 @@ import org.junit.Assert;
 import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.Mockito;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -2305,6 +2306,94 @@ public class TsFileInsertionEventParserTest {
       }
       writer.writeTable(tablet);
     }
+  }
+
+  /**
+   * The parser memory that the source of a pipe configured is carried by the TsFile event, so the
+   * parse still reserves it when it starts long after the pipe was created, and it never reserves
+   * more than the reader chunk budget of one subset.
+   */
+  @Test
+  public void testTableParserPreAllocatesTheParserMemoryOfItsEvent() throws Exception {
+    generateWideTableTsFile();
+    final long maxReaderChunkSize =
+        Math.max(0L, PipeConfig.getInstance().getPipeMaxReaderChunkSize());
+
+    final PipeTsFileInsertionEvent event = Mockito.mock(PipeTsFileInsertionEvent.class);
+    Mockito.when(event.getTsFileParserPreAllocatedMemorySizeInBytes()).thenReturn(3L * 1024 * 1024);
+    try (final TsFileInsertionEventTableParser parser =
+        new TsFileInsertionEventTableParser(
+            "test_pipe",
+            1L,
+            alignedTsFile,
+            new TablePattern(true, null, null),
+            Long.MIN_VALUE,
+            Long.MAX_VALUE,
+            null,
+            null,
+            event,
+            false)) {
+      Assert.assertEquals(3L * 1024 * 1024, getParsersPreAllocatedMemorySize(parser));
+    }
+
+    // A value that the block can never hold is clamped to the reader chunk budget
+    final PipeTsFileInsertionEvent hugeEvent = Mockito.mock(PipeTsFileInsertionEvent.class);
+    Mockito.when(hugeEvent.getTsFileParserPreAllocatedMemorySizeInBytes())
+        .thenReturn(Long.MAX_VALUE);
+    try (final TsFileInsertionEventTableParser parser =
+        new TsFileInsertionEventTableParser(
+            "test_pipe",
+            1L,
+            alignedTsFile,
+            new TablePattern(true, null, null),
+            Long.MIN_VALUE,
+            Long.MAX_VALUE,
+            null,
+            null,
+            hugeEvent,
+            false)) {
+      Assert.assertEquals(maxReaderChunkSize, getParsersPreAllocatedMemorySize(parser));
+    }
+
+    // A negative value, and a parse that is not driven by a pipe, reserve nothing
+    final PipeTsFileInsertionEvent negativeEvent = Mockito.mock(PipeTsFileInsertionEvent.class);
+    Mockito.when(negativeEvent.getTsFileParserPreAllocatedMemorySizeInBytes()).thenReturn(-1L);
+    try (final TsFileInsertionEventTableParser parser =
+        new TsFileInsertionEventTableParser(
+            "test_pipe",
+            1L,
+            alignedTsFile,
+            new TablePattern(true, null, null),
+            Long.MIN_VALUE,
+            Long.MAX_VALUE,
+            null,
+            null,
+            negativeEvent,
+            false)) {
+      Assert.assertEquals(0L, getParsersPreAllocatedMemorySize(parser));
+    }
+
+    try (final TsFileInsertionEventTableParser parser =
+        new TsFileInsertionEventTableParser(
+            alignedTsFile,
+            new TablePattern(true, null, null),
+            Long.MIN_VALUE,
+            Long.MAX_VALUE,
+            null,
+            null,
+            null,
+            false)) {
+      Assert.assertEquals(0L, getParsersPreAllocatedMemorySize(parser));
+    }
+  }
+
+  private static long getParsersPreAllocatedMemorySize(final TsFileInsertionEventParser parser)
+      throws Exception {
+    final Field field =
+        TsFileInsertionEventParser.class.getDeclaredField(
+            "tsFileParserPreAllocatedMemorySizeInBytes");
+    field.setAccessible(true);
+    return field.getLong(parser);
   }
 
   private void generateWideTableTsFile() throws Exception {

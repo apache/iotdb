@@ -22,10 +22,12 @@ package org.apache.iotdb.db.pipe.event.common.tsfile.parser;
 import org.apache.iotdb.commons.audit.IAuditEntity;
 import org.apache.iotdb.commons.path.PatternTreeMap;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
+import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TreePattern;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.PipeInsertionEvent;
+import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.table.TsFileInsertionEventTableParser;
 import org.apache.iotdb.db.pipe.metric.overview.PipeTsFileToTabletsMetrics;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryBlock;
@@ -74,6 +76,14 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
 
   /** The bytes of the TsFile, recorded as the IO throughput of the parse when it ends. */
   protected final long tsFileBytes;
+
+  /**
+   * The memory that the parser reserves up front for the chunks of a chunk group, configured per
+   * pipe with {@code source.tsfile.parser.pre-allocated-memory} and carried by the event, because
+   * the parse may start long after the pipe was created. A wide table that starts from zero grows
+   * the block column by column, so a pipe that knows its tables are wide can reserve for them.
+   */
+  protected final long tsFileParserPreAllocatedMemorySizeInBytes;
 
   protected final TsFileInsertionEventParserMemoryManager memoryManager;
 
@@ -140,6 +150,7 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
 
     this.pipeTaskMeta = pipeTaskMeta;
     this.sourceEvent = sourceEvent;
+    this.tsFileParserPreAllocatedMemorySizeInBytes = resolvePreAllocatedMemorySize(sourceEvent);
     this.memoryManager = memoryManager;
 
     this.allocatedMemoryBlockForTablet =
@@ -156,6 +167,18 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
         startTime,
         endTime,
         isWithMod);
+  }
+
+  private static long resolvePreAllocatedMemorySize(final PipeInsertionEvent sourceEvent) {
+    if (!(sourceEvent instanceof PipeTsFileInsertionEvent)) {
+      return 0;
+    }
+    final long configured =
+        ((PipeTsFileInsertionEvent) sourceEvent).getTsFileParserPreAllocatedMemorySizeInBytes();
+    // The block never has to hold more than the reader chunk budget of one subset
+    return Math.min(
+        Math.max(0L, configured),
+        Math.max(0L, PipeConfig.getInstance().getPipeMaxReaderChunkSize()));
   }
 
   protected PipeMemoryBlock getParentMemoryBlock() {
