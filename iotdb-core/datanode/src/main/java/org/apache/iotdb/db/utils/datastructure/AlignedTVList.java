@@ -1165,8 +1165,7 @@ public abstract class AlignedTVList extends TVList {
         int originRowIndex = getValueIndex(i);
         int arrayIndex = originRowIndex / ARRAY_SIZE;
         int elementIndex = originRowIndex % ARRAY_SIZE;
-        if (arrayIndex == timestamps.size() - 1
-            && elementIndex >= blockLastRow[columnIndex]) {
+        if (arrayIndex == timestamps.size() - 1 && elementIndex >= blockLastRow[columnIndex]) {
           // The open-block tail is already implicitly null, so the delete is a no-op.
           continue;
         }

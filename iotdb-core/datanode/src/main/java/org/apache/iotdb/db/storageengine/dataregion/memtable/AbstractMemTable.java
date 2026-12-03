@@ -70,16 +70,14 @@ import org.apache.tsfile.write.schema.IMeasurementSchema;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.stream.Collectors;
 
 public abstract class AbstractMemTable implements IMemTable {
 
@@ -203,8 +201,7 @@ public abstract class AbstractMemTable implements IMemTable {
                   uniqueSchemas.put(schema.getMeasurementName(), schema);
                 }
               }
-              List<IMeasurementSchema> filteredSchemaList =
-                  new ArrayList<>(uniqueSchemas.values());
+              List<IMeasurementSchema> filteredSchemaList = new ArrayList<>(uniqueSchemas.values());
               seriesNumber += filteredSchemaList.size();
               return new AlignedWritableMemChunkGroup(
                   filteredSchemaList, encryptParameter, dataRegionId);

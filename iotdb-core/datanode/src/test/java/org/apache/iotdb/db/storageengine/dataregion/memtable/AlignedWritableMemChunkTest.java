@@ -472,8 +472,8 @@ public class AlignedWritableMemChunkTest {
 
     long totalPoints = 0;
     for (Object encodedChunk : ioTaskQueue) {
-      long points = ((AlignedChunkWriterImpl) encodedChunk)
-          .getTimeChunkWriter().getStatistics().getCount();
+      long points =
+          ((AlignedChunkWriterImpl) encodedChunk).getTimeChunkWriter().getStatistics().getCount();
       Assert.assertTrue("empty chunk must not be enqueued", points > 0);
       totalPoints += points;
     }
@@ -497,8 +497,8 @@ public class AlignedWritableMemChunkTest {
 
     long totalPoints = 0;
     for (Object encodedChunk : ioTaskQueue) {
-      long points = ((AlignedChunkWriterImpl) encodedChunk)
-          .getTimeChunkWriter().getStatistics().getCount();
+      long points =
+          ((AlignedChunkWriterImpl) encodedChunk).getTimeChunkWriter().getStatistics().getCount();
       Assert.assertTrue("empty chunk must not be enqueued", points > 0);
       totalPoints += points;
     }
