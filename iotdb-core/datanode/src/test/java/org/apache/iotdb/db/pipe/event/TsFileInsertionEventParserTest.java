@@ -1541,6 +1541,54 @@ public class TsFileInsertionEventParserTest {
   }
 
   @Test
+  public void testTableParserKeepsRowsThatOnlyCarryTags() throws Exception {
+    alignedTsFile = new File("table-parser-tag-only.tsfile");
+    deleteTsFileAndMods(alignedTsFile);
+
+    final List<IMeasurementSchema> schemaList =
+        Arrays.asList(
+            new MeasurementSchema("tag0", TSDataType.STRING, TSEncoding.PLAIN, CompressionType.LZ4),
+            new MeasurementSchema("s0", TSDataType.INT64, TSEncoding.PLAIN, CompressionType.LZ4));
+    final List<ColumnCategory> columnCategoryList =
+        Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD);
+    try (final TsFileWriter writer = new TsFileWriter(alignedTsFile)) {
+      writer.registerTableSchema(new TableSchema("tag_only_table", schemaList, columnCategoryList));
+      // The rows carry the tags only, so the chunk group holds the time chunk and no value chunk
+      final Tablet tablet =
+          new Tablet(
+              "tag_only_table",
+              Collections.singletonList("tag0"),
+              Collections.singletonList(TSDataType.STRING),
+              Collections.singletonList(ColumnCategory.TAG),
+              3);
+      for (int row = 0; row < 3; ++row) {
+        tablet.addTimestamp(row, row);
+        tablet.addValue(row, 0, "d0");
+      }
+      writer.writeTable(tablet);
+    }
+
+    try (final TsFileInsertionEventTableParser parser =
+        new TsFileInsertionEventTableParser(
+            alignedTsFile,
+            new TablePattern(true, null, null),
+            Long.MIN_VALUE,
+            Long.MAX_VALUE,
+            null,
+            null,
+            null,
+            true)) {
+      long rowCount = 0;
+      for (final TabletInsertionEvent event : parser.toTabletInsertionEvents()) {
+        rowCount += ((PipeRawTabletInsertionEvent) event).convertToTablet().getRowSize();
+      }
+      // A query returns the rows with every field null, so the parser emits them instead of
+      // dropping the chunk group that carries no value chunk
+      Assert.assertEquals(3, rowCount);
+    }
+  }
+
+  @Test
   public void testTableParserKeepsRowsDeletedByEveryField() throws Exception {
     final int originalPageSizeInByte =
         TSFileDescriptor.getInstance().getConfig().getPageSizeInByte();
@@ -2361,7 +2409,11 @@ public class TsFileInsertionEventParserTest {
             null,
             event,
             false)) {
-      Assert.assertEquals(3L * 1024 * 1024, getParsersPreAllocatedMemorySize(parser));
+      // The block starts with the parser memory of the event, clamped to the budget and to the size
+      // of the file itself
+      Assert.assertEquals(
+          Math.min(3L * 1024 * 1024, alignedTsFile.length()),
+          getParsersPreAllocatedMemorySize(parser));
     }
 
     // A value that the block can never hold is clamped to the reader chunk budget
@@ -2380,7 +2432,9 @@ public class TsFileInsertionEventParserTest {
             null,
             hugeEvent,
             false)) {
-      Assert.assertEquals(maxReaderChunkSize, getParsersPreAllocatedMemorySize(parser));
+      Assert.assertEquals(
+          Math.min(maxReaderChunkSize, alignedTsFile.length()),
+          getParsersPreAllocatedMemorySize(parser));
     }
 
     // A negative value, and a parse that is not driven by a pipe, reserve nothing
@@ -2462,9 +2516,12 @@ public class TsFileInsertionEventParserTest {
             event,
             false,
             memoryManager)) {
-      // The pipe asked for 3 MiB, the allocation failed once and the block then grew on demand
+      // The pipe asked for 3 MiB (clamped to the file size), the allocation failed once and the
+      // block then grew on demand
       Assert.assertEquals(1, preAllocationAttempts.get());
-      Assert.assertEquals(3L * 1024 * 1024, getParsersPreAllocatedMemorySize(parser));
+      Assert.assertEquals(
+          Math.min(3L * 1024 * 1024, alignedTsFile.length()),
+          getParsersPreAllocatedMemorySize(parser));
       Assert.assertEquals(0L, getAllocatedChunkMemory(parser).getMemoryUsageInBytes());
     }
   }

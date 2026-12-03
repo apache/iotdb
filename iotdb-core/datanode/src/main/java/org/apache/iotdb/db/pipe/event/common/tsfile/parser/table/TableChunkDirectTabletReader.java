@@ -179,14 +179,27 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
     }
     try {
       final ChunkHeader header = chunk.getHeader();
-      final PageHeader pageHeader =
-          (header.getChunkType() & 0x3F) == MetaMarker.ONLY_ONE_PAGE_CHUNK_HEADER
-              ? PageHeader.deserializeFrom(buffer, chunk.getChunkStatistic())
-              : PageHeader.deserializeFrom(buffer, header.getDataType());
-      return pageHeader.getUncompressedSize();
+      final boolean singlePageChunk =
+          (header.getChunkType() & 0x3F) == MetaMarker.ONLY_ONE_PAGE_CHUNK_HEADER;
+      // The pages of the column are decoded one at a time, so its peak is the largest page and not
+      // the first one: the pages that follow are skipped by their headers without decompression
+      long maxPageBytes = 0;
+      while (buffer.hasRemaining()) {
+        final PageHeader pageHeader =
+            singlePageChunk
+                ? PageHeader.deserializeFrom(buffer, chunk.getChunkStatistic())
+                : PageHeader.deserializeFrom(buffer, header.getDataType());
+        maxPageBytes = Math.max(maxPageBytes, pageHeader.getUncompressedSize());
+        final int compressedSize = pageHeader.getCompressedSize();
+        if (singlePageChunk || compressedSize <= 0 || compressedSize > buffer.remaining()) {
+          break;
+        }
+        buffer.position(buffer.position() + compressedSize);
+      }
+      return maxPageBytes > 0 ? maxPageBytes : chunk.getData().remaining();
     } catch (final RuntimeException e) {
-      // A chunk whose first page cannot be parsed is not expected here; the compressed size is the
-      // best remaining upper bound of what the chunk costs before it is decompressed
+      // A chunk whose pages cannot be parsed is not expected here; the compressed size is the best
+      // remaining upper bound of what the chunk costs before it is decompressed
       return chunk.getData().remaining();
     }
   }
@@ -215,8 +228,10 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
           valuePageHeaders[i] = null;
           continue;
         }
+        // Every chunk carries its own page marker: a value chunk may hold several pages although
+        // the time chunk of the same group holds one, and the other way round
         valuePageHeaders[i] =
-            singlePageChunk
+            (valueChunkHeaders[i].getChunkType() & 0x3F) == MetaMarker.ONLY_ONE_PAGE_CHUNK_HEADER
                 ? PageHeader.deserializeFrom(valueChunk.getData(), valueChunk.getChunkStatistic())
                 : PageHeader.deserializeFrom(
                     valueChunk.getData(), valueChunkHeaders[i].getDataType());

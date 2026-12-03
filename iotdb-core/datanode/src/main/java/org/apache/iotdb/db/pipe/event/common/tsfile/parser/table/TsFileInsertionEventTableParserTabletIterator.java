@@ -121,6 +121,10 @@ public class TsFileInsertionEventTableParserTabletIterator
   private long timeChunkSize;
   private int offset;
 
+  // Whether the pages that the reader holds are charged to the page block already. The pages are
+  // decoded before the block is resized, so a retry can find rows whose reservation is still due
+  private boolean pageMemoryReserved;
+
   // The chunk of the column that did not fit into the current subset: the next subset of the same
   // chunk group starts with that column, so the chunk is kept instead of being read from the file
   // again, and is closed when the chunk group advances, on an error or when the parser is closed
@@ -199,6 +203,9 @@ public class TsFileInsertionEventTableParserTabletIterator
         switch (state) {
           case CHECK_DATA:
             if (directReader != null && directReader.hasCurrentRow()) {
+              if (!pageMemoryReserved) {
+                reserveCurrentPageMemory();
+              }
               return true;
             }
           case INIT_DATA:
@@ -309,6 +316,11 @@ public class TsFileInsertionEventTableParserTabletIterator
               state = State.INIT_CHUNK_METADATA;
               break;
             }
+            if (pendingTablet != null) {
+              // The rows of the pending tablet were decoded before the lookahead ran out of memory
+              // at the end of the file: hand the tablet out instead of dropping it
+              return true;
+            }
             close();
             return false;
         }
@@ -399,6 +411,10 @@ public class TsFileInsertionEventTableParserTabletIterator
       }
 
       // The rows of the page are decoded column by column straight into the arrays of the tablet
+      if (directReader == null) {
+        // The file is exhausted, so the rows that the tablet already holds are handed out
+        break;
+      }
       directReader.fillTablet(tablet, capacity);
     }
 
@@ -437,24 +453,46 @@ public class TsFileInsertionEventTableParserTabletIterator
   }
 
   private boolean loadNextPage() throws IOException {
+    pageMemoryReserved = false;
     if (!directReader.loadNextPage()) {
       return false;
     }
+    reserveCurrentPageMemory();
+    return true;
+  }
+
+  /**
+   * Reserves the memory of the decoded pages. The pages are decoded before the block is resized, so
+   * the retry that finds rows without having reserved them (the resize itself ran out of memory)
+   * reserves them here instead of exposing rows that are not accounted.
+   */
+  private void reserveCurrentPageMemory() {
     final long size = directReader.currentPageRamBytes();
     if (allocatedMemoryBlockForBatchData.getMemoryUsageInBytes() < size) {
       allocatedMemoryBlockForBatchData.forceResize(size);
     }
-    return true;
+    pageMemoryReserved = true;
   }
 
   private void initChunkReader(final AbstractAlignedChunkMetadata alignedChunkMetadata)
       throws IOException {
     if (Objects.isNull(timeChunk)) {
-      timeChunk = reader.readMemChunk((ChunkMetadata) alignedChunkMetadata.getTimeChunkMetadata());
-      timeChunkSize = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(timeChunk);
-      if (allocatedMemoryBlockForChunk.getMemoryUsageInBytes() < timeChunkSize) {
-        allocatedMemoryBlockForChunk.forceResize(timeChunkSize);
+      final Chunk loadedTimeChunk =
+          reader.readMemChunk((ChunkMetadata) alignedChunkMetadata.getTimeChunkMetadata());
+      final long loadedTimeChunkSize =
+          PipeMemoryWeightUtil.calculateChunkRamBytesUsed(loadedTimeChunk);
+      try {
+        if (allocatedMemoryBlockForChunk.getMemoryUsageInBytes() < loadedTimeChunkSize) {
+          allocatedMemoryBlockForChunk.forceResize(loadedTimeChunkSize);
+        }
+      } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
+        // The chunk is not assigned yet, so the failing attempt releases it instead of leaving it
+        // for the retry, which would then skip its reservation
+        loadedTimeChunk.close();
+        throw e;
       }
+      timeChunk = loadedTimeChunk;
+      timeChunkSize = loadedTimeChunkSize;
     }
     timeChunk.getData().rewind();
     long size = timeChunkSize;
@@ -500,7 +538,8 @@ public class TsFileInsertionEventTableParserTabletIterator
     // into one-column tablets.
     final long maxReaderChunkSize =
         Math.max(0L, PipeConfig.getInstance().getPipeMaxReaderChunkSize());
-    long estimatedPageBytes = 0;
+    // The decoded time page is held next to the value pages, so it is part of the page budget
+    long estimatedPageBytes = TableChunkDirectTabletReader.estimatePageBytes(timeChunk);
     try {
       for (; offset < fieldSchemaList.size(); ++offset) {
         final IMeasurementSchema schema = fieldSchemaList.get(offset);
@@ -538,7 +577,7 @@ public class TsFileInsertionEventTableParserTabletIterator
           // The subset is full: the column is left to the next subset of the same chunk group. Its
           // chunk is already in memory, so it is kept for that subset when the block can hold it,
           // instead of being read from the file again at every subset boundary.
-          if (reserveChunkMemory(timeChunkSize + chunkBytes, true)) {
+          if (reserveChunkMemory(size + chunkBytes, true)) {
             closePendingSubsetBoundaryChunk();
             pendingSubsetBoundaryChunk = chunk;
             pendingSubsetBoundaryOffset = offset;
@@ -595,7 +634,9 @@ public class TsFileInsertionEventTableParserTabletIterator
       currentChunkMetadata = null;
     }
 
-    if (!hasSelectedField) {
+    if (!hasSelectedField && offset < fieldSchemaList.size()) {
+      // The subset was left before every field was visited, so the rest of the chunk group is
+      // parsed by the next attempt instead of building a reader without fields
       this.directReader = null;
       return;
     }
@@ -663,10 +704,21 @@ public class TsFileInsertionEventTableParserTabletIterator
     if (currentSize >= requiredSize) {
       return true;
     }
+    final long nextSize = nextReservationSize(requiredSize, currentSize);
     try {
-      allocatedMemoryBlockForChunk.forceResize(nextReservationSize(requiredSize, currentSize));
+      allocatedMemoryBlockForChunk.forceResize(nextSize);
       return true;
     } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
+      if (nextSize > requiredSize) {
+        // Doubling is only an optimization: the exact size may still fit when twice of it does not
+        try {
+          allocatedMemoryBlockForChunk.forceResize(requiredSize);
+          return true;
+        } catch (final PipeRuntimeOutOfMemoryCriticalException
+            | LoadRuntimeOutOfMemoryException ignored) {
+          // fall through to the handling of the original failure
+        }
+      }
       if (!hasSelectedChunk) {
         throw e;
       }
@@ -676,8 +728,11 @@ public class TsFileInsertionEventTableParserTabletIterator
 
   /** The next reservation of the chunk memory block: the required size, doubled if it is cheap. */
   private static long nextReservationSize(final long requiredSize, final long currentSize) {
-    final long budget = Math.max(1L, PipeConfig.getInstance().getPipeMaxReaderChunkSize());
-    return Math.max(requiredSize, Math.min(currentSize << 1, budget));
+    // A negative shift would wrap around, which would shrink the block instead of growing it
+    final long doubled = currentSize > (Long.MAX_VALUE >> 1) ? Long.MAX_VALUE : currentSize << 1;
+    final long budget = PipeConfig.getInstance().getPipeMaxReaderChunkSize();
+    // A non-positive budget means no limit, in which case the block still grows exponentially
+    return Math.max(requiredSize, budget <= 0 ? doubled : Math.min(doubled, budget));
   }
 
   private void closePendingSubsetBoundaryChunk() {

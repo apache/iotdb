@@ -152,7 +152,8 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
 
     this.pipeTaskMeta = pipeTaskMeta;
     this.sourceEvent = sourceEvent;
-    this.tsFileParserPreAllocatedMemorySizeInBytes = resolvePreAllocatedMemorySize(sourceEvent);
+    this.tsFileParserPreAllocatedMemorySizeInBytes =
+        resolvePreAllocatedMemorySize(sourceEvent, tsFile.length());
     this.memoryManager = memoryManager;
 
     this.allocatedMemoryBlockForTablet =
@@ -171,16 +172,20 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
         isWithMod);
   }
 
-  private static long resolvePreAllocatedMemorySize(final PipeInsertionEvent sourceEvent) {
+  private static long resolvePreAllocatedMemorySize(
+      final PipeInsertionEvent sourceEvent, final long tsFileBytes) {
     if (!(sourceEvent instanceof PipeTsFileInsertionEvent)) {
       return 0;
     }
     final long configured =
         ((PipeTsFileInsertionEvent) sourceEvent).getTsFileParserPreAllocatedMemorySizeInBytes();
-    // The block never has to hold more than the reader chunk budget of one subset
+    // The block never has to hold more than the reader chunk budget of one subset, and the chunks
+    // that one subset can hold are a part of the file, so a small file does not reserve the budget
     return Math.min(
-        Math.max(0L, configured),
-        Math.max(0L, PipeConfig.getInstance().getPipeMaxReaderChunkSize()));
+        Math.min(
+            Math.max(0L, configured),
+            Math.max(0L, PipeConfig.getInstance().getPipeMaxReaderChunkSize())),
+        Math.max(0L, tsFileBytes));
   }
 
   /**

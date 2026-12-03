@@ -21,10 +21,12 @@ package org.apache.iotdb.db.pipe.event.common.tsfile.parser.table;
 
 import org.apache.iotdb.commons.audit.IAuditEntity;
 import org.apache.iotdb.commons.exception.auth.AccessDeniedException;
+import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.db.auth.AuthorityChecker;
+import org.apache.iotdb.db.exception.load.LoadRuntimeOutOfMemoryException;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.PipeInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
@@ -242,7 +244,16 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
                     nextEvent =
                         buildTabletInsertionEvent(currentTablet, !prepareNextNonEmptyTablet());
                     currentTablet = null;
+                    // The raw tablet event accounts the tablet from here on, and the buffered
+                    // tablet
+                    // of the lookahead is still charged to the tablet block, so the block keeps the
+                    // peak of the tablets that this parser holds instead of being zeroed here
                     return true;
+                  } catch (final PipeRuntimeOutOfMemoryCriticalException
+                      | LoadRuntimeOutOfMemoryException e) {
+                    // Memory pressure is not a failure of the parse: the pipe retries the event
+                    // after releasing the parser, so the type has to reach it
+                    throw e;
                   } catch (Exception e) {
                     if (!isMemoryPressureException(e)) {
                       close();
@@ -320,7 +331,6 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
 
                     final Tablet tablet = tabletIterator.next();
                     recordTabletMetrics(tablet, tabletIterator.getLastTabletBuildTimeNanos());
-                    releaseTabletMemoryBlock();
                     if (!PipeRawTabletInsertionEvent.isTabletEmpty(tablet)) {
                       bufferedTablet = tablet;
                       return true;
