@@ -655,12 +655,15 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
       tsFileManager.add(latestResource, true);
       allowRefreshedReadLock.countDown();
       Assert.assertTrue(latestReadLockEntered.await(10, TimeUnit.SECONDS));
+      final CountDownLatch replacementStarted = new CountDownLatch(1);
       final Future<?> replacementDuringFallback =
           executor.submit(
               () -> {
+                replacementStarted.countDown();
                 tsFileManager.remove(latestResource, true);
                 tsFileManager.add(finalResource, true);
               });
+      Assert.assertTrue(replacementStarted.await(10, TimeUnit.SECONDS));
       try {
         replacementDuringFallback.get(200, TimeUnit.MILLISECONDS);
         Assert.fail("Expected the manager read lock to block a concurrent file replacement");
