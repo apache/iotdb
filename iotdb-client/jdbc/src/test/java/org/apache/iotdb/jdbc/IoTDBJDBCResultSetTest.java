@@ -22,6 +22,7 @@ package org.apache.iotdb.jdbc;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
+import org.apache.iotdb.rpc.i18n.RpcMessages;
 import org.apache.iotdb.service.rpc.thrift.IClientRPCService;
 import org.apache.iotdb.service.rpc.thrift.TSCancelOperationReq;
 import org.apache.iotdb.service.rpc.thrift.TSCloseOperationReq;
@@ -694,6 +695,33 @@ public class IoTDBJDBCResultSetTest {
       Assert.assertFalse(resultSet.wasNull());
       Assert.assertEquals(BigDecimal.valueOf(11), resultSet.getBigDecimal("reading"));
       Assert.assertEquals(1.25D, resultSet.getDouble("voltage"), 0.0D);
+    }
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testObjectAndBigDecimalRejectInvalidColumnIndexes() throws Exception {
+    try (ResultSet resultSet = executeAndFetchTreeModelResultSet()) {
+      Assert.assertTrue(resultSet.next());
+      Assert.assertEquals(
+          RpcMessages.COLUMN_INDEX_SHOULD_START_FROM_1,
+          Assert.assertThrows(SQLException.class, () -> resultSet.getObject(0)).getMessage());
+      Assert.assertEquals(
+          RpcMessages.COLUMN_INDEX_SHOULD_START_FROM_1,
+          Assert.assertThrows(SQLException.class, () -> resultSet.getBigDecimal(0)).getMessage());
+
+      int columnCount = resultSet.getMetaData().getColumnCount();
+      int invalidIndex = columnCount + 1;
+      String expected =
+          String.format(RpcMessages.COLUMN_INDEX_OUT_OF_RANGE, invalidIndex, columnCount);
+      Assert.assertEquals(
+          expected,
+          Assert.assertThrows(SQLException.class, () -> resultSet.getObject(invalidIndex))
+              .getMessage());
+      Assert.assertEquals(
+          expected,
+          Assert.assertThrows(SQLException.class, () -> resultSet.getBigDecimal(invalidIndex))
+              .getMessage());
     }
   }
 

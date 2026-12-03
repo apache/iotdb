@@ -776,6 +776,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
   public Object getObject(int columnIndex) throws SQLException {
     checkOpen();
     try {
+      ioTDBRpcDataSet.findColumnNameByIndex(columnIndex);
       return ioTDBRpcDataSet.getObject(columnIndex);
     } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
       throw new SQLException(e.getMessage());
@@ -921,6 +922,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
   public String getString(int columnIndex) throws SQLException {
     checkOpen();
     try {
+      ioTDBRpcDataSet.findColumnNameByIndex(columnIndex);
       return ioTDBRpcDataSet.getString(columnIndex);
     } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
       throw new SQLException(e.getMessage());
