@@ -1713,15 +1713,11 @@ public class TsFileInsertionEventParserTest {
           }
         }
 
-        // A row whose every field is deleted is discarded by an aligned query of the modified file,
-        // so the parser must not emit it either
-        Assert.assertEquals(rowCount - (int) (allDeletedTo - allDeletedFrom + 1), times.size());
+        // A table model read keeps the rows whose cells are all null or deleted (TableChunkReader),
+        // so the timestamps and the tags of those rows are emitted as well
+        Assert.assertEquals(rowCount, times.size());
         for (int row = 0; row < rowCount; ++row) {
-          if (row >= allDeletedFrom && row <= allDeletedTo) {
-            Assert.assertFalse("Unexpected row " + row, times.contains((long) row));
-          } else {
-            Assert.assertTrue("Missing row " + row, times.contains((long) row));
-          }
+          Assert.assertTrue("Missing row " + row, times.contains((long) row));
         }
         Assert.assertEquals(
             rowCount

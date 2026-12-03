@@ -265,11 +265,6 @@ public class TsFileInsertionEventTableParserTabletIterator
                   continue;
                 }
 
-                if (areAllFieldsDeletedByMods(pendingDeviceID, alignedChunkMetadata)) {
-                  chunkMetadataIterator.remove();
-                  continue;
-                }
-
                 size +=
                     PipeMemoryWeightUtil.calculateAlignedChunkMetaBytesUsed(alignedChunkMetadata);
               }
@@ -793,26 +788,6 @@ public class TsFileInsertionEventTableParserTabletIterator
         timeChunk = null;
       }
     }
-  }
-
-  private boolean areAllFieldsDeletedByMods(
-      final IDeviceID currentDeviceID, final AbstractAlignedChunkMetadata alignedChunkMetadata) {
-    if (modifications.isEmpty() || fieldSchemaList.isEmpty()) {
-      return false;
-    }
-
-    for (final IMeasurementSchema schema : fieldSchemaList) {
-      if (!ModsOperationUtil.isAllDeletedByMods(
-          currentDeviceID,
-          internMeasurementName(schema),
-          alignedChunkMetadata.getStartTime(),
-          alignedChunkMetadata.getEndTime(),
-          modifications,
-          true)) {
-        return false;
-      }
-    }
-    return true;
   }
 
   private boolean isFieldDeletedByMods(
