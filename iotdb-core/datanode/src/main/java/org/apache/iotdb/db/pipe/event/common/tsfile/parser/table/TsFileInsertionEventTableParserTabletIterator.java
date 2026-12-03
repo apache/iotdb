@@ -365,6 +365,10 @@ public class TsFileInsertionEventTableParserTabletIterator
 
   private Tablet buildNextTabletInternal() {
     Tablet tablet = pendingTablet;
+    // The estimate below is only computed together with a new tablet: a tablet that is resumed
+    // after memory pressure already holds its rows, so comparing it against the default 0 estimate
+    // would report a bogus diagnostic on every retry
+    final boolean resumedFromPendingTablet = tablet != null;
     int estimatedRowCount = 0;
     int estimatedSize = 0;
     while (hasNext() && (tablet == null || (isSameTableName && isSameDeviceID))) {
@@ -420,7 +424,7 @@ public class TsFileInsertionEventTableParserTabletIterator
 
     if (tablet == null) {
       tablet = new Tablet(tableName, measurementList, dataTypeList, columnTypes, 0);
-    } else {
+    } else if (!resumedFromPendingTablet) {
       checkTabletEstimate(tablet, estimatedRowCount, estimatedSize);
     }
 
