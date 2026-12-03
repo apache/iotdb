@@ -273,4 +273,7 @@ public final class UtilMessages {
   public static final String EXCEPTION_FROM_ARG_TO_ARG_D2758D41 = "from %s to %s";
   public static final String EXCEPTION_FILE_CHANNEL_WRITE_MADE_NO_PROGRESS_B0F24ACD =
       "File channel write made no progress";
+  public static final String
+      EXCEPTION_DUPLICATE_PIPE_ATTRIBUTE_KEY_AFTER_NORMALIZATION_ARG_8250B187 =
+          "Duplicate pipe attribute key after normalization: %s";
 }

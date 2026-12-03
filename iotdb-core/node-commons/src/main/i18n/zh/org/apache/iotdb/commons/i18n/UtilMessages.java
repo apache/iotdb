@@ -267,6 +267,9 @@ public final class UtilMessages {
       EXCEPTION_IN_WINDOWS_SYSTEM_THE_PATH_SHALL_NOT_CONTAIN_ARG_OR_ASCII_CONTROL_CHARACTERS_EQUALS_ONE_OF_ARG_WITH_OR_WITHOUT_AN_EXTENSION_OR_ENDS_WITH_OR_B3B92470 =
           "在 Windows 系统中，路径不能包含 %s 或 ASCII 控制字符，不能与 %s 中任一名称相同（无论是否带扩展名），也不能以 '.' 或 ' ' 结尾。";
 
+  public static final String
+      EXCEPTION_DUPLICATE_PIPE_ATTRIBUTE_KEY_AFTER_NORMALIZATION_ARG_8250B187 =
+          "Pipe \u5C5E\u6027\u952E\u89C4\u8303\u5316\u540E\u91CD\u590D\uFF1A%s";
   public static final String EXCEPTION_FROM_ARG_TO_ARG_D2758D41 = "从 %s 到 %s";
   public static final String EXCEPTION_FILE_CHANNEL_WRITE_MADE_NO_PROGRESS_B0F24ACD =
       "文件通道写入未取得进展";
