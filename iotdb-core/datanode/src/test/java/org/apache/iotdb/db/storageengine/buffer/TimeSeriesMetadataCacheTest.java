@@ -64,6 +64,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
 import java.util.function.LongConsumer;
 
 import static org.junit.Assert.assertEquals;
@@ -1019,7 +1020,9 @@ public class TimeSeriesMetadataCacheTest {
 
       Map<String, TimeseriesMetadata> first =
           getTimeseriesMetadata(cache, filePath, tsFileID, deviceID, allSensors, false);
+      assertEquals(allSensors, first.keySet());
       assertNull(first.get("s1"));
+      assertNull(first.get("s2"));
 
       // Both queries probe the missing value columns together. Only the first reads metadata.
       Map<String, TimeseriesMetadata> second =
@@ -1061,9 +1064,7 @@ public class TimeSeriesMetadataCacheTest {
 
       TsFileSequenceReader reader = Mockito.mock(TsFileSequenceReader.class);
       fileReaderManager.setReaderForTest(tsFileID, true, reader);
-      BloomFilter bloomFilter = Mockito.spy(BloomFilter.getEmptyBloomFilter(0.05, 2));
-      bloomFilter.add(deviceID.toString() + ".");
-      bloomFilter.add(deviceID.toString() + ".s1");
+      BloomFilter bloomFilter = Mockito.mock(BloomFilter.class);
       long bloomReadNanos = 20;
       long deviceCheckNanos = 3;
       Mockito.when(reader.readBloomFilter(Mockito.any(LongConsumer.class)))
@@ -1075,7 +1076,7 @@ public class TimeSeriesMetadataCacheTest {
       Mockito.doAnswer(
               invocation -> {
                 now.addAndGet(deviceCheckNanos);
-                return invocation.callRealMethod();
+                return true;
               })
           .when(bloomFilter)
           .contains(deviceID + ".");
@@ -1133,18 +1134,23 @@ public class TimeSeriesMetadataCacheTest {
                     new HashSet<>(Arrays.asList("", "s1")),
                     false);
                 now.addAndGet(valueCheckNanos);
-                return invocation.callRealMethod();
+                Set<String> pending = invocation.getArgument(1);
+                BiConsumer<IDeviceID, String> onAbsent = invocation.getArgument(2);
+                assertTrue(pending.remove("absent"));
+                onAbsent.accept(deviceID, "absent");
+                return null;
               })
           .when(bloomFilter)
           .removeNotExistingMeasurements(
               Mockito.eq(deviceID),
-              Mockito.argThat(names -> names.contains("absent")),
+              Mockito.eq(new HashSet<>(Arrays.asList("s1", "absent"))),
               Mockito.any());
       allSensors.add("absent");
       QueryContext mixedQuery = new QueryContext(false, false);
       result =
           cache.getTimeseriesMetadata(
               filePath, tsFileID, deviceID, allSensors, false, false, mixedQuery, null);
+      assertEquals(allSensors, result.keySet());
       assertNotNull(result.get("s1"));
       assertNull(result.get("absent"));
       assertEquals(

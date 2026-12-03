@@ -578,19 +578,19 @@ public class TimeSeriesMetadataCache {
     boolean readTimeColumn = pending.remove("");
     if (!pending.isEmpty()) {
       bloomFilter.removeNotExistingMeasurements(
-          device, pending, new NonExistMeasurementConsumer(tsFileID, debug, result));
+          device, pending, new AbsentMeasurementConsumer(tsFileID, debug, result));
     }
     if (readTimeColumn) {
       pending.add("");
     }
   }
 
-  private static final class NonExistMeasurementConsumer implements BiConsumer<IDeviceID, String> {
+  private static final class AbsentMeasurementConsumer implements BiConsumer<IDeviceID, String> {
     private final TsFileID tsFileID;
     private final boolean debug;
     private final Map<String, TimeseriesMetadata> result;
 
-    private NonExistMeasurementConsumer(
+    private AbsentMeasurementConsumer(
         TsFileID tsFileID, boolean debug, Map<String, TimeseriesMetadata> result) {
       this.tsFileID = tsFileID;
       this.debug = debug;
