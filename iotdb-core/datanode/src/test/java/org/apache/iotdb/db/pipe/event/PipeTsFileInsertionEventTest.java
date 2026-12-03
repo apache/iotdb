@@ -710,11 +710,7 @@ public class PipeTsFileInsertionEventTest {
     PipeDataNodeAgent.task();
     final PipeEventCommitManager commitManager = PipeEventCommitManager.getInstance();
     commitManager.register(pipeName, creationTime, regionId, "connector");
-    final PipeTsFileResourceManager manager =
-        new PipeTsFileResourceManager() {
-          @Override
-          protected void forceDirectory(final Path directory) {}
-        };
+    final PipeTsFileResourceManager manager = new PipeTsFileResourceManager();
     final PipeTsFileResourceManager originalManager = PipeDataNodeResourceManager.tsfile();
     final PipeDataNodeResourceManager resourceManager =
         Whitebox.getInternalState(

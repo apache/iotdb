@@ -2973,6 +2973,9 @@ public final class DataNodePipeMessages {
   public static final String
       LOG_FAILED_TO_CREATE_THE_MANUAL_INTERVENTION_MARKER_FOR_PIPE_TSFILE_HARDLINK_ARG_636392CC =
           "创建 Pipe TsFile 硬链接的人工处理标记失败：{}";
+  public static final String
+      EXCEPTION_FAILED_TO_SYNC_DIRECTORY_METADATA_FOR_ARG_WINDOWS_ERROR_ARG_9BBEA82F =
+          "同步目录 %s 的元数据失败（Windows 错误代码 %d）。";
   public static final String LOG_DELETION_PERSIST_ARG_TIMED_OUT_WAITING_FOR_ARG_DELETIONS_TO_FLUSH_BEFORE_SHUTDOWN_52469B0D =
       "Deletion persist-{}：关闭前等待 {} 条删除记录持久化超时。";
 }

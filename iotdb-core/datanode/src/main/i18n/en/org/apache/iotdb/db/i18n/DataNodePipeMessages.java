@@ -3201,4 +3201,7 @@ public final class DataNodePipeMessages {
   public static final String
       LOG_FAILED_TO_CREATE_THE_MANUAL_INTERVENTION_MARKER_FOR_PIPE_TSFILE_HARDLINK_ARG_636392CC =
           "Failed to create the manual-intervention marker for pipe TsFile hardlink: {}";
+  public static final String
+      EXCEPTION_FAILED_TO_SYNC_DIRECTORY_METADATA_FOR_ARG_WINDOWS_ERROR_ARG_9BBEA82F =
+          "Failed to sync directory metadata for %s (Windows error %d).";
 }

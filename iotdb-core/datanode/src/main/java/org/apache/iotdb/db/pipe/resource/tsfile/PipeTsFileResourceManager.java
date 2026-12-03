@@ -25,7 +25,11 @@ import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.resource.PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 
+import com.sun.jna.platform.win32.Kernel32;
+import com.sun.jna.platform.win32.WinBase;
+import com.sun.jna.platform.win32.WinNT;
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.external.commons.lang3.SystemUtils;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -253,6 +257,9 @@ public class PipeTsFileResourceManager {
         }
         for (Path directory = markerDir; directory != null; directory = directory.getParent()) {
           forceDirectory(directory);
+          if (SystemUtils.IS_OS_WINDOWS && directory.equals(pipeDir)) {
+            break;
+          }
         }
         if (!hasRetainedLink(pipeTsFile)) {
           if (created) {
@@ -294,6 +301,44 @@ public class PipeTsFileResourceManager {
   }
 
   protected void forceDirectory(final Path directory) throws IOException {
+    if (SystemUtils.IS_OS_WINDOWS) {
+      final WinNT.HANDLE directoryHandle =
+          Kernel32.INSTANCE.CreateFile(
+              directory.toString(),
+              WinNT.GENERIC_WRITE,
+              WinNT.FILE_SHARE_READ | WinNT.FILE_SHARE_WRITE | WinNT.FILE_SHARE_DELETE,
+              null,
+              WinNT.OPEN_EXISTING,
+              WinNT.FILE_FLAG_BACKUP_SEMANTICS,
+              null);
+      if (WinBase.INVALID_HANDLE_VALUE.equals(directoryHandle)) {
+        throw new IOException(
+            String.format(
+                DataNodePipeMessages
+                    .EXCEPTION_FAILED_TO_SYNC_DIRECTORY_METADATA_FOR_ARG_WINDOWS_ERROR_ARG_9BBEA82F,
+                directory,
+                Kernel32.INSTANCE.GetLastError()));
+      }
+
+      final boolean flushSucceeded;
+      final int errorCode;
+      try {
+        flushSucceeded = Kernel32.INSTANCE.FlushFileBuffers(directoryHandle);
+        errorCode = flushSucceeded ? 0 : Kernel32.INSTANCE.GetLastError();
+      } finally {
+        Kernel32.INSTANCE.CloseHandle(directoryHandle);
+      }
+      if (!flushSucceeded) {
+        throw new IOException(
+            String.format(
+                DataNodePipeMessages
+                    .EXCEPTION_FAILED_TO_SYNC_DIRECTORY_METADATA_FOR_ARG_WINDOWS_ERROR_ARG_9BBEA82F,
+                directory,
+                errorCode));
+      }
+      return;
+    }
+
     try (final FileChannel directoryChannel =
         FileChannel.open(directory, StandardOpenOption.READ)) {
       directoryChannel.force(true);
