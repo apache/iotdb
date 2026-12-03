@@ -107,13 +107,19 @@ class BackendBroker:
     def prepare(self, model_id, key, owner):
         status = self.handler._ensure_model_is_registered(model_id)
         if status.code != 200:
-            return status, False
+            return status, False, None
         with self.manager._result_wrapper_lock:
             try:
                 self.manager._require_available()
             except InferenceModelInternalException as error:
-                return get_status(TSStatusCode.AINODE_INTERNAL_ERROR, str(error)), False
-            return status, self.admission.acquire(key, owner, self.manager._runtime)
+                return (
+                    get_status(TSStatusCode.AINODE_INTERNAL_ERROR, str(error)),
+                    False,
+                    None,
+                )
+            limit = self.manager._max_output_length(model_id)
+            admitted = self.admission.acquire(key, owner, self.manager._runtime)
+            return status, admitted, limit
 
     def abandon(self, key):
         return self.admission.release(key)
@@ -191,8 +197,9 @@ class _Admission:
         key = os.urandom(16).hex()
         self.local.key = key
         self.local.claimed = False
-        status, admitted = self.broker.prepare(model_id, key, os.getpid())
+        status, admitted, limit = self.broker.prepare(model_id, key, os.getpid())
         self.local.admitted = admitted
+        self.local.output_length_limit = limit
         return status
 
     def acquire(self, blocking=False):
@@ -217,6 +224,9 @@ class FrontendInferenceManager(InferenceManager):
                 "AINode inference capacity is full; retry with backoff"
             )
         return None
+
+    def _max_output_length(self, model_id: str) -> int:
+        return self._inflight_slots.local.output_length_limit
 
     def _execute_prepared(
         self, runtime, model_id, deadline, make_request, cpu_args, release

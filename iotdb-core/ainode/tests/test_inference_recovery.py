@@ -176,7 +176,10 @@ class RecoveryFixture(unittest.TestCase):
 
     def setUp(self):
         fake_models = SimpleNamespace(
-            get_model_info=lambda model_id: SimpleNamespace(model_id=model_id)
+            is_model_registered=lambda _: True,
+            get_model_info=lambda model_id: SimpleNamespace(
+                model_id=model_id, max_output_length=None
+            ),
         )
         patches = (
             patch.object(inference_manager, "ModelManager", return_value=fake_models),
@@ -226,7 +229,7 @@ class RecoveryFixture(unittest.TestCase):
         )
 
     def prepare(self, key, model="chronos2"):
-        status, admitted = self.broker.prepare(model, key, owner=11)
+        status, admitted, _ = self.broker.prepare(model, key, owner=11)
         self.assertEqual(status.code, 200, status.message)
         self.assertTrue(admitted)
 

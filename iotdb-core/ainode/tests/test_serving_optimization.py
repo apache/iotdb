@@ -144,6 +144,8 @@ class ServingOptimizationTest(unittest.TestCase):
         manager = InferenceManager.__new__(InferenceManager)
         manager._admit = MagicMock(return_value=None)
         manager._inflight_slots = MagicMock()
+        manager._model_manager = MagicMock()
+        manager._model_manager.is_model_registered.return_value = False
         manager._execute_prepared = MagicMock(return_value=torch.zeros(1, 1, 2))
         module = "iotdb.ainode.core.manager.inference_manager"
         with patch(

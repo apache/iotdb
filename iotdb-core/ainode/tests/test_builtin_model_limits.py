@@ -16,7 +16,9 @@
 # under the License.
 #
 
+import threading
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import torch
@@ -24,6 +26,8 @@ import torch
 from iotdb.ainode.core.constant import TSStatusCode
 from iotdb.ainode.core.manager.inference_manager import InferenceManager
 from iotdb.ainode.core.model.model_info import BUILTIN_HF_TRANSFORMERS_MODEL_MAP
+from iotdb.ainode.core.rpc.process_frontend import BackendBroker, _FrontendHandler
+from iotdb.ainode.core.rpc.status import get_status
 from iotdb.ainode.core.util.serde import convert_tensor_to_tsblock
 from iotdb.thrift.ainode.ttypes import TForecastReq
 
@@ -54,42 +58,63 @@ class BuiltinModelLimitsTest(unittest.TestCase):
         # With tirex2 loaded, a request outside its horizon must fail without reaching the
         # inference pool, and the next valid request must still be served by the pool.
         manager = self._manager(BUILTIN_HF_TRANSFORMERS_MODEL_MAP["tirex2"])
-        manager._pool_controller = mock.Mock()
-        manager._pool_controller.has_running_pools.return_value = True
+        manager._accepting = True
+        manager._inflight_slots = threading.BoundedSemaphore(1)
+        manager._result_wrapper_lock = threading.RLock()
+        controller = mock.Mock()
+        controller.has_running_pools.return_value = True
+        manager._runtime = SimpleNamespace(controller=controller, pending={})
         dispatched = []
 
-        def process_request(request):
+        def complete_request(request, proxy):
             dispatched.append(request)
-            return [torch.zeros(1, request.output_length)]
+            manager._finish_request(
+                manager._runtime,
+                proxy.req_id,
+                [torch.zeros(1, request.output_length)],
+            )
 
-        manager._process_request = process_request
+        controller.add_request.side_effect = complete_request
+        handler = mock.Mock(_inference_manager=manager)
+        handler._ensure_model_is_registered.return_value = get_status(
+            TSStatusCode.SUCCESS_STATUS
+        )
+        broker = BackendBroker(handler)
+        frontend = _FrontendHandler(broker)
         input_data = convert_tensor_to_tsblock(torch.randn(1, 64))
 
-        for output_length in (400, 0):
-            with self.subTest(output_length=output_length):
-                dispatched.clear()
-                rejected = manager.forecast(
-                    TForecastReq(
-                        modelId="tirex2",
-                        inputData=input_data,
-                        outputLength=output_length,
+        for path in (manager, frontend):
+            for output_length in (400, 0):
+                with self.subTest(
+                    path=type(path).__name__, output_length=output_length
+                ):
+                    dispatched.clear()
+                    rejected = path.forecast(
+                        TForecastReq(
+                            modelId="tirex2",
+                            inputData=input_data,
+                            outputLength=output_length,
+                        )
                     )
-                )
-                self.assertEqual(
-                    rejected.status.code, TSStatusCode.AINODE_INTERNAL_ERROR.value
-                )
-                self.assertIn(
-                    f"between 1 and 320, got {output_length}", rejected.status.message
-                )
-                self.assertEqual(dispatched, [])
+                    self.assertEqual(
+                        rejected.status.code, TSStatusCode.AINODE_INTERNAL_ERROR.value
+                    )
+                    self.assertIn(
+                        f"between 1 and 320, got {output_length}",
+                        rejected.status.message,
+                    )
+                    self.assertEqual(dispatched, [])
 
-                served = manager.forecast(
-                    TForecastReq(
-                        modelId="tirex2", inputData=input_data, outputLength=24
+                    served = path.forecast(
+                        TForecastReq(
+                            modelId="tirex2", inputData=input_data, outputLength=24
+                        )
                     )
-                )
-                self.assertEqual(served.status.code, TSStatusCode.SUCCESS_STATUS.value)
-                self.assertEqual([r.output_length for r in dispatched], [24])
+                    self.assertEqual(
+                        served.status.code, TSStatusCode.SUCCESS_STATUS.value
+                    )
+                    self.assertEqual([r.output_length for r in dispatched], [24])
+                    self.assertFalse(broker.admission.leases)
 
 
 if __name__ == "__main__":

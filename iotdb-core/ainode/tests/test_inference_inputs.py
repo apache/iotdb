@@ -115,6 +115,7 @@ class InferenceInputsTest(unittest.TestCase):
         manager._result_wrapper_lock = threading.RLock()
         manager._backend = SimpleNamespace(torch_device=torch.device)
         manager._model_manager = MagicMock()
+        manager._model_manager.get_model_info.return_value.max_output_length = None
         controller = MagicMock()
         manager._runtime = SimpleNamespace(controller=controller, pending={})
         controller.has_running_pools.return_value = loaded

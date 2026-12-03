@@ -53,10 +53,11 @@ def _stop_with_blocked_cpu_inference():
     pipeline.model_info = SimpleNamespace(model_id="blocked")
     manager_module = "iotdb.ainode.core.manager.inference_manager"
     with (
-        patch(f"{manager_module}.ModelManager"),
+        patch(f"{manager_module}.ModelManager") as model_manager,
         patch("iotdb.ainode.core.inference.pool_controller.ModelManager"),
         patch(f"{manager_module}.load_pipeline", return_value=pipeline),
     ):
+        model_manager.return_value.get_model_info.return_value.max_output_length = None
         manager = InferenceManager()
         try:
             response = manager.forecast(
@@ -320,6 +321,7 @@ class ProcessFrontendTest(unittest.TestCase):
             _result_wrapper_lock=threading.RLock(),
             _runtime=None,
             _require_available=lambda: None,
+            _max_output_length=lambda _: config.get_ain_inference_max_output_length(),
             _submit_prepared=lambda runtime, model, deadline, request, cpu, release: lambda: infer(
                 request(), release
             ),

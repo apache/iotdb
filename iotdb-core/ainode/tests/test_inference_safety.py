@@ -42,6 +42,8 @@ class InferenceSafetyTest(unittest.TestCase):
         manager._accepting = True
         manager._inflight_slots = threading.BoundedSemaphore(1)
         manager._result_wrapper_lock = threading.RLock()
+        manager._model_manager = MagicMock()
+        manager._model_manager.is_model_registered.return_value = False
         controller = MagicMock()
         controller.worker_fault.return_value = None
         manager._runtime = SimpleNamespace(
@@ -290,7 +292,6 @@ class InferenceSafetyTest(unittest.TestCase):
         manager = self.manager()
         controller = self.controller()
         manager._runtime.controller = controller
-        manager._model_manager = MagicMock()
         manager._backend = SimpleNamespace(torch_device=torch.device)
         manager._cpu_slot = threading.BoundedSemaphore(1)
         device = torch.device("cpu")
