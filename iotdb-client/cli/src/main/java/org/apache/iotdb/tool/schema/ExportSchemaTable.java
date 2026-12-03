@@ -39,7 +39,7 @@ import org.apache.tsfile.read.common.RowRecord;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.Paths;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -194,7 +194,11 @@ public class ExportSchemaTable extends AbstractExportSchema {
 
   @Override
   protected void exportSchemaToSqlFile() throws IOException {
-    Files.createDirectories(Paths.get(targetDirectory));
+    Path target = Path.of(targetDirectory);
+    // Older JDK 17 releases reject an existing directory symlink in createDirectories.
+    if (!Files.isDirectory(target)) {
+      Files.createDirectories(target);
+    }
     String fileName = targetDirectory + targetFile + "_" + database + ".sql";
     final Iterator<String> iterator = tableCommentList.keySet().iterator();
     while (iterator.hasNext()) {

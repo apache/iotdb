@@ -167,12 +167,19 @@ public class ExportSchemaTestIT extends AbstractScriptIT {
       }
     }
     String fileName = "dump_" + database + ".sql";
+    String expectedSql = "DROP TABLE IF EXISTS \"sensors\";\n" + ddl + ";\n";
     Path target = folder.getRoot().toPath().resolve("parent").resolve("schemas");
     String output = exportTableSchema(database, target, Constants.CODE_OK);
     assertTrue(output, output.contains(Constants.EXPORT_COMPLETELY));
-    assertEquals(
-        "DROP TABLE IF EXISTS \"sensors\";\n" + ddl + ";\n",
-        Files.readString(target.resolve(fileName)));
+    assertEquals(expectedSql, Files.readString(target.resolve(fileName)));
+
+    // Creating a symbolic link on Windows can require elevated privileges.
+    if (File.separatorChar != '\\') {
+      Path archive = folder.newFolder("archive").toPath();
+      Path link = Files.createSymbolicLink(folder.getRoot().toPath().resolve("latest"), archive);
+      exportTableSchema(database, link, Constants.CODE_OK);
+      assertEquals(expectedSql, Files.readString(archive.resolve(fileName)));
+    }
 
     Path blocked = folder.newFolder("blocked").toPath();
     Files.createDirectory(blocked.resolve(fileName));
@@ -215,7 +222,17 @@ public class ExportSchemaTestIT extends AbstractScriptIT {
       assertEquals(output, expectedStatus, process.exitValue());
       return output;
     } finally {
-      process.destroyForcibly();
+      if (process.isAlive()) {
+        List<ProcessHandle> descendants = process.descendants().toList();
+        try {
+          descendants.forEach(ProcessHandle::destroyForcibly);
+          for (ProcessHandle child : descendants) {
+            child.onExit().orTimeout(10, TimeUnit.SECONDS).join();
+          }
+        } finally {
+          process.destroyForcibly().onExit().orTimeout(10, TimeUnit.SECONDS).join();
+        }
+      }
     }
   }
 
