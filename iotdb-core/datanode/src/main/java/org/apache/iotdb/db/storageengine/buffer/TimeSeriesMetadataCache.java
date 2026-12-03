@@ -57,6 +57,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
 import java.util.function.LongConsumer;
 
 import static org.apache.tsfile.utils.RamUsageEstimator.sizeOfCharArray;
@@ -577,19 +578,33 @@ public class TimeSeriesMetadataCache {
     boolean readTimeColumn = pending.remove("");
     if (!pending.isEmpty()) {
       bloomFilter.removeNotExistingMeasurements(
-          device,
-          pending,
-          (deviceID, measurement) -> {
-            if (debug) {
-              DEBUG_LOGGER.info(
-                  StorageEngineMessages.TS_METADATA_FILTERED_BY_BLOOM_FILTER,
-                  new TimeSeriesMetadataCacheKey(tsFileID, deviceID, measurement));
-            }
-            result.put(measurement, null);
-          });
+          device, pending, new NonExistMeasurementConsumer(tsFileID, debug, result));
     }
     if (readTimeColumn) {
       pending.add("");
+    }
+  }
+
+  private static final class NonExistMeasurementConsumer implements BiConsumer<IDeviceID, String> {
+    private final TsFileID tsFileID;
+    private final boolean debug;
+    private final Map<String, TimeseriesMetadata> result;
+
+    private NonExistMeasurementConsumer(
+        TsFileID tsFileID, boolean debug, Map<String, TimeseriesMetadata> result) {
+      this.tsFileID = tsFileID;
+      this.debug = debug;
+      this.result = result;
+    }
+
+    @Override
+    public void accept(IDeviceID deviceID, String measurement) {
+      if (debug) {
+        DEBUG_LOGGER.info(
+            StorageEngineMessages.TS_METADATA_FILTERED_BY_BLOOM_FILTER,
+            new TimeSeriesMetadataCacheKey(tsFileID, deviceID, measurement));
+      }
+      result.put(measurement, null);
     }
   }
 
