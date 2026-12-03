@@ -35,6 +35,7 @@ import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.Map;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
@@ -79,7 +80,7 @@ public class ShowCreateMetadataTaskTest {
             "md5");
 
     assertEquals(
-        "CREATE STATELESS TRIGGER `my-trigger` AFTER INSERT ON root.sg.d1.s1 AS "
+        "CREATE STATELESS TRIGGER `my-trigger` AFTER INSERT ON root.`sg`.`d1`.`s1` AS "
             + "'org.example.MyTrigger' USING URI "
             + "'file:///opt/iotdb/trigger/install/my-trigger.jar' WITH "
             + "(`a`='first''value', `z`='last')",
@@ -99,9 +100,10 @@ public class ShowCreateMetadataTaskTest {
 
     Map<String, String> attributes = new HashMap<>();
     attributes.put("a", "first'value");
+    PartialPath pathPattern = new PartialPath("root.`sg.a`.**");
     TriggerInformation triggerInformation =
         new TriggerInformation(
-            new PartialPath("root.sg.d1.s1"),
+            pathPattern,
             "my-trigger",
             "org.example.MyTrigger",
             true,
@@ -118,6 +120,9 @@ public class ShowCreateMetadataTaskTest {
             triggerInformation, "file:///opt/iotdb/trigger/install/my-trigger.jar");
     Statement triggerStatement = StatementGenerator.createStatement(triggerSQL, ZoneId.of("UTC"));
     assertTrue(triggerStatement instanceof CreateTriggerStatement);
+    assertArrayEquals(
+        pathPattern.getNodes(),
+        ((CreateTriggerStatement) triggerStatement).getPathPattern().getNodes());
     assertEquals(
         "first'value", ((CreateTriggerStatement) triggerStatement).getAttributes().get("a"));
   }

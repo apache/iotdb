@@ -18,6 +18,7 @@
 
 package org.apache.iotdb.db.queryengine.plan.execution.config.metadata;
 
+import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
 import org.apache.iotdb.commons.schema.column.ColumnHeaderConstant;
 import org.apache.iotdb.commons.trigger.TriggerInformation;
@@ -101,7 +102,7 @@ public class ShowCreateTriggerTask implements IConfigTask {
             .append(" ")
             .append(triggerInformation.getEvent().toString().replace('_', ' '))
             .append(" ON ")
-            .append(triggerInformation.getPathPattern())
+            .append(quotePathPattern(triggerInformation.getPathPattern()))
             .append(" AS ")
             .append(getString(triggerInformation.getClassName()));
     if (triggerInformation.isUsingURI()) {
@@ -123,6 +124,21 @@ public class ShowCreateTriggerTask implements IConfigTask {
         first = false;
       }
       builder.append(")");
+    }
+    return builder.toString();
+  }
+
+  private static String quotePathPattern(PartialPath pathPattern) {
+    String[] nodes = pathPattern.getNodes();
+    StringBuilder builder = new StringBuilder(nodes[0]);
+    for (int i = 1; i < nodes.length; i++) {
+      String node = nodes[i];
+      builder
+          .append('.')
+          .append(
+              "*".equals(node) || "**".equals(node) || (node.startsWith("`") && node.endsWith("`"))
+                  ? node
+                  : ShowCreateFunctionTask.quoteTreeIdentifier(node));
     }
     return builder.toString();
   }
