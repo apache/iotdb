@@ -302,10 +302,6 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
     }
   }
 
-  public void recordTabletGenerated(final String taskID, long tabletMemorySize) {
-    recordTabletGenerated(taskID, tabletMemorySize, 0, -1);
-  }
-
   /**
    * Records one tablet that the parser produced: its count and memory, the rows that it carries
    * and, when the parser measures it, the time that was spent on producing it.

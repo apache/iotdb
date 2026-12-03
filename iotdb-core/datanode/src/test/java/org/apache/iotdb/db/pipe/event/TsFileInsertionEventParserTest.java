@@ -400,6 +400,72 @@ public class TsFileInsertionEventParserTest {
     }
   }
 
+  /**
+   * The first column of a subset cannot be degraded to a smaller batch, so an out of memory while
+   * its chunk memory is reserved is rethrown and the column is retried. The chunk that was read for
+   * that column has to be closed before the retry, and the retry must not lose or duplicate a row.
+   */
+  @Test
+  public void testTableParserRetriesFirstColumnOfASubsetAfterChunkOutOfMemory() throws Exception {
+    generateWideTableTsFile();
+
+    try (final TsFileInsertionEventTableParser parser =
+        new TsFileInsertionEventTableParser(
+            alignedTsFile,
+            new TablePattern(true, null, null),
+            Long.MIN_VALUE,
+            Long.MAX_VALUE,
+            null,
+            null,
+            null,
+            false)) {
+      final AtomicInteger resizeCount = new AtomicInteger(0);
+      replaceAllocatedChunkMemory(
+          parser,
+          new TsFileInsertionEventParserMemoryBlock() {
+            private long memoryUsageInBytes;
+
+            @Override
+            public long getMemoryUsageInBytes() {
+              return memoryUsageInBytes;
+            }
+
+            @Override
+            public void forceResize(final long newSizeInBytes) {
+              // The first reservation is the time chunk, the second one is the first column of the
+              // subset, which is the one that cannot be flushed away
+              if (resizeCount.incrementAndGet() == 2) {
+                throw new PipeRuntimeOutOfMemoryCriticalException("expected chunk oom");
+              }
+              memoryUsageInBytes = newSizeInBytes;
+            }
+
+            @Override
+            public void close() {
+              memoryUsageInBytes = 0;
+            }
+          });
+
+      final Iterator<TabletInsertionEvent> iterator = parser.toTabletInsertionEvents().iterator();
+      final PipeException exception = Assert.assertThrows(PipeException.class, iterator::hasNext);
+      Assert.assertTrue(LoadTsFileDataTypeConverter.isMemoryPressureException(exception));
+
+      final Set<Long> timestamps = new HashSet<>();
+      long rowCount = 0;
+      while (iterator.hasNext()) {
+        final PipeRawTabletInsertionEvent event = (PipeRawTabletInsertionEvent) iterator.next();
+        final Tablet tablet = event.convertToTablet();
+        rowCount += tablet.getRowSize();
+        for (int row = 0; row < tablet.getRowSize(); ++row) {
+          timestamps.add(tablet.getTimestamp(row));
+        }
+        event.clearReferenceCount(getClass().getName());
+      }
+      Assert.assertTrue(rowCount >= WIDE_TABLE_ROW_COUNT);
+      Assert.assertEquals(WIDE_TABLE_ROW_COUNT, timestamps.size());
+    }
+  }
+
   @Test
   public void testConsumeTabletInsertionEventsWithRetryPreservesProgressOnOutOfMemory()
       throws Exception {

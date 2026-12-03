@@ -523,7 +523,19 @@ public class TsFileInsertionEventTableParserTabletIterator
           chunk.close();
           break;
         }
-        if (!reserveChunkMemory(size + chunkBytes, hasSelectedNonNullChunk)) {
+        final boolean reserved;
+        try {
+          reserved = reserveChunkMemory(size + chunkBytes, hasSelectedNonNullChunk);
+        } catch (final PipeRuntimeOutOfMemoryCriticalException
+            | LoadRuntimeOutOfMemoryException e) {
+          // The reservation of the first column of a subset rethrows instead of degrading: the
+          // chunk that was just read for this column is not in valueChunkList yet, so it has to be
+          // closed here, otherwise every retry of the same column abandons one chunk while the pipe
+          // is already under memory pressure
+          chunk.close();
+          throw e;
+        }
+        if (!reserved) {
           // The pipe is out of memory: flush the selected subset and retry this column later
           chunk.close();
           break;
