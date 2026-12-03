@@ -97,6 +97,8 @@ public class DataNodeTableCache implements ITableCache {
   private final Map<String, Map<String, Pair<TsTable, Long>>> specialStatusMap =
       new ConcurrentHashMap<>();
 
+  private final AtomicLong specialStatusVersion = new AtomicLong();
+
   private final ReentrantReadWriteLock readWriteLock = new ReentrantReadWriteLock();
   private final Semaphore fetchTableSemaphore =
       new Semaphore(
@@ -148,7 +150,7 @@ public class DataNodeTableCache implements ITableCache {
                       .collect(
                           Collectors.toMap(
                               TsTable::getTableName,
-                              table -> new Pair<>(table, 0L),
+                              table -> new Pair<>(table, specialStatusVersion.incrementAndGet()),
                               (v1, v2) -> v2,
                               ConcurrentHashMap::new))));
       treeToTableViewCache.init(collectInitialViews(usingMap));
@@ -208,16 +210,17 @@ public class DataNodeTableCache implements ITableCache {
     readWriteLock.writeLock().lock();
     try {
       failIfMetadataLeaseFenced(LeaseFencedRetryPolicy.RETRY_UNTIL_SUCCESS);
+      final TsTable previousTable = getTableFromSpecialStatusMap(database, table.getTableName());
       specialStatusMap
           .computeIfAbsent(database, k -> new ConcurrentHashMap<>())
           .compute(
               table.getTableName(),
               (k, v) -> {
                 if (Objects.isNull(v)) {
-                  return new Pair<>(table, 0L);
+                  return new Pair<>(table, specialStatusVersion.incrementAndGet());
                 } else {
                   v.setLeft(table);
-                  v.setRight(v.getRight() + 1);
+                  v.setRight(specialStatusVersion.incrementAndGet());
                   return v;
                 }
               });
@@ -231,6 +234,9 @@ public class DataNodeTableCache implements ITableCache {
         if (databaseTableMap.containsKey(database)) {
           databaseTableMap.get(database).remove(table.getTableName());
         }
+        if (!(previousTable instanceof PreDeleteTsTable)) {
+          instanceVersion.incrementAndGet();
+        }
       }
 
       // If rename table
@@ -242,10 +248,10 @@ public class DataNodeTableCache implements ITableCache {
                 oldName,
                 (k, v) -> {
                   if (Objects.isNull(v)) {
-                    return new Pair<>(oldTable, 0L);
+                    return new Pair<>(oldTable, specialStatusVersion.incrementAndGet());
                   } else {
                     v.setLeft(oldTable);
-                    v.setRight(v.getRight() + 1);
+                    v.setRight(specialStatusVersion.incrementAndGet());
                     return v;
                   }
                 });
@@ -535,7 +541,10 @@ public class DataNodeTableCache implements ITableCache {
     if (Objects.isNull(getTableFromCache(database, newName))) {
       specialStatusMap
           .computeIfAbsent(database, k -> new ConcurrentHashMap<>())
-          .put(newName, new Pair<>(new NonCommittableTsTable(newName), 0L));
+          .put(
+              newName,
+              new Pair<>(
+                  new NonCommittableTsTable(newName), specialStatusVersion.incrementAndGet()));
     }
     instanceVersion.incrementAndGet();
   }
@@ -599,7 +608,7 @@ public class DataNodeTableCache implements ITableCache {
           copyTable.removeColumnSchema(columnName);
           tableVersionPair.setLeft(copyTable);
         }
-        tableVersionPair.setRight(tableVersionPair.getRight() + 1);
+        tableVersionPair.setRight(specialStatusVersion.incrementAndGet());
       }
       instanceVersion.incrementAndGet();
     } finally {
@@ -674,7 +683,8 @@ public class DataNodeTableCache implements ITableCache {
       if (tableStatusRef.get() == TableNodeStatus.USING) {
         updateUsingTable(fetchedTables, specialStatusMap, leaseFencedRetryPolicy);
       } else {
-        updateDeleteTable(fetchedTables, database, tableName, leaseFencedRetryPolicy);
+        updateDeleteTable(
+            fetchedTables, specialStatusMap, database, tableName, leaseFencedRetryPolicy);
       }
     }
     final TsTable table = getTableInCache(database, tableName, leaseFencedRetryPolicy);
@@ -824,6 +834,7 @@ public class DataNodeTableCache implements ITableCache {
   /** fetch the pre delete table to update */
   private void updateDeleteTable(
       Map<String, Map<String, TsTable>> fetchedTables,
+      Map<String, Map<String, Long>> previousVersions,
       String targetDatabase,
       final String targetTable,
       final LeaseFencedRetryPolicy leaseFencedRetryPolicy) {
@@ -848,6 +859,12 @@ public class DataNodeTableCache implements ITableCache {
           if (Objects.isNull(existingPair)
               || Objects.isNull(existingPair.getLeft())
               || !(existingPair.getLeft() instanceof PreDeleteTsTable)) {
+            continue;
+          }
+          final Map<String, Long> previousDatabaseVersions = previousVersions.get(currentDatabase);
+          if (Objects.isNull(previousDatabaseVersions)
+              || !Objects.equals(
+                  existingPair.getRight(), previousDatabaseVersions.get(currentTableName))) {
             continue;
           }
 
@@ -879,6 +896,9 @@ public class DataNodeTableCache implements ITableCache {
       }
       if (isUpdated) {
         instanceVersion.incrementAndGet();
+      }
+      if (getTableFromSpecialStatusMap(targetDatabase, targetTable) instanceof PreDeleteTsTable) {
+        targetTableIsStillDeleting = true;
       }
       if (targetTableIsStillDeleting) {
         throw new SemanticException(

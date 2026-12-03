@@ -25,10 +25,12 @@ import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStatus;
 import org.apache.iotdb.confignode.i18n.ProcedureMessages;
 import org.apache.iotdb.confignode.persistence.pipe.PipeTaskInfo;
 import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
+import org.apache.iotdb.confignode.procedure.impl.pipe.AbstractOperatePipeProcedureV2;
 import org.apache.iotdb.confignode.procedure.impl.pipe.task.DropPipeProcedureV2;
 import org.apache.iotdb.confignode.procedure.impl.subscription.AbstractOperateSubscriptionProcedure;
 import org.apache.iotdb.confignode.procedure.state.ProcedureLockState;
 import org.apache.iotdb.mpp.rpc.thrift.TPushPipeMetaResp;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,6 +50,22 @@ public abstract class AbstractOperateSubscriptionAndPipeProcedure
       LoggerFactory.getLogger(AbstractOperateSubscriptionAndPipeProcedure.class);
 
   protected AtomicReference<PipeTaskInfo> pipeTaskInfo;
+
+  protected String parsePushPipeMetaExceptionForPipeIgnoringOfflineDataNodeTransportFailures(
+      final ConfigNodeProcedureEnv env,
+      final String pipeName,
+      final Map<Integer, TPushPipeMetaResp> responseMap) {
+    final Map<Integer, TPushPipeMetaResp> filteredResponseMap =
+        filterOfflineDataNodeTransportFailures(
+            env,
+            responseMap,
+            TSStatusCode.PIPE_PUSH_META_ERROR.getStatusCode(),
+            TPushPipeMetaResp::getStatus,
+            response ->
+                response.isSetExceptionMessages() && !response.getExceptionMessages().isEmpty());
+    return AbstractOperatePipeProcedureV2.parsePushPipeMetaExceptionForPipe(
+        pipeName, filteredResponseMap);
+  }
 
   @Override
   protected ProcedureLockState acquireLock(ConfigNodeProcedureEnv configNodeProcedureEnv) {

@@ -311,7 +311,7 @@ public final class DataNodePipeMessages {
       "Failed to discard events of pipe {} in connector subtask {}.";
   public static final String PIPE_META_NOT_FOUND = "Pipe meta not found: ";
   public static final String PIPE_SINK_SUBTASKS_WITH_ATTRIBUTES_IS_BOUNDED =
-      "Pipe sink subtasks with attributes {} is bounded with sinkExecutor {} and "
+      "Pipe sink subtasks of type {} are bounded with sinkExecutor {} and "
           + "callbackExecutor {}.";
   public static final String PIPE_SINK_SUBTASK_CLOSE_OPERATION_STILL_RUNNING =
       "is still running";
@@ -1617,6 +1617,9 @@ public final class DataNodePipeMessages {
   public static final String
       EXCEPTION_MISSING_SOURCE_CREDENTIALS_FOR_TWO_STAGE_AGGREGATE_PIPE_ARG_ARG_FF84ED01 =
           "Missing source credentials for two-stage aggregate pipe %s-%s.";
+  public static final String
+      EXCEPTION_TWO_STAGE_AGGREGATE_SENDER_FOR_PIPE_ARG_CREATION_TIME_ARG_IS_CLOSED_D76F95EA =
+          "Two-stage aggregate sender for Pipe %s (creation time %d) is closed.";
   public static final String EXCEPTION_ONE_OF_ARG_ARG_MUST_BE_SPECIFIED_IN_CONSENSUS_PIPE_DE0285C1 =
       "One of %s, %s must be specified in consensus pipe";
   public static final String
