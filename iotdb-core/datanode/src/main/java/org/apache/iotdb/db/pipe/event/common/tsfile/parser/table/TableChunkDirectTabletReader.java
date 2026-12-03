@@ -579,9 +579,10 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
       final String deviceIdSegment,
       final int rowIndex) {
     if (deviceIdSegment == null) {
-      // The device id column is null: only the bitmap is marked, the array slot keeps its default.
-      // Writing a Binary placeholder here would be a value of the wrong type for every column that
-      // is not a text column
+      // The device id column is null: the text placeholder keeps the array free of nulls and the
+      // bitmap keeps the cell null. The parser rejects tag columns that are not STRING before this
+      // point, so the placeholder always matches the type of the column
+      PipeTabletUtils.putValue(tablet, rowIndex, columnIndex, dataType, Binary.EMPTY_VALUE);
       PipeTabletUtils.markNullValue(tablet, rowIndex, columnIndex);
     } else {
       PipeTabletUtils.putValue(tablet, rowIndex, columnIndex, dataType, deviceIdSegment);
