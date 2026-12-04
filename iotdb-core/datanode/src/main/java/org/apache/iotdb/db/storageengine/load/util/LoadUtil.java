@@ -58,6 +58,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 public class LoadUtil {
@@ -481,6 +482,7 @@ public class LoadUtil {
 
     final FolderManager finalFolderManager = folderManager;
     final DiskSpaceInsufficientException finalException = exception;
+    final AtomicInteger nextLoadDirectoryIndex = new AtomicInteger();
     final ILoadDiskSelector.DiskDirectorySelector selector =
         new ILoadDiskSelector.DiskDirectorySelector() {
           @Override
@@ -503,8 +505,10 @@ public class LoadUtil {
             if (minimumFreeRatio <= 0) {
               return new File(finalFolderManager.getNextFolder());
             }
+            final int firstDirectoryIndex =
+                nextLoadDirectoryIndex.getAndUpdate(index -> (index + 1) % dirs.length);
             for (int i = 0; i < dirs.length; i++) {
-              final String folder = finalFolderManager.getNextFolder();
+              final String folder = dirs[(firstDirectoryIndex + i) % dirs.length];
               if (JVMCommonUtils.getDiskFreeRatio(folder) > minimumFreeRatio) {
                 return new File(folder);
               }

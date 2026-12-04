@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.storageengine.load.util;
 
 import org.apache.iotdb.commons.conf.CommonDescriptor;
+import org.apache.iotdb.commons.exception.DiskSpaceInsufficientException;
 import org.apache.iotdb.commons.utils.JVMCommonUtils;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.conf.IoTDBConfig;
@@ -180,6 +181,44 @@ public class LoadUtilTest {
       Assert.assertFalse(tsFile.exists());
       Assert.assertNotNull(findTsFile(healthyPendingDir));
       Assert.assertNull(findTsFile(lowSpacePendingDir));
+    } finally {
+      config.setLoadDiskSelectStrategy(originalStrategy);
+      PowerMockito.when(JVMCommonUtils.hasSpace(anyString())).thenReturn(true);
+    }
+  }
+
+  @Test
+  public void testPipeAsyncLoadRejectsWhenAllListeningDisksAreBelowThreshold() throws Exception {
+    final File firstLowSpacePendingDir = new File(tempDir, "first-low-space-pending");
+    final File secondLowSpacePendingDir = new File(tempDir, "second-low-space-pending");
+    Assert.assertTrue(firstLowSpacePendingDir.mkdirs());
+    Assert.assertTrue(secondLowSpacePendingDir.mkdirs());
+    config.setLoadActiveListeningDirs(
+        new String[] {
+          firstLowSpacePendingDir.getAbsolutePath(), secondLowSpacePendingDir.getAbsolutePath()
+        });
+    final File tsFile = createCompletedTsFile("all-disks-low.tsfile");
+    final Map<String, String> attributes =
+        new HashMap<>(Collections.singletonMap(ActiveLoadPathHelper.USER_KEY, "pipe"));
+    PowerMockito.mockStatic(JVMCommonUtils.class);
+    PowerMockito.when(JVMCommonUtils.hasSpace(anyString())).thenReturn(true);
+    final double minimumFreeRatio =
+        CommonDescriptor.getInstance().getConfig().getDiskSpaceWarningThreshold() + 0.05;
+    PowerMockito.when(JVMCommonUtils.getDiskFreeRatio(firstLowSpacePendingDir.getAbsolutePath()))
+        .thenReturn(minimumFreeRatio);
+    PowerMockito.when(JVMCommonUtils.getDiskFreeRatio(secondLowSpacePendingDir.getAbsolutePath()))
+        .thenReturn(minimumFreeRatio - 0.01);
+    final String originalStrategy = config.getLoadDiskSelectStrategy();
+    config.setLoadDiskSelectStrategy(
+        ILoadDiskSelector.LoadDiskSelectorType.MIN_IO_FIRST.getValue());
+    LoadUtil.updateLoadDiskSelector();
+
+    try {
+      LoadUtil.loadFilesToActiveDir(
+          attributes, Collections.singletonList(tsFile.getAbsolutePath()), true);
+      Assert.fail("Expected insufficient disk space");
+    } catch (DiskSpaceInsufficientException expected) {
+      Assert.assertTrue(tsFile.exists());
     } finally {
       config.setLoadDiskSelectStrategy(originalStrategy);
       PowerMockito.when(JVMCommonUtils.hasSpace(anyString())).thenReturn(true);
