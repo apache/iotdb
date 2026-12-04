@@ -156,6 +156,10 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
   private String tsFileDedupScopeID;
   private String tsFileParser;
   private volatile boolean skipOnFailedClose;
+  // The memory that the parser of this pipe pre-allocates for the chunks of a chunk group, carried
+  // by the event so that the parse, which may start long after the source customized the pipe,
+  // still reserves what the pipe asked for
+  private long tsFileParserPreAllocatedMemorySizeInBytes;
   // False when generated tablet events should wait for an external progress report.
   private volatile boolean shouldReportGeneratedEventsOnCommit = true;
 
@@ -861,6 +865,15 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
     return skipOnFailedClose;
   }
 
+  public long getTsFileParserPreAllocatedMemorySizeInBytes() {
+    return tsFileParserPreAllocatedMemorySizeInBytes;
+  }
+
+  public void setTsFileParserPreAllocatedMemorySizeInBytes(
+      final long tsFileParserPreAllocatedMemorySizeInBytes) {
+    this.tsFileParserPreAllocatedMemorySizeInBytes = tsFileParserPreAllocatedMemorySizeInBytes;
+  }
+
   @Override
   public PipeTsFileInsertionEvent shallowCopySelfAndBindPipeTaskMetaForProgressReport(
       final String pipeName,
@@ -900,6 +913,8 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
             .setShouldReportGeneratedEventsOnCommit(shouldReportGeneratedEventsOnCommit)
             .setSkipOnFailedClose(skipOnFailedClose);
     copiedEvent.setTsFileParser(tsFileParser);
+    copiedEvent.setTsFileParserPreAllocatedMemorySizeInBytes(
+        tsFileParserPreAllocatedMemorySizeInBytes);
     return copiedEvent;
   }
 

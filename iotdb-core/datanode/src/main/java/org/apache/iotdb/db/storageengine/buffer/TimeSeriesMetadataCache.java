@@ -57,6 +57,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
 import java.util.function.LongConsumer;
 
 import static org.apache.tsfile.utils.RamUsageEstimator.sizeOfCharArray;
@@ -374,7 +375,6 @@ public class TimeSeriesMetadataCache {
     try {
       if (CACHE_ENABLE && !externalTsFile) {
         String deviceName = null;
-        String devicePrefix = null;
         BloomFilter bloomFilter = null;
         // an aligned device always has its time column, so check it before the per-column cache
         // pass: a file without data for this device then costs one lookup and at most one
@@ -396,7 +396,7 @@ public class TimeSeriesMetadataCache {
           loadBloomFilterTime += bloomFilterTimeBeforeCachePhase;
           if (bloomFilter != null) {
             deviceName = device.toString();
-            devicePrefix = deviceName + IoTDBConstant.PATH_SEPARATOR;
+            String devicePrefix = deviceName + IoTDBConstant.PATH_SEPARATOR;
             if (!bloomFilter.contains(devicePrefix)) {
               lookupCount = 1;
               return null;
@@ -420,14 +420,10 @@ public class TimeSeriesMetadataCache {
                   filePath, tsFileID, queryContext, debug, bloomFilterIoSizeRecorder, false);
           bloomFilterTimeAfterCachePhase = nanoTime() - bloomFilterStartTime;
           loadBloomFilterTime += bloomFilterTimeAfterCachePhase;
-          if (bloomFilter != null) {
-            devicePrefix = deviceName + IoTDBConstant.PATH_SEPARATOR;
-          }
         }
         // the filter and the cache are thread-safe, so a rejected measurement never enters the
         // device lock; only the survivors need the locked recheck and the reader
-        bloomAbsentMeasurements(
-            tsFileID, device, pending, result, bloomFilter, devicePrefix, debug);
+        bloomAbsentMeasurements(tsFileID, device, pending, result, bloomFilter, debug);
         if (pending.isEmpty()) {
           return result;
         }
@@ -494,8 +490,7 @@ public class TimeSeriesMetadataCache {
           lookupCount = 1;
           return null;
         }
-        bloomAbsentMeasurements(
-            tsFileID, device, pending, result, bloomFilter, devicePrefix, debug);
+        bloomAbsentMeasurements(tsFileID, device, pending, result, bloomFilter, debug);
       }
       if (pending.isEmpty()) {
         return null;
@@ -575,23 +570,39 @@ public class TimeSeriesMetadataCache {
       Set<String> pending,
       Map<String, TimeseriesMetadata> result,
       BloomFilter bloomFilter,
-      String devicePrefix,
       boolean debug) {
     if (bloomFilter == null || pending.isEmpty()) {
       return;
     }
-    Iterator<String> iterator = pending.iterator();
-    while (iterator.hasNext()) {
-      String measurement = iterator.next();
-      // the device gate already probed the time column
-      if (measurement.isEmpty() || bloomFilter.contains(devicePrefix + measurement)) {
-        continue;
-      }
-      iterator.remove();
+    // The device gate already checked the time column. The reader still needs its metadata.
+    boolean readTimeColumn = pending.remove("");
+    if (!pending.isEmpty()) {
+      bloomFilter.removeNotExistingMeasurements(
+          device, pending, new AbsentMeasurementConsumer(tsFileID, debug, result));
+    }
+    if (readTimeColumn) {
+      pending.add("");
+    }
+  }
+
+  private static final class AbsentMeasurementConsumer implements BiConsumer<IDeviceID, String> {
+    private final TsFileID tsFileID;
+    private final boolean debug;
+    private final Map<String, TimeseriesMetadata> result;
+
+    private AbsentMeasurementConsumer(
+        TsFileID tsFileID, boolean debug, Map<String, TimeseriesMetadata> result) {
+      this.tsFileID = tsFileID;
+      this.debug = debug;
+      this.result = result;
+    }
+
+    @Override
+    public void accept(IDeviceID deviceID, String measurement) {
       if (debug) {
         DEBUG_LOGGER.info(
             StorageEngineMessages.TS_METADATA_FILTERED_BY_BLOOM_FILTER,
-            new TimeSeriesMetadataCacheKey(tsFileID, device, measurement));
+            new TimeSeriesMetadataCacheKey(tsFileID, deviceID, measurement));
       }
       result.put(measurement, null);
     }
