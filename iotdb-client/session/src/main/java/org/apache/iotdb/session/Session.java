@@ -166,6 +166,8 @@ public class Session implements ISession {
   private boolean isClosed = true;
   private volatile boolean closing;
   private final Object connectionStateLock = new Object();
+  private final Set<SessionConnection> closingConnections =
+      Collections.newSetFromMap(new IdentityHashMap<>());
 
   // this field only take effect in write request, nothing to do with any other type requests,
   // like query, load and so on.
@@ -788,6 +790,11 @@ public class Session implements ISession {
     }
     if (defaultSessionConnection != null && seen.add(defaultSessionConnection)) {
       connections.add(defaultSessionConnection);
+    }
+    for (SessionConnection sessionConnection : closingConnections) {
+      if (sessionConnection != null && seen.add(sessionConnection)) {
+        connections.add(sessionConnection);
+      }
     }
     return connections;
   }
@@ -1550,16 +1557,23 @@ public class Session implements ISession {
         SessionConnection previous = endPointToSessionConnection.put(newEndPoint, connection);
         if (previous != null && previous != connection) {
           staleConnection = previous;
+          closingConnections.add(staleConnection);
         }
       }
     }
-    if (staleConnection != null
-        && staleConnection.transport != null
-        && staleConnection.transport.isOpen()) {
+    if (staleConnection != null) {
       try {
-        staleConnection.close();
-      } catch (IoTDBConnectionException e) {
-        logger.warn(SessionMessages.CLOSE_CONNECTION_FAILED, e.getMessage());
+        if (staleConnection.transport != null && staleConnection.transport.isOpen()) {
+          try {
+            staleConnection.close();
+          } catch (IoTDBConnectionException e) {
+            logger.warn(SessionMessages.CLOSE_CONNECTION_FAILED, e.getMessage());
+          }
+        }
+      } finally {
+        synchronized (connectionStateLock) {
+          closingConnections.remove(staleConnection);
+        }
       }
     }
     return true;
@@ -4860,18 +4874,27 @@ public class Session implements ISession {
   public void setEnableQueryRedirection(boolean enableQueryRedirection) {
     synchronized (connectionStateLock) {
       this.enableQueryRedirection = enableQueryRedirection;
-      if (enableQueryRedirection && !isClosed && !closing) {
+      if (!isClosed && !closing) {
         if (defaultSessionConnection != null) {
-          defaultSessionConnection.setEnableRedirect(true);
+          defaultSessionConnection.setEnableRedirect(enableQueryRedirection);
         }
-        if (endPointToSessionConnection == null) {
-          Map<TEndPoint, SessionConnection> connections = new ConcurrentHashMap<>();
-          if (defaultEndPoint != null && defaultSessionConnection != null) {
-            connections.put(defaultEndPoint, defaultSessionConnection);
+        if (endPointToSessionConnection != null) {
+          for (SessionConnection connection : endPointToSessionConnection.values()) {
+            if (connection != null) {
+              connection.setEnableRedirect(enableQueryRedirection);
+            }
           }
-          endPointToSessionConnection = connections;
-        } else if (defaultEndPoint != null && defaultSessionConnection != null) {
-          endPointToSessionConnection.putIfAbsent(defaultEndPoint, defaultSessionConnection);
+        }
+        if (enableQueryRedirection) {
+          if (endPointToSessionConnection == null) {
+            Map<TEndPoint, SessionConnection> connections = new ConcurrentHashMap<>();
+            if (defaultEndPoint != null && defaultSessionConnection != null) {
+              connections.put(defaultEndPoint, defaultSessionConnection);
+            }
+            endPointToSessionConnection = connections;
+          } else if (defaultEndPoint != null && defaultSessionConnection != null) {
+            endPointToSessionConnection.putIfAbsent(defaultEndPoint, defaultSessionConnection);
+          }
         }
       }
     }

@@ -42,6 +42,7 @@ import org.apache.iotdb.service.rpc.thrift.TSCreateSchemaTemplateReq;
 import org.apache.iotdb.service.rpc.thrift.TSCreateTimeseriesReq;
 import org.apache.iotdb.service.rpc.thrift.TSDeleteDataReq;
 import org.apache.iotdb.service.rpc.thrift.TSDropSchemaTemplateReq;
+import org.apache.iotdb.service.rpc.thrift.TSExecuteStatementReq;
 import org.apache.iotdb.service.rpc.thrift.TSExecuteStatementResp;
 import org.apache.iotdb.service.rpc.thrift.TSInsertRecordReq;
 import org.apache.iotdb.service.rpc.thrift.TSInsertRecordsOfOneDeviceReq;
@@ -92,6 +93,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -846,9 +848,8 @@ public class SessionConnectionTest {
           new Session(
               new Session.Builder()
                   .nodeUrls(
-                      Arrays.asList(
-                          serverA.getEndpoint().getIp() + ":" + serverA.getEndpoint().getPort(),
-                          serverB.getEndpoint().getIp() + ":" + serverB.getEndpoint().getPort()))
+                      Collections.singletonList(
+                          serverA.getEndpoint().getIp() + ":" + serverA.getEndpoint().getPort()))
                   .username("root")
                   .password("root")
                   .enableRedirection(false)
@@ -880,8 +881,12 @@ public class SessionConnectionTest {
                   testSession.executeQueryStatement("select s1 from root.sg.d1");
                   return null;
                 });
-        Assert.assertTrue(
-            "Reconnect did not reach registration", beforeRegister.await(5, TimeUnit.SECONDS));
+        if (!beforeRegister.await(5, TimeUnit.SECONDS)) {
+          if (queryFuture.isDone()) {
+            queryFuture.get(1, TimeUnit.SECONDS);
+          }
+          Assert.fail("Reconnect did not reach registration");
+        }
 
         testSession.forceClose();
         resumeRegister.countDown();
@@ -970,6 +975,118 @@ public class SessionConnectionTest {
     }
   }
 
+  @Test
+  public void testForceCloseDuringStaleConnectionCloseUnblocksReconnectAndReleasesSocket()
+      throws Exception {
+    CountDownLatch closeSessionStarted = new CountDownLatch(1);
+    CountDownLatch continueCloseSession = new CountDownLatch(1);
+    try (ReconnectTestServer serverA =
+            new ReconnectTestServer(0, 0, closeSessionStarted, continueCloseSession);
+        ReconnectTestServer serverB = new ReconnectTestServer(0, 1)) {
+      INodeSupplier nodeSupplier =
+          new INodeSupplier() {
+            @Override
+            public List<TEndPoint> get() {
+              return Collections.singletonList(serverA.getEndpoint());
+            }
+
+            @Override
+            public Optional<TEndPoint> getQueryEndPoint() {
+              return Optional.of(serverB.getEndpoint());
+            }
+
+            @Override
+            public void close() {}
+          };
+      Session testSession =
+          new Session.Builder()
+              .nodeUrls(
+                  Collections.singletonList(
+                      serverA.getEndpoint().getIp() + ":" + serverA.getEndpoint().getPort()))
+              .username("root")
+              .password("root")
+              .enableRedirection(false)
+              .enableAutoFetch(false)
+              .maxRetryCount(5)
+              .retryIntervalInMs(10)
+              .build();
+      ExecutorService executor = Executors.newSingleThreadExecutor();
+      try {
+        testSession.open(false, 1000, Collections.emptyMap(), nodeSupplier);
+        Assert.assertEquals(serverA.getEndpoint(), testSession.defaultEndPoint);
+
+        Future<Void> queryFuture =
+            executor.submit(
+                () -> {
+                  testSession.executeQueryStatement("select s1 from root.sg.d1");
+                  return null;
+                });
+        if (!closeSessionStarted.await(5, TimeUnit.SECONDS)) {
+          if (queryFuture.isDone()) {
+            queryFuture.get(1, TimeUnit.SECONDS);
+          }
+          Assert.fail("Stale connection closeSession did not start");
+        }
+
+        // Force-close while staleConnection.close() is blocked waiting for serverA's reply.
+        testSession.forceClose();
+
+        try {
+          queryFuture.get(5, TimeUnit.SECONDS);
+          Assert.fail("Expected query to fail immediately after forceClose()");
+        } catch (ExecutionException e) {
+          Assert.assertTrue(e.getCause() instanceof IoTDBConnectionException);
+        }
+        Assert.assertEquals(0, serverA.getQueryCount());
+        Assert.assertEquals(1, serverB.getQueryCount());
+        continueCloseSession.countDown();
+        Assert.assertTrue(
+            "Server A still has active connections",
+            serverA.awaitNoActiveConnections(5, TimeUnit.SECONDS));
+        Assert.assertTrue(
+            "Server B still has active connections",
+            serverB.awaitNoActiveConnections(5, TimeUnit.SECONDS));
+      } finally {
+        continueCloseSession.countDown();
+        executor.shutdownNow();
+        testSession.forceClose();
+      }
+    }
+  }
+
+  @Test
+  public void testSetEnableQueryRedirectionPropagatesTrueAndFalseToOpenConnections()
+      throws Exception {
+    try (ReconnectTestServer server = new ReconnectTestServer(0, 0)) {
+      Session testSession =
+          new Session.Builder()
+              .host(server.getEndpoint().getIp())
+              .port(server.getEndpoint().getPort())
+              .username("root")
+              .password("root")
+              .enableRedirection(false)
+              .enableAutoFetch(false)
+              .build();
+      try {
+        testSession.open(false, 1000);
+        Assert.assertFalse(testSession.isEnableQueryRedirection());
+
+        testSession.setEnableQueryRedirection(true);
+        Assert.assertTrue(testSession.isEnableQueryRedirection());
+        testSession.executeQueryStatement("select s1 from root.sg.d1").close();
+
+        testSession.setEnableQueryRedirection(false);
+        Assert.assertFalse(testSession.isEnableQueryRedirection());
+        testSession.executeQueryStatement("select s1 from root.sg.d1").close();
+
+        Assert.assertEquals(
+            Arrays.asList(Boolean.TRUE, Boolean.FALSE), server.getObservedEnableRedirectQuery());
+      } finally {
+        testSession.close();
+      }
+    }
+  }
+
   private static Tablet createSingleRowTablet() {
     Tablet tablet =
         new Tablet(
@@ -993,12 +1110,22 @@ public class SessionConnectionTest {
     private final AtomicInteger insertTabletCount = new AtomicInteger();
     private final AtomicInteger queryCount = new AtomicInteger();
     private final AtomicInteger activeConnections = new AtomicInteger();
+    private final List<Boolean> observedEnableRedirectQuery = new CopyOnWriteArrayList<>();
 
     private ReconnectTestServer(int failInsertCount) throws Exception {
-      this(failInsertCount, 0);
+      this(failInsertCount, 0, null, null);
     }
 
     private ReconnectTestServer(int failInsertCount, int failQueryCount) throws Exception {
+      this(failInsertCount, failQueryCount, null, null);
+    }
+
+    private ReconnectTestServer(
+        int failInsertCount,
+        int failQueryCount,
+        CountDownLatch closeSessionStarted,
+        CountDownLatch continueCloseSession)
+        throws Exception {
       ServerSocket listener = new ServerSocket(0);
       endpoint = new TEndPoint("127.0.0.1", listener.getLocalPort());
       socket = new TServerSocket(listener);
@@ -1016,7 +1143,11 @@ public class SessionConnectionTest {
       Mockito.when(handler.closeSession(any()))
           .thenAnswer(
               ignored -> {
-                closeSessionCount.incrementAndGet();
+                int count = closeSessionCount.incrementAndGet();
+                if (closeSessionStarted != null && count == 1) {
+                  closeSessionStarted.countDown();
+                  continueCloseSession.await(5, TimeUnit.SECONDS);
+                }
                 return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
               });
       Mockito.when(handler.insertTablet(any()))
@@ -1030,7 +1161,9 @@ public class SessionConnectionTest {
               });
       Mockito.when(handler.executeQueryStatementV2(any()))
           .thenAnswer(
-              ignored -> {
+              invocation -> {
+                TSExecuteStatementReq req = invocation.getArgument(0);
+                observedEnableRedirectQuery.add(req.isEnableRedirectQuery());
                 if (queryCount.incrementAndGet() <= failQueryCount) {
                   throw new TTransportException(
                       TTransportException.END_OF_FILE, "Simulated query transport failure");
@@ -1101,6 +1234,10 @@ public class SessionConnectionTest {
 
     private int getQueryCount() {
       return queryCount.get();
+    }
+
+    private List<Boolean> getObservedEnableRedirectQuery() {
+      return observedEnableRedirectQuery;
     }
 
     private boolean awaitNoActiveConnections(long timeout, TimeUnit unit)
