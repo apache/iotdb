@@ -713,6 +713,8 @@ public final class StorageEngineMessages {
       "加载 - 拆分阶段：TsFile {} 已发送 {}/{} 字节，共 {} 个 piece，进度：{}%。";
   public static final String LOG_LOAD_SPLIT_STAGE_TSFILE_ARG_FINISHED_ARG_PIECES_ARG_BYTES_ARG_REGIONS_IN_ARG_MS_B2F8219C =
       "加载 - 拆分阶段：TsFile {} 完成，{} 个 piece，{} 字节，{} 个 Region，耗时 {} ms。";
+  public static final String LOG_LOAD_LOADING_STAGE_TSFILE_ARG_COMMITTED_ARG_ARG_REGIONS_PROGRESS_ARG_PERCENT_23980B14 =
+      "加载 - 加载阶段：TsFile {} 已提交 {}/{} 个 Region，进度：{}%。";
   public static final String LOG_RECEIVE_LOAD_TSFILE_NODE_ARG_C36E832B =
       "接收 LOAD TsFile 节点：{}。";
   public static final String LOG_RECEIVE_LOAD_TSFILE_NODE_SUCCESS_ARG_27F8ECD6 =

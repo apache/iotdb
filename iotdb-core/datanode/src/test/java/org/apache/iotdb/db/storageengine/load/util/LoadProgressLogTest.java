@@ -57,6 +57,17 @@ public class LoadProgressLogTest {
   }
 
   @Test
+  public void testShouldLogHeartbeat() {
+    final long intervalNanos = LoadProgressLog.DEFAULT_LOG_INTERVAL_NANOS;
+
+    Assert.assertFalse(LoadProgressLog.shouldLogHeartbeat(0L, 0L));
+    Assert.assertFalse(LoadProgressLog.shouldLogHeartbeat(0L, intervalNanos - 1L));
+    Assert.assertTrue(LoadProgressLog.shouldLogHeartbeat(0L, intervalNanos));
+    Assert.assertTrue(LoadProgressLog.shouldLogHeartbeat(0L, intervalNanos + 1L));
+    Assert.assertTrue(LoadProgressLog.shouldLogHeartbeat(0L, 1L, 1L));
+  }
+
+  @Test
   public void testFormatPercent() {
     Assert.assertEquals("33.33", LoadProgressLog.formatPercent(3L, 1L));
     Assert.assertEquals("50.00", LoadProgressLog.formatPercent(2L, 1L));

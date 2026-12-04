@@ -93,6 +93,23 @@ public final class LoadProgressLog {
   }
 
   /**
+   * Whether a long stage should emit a liveness line now, at most once per {@link
+   * #DEFAULT_LOG_INTERVAL_NANOS}. Unlike {@link #shouldLogProgress}, the first call does not log: a
+   * heartbeat reports a stage that has been running for a while, not the start of the stage.
+   *
+   * @param lastLogNanos when the previous heartbeat was emitted, in {@link System#nanoTime()} terms
+   * @param nowNanos the current {@link System#nanoTime()}
+   */
+  public static boolean shouldLogHeartbeat(final long lastLogNanos, final long nowNanos) {
+    return shouldLogHeartbeat(lastLogNanos, nowNanos, DEFAULT_LOG_INTERVAL_NANOS);
+  }
+
+  public static boolean shouldLogHeartbeat(
+      final long lastLogNanos, final long nowNanos, final long logIntervalNanos) {
+    return nowNanos - lastLogNanos >= logIntervalNanos;
+  }
+
+  /**
    * The percentage of the work that is done, with a fixed number of decimals for log comparison.
    */
   public static String formatPercent(final long total, final long done) {

@@ -365,19 +365,22 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
     // analyze tsfile metadata file by file
     for (int i = 0, tsfileNum = tsFiles.size(); i < tsfileNum; i++) {
       final File tsFile = tsFiles.get(i);
+      // The analyzer may delete the source file on the ON_SUCCESS DELETE path, so its size must be
+      // captured before the analysis to keep the byte progress of the stage accurate.
+      final long tsFileLength = tsFile.length();
 
-      if (tsFile.length() == 0) {
+      if (tsFileLength == 0L) {
         if (LOGGER.isWarnEnabled()) {
           LOGGER.warn(DataNodeQueryMessages.TSFILE_IS_EMPTY, tsFile.getPath());
         }
-        logAnalyzeProgress(tsFile, i + 1, tsfileNum, 0L);
+        logAnalyzeProgress(tsFile, tsFileLength, i + 1, tsfileNum, 0L);
         continue;
       }
 
       final long startTime = System.nanoTime();
       try {
         analyzeSingleTsFile(tsFile, i);
-        logAnalyzeProgress(tsFile, i + 1, tsfileNum, System.nanoTime() - startTime);
+        logAnalyzeProgress(tsFile, tsFileLength, i + 1, tsfileNum, System.nanoTime() - startTime);
       } catch (AuthException e) {
         setFailAnalysisForAuthException(analysis, e);
         return false;
@@ -424,10 +427,11 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
    */
   private void logAnalyzeProgress(
       final File tsFile,
+      final long tsFileLength,
       final int analyzedTsFileNum,
       final int totalTsFileNum,
       final long costNanos) {
-    analyzedTsFileBytes += tsFile.length();
+    analyzedTsFileBytes += tsFileLength;
 
     final boolean debugEnabled = LOGGER.isDebugEnabled();
     final boolean infoEnabled = !isGeneratedByPipe && LOGGER.isInfoEnabled();

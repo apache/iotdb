@@ -732,6 +732,8 @@ public final class StorageEngineMessages {
       "Load - Split Stage: tsfile {} dispatched {}/{} bytes in {} pieces, progress: {}%.";
   public static final String LOG_LOAD_SPLIT_STAGE_TSFILE_ARG_FINISHED_ARG_PIECES_ARG_BYTES_ARG_REGIONS_IN_ARG_MS_B2F8219C =
       "Load - Split Stage: tsfile {} finished, {} pieces, {} bytes, {} regions, in {} ms.";
+  public static final String LOG_LOAD_LOADING_STAGE_TSFILE_ARG_COMMITTED_ARG_ARG_REGIONS_PROGRESS_ARG_PERCENT_23980B14 =
+      "Load - Loading Stage: tsfile {} committed {}/{} regions, progress: {}%.";
   public static final String LOG_RECEIVE_LOAD_TSFILE_NODE_ARG_C36E832B =
       "Receive LOAD TsFile node: {}.";
   public static final String LOG_RECEIVE_LOAD_TSFILE_NODE_SUCCESS_ARG_27F8ECD6 =
