@@ -49,6 +49,7 @@ import java.io.File;
 import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.time.DateTimeException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -376,7 +377,8 @@ public class ImportDataTable extends AbstractImportData {
           }
           type = headerTypeMap.get(headerName);
           if (type != null) {
-            Object valueTrans = typeTrans(value, type);
+            Object valueTrans =
+                type == TSDataType.TIMESTAMP ? parseTimestampField(value) : typeTrans(value, type);
             if (valueTrans == null) {
               isFail = true;
               ioTPrinter.printf(
@@ -404,9 +406,19 @@ public class ImportDataTable extends AbstractImportData {
     }
 
     if (!failedRecords.isEmpty()) {
+      markFileFailed();
       writeFailedLinesFile(headerNames, failedFilePath, failedRecords);
+      return false;
     }
     return true;
+  }
+
+  private static Long parseTimestampField(String value) {
+    try {
+      return parseTimestamp(value);
+    } catch (DateTimeException | ArithmeticException e) {
+      return null;
+    }
   }
 
   private static void writeAndEmptyDataSet(Tablet tablet, int retryTime) {
