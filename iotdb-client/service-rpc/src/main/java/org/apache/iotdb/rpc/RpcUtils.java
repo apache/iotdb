@@ -44,8 +44,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public class RpcUtils {
@@ -296,8 +294,6 @@ public class RpcUtils {
 
   public static final String DEFAULT_TIME_FORMAT = "default";
   public static final String DEFAULT_TIMESTAMP_PRECISION = "ms";
-  private static final Pattern OFFSET_SUFFIX =
-      Pattern.compile("(?:Z|[+-]\\d{2}:\\d{2}(?::\\d{2})?)$");
 
   public static String setTimeFormat(String newTimeFormat) {
     String timeFormat;
@@ -336,9 +332,27 @@ public class RpcUtils {
   }
 
   public static String formatDatetimeStr(String datetime, StringBuilder digits) {
-    Matcher offset = OFFSET_SUFFIX.matcher(datetime);
-    int endOfTime = offset.find() ? offset.start() : datetime.length();
-    return datetime.substring(0, endOfTime) + "." + digits + datetime.substring(endOfTime);
+    if (datetime.contains("+")) {
+      String timeZoneStr = datetime.substring(datetime.length() - 6);
+      return datetime.substring(0, datetime.length() - 6) + "." + digits + timeZoneStr;
+    } else if (datetime.contains("Z")) {
+      String timeZoneStr = datetime.substring(datetime.length() - 1);
+      return datetime.substring(0, datetime.length() - 1) + "." + digits + timeZoneStr;
+    } else {
+      String timeZoneStr = "";
+      return datetime + "." + digits + timeZoneStr;
+    }
+  }
+
+  private static String formatDatetimeWithFraction(
+      ZonedDateTime dateTime, DateTimeFormatter formatter, StringBuilder digits) {
+    if (formatter == DateTimeFormatter.ISO_OFFSET_DATE_TIME) {
+      return dateTime.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+          + "."
+          + digits
+          + dateTime.getOffset().getId();
+    }
+    return formatDatetimeStr(dateTime.format(formatter), digits);
   }
 
   @SuppressWarnings("squid:S3776") // Suppress high Cognitive Complexity warning
@@ -356,14 +370,13 @@ public class RpcUtils {
       }
       ZonedDateTime dateTime =
           ZonedDateTime.ofInstant(Instant.ofEpochSecond(integerOfDate), zoneid);
-      String datetime = dateTime.format(formatter);
       int length = digits.length();
       if (length != 3) {
         for (int i = 0; i < 3 - length; i++) {
           digits.insert(0, "0");
         }
       }
-      return formatDatetimeStr(datetime, digits);
+      return formatDatetimeWithFraction(dateTime, formatter, digits);
     } else if (MICROSECOND.equals(timestampPrecision)) {
       if (timestamp > 0 || timestamp % 1000_000 == 0) {
         integerOfDate = timestamp / 1000_000;
@@ -374,14 +387,13 @@ public class RpcUtils {
       }
       ZonedDateTime dateTime =
           ZonedDateTime.ofInstant(Instant.ofEpochSecond(integerOfDate), zoneid);
-      String datetime = dateTime.format(formatter);
       int length = digits.length();
       if (length != 6) {
         for (int i = 0; i < 6 - length; i++) {
           digits.insert(0, "0");
         }
       }
-      return formatDatetimeStr(datetime, digits);
+      return formatDatetimeWithFraction(dateTime, formatter, digits);
     } else {
       if (timestamp > 0 || timestamp % 1000_000_000L == 0) {
         integerOfDate = timestamp / 1000_000_000L;
@@ -392,14 +404,13 @@ public class RpcUtils {
       }
       ZonedDateTime dateTime =
           ZonedDateTime.ofInstant(Instant.ofEpochSecond(integerOfDate), zoneid);
-      String datetime = dateTime.format(formatter);
       int length = digits.length();
       if (length != 9) {
         for (int i = 0; i < 9 - length; i++) {
           digits.insert(0, "0");
         }
       }
-      return formatDatetimeStr(datetime, digits);
+      return formatDatetimeWithFraction(dateTime, formatter, digits);
     }
   }
 
