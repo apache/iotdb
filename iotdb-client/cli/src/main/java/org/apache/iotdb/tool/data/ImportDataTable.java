@@ -49,7 +49,10 @@ import java.io.File;
 import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.DateTimeException;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -293,13 +296,7 @@ public class ImportDataTable extends AbstractImportData {
           ioTPrinter.println(CliMessages.LOG_THE_FIRST_FIELD_OF_HEADER_MUST_BE_TIME_2D6FAABE);
           return;
         }
-        String failedFilePath;
-        if (failedFileDirectory == null) {
-          failedFilePath = file.getAbsolutePath() + ".failed";
-        } else {
-          failedFilePath = failedFileDirectory + file.getName() + ".failed";
-        }
-        if (writeData(headerNames, records.collect(Collectors.toList()), failedFilePath)) {
+        if (writeData(headerNames, records.collect(Collectors.toList()), failedCsvPath(file))) {
           processSuccessFile();
         }
       } catch (IOException e) {
@@ -313,6 +310,16 @@ public class ImportDataTable extends AbstractImportData {
       markFileFailed();
       ioTPrinter.println(CliMessages.LOG_THE_FILE_NAME_MUST_END_WITH_CSV_OR_TXT_0C020AB3);
     }
+  }
+
+  private static String failedCsvPath(File file) {
+    if (failedFileDirectory == null) {
+      return file.getAbsolutePath() + ".failed";
+    }
+    Path source = file.toPath().toAbsolutePath().normalize();
+    Path root = Path.of(targetPath).toAbsolutePath().normalize();
+    Path relative = source.equals(root) ? source.getFileName() : root.relativize(source);
+    return Path.of(failedFileDirectory).resolve(relative) + ".failed";
   }
 
   protected boolean writeData(
@@ -398,8 +405,7 @@ public class ImportDataTable extends AbstractImportData {
           }
           type = headerTypeMap.get(headerName);
           if (type != null) {
-            Object valueTrans =
-                type == TSDataType.TIMESTAMP ? parseTimestampField(value) : typeTrans(value, type);
+            Object valueTrans = parseField(value, type);
             if (valueTrans == null) {
               isFail = true;
               ioTPrinter.printf(
@@ -428,10 +434,36 @@ public class ImportDataTable extends AbstractImportData {
 
     if (!failedRecords.isEmpty()) {
       markFileFailed();
+      if (failedFileDirectory != null) {
+        try {
+          Files.createDirectories(Path.of(failedFilePath).toAbsolutePath().getParent());
+        } catch (IOException e) {
+          ioTPrinter.println(
+              String.format(
+                  CliMessages.EXCEPTION_CANNOT_DUMP_FAIL_RESULT_BECAUSE_ARG_5C6E82E0,
+                  e.getMessage()));
+          return false;
+        }
+      }
       writeFailedLinesFile(headerNames, failedFilePath, failedRecords);
       return false;
     }
     return true;
+  }
+
+  private static Object parseField(String value, TSDataType type) {
+    if (type == TSDataType.TIMESTAMP) {
+      return parseTimestampField(value);
+    }
+    // Each byte needs two hex digits, with or without the optional 0x prefix.
+    if (type == TSDataType.BLOB && value.length() % 2 != 0) {
+      return null;
+    }
+    try {
+      return typeTrans(value, type);
+    } catch (DateTimeParseException e) {
+      return null;
+    }
   }
 
   private static Long parseTimestampField(String value) {
