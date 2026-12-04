@@ -801,6 +801,7 @@ public class StorageEngine implements IService {
     }
     TrimProperties newConfigProperties = new TrimProperties();
     newConfigProperties.putAll(newConfigItems);
+    newConfigItems.keySet().forEach(newConfigProperties::markStrictlyValidated);
 
     URL configFileUrl = IoTDBDescriptor.getPropsUrl(CommonConfig.SYSTEM_CONFIG_NAME);
     if (configFileUrl == null || !(new File(configFileUrl.getFile()).exists())) {
