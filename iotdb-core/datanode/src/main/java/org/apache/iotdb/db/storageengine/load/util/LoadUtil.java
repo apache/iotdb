@@ -202,7 +202,7 @@ public class LoadUtil {
         attributes.put(
             ActiveLoadPathHelper.USER_KEY,
             Objects.isNull(username) || username.isEmpty()
-                ? AuthorityChecker.SUPER_USER
+                ? AuthorityChecker.getSuperUserName()
                 : username);
       }
     }

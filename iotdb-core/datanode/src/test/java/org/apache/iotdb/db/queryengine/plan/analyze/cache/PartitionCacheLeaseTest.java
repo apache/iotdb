@@ -75,15 +75,21 @@ public class PartitionCacheLeaseTest {
     assertLeaseFenced(
         () ->
             partitionCache.getDatabaseToDevice(
-                Collections.singletonList(deviceID), false, false, AuthorityChecker.SUPER_USER));
+                Collections.singletonList(deviceID),
+                false,
+                false,
+                AuthorityChecker.getSuperUserName()));
     assertLeaseFenced(
         () ->
             partitionCache.getDeviceToDatabase(
-                Collections.singletonList(deviceID), false, false, AuthorityChecker.SUPER_USER));
+                Collections.singletonList(deviceID),
+                false,
+                false,
+                AuthorityChecker.getSuperUserName()));
     assertLeaseFenced(
         () ->
             partitionCache.checkAndAutoCreateDatabase(
-                "root.sg", false, AuthorityChecker.SUPER_USER));
+                "root.sg", false, AuthorityChecker.getSuperUserName()));
     assertLeaseFenced(
         () -> partitionCache.getRegionReplicaSet(Collections.singletonList(consensusGroupId)));
     assertLeaseFenced(() -> partitionCache.getSchemaPartition(databaseToDeviceMap()));

@@ -899,7 +899,7 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
         return getNotLoggedInStatus();
       }
     } else if (Objects.isNull(authenticatedUser)) {
-      authenticatedUser = AuthorityChecker.SUPER_USER;
+      authenticatedUser = AuthorityChecker.getSuperUserName();
     }
 
     final Map<String, String> loadAttributes =

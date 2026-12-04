@@ -941,7 +941,7 @@ public class LoadTsFileAnalyzerTest {
     context.setSession(
         new SessionInfo(
             0,
-            new UserEntity(AuthorityChecker.SUPER_USER_ID, AuthorityChecker.SUPER_USER, ""),
+            new UserEntity(AuthorityChecker.SUPER_USER_ID, AuthorityChecker.getSuperUserName(), ""),
             ZoneId.systemDefault(),
             IoTDBConstant.ClientVersion.V_1_0,
             database,

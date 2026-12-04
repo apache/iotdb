@@ -39,6 +39,8 @@ public interface IAuthorityFetcher {
   TSStatus checkUser(
       final String username, final String password, final boolean useEncryptedPassword);
 
+  TSStatus checkUser(User user, String password, boolean useEncryptedPassword);
+
   boolean checkRole(String username, String roleName);
 
   List<Integer> checkUserPathPrivileges(
@@ -85,4 +87,9 @@ public interface IAuthorityFetcher {
   IAuthorCache getAuthorCache();
 
   User getUser(String username, final boolean force);
+
+  UserLookupResult lookupUserForLogin(
+      String username, String password, boolean useEncryptedPassword);
+
+  record UserLookupResult(User user, TSStatus status) {}
 }

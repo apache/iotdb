@@ -38,8 +38,13 @@ public class AuthorizationHandler {
   public Response checkAuthority(
       SecurityContext securityContext, Statement statement, String sqlString) {
     String userName = securityContext.getUserPrincipal().getName();
-    long userId = AuthorityChecker.getUserId(userName).orElse(-1L);
     IClientSession clientSession = SessionManager.getInstance().getCurrSession();
+    long userId =
+        clientSession != null
+                && clientSession.isLogin()
+                && userName.equals(clientSession.getUsername())
+            ? clientSession.getUserId()
+            : -1L;
     TSStatus status =
         AuthorityChecker.checkAuthority(
             statement,

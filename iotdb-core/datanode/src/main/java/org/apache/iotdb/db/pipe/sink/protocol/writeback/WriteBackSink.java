@@ -43,6 +43,7 @@ import org.apache.iotdb.db.pipe.event.common.tablet.PipeInsertNodeTabletInsertio
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.sink.payload.evolvable.request.PipeTransferTabletInsertNodeReqV2;
 import org.apache.iotdb.db.pipe.sink.payload.evolvable.request.PipeTransferTabletRawReqV2;
+import org.apache.iotdb.db.protocol.session.IClientSession;
 import org.apache.iotdb.db.protocol.session.InternalClientSession;
 import org.apache.iotdb.db.protocol.session.SessionManager;
 import org.apache.iotdb.db.queryengine.plan.Coordinator;
@@ -921,34 +922,54 @@ public class WriteBackSink implements PipeConnector, PipeConnectorWithEventDisca
   }
 
   private TSStatus executeStatementForTreeModel(final Statement statement, final String userName) {
-    session.setDatabaseName(null);
-    session.setSqlDialect(SqlDialect.TREE);
-    final String originalUserName = session.getUsername();
-    if (useEventUserName && userName != null) {
-      session.setUsername(userName);
+    final boolean useEventUser = useEventUserName && userName != null;
+    final String effectiveUserName = useEventUser ? userName : userEntity.getUsername();
+    if (effectiveUserName == null) {
+      return RpcUtils.getStatus(TSStatusCode.NO_PERMISSION);
     }
-    final TSStatus permissionCheckStatus =
-        AuthorityChecker.checkAuthority(
-            statement,
-            new TreeAccessCheckContext(
-                session.getUserId(), session.getUsername(), session.getClientAddress()));
-    if (permissionCheckStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-      PipeLogger.log(
-          LOGGER::warn,
-          DataNodePipeMessages.SESSION_FAILED_TO_CHECK_AUTHORITY_FOR_STATEMENT,
-          session.getClientAddress() + ":" + session.getClientPort(),
-          statement.getType().name(),
-          session.getUsername(),
-          permissionCheckStatus);
-      return RpcUtils.getStatus(
-          permissionCheckStatus.getCode(), permissionCheckStatus.getMessage());
+    final long effectiveUserId =
+        !useEventUser && session.isLogin()
+            ? session.getUserId()
+            : AuthorityChecker.getUserId(effectiveUserName).orElse(-1L);
+    if (effectiveUserId < 0) {
+      return RpcUtils.getStatus(TSStatusCode.NO_PERMISSION);
     }
+
+    final InternalClientSession writeSession =
+        new InternalClientSession(receiverRuntimeSessionKey.get());
+    writeSession.setId(session.getId());
+    writeSession.setUsername(effectiveUserName);
+    writeSession.setUserId(effectiveUserId);
+    writeSession.setClientVersion(session.getClientVersion());
+    writeSession.setZoneId(session.getZoneId());
+    writeSession.setEnableAutoCreateSchema(session.isEnableAutoCreateSchema());
+
+    final SessionManager sessionManager = getSessionManager();
+    final IClientSession previousSession = sessionManager.getCurrSession();
     try {
+      // Auto-creation during planning also reads the current thread's session for authorization.
+      sessionManager.setCurrSession(writeSession);
+      final TSStatus permissionCheckStatus =
+          AuthorityChecker.checkAuthority(
+              statement,
+              new TreeAccessCheckContext(
+                  effectiveUserId, effectiveUserName, writeSession.getClientAddress()));
+      if (permissionCheckStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+        PipeLogger.log(
+            LOGGER::warn,
+            DataNodePipeMessages.SESSION_FAILED_TO_CHECK_AUTHORITY_FOR_STATEMENT,
+            writeSession.getClientAddress() + ":" + writeSession.getClientPort(),
+            statement.getType().name(),
+            effectiveUserName,
+            permissionCheckStatus);
+        return RpcUtils.getStatus(
+            permissionCheckStatus.getCode(), permissionCheckStatus.getMessage());
+      }
       return Coordinator.getInstance()
           .executeForTreeModel(
               new PipeEnrichedStatement(statement),
-              getSessionManager().requestQueryId(),
-              getSessionManager().getSessionInfo(session),
+              sessionManager.requestQueryId(),
+              sessionManager.getSessionInfo(writeSession),
               "",
               ClusterPartitionFetcher.getInstance(),
               ClusterSchemaFetcher.getInstance(),
@@ -962,9 +983,7 @@ public class WriteBackSink implements PipeConnector, PipeConnectorWithEventDisca
       }
       throw e;
     } finally {
-      if (useEventUserName) {
-        session.setUsername(originalUserName);
-      }
+      sessionManager.restoreSession(previousSession, writeSession);
     }
   }
 }

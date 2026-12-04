@@ -20,7 +20,9 @@ package org.apache.iotdb.rest.protocol.filter;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.auth.AuthException;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
+import org.apache.iotdb.commons.exception.MetadataLeaseFencedException;
 import org.apache.iotdb.db.auth.AuthorityChecker;
+import org.apache.iotdb.db.auth.IAuthorityFetcher.UserLookupResult;
 import org.apache.iotdb.db.conf.rest.IoTDBRestServiceConfig;
 import org.apache.iotdb.db.conf.rest.IoTDBRestServiceDescriptor;
 import org.apache.iotdb.db.protocol.session.RestClientSession;
@@ -142,24 +144,44 @@ public class AuthorizationFilter implements ContainerRequestFilter, ContainerRes
       return null;
     }
 
-    User user = new User();
-    user.setUsername(split[0]);
-    user.setPassword(split[1]);
-    user.setUserId(AuthorityChecker.getUserId(split[0]).orElse(-1L));
-    TSStatus tsStatus = AuthorityChecker.checkUser(split[0], split[1]);
-    if (tsStatus.code != 200) {
-      Response resp =
-          Response.status(Status.UNAUTHORIZED)
-              .type(MediaType.APPLICATION_JSON)
-              .entity(
-                  new ExecutionStatus()
-                      .code(TSStatusCode.WRONG_LOGIN_PASSWORD.getStatusCode())
-                      .message(TSStatusCode.WRONG_LOGIN_PASSWORD.name()))
-              .build();
-      containerRequestContext.abortWith(resp);
+    try {
+      final UserLookupResult lookup =
+          AuthorityChecker.lookupUserForLogin(split[0], split[1], false);
+      final TSStatus status = AuthorityChecker.checkUser(lookup, split[1], false);
+      if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+        containerRequestContext.abortWith(loginFailureResponse(status));
+        return null;
+      }
+      final User user = new User();
+      user.setUsername(lookup.user().getName());
+      user.setUserId(lookup.user().getUserId());
+      return user;
+    } catch (MetadataLeaseFencedException e) {
+      containerRequestContext.abortWith(
+          loginFailureResponse(new TSStatus(e.getErrorCode()).setMessage(e.getMessage())));
       return null;
     }
-    return user;
+  }
+
+  static Response loginFailureResponse(TSStatus status) {
+    final int code = status.getCode();
+    final boolean backendUnavailable =
+        code == TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode()
+            || code == TSStatusCode.AUTH_IO_EXCEPTION.getStatusCode()
+            || code == TSStatusCode.CONSENSUS_NOT_INITIALIZED.getStatusCode()
+            || code == TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode()
+            || code == TSStatusCode.METADATA_LEASE_FENCED.getStatusCode()
+            || code == TSStatusCode.METADATA_LEASE_FENCED_RETRY_REQUIRED.getStatusCode();
+    final ExecutionStatus body =
+        backendUnavailable
+            ? new ExecutionStatus().code(code).message(status.getMessage())
+            : new ExecutionStatus()
+                .code(TSStatusCode.WRONG_LOGIN_PASSWORD.getStatusCode())
+                .message(TSStatusCode.WRONG_LOGIN_PASSWORD.name());
+    return Response.status(backendUnavailable ? Status.SERVICE_UNAVAILABLE : Status.UNAUTHORIZED)
+        .type(MediaType.APPLICATION_JSON)
+        .entity(body)
+        .build();
   }
 
   /**
