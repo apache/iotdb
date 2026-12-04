@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.commons.pipe.agent.task.meta;
 
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.config.constant.PipeProcessorConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
@@ -34,7 +35,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -66,6 +67,7 @@ public class PipeStaticMeta {
     extractorParameters = new PipeParameters(extractorAttributes);
     processorParameters = new PipeParameters(processorAttributes);
     connectorParameters = new PipeParameters(connectorAttributes);
+    normalizePluginParameters();
     updateCompletionSupport();
   }
 
@@ -152,9 +154,9 @@ public class PipeStaticMeta {
     pipeStaticMeta.pipeName = ReadWriteIOUtils.readString(inputStream);
     pipeStaticMeta.creationTime = ReadWriteIOUtils.readLong(inputStream);
 
-    pipeStaticMeta.extractorParameters = new PipeParameters(new HashMap<>());
-    pipeStaticMeta.processorParameters = new PipeParameters(new HashMap<>());
-    pipeStaticMeta.connectorParameters = new PipeParameters(new HashMap<>());
+    pipeStaticMeta.extractorParameters = new PipeParameters(new LinkedHashMap<>());
+    pipeStaticMeta.processorParameters = new PipeParameters(new LinkedHashMap<>());
+    pipeStaticMeta.connectorParameters = new PipeParameters(new LinkedHashMap<>());
 
     int size = ReadWriteIOUtils.readInt(inputStream);
     for (int i = 0; i < size; ++i) {
@@ -175,6 +177,7 @@ public class PipeStaticMeta {
       pipeStaticMeta.connectorParameters.getAttribute().put(key, value);
     }
 
+    pipeStaticMeta.normalizePluginParametersForDeserialization();
     pipeStaticMeta.updateCompletionSupport();
     return pipeStaticMeta;
   }
@@ -185,9 +188,9 @@ public class PipeStaticMeta {
     pipeStaticMeta.pipeName = ReadWriteIOUtils.readString(byteBuffer);
     pipeStaticMeta.creationTime = ReadWriteIOUtils.readLong(byteBuffer);
 
-    pipeStaticMeta.extractorParameters = new PipeParameters(new HashMap<>());
-    pipeStaticMeta.processorParameters = new PipeParameters(new HashMap<>());
-    pipeStaticMeta.connectorParameters = new PipeParameters(new HashMap<>());
+    pipeStaticMeta.extractorParameters = new PipeParameters(new LinkedHashMap<>());
+    pipeStaticMeta.processorParameters = new PipeParameters(new LinkedHashMap<>());
+    pipeStaticMeta.connectorParameters = new PipeParameters(new LinkedHashMap<>());
 
     int size = ReadWriteIOUtils.readInt(byteBuffer);
     for (int i = 0; i < size; ++i) {
@@ -208,8 +211,24 @@ public class PipeStaticMeta {
       pipeStaticMeta.connectorParameters.getAttribute().put(key, value);
     }
 
+    pipeStaticMeta.normalizePluginParametersForDeserialization();
     pipeStaticMeta.updateCompletionSupport();
     return pipeStaticMeta;
+  }
+
+  private void normalizePluginParameters() {
+    extractorParameters = PipePluginAgent.normalizeSourceParameters(extractorParameters);
+    processorParameters = PipePluginAgent.normalizeProcessorParameters(processorParameters);
+    connectorParameters = PipePluginAgent.normalizeSinkParameters(connectorParameters);
+  }
+
+  private void normalizePluginParametersForDeserialization() {
+    extractorParameters =
+        PipePluginAgent.normalizeSourceParametersForDeserialization(extractorParameters);
+    processorParameters =
+        PipePluginAgent.normalizeProcessorParametersForDeserialization(processorParameters);
+    connectorParameters =
+        PipePluginAgent.normalizeSinkParametersForDeserialization(connectorParameters);
   }
 
   @Override
