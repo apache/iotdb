@@ -61,9 +61,9 @@ public class PushDownOffsetIntoTableScan implements Rule<OffsetNode> {
     if ((tableScanNode instanceof InformationSchemaTableScanNode
             && InformationSchema.supportsPushDownLimitOffset(
                 tableScanNode.getQualifiedObjectName().getObjectName()))
-        || (tableScanNode instanceof DeviceTableScanNode
+        || (tableScanNode instanceof DeviceTableScanNode deviceScan
             && !(tableScanNode instanceof AggregationTableScanNode)
-            && !((DeviceTableScanNode) tableScanNode).isPushLimitToEachDevice())) {
+            && !deviceScan.isPushLimitToEachDevice())) {
       long limit = tableScanNode.getPushDownLimit();
       long offset = parent.getCount();
       if (limit > 0) {

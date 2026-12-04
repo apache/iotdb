@@ -31,9 +31,14 @@ import org.junit.Test;
 import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.Arrays;
 import java.util.List;
 
+import static org.apache.iotdb.db.it.utils.TestUtils.assertResultSetSize;
 import static org.apache.iotdb.db.it.utils.TestUtils.defaultFormatDataTime;
 import static org.apache.iotdb.db.it.utils.TestUtils.prepareTableData;
 import static org.apache.iotdb.db.it.utils.TestUtils.tableResultSetEqualTest;
@@ -114,6 +119,28 @@ public class IoTDBPaginationTableIT extends IoTDBPaginationTableViewBase {
   @AfterClass
   public static void tearDown() throws Exception {
     EnvFactory.getEnv().cleanClusterEnvironment();
+  }
+
+  @Test
+  public void outerLimitAfterInnerOffset() throws SQLException {
+    String skipped = "select time, device from vehicle where device = 'd1' offset 2";
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("use " + DATABASE_NAME);
+      // The inner OFFSET may skip any two of the 14 rows. Only the cardinality is guaranteed.
+      for (int limit : new int[] {1, 3}) {
+        try (ResultSet rows =
+            statement.executeQuery(
+                "select time from (" + skipped + ") q order by device, time limit " + limit)) {
+          assertResultSetSize(rows, limit);
+        }
+      }
+      // This LIMIT cannot be expanded by two without overflowing a long.
+      try (ResultSet rows =
+          statement.executeQuery("select time from (" + skipped + ") q limit " + Long.MAX_VALUE)) {
+        assertResultSetSize(rows, 12);
+      }
+    }
   }
 
   @Test
