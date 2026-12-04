@@ -837,6 +837,12 @@ public class DataToolRegressionTest extends AbstractDataTool {
   }
 
   @Test
+  public void testTableCsvMicrosecondTimestampFieldRoundTrip() throws Exception {
+    assertTimestampRoundTrip(
+        1796355197083123L, ZoneOffset.UTC, "us", "2026-12-04T03:33:17.083123Z");
+  }
+
+  @Test
   public void testTableCsvNanosecondTimestampFieldRoundTrip() throws Exception {
     assertTimestampRoundTrip(
         Long.MIN_VALUE + 1, ZoneOffset.UTC, "ns", "1677-09-21T00:12:43.145224193Z");
@@ -925,7 +931,6 @@ public class DataToolRegressionTest extends AbstractDataTool {
 
   @Test
   public void testTableCsvInvalidTimestampFieldFailsFile() throws Exception {
-    mockTimestampFieldImport();
     assertTimestampFieldFailsFile("invalid.csv", "invalid");
     assertTimestampFieldFailsFile("suffix.csv", "2026-12-04T03:33:17.083Zjunk");
     assertTimestampFieldFailsFile(
@@ -933,11 +938,13 @@ public class DataToolRegressionTest extends AbstractDataTool {
   }
 
   private void assertTimestampFieldFailsFile(String name, String value) throws Exception {
+    Map<Long, Object> imported = captureTimestampField(mockTimestampFieldImport());
     Path csv = directory.resolve(name);
     Files.writeString(csv, "time,event_ts\n1,1000\n2," + value + "\n");
     long failures = loadFileFailedNum.sum();
     long successes = loadFileSuccessfulNum.sum();
     assertEquals(1, importTableCsv(csv));
+    assertEquals(1000L, imported.get(1L));
     assertEquals(failures + 1, loadFileFailedNum.sum());
     assertEquals(successes, loadFileSuccessfulNum.sum());
     assertEquals(
