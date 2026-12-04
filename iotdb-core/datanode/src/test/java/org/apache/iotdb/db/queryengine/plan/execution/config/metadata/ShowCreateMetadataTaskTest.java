@@ -128,6 +128,35 @@ public class ShowCreateMetadataTaskTest {
   }
 
   @Test
+  public void testShowCreateTriggerPreservesPartialWildcardPathPattern() throws Exception {
+    PartialPath pathPattern = new PartialPath("root.sg.d*");
+    TriggerInformation triggerInformation =
+        new TriggerInformation(
+            pathPattern,
+            "my-trigger",
+            "org.example.MyTrigger",
+            true,
+            "my-trigger.jar",
+            new HashMap<>(),
+            TriggerEvent.AFTER_INSERT,
+            null,
+            false,
+            null,
+            FailureStrategy.OPTIMISTIC,
+            "md5");
+    String triggerSQL =
+        ShowCreateTriggerTask.getShowCreateTriggerSQL(
+            triggerInformation, "file:///opt/iotdb/trigger/install/my-trigger.jar");
+
+    assertTrue(triggerSQL.contains(" ON root.`sg`.d* AS "));
+    Statement triggerStatement = StatementGenerator.createStatement(triggerSQL, ZoneId.of("UTC"));
+    assertTrue(triggerStatement instanceof CreateTriggerStatement);
+    assertArrayEquals(
+        pathPattern.getNodes(),
+        ((CreateTriggerStatement) triggerStatement).getPathPattern().getNodes());
+  }
+
+  @Test
   public void testShowCreateContinuousQueryKeepsOriginalSql() {
     String sql = "CREATE CQ cq1 BEGIN SELECT s1 INTO t1 FROM root.sg END";
 

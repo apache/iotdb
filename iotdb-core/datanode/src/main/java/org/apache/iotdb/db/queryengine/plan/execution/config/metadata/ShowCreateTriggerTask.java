@@ -19,6 +19,7 @@
 package org.apache.iotdb.db.queryengine.plan.execution.config.metadata;
 
 import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.path.PathPatternUtil;
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
 import org.apache.iotdb.commons.schema.column.ColumnHeaderConstant;
 import org.apache.iotdb.commons.trigger.TriggerInformation;
@@ -136,7 +137,7 @@ public class ShowCreateTriggerTask implements IConfigTask {
       builder
           .append('.')
           .append(
-              "*".equals(node) || "**".equals(node) || (node.startsWith("`") && node.endsWith("`"))
+              PathPatternUtil.hasWildcard(node) || (node.startsWith("`") && node.endsWith("`"))
                   ? node
                   : ShowCreateFunctionTask.quoteTreeIdentifier(node));
     }
