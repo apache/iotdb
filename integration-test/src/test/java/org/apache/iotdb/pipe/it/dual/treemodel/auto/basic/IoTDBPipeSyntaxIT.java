@@ -359,6 +359,73 @@ public class IoTDBPipeSyntaxIT extends AbstractPipeTreeModelSharedClusterIT {
     }
   }
 
+  @Test
+  public void testInvalidSinkPortOnCreateAndAlter() throws Exception {
+    final DataNodeWrapper receiverDataNode = receiverEnv.getDataNodeWrapper(0);
+    final String receiverIp = receiverDataNode.getIp();
+    final int receiverPort = receiverDataNode.getPort();
+
+    try (final SyncConfigNodeIServiceClient client =
+            (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection();
+        final Connection connection = senderEnv.getConnection();
+        final Statement statement = connection.createStatement()) {
+      statement.execute(
+          String.format(
+              "create pipe p1"
+                  + " with source ()"
+                  + " with processor ()"
+                  + " with sink ("
+                  + "'sink'='iotdb-thrift-sink',"
+                  + "'sink.ip'='%s',"
+                  + "'sink.port'='%s',"
+                  + "'sink.batch.enable'='false')",
+              receiverIp, receiverPort));
+
+      assertInvalidSinkPort(
+          statement,
+          String.format(
+              "create pipe p2"
+                  + " with source ()"
+                  + " with processor ()"
+                  + " with sink ("
+                  + "'sink'='iotdb-thrift-sink',"
+                  + "'sink.ip'='%s',"
+                  + "'sink.port'='65536',"
+                  + "'sink.batch.enable'='false')",
+              receiverIp));
+
+      statement.execute("stop pipe p1");
+      assertInvalidSinkPort(
+          statement,
+          String.format(
+              "alter pipe p1 replace sink ("
+                  + "'sink'='iotdb-thrift-sink',"
+                  + "'sink.ip'='%s',"
+                  + "'sink.port'='65536',"
+                  + "'sink.batch.enable'='false')",
+              receiverIp));
+
+      final List<TShowPipeInfo> showPipeResult =
+          client.showPipe(new TShowPipeReq().setUserName(SessionConfig.DEFAULT_USER)).pipeInfoList;
+      showPipeResult.removeIf(pipe -> pipe.getId().startsWith("__consensus"));
+      Assert.assertEquals(1, showPipeResult.size());
+      Assert.assertEquals("p1", showPipeResult.get(0).id);
+      Assert.assertEquals("STOPPED", showPipeResult.get(0).state);
+      Assert.assertTrue(showPipeResult.get(0).pipeConnector.contains("port=" + receiverPort));
+    }
+  }
+
+  private void assertInvalidSinkPort(final Statement statement, final String sql)
+      throws SQLException {
+    try {
+      statement.execute(sql);
+      fail("Expected invalid sink.port to be rejected");
+    } catch (final SQLException failure) {
+      Assert.assertEquals(TSStatusCode.PIPE_ERROR.getStatusCode(), failure.getErrorCode());
+      Assert.assertTrue(failure.getMessage(), failure.getMessage().contains("sink.port"));
+    }
+  }
+
   // Traversal paths, absolute paths and platform-reserved directory names must be rejected.
   @Test
   public void testDirectoryErrors() throws SQLException {
