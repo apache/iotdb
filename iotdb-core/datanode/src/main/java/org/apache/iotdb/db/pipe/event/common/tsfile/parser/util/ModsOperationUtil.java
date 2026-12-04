@@ -328,9 +328,17 @@ public class ModsOperationUtil {
     return merged;
   }
 
+  /**
+   * Marks every modification as processed by moving the cursor past the end.
+   *
+   * <p>The list is deliberately kept: the same page is walked several times (the row retention
+   * pass, the point counts and the decode pass), and a later pass must still see the modifications.
+   * The cursor at the end keeps the lookups that follow O(1) without dropping the data.
+   *
+   * @param modsInfo mods information to update
+   */
   private static void clearModsAndReset(ModsInfo modsInfo) {
-    modsInfo.setMods(Collections.emptyList());
-    modsInfo.setCurrentIndex(0);
+    modsInfo.setCurrentIndex(modsInfo.getMods().size());
   }
 
   /**

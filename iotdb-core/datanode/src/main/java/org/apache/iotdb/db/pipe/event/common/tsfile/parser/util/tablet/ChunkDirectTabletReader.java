@@ -337,7 +337,10 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
   @Override
   protected boolean isCellPresent(final int field, final int row) {
     final AlignedValuePage state = pageStates[field];
+    // A value page may hold fewer values than the time page: the rows behind its value count have
+    // no cell, and must not index the bitmap of the page.
     return !state.empty
+        && row < state.valueCount
         && (!state.hasNulls || AlignedValuePage.isValuePresent(state.nullBitmap, row));
   }
 
@@ -391,7 +394,7 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
 
   private boolean cellSurvives(final int field, final int row, final long time) {
     final AlignedValuePage state = pageStates[field];
-    if (state.empty) {
+    if (state.empty || row >= state.valueCount) {
       return false;
     }
     if (state.hasNulls && !AlignedValuePage.isValuePresent(state.nullBitmap, row)) {

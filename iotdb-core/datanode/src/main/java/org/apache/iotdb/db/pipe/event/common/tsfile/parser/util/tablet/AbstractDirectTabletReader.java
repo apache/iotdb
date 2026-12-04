@@ -146,6 +146,9 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
   protected final void finishPageLoad() {
     resetScanCursors();
     rowDropped = mayDropRows() ? computeRowDropped() : null;
+    // The retention pass advanced the cursors to the end of the page, and the counts below must
+    // see the modifications of the page from its first row again.
+    resetScanCursors();
     if (trackPointCounts) {
       countPagePoints();
     } else {

@@ -74,10 +74,15 @@ public class ModsOperationUtilTest {
     assertTrue(ModsOperationUtil.isDelete(75, modsInfo));
     assertEquals(3, modsInfo.getCurrentIndex());
 
-    // Time 85: after last mod, should return false and clear mods
+    // Time 85: after last mod, should return false and move the cursor past the end; the list is
+    // kept so that a later pass over the same page still sees the modifications
     assertFalse(ModsOperationUtil.isDelete(85, modsInfo));
-    assertTrue(modsInfo.getMods().isEmpty());
-    assertEquals(0, modsInfo.getCurrentIndex());
+    assertEquals(4, modsInfo.getMods().size());
+    assertEquals(4, modsInfo.getCurrentIndex());
+
+    // Rewinding the cursor makes the same modifications visible again
+    modsInfo.setCurrentIndex(0);
+    assertTrue(ModsOperationUtil.isDelete(15, modsInfo));
   }
 
   @Test
@@ -118,8 +123,8 @@ public class ModsOperationUtilTest {
 
     // Time after mod
     assertFalse(ModsOperationUtil.isDelete(25, modsInfo));
-    assertTrue(modsInfo.getMods().isEmpty());
-    assertEquals(0, modsInfo.getCurrentIndex());
+    assertEquals(1, modsInfo.getMods().size());
+    assertEquals(1, modsInfo.getCurrentIndex());
   }
 
   @Test
