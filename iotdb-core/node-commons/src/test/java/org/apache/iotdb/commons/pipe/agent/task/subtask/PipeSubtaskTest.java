@@ -20,7 +20,6 @@ package org.apache.iotdb.commons.pipe.agent.task.subtask;
 
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.pipe.agent.task.execution.PipeSubtaskScheduler;
-import org.apache.iotdb.pipe.api.exception.PipeException;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListeningExecutorService;
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListeningScheduledExecutorService;
@@ -51,6 +50,14 @@ public class PipeSubtaskTest {
   }
 
   @Test
+  public void testFirstExecutionDeadlineCanExpireWithoutFailingStartup() throws Exception {
+    final TestSubtask subtask = new TestSubtask();
+    subtask.prepareForStart();
+
+    Assert.assertFalse(subtask.awaitFirstExecutionUntil(System.nanoTime() - 1));
+  }
+
+  @Test
   public void testFirstExecutionSignalIsResetForEachStart() throws Exception {
     final TestSubtask subtask = new TestSubtask();
     final ExecutorService workerExecutor = Executors.newSingleThreadExecutor();
@@ -58,8 +65,7 @@ public class PipeSubtaskTest {
       for (int startCount = 0; startCount < 2; startCount++) {
         subtask.prepareForStart();
         subtask.allowSubmittingSelf();
-        Assert.assertThrows(
-            PipeException.class, () -> subtask.awaitFirstExecution(1, TimeUnit.MILLISECONDS));
+        Assert.assertFalse(subtask.awaitFirstExecution(1, TimeUnit.MILLISECONDS));
         subtask.scheduleOneExecution();
 
         final Future<Boolean> execution = workerExecutor.submit(subtask);
@@ -96,8 +102,7 @@ public class PipeSubtaskTest {
       allowQueuedWorkerToRun.countDown();
 
       Assert.assertFalse(queuedExecution.get(1, TimeUnit.SECONDS));
-      Assert.assertThrows(
-          PipeException.class, () -> subtask.awaitFirstExecution(1, TimeUnit.MILLISECONDS));
+      Assert.assertFalse(subtask.awaitFirstExecution(1, TimeUnit.MILLISECONDS));
 
       subtask.allowSubmittingSelf();
       subtask.scheduleOneExecution();

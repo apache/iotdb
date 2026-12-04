@@ -60,6 +60,12 @@ public class SubscriptionTaskSinkStage extends PipeTaskSinkStage {
   }
 
   @Override
+  public void awaitFirstExecutionUntil(final long deadlineNanos) {
+    SubscriptionSinkSubtaskManager.instance()
+        .awaitFirstExecutionUntil(sinkSubtaskId, deadlineNanos);
+  }
+
+  @Override
   public void stopSubtask() throws PipeException {
     SubscriptionSinkSubtaskManager.instance().stop(sinkSubtaskId);
   }

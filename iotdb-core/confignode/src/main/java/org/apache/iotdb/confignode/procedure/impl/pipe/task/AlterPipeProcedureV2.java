@@ -117,23 +117,23 @@ public class AlterPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     // We should execute checkBeforeAlterPipe before checking the pipe plugin. This method will
     // update the alterPipeRequest based on the alterPipeRequest and existing pipe metadata.
     final boolean checkSource =
-        new PipeParameters(alterPipeRequest.getExtractorAttributes())
-            .hasAnyAttributes(
-                PipeSourceConstant.EXTRACTOR_IOTDB_USER_KEY,
-                PipeSourceConstant.SOURCE_IOTDB_USER_KEY,
-                PipeSourceConstant.EXTRACTOR_IOTDB_USERNAME_KEY,
-                PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY,
-                PipeSourceConstant.EXTRACTOR_IOTDB_PASSWORD_KEY,
-                PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY);
+        hasAnyAttributeAfterKeyNormalization(
+            alterPipeRequest.getExtractorAttributes(),
+            PipeSourceConstant.EXTRACTOR_IOTDB_USER_KEY,
+            PipeSourceConstant.SOURCE_IOTDB_USER_KEY,
+            PipeSourceConstant.EXTRACTOR_IOTDB_USERNAME_KEY,
+            PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY,
+            PipeSourceConstant.EXTRACTOR_IOTDB_PASSWORD_KEY,
+            PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY);
     final boolean checkSink =
-        new PipeParameters(alterPipeRequest.getConnectorAttributes())
-            .hasAnyAttributes(
-                PipeSinkConstant.CONNECTOR_IOTDB_USER_KEY,
-                PipeSinkConstant.SINK_IOTDB_USER_KEY,
-                PipeSinkConstant.CONNECTOR_IOTDB_USERNAME_KEY,
-                PipeSinkConstant.SINK_IOTDB_USERNAME_KEY,
-                PipeSinkConstant.CONNECTOR_IOTDB_PASSWORD_KEY,
-                PipeSinkConstant.SINK_IOTDB_PASSWORD_KEY);
+        hasAnyAttributeAfterKeyNormalization(
+            alterPipeRequest.getConnectorAttributes(),
+            PipeSinkConstant.CONNECTOR_IOTDB_USER_KEY,
+            PipeSinkConstant.SINK_IOTDB_USER_KEY,
+            PipeSinkConstant.CONNECTOR_IOTDB_USERNAME_KEY,
+            PipeSinkConstant.SINK_IOTDB_USERNAME_KEY,
+            PipeSinkConstant.CONNECTOR_IOTDB_PASSWORD_KEY,
+            PipeSinkConstant.SINK_IOTDB_PASSWORD_KEY);
 
     pipeTaskInfo.get().checkAndUpdateRequestBeforeAlterPipe(alterPipeRequest);
 
@@ -156,6 +156,26 @@ public class AlterPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
             alterPipeRequest.getConnectorAttributes());
 
     return true;
+  }
+
+  private static boolean hasAnyAttributeAfterKeyNormalization(
+      final Map<String, String> attributes, final String... normalizedKeys) {
+    if (attributes == null || attributes.isEmpty()) {
+      return false;
+    }
+    for (final String attributeKey : attributes.keySet()) {
+      if (attributeKey == null) {
+        continue;
+      }
+      final String trimmedKey = attributeKey.trim();
+      for (final String normalizedKey : normalizedKeys) {
+        if (trimmedKey.equalsIgnoreCase(normalizedKey)
+            || trimmedKey.equalsIgnoreCase(PipeParameters.KeyReducer.reduce(normalizedKey))) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   @Override

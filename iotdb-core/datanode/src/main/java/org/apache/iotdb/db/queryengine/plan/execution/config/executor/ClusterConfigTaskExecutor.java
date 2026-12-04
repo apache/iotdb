@@ -2336,14 +2336,15 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       return future;
     }
 
-    final PipeParameters sourcePipeParameters =
-        PipePluginAgent.normalizeSourceParameters(
-            new PipeParameters(createPipeStatement.getSourceAttributes()));
+    final PipeParameters sourcePipeParameters;
     final PipeParameters sinkPipeParameters =
         new PipeParameters(createPipeStatement.getSinkAttributes());
 
     // Validate pipe plugin before creation
     try {
+      sourcePipeParameters =
+          PipePluginAgent.normalizeSourceParameters(
+              new PipeParameters(createPipeStatement.getSourceAttributes()));
       if (isDoubleLivingPipe(sourcePipeParameters)) {
         validateDoubleLivingPipeParameters(sourcePipeParameters);
         validatePipePlugin(

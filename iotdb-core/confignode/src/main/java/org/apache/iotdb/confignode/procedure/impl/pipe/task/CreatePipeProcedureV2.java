@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.consensus.ConsensusGroupId;
 import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.RecoverProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.SimpleProgressIndex;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
@@ -168,6 +169,15 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     LOGGER.info(
         ProcedureMessages.CREATEPIPEPROCEDUREV2_EXECUTEFROMVALIDATETASK,
         createPipeRequest.getPipeName());
+
+    createPipeRequest.setExtractorAttributes(
+        PipePluginAgent.normalizeSourceParameters(
+                new PipeParameters(createPipeRequest.getExtractorAttributes()))
+            .getAttribute());
+    createPipeRequest.setConnectorAttributes(
+        PipePluginAgent.normalizeSinkParameters(
+                new PipeParameters(createPipeRequest.getConnectorAttributes()))
+            .getAttribute());
 
     final PipeManager pipeManager = env.getConfigManager().getPipeManager();
     pipeManager

@@ -91,6 +91,8 @@ public abstract class PipeTaskStage {
 
   protected abstract void startSubtask() throws PipeException;
 
+  public void awaitFirstExecutionUntil(final long deadlineNanos) {}
+
   /**
    * Stop a {@link PipeTaskStage}.
    *

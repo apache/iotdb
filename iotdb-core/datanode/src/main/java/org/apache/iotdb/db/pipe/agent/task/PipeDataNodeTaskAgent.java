@@ -216,6 +216,8 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
         CommonDescriptor.getInstance().getConfig().getDnConnectionTimeoutInMS() * 2L / 3)) {
       return null;
     }
+    final PipeTaskStartupWaitContext startupWaitContext = beginPipeTaskStartupWait();
+    final List<TPushPipeMetaRespExceptionMessage> exceptionMessages;
     try {
       // Reconciliation and alter-progress reuse need one complete view under the same write lock.
       // Resolve replacements using the keeper's name/visibility identity, including new versions
@@ -243,10 +245,12 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
           fullPipeMetaList.add(localMeta);
         }
       }
-      return handlePipeMetaChangesInternal(fullPipeMetaList);
+      exceptionMessages = handlePipeMetaChangesInternal(fullPipeMetaList);
     } finally {
+      endPipeTaskStartupWait(startupWaitContext);
       releaseWriteLock();
     }
+    return awaitFirstExecutionAfterMetaChanges(startupWaitContext, exceptionMessages);
   }
 
   @Override
