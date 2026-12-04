@@ -22,8 +22,11 @@ package org.apache.iotdb.db.pipe.receiver.protocol.airgap;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.receiver.IoTDBReceiver;
+import org.apache.iotdb.commons.pipe.sink.payload.airgap.AirGapPseudoTPipeTransferRequest;
 import org.apache.iotdb.commons.pipe.sink.payload.airgap.AirGapUdpProtocol;
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferSliceReqBuilder;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.IoTDBSinkRequestVersion;
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferPipeReceiverRuntimeInfoCleanupReq;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.receiver.protocol.thrift.IoTDBDataNodeReceiverAgent;
 import org.apache.iotdb.db.protocol.session.ClientSession;
@@ -60,6 +63,80 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.CRC32;
 
 public class IoTDBAirGapReceiverAgentTest {
+
+  @Test
+  public void testUdpSliceVersionUsesVersion1Receiver() throws Exception {
+    final TrackingIoTDBDataNodeReceiverAgent receiverAgent =
+        new TrackingIoTDBDataNodeReceiverAgent();
+    final String receiverKey = "udp-version-" + UUID.randomUUID();
+
+    try {
+      final TPipeTransferReq originalRequest =
+          PipeTransferPipeReceiverRuntimeInfoCleanupReq.toTPipeTransferReq(receiverKey, 1);
+      final long orderId = 0x0000000200000001L;
+      final int sliceBodySizeLimit = (originalRequest.body.limit() + 1) / 2;
+      final int sliceCount =
+          PipeTransferSliceReqBuilder.getSliceCount(originalRequest, sliceBodySizeLimit);
+      final TPipeTransferResp firstSliceResponse =
+          receiverAgent.receive(
+              receiverKey,
+              toUdpRequest(
+                  PipeTransferSliceReqBuilder.buildSliceReq(
+                      originalRequest, orderId, 0, sliceCount, sliceBodySizeLimit)));
+      Assert.assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(), firstSliceResponse.getStatus().getCode());
+      final IoTDBReceiver receiverAfterFirstSlice = receiverAgent.getCurrentReceiver();
+      Assert.assertEquals(IoTDBSinkRequestVersion.VERSION_1, receiverAfterFirstSlice.getVersion());
+
+      final TPipeTransferResp secondSliceResponse =
+          receiverAgent.receive(
+              receiverKey,
+              toUdpRequest(
+                  PipeTransferSliceReqBuilder.buildSliceReq(
+                      originalRequest, orderId, 1, sliceCount, sliceBodySizeLimit)));
+      Assert.assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(), secondSliceResponse.getStatus().getCode());
+      Assert.assertSame(receiverAfterFirstSlice, receiverAgent.getCurrentReceiver());
+      Assert.assertEquals(0, receiverAgent.getReceiverRemovalCount());
+    } finally {
+      receiverAgent.handleClientExit(receiverKey);
+    }
+  }
+
+  private static class TrackingIoTDBDataNodeReceiverAgent extends IoTDBDataNodeReceiverAgent {
+
+    private IoTDBReceiver currentReceiver;
+    private int receiverRemovalCount;
+
+    @Override
+    protected IoTDBReceiver getReceiverWithSpecifiedClient(final String key) {
+      currentReceiver = super.getReceiverWithSpecifiedClient(key);
+      return currentReceiver;
+    }
+
+    @Override
+    protected void removeReceiverWithSpecifiedClient(final String key) {
+      receiverRemovalCount++;
+      super.removeReceiverWithSpecifiedClient(key);
+    }
+
+    private IoTDBReceiver getCurrentReceiver() {
+      return currentReceiver;
+    }
+
+    private int getReceiverRemovalCount() {
+      return receiverRemovalCount;
+    }
+  }
+
+  private static AirGapPseudoTPipeTransferRequest toUdpRequest(final TPipeTransferReq request) {
+    final AirGapPseudoTPipeTransferRequest udpRequest = new AirGapPseudoTPipeTransferRequest();
+    udpRequest.setUdp(true);
+    udpRequest.setVersion(request.getVersion());
+    udpRequest.setType(request.getType());
+    udpRequest.setBody(request.body.duplicate());
+    return udpRequest;
+  }
 
   @Test(timeout = 150_000)
   public void testUdpSocketIsDrainedWhileRequestHandlingIsBlocked() throws Exception {
