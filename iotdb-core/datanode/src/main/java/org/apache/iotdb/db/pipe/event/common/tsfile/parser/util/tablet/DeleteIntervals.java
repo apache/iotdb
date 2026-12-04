@@ -17,7 +17,7 @@
  * under the License.
  */
 
-package org.apache.iotdb.db.pipe.event.common.tsfile.parser.table;
+package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet;
 
 import org.apache.tsfile.read.common.TimeRange;
 
@@ -31,12 +31,12 @@ import java.util.List;
  * so the cursor only moves forward and every query starts from it, which makes the lookup of a row
  * and the check whether a whole page is deleted O(1) amortized.
  */
-final class TableDeleteIntervals {
+final class DeleteIntervals {
 
   private final List<TimeRange> intervals;
   private int cursor;
 
-  TableDeleteIntervals(final List<TimeRange> intervals) {
+  DeleteIntervals(final List<TimeRange> intervals) {
     this.intervals = sortedAndMerged(intervals);
   }
 
@@ -73,6 +73,14 @@ final class TableDeleteIntervals {
 
   boolean isEmpty() {
     return intervals == null || intervals.isEmpty();
+  }
+
+  /**
+   * Rewinds the forward cursor, so that another pass over the rows of a page (the retention pass
+   * before the decode, for instance) can start from its first row again.
+   */
+  void reset() {
+    cursor = 0;
   }
 
   /** Whether a single interval covers the whole page. */

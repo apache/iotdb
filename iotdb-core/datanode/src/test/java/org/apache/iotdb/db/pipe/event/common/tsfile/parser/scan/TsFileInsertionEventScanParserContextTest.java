@@ -20,21 +20,20 @@
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.scan;
 
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.TabletPageReader;
 import org.apache.iotdb.db.utils.TestFileEncryptionParameterProvider;
 
 import org.apache.tsfile.encrypt.EncryptParameter;
 import org.apache.tsfile.enums.TSDataType;
-import org.apache.tsfile.file.header.ChunkHeader;
 import org.apache.tsfile.file.metadata.AbstractAlignedChunkMetadata;
 import org.apache.tsfile.file.metadata.ChunkMetadata;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.read.TsFileSequenceReader;
-import org.apache.tsfile.read.common.BatchData;
 import org.apache.tsfile.read.common.Chunk;
-import org.apache.tsfile.read.reader.IChunkReader;
 import org.apache.tsfile.write.chunk.AlignedChunkWriterImpl;
+import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.apache.tsfile.write.writer.TsFileIOWriter;
 import org.junit.After;
@@ -93,26 +92,26 @@ public class TsFileInsertionEventScanParserContextTest {
     assertConstructorFailureCanRetry(true);
   }
 
-  private void assertConstructorFailureCanRetry(boolean multiPage) throws Exception {
+  private void assertConstructorFailureCanRetry(final boolean multiPage) throws Exception {
     TsFileInsertionEventScanParser parser =
         mock(TsFileInsertionEventScanParser.class, CALLS_REAL_METHODS);
     List<Chunk> chunks = readChunks(multiPage);
     try {
       Chunk time = chunks.get(0);
       Chunk originalValue = chunks.get(1);
-      ChunkHeader valueHeader = spy(originalValue.getHeader());
       Chunk value =
-          new Chunk(
-              valueHeader,
-              originalValue.getData().duplicate(),
-              originalValue.getDeleteIntervalList(),
-              originalValue.getChunkStatistic(),
-              originalValue.getEncryptParam());
+          spy(
+              new Chunk(
+                  originalValue.getHeader(),
+                  originalValue.getData().duplicate(),
+                  originalValue.getDeleteIntervalList(),
+                  originalValue.getChunkStatistic(),
+                  originalValue.getEncryptParam()));
       chunks.set(1, value);
       originalValue.close();
       AtomicBoolean fail = new AtomicBoolean(true);
       PipeRuntimeOutOfMemoryCriticalException expected =
-          new PipeRuntimeOutOfMemoryCriticalException("test constructor memory pressure");
+          new PipeRuntimeOutOfMemoryCriticalException("test retaining memory pressure");
       Answer<Object> failOnce =
           call -> {
             if (fail.getAndSet(false)) {
@@ -120,46 +119,50 @@ public class TsFileInsertionEventScanParserContextTest {
             }
             return call.callRealMethod();
           };
-      if (multiPage) {
-        doAnswer(failOnce).when(valueHeader).calculateDecoderForNonTimeChunk();
-      } else {
-        doAnswer(failOnce).when(valueHeader).getEncodingType();
-      }
+      doAnswer(failOnce).when(value).getData();
       assertSame(
           expected,
           assertThrows(
               PipeRuntimeOutOfMemoryCriticalException.class,
-              () -> {
-                try (IChunkReader ignored =
-                    parser.createAlignedChunkReader(
-                        time,
-                        Collections.singletonList(value),
-                        multiPage,
-                        Collections.emptyList())) {
-                  // Unexpected success must not leak a reader while reporting the assertion.
-                }
-              }));
+              () ->
+                  parser.createAlignedReader(
+                      time,
+                      Collections.singletonList(value),
+                      Collections.singletonList(TSDataType.INT64),
+                      Collections.emptyList(),
+                      Long.MIN_VALUE,
+                      Long.MAX_VALUE,
+                      false,
+                      false)));
       assertFalse(time.getEncryptParam().isDestroyed());
       assertFalse(value.getEncryptParam().isDestroyed());
       assertEquals(0, time.getData().position());
       assertEquals(0, value.getData().position());
 
-      try (IChunkReader reader =
-          parser.createAlignedChunkReader(
-              time, Collections.singletonList(value), multiPage, Collections.emptyList())) {
+      try (TabletPageReader reader =
+          parser.createAlignedReader(
+              time,
+              Collections.singletonList(value),
+              Collections.singletonList(TSDataType.INT64),
+              Collections.emptyList(),
+              Long.MIN_VALUE,
+              Long.MAX_VALUE,
+              false,
+              false)) {
         // Once construction succeeds, the pending group can release its original value chunks.
         value.close();
-        int row = 0;
-        while (reader.hasNextSatisfiedPage()) {
-          BatchData data = reader.nextPageData();
-          while (data.hasCurrent()) {
-            assertEquals(row, data.currentTime());
-            assertEquals(row * 10L, data.getVector()[0].getLong());
-            row++;
-            data.next();
+        final Tablet tablet = new Tablet(DEVICE.toString(), Collections.singletonList(SCHEMA), 20);
+        while (reader.hasNextPage()) {
+          reader.loadNextPage();
+          while (reader.hasCurrentRow()) {
+            reader.fillTablet(tablet, tablet.getMaxRowNumber() - tablet.getRowSize());
           }
         }
-        assertEquals(20, row);
+        assertEquals(20, tablet.getRowSize());
+        for (int row = 0; row < 20; row++) {
+          assertEquals(row, tablet.getTimestamps()[row]);
+          assertEquals(row * 10L, ((long[]) tablet.getValues()[0])[row]);
+        }
       }
       assertFalse(time.getEncryptParam().isDestroyed());
     } finally {
@@ -181,11 +184,15 @@ public class TsFileInsertionEventScanParserContextTest {
           assertThrows(
               IllegalStateException.class,
               () ->
-                  parser.createAlignedChunkReader(
+                  parser.createAlignedReader(
                       chunks.get(0),
                       Arrays.asList(chunks.get(1), broken),
+                      Collections.singletonList(TSDataType.INT64),
+                      Collections.emptyList(),
+                      Long.MIN_VALUE,
+                      Long.MAX_VALUE,
                       false,
-                      Collections.emptyList())));
+                      false)));
       for (Chunk chunk : chunks) {
         assertFalse(chunk.getEncryptParam().isDestroyed());
       }

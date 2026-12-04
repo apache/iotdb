@@ -28,6 +28,7 @@ import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils.TabletStringInternPool;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.ChunkDirectTabletReader;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
@@ -69,7 +70,7 @@ import java.util.function.Predicate;
  * <p>The iterator only drives the traversal: it walks the table schemas, the devices and the chunk
  * groups, reserves the memory of the chunks and of the decoded pages, and creates a tablet whenever
  * the table, the device or the chunk group changes. Reading the pages and filling the tablets is
- * delegated to {@link TableChunkDirectTabletReader}.
+ * delegated to {@link ChunkDirectTabletReader}.
  */
 public class TsFileInsertionEventTableParserTabletIterator
     implements Iterator<Tablet>, AutoCloseable {
@@ -98,7 +99,7 @@ public class TsFileInsertionEventTableParserTabletIterator
   private final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications;
 
   // Reads the pages of the current chunk group and decodes them straight into the tablet arrays
-  private TableChunkDirectTabletReader directReader;
+  private ChunkDirectTabletReader directReader;
 
   // The time that the last tablet took to be produced, reported as the cost of one tablet
   private long lastTabletBuildTimeNanos = -1;
@@ -437,8 +438,7 @@ public class TsFileInsertionEventTableParserTabletIterator
         pendingTablet = tablet;
         // The device id columns are identical for all the rows of the tablet, so they are filled
         // once instead of row by row
-        TableChunkDirectTabletReader.fillDeviceIdColumns(
-            deviceID, tablet, dataTypeList, deviceIdSize);
+        ChunkDirectTabletReader.fillDeviceIdColumns(deviceID, tablet, dataTypeList, deviceIdSize);
       }
 
       final int capacity = tablet.getMaxRowNumber() - tablet.getRowSize();
@@ -576,7 +576,7 @@ public class TsFileInsertionEventTableParserTabletIterator
     final long maxReaderChunkSize =
         Math.max(0L, PipeConfig.getInstance().getPipeMaxReaderChunkSize());
     // The decoded time page is held next to the value pages, so it is part of the page budget
-    long estimatedPageBytes = TableChunkDirectTabletReader.estimatePageBytes(timeChunk);
+    long estimatedPageBytes = ChunkDirectTabletReader.estimatePageBytes(timeChunk);
     try {
       for (; offset < fieldSchemaList.size(); ++offset) {
         final IMeasurementSchema schema = fieldSchemaList.get(offset);
@@ -607,7 +607,7 @@ public class TsFileInsertionEventTableParserTabletIterator
           chunk = reader.readMemChunk((ChunkMetadata) metadata);
         }
         final long chunkBytes = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk);
-        final long pageBytes = TableChunkDirectTabletReader.estimatePageBytes(chunk);
+        final long pageBytes = ChunkDirectTabletReader.estimatePageBytes(chunk);
         if (hasSelectedNonNullChunk
             && isOverReaderChunkSize(
                 size + chunkBytes, estimatedPageBytes + pageBytes, maxReaderChunkSize)) {
@@ -703,7 +703,7 @@ public class TsFileInsertionEventTableParserTabletIterator
       // The reader prunes the pages that do not overlap the time range before decompressing them,
       // and decodes the pages that are kept straight into the tablet arrays
       this.directReader =
-          new TableChunkDirectTabletReader(
+          new ChunkDirectTabletReader(
               retainedTimeChunk,
               valueChunkList,
               new ArrayList<>(dataTypeList.subList(deviceIdSize, dataTypeList.size())),
@@ -712,7 +712,9 @@ public class TsFileInsertionEventTableParserTabletIterator
               endTime,
               hasMods,
               modsInfoList,
-              timeModsInfo);
+              timeModsInfo,
+              ChunkDirectTabletReader.RowRetention.KEEP_ALL_NULL_ROWS,
+              false);
     } catch (final RuntimeException | Error failure) {
       // The subset is not owned by a reader yet: a column type that a tablet cannot hold, or a
       // failure while the modifications are prepared, must not abandon the chunk buffers that the
@@ -795,7 +797,7 @@ public class TsFileInsertionEventTableParserTabletIterator
   }
 
   private void closeDirectReader() {
-    final TableChunkDirectTabletReader previous = directReader;
+    final ChunkDirectTabletReader previous = directReader;
     directReader = null;
     if (previous != null) {
       previous.close();

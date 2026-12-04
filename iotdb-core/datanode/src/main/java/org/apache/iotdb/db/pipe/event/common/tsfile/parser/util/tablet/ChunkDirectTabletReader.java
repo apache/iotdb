@@ -17,7 +17,7 @@
  * under the License.
  */
 
-package org.apache.iotdb.db.pipe.event.common.tsfile.parser.table;
+package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet;
 
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
@@ -44,8 +44,12 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Reads the pages of an aligned chunk group of a table-model TsFile and decodes them straight into
- * the typed arrays of a {@link Tablet}.
+ * Reads the pages of an aligned chunk group of a TsFile and decodes them straight into the typed
+ * arrays of a {@link Tablet}.
+ *
+ * <p>It serves both models: the table model reads a chunk group whose tag columns are filled once
+ * per tablet, while the tree model reads one of the aligned chunk groups of a device, where the
+ * measurement columns are the only value columns and a row exists only if one of them survives.
  *
  * <p>Unlike a plain chunk reader, no {@code TsBlock} is materialized in between: the page body is
  * decompressed into one buffer, the null bitmap of the page is read from its head, and every value
@@ -57,12 +61,29 @@ import java.util.List;
  * into the null marks of the tablet, so that the iterator that drives it only has to decide which
  * tablet to create.
  */
-final class TableChunkDirectTabletReader implements AutoCloseable {
+public final class ChunkDirectTabletReader implements TabletPageReader {
+
+  /** How the reader decides whether a row of the page belongs to the tablet. */
+  public enum RowRetention {
+    /**
+     * Keep a row whose cells are all null, as a table query does: the row of a table is defined by
+     * its timestamp and its tags.
+     */
+    KEEP_ALL_NULL_ROWS,
+    /**
+     * Drop a row without a single surviving cell, as the tree model does: a row exists only if at
+     * least one measurement has a value that is neither null nor deleted.
+     */
+    DROP_ROWS_WITHOUT_KEPT_CELL
+  }
+
+  private final RowRetention rowRetention;
+  private final boolean trackPointCounts;
 
   private final Chunk timeChunk;
   private final List<Chunk> valueChunks;
   private final List<TSDataType> fieldDataTypes;
-  private final TableColumnKind[] columnKinds;
+  private final ColumnKind[] columnKinds;
   private final int fieldCount;
   private final int deviceIdSize;
 
@@ -73,10 +94,10 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
   private final ChunkHeader[] valueChunkHeaders;
   private final EncryptParameter encryptParam;
   private final boolean singlePageChunk;
-  private final TableDeleteIntervals timeTableDeleteIntervals;
-  private final TableDeleteIntervals[] valueTableDeleteIntervals;
+  private final DeleteIntervals timeDeleteIntervals;
+  private final DeleteIntervals[] valueDeleteIntervals;
 
-  private final TableValuePage[] pageStates;
+  private final AlignedValuePage[] pageStates;
   private final PageHeader[] valuePageHeaders;
 
   /** The decoded times of the current page. It starts empty and is grown by the first page. */
@@ -88,11 +109,24 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
   private long currentPageRamBytes;
   private int pageIndex;
 
+  /**
+   * The rows of the current page that are dropped by {@link
+   * RowRetention#DROP_ROWS_WITHOUT_KEPT_CELL}, or null when every row of the page is kept.
+   */
+  private boolean[] rowDropped;
+
+  /**
+   * The present values of the current page per column, only tracked when the caller asks for it.
+   */
+  private long[] parsedCounts;
+
+  private long[] expectedCounts;
+
   private final boolean hasMods;
   private final List<ModsOperationUtil.ModsInfo> modsInfoList;
   private final ModsOperationUtil.ModsInfo timeModsInfo;
 
-  TableChunkDirectTabletReader(
+  public ChunkDirectTabletReader(
       final Chunk timeChunk,
       final List<Chunk> valueChunks,
       final List<TSDataType> fieldDataTypes,
@@ -101,7 +135,9 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
       final long endTime,
       final boolean hasMods,
       final List<ModsOperationUtil.ModsInfo> modsInfoList,
-      final ModsOperationUtil.ModsInfo timeModsInfo) {
+      final ModsOperationUtil.ModsInfo timeModsInfo,
+      final RowRetention rowRetention,
+      final boolean trackPointCounts) {
     this.timeChunk = timeChunk;
     this.valueChunks = valueChunks;
     this.fieldDataTypes = fieldDataTypes;
@@ -112,51 +148,88 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
     this.hasMods = hasMods;
     this.modsInfoList = modsInfoList;
     this.timeModsInfo = timeModsInfo;
+    this.rowRetention = rowRetention;
+    this.trackPointCounts = trackPointCounts;
 
     this.timeChunkHeader = timeChunk.getHeader();
     this.singlePageChunk =
         (timeChunkHeader.getChunkType() & 0x3F) == MetaMarker.ONLY_ONE_PAGE_CHUNK_HEADER;
     this.encryptParam = timeChunk.getEncryptParam();
-    this.timeTableDeleteIntervals = new TableDeleteIntervals(timeChunk.getDeleteIntervalList());
+    this.timeDeleteIntervals = new DeleteIntervals(timeChunk.getDeleteIntervalList());
 
     this.valueChunkHeaders = new ChunkHeader[fieldCount];
-    this.valueTableDeleteIntervals = new TableDeleteIntervals[fieldCount];
-    this.pageStates = new TableValuePage[fieldCount];
+    this.valueDeleteIntervals = new DeleteIntervals[fieldCount];
+    this.pageStates = new AlignedValuePage[fieldCount];
     this.valuePageHeaders = new PageHeader[fieldCount];
-    this.columnKinds = new TableColumnKind[fieldCount];
+    this.columnKinds = new ColumnKind[fieldCount];
     for (int i = 0; i < fieldCount; ++i) {
       final Chunk valueChunk = valueChunks.get(i);
       valueChunkHeaders[i] = valueChunk == null ? null : valueChunk.getHeader();
-      valueTableDeleteIntervals[i] =
-          new TableDeleteIntervals(valueChunk == null ? null : valueChunk.getDeleteIntervalList());
-      pageStates[i] = new TableValuePage();
-      columnKinds[i] = TableColumnKind.of(fieldDataTypes.get(i));
+      valueDeleteIntervals[i] =
+          new DeleteIntervals(valueChunk == null ? null : valueChunk.getDeleteIntervalList());
+      pageStates[i] = new AlignedValuePage();
+      columnKinds[i] = ColumnKind.of(fieldDataTypes.get(i));
     }
   }
 
   /** Whether the current page still has a row that is not parsed. */
-  boolean hasCurrentRow() {
+  public boolean hasCurrentRow() {
     return cursor < endRow;
   }
 
   /** The number of rows of the current page that are not parsed. */
-  int remainingRows() {
+  public int remainingRows() {
     return endRow - cursor;
   }
 
   /** The memory the decoded pages of the current page group occupy. */
-  long currentPageRamBytes() {
+  public long currentPageRamBytes() {
     return currentPageRamBytes;
+  }
+
+  @Override
+  public boolean hasNextPage() {
+    return timeChunk.getData().hasRemaining();
+  }
+
+  @Override
+  public long peekNextPageBytes() {
+    final ByteBuffer timeBuffer = timeChunk.getData().duplicate();
+    if (!timeBuffer.hasRemaining()) {
+      return 0L;
+    }
+    long bytes = 0L;
+    final PageHeader timePageHeader =
+        singlePageChunk
+            ? PageHeader.deserializeFrom(timeBuffer, timeChunk.getChunkStatistic())
+            : PageHeader.deserializeFrom(timeBuffer, timeChunkHeader.getDataType());
+    bytes += timePageHeader.getUncompressedSize();
+    for (int i = 0; i < fieldCount; ++i) {
+      final Chunk valueChunk = valueChunks.get(i);
+      if (valueChunk == null) {
+        continue;
+      }
+      final ByteBuffer valueBuffer = valueChunk.getData().duplicate();
+      if (!valueBuffer.hasRemaining()) {
+        continue;
+      }
+      final PageHeader valuePageHeader =
+          (valueChunkHeaders[i].getChunkType() & 0x3F) == MetaMarker.ONLY_ONE_PAGE_CHUNK_HEADER
+              ? PageHeader.deserializeFrom(valueBuffer, valueChunk.getChunkStatistic())
+              : PageHeader.deserializeFrom(valueBuffer, valueChunkHeaders[i].getDataType());
+      bytes += valuePageHeader.getUncompressedSize();
+    }
+    return bytes;
   }
 
   /**
    * The uncompressed size of the variable length values of the current page, which is used to
    * estimate the memory cost of the tablet that will be built from it.
    */
-  long binaryValueBytes() {
+  public long binaryValueBytes() {
     long bytes = 0;
     for (int i = 0; i < fieldCount; ++i) {
-      if (columnKinds[i] == TableColumnKind.BINARY) {
+      if (columnKinds[i] == ColumnKind.BINARY) {
         bytes += pageStates[i].valueBytes;
       }
     }
@@ -164,7 +237,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
   }
 
   /** The number of rows the current page holds, whatever the time range of the parser is. */
-  int pageRowCount() {
+  public int pageRowCount() {
     return pageRowCount;
   }
 
@@ -173,7 +246,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
    * its first page. The page is not decompressed and the data of the chunk is not consumed, so the
    * estimate costs one header parse per column.
    */
-  static long estimatePageBytes(final Chunk chunk) {
+  public static long estimatePageBytes(final Chunk chunk) {
     final ByteBuffer buffer = chunk.getData().duplicate();
     buffer.rewind();
     if (!buffer.hasRemaining()) {
@@ -216,7 +289,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
    *
    * @return whether such a page exists
    */
-  boolean loadNextPage() throws IOException {
+  public boolean loadNextPage() throws IOException {
     final ByteBuffer timeBuffer = timeChunk.getData();
     while (timeBuffer.hasRemaining()) {
       final int currentPageIndex = pageIndex++;
@@ -270,7 +343,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
 
       long ramBytes = (long) pageRowCount * Long.BYTES;
       for (int i = 0; i < fieldCount; ++i) {
-        final TableValuePage state = pageStates[i];
+        final AlignedValuePage state = pageStates[i];
         final PageHeader valuePageHeader = valuePageHeaders[i];
         final Chunk valueChunk = valueChunks.get(i);
         if (valuePageHeader == null
@@ -290,7 +363,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
           state.setEmpty();
           continue;
         }
-        if (isPageDeleted(valuePageHeader, valueTableDeleteIntervals[i])) {
+        if (isPageDeleted(valuePageHeader, valueDeleteIntervals[i])) {
           valueChunk
               .getData()
               .position(valueChunk.getData().position() + valuePageHeader.getCompressedSize());
@@ -316,6 +389,19 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
       cursor = from;
       endRow = to;
       currentPageRamBytes = ramBytes;
+      // The retention pass and the point count both walk the delete intervals and the
+      // modifications of the page from its first row, so the cursors they leave must not be seen by
+      // the decoding pass that follows.
+      resetScanCursors();
+      rowDropped =
+          rowRetention == RowRetention.DROP_ROWS_WITHOUT_KEPT_CELL ? computeRowDropped() : null;
+      if (trackPointCounts) {
+        countPagePoints();
+      } else {
+        parsedCounts = null;
+        expectedCounts = null;
+      }
+      resetScanCursors();
       return true;
     }
 
@@ -326,14 +412,15 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
   /**
    * Decodes the rows of the current page into the given tablet, starting at its current row.
    *
-   * <p>The rows that are deleted as a whole, which are the rows in the deleted intervals of the
-   * time column or in a modification that affects every measurement, are skipped, because a query
-   * on the TsFile does not return them either. The rows that only lose some of their cells are
-   * kept, with the deleted cells marked null.
+   * <p>The rows that do not belong to the tablet as a whole, which are the rows in the deleted
+   * intervals of the time column, in a modification that affects every measurement, or - for the
+   * tree model - without a single surviving cell, are skipped, because a query on the TsFile does
+   * not return them either. The rows that only lose some of their cells are kept, with the deleted
+   * cells marked null.
    *
    * @param maxRows the number of rows the tablet can still hold
    */
-  void fillTablet(final Tablet tablet, final int maxRows) {
+  public void fillTablet(final Tablet tablet, final int maxRows) {
     if (!hasRowDeletions()) {
       final int count = Math.min(endRow - cursor, maxRows);
       if (count <= 0) {
@@ -344,9 +431,9 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
       return;
     }
 
-    // The deleted rows break the page into segments of consecutive rows that are kept, and each
+    // The dropped rows break the page into segments of consecutive rows that are kept, and each
     // segment is still filled with one sequential decode per column. The decoders of the columns
-    // are advanced over the deleted rows, which are not written to the tablet at all.
+    // are advanced over the dropped rows, which are not written to the tablet at all.
     int remainingRows = maxRows;
     while (cursor < endRow && remainingRows > 0) {
       final int segmentStart = nextKeptRow(cursor);
@@ -364,34 +451,163 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
     }
   }
 
-  /** Whether the time column deletes the rows as a whole. */
+  /** Whether some row of the current page must not be written to the tablet. */
   private boolean hasRowDeletions() {
-    return !timeTableDeleteIntervals.isEmpty()
+    return rowDropped != null || hasTimeRowDeletions();
+  }
+
+  private boolean hasTimeRowDeletions() {
+    return !timeDeleteIntervals.isEmpty()
         || (timeModsInfo != null && !timeModsInfo.getMods().isEmpty());
   }
 
-  /** Whether the row does not exist for a query, i.e. the time column deletes the whole row. */
-  private boolean isRowDeleted(final long time) {
-    return (!timeTableDeleteIntervals.isEmpty() && timeTableDeleteIntervals.contains(time))
+  /** Whether the row does not exist for a query, by the time column or by the model's retention. */
+  private boolean isRowDropped(final int row) {
+    if (rowDropped != null) {
+      return rowDropped[row];
+    }
+    return isTimeRowDeleted(times[row]);
+  }
+
+  /** Whether the time column deletes the whole row, whatever the model of the file is. */
+  private boolean isTimeRowDeleted(final long time) {
+    return (!timeDeleteIntervals.isEmpty() && timeDeleteIntervals.contains(time))
         || ModsOperationUtil.isDelete(time, timeModsInfo);
   }
 
+  private void resetScanCursors() {
+    timeDeleteIntervals.reset();
+    for (final DeleteIntervals intervals : valueDeleteIntervals) {
+      if (intervals != null) {
+        intervals.reset();
+      }
+    }
+    if (modsInfoList != null) {
+      for (final ModsOperationUtil.ModsInfo modsInfo : modsInfoList) {
+        if (modsInfo != null) {
+          modsInfo.setCurrentIndex(0);
+        }
+      }
+    }
+    if (timeModsInfo != null) {
+      timeModsInfo.setCurrentIndex(0);
+    }
+  }
+
   /**
-   * The first row in the current page that is not deleted, starting from the given row, or the end
-   * of the page if every one of them is deleted. The times are visited in ascending order.
+   * Whether the row has at least one cell that survives: the cell is present, and neither deleted
+   * by the modifications of its measurement nor in the deleted intervals of its value chunk.
+   */
+  private boolean rowSurvives(final int row) {
+    final long time = times[row];
+    if (isTimeRowDeleted(time)) {
+      return false;
+    }
+    for (int i = 0; i < fieldCount; ++i) {
+      if (cellSurvives(i, row, time)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private boolean cellSurvives(final int fieldIndex, final int row, final long time) {
+    final AlignedValuePage state = pageStates[fieldIndex];
+    if (state.empty) {
+      return false;
+    }
+    if (state.hasNulls && !AlignedValuePage.isValuePresent(state.nullBitmap, row)) {
+      return false;
+    }
+    if (hasMods && ModsOperationUtil.isDelete(time, modsInfoList.get(deviceIdSize + fieldIndex))) {
+      return false;
+    }
+    return valueDeleteIntervals[fieldIndex].isEmpty()
+        || !valueDeleteIntervals[fieldIndex].contains(time);
+  }
+
+  /**
+   * The rows of the page that have no surviving cell, or null when every row of the page is kept.
+   * The rows are visited in ascending time order so that the forward cursors of the delete
+   * intervals stay valid.
+   */
+  private boolean[] computeRowDropped() {
+    if (!hasMods && !hasTimeRowDeletions() && !anyValuePageHasNulls()) {
+      return null;
+    }
+    boolean[] dropped = null;
+    for (int row = 0; row < pageRowCount; ++row) {
+      if (!rowSurvives(row)) {
+        if (dropped == null) {
+          dropped = new boolean[pageRowCount];
+        }
+        dropped[row] = true;
+      }
+    }
+    return dropped;
+  }
+
+  private boolean anyValuePageHasNulls() {
+    for (final AlignedValuePage state : pageStates) {
+      if (!state.empty && state.hasNulls) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Counts, per column, the values that the point metrics of the parser report for the current
+   * page: the present values, and those that neither a modification nor a deleted interval hides.
+   */
+  private void countPagePoints() {
+    parsedCounts = new long[fieldCount];
+    expectedCounts = new long[fieldCount];
+    for (int i = 0; i < fieldCount; ++i) {
+      final AlignedValuePage state = pageStates[i];
+      if (state.empty) {
+        continue;
+      }
+      for (int row = cursor; row < endRow; ++row) {
+        if (state.hasNulls && !AlignedValuePage.isValuePresent(state.nullBitmap, row)) {
+          continue;
+        }
+        ++parsedCounts[i];
+        final long time = times[row];
+        if ((!hasMods || !ModsOperationUtil.isDelete(time, modsInfoList.get(deviceIdSize + i)))
+            && (valueDeleteIntervals[i].isEmpty() || !valueDeleteIntervals[i].contains(time))) {
+          ++expectedCounts[i];
+        }
+      }
+    }
+  }
+
+  /** The present values of the current page per column, or null when they are not tracked. */
+  public long[] parsedCounts() {
+    return parsedCounts;
+  }
+
+  /** The values of the current page that survive per column, or null when they are not tracked. */
+  public long[] expectedCounts() {
+    return expectedCounts;
+  }
+
+  /**
+   * The first row in the current page that is not dropped, starting from the given row, or the end
+   * of the page if every one of them is dropped.
    */
   private int nextKeptRow(final int from) {
     int row = from;
-    while (row < endRow && isRowDeleted(times[row])) {
+    while (row < endRow && isRowDropped(row)) {
       ++row;
     }
     return row;
   }
 
-  /** The first deleted row in [from, limit), or limit if every row of the range is kept. */
+  /** The first dropped row in [from, limit), or limit if every row of the range is kept. */
   private int nextDeletedRow(final int from, final int limit) {
     int row = from + 1;
-    while (row < limit && !isRowDeleted(times[row])) {
+    while (row < limit && !isRowDropped(row)) {
       ++row;
     }
     return row;
@@ -400,7 +616,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
   /** Skips the values of the given number of rows, which are deleted, in every column decoder. */
   private void skipRows(final int count) {
     for (int i = 0; i < fieldCount; ++i) {
-      final TableValuePage state = pageStates[i];
+      final AlignedValuePage state = pageStates[i];
       if (!state.empty) {
         columnKinds[i].skip(state, Math.min(count, state.valuesLeft()));
       }
@@ -422,7 +638,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
     for (int i = 0; i < fieldCount; ++i) {
       final int columnIndex = deviceIdSize + i;
       final Object columnValues = tabletValues[columnIndex];
-      final TableValuePage state = pageStates[i];
+      final AlignedValuePage state = pageStates[i];
       if (state.empty) {
         markRangeNull(tablet, columnValues, columnIndex, destRowIndex, count);
         continue;
@@ -436,7 +652,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
             tablet, columnValues, columnIndex, destRowIndex + decodable, count - decodable);
       }
       if (decodable > 0) {
-        final TableColumnKind kind = columnKinds[i];
+        final ColumnKind kind = columnKinds[i];
         if (state.hasNulls) {
           kind.decodeWithNulls(
               state, columnValues, destRowIndex, decodable, nullMarks(tablet, columnIndex));
@@ -451,15 +667,9 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
           markDeletedCells(tablet, columnValues, columnIndex, from, destRowIndex, count, modsInfo);
         }
       }
-      if (!valueTableDeleteIntervals[i].isEmpty()) {
+      if (!valueDeleteIntervals[i].isEmpty()) {
         markDeletedCells(
-            tablet,
-            columnValues,
-            columnIndex,
-            from,
-            destRowIndex,
-            count,
-            valueTableDeleteIntervals[i]);
+            tablet, columnValues, columnIndex, from, destRowIndex, count, valueDeleteIntervals[i]);
       }
     }
 
@@ -500,7 +710,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
       final int from,
       final int destRowIndex,
       final int count,
-      final TableDeleteIntervals deleteIntervals) {
+      final DeleteIntervals deleteIntervals) {
     final BitMap marks = nullMarks(tablet, columnIndex);
     final Binary[] binaries = columnValues instanceof Binary[] ? (Binary[]) columnValues : null;
     for (int row = 0; row < count; ++row) {
@@ -517,7 +727,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
    * Fills all the rows of the device id columns at once, because the device id is identical for all
    * the rows of a tablet.
    */
-  static void fillDeviceIdColumns(
+  public static void fillDeviceIdColumns(
       final IDeviceID deviceID,
       final Tablet tablet,
       final List<TSDataType> dataTypeList,
@@ -609,12 +819,12 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
     if (statistics.getEndTime() < startTime || statistics.getStartTime() > endTime) {
       return false;
     }
-    return !isPageDeleted(pageHeader, timeTableDeleteIntervals);
+    return !isPageDeleted(pageHeader, timeDeleteIntervals);
   }
 
   /** Whether the page is entirely contained in the deleted intervals of the column. */
   private static boolean isPageDeleted(
-      final PageHeader pageHeader, final TableDeleteIntervals deleteIntervals) {
+      final PageHeader pageHeader, final DeleteIntervals deleteIntervals) {
     if (deleteIntervals.isEmpty()) {
       return false;
     }
@@ -674,9 +884,12 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
     cursor = 0;
     endRow = 0;
     currentPageRamBytes = 0;
+    rowDropped = null;
+    parsedCounts = null;
+    expectedCounts = null;
     // The page bodies of the columns are not part of the reported page memory anymore, so the
     // buffers must not stay reachable while the reader skips pages
-    for (final TableValuePage state : pageStates) {
+    for (final AlignedValuePage state : pageStates) {
       state.setEmpty();
     }
   }
