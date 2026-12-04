@@ -1834,8 +1834,8 @@ public class TsFileProcessor {
         // When invoke closing TsFile after insert data to memTable, we shouldn't flush until invoke
         // flushing memTable in System module.
         Future<?> future = addAMemtableIntoFlushingList(tmpMemTable);
-        shouldClose = true;
         closeFuture = future;
+        shouldClose = true;
         return future;
       } catch (Exception e) {
         logger.error(
