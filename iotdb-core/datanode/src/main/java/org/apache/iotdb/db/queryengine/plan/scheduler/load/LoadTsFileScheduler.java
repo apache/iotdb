@@ -43,6 +43,7 @@ import io.airlift.units.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -388,6 +389,9 @@ public class LoadTsFileScheduler implements IScheduler {
         final String filePath = node.getTsFileResource().getTsFilePath();
         final String userName = queryContext.getSession().getUserName();
         final long fileStartNanos = System.nanoTime();
+        // A local load with delete-after-load removes the source file while the strategy runs, so
+        // capture its size before the strategy can delete it.
+        final long fileLength = getTsFileByteSize(node);
 
         partitionFetcher.setDatabase(getPartitionQueryDatabase(node, isGeneratedByPipe));
 
@@ -401,7 +405,7 @@ public class LoadTsFileScheduler implements IScheduler {
         }
 
         ++loadedFiles;
-        loadedTsFileBytes += node.getTsFileResource().getTsFile().length();
+        loadedTsFileBytes += fileLength;
         registerPendingDeletion(node);
         logLoadSuccess(filePath, loadedFiles, totalFiles, System.nanoTime() - fileStartNanos);
       }
@@ -599,7 +603,7 @@ public class LoadTsFileScheduler implements IScheduler {
     loadedTsFileBytes = 0L;
     failedFilesByReason.clear();
     for (final LoadSingleTsFileNode node : tsFileNodeList) {
-      totalTsFileBytes += node.getTsFileResource().getTsFile().length();
+      totalTsFileBytes += getTsFileByteSize(node);
     }
     loadStartNanos = System.nanoTime();
     lastLoadProgressBucket = -1;
@@ -620,6 +624,16 @@ public class LoadTsFileScheduler implements IScheduler {
           totalFiles,
           totalTsFileBytes);
     }
+  }
+
+  /**
+   * The byte size of the source file of a node, or zero when the resource carries no file, read
+   * before the load can delete the source file. A resource without a file fails in its strategy and
+   * is reported as a failure, but the byte progress of the file list must not throw for it.
+   */
+  private static long getTsFileByteSize(final LoadSingleTsFileNode node) {
+    final File tsFile = node.getTsFileResource().getTsFile();
+    return tsFile == null ? 0L : tsFile.length();
   }
 
   /**

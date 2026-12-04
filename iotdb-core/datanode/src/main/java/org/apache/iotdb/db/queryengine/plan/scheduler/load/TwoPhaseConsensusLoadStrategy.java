@@ -692,7 +692,9 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
   private boolean commitAllRegions(
       final Map<TTimePartitionSlot, byte[]> timePartition2ProgressIndex) {
     boolean allCommitted = true;
-    int processedRegions = 0;
+    // The heartbeat reports the regions that really committed, like the whole-list loading stage
+    // counts the files that really loaded, so a failed commit is not counted as progress.
+    int committedRegions = 0;
     final int totalRegions = regionRoutes.size();
     for (TRegionReplicaSet replicaSet : regionRoutes.values()) {
       final TConsensusGroupId regionId = replicaSet.getRegionId();
@@ -717,9 +719,10 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
             commitStatus.getMessage());
         allCommitted = false;
         resolveTheCommitOutcomeOf(regionId, loadId);
+      } else {
+        ++committedRegions;
       }
-      ++processedRegions;
-      logCommitProgress(processedRegions, totalRegions);
+      logCommitProgress(committedRegions, totalRegions);
     }
     return allCommitted;
   }
