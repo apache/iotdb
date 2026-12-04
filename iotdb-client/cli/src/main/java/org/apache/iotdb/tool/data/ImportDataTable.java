@@ -339,9 +339,20 @@ public class ImportDataTable extends AbstractImportData {
     List<ColumnCategory> columnCategorys = new LinkedList<>(columnCategory.values());
     Tablet tablet = new Tablet(table, headNames, columnTypes, columnCategorys, batchPointSize);
     for (CSVRecord recordObj : records) {
+      String timeValue = recordObj.get(0);
+      Long rowTimeStamp = parseTimestampField(timeValue);
+      if (rowTimeStamp == null) {
+        ioTPrinter.printf(
+            CliMessages.LOG_LINE_ARG_COLUMN_ARG_ARG_CAN_T_CONVERT_TO_ARG_ARG_F85541A2,
+            recordObj.getRecordNumber(),
+            headerNames.get(0),
+            timeValue,
+            TSDataType.TIMESTAMP);
+        failedRecords.add(recordObj.stream().collect(Collectors.toList()));
+        continue;
+      }
       boolean isFail = false;
       final int rowSize = tablet.getRowSize();
-      long rowTimeStamp = parseTimestamp(recordObj.get(0));
       for (String headerName : headerNameMap.keySet()) {
         String value = recordObj.get(headerNameMap.get(headerName));
         if (!"".equals(value)) {
