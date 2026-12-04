@@ -43,6 +43,7 @@ import org.junit.Test;
 import org.mockito.Mockito;
 
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -168,6 +169,37 @@ public class PipeTaskAgentTest {
     assertFirstExecutionWaitDoesNotHoldWriteLockAndReportsFailure(true);
   }
 
+  @Test
+  public void testStartupWaitRollbackAcquiresWriteLockOutsidePipeExecutor() throws Exception {
+    final AtomicBoolean startupWaitFailed = new AtomicBoolean();
+    final AtomicReference<Thread> rollbackLockAcquisitionThread = new AtomicReference<>();
+    final PipeTask waitingTask = Mockito.mock(PipeTask.class);
+    Mockito.doAnswer(
+            invocation -> {
+              startupWaitFailed.set(true);
+              throw new PipeException("failed to await first execution");
+            })
+        .when(waitingTask)
+        .awaitFirstExecutionUntil(Mockito.anyLong());
+
+    final AsyncWaitingPipeTaskAgent agent =
+        new AsyncWaitingPipeTaskAgent(
+            waitingTask, startupWaitFailed, rollbackLockAcquisitionThread);
+    final PipeMeta pipeMeta = generatePipeMeta("rollbackOutsideExecutor", 1L);
+    pipeMeta.getRuntimeMeta().getStatus().set(PipeStatus.RUNNING);
+    pipeMeta
+        .getRuntimeMeta()
+        .getConsensusGroupId2TaskMetaMap()
+        .put(TEST_REGION_ID, new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1));
+
+    try {
+      Assert.assertEquals(1, agent.handlePipeMetaChanges(List.of(pipeMeta)).size());
+      Assert.assertSame(Thread.currentThread(), rollbackLockAcquisitionThread.get());
+    } finally {
+      agent.shutdown();
+    }
+  }
+
   private void assertFirstExecutionWaitDoesNotHoldWriteLockAndReportsFailure(
       final boolean singlePipeMetaChange) throws Exception {
     final int previousDnConnectionTimeoutInMs =
@@ -176,6 +208,7 @@ public class PipeTaskAgentTest {
     final CountDownLatch firstExecutionWaitEntered = new CountDownLatch(1);
     final CountDownLatch allowFirstExecutionWaitToFinish = new CountDownLatch(1);
     final AtomicBoolean firstExecutionDeadlineIsFresh = new AtomicBoolean();
+    final AtomicLong firstExecutionDeadlineRemainingInNanos = new AtomicLong();
     final PipeException waitFailure = new PipeException("failed to await first execution");
     final PipeTask waitingTask = Mockito.mock(PipeTask.class);
     Mockito.doAnswer(
@@ -189,6 +222,7 @@ public class PipeTaskAgentTest {
             invocation -> {
               final long deadlineNanos = invocation.getArgument(0);
               firstExecutionDeadlineIsFresh.set(deadlineNanos > System.nanoTime());
+              firstExecutionDeadlineRemainingInNanos.set(deadlineNanos - System.nanoTime());
               firstExecutionWaitEntered.countDown();
               Assert.assertTrue(allowFirstExecutionWaitToFinish.await(10, TimeUnit.SECONDS));
               throw waitFailure;
@@ -219,6 +253,8 @@ public class PipeTaskAgentTest {
       Assert.assertTrue(firstExecutionWaitEntered.await(10, TimeUnit.SECONDS));
       Assert.assertTrue(agent.canAcquireReadLockForTest());
       Assert.assertTrue(firstExecutionDeadlineIsFresh.get());
+      Assert.assertTrue(
+          firstExecutionDeadlineRemainingInNanos.get() <= TimeUnit.MILLISECONDS.toNanos(50));
 
       allowFirstExecutionWaitToFinish.countDown();
       Assert.assertEquals(1, metaChange.get(10, TimeUnit.SECONDS).size());
@@ -524,6 +560,54 @@ public class PipeTaskAgentTest {
     @Override
     protected Map<Integer, PipeTask> buildPipeTasks(final PipeMeta pipeMetaFromCoordinator) {
       return Map.of(TEST_REGION_ID, pipeTask);
+    }
+  }
+
+  private static class AsyncWaitingPipeTaskAgent extends WaitingPipeTaskAgent {
+
+    private final AtomicBoolean startupWaitFailed;
+    private final AtomicReference<Thread> rollbackLockAcquisitionThread;
+    private final ExecutorService pipeTaskExecutor = Executors.newSingleThreadExecutor();
+
+    private AsyncWaitingPipeTaskAgent(
+        final PipeTask pipeTask,
+        final AtomicBoolean startupWaitFailed,
+        final AtomicReference<Thread> rollbackLockAcquisitionThread) {
+      super(pipeTask);
+      this.startupWaitFailed = startupWaitFailed;
+      this.rollbackLockAcquisitionThread = rollbackLockAcquisitionThread;
+    }
+
+    @Override
+    protected void acquireWriteLock() {
+      if (startupWaitFailed.get()) {
+        rollbackLockAcquisitionThread.compareAndSet(null, Thread.currentThread());
+      }
+      super.acquireWriteLock();
+    }
+
+    @Override
+    public void runPipeTasks(
+        final Collection<PipeTask> pipeTasks, final Consumer<PipeTask> runSingle) {
+      final List<Future<?>> futures = new ArrayList<>();
+      pipeTasks.forEach(
+          pipeTask -> futures.add(pipeTaskExecutor.submit(() -> runSingle.accept(pipeTask))));
+      try {
+        for (final Future<?> future : futures) {
+          future.get(5, TimeUnit.SECONDS);
+        }
+      } catch (final InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new RuntimeException(e);
+      } catch (final java.util.concurrent.ExecutionException e) {
+        throw new RuntimeException(e.getCause());
+      } catch (final java.util.concurrent.TimeoutException e) {
+        throw new RuntimeException(e);
+      }
+    }
+
+    private void shutdown() {
+      pipeTaskExecutor.shutdownNow();
     }
   }
 

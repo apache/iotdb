@@ -27,6 +27,7 @@ import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 public class PipePluginAgentNormalizationTest {
@@ -42,6 +43,30 @@ public class PipePluginAgentNormalizationTest {
                         "extractor", "iotdb-extractor",
                         "extractor.path", "root.sg.**",
                         " Extractor.Path ", "root.other.**"))));
+  }
+
+  @Test
+  public void testDeserializationPrefersCanonicalKeyOverPaddedDuplicate() {
+    final Map<String, String> paddedKeyFirst = new LinkedHashMap<>();
+    paddedKeyFirst.put(PipeSourceConstant.EXTRACTOR_KEY, "iotdb-extractor");
+    paddedKeyFirst.put(" Extractor.Path ", "root.other.**");
+    paddedKeyFirst.put("extractor.path", "root.sg.**");
+
+    final Map<String, String> canonicalKeyFirst = new LinkedHashMap<>();
+    canonicalKeyFirst.put(PipeSourceConstant.EXTRACTOR_KEY, "iotdb-extractor");
+    canonicalKeyFirst.put("extractor.path", "root.sg.**");
+    canonicalKeyFirst.put(" Extractor.Path ", "root.other.**");
+
+    Assert.assertEquals(
+        "root.sg.**",
+        PipePluginAgent.normalizeSourceParametersForDeserialization(
+                new PipeParameters(paddedKeyFirst))
+            .getString(PipeSourceConstant.EXTRACTOR_PATH_KEY));
+    Assert.assertEquals(
+        "root.sg.**",
+        PipePluginAgent.normalizeSourceParametersForDeserialization(
+                new PipeParameters(canonicalKeyFirst))
+            .getString(PipeSourceConstant.EXTRACTOR_PATH_KEY));
   }
 
   @Test

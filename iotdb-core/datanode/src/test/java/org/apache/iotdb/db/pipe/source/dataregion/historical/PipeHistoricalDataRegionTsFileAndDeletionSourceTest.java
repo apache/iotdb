@@ -275,6 +275,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
       setPrivateField(source, "shouldExtractInsertion", true);
       setPrivateField(
           source, "pendingQueue", new ArrayDeque<>(Collections.singletonList(resource)));
+      setPrivateField(source, "pendingQueueSize", 1);
       resource.setStatusForTest(TsFileResourceStatus.NORMAL);
       failPathResolution.set(true);
       Assert.assertThrows(PipeException.class, source::supply);
@@ -1004,6 +1005,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
           source,
           "pendingQueue",
           new ArrayDeque<PersistentResource>(Collections.singletonList(resource)));
+      setPrivateField(source, "pendingQueueSize", 1);
 
       manager.pinTsFileResource(resource, false, resourcePipeName);
       ((Set<TsFileResource>) getPrivateField(source, "resourcesWithPinnedTsFile")).add(resource);

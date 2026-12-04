@@ -279,12 +279,14 @@ public abstract class PipePluginAgent {
                 putNormalizedAttribute(
                     normalizedAttributes,
                     normalizedKey,
+                    key,
                     value == null || !builtinPlugin ? value : value.trim().toLowerCase(Locale.ROOT),
                     rejectDuplicateKeys);
               } else if (builtinPlugin) {
                 putNormalizedAttribute(
                     normalizedAttributes,
                     normalizedKey,
+                    key,
                     value == null || shouldPreserveParameterValue(normalizedKey)
                         ? value
                         : value.trim().toLowerCase(Locale.ROOT),
@@ -299,6 +301,7 @@ public abstract class PipePluginAgent {
   private static void putNormalizedAttribute(
       final Map<String, String> normalizedAttributes,
       final String normalizedKey,
+      final String rawKey,
       final String value,
       final boolean rejectDuplicateKeys) {
     if (normalizedAttributes.containsKey(normalizedKey)) {
@@ -308,6 +311,8 @@ public abstract class PipePluginAgent {
                 UtilMessages
                     .EXCEPTION_DUPLICATE_PIPE_ATTRIBUTE_KEY_AFTER_NORMALIZATION_ARG_8250B187,
                 normalizedKey));
+      } else if (rawKey.equals(normalizedKey)) {
+        normalizedAttributes.put(normalizedKey, value);
       }
       return;
     }
