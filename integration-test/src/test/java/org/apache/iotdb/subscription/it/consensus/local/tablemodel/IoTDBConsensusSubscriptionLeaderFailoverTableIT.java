@@ -98,7 +98,7 @@ public class IoTDBConsensusSubscriptionLeaderFailoverTableIT extends AbstractSub
   }
 
   @Test
-  public void testSubscriptionContinuesAfterKill9RegionLeaderFailover() throws Exception {
+  public void testSubscriptionContinuesAfterRepeatedKill9RegionLeaderFailovers() throws Exception {
     final ConsensusSubscriptionTableITSupport.TestIdentifiers ids =
         ConsensusSubscriptionTableITSupport.newIdentifiers("leader_kill_9");
     final String tableName = "t1";
@@ -139,9 +139,23 @@ public class IoTDBConsensusSubscriptionLeaderFailoverTableIT extends AbstractSub
               ids.getDatabase(), survivingNode, targetRegionId, oldLeader);
       final Set<String> rowsAfterFailover =
           insertRows(newLeader, ids.getDatabase(), tableName, 3_000L, 32);
+      newLeader.stopForcibly();
+      Assert.assertFalse("The killed DataNode process is still alive", newLeader.isAlive());
+
+      final DataNodeWrapper secondSurvivingNode =
+          EnvFactory.getEnv().getDataNodeWrapperList().stream()
+              .filter(DataNodeWrapper::isAlive)
+              .findFirst()
+              .orElseThrow(() -> new AssertionError("No DataNode survived the second forced stop"));
+      final DataNodeWrapper secondLeader =
+          awaitRegionLeaderAfterFailover(
+              ids.getDatabase(), secondSurvivingNode, targetRegionId, newLeader);
+      final Set<String> rowsAfterSecondFailover =
+          insertRows(secondLeader, ids.getDatabase(), tableName, 4_000L, 32);
 
       final Set<String> expectedRows = new LinkedHashSet<>(rowsBeforeFailover);
       expectedRows.addAll(rowsAfterFailover);
+      expectedRows.addAll(rowsAfterSecondFailover);
       final ConsensusSubscriptionTableITSupport.ConsumedRecords replayedRows =
           ConsensusSubscriptionTableITSupport.pollAndCommitUntilContains(
               consumer, expectedRows, 120);
