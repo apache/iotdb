@@ -786,10 +786,9 @@ public class IoTDBDataNodeReceiverTest {
   }
 
   @Test
-  public void testCrcRetryCapableSenderUsesSynchronousLoad() {
-    Assert.assertFalse(IoTDBDataNodeReceiver.shouldLoadTsFileAsynchronously(true, true));
-    Assert.assertFalse(IoTDBDataNodeReceiver.shouldLoadTsFileAsynchronously(false, true));
-    Assert.assertTrue(IoTDBDataNodeReceiver.shouldLoadTsFileAsynchronously(true, false));
+  public void testAsyncLoadStrategyIsPreserved() {
+    Assert.assertTrue(IoTDBDataNodeReceiver.shouldLoadTsFileAsynchronously(true));
+    Assert.assertFalse(IoTDBDataNodeReceiver.shouldLoadTsFileAsynchronously(false));
   }
 
   @Test

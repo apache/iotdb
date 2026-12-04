@@ -424,9 +424,15 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
         DataNodePipeMessages
             .LOG_RECEIVER_REPORTED_STRUCTURAL_CORRUPTION_IN_TSFILE_ARG_SENDER_SHA_256_ARG_RECEIVER_STATUS_ARG_026A14BB,
         tsFile,
-        PipeTransferIntegrityUtils.calculateSha256OrUnavailable(
-            tsFile, DataNodePipeMessages.MESSAGE_UNKNOWN_AD921D60),
+        calculateSha256ForDiagnostic(),
         status);
+  }
+
+  private String calculateSha256ForDiagnostic() {
+    return LOGGER.isDebugEnabled()
+        ? PipeTransferIntegrityUtils.calculateSha256OrUnavailable(
+            tsFile, DataNodePipeMessages.MESSAGE_UNKNOWN_AD921D60)
+        : DataNodePipeMessages.MESSAGE_UNKNOWN_AD921D60;
   }
 
   private boolean finishTransfer(final boolean transferSucceeded) {
@@ -470,8 +476,7 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
         DataNodePipeMessages
             .LOG_CRC_MISMATCH_WHILE_TRANSFERRING_TSFILE_ARG_SENDER_SHA_256_ARG_NETWORK_TRANSMISSION_CORRUPTED_THE_PAYLOAD_ARG_DE6B6FAD,
         tsFile,
-        PipeTransferIntegrityUtils.calculateSha256OrUnavailable(
-            tsFile, DataNodePipeMessages.MESSAGE_UNKNOWN_AD921D60),
+        calculateSha256ForDiagnostic(),
         status);
   }
 

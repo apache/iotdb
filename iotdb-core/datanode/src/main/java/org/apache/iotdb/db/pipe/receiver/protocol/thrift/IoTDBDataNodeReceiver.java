@@ -801,8 +801,7 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
   @Override
   protected TSStatus loadFileV1(final PipeTransferFileSealReqV1 req, final String fileAbsolutePath)
       throws IOException {
-    return shouldLoadTsFileAsynchronously(
-            isUsingAsyncLoadTsFileStrategy.get(), supportsCrcRetry.get())
+    return shouldLoadTsFileAsynchronously(isUsingAsyncLoadTsFileStrategy.get())
         ? loadTsFileAsync(null, Collections.singletonList(fileAbsolutePath), false, null)
         : loadTsFileSync(null, fileAbsolutePath, false);
   }
@@ -829,8 +828,7 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
     PipeTsFileConversionTaskManager.enter(taskId);
     try {
       final TSStatus status;
-      if (shouldLoadTsFileAsynchronously(
-          isUsingAsyncLoadTsFileStrategy.get(), supportsCrcRetry.get())) {
+      if (shouldLoadTsFileAsynchronously(isUsingAsyncLoadTsFileStrategy.get())) {
         status =
             loadTsFileAsync(databaseName, fileAbsolutePaths, shouldWaitForSchemaBeforeLoad, taskId);
       } else {
@@ -843,8 +841,7 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
       }
 
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-        if (!shouldLoadTsFileAsynchronously(
-            isUsingAsyncLoadTsFileStrategy.get(), supportsCrcRetry.get())) {
+        if (!shouldLoadTsFileAsynchronously(isUsingAsyncLoadTsFileStrategy.get())) {
           PipeTsFileConversionTaskManager.markSuccess(taskId);
         }
         return status;
@@ -852,8 +849,7 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
 
       if (shouldTakeOverToAsyncLoad(
           status,
-          shouldLoadTsFileAsynchronously(
-              isUsingAsyncLoadTsFileStrategy.get(), supportsCrcRetry.get()),
+          shouldLoadTsFileAsynchronously(isUsingAsyncLoadTsFileStrategy.get()),
           shouldConvertDataTypeOnTypeMismatch,
           asyncLoadOnTypeMismatch,
           PipeTsFileConversionTaskManager.isTypeMismatchDetected(taskId))) {
@@ -905,9 +901,8 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
         && typeMismatchDetected;
   }
 
-  static boolean shouldLoadTsFileAsynchronously(
-      final boolean usingAsyncLoadStrategy, final boolean supportsCrcRetry) {
-    return usingAsyncLoadStrategy && !supportsCrcRetry;
+  static boolean shouldLoadTsFileAsynchronously(final boolean usingAsyncLoadStrategy) {
+    return usingAsyncLoadStrategy;
   }
 
   private static boolean isLoadTemporarilyUnavailable(final TSStatus status) {
