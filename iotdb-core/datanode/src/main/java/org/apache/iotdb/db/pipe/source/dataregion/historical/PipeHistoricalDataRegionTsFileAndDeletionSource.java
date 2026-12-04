@@ -94,6 +94,7 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import java.util.stream.Collectors;
 
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_END_TIME_KEY;
@@ -853,7 +854,9 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
             tsFileManager.readUnlock();
           }
 
-          closeUnclosedTsFilesOnSnapshotRefresh(dataRegion, refreshedResources);
+          final List<Future<?>> closeFutures =
+              requestCloseOfUnclosedTsFilesOnSnapshotRefresh(dataRegion, refreshedResources);
+          waitForTsFileCloseFuturesOnSnapshotRefresh(closeFutures);
 
           currentResult = extractTsFilesInPartition(refreshedResources);
           if (currentResult.statistics.pinFailedCount > 0) {
@@ -870,10 +873,9 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
             }
             LOGGER.warn(snapshotChangedMessage);
             currentResult =
-                extractTsFilesInPartitionWithTsFileManagerReadLock(tsFileManager, timePartition);
-            closeUnclosedTsFilesOnSnapshotRefresh(dataRegion, currentResult.resources);
-            if (currentResult.statistics.pinFailedCount > 0
-                || currentResult.statistics.skippedDeletedCount > 0) {
+                extractTsFilesInPartitionWithTsFileManagerReadLock(
+                    dataRegion, tsFileManager, timePartition, snapshotChangedMessage);
+            if (currentResult.statistics.pinFailedCount > 0) {
               final Exception fallbackUnpinException = unpinTsFilesInPartition(currentResult);
               currentResult = null;
               if (fallbackUnpinException != null) {
@@ -969,47 +971,102 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
   }
 
   private TsFilePartitionExtractionResult extractTsFilesInPartitionWithTsFileManagerReadLock(
-      final TsFileManager tsFileManager, final long timePartition) {
+      final DataRegion dataRegion,
+      final TsFileManager tsFileManager,
+      final long timePartition,
+      final String snapshotChangedMessage) {
+    final TsFileResourcesByPartition resources = new TsFileResourcesByPartition();
     tsFileManager.readLock();
     try {
       final Pair<List<TsFileResource>, List<TsFileResource>> snapshot =
           tsFileManager.getAllTsFileListForQuery(Collections.singletonList(timePartition), null);
-      final TsFileResourcesByPartition resources = new TsFileResourcesByPartition();
       resources.sequenceResources.addAll(snapshot.left);
       resources.unsequenceResources.addAll(snapshot.right);
+    } finally {
+      tsFileManager.readUnlock();
+    }
+
+    final List<Future<?>> closeFutures =
+        requestCloseOfUnclosedTsFilesOnSnapshotRefresh(dataRegion, resources);
+    waitForTsFileCloseFuturesOnSnapshotRefresh(closeFutures);
+
+    tsFileManager.readLock();
+    try {
+      final Pair<List<TsFileResource>, List<TsFileResource>> currentSnapshot =
+          tsFileManager.getAllTsFileListForQuery(Collections.singletonList(timePartition), null);
+      if (!areSameTsFileResources(resources.sequenceResources, currentSnapshot.left)
+          || !areSameTsFileResources(resources.unsequenceResources, currentSnapshot.right)) {
+        throw new PipeException(snapshotChangedMessage);
+      }
       return extractTsFilesInPartition(resources);
     } finally {
       tsFileManager.readUnlock();
     }
   }
 
-  private void closeUnclosedTsFilesOnSnapshotRefresh(
+  private List<Future<?>> requestCloseOfUnclosedTsFilesOnSnapshotRefresh(
       final DataRegion dataRegion, final TsFileResourcesByPartition resources) {
     if (dataRegion == null) {
-      return;
+      return Collections.emptyList();
     }
 
+    final List<Future<?>> closeFutures = new ArrayList<>();
     for (final TsFileResource resource : resources.sequenceResources) {
-      closeUnclosedTsFileOnSnapshotRefresh(dataRegion, resource);
+      final Future<?> closeFuture =
+          requestCloseOfUnclosedTsFileOnSnapshotRefresh(dataRegion, resource);
+      if (closeFuture != null) {
+        closeFutures.add(closeFuture);
+      }
     }
     for (final TsFileResource resource : resources.unsequenceResources) {
-      closeUnclosedTsFileOnSnapshotRefresh(dataRegion, resource);
+      final Future<?> closeFuture =
+          requestCloseOfUnclosedTsFileOnSnapshotRefresh(dataRegion, resource);
+      if (closeFuture != null) {
+        closeFutures.add(closeFuture);
+      }
+    }
+
+    return closeFutures;
+  }
+
+  private void waitForTsFileCloseFuturesOnSnapshotRefresh(final List<Future<?>> closeFutures) {
+    // Pipe waits for the close before syncing anyway. When hard links are unavailable (e.g.,
+    // across file systems), pinning copies the TsFile; waiting prevents copying an incomplete file
+    // and stalling synchronization.
+    for (final Future<?> closeFuture : closeFutures) {
+      try {
+        closeFuture.get();
+      } catch (final InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new PipeException(e.getMessage(), e);
+      } catch (final ExecutionException e) {
+        throw new PipeException(e.getMessage(), e);
+      }
     }
   }
 
-  private void closeUnclosedTsFileOnSnapshotRefresh(
+  private Future<?> requestCloseOfUnclosedTsFileOnSnapshotRefresh(
       final DataRegion dataRegion, final TsFileResource resource) {
     if (resource.isClosed()) {
-      return;
+      return null;
     }
 
     final TsFileProcessor processor = resource.getProcessor();
     if (processor == null) {
-      return;
+      return null;
     }
 
     try {
-      dataRegion.asyncCloseOneTsFileProcessorForFullFlush(processor);
+      Future<?> closeFuture = dataRegion.asyncCloseOneTsFileProcessorForFullFlush(processor);
+      if (closeFuture == null) {
+        closeFuture = processor.getCloseFuture();
+      }
+      if (closeFuture == null) {
+        throw new PipeException(
+            String.format(
+                "Failed to get the close future for TsFile %s", resource.getTsFilePath()));
+      }
+      return closeFuture;
     } catch (final InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new PipeException(e.getMessage(), e);
