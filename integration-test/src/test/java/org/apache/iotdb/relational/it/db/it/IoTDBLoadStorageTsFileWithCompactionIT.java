@@ -60,8 +60,10 @@ import java.util.stream.Stream;
 public class IoTDBLoadStorageTsFileWithCompactionIT {
 
   private static final String DATABASE = "load_storage_db";
+  private static final String TREE_DATABASE = "root.other";
   private static final String TABLE = "t1";
   private static final long COMPACTION_WAIT_SECONDS = 60L;
+  private static final long FLUSH_WAIT_SECONDS = 60L;
   private static final String TABLE_MODEL_PROPERTY = "isTableModel";
 
   private static BaseEnv producerEnv;
@@ -158,11 +160,37 @@ public class IoTDBLoadStorageTsFileWithCompactionIT {
       }
     }
 
+    createTreeModelFileOnProducer();
+
     Awaitility.await()
         .pollInterval(200, TimeUnit.MILLISECONDS)
         .atMost(COMPACTION_WAIT_SECONDS, TimeUnit.SECONDS)
         .until(() -> countTsFiles(producerEnv) >= 2);
     return countTsFiles(producerEnv);
+  }
+
+  /**
+   * Creates a second database of the other data model on the producer and flushes a TsFile for it.
+   *
+   * <p>This file carries no table schema, so it is harmless only because {@link
+   * #listDatabaseTsFiles} scopes the scan to {@link #DATABASE}. Regressing the helpers back to a
+   * scan of the whole DataNode data directory would include this file, make {@link
+   * #assertAllTsFilesHaveTableSchema} fail on it and keep {@link #countTsFiles} from ever reaching
+   * the expected count.
+   */
+  private static void createTreeModelFileOnProducer() throws Exception {
+    try (final Connection connection = producerEnv.getConnection();
+        final Statement statement = connection.createStatement()) {
+      statement.execute("CREATE DATABASE " + TREE_DATABASE);
+      statement.execute("INSERT INTO " + TREE_DATABASE + ".d1(time, s1) VALUES (1, 1)");
+      statement.execute("FLUSH");
+    }
+    // The file has to be on disk before the table-model assertions run, otherwise a regression to
+    // a whole-data-directory scan would not be caught.
+    Awaitility.await()
+        .pollInterval(200, TimeUnit.MILLISECONDS)
+        .atMost(FLUSH_WAIT_SECONDS, TimeUnit.SECONDS)
+        .until(() -> countTsFiles(producerEnv, TREE_DATABASE) >= 1);
   }
 
   private static void enableSeqSpaceCompaction(final BaseEnv env) throws Exception {
@@ -217,7 +245,7 @@ public class IoTDBLoadStorageTsFileWithCompactionIT {
   }
 
   private static void assertAllTsFilesHaveTableSchema(final BaseEnv env) throws IOException {
-    final List<Path> tsFiles = listDatabaseTsFiles(env);
+    final List<Path> tsFiles = listDatabaseTsFiles(env, DATABASE);
     Assert.assertFalse("No TsFile was produced for database " + DATABASE, tsFiles.isEmpty());
     for (final Path tsFile : tsFiles) {
       assertTableSchemaRegistered(tsFile);
@@ -225,18 +253,22 @@ public class IoTDBLoadStorageTsFileWithCompactionIT {
   }
 
   private static long countTsFiles(final BaseEnv env) throws IOException {
-    return listDatabaseTsFiles(env).size();
+    return countTsFiles(env, DATABASE);
+  }
+
+  private static long countTsFiles(final BaseEnv env, final String database) throws IOException {
+    return listDatabaseTsFiles(env, database).size();
   }
 
   private static Path findSingleTsFile(final BaseEnv env) throws IOException {
-    final List<Path> tsFiles = listDatabaseTsFiles(env);
+    final List<Path> tsFiles = listDatabaseTsFiles(env, DATABASE);
     Assert.assertEquals(
         "Expected exactly one compacted TsFile, but got " + tsFiles, 1, tsFiles.size());
     return tsFiles.get(0);
   }
 
   /**
-   * Lists the TsFiles of the database owned by this test only.
+   * Lists the TsFiles of the given database.
    *
    * <p>The DataNode data directory is shared by every database of the node, including the internal
    * ones that store system records. Those databases are tree-model databases whose TsFiles
@@ -248,12 +280,13 @@ public class IoTDBLoadStorageTsFileWithCompactionIT {
    * .resource} sidecars, and a lazily walked entry that is gone by the time it is stat'ed would
    * abort the poll with a {@link NoSuchFileException}.
    */
-  private static List<Path> listDatabaseTsFiles(final BaseEnv env) throws IOException {
+  private static List<Path> listDatabaseTsFiles(final BaseEnv env, final String database)
+      throws IOException {
     final Path dataPath = Paths.get(env.getDataNodeWrapper(0).getDataPath());
     final List<Path> tsFiles = new ArrayList<>();
     for (final String folder :
         new String[] {IoTDBConstant.SEQUENCE_FOLDER_NAME, IoTDBConstant.UNSEQUENCE_FOLDER_NAME}) {
-      final Path databaseDir = dataPath.resolve(folder).resolve(DATABASE);
+      final Path databaseDir = dataPath.resolve(folder).resolve(database);
       if (!Files.isDirectory(databaseDir)) {
         continue;
       }
