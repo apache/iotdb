@@ -304,7 +304,7 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
   @Override
   protected boolean mayDropRows() {
     return rowRetention == RowRetention.DROP_ROWS_WITHOUT_KEPT_CELL
-        && (hasMods || hasTimeRowDeletions() || anyValuePageHasNulls());
+        && (hasMods || hasTimeRowDeletions() || anyValuePageHasNulls() || allValuePagesEmpty());
   }
 
   @Override
@@ -413,6 +413,20 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
       }
     }
     return false;
+  }
+
+  /**
+   * Whether every value page of the current page is empty, which makes every cell of the page null.
+   * A table keeps such rows, but the tree model has no row to keep and must drop them, exactly like
+   * the BatchData path did.
+   */
+  private boolean allValuePagesEmpty() {
+    for (final AlignedValuePage state : pageStates) {
+      if (!state.empty) {
+        return false;
+      }
+    }
+    return true;
   }
 
   // -------------------------------------------------------------------------

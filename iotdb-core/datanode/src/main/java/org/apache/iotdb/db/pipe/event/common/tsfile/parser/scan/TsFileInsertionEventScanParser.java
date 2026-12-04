@@ -517,9 +517,11 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         tablet = new Tablet(currentDeviceString, currentMeasurements, 1);
       }
 
-      // Switch chunk reader iff the current chunk is all consumed. The next chunk may have another
-      // measurement set, so it can never continue the tablet that is returned here.
-      if (!reader.hasCurrentRow()) {
+      // Switch chunk reader iff the current chunk is all consumed. A tablet that becomes full at a
+      // page boundary leaves the next page of the same chunk unread, so the chunk is only over when
+      // it has no page left either. The next chunk may have another measurement set, so it can
+      // never continue the tablet that is returned here.
+      if (!reader.hasCurrentRow() && !reader.hasNextPage()) {
         try {
           prepareNextChunkReader();
         } catch (final Exception e) {
