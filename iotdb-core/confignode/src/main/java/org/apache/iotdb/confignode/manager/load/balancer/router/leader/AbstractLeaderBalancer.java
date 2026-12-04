@@ -42,6 +42,7 @@ public abstract class AbstractLeaderBalancer {
   public static final String GREEDY_POLICY = "GREEDY";
   public static final String CFS_POLICY = "CFS";
   public static final String HASH_POLICY = "HASH";
+  public static final String DB_FIXED_ORDER_POLICY = "DB_FIXED_ORDER";
 
   // Set<RegionGroupId>
   protected final Set<TConsensusGroupId> regionGroupIntersection;
