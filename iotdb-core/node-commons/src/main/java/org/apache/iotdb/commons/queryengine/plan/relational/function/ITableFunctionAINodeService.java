@@ -24,5 +24,45 @@ import org.apache.iotdb.ainode.rpc.thrift.TForecastResp;
 
 public interface ITableFunctionAINodeService {
 
+  int DEFAULT_MAX_INPUT_LENGTH = 2880;
+
+  default int getMaxInputLength() {
+    return DEFAULT_MAX_INPUT_LENGTH;
+  }
+
   TForecastResp forecast(TForecastReq req);
+
+  default TForecastResp forecast(
+      TForecastReq req, long deadlineMillis, ForecastCancellation cancellation) {
+    return forecast(req);
+  }
+
+  final class ForecastCancellation {
+    private boolean cancelled;
+    private Runnable invalidate;
+
+    public synchronized boolean isCancelled() {
+      return cancelled;
+    }
+
+    public synchronized boolean register(Runnable invalidate) {
+      if (cancelled) {
+        return false;
+      }
+      this.invalidate = invalidate;
+      return true;
+    }
+
+    public synchronized void unregister() {
+      invalidate = null;
+    }
+
+    public synchronized void cancel() {
+      cancelled = true;
+      if (invalidate != null) {
+        invalidate.run();
+        invalidate = null;
+      }
+    }
+  }
 }

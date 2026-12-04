@@ -24,7 +24,11 @@ import org.apache.iotdb.ainode.rpc.thrift.TForecastResp;
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.i18n.QueryMessages;
+import org.apache.iotdb.commons.queryengine.plan.relational.function.AsyncTableFunctionDataProcessor;
+import org.apache.iotdb.commons.queryengine.plan.relational.function.ITableFunctionAINodeService.ForecastCancellation;
 import org.apache.iotdb.commons.queryengine.plan.relational.utils.ResultColumnAppender;
+import org.apache.iotdb.commons.queryengine.plan.udf.LatestTimeWindow;
+import org.apache.iotdb.commons.queryengine.plan.udf.LatestTimeWindow.Sample;
 import org.apache.iotdb.commons.queryengine.plan.udf.TableUDFUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.udf.api.relational.TableFunction;
@@ -42,6 +46,10 @@ import org.apache.iotdb.udf.api.relational.table.specification.ScalarParameterSp
 import org.apache.iotdb.udf.api.relational.table.specification.TableParameterSpecification;
 import org.apache.iotdb.udf.api.type.Type;
 
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListeningExecutorService;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.MoreExecutors;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ThreadFactoryBuilder;
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.enums.TSDataType;
@@ -57,14 +65,16 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Comparator;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import static org.apache.iotdb.commons.queryengine.plan.relational.function.tvf.TableFunctionUtils.checkType;
@@ -197,7 +207,6 @@ public class ForecastTableFunction implements TableFunction {
   protected static final String IS_INPUT_COLUMN_NAME = "is_input";
   protected static final String OPTIONS_PARAMETER_NAME = "MODEL_OPTIONS";
   protected static final String DEFAULT_OPTIONS = "";
-  protected static final int MAX_INPUT_LENGTH = 2880;
 
   @Override
   public List<ParameterSpecification> getArgumentsSpecifications() {
@@ -306,14 +315,6 @@ public class ForecastTableFunction implements TableFunction {
       properColumnSchemaBuilder.addField(fieldName.get(), columnType);
     }
 
-    if (targetColumnTypes.size() > 1) {
-      throw new SemanticException(
-          String.format(
-              QueryMessages.TARGETS_TOO_MANY_COLUMNS,
-              TARGETS_PARAMETER_NAME,
-              targetColumnTypes.size()));
-    }
-
     boolean keepInput =
         (boolean) ((ScalarArgument) arguments.get(KEEP_INPUT_PARAMETER_NAME)).getValue();
     if (keepInput) {
@@ -326,7 +327,7 @@ public class ForecastTableFunction implements TableFunction {
     ForecastTableFunctionHandle functionHandle =
         new ForecastTableFunctionHandle(
             keepInput,
-            MAX_INPUT_LENGTH,
+            TableUDFUtils.getTableFunctionAINodeService().getMaxInputLength(),
             modelId,
             parseOptions(options),
             outputLength,
@@ -339,6 +340,7 @@ public class ForecastTableFunction implements TableFunction {
         .properColumnSchema(properColumnSchemaBuilder.build())
         .handle(functionHandle)
         .requiredColumns(TARGETS_PARAMETER_NAME, requiredIndexList)
+        .requireRecordSnapshot(false)
         .build();
   }
 
@@ -358,30 +360,92 @@ public class ForecastTableFunction implements TableFunction {
     };
   }
 
-  protected static class ForecastDataProcessor implements TableFunctionDataProcessor {
+  protected static class ForecastDataProcessor implements AsyncTableFunctionDataProcessor {
 
     protected static final TsBlockSerde SERDE = new TsBlockSerde();
 
+    private static final int INFERENCE_RPC_THREADS = inferenceRpcThreads();
+
+    private static int inferenceRpcThreads() {
+      String value = System.getProperty("iotdb.ainode.inference_rpc_threads");
+      if (value == null) {
+        return Math.min(32, Math.max(2, Runtime.getRuntime().availableProcessors()));
+      }
+      int threads = Integer.parseInt(value);
+      if (threads < 1 || threads > 256) {
+        throw new IllegalArgumentException(
+            String.format(
+                QueryMessages
+                    .EXCEPTION_IOTDB_AINODE_INFERENCE_RPC_THREADS_MUST_BE_1_256_GOT_ARG_DB381A69,
+                threads));
+      }
+      return threads;
+    }
+
+    private static final ListeningExecutorService INFERENCE_EXECUTOR =
+        MoreExecutors.listeningDecorator(
+            new ThreadPoolExecutor(
+                INFERENCE_RPC_THREADS,
+                INFERENCE_RPC_THREADS,
+                60,
+                TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(256),
+                new ThreadFactoryBuilder()
+                    .setNameFormat("AINode-Inference-%d")
+                    .setDaemon(true)
+                    .build(),
+                new ThreadPoolExecutor.AbortPolicy()));
+    private final ForecastCancellation cancellation = new ForecastCancellation();
+    private long queryDeadlineMillis = -1L;
+
+    @Override
+    public void setQueryDeadline(long deadlineMillis) {
+      queryDeadlineMillis = deadlineMillis;
+    }
+
+    private void checkCancelled() {
+      if (cancellation.isCancelled()
+          || Thread.currentThread().isInterrupted()
+          || (queryDeadlineMillis > 0 && queryDeadlineMillis <= System.currentTimeMillis())) {
+        throw new CancellationException(
+            QueryMessages
+                .EXCEPTION_FORECAST_QUERY_DEADLINE_EXCEEDED_OR_QUERY_WAS_CANCELLED_AF239C66);
+      }
+    }
+
+    @Override
+    public ListenableFuture<?> finishAsync(
+        List<ColumnBuilder> builders, ColumnBuilder passThroughIndexBuilder) {
+      return INFERENCE_EXECUTOR.submit(
+          () -> {
+            checkCancelled();
+            finish(builders, passThroughIndexBuilder);
+          });
+    }
+
+    @Override
+    public void beforeDestroy() {
+      cancellation.cancel();
+    }
+
     protected final String modelId;
-    private final int maxInputLength;
     protected final int outputLength;
     private final long outputStartTime;
     private final long outputInterval;
     private final boolean keepInput;
     protected final Map<String, String> options;
-    protected final LinkedList<Record> inputRecords;
+    private final LatestTimeWindow<double[]> inputWindow;
     protected final List<ResultColumnAppender> resultColumnAppenderList;
     protected final TsBlockBuilder inputTsBlockBuilder;
 
     public ForecastDataProcessor(ForecastTableFunctionHandle functionHandle) {
       this.modelId = functionHandle.modelId;
-      this.maxInputLength = functionHandle.maxInputLength;
       this.outputLength = functionHandle.outputLength;
       this.outputStartTime = functionHandle.outputStartTime;
       this.outputInterval = functionHandle.outputInterval;
       this.keepInput = functionHandle.keepInput;
       this.options = functionHandle.options;
-      this.inputRecords = new LinkedList<>();
+      this.inputWindow = new LatestTimeWindow<>(functionHandle.maxInputLength, "Table FORECAST");
       this.resultColumnAppenderList = new ArrayList<>(functionHandle.targetColumntypes.size());
       List<TSDataType> tsDataTypeList = new ArrayList<>(functionHandle.targetColumntypes.size());
       for (Type type : functionHandle.targetColumntypes) {
@@ -418,11 +482,19 @@ public class ForecastTableFunction implements TableFunction {
         properColumnBuilders.get(columnSize - 1).writeBoolean(true);
       }
 
-      // only keep at most maxInputLength rows
-      if (maxInputLength != 0 && inputRecords.size() == maxInputLength) {
-        inputRecords.removeFirst();
-      }
-      inputRecords.add(input);
+      inputWindow.add(
+          input.getLong(0),
+          () -> {
+            double[] values = new double[resultColumnAppenderList.size()];
+            for (int column = 0; column < values.length; column++) {
+              int inputIndex = column + 1;
+              values[column] =
+                  input.isNull(inputIndex)
+                      ? Double.NaN
+                      : resultColumnAppenderList.get(column).getDouble(input, inputIndex);
+            }
+            return values;
+          });
     }
 
     @Override
@@ -431,20 +503,15 @@ public class ForecastTableFunction implements TableFunction {
 
       int columnSize = properColumnBuilders.size();
 
-      // sort inputRecords in ascending order by timestamp
-      inputRecords.sort(Comparator.comparingLong(r -> r.getLong(0)));
-
-      // time column
-      long inputStartTime = inputRecords.getFirst().getLong(0);
-      long inputEndTime = inputRecords.getLast().getLong(0);
-      if (inputEndTime < inputStartTime) {
-        throw new SemanticException(
-            String.format(
-                QueryMessages.INPUT_END_TIME_LESS_THAN_START_TIME, inputStartTime, inputEndTime));
+      List<Sample<double[]>> samples = inputWindow.drainInTimeOrder();
+      if (samples.isEmpty()) {
+        return;
       }
+      int inputLength = samples.size();
+      long inputStartTime = samples.get(0).getTime();
+      long inputEndTime = samples.get(inputLength - 1).getTime();
       long interval =
-          calculateForecastInterval(
-              inputStartTime, inputEndTime, inputRecords.size(), outputInterval);
+          calculateForecastInterval(inputStartTime, inputEndTime, inputLength, outputInterval);
       long outputTime = calculateForecastStartTime(inputEndTime, outputStartTime, interval);
       if (outputTime <= inputEndTime) {
         throw new SemanticException(
@@ -459,7 +526,15 @@ public class ForecastTableFunction implements TableFunction {
       }
 
       // predicated columns
-      TsBlock predicatedResult = forecast();
+      for (Sample<double[]> sample : samples) {
+        inputTsBlockBuilder.getTimeColumnBuilder().writeLong(sample.getTime());
+        double[] values = sample.getValue();
+        for (int column = 0; column < values.length; column++) {
+          inputTsBlockBuilder.getColumnBuilder(column).writeDouble(values[column]);
+        }
+        inputTsBlockBuilder.declarePosition();
+      }
+      TsBlock predicatedResult = forecast(inputTsBlockBuilder.build());
       if (predicatedResult.getPositionCount() != outputLength) {
         throw new IoTDBRuntimeException(
             String.format(
@@ -495,33 +570,13 @@ public class ForecastTableFunction implements TableFunction {
       }
     }
 
-    protected TsBlock forecast() {
-      // construct inputTSBlock for AINode
-      while (!inputRecords.isEmpty()) {
-        Record row = inputRecords.removeFirst();
-        inputTsBlockBuilder.getTimeColumnBuilder().writeLong(row.getLong(0));
-        for (int i = 1, size = row.size(); i < size; i++) {
-          // we set null input to 0.0
-          if (row.isNull(i)) {
-            inputTsBlockBuilder.getColumnBuilder(i - 1).writeDouble(0.0);
-          } else {
-            // need to transform other types to DOUBLE
-            inputTsBlockBuilder
-                .getColumnBuilder(i - 1)
-                .writeDouble(resultColumnAppenderList.get(i - 1).getDouble(row, i));
-          }
-        }
-        inputTsBlockBuilder.declarePosition();
-      }
-      TsBlock inputData = inputTsBlockBuilder.build();
-
+    private TsBlock forecast(TsBlock inputData) {
       TForecastResp resp;
       try {
         resp =
-            TableUDFUtils.getTableFunctionAINodeService()
-                .forecast(
-                    new TForecastReq(modelId, SERDE.serialize(inputData), outputLength)
-                        .setOptions(options));
+            invokeForecast(
+                new TForecastReq(modelId, SERDE.serialize(inputData), outputLength)
+                    .setOptions(options));
       } catch (IOException e) {
         throw new RuntimeException(e);
       }
@@ -543,6 +598,11 @@ public class ForecastTableFunction implements TableFunction {
             TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode());
       }
       return res;
+    }
+
+    TForecastResp invokeForecast(TForecastReq request) {
+      return TableUDFUtils.getTableFunctionAINodeService()
+          .forecast(request, queryDeadlineMillis, cancellation);
     }
   }
 }

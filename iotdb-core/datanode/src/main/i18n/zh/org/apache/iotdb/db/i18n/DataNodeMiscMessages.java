@@ -21,7 +21,14 @@ package org.apache.iotdb.db.i18n;
 
 /** 编译时国际化常量 - DataNode 杂项子系统（中文）。 */
 public final class DataNodeMiscMessages {
-  public static final String EXCEPTION_INVALID_IOTCONSENSUS_LOG_COMPRESSION_CODEC_ARG_2B9C27F7 = "无效的 IoTConsensus 日志压缩算法：%s";
+  public static final String EXCEPTION_DN_AINODE_MAX_INPUT_LENGTH_MUST_BE_POSITIVE_GOT_ARG_6A764525 =
+      "dn_ainode_max_input_length 必须为正数，实际为 %d";
+  public static final String
+      EXCEPTION_INFERENCE_QUERY_DEADLINE_EXCEEDED_OR_QUERY_WAS_CANCELLED_8AA7D05C =
+          "推理查询超时或已取消";
+  public static final String EXCEPTION_INVALID_IOTCONSENSUS_LOG_COMPRESSION_CODEC_ARG_2B9C27F7 =
+      "无效的 IoTConsensus 日志压缩算法：%s";
+
   public static final String LOG_FAILED_TO_AUTHORIZE_CQ_ARG_FOR_USER_ARG_ARG_B436A81F =
       "CQ {} 的用户 {} 鉴权失败：{}";
 

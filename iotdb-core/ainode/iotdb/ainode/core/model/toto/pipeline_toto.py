@@ -19,6 +19,7 @@
 import torch
 
 from iotdb.ainode.core.inference.pipeline.basic_pipeline import ForecastPipeline
+from iotdb.ainode.core.inference.utils import parse_positive_integer_option
 from iotdb.ainode.core.log import Logger
 from iotdb.ainode.core.model.toto.data.util.dataset import MaskedTimeseries
 from iotdb.ainode.core.model.toto.inference.forecaster import TotoForecaster
@@ -27,6 +28,8 @@ logger = Logger()
 
 
 class TotoPipeline(ForecastPipeline):
+    supports_missing_values = True
+
     """
     Inference pipeline for the Toto time series foundation model.
 
@@ -112,7 +115,11 @@ class TotoPipeline(ForecastPipeline):
     def forecast(self, inputs, **infer_kwargs) -> list[torch.Tensor]:
         output_length = infer_kwargs.get("output_length", 96)
         num_samples = infer_kwargs.get("num_samples", None)
-        samples_per_batch = infer_kwargs.get("samples_per_batch", 10)
+        if num_samples is not None:
+            num_samples = parse_positive_integer_option("num_samples", num_samples)
+        samples_per_batch = parse_positive_integer_option(
+            "samples_per_batch", infer_kwargs.get("samples_per_batch", 10)
+        )
 
         forecaster = self._get_forecaster()
 

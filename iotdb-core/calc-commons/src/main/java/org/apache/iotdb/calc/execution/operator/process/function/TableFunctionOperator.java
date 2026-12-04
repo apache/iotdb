@@ -29,11 +29,13 @@ import org.apache.iotdb.calc.execution.operator.process.function.partition.Slice
 import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.calc.plan.planner.CommonOperatorUtils;
 import org.apache.iotdb.commons.queryengine.execution.MemoryEstimationHelper;
+import org.apache.iotdb.commons.queryengine.plan.relational.function.AsyncTableFunctionDataProcessor;
 import org.apache.iotdb.udf.api.IoTDBLocal;
 import org.apache.iotdb.udf.api.relational.access.Record;
 import org.apache.iotdb.udf.api.relational.table.TableFunctionProcessorProvider;
 import org.apache.iotdb.udf.api.relational.table.processor.TableFunctionDataProcessor;
 
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.Futures;
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
@@ -72,11 +74,14 @@ public class TableFunctionOperator extends AbstractOperator implements ProcessOp
   private final boolean requireRecordSnapshot;
   private final boolean isDeclaredAsPassThrough;
   private final IoTDBLocal ioTDBLocal;
+  private final long queryDeadlineMillis;
 
   private TableFunctionDataProcessor processor;
   private PartitionState partitionState;
   private ListenableFuture<?> isBlocked;
   private boolean finished = false;
+  private ListenableFuture<?> finishFuture;
+  private ColumnBuilder finishPassThroughIndexBuilder;
 
   private final Queue<TsBlock> resultTsBlocks;
 
@@ -92,7 +97,8 @@ public class TableFunctionOperator extends AbstractOperator implements ProcessOp
       boolean isDeclaredAsPassThrough,
       List<Integer> partitionChannels,
       boolean requireRecordSnapshot,
-      IoTDBLocal ioTDBLocal) {
+      IoTDBLocal ioTDBLocal,
+      long queryDeadlineMillis) {
     checkArgument(
         ioTDBLocal != null,
         CalcMessages.EXCEPTION_IOTDBLOCAL_MUST_NOT_BE_NULL_FOR_TABLE_FUNCTION_5580D0A5);
@@ -111,10 +117,14 @@ public class TableFunctionOperator extends AbstractOperator implements ProcessOp
     this.resultTsBlocks = new LinkedList<>();
     this.requireRecordSnapshot = requireRecordSnapshot;
     this.ioTDBLocal = ioTDBLocal;
+    this.queryDeadlineMillis = queryDeadlineMillis;
   }
 
   @Override
   public ListenableFuture<?> isBlocked() {
+    if (finishFuture != null) {
+      return finishFuture;
+    }
     if (isBlocked == null) {
       isBlocked = tryGetNextTsBlock();
     }
@@ -156,10 +166,13 @@ public class TableFunctionOperator extends AbstractOperator implements ProcessOp
       return null;
     } else {
       List<ColumnBuilder> properColumnBuilders = getProperColumnBuilders();
-      ColumnBuilder passThroughIndexBuilder = getPassThroughIndexBuilder();
+      ColumnBuilder passThroughIndexBuilder =
+          finishFuture == null ? getPassThroughIndexBuilder() : finishPassThroughIndexBuilder;
       if (stateType == PartitionState.StateType.FINISHED) {
         if (processor != null) {
-          processor.finish(properColumnBuilders, passThroughIndexBuilder, ioTDBLocal);
+          if (!finishProcessor(properColumnBuilders, passThroughIndexBuilder)) {
+            return null;
+          }
         }
         finished = true;
         resultTsBlocks.addAll(buildTsBlock(properColumnBuilders, passThroughIndexBuilder));
@@ -170,7 +183,9 @@ public class TableFunctionOperator extends AbstractOperator implements ProcessOp
       if (stateType == PartitionState.StateType.NEW_PARTITION) {
         if (processor != null) {
           // previous partition state has not finished consuming yet
-          processor.finish(properColumnBuilders, passThroughIndexBuilder, ioTDBLocal);
+          if (!finishProcessor(properColumnBuilders, passThroughIndexBuilder)) {
+            return null;
+          }
           resultTsBlocks.addAll(buildTsBlock(properColumnBuilders, passThroughIndexBuilder));
           partitionCache.clear();
           destroyProcessor(processor);
@@ -181,10 +196,8 @@ public class TableFunctionOperator extends AbstractOperator implements ProcessOp
           processor.beforeStart(ioTDBLocal);
         }
       }
-      // the cached slices are only needed when the output has
-      // columns declared as pass-through. Without them every output column is written by the
-      // processor, so the input block should not be retained in the partitionCache
-      if (needPassThrough) {
+      if (needPassThrough
+          && (isDeclaredAsPassThrough || stateType == PartitionState.StateType.NEW_PARTITION)) {
         partitionCache.addSlice(slice);
       }
       Iterator<Record> recordIterator = slice.getRequiredRecordIterator(requireRecordSnapshot);
@@ -209,6 +222,26 @@ public class TableFunctionOperator extends AbstractOperator implements ProcessOp
     }
     resultTsBlock = resultTsBlocks.poll();
     return resultTsBlock == null ? null : checkTsBlockSizeAndGetResult();
+  }
+
+  private boolean finishProcessor(
+      List<ColumnBuilder> builders, ColumnBuilder passThroughIndexBuilder) throws Exception {
+    if (!(processor instanceof AsyncTableFunctionDataProcessor asyncProcessor)) {
+      processor.finish(builders, passThroughIndexBuilder, ioTDBLocal);
+      return true;
+    }
+    if (finishFuture == null) {
+      asyncProcessor.setQueryDeadline(queryDeadlineMillis);
+      finishPassThroughIndexBuilder = passThroughIndexBuilder;
+      finishFuture = asyncProcessor.finishAsync(builders, passThroughIndexBuilder);
+    }
+    if (!finishFuture.isDone()) {
+      return false;
+    }
+    Futures.getDone(finishFuture);
+    finishFuture = null;
+    finishPassThroughIndexBuilder = null;
+    return true;
   }
 
   private List<ColumnBuilder> getProperColumnBuilders() {
@@ -280,16 +313,26 @@ public class TableFunctionOperator extends AbstractOperator implements ProcessOp
 
   @Override
   public void close() throws Exception {
+    if (finishFuture != null) {
+      finishFuture.cancel(true);
+      finishPassThroughIndexBuilder = null;
+    }
     partitionCache.close();
     resultTsBlocks.clear();
     resultTsBlock = null;
     retainedTsBlock = null;
-    inputOperator.close();
-    if (processor != null) {
-      destroyProcessor(processor);
-      processor = null;
+    try {
+      inputOperator.close();
+    } finally {
+      try {
+        if (processor != null) {
+          destroyProcessor(processor);
+          processor = null;
+        }
+      } finally {
+        ioTDBLocal.close();
+      }
     }
-    ioTDBLocal.close();
   }
 
   @Override

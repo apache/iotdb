@@ -17,8 +17,29 @@
 #
 import secrets
 import string
+from numbers import Integral
 
 import torch
+
+
+def parse_boolean_option(name: str, value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.lower() in ("true", "false"):
+        return value.lower() == "true"
+    raise ValueError(f"{name} must be true or false.")
+
+
+def parse_positive_integer_option(name: str, value: object) -> int:
+    if isinstance(value, (str, Integral)) and not isinstance(value, bool):
+        try:
+            number = int(value)
+        except ValueError:
+            pass
+        else:
+            if number > 0:
+                return number
+    raise ValueError(f"{name} must be a positive integer.")
 
 
 def generate_req_id(length=10, charset=string.ascii_letters + string.digits) -> str:

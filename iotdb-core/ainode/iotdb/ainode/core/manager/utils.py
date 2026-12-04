@@ -42,7 +42,7 @@ INFERENCE_EXTRA_MEMORY_RATIO = (
 
 def evaluate_system_resources(device: torch.device) -> dict:
     if device.type == "cuda":
-        free_mem, total_mem = torch.cuda.mem_get_info()
+        free_mem, total_mem = torch.cuda.mem_get_info(device)
         logger.info(
             f"[Inference][{device}] CUDA device memory: free={free_mem/1024**2:.2f} MB, total={total_mem/1024**2:.2f} MB"
         )

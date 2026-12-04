@@ -64,6 +64,14 @@ class AINodeConfig(object):
         self._ain_target_config_node_list: TEndPoint = AINODE_TARGET_CONFIG_NODE_LIST
         self._ain_rpc_address: str = AINODE_RPC_ADDRESS
         self._ain_rpc_port: int = AINODE_RPC_PORT
+        self._ain_rpc_max_concurrent_client_num: int = 256
+        self._ain_rpc_max_frame_size: int = 16384000
+        self._ain_config_node_max_frame_size: int = 16384000
+        self._ain_inference_max_inflight: int = 256
+        self._ain_inference_timeout_ms: int = 60000
+        self._ain_inference_timeout_grace_ms: int = 5000
+        self._ain_inference_batch_max_requests: int = 32
+        self._ain_inference_batch_input_points: int = 65536
         self._ain_cluster_ingress_address = AINODE_CLUSTER_INGRESS_ADDRESS
         self._ain_cluster_ingress_port = AINODE_CLUSTER_INGRESS_PORT
         self._ain_cluster_ingress_username = AINODE_CLUSTER_INGRESS_USERNAME
@@ -142,8 +150,74 @@ class AINodeConfig(object):
     def set_ain_rpc_address(self, ain_rpc_address: str) -> None:
         self._ain_rpc_address = ain_rpc_address
 
+    def get_ain_inference_max_inflight(self) -> int:
+        return self._ain_inference_max_inflight
+
+    def set_ain_inference_max_inflight(self, value: int) -> None:
+        if value <= 0:
+            raise ValueError("ain_inference_max_inflight must be positive")
+        self._ain_inference_max_inflight = value
+
+    def get_ain_inference_timeout_ms(self) -> int:
+        return self._ain_inference_timeout_ms
+
+    def set_ain_inference_timeout_ms(self, value: int) -> None:
+        if value <= 0:
+            raise ValueError("ain_inference_timeout_ms must be positive")
+        self._ain_inference_timeout_ms = value
+
+    def get_ain_inference_timeout_grace_ms(self) -> int:
+        return self._ain_inference_timeout_grace_ms
+
+    def set_ain_inference_timeout_grace_ms(self, value: int) -> None:
+        if value <= 0:
+            raise ValueError("ain_inference_timeout_grace_ms must be positive")
+        self._ain_inference_timeout_grace_ms = value
+
+    def get_ain_inference_batch_max_requests(self) -> int:
+        return self._ain_inference_batch_max_requests
+
+    def set_ain_inference_batch_max_requests(self, value: int) -> None:
+        if value < 1:
+            raise ValueError("ain_inference_batch_max_requests must be positive")
+        self._ain_inference_batch_max_requests = value
+
+    def get_ain_inference_batch_input_points(self) -> int:
+        return self._ain_inference_batch_input_points
+
+    def set_ain_inference_batch_input_points(self, value: int) -> None:
+        if value < 1:
+            raise ValueError("ain_inference_batch_input_points must be positive")
+        self._ain_inference_batch_input_points = value
+
+    def get_ain_rpc_max_concurrent_client_num(self) -> int:
+        return self._ain_rpc_max_concurrent_client_num
+
+    def set_ain_rpc_max_concurrent_client_num(self, value: int) -> None:
+        if value < 1:
+            raise ValueError("ain_rpc_max_concurrent_client_num must be positive")
+        self._ain_rpc_max_concurrent_client_num = value
+
     def get_ain_rpc_port(self) -> int:
         return self._ain_rpc_port
+
+    def get_ain_rpc_max_frame_size(self) -> int:
+        return self._ain_rpc_max_frame_size
+
+    def set_ain_rpc_max_frame_size(self, value: int) -> None:
+        if not 0 < value <= 0x3FFFFFFF:
+            raise ValueError("ain_rpc_max_frame_size must be between 1 and 1073741823")
+        self._ain_rpc_max_frame_size = value
+
+    def get_ain_config_node_max_frame_size(self) -> int:
+        return self._ain_config_node_max_frame_size
+
+    def set_ain_config_node_max_frame_size(self, value: int) -> None:
+        if not 0 < value <= 0x3FFFFFFF:
+            raise ValueError(
+                "ain_config_node_max_frame_size must be between 1 and 1073741823"
+            )
+        self._ain_config_node_max_frame_size = value
 
     def set_ain_rpc_port(self, ain_rpc_port: int) -> None:
         self._ain_rpc_port = ain_rpc_port
@@ -162,6 +236,8 @@ class AINodeConfig(object):
     def set_ain_inference_max_output_length(
         self, ain_inference_max_output_length: int
     ) -> None:
+        if ain_inference_max_output_length <= 0:
+            raise ValueError("ain_inference_max_output_length must be positive")
         self._ain_inference_max_output_length = ain_inference_max_output_length
 
     def get_ain_inference_model_mem_usage_map(self) -> dict[str, int]:
@@ -327,10 +403,49 @@ class AINodeDescriptor(object):
             )
             return
 
-        # noinspection PyBroadException
         try:
             file_configs = load_properties(conf_file)
+        except Exception as error:
+            logger.warning("Cannot read AINode conf file: {}".format(error))
+            return
 
+        for key, setter in (
+            ("ain_rpc_max_frame_size", self._config.set_ain_rpc_max_frame_size),
+            (
+                "ain_config_node_max_frame_size",
+                self._config.set_ain_config_node_max_frame_size,
+            ),
+            (
+                "ain_inference_max_output_length",
+                self._config.set_ain_inference_max_output_length,
+            ),
+            (
+                "ain_inference_max_inflight",
+                self._config.set_ain_inference_max_inflight,
+            ),
+            ("ain_inference_timeout_ms", self._config.set_ain_inference_timeout_ms),
+            (
+                "ain_inference_timeout_grace_ms",
+                self._config.set_ain_inference_timeout_grace_ms,
+            ),
+            (
+                "ain_inference_batch_max_requests",
+                self._config.set_ain_inference_batch_max_requests,
+            ),
+            (
+                "ain_inference_batch_input_points",
+                self._config.set_ain_inference_batch_input_points,
+            ),
+            (
+                "ain_rpc_max_concurrent_client_num",
+                self._config.set_ain_rpc_max_concurrent_client_num,
+            ),
+        ):
+            if key in file_configs:
+                setter(int(file_configs[key]))
+
+        # noinspection PyBroadException
+        try:
             config_keys = file_configs.keys()
 
             if "ain_rpc_address" in config_keys:

@@ -57,6 +57,7 @@ import org.apache.iotdb.db.protocol.client.ConfigNodeClient;
 import org.apache.iotdb.db.protocol.client.ConfigNodeClientManager;
 import org.apache.iotdb.db.protocol.client.ConfigNodeInfo;
 import org.apache.iotdb.rpc.DeepCopyRpcTransportFactory;
+import org.apache.iotdb.rpc.TimeoutChangeableTransport;
 
 import org.apache.commons.pool2.PooledObject;
 import org.apache.commons.pool2.impl.DefaultPooledObject;
@@ -72,6 +73,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class AINodeClient implements IAINodeRPCService.Iface, AutoCloseable, ThriftClient {
+
+  static final String INFERENCE_TIMEOUT_OPTION = "_ain_timeout_ms";
 
   private static final Logger LOGGER = LoggerFactory.getLogger(AINodeClient.class);
 
@@ -148,16 +151,59 @@ public class AINodeClient implements IAINodeRPCService.Iface, AutoCloseable, Thr
 
   @Override
   public TInferenceResp inference(TInferenceReq req) throws TException {
-    return executeRemoteCallWithRetry(() -> client.inference(req));
+    return executeInferenceCall(
+        () -> client.inference(req),
+        transport,
+        property.getConnectionTimeoutMs(),
+        property.getConnectionTimeoutMs());
   }
 
   @Override
   public TForecastResp forecast(TForecastReq req) throws TException {
-    return executeRemoteCallWithRetry(() -> client.forecast(req));
+    int timeout = property.getConnectionTimeoutMs();
+    if (req.getOptions() != null && req.getOptions().containsKey(INFERENCE_TIMEOUT_OPTION)) {
+      timeout =
+          (int)
+              Math.max(
+                  0,
+                  Math.min(
+                      Integer.MAX_VALUE,
+                      Long.parseLong(req.getOptions().get(INFERENCE_TIMEOUT_OPTION))));
+    }
+    return executeInferenceCall(
+        () -> client.forecast(req), transport, timeout, property.getConnectionTimeoutMs());
+  }
+
+  // A transport failure does not tell us whether inference has executed.
+  // Replaying it can multiply load while the original call is still running.
+  static <R> R executeInferenceCall(
+      RemoteCall<R> call, TTransport transport, int timeout, int defaultTimeout) throws TException {
+    if (timeout <= 0 || Thread.currentThread().isInterrupted()) {
+      throw new TException(
+          DataNodeMiscMessages
+              .EXCEPTION_INFERENCE_QUERY_DEADLINE_EXCEEDED_OR_QUERY_WAS_CANCELLED_8AA7D05C);
+    }
+    TimeoutChangeableTransport timedTransport =
+        transport instanceof TimeoutChangeableTransport
+            ? (TimeoutChangeableTransport) transport
+            : null;
+    try {
+      if (timedTransport != null) {
+        timedTransport.setTimeout(timeout);
+      }
+      return call.apply();
+    } catch (TException e) {
+      transport.close();
+      throw e;
+    } finally {
+      if (timedTransport != null && transport.isOpen()) {
+        timedTransport.setTimeout(defaultTimeout);
+      }
+    }
   }
 
   @FunctionalInterface
-  private interface RemoteCall<R> {
+  interface RemoteCall<R> {
     R apply() throws TException;
   }
 

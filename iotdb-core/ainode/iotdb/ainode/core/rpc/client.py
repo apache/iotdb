@@ -24,6 +24,7 @@ from thrift.transport import TSocket, TSSLSocket, TTransport
 from iotdb.ainode.core.config import AINodeDescriptor
 from iotdb.ainode.core.constant import TSStatusCode
 from iotdb.ainode.core.log import Logger
+from iotdb.ainode.core.rpc.framed_transport import BoundedFramedTransport
 from iotdb.ainode.core.rpc.status import verify_success
 from iotdb.ainode.core.util.decorator import singleton
 from iotdb.thrift.common.ttypes import (
@@ -133,7 +134,9 @@ class ConfigNodeClient(object):
             )
         else:
             socket = TSocket.TSocket(target_config_node.ip, target_config_node.port)
-        transport = TTransport.TFramedTransport(socket)
+        config = AINodeDescriptor().get_config()
+        max_frame_size = config.get_ain_config_node_max_frame_size()
+        transport = BoundedFramedTransport(socket, max_frame_size)
         if not transport.isOpen():
             try:
                 transport.open()
@@ -141,10 +144,14 @@ class ConfigNodeClient(object):
                 logger.error("TTransportException: {}".format(e))
                 raise e
 
-        if AINodeDescriptor().get_config().get_ain_thrift_compression_enabled():
-            protocol = TCompactProtocol.TCompactProtocol(transport)
+        if config.get_ain_thrift_compression_enabled():
+            protocol = TCompactProtocol.TCompactProtocol(
+                transport, string_length_limit=max_frame_size
+            )
         else:
-            protocol = TBinaryProtocol.TBinaryProtocol(transport)
+            protocol = TBinaryProtocol.TBinaryProtocol(
+                transport, string_length_limit=max_frame_size
+            )
         self._client = IConfigNodeRPCService.Client(protocol)
 
     def _wait_and_reconnect(self) -> None:

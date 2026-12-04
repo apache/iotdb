@@ -21,6 +21,17 @@ package org.apache.iotdb.commons.i18n;
 
 public final class QueryMessages {
 
+  public static final String EXCEPTION_INPUT_WINDOW_CAPACITY_MUST_BE_POSITIVE_GOT_ARG_F2B64977 =
+      "Input window capacity must be positive, got %d";
+  public static final String
+      LOG_ARG_INPUT_EXCEEDS_DN_AINODE_MAX_INPUT_LENGTH_ARG_RETAINING_THE_LATEST_ROWS_BY_TIME_517B0F70 =
+          "{} input exceeds dn_ainode_max_input_length={}; retaining the latest rows by time";
+  public static final String
+      EXCEPTION_IOTDB_AINODE_INFERENCE_RPC_THREADS_MUST_BE_1_256_GOT_ARG_DB381A69 =
+          "iotdb.ainode.inference_rpc_threads must be 1..256, got %d";
+  public static final String EXCEPTION_FORECAST_QUERY_DEADLINE_EXCEEDED_OR_QUERY_WAS_CANCELLED_AF239C66 =
+      "Forecast query deadline exceeded or query was cancelled";
+
   // ======================== PlanNode ========================
 
   public static final String PLAN_NODE_NOT_SUPPORT_GET_TYPE =

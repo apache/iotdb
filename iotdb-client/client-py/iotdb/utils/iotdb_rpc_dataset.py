@@ -35,6 +35,24 @@ logger = logging.getLogger("IoTDB")
 TIMESTAMP_STR = "Time"
 
 
+def _timestamp_column_to_series(values, precision, timezone):
+    """Convert an epoch column in bulk while retaining scalar edge semantics."""
+    if not values.dtype.isnative:
+        values = values.byteswap().view(values.dtype.newbyteorder("="))
+    try:
+        timestamps = pd.to_datetime(values, unit=precision, utc=True).tz_convert(
+            timezone
+        )
+        return pd.Series(timestamps, dtype=object)
+    except (ValueError, TypeError, OverflowError, KeyError, NotImplementedError):
+        # Wide timestamps and unsupported timezone cases follow the existing
+        # scalar conversion, including its original fallback/error behavior.
+        return pd.Series(
+            [convert_to_timestamp(value, precision, timezone) for value in values],
+            dtype=object,
+        )
+
+
 class IoTDBRpcDataSet(object):
 
     def __init__(
@@ -408,14 +426,8 @@ class IoTDBRpcDataSet(object):
                     data_array = np.array([x.decode("utf-8") for x in column_array])
                 # TIMESTAMP
                 elif data_type == 8:
-                    data_array = pd.Series(
-                        [
-                            convert_to_timestamp(
-                                x, self.__time_precision, self.__zone_id
-                            )
-                            for x in column_array
-                        ],
-                        dtype=object,
+                    data_array = _timestamp_column_to_series(
+                        column_array, self.__time_precision, self.__zone_id
                     )
                 # DATE
                 elif data_type == 9:

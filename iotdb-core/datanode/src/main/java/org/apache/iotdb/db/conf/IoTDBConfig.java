@@ -28,6 +28,7 @@ import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.enums.ReadConsistencyLevel;
 import org.apache.iotdb.commons.i18n.CommonMessages;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
+import org.apache.iotdb.commons.queryengine.plan.relational.function.ITableFunctionAINodeService;
 import org.apache.iotdb.commons.utils.FileUtils;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.db.exception.LoadConfigurationException;
@@ -627,6 +628,10 @@ public class IoTDBConfig implements DefaultEncodingProvider {
 
   /** the max executing time of query in ms. Unit: millisecond */
   private long queryTimeoutThreshold = 60000;
+
+  static final String AINODE_MAX_INPUT_LENGTH_PROPERTY = "dn_ainode_max_input_length";
+
+  private int ainodeMaxInputLength = ITableFunctionAINodeService.DEFAULT_MAX_INPUT_LENGTH;
 
   /** the max time to live of a session in ms. Unit: millisecond */
   private int sessionTimeoutThreshold = 0;
@@ -2133,6 +2138,21 @@ public class IoTDBConfig implements DefaultEncodingProvider {
 
   public void setQueryTimeoutThreshold(long queryTimeoutThreshold) {
     this.queryTimeoutThreshold = queryTimeoutThreshold;
+  }
+
+  public int getAINodeMaxInputLength() {
+    return ainodeMaxInputLength;
+  }
+
+  public void setAINodeMaxInputLength(int ainodeMaxInputLength) {
+    if (ainodeMaxInputLength <= 0) {
+      throw new IllegalArgumentException(
+          String.format(
+              DataNodeMiscMessages
+                  .EXCEPTION_DN_AINODE_MAX_INPUT_LENGTH_MUST_BE_POSITIVE_GOT_ARG_6A764525,
+              ainodeMaxInputLength));
+    }
+    this.ainodeMaxInputLength = ainodeMaxInputLength;
   }
 
   public int getSessionTimeoutThreshold() {

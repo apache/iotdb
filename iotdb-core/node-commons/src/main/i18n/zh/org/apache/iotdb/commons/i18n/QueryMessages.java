@@ -21,6 +21,17 @@ package org.apache.iotdb.commons.i18n;
 
 public final class QueryMessages {
 
+  public static final String EXCEPTION_INPUT_WINDOW_CAPACITY_MUST_BE_POSITIVE_GOT_ARG_F2B64977 =
+      "输入窗口容量必须为正数，实际为 %d";
+  public static final String
+      LOG_ARG_INPUT_EXCEEDS_DN_AINODE_MAX_INPUT_LENGTH_ARG_RETAINING_THE_LATEST_ROWS_BY_TIME_517B0F70 =
+          "{} 的输入行数超过 dn_ainode_max_input_length={}，将按时间戳保留最新的行";
+  public static final String
+      EXCEPTION_IOTDB_AINODE_INFERENCE_RPC_THREADS_MUST_BE_1_256_GOT_ARG_DB381A69 =
+          "iotdb.ainode.inference_rpc_threads 必须在 1 到 256 之间，实际为 %d";
+  public static final String EXCEPTION_FORECAST_QUERY_DEADLINE_EXCEEDED_OR_QUERY_WAS_CANCELLED_AF239C66 =
+      "FORECAST 查询超时或已取消";
+
   // ======================== PlanNode ========================
 
   public static final String PLAN_NODE_NOT_SUPPORT_GET_TYPE =

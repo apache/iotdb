@@ -16,9 +16,14 @@
 # under the License.
 #
 
+import os
 import threading
 import time
+from collections import deque
+from concurrent.futures import Future
+from functools import partial
 
+import numpy as np
 import torch
 import torch.multiprocessing as mp
 
@@ -31,6 +36,7 @@ from iotdb.ainode.core.exception import (
 from iotdb.ainode.core.inference.inference_request import (
     InferenceRequest,
     InferenceRequestProxy,
+    InferenceResult,
 )
 from iotdb.ainode.core.inference.pipeline.basic_pipeline import (
     ChatPipeline,
@@ -39,7 +45,7 @@ from iotdb.ainode.core.inference.pipeline.basic_pipeline import (
 )
 from iotdb.ainode.core.inference.pipeline.pipeline_loader import load_pipeline
 from iotdb.ainode.core.inference.pool_controller import PoolController
-from iotdb.ainode.core.inference.utils import generate_req_id
+from iotdb.ainode.core.inference.utils import generate_req_id, parse_boolean_option
 from iotdb.ainode.core.log import Logger
 from iotdb.ainode.core.manager.device_manager import DeviceManager
 from iotdb.ainode.core.manager.model_manager import ModelManager
@@ -60,24 +66,60 @@ from iotdb.thrift.common.ttypes import TSStatus
 logger = Logger()
 
 
+class _PoolRuntime:
+    def __init__(self):
+        self.queue = mp.get_context("spawn").Queue()
+        self.controller = PoolController(self.queue)
+        self.pending = {}
+        self.fault = None
+        self.receiver = None
+        self.retired = False
+
+
 class InferenceManager:
-    WAITING_INTERVAL_IN_MS = (
-        AINodeDescriptor().get_config().get_ain_inference_batch_interval_in_ms()
-    )  # How often to check for requests in the result queue
+    _RECOVERY_DELAYS = (0.25, 1, 4)
+    _RECOVERY_WINDOW = 60
+    _START_TIMEOUT = 300
+    _RETIRE_TIMEOUT = 8
 
     def __init__(self):
         self._model_manager = ModelManager()
         self._backend = DeviceManager()
-        self._result_queue = mp.Queue()
-        self._result_wrapper_map = {}
         self._result_wrapper_lock = threading.RLock()
 
-        self._stop_event = mp.Event()
-        self._result_handler_thread = threading.Thread(
-            target=self._handle_results, daemon=True
+        config = AINodeDescriptor().get_config()
+        self._inflight_slots = threading.BoundedSemaphore(
+            config.get_ain_inference_max_inflight()
         )
-        self._result_handler_thread.start()
-        self._pool_controller = PoolController(self._result_queue)
+        self._accepting = True
+        # Legacy CPU fallback has one physical worker and no waiting queue.
+        self._cpu_slot = threading.BoundedSemaphore(1)
+        self._stopping = threading.Event()
+        self._wake_watchdog = threading.Event()
+        self._failed = False
+        self._candidate = None
+        self._restart_times = deque()
+        self._runtime = self._new_runtime()
+        self._watchdog_thread = threading.Thread(
+            target=self._watch_workers, daemon=True
+        )
+        self._watchdog_thread.start()
+
+    def _new_runtime(self):
+        runtime = _PoolRuntime()
+        runtime.receiver = threading.Thread(
+            target=self._handle_results, args=(runtime,), daemon=True
+        )
+        runtime.receiver.start()
+        return runtime
+
+    def _require_available(self, runtime=None):
+        if not self._accepting:
+            raise InferenceModelInternalException("AINode inference is unavailable")
+        if runtime is not None and runtime is not self._runtime:
+            raise InferenceModelInternalException(
+                "AINode workers changed; retry inference"
+            )
 
     def load_model(
         self, existing_model_id: str, device_id_list: list[torch.device]
@@ -90,22 +132,14 @@ class InferenceManager:
         Returns:
             TSStatus: The status of the load model operation.
         """
-        devices_to_be_processed: list[torch.device] = []
-        devices_not_to_be_processed: list[torch.device] = []
-        for device_id in device_id_list:
-            if self._pool_controller.has_request_pools(
-                model_id=existing_model_id, device_id=device_id
-            ):
-                devices_not_to_be_processed.append(device_id)
-            else:
-                devices_to_be_processed.append(device_id)
-        if len(devices_to_be_processed) > 0:
-            self._pool_controller.load_model(
-                model_id=existing_model_id, device_id_list=devices_to_be_processed
-            )
-        logger.info(
-            f"[Inference] Start loading model [{existing_model_id}] to devices [{devices_to_be_processed}], skipped devices [{devices_not_to_be_processed}] cause they have already loaded this model."
-        )
+        # Preserve command order even if a preceding UNLOAD is still queued.
+        # Idempotence is checked by the serialized lifecycle worker.
+        with self._result_wrapper_lock:
+            try:
+                self._require_available()
+                self._runtime.controller.load_model(existing_model_id, device_id_list)
+            except InferenceModelInternalException as error:
+                return get_status(TSStatusCode.LOAD_MODEL_ERROR, str(error))
         return TSStatus(
             code=TSStatusCode.SUCCESS_STATUS.value,
             message='Successfully submitted load model task, please use "SHOW LOADED MODELS" to check progress.',
@@ -114,22 +148,12 @@ class InferenceManager:
     def unload_model(
         self, model_id: str, device_id_list: list[torch.device]
     ) -> TSStatus:
-        devices_to_be_processed = []
-        devices_not_to_be_processed = []
-        for device_id in device_id_list:
-            if self._pool_controller.has_request_pools(
-                model_id=model_id, device_id=device_id
-            ):
-                devices_to_be_processed.append(device_id)
-            else:
-                devices_not_to_be_processed.append(device_id)
-        if len(devices_to_be_processed) > 0:
-            self._pool_controller.unload_model(
-                model_id=model_id, device_id_list=device_id_list
-            )
-        logger.info(
-            f"[Inference] Start unloading model [{model_id}] from devices [{devices_to_be_processed}], skipped devices [{devices_not_to_be_processed}] cause they haven't loaded this model."
-        )
+        with self._result_wrapper_lock:
+            try:
+                self._require_available()
+                self._runtime.controller.unload_model(model_id, device_id_list)
+            except InferenceModelInternalException as error:
+                return get_status(TSStatusCode.UNLOAD_MODEL_ERROR, str(error))
         return TSStatus(
             code=TSStatusCode.SUCCESS_STATUS.value,
             message='Successfully submitted unload model task, please use "SHOW LOADED MODELS" to check progress.',
@@ -138,84 +162,272 @@ class InferenceManager:
     def show_loaded_models(
         self, device_id_list: list[torch.device]
     ) -> TShowLoadedModelsResp:
-        return TShowLoadedModelsResp(
-            status=get_status(TSStatusCode.SUCCESS_STATUS),
-            deviceLoadedModelsMap=self._pool_controller.show_loaded_models(
-                device_id_list
-                if len(device_id_list) > 0
-                else self._backend.available_devices_with_cpu()
-            ),
-        )
-
-    def _handle_results(self):
-        while not self._stop_event.is_set():
-            if self._result_queue.empty():
-                time.sleep(self.WAITING_INTERVAL_IN_MS / 1000)
-                continue
-            infer_req: InferenceRequest = self._result_queue.get()
-            with self._result_wrapper_lock:
-                self._result_wrapper_map[infer_req.req_id].set_result(
-                    infer_req.get_final_output()
-                )
-
-    def _process_request(self, req):
-        req_id = req.req_id
-        infer_proxy = InferenceRequestProxy(req_id)
         with self._result_wrapper_lock:
-            self._result_wrapper_map[req_id] = infer_proxy
+            if not self._accepting:
+                return TShowLoadedModelsResp(
+                    status=get_status(
+                        TSStatusCode.AINODE_INTERNAL_ERROR,
+                        "AINode inference is unavailable",
+                    )
+                )
+            return TShowLoadedModelsResp(
+                status=get_status(TSStatusCode.SUCCESS_STATUS),
+                deviceLoadedModelsMap=self._runtime.controller.show_loaded_models(
+                    device_id_list or self._backend.available_devices_with_cpu()
+                ),
+            )
+
+    def _finish_request(self, runtime, req_id, output=None, error=None, retiring=False):
+        with self._result_wrapper_lock:
+            if not retiring and (runtime is not self._runtime or not self._accepting):
+                return
+            entry = runtime.pending.pop(req_id, None)
+        if entry is None:
+            return
+        _, proxy, release = entry
         try:
-            # dispatch request to the pool
-            self._pool_controller.add_request(req, infer_proxy)
-            outputs = infer_proxy.wait_for_result()
-            return outputs
-        except Exception as e:
-            logger.error(e)
-            raise InferenceModelInternalException(str(e))
-        finally:
-            with self._result_wrapper_lock:
-                del self._result_wrapper_map[req_id]
-
-    def _do_inference_and_construct_resp(
-        self,
-        model_id: str,
-        model_inputs,
-        inference_attrs: dict,
-    ) -> list[bytes]:
-
-        if self._pool_controller.has_running_pools(model_id):
-            # Only forecast task can use pool
-            output_length = int(inference_attrs.get("output_length", 96))
-            infer_req = InferenceRequest(
-                req_id=generate_req_id(),
-                model_id=model_id,
-                inputs=torch.stack([data["targets"] for data in model_inputs], dim=0),
-                output_length=output_length,
-            )
-            outputs = self._process_request(infer_req)
-        else:
-            model_info = self._model_manager.get_model_info(model_id)
-            inference_pipeline = load_pipeline(
-                model_info, device=self._backend.torch_device("cpu")
-            )
-            inputs = inference_pipeline.preprocess(model_inputs, **inference_attrs)
-            if isinstance(inference_pipeline, ForecastPipeline):
-                outputs = inference_pipeline.forecast(inputs, **inference_attrs)
-            elif isinstance(inference_pipeline, ClassificationPipeline):
-                outputs = inference_pipeline.classify(inputs, **inference_attrs)
-            elif isinstance(inference_pipeline, ChatPipeline):
-                outputs = inference_pipeline.chat(inputs, **inference_attrs)
+            if error is not None:
+                proxy.set_exception(InferenceModelInternalException(str(error)))
             else:
-                outputs = None
-                logger.error("[Inference] Unsupported pipeline type.")
-            outputs = inference_pipeline.postprocess(outputs, **inference_attrs)
+                proxy.set_result(output)
+        finally:
+            release()
 
-        # DataNode currently exposes inference outputs as DOUBLE, so serialize the
-        # physical TsBlock column as double even when model tensors are float32.
-        resp_list = []
-        for output in outputs:
-            resp = convert_tensor_to_tsblock(output.to(dtype=torch.float64))
-            resp_list.append(resp)
-        return resp_list
+    def _record_fault(self, runtime, error):
+        with self._result_wrapper_lock:
+            if runtime.retired or self._stopping.is_set() or runtime.fault is not None:
+                return
+            runtime.fault = str(error)
+            runtime.controller.begin_stop()
+            if runtime is self._runtime:
+                self._accepting = False
+            self._wake_watchdog.set()
+
+    def _check_workers(self):
+        with self._result_wrapper_lock:
+            if not self._accepting:
+                return
+            runtime = self._runtime
+            fault = runtime.controller.worker_fault()
+            grace = (
+                AINodeDescriptor().get_config().get_ain_inference_timeout_grace_ms()
+                / 1000
+            )
+            now = time.monotonic()
+            if fault is None and any(
+                request.deadline is not None and now > request.deadline + grace
+                for request, _, _ in runtime.pending.values()
+            ):
+                fault = "Inference worker exceeded its deadline and grace period"
+            if fault is not None:
+                self._record_fault(runtime, fault)
+
+    def _retire_runtime(self, runtime, reason):
+        if runtime.retired:
+            return
+        deadline = time.monotonic() + self._RETIRE_TIMEOUT
+        runtime.controller.stop(deadline)
+        runtime.queue._writer.close()
+        runtime.receiver.join(max(0, deadline - time.monotonic()))
+        if runtime.receiver.is_alive():
+            raise RuntimeError("Inference result receiver did not exit")
+        runtime.queue._reader.close()
+        runtime.queue.close()
+        for req_id in list(runtime.pending):
+            self._finish_request(runtime, req_id, error=reason, retiring=True)
+        runtime.retired = True
+
+    def _recover(self, old):
+        logger.error(f"Inference workers unavailable: {old.fault}")
+        desired, managed = old.controller.desired_residency()
+        self._retire_runtime(old, old.fault)
+        for attempt, delay in enumerate(self._RECOVERY_DELAYS, start=1):
+            if self._stopping.wait(delay):
+                return
+            now = time.monotonic()
+            while (
+                self._restart_times
+                and now - self._restart_times[0] >= self._RECOVERY_WINDOW
+            ):
+                self._restart_times.popleft()
+            if len(self._restart_times) >= len(self._RECOVERY_DELAYS):
+                break
+            self._restart_times.append(now)
+            with self._result_wrapper_lock:
+                if self._stopping.is_set():
+                    return
+                self._candidate = candidate = self._new_runtime()
+            try:
+                candidate.controller.restore_residency(
+                    desired, managed, time.monotonic() + self._START_TIMEOUT
+                )
+                with self._result_wrapper_lock:
+                    if self._stopping.is_set():
+                        return
+                    fault = candidate.fault or candidate.controller.worker_fault()
+                    if fault is not None:
+                        raise RuntimeError(fault)
+                    self._runtime = candidate
+                    self._candidate = None
+                    self._accepting = True
+                logger.info(f"Inference workers restored on attempt {attempt}")
+                return
+            except Exception as error:
+                logger.error(
+                    f"Inference worker recovery attempt {attempt} failed: {error}"
+                )
+                self._retire_runtime(candidate, str(error))
+                with self._result_wrapper_lock:
+                    self._candidate = None
+        if not self._stopping.is_set():
+            raise RuntimeError("Inference worker recovery budget exhausted")
+
+    def _watch_workers(self):
+        while not self._stopping.is_set():
+            self._wake_watchdog.wait(0.1)
+            self._wake_watchdog.clear()
+            try:
+                if not self._failed and not self._stopping.is_set():
+                    self._check_workers()
+                    if self._runtime.fault is not None:
+                        self._recover(self._runtime)
+            except Exception as error:
+                with self._result_wrapper_lock:
+                    self._accepting = False
+                    self._failed = True
+                logger.error(f"Inference workers remain unavailable: {error}")
+        for runtime in (self._runtime, self._candidate):
+            if runtime is not None:
+                try:
+                    self._retire_runtime(runtime, "AINode is stopping")
+                except Exception as error:
+                    logger.error(
+                        f"Inference shutdown could not confirm cleanup: {error}"
+                    )
+
+    def _handle_results(self, runtime):
+        while True:
+            try:
+                infer_req = runtime.queue.get()
+            except Exception as error:
+                if not runtime.controller.stopping:
+                    self._record_fault(
+                        runtime, f"Inference result channel failed: {error}"
+                    )
+                return
+            try:
+                if isinstance(infer_req, tuple):
+                    runtime.controller.mark_ready(*infer_req)
+                    continue
+                output = (
+                    None
+                    if infer_req.error is not None
+                    else (
+                        infer_req.get_rpc_output()
+                        if os.environ.get("AINODE_RESULT_FORMAT") == "numpy"
+                        and isinstance(infer_req, InferenceResult)
+                        else infer_req.get_final_output()
+                    )
+                )
+                self._finish_request(runtime, infer_req.req_id, output, infer_req.error)
+            except Exception as error:
+                self._record_fault(runtime, f"Invalid inference result: {error}")
+                return
+
+    def _admit(self):
+        with self._result_wrapper_lock:
+            self._require_available()
+            if not self._inflight_slots.acquire(blocking=False):
+                raise InferenceModelInternalException(
+                    "AINode inference capacity is full; retry with backoff"
+                )
+            return self._runtime
+
+    def _submit_prepared(
+        self, runtime, model_id, deadline, make_request, cpu_args, release
+    ):
+        """Submit under the admission lock, returning a wait callable for use outside it."""
+        owns_release = True
+        try:
+            self._require_available(runtime)
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("AINode inference deadline exceeded")
+            controller = runtime.controller
+            if controller.has_running_pools(model_id):
+                request = make_request()
+                proxy = InferenceRequestProxy(request.req_id)
+                if request.req_id in runtime.pending:
+                    raise RuntimeError("Duplicate inference request ID")
+                runtime.pending[request.req_id] = (request, proxy, release)
+                try:
+                    controller.add_request(request, proxy)
+                except BaseException:
+                    runtime.pending.pop(request.req_id)
+                    proxy.set_exception(
+                        InferenceModelInternalException("Inference dispatch failed")
+                    )
+                    raise
+                owns_release = False
+                return partial(proxy.wait_for_result, deadline)
+            if controller.requires_loaded_pool(model_id):
+                raise InferenceModelInternalException(
+                    "Model is not ready; LOAD MODEL and check SHOW LOADED MODELS"
+                )
+            if not self._cpu_slot.acquire(blocking=False):
+                raise InferenceModelInternalException("CPU inference worker is busy")
+            future = Future()
+
+            def run_cpu():
+                try:
+                    try:
+                        result = self._run_cpu(*cpu_args())
+                    finally:
+                        self._cpu_slot.release()
+                        release()
+                except BaseException as error:
+                    future.set_exception(error)
+                else:
+                    future.set_result(result)
+
+            try:
+                threading.Thread(target=run_cpu, name="ainode-cpu", daemon=True).start()
+            except BaseException:
+                self._cpu_slot.release()
+                raise
+
+            owns_release = False
+            return lambda: future.result(
+                timeout=(
+                    None if deadline is None else max(0, deadline - time.monotonic())
+                )
+            )
+        finally:
+            if owns_release:
+                release()
+
+    def _execute_prepared(
+        self, runtime, model_id, deadline, make_request, cpu_args, release
+    ):
+        with self._result_wrapper_lock:
+            wait = self._submit_prepared(
+                runtime, model_id, deadline, make_request, cpu_args, release
+            )
+        return wait()
+
+    def _run_cpu(self, model_id, model_inputs, output_length, inference_attrs):
+        model_info = self._model_manager.get_model_info(model_id)
+        pipeline = load_pipeline(model_info, device=self._backend.torch_device("cpu"))
+        options = {"output_length": output_length, **inference_attrs}
+        inputs = pipeline.preprocess(model_inputs, **options)
+        if isinstance(pipeline, ForecastPipeline):
+            outputs = pipeline.forecast(inputs, **options)
+        elif isinstance(pipeline, ClassificationPipeline):
+            outputs = pipeline.classify(inputs, **options)
+        elif isinstance(pipeline, ChatPipeline):
+            outputs = pipeline.chat(inputs, **options)
+        else:
+            raise ValueError("Unsupported pipeline type")
+        return pipeline.postprocess(outputs, **options)
 
     def _max_output_length(self, model_id: str) -> int:
         """AINode's output_length limit, lowered to the model's own limit if it has one.
@@ -241,25 +453,72 @@ class InferenceManager:
         single_batch: bool,
     ):
         model_id = req.modelId
+        owns_slot = False
         try:
+            runtime = self._admit()
+            owns_slot = True
+            release_slot = self._inflight_slots.release
+            started = time.monotonic()
             raw = data_getter(req)
             inputs = convert_tsblock_to_tensor(raw)
 
             inference_attrs = extract_attrs(req)
-            output_length = int(inference_attrs.get("output_length", 96))
+            config = AINodeDescriptor().get_config()
+            configured_timeout = config.get_ain_inference_timeout_ms()
+            timeout_ms = min(
+                configured_timeout,
+                int(inference_attrs.pop("_ain_timeout_ms", configured_timeout)),
+            )
+            if timeout_ms <= 0:
+                raise TimeoutError("AINode inference deadline exceeded")
+            deadline = started + timeout_ms / 1000
+            output_length = int(inference_attrs.pop("output_length", 96))
             max_output_length = self._max_output_length(model_id)
             if not 1 <= output_length <= max_output_length:
                 raise NumericalRangeException(
                     "output_length", output_length, 1, max_output_length
                 )
 
-            model_inputs: list[dict[str, torch.Tensor | dict[str, torch.Tensor]]] = [
-                {"targets": inputs[0]}
-            ]
+            if "predict_batches_jointly" in inference_attrs:
+                inference_attrs["predict_batches_jointly"] = parse_boolean_option(
+                    "predict_batches_jointly",
+                    inference_attrs["predict_batches_jointly"],
+                )
+            model_inputs_list = [{"targets": targets} for targets in inputs]
 
-            resp_list = self._do_inference_and_construct_resp(
-                model_id, model_inputs, inference_attrs
+            def make_request():
+                return InferenceRequest(
+                    req_id=generate_req_id(),
+                    model_id=model_id,
+                    inputs=(
+                        inputs if os.environ.get("AINODE_REUSE_INPUTS") == "1" else None
+                    ),
+                    model_inputs=model_inputs_list,
+                    output_length=output_length,
+                    inference_attrs={"output_length": output_length, **inference_attrs},
+                    _deadline=deadline,
+                )
+
+            owns_slot = False
+            outputs = self._execute_prepared(
+                runtime,
+                model_id,
+                deadline,
+                make_request,
+                lambda: (model_id, model_inputs_list, output_length, inference_attrs),
+                release_slot,
             )
+            if time.monotonic() >= deadline:
+                raise TimeoutError("AINode inference deadline exceeded")
+
+            resp_list = [
+                convert_tensor_to_tsblock(
+                    output.astype(np.float64, copy=False)
+                    if isinstance(output, np.ndarray)
+                    else output.to(dtype=torch.float64)
+                )
+                for output in outputs
+            ]
 
             return resp_cls(
                 get_status(TSStatusCode.SUCCESS_STATUS),
@@ -269,16 +528,18 @@ class InferenceManager:
         except Exception as e:
             logger.error(e)
             status = get_status(TSStatusCode.AINODE_INTERNAL_ERROR, str(e))
-            empty = b"" if single_batch else []
-            return resp_cls(status, empty)
+            return resp_cls(status, [])
+        finally:
+            if owns_slot:
+                release_slot()
 
     def forecast(self, req: TForecastReq):
         return self._run_forecast(
             req,
             data_getter=lambda r: r.inputData,
             extract_attrs=lambda r: {
-                "output_length": r.outputLength,
                 **(r.options or {}),
+                "output_length": r.outputLength,
             },
             resp_cls=TForecastResp,
             single_batch=True,
@@ -292,18 +553,29 @@ class InferenceManager:
                 "output_length": (
                     96
                     if r.inferenceAttributes is None
-                    else int(r.inferenceAttributes.pop("outputLength", 96))
+                    else int(r.inferenceAttributes.get("outputLength", 96))
                 ),
-                **(r.inferenceAttributes or {}),
+                **{
+                    key: value
+                    for key, value in (r.inferenceAttributes or {}).items()
+                    if key != "outputLength"
+                },
             },
             resp_cls=TInferenceResp,
             single_batch=False,
         )
 
+    def begin_stop(self):
+        with self._result_wrapper_lock:
+            self._accepting = False
+            for runtime in (self._runtime, self._candidate):
+                if runtime is not None and not runtime.retired:
+                    runtime.controller.begin_stop()
+            self._stopping.set()
+            self._wake_watchdog.set()
+
     def stop(self):
-        self._stop_event.set()
-        self._pool_controller.stop()
-        while not self._result_queue.empty():
-            self._result_queue.get_nowait()
-        self._result_queue.close()
-        logger.info("The Inference Manager has been stopped.")
+        self.begin_stop()
+        self._watchdog_thread.join(timeout=2 * self._RETIRE_TIMEOUT + 1)
+        if self._watchdog_thread.is_alive():
+            logger.error("Inference shutdown timed out")
