@@ -131,7 +131,37 @@ public class PipeTaskProcessorStage extends PipeTaskStage {
 
   @Override
   public void startSubtask() throws PipeException {
-    executor.start(pipeProcessorSubtask.getTaskID());
+    pipeProcessorSubtask.prepareForStart();
+    try {
+      executor.start(pipeProcessorSubtask.getTaskID());
+    } catch (final RuntimeException | Error e) {
+      stopAfterFailedStart(e);
+      throw e;
+    }
+  }
+
+  @Override
+  public void awaitFirstExecution() {
+    try {
+      pipeProcessorSubtask.awaitFirstExecution();
+    } catch (final InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new PipeException(e.getMessage(), e);
+    }
+  }
+
+  private void stopAfterFailedStart(final Throwable failure) {
+    try {
+      executor.stop(pipeProcessorSubtask.getTaskID());
+    } catch (final RuntimeException | Error stopException) {
+      if (stopException != failure) {
+        failure.addSuppressed(stopException);
+      }
+    }
+  }
+
+  public void wakeUpWorker() {
+    pipeProcessorSubtask.wakeUpWorker();
   }
 
   @Override

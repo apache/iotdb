@@ -75,6 +75,11 @@ public class PipeTaskSinkStage extends PipeTaskStage {
   }
 
   @Override
+  public void awaitFirstExecution() {
+    PipeSinkSubtaskManager.instance().awaitFirstExecution(pipeName, creationTime, sinkSubtaskId);
+  }
+
+  @Override
   public void stopSubtask() throws PipeException {
     PipeSinkSubtaskManager.instance().stop(pipeName, creationTime, sinkSubtaskId);
   }

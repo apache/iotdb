@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeCriticalException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeSinkCriticalException;
+import org.apache.iotdb.commons.i18n.UtilMessages;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMetaKeeper;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
@@ -52,6 +53,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
@@ -60,6 +62,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -101,6 +104,7 @@ public abstract class PipeTaskAgent {
 
   protected final PipeMetaKeeper pipeMetaKeeper;
   protected final PipeTaskManager pipeTaskManager;
+  private volatile ConcurrentLinkedQueue<StartedPipeTask> pipeTasksToAwaitFirstExecution;
   private final Map<String, AtomicLong> pipeNameWithCreationTime2FloatingMemoryUsageInByteMap;
   private final Map<String, Set<Long>> pipeName2CreationTimeSetMap;
 
@@ -179,11 +183,20 @@ public abstract class PipeTaskAgent {
               pipeName),
           System.currentTimeMillis());
     }
+    final ConcurrentLinkedQueue<StartedPipeTask> startedPipeTasks = new ConcurrentLinkedQueue<>();
+    pipeTasksToAwaitFirstExecution = startedPipeTasks;
+    final TPushPipeMetaRespExceptionMessage exceptionMessage;
     try {
-      return handleSinglePipeMetaChangesInternal(pipeMetaFromCoordinator);
+      exceptionMessage = handleSinglePipeMetaChangesInternal(pipeMetaFromCoordinator);
     } finally {
+      pipeTasksToAwaitFirstExecution = null;
       releaseWriteLock();
     }
+    final List<TPushPipeMetaRespExceptionMessage> waitExceptionMessages =
+        awaitFirstExecutionAfterMetaChanges(startedPipeTasks, new ArrayList<>());
+    return exceptionMessage != null
+        ? exceptionMessage
+        : waitExceptionMessages.isEmpty() ? null : waitExceptionMessages.get(0);
   }
 
   protected TPushPipeMetaRespExceptionMessage handleSinglePipeMetaChangesInternal(
@@ -428,11 +441,63 @@ public abstract class PipeTaskAgent {
         CommonDescriptor.getInstance().getConfig().getDnConnectionTimeoutInMS() * 2L / 3)) {
       return null;
     }
+    final ConcurrentLinkedQueue<StartedPipeTask> startedPipeTasks = new ConcurrentLinkedQueue<>();
+    pipeTasksToAwaitFirstExecution = startedPipeTasks;
+    final List<TPushPipeMetaRespExceptionMessage> exceptionMessages;
     try {
-      return handlePipeMetaChangesInternal(pipeMetaListFromCoordinator);
+      exceptionMessages = handlePipeMetaChangesInternal(pipeMetaListFromCoordinator);
     } finally {
+      pipeTasksToAwaitFirstExecution = null;
       releaseWriteLock();
     }
+    return awaitFirstExecutionAfterMetaChanges(startedPipeTasks, exceptionMessages);
+  }
+
+  private List<TPushPipeMetaRespExceptionMessage> awaitFirstExecutionAfterMetaChanges(
+      final ConcurrentLinkedQueue<StartedPipeTask> startedPipeTasks,
+      final List<TPushPipeMetaRespExceptionMessage> exceptionMessages) {
+    if (startedPipeTasks.isEmpty()) {
+      return exceptionMessages;
+    }
+
+    final List<PipeTask> pipeTasks = new ArrayList<>(startedPipeTasks.size());
+    final Map<PipeTask, ConcurrentLinkedQueue<StartedPipeTask>> pipeTask2StartedTasksMap =
+        new IdentityHashMap<>();
+    for (final StartedPipeTask startedPipeTask : startedPipeTasks) {
+      pipeTasks.add(startedPipeTask.pipeTask());
+      pipeTask2StartedTasksMap
+          .computeIfAbsent(startedPipeTask.pipeTask(), ignored -> new ConcurrentLinkedQueue<>())
+          .add(startedPipeTask);
+    }
+
+    final ConcurrentLinkedQueue<TPushPipeMetaRespExceptionMessage> waitExceptionMessages =
+        new ConcurrentLinkedQueue<>();
+    runPipeTasks(
+        pipeTasks,
+        pipeTask -> {
+          final StartedPipeTask startedPipeTask = pipeTask2StartedTasksMap.get(pipeTask).poll();
+          if (pipeTaskManager.getPipeTask(
+                  startedPipeTask.pipeStaticMeta(), startedPipeTask.consensusGroupId())
+              != pipeTask) {
+            return;
+          }
+          try {
+            pipeTask.awaitFirstExecution();
+          } catch (final RuntimeException | Error e) {
+            if (rollbackPipeTaskAfterMetaChange(startedPipeTask, e)) {
+              waitExceptionMessages.add(
+                  new TPushPipeMetaRespExceptionMessage(
+                      startedPipeTask.pipeStaticMeta().getPipeName(),
+                      Objects.toString(e.getMessage(), e.toString()),
+                      System.currentTimeMillis()));
+            }
+          }
+        });
+
+    final List<TPushPipeMetaRespExceptionMessage> result =
+        exceptionMessages == null ? new ArrayList<>() : exceptionMessages;
+    result.addAll(waitExceptionMessages);
+    return result;
   }
 
   protected List<TPushPipeMetaRespExceptionMessage> handlePipeMetaChangesInternal(
@@ -731,9 +796,33 @@ public abstract class PipeTaskAgent {
       return;
     }
 
+    final List<PipeTask> tasksToStart = new ArrayList<>(pipeTasks.size());
+    final Map<PipeTask, Integer> taskToRegionId = new IdentityHashMap<>();
+    pipeTasks.forEach(
+        (regionId, pipeTask) -> {
+          tasksToStart.add(pipeTask);
+          taskToRegionId.put(pipeTask, regionId);
+        });
+
     // Trigger start() method for each pipe task by parallel stream
     final long startTime = System.currentTimeMillis();
-    runPipeTasks(pipeTasks.values(), PipeTask::start);
+    runPipeTasks(
+        tasksToStart,
+        pipeTask -> {
+          try {
+            pipeTask.start();
+            final Integer regionId = taskToRegionId.get(pipeTask);
+            if (regionId != null) {
+              awaitFirstExecutionOrDefer(regionId, existedPipeMeta.getStaticMeta(), pipeTask);
+            }
+          } catch (final RuntimeException | Error e) {
+            final Integer regionId = taskToRegionId.get(pipeTask);
+            if (regionId != null) {
+              rollbackPipeTask(regionId, existedPipeMeta.getStaticMeta(), e);
+            }
+            throw e;
+          }
+        });
     LOGGER.info(
         "Start all pipe tasks on Pipe {} successfully within {} ms",
         pipeName,
@@ -1027,9 +1116,74 @@ public abstract class PipeTaskAgent {
 
   private void startPipeTask(final int consensusGroupId, final PipeStaticMeta pipeStaticMeta) {
     final PipeTask pipeTask = pipeTaskManager.getPipeTask(pipeStaticMeta, consensusGroupId);
-    if (pipeTask != null) {
+    if (pipeTask == null) {
+      return;
+    }
+
+    try {
       pipeTask.start();
-      thawRate(pipeStaticMeta.getPipeName(), pipeStaticMeta.getCreationTime());
+      awaitFirstExecutionOrDefer(consensusGroupId, pipeStaticMeta, pipeTask);
+    } catch (final RuntimeException | Error e) {
+      LOGGER.error(
+          UtilMessages
+              .LOG_FAILED_TO_START_THE_TASK_OF_CONSENSUS_GROUP_ARG_FOR_PIPE_ARG_THE_TASK_IS_DROPPED_AND_WILL_BE_RECREATED_BY_THE_FOLLOWING_META_SYNC_7594577C,
+          consensusGroupId,
+          pipeStaticMeta.getPipeName(),
+          e);
+
+      rollbackPipeTask(consensusGroupId, pipeStaticMeta, e);
+      throw e;
+    }
+
+    thawRate(pipeStaticMeta.getPipeName(), pipeStaticMeta.getCreationTime());
+  }
+
+  private void awaitFirstExecutionOrDefer(
+      final int consensusGroupId, final PipeStaticMeta pipeStaticMeta, final PipeTask pipeTask) {
+    final StartedPipeTask startedPipeTask =
+        new StartedPipeTask(consensusGroupId, pipeStaticMeta, pipeTask);
+    final ConcurrentLinkedQueue<StartedPipeTask> pendingTasks = pipeTasksToAwaitFirstExecution;
+    if (pendingTasks == null) {
+      pipeTask.awaitFirstExecution();
+    } else {
+      pendingTasks.add(startedPipeTask);
+    }
+  }
+
+  private boolean rollbackPipeTaskAfterMetaChange(
+      final StartedPipeTask startedPipeTask, final Throwable failure) {
+    acquireWriteLock();
+    try {
+      if (pipeTaskManager.getPipeTask(
+              startedPipeTask.pipeStaticMeta(), startedPipeTask.consensusGroupId())
+          != startedPipeTask.pipeTask()) {
+        return false;
+      }
+      rollbackPipeTask(
+          startedPipeTask.consensusGroupId(), startedPipeTask.pipeStaticMeta(), failure);
+      return true;
+    } finally {
+      releaseWriteLock();
+    }
+  }
+
+  private record StartedPipeTask(
+      int consensusGroupId, PipeStaticMeta pipeStaticMeta, PipeTask pipeTask) {}
+
+  private void rollbackPipeTask(
+      final int consensusGroupId, final PipeStaticMeta pipeStaticMeta, final Throwable failure) {
+    try {
+      dropPipeTask(consensusGroupId, pipeStaticMeta);
+    } catch (final RuntimeException | Error e) {
+      if (e != failure) {
+        failure.addSuppressed(e);
+      }
+      LOGGER.warn(
+          UtilMessages
+              .LOG_FAILED_TO_DROP_THE_TASK_OF_CONSENSUS_GROUP_ARG_FOR_PIPE_ARG_AFTER_IT_FAILED_TO_START_394297EC,
+          consensusGroupId,
+          pipeStaticMeta.getPipeName(),
+          e);
     }
   }
 
