@@ -44,6 +44,7 @@ import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.Reader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -122,7 +123,8 @@ public class ImportSchemaTable extends AbstractImportSchema {
       failedFilePath = failedFileDirectory + file.getName() + ".failed";
     }
     boolean readFailed = false;
-    try (BufferedReader br = new BufferedReader(new FileReader(file.getAbsolutePath()))) {
+    try (BufferedReader br =
+        new BufferedReader(new FileReader(file.getAbsolutePath(), StandardCharsets.UTF_8))) {
       forEachSqlStatement(
           br,
           sql -> {
@@ -147,7 +149,7 @@ public class ImportSchemaTable extends AbstractImportSchema {
     if (!failedRecords.isEmpty()) {
       ioTPrinter.println(
           String.format(CliMessages.MESSAGE_ARG_IMPORT_COMPLETELY_FAIL_9B6F42FD, file.getPath()));
-      try (FileWriter writer = new FileWriter(failedFilePath)) {
+      try (FileWriter writer = new FileWriter(failedFilePath, StandardCharsets.UTF_8)) {
         for (String failedRecord : failedRecords) {
           writer.write(failedRecord + ";\n");
         }

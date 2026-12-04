@@ -34,6 +34,11 @@ import org.apache.commons.cli.CommandLine;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.QuoteMode;
+import org.apache.ratis.thirdparty.com.google.gson.Gson;
+import org.apache.ratis.thirdparty.com.google.gson.GsonBuilder;
+import org.apache.ratis.thirdparty.com.google.gson.Strictness;
+import org.apache.ratis.thirdparty.com.google.gson.stream.JsonReader;
+import org.apache.ratis.thirdparty.com.google.gson.stream.JsonToken;
 import org.apache.tsfile.external.commons.lang3.StringUtils;
 import org.jline.reader.LineReader;
 import org.slf4j.Logger;
@@ -41,8 +46,12 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.LongAdder;
 
 public abstract class AbstractSchemaTool {
@@ -73,6 +82,9 @@ public abstract class AbstractSchemaTool {
   protected static int linesPerFailedFile = Constants.BATCH_POINT_SIZE;
   protected static String targetFile = Constants.DUMP_FILE_NAME_DEFAULT;
   protected static final LongAdder loadFileSuccessfulNum = new LongAdder();
+
+  /** Set when an imported file ran out of connection retries, so the import exits non-zero. */
+  protected static volatile boolean connectionFailed = false;
 
   private static final IoTPrinter ioTPrinter = new IoTPrinter(System.out);
   private static final Logger LOGGER = LoggerFactory.getLogger(AbstractSchemaTool.class);
@@ -204,8 +216,23 @@ public abstract class AbstractSchemaTool {
    * @param filePath the directory to save the file
    */
   public static Boolean writeCsvFile(List<List<Object>> records, String filePath) {
+    return writeCsvFile(records, filePath, false);
+  }
+
+  /**
+   * write data to CSV file.
+   *
+   * @param records the records of CSV file
+   * @param filePath the directory to save the file
+   * @param legacy write with the escaped delimiter of the legacy schema files instead of RFC4180
+   *     quoting, i.e. the layout {@link ImportSchemaTree#readCsvFile(String)} selects for a file
+   *     whose header has no Tags or Attributes column
+   */
+  public static Boolean writeCsvFile(List<List<Object>> records, String filePath, boolean legacy) {
     try {
-      final CSVPrinterWrapper csvPrinterWrapper = new CSVPrinterWrapper(filePath);
+      final CSVPrinterWrapper csvPrinterWrapper =
+          new CSVPrinterWrapper(
+              filePath, legacy ? createLegacyCsvFormat() : createRfc4180CsvFormat());
       for (List<Object> CsvRecord : records) {
         csvPrinterWrapper.printRecordLn(CsvRecord);
       }
@@ -218,32 +245,126 @@ public abstract class AbstractSchemaTool {
     }
   }
 
+  /**
+   * The RFC4180 CSV layout of the schema files, i.e. the delimiter is {@code ','}, the quote char
+   * is {@code '"'} and no escape char is configured. A JSON object cell is therefore always quoted
+   * and its inner quotes are doubled, which is exactly what RFC4180 asks for.
+   */
+  static CSVFormat.Builder createRfc4180CsvFormat() {
+    return CSVFormat.Builder.create(CSVFormat.DEFAULT)
+        .setQuote('"')
+        .setQuoteMode(QuoteMode.MINIMAL)
+        .setRecordSeparator('\n');
+  }
+
+  /**
+   * The CSV layout the legacy schema files were read and written with: a backslash escapes the
+   * delimiter and no quote char is used, so a comma inside a cell is written as {@code \,}. {@link
+   * ImportSchemaTree#readCsvFile(String)} selects it for a file whose header has no Tags or
+   * Attributes column, so a failed file written for such a file has to use it as well.
+   */
+  static CSVFormat.Builder createLegacyCsvFormat() {
+    return CSVFormat.Builder.create(CSVFormat.DEFAULT)
+        .setEscape('\\')
+        .setQuoteMode(QuoteMode.NONE)
+        .setRecordSeparator('\n');
+  }
+
+  private static final Gson JSON_GSON = new GsonBuilder().disableHtmlEscaping().create();
+
+  /**
+   * Serializes tags or attributes into the compact JSON object cell of the schema file. Keys are
+   * sorted so that repeated exports of the same schema are identical.
+   *
+   * @return an empty string when there is nothing to write, never {@code {}} or {@code null}
+   */
+  static String toJsonCell(Map<String, String> values) {
+    if (values == null || values.isEmpty()) {
+      return "";
+    }
+    return JSON_GSON.toJson(new TreeMap<>(values));
+  }
+
+  /**
+   * Parses a Tags / Attributes cell written by {@link #toJsonCell(Map)}. The reader enforces the
+   * JSON syntax, so a raw control character such as a literal tab inside a string, an invalid
+   * escape such as {@code \'}, a trailing token and an unquoted token such as {@code {"room":yes}}
+   * are all rejected; the document must be a JSON object whose values are strings.
+   *
+   * @return {@code null} when the cell carries no value, never an empty map
+   * @throws IllegalArgumentException when the cell is not such an object
+   */
+  static Map<String, String> parseJsonCell(String cell) {
+    if (cell == null) {
+      return null;
+    }
+    String trimmed = cell.trim();
+    if (trimmed.isEmpty() || "null".equals(trimmed)) {
+      return null;
+    }
+    Map<String, String> values = parseStrictJsonObject(trimmed);
+    return values.isEmpty() ? null : values;
+  }
+
+  private static Map<String, String> parseStrictJsonObject(String text) {
+    JsonReader reader = new JsonReader(new StringReader(text));
+    // setLenient(false) only selects LEGACY_STRICT, which still accepts a raw control character
+    // inside a string and the escape \'.
+    reader.setStrictness(Strictness.STRICT);
+    Map<String, String> values = new TreeMap<>();
+    try {
+      reader.beginObject();
+      while (reader.hasNext()) {
+        String name = reader.nextName();
+        if (reader.peek() != JsonToken.STRING) {
+          throw new IllegalArgumentException(
+              CliMessages.EXCEPTION_TAGS_AND_ATTRIBUTES_VALUES_MUST_BE_JSON_STRINGS_C0A5BF8E);
+        }
+        if (values.put(name, reader.nextString()) != null) {
+          throw new IllegalArgumentException(
+              String.format(
+                  CliMessages.EXCEPTION_DUPLICATE_KEY_ARG_IN_A_JSON_OBJECT_F12787DC, name));
+        }
+      }
+      reader.endObject();
+      if (reader.peek() != JsonToken.END_DOCUMENT) {
+        throw new IllegalArgumentException(
+            CliMessages.EXCEPTION_TAGS_AND_ATTRIBUTES_CELLS_MUST_BE_A_JSON_OBJECT_567BB6E5);
+      }
+      return values;
+    } catch (IOException e) {
+      throw new IllegalArgumentException(
+          CliMessages.EXCEPTION_TAGS_AND_ATTRIBUTES_CELLS_MUST_BE_A_JSON_OBJECT_567BB6E5, e);
+    } catch (IllegalStateException e) {
+      throw new IllegalArgumentException(
+          CliMessages.EXCEPTION_TAGS_AND_ATTRIBUTES_CELLS_MUST_BE_A_JSON_OBJECT_567BB6E5, e);
+    }
+  }
+
   static class CSVPrinterWrapper {
     private final String filePath;
     private final CSVFormat csvFormat;
     private CSVPrinter csvPrinter;
 
     public CSVPrinterWrapper(String filePath) {
+      this(filePath, createRfc4180CsvFormat());
+    }
+
+    CSVPrinterWrapper(String filePath, CSVFormat.Builder csvFormat) {
       this.filePath = filePath;
-      this.csvFormat =
-          CSVFormat.Builder.create(CSVFormat.DEFAULT)
-              .setHeader()
-              .setSkipHeaderRecord(true)
-              .setEscape('\\')
-              .setQuoteMode(QuoteMode.NONE)
-              .build();
+      this.csvFormat = csvFormat.setHeader().setSkipHeaderRecord(true).build();
     }
 
     public void printRecord(final Iterable<?> values) throws IOException {
       if (csvPrinter == null) {
-        csvPrinter = csvFormat.print(new PrintWriter(filePath));
+        csvPrinter = csvFormat.print(new PrintWriter(filePath, StandardCharsets.UTF_8));
       }
       csvPrinter.printRecord(values);
     }
 
     public void printRecordLn(final Iterable<?> values) throws IOException {
       if (csvPrinter == null) {
-        csvPrinter = csvFormat.print(new PrintWriter(filePath));
+        csvPrinter = csvFormat.print(new PrintWriter(filePath, StandardCharsets.UTF_8));
       }
       Iterator var2 = values.iterator();
 
@@ -257,7 +378,7 @@ public abstract class AbstractSchemaTool {
     public void print(Object value) {
       if (csvPrinter == null) {
         try {
-          csvPrinter = csvFormat.print(new PrintWriter(filePath));
+          csvPrinter = csvFormat.print(new PrintWriter(filePath, StandardCharsets.UTF_8));
         } catch (IOException e) {
           ioTPrinter.printException(e);
           return;

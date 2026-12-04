@@ -1,0 +1,952 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+package org.apache.iotdb.tool.schema;
+
+import org.apache.iotdb.rpc.IoTDBConnectionException;
+import org.apache.iotdb.rpc.StatementExecutionException;
+import org.apache.iotdb.session.pool.SessionPool;
+import org.apache.iotdb.tool.common.Constants;
+import org.apache.iotdb.tool.common.OptionsUtil;
+
+import org.apache.commons.cli.CommandLine;
+import org.apache.commons.cli.DefaultParser;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVParser;
+import org.apache.commons.csv.CSVPrinter;
+import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.external.commons.collections4.CollectionUtils;
+import org.apache.tsfile.file.metadata.enums.CompressionType;
+import org.apache.tsfile.file.metadata.enums.TSEncoding;
+import org.junit.After;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+
+/** Checks that the import passes the parsed tags and attributes on to the client API. */
+public class SchemaTagsImportTest {
+
+  @Rule public TemporaryFolder temporaryFolder = new TemporaryFolder();
+
+  @After
+  public void reset() {
+    ImportSchemaTree.sessionPool = null;
+    ImportSchemaTree.aligned = false;
+    ImportSchemaTree.batchPointSize = Constants.BATCH_POINT_SIZE;
+    ImportSchemaTree.failedFileDirectory = null;
+    AbstractSchemaTool.connectionFailed = false;
+  }
+
+  @Test
+  public void alignedOptionIsAcceptedByTheImportSchemaCli() throws Exception {
+    for (String option : Arrays.asList("-aligned", "--use_aligned")) {
+      CommandLine commandLine =
+          new DefaultParser()
+              .parse(
+                  OptionsUtil.createImportSchemaOptions(),
+                  new String[] {"-s", "schema.csv", option, "true"});
+      assertEquals("true", commandLine.getOptionValue(Constants.ALIGNED_ARGS));
+    }
+  }
+
+  @Test
+  public void legacyFileKeepsTheLegacyCreateCall() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+
+    runImport(
+        "Timeseries,Alias,DataType,Encoding,Compression\n"
+            + "root.sg.d.s1,,INT64,TS_2DIFF,SNAPPY\n"
+            + "root.sg.d.s2,aliasB,INT64,TS_2DIFF,SNAPPY\n");
+
+    verify(pool)
+        .createMultiTimeseries(
+            Arrays.asList("root.sg.d.s1"),
+            Arrays.asList(TSDataType.INT64),
+            Arrays.asList(TSEncoding.TS_2DIFF),
+            Arrays.asList(CompressionType.SNAPPY),
+            null,
+            null,
+            null,
+            null);
+    verify(pool)
+        .createMultiTimeseries(
+            Arrays.asList("root.sg.d.s2"),
+            Arrays.asList(TSDataType.INT64),
+            Arrays.asList(TSEncoding.TS_2DIFF),
+            Arrays.asList(CompressionType.SNAPPY),
+            null,
+            null,
+            null,
+            Arrays.asList("aliasB"));
+  }
+
+  @Test
+  public void v2FilePassesTagsAndAttributesToCreateMultiTimeseries() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    Map<String, String> tags = new LinkedHashMap<>();
+    tags.put("room", "101");
+    tags.put("type", "sensor");
+    Map<String, String> attributes = new LinkedHashMap<>();
+    attributes.put("owner", "team a");
+
+    runImport(
+        Constants.HEAD_COLUMNS_V2.stream().collect(Collectors.joining(","))
+            + "\nroot.sg.d.s1,,INT64,TS_2DIFF,SNAPPY,\""
+            + AbstractSchemaTool.toJsonCell(tags).replace("\"", "\"\"")
+            + "\",\""
+            + AbstractSchemaTool.toJsonCell(attributes).replace("\"", "\"\"")
+            + "\"\n"
+            + "root.sg.d.s2,,INT64,TS_2DIFF,SNAPPY,,\n");
+
+    verify(pool)
+        .createMultiTimeseries(
+            Arrays.asList("root.sg.d.s1", "root.sg.d.s2"),
+            Arrays.asList(TSDataType.INT64, TSDataType.INT64),
+            Arrays.asList(TSEncoding.TS_2DIFF, TSEncoding.TS_2DIFF),
+            Arrays.asList(CompressionType.SNAPPY, CompressionType.SNAPPY),
+            null,
+            Arrays.asList(new LinkedHashMap<>(tags), null),
+            Arrays.asList(new LinkedHashMap<>(attributes), null),
+            null);
+  }
+
+  @Test
+  public void v2AlignedFilePassesTagsAndAttributesToCreateAlignedTimeseries() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    ImportSchemaTree.aligned = true;
+    Map<String, String> tags = new LinkedHashMap<>();
+    tags.put("room", "101");
+    Map<String, String> attributes = new LinkedHashMap<>();
+    attributes.put("owner", "team a");
+    // the aligned writer empties its lists in a finally block, so snapshot the arguments
+    List<Object> alignedCall = new ArrayList<>();
+    doAnswer(
+            call -> {
+              for (Object argument : call.getArguments()) {
+                alignedCall.add(
+                    argument instanceof List ? new ArrayList<>((List<?>) argument) : argument);
+              }
+              return null;
+            })
+        .when(pool)
+        .createAlignedTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+
+    runImport(
+        Constants.HEAD_COLUMNS_V2.stream().collect(Collectors.joining(","))
+            + "\nroot.sg.d.s1,,INT64,TS_2DIFF,SNAPPY,\""
+            + AbstractSchemaTool.toJsonCell(tags).replace("\"", "\"\"")
+            + "\",\""
+            + AbstractSchemaTool.toJsonCell(attributes).replace("\"", "\"\"")
+            + "\"\n");
+
+    assertEquals(
+        Arrays.asList(
+            "root.sg.d",
+            Arrays.asList("s1"),
+            Arrays.asList(TSDataType.INT64),
+            Arrays.asList(TSEncoding.TS_2DIFF),
+            Arrays.asList(CompressionType.SNAPPY),
+            Arrays.asList((String) null),
+            Arrays.asList(new LinkedHashMap<>(tags)),
+            Arrays.asList(new LinkedHashMap<>(attributes))),
+        alignedCall);
+    verify(pool, never())
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  public void alignedRowsKeepAliasesAndMetadataPairedAcrossDevices() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    ImportSchemaTree.aligned = true;
+    List<List<Object>> calls = new ArrayList<>();
+    doAnswer(
+            call -> {
+              List<Object> snapshot = new ArrayList<>();
+              for (Object argument : call.getArguments()) {
+                snapshot.add(
+                    argument instanceof List ? new ArrayList<>((List<?>) argument) : argument);
+              }
+              calls.add(snapshot);
+              return null;
+            })
+        .when(pool)
+        .createAlignedTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+    // A row without metadata omits both metadata parameters, so the shorter overload is used.
+    doAnswer(
+            call -> {
+              List<Object> snapshot = new ArrayList<>();
+              for (Object argument : call.getArguments()) {
+                snapshot.add(
+                    argument instanceof List ? new ArrayList<>((List<?>) argument) : argument);
+              }
+              calls.add(snapshot);
+              return null;
+            })
+        .when(pool)
+        .createAlignedTimeseries(any(), any(), any(), any(), any(), any());
+
+    runImport(
+        String.join(",", Constants.HEAD_COLUMNS_V2)
+            + "\nroot.sg.d.s1,alias1,INT64,TS_2DIFF,SNAPPY,\"{\"\"k\"\":\"\"v1\"\"}\",\n"
+            + "root.sg.d.s2,,TEXT,PLAIN,LZ4,,\"{\"\"k\"\":\"\"v2\"\"}\"\n"
+            + "root.sg.other.`s.3`,alias3,BOOLEAN,PLAIN,GZIP,,\n");
+
+    assertEquals(
+        Arrays.asList(
+            Arrays.asList(
+                "root.sg.d",
+                Collections.singletonList("s1"),
+                Collections.singletonList(TSDataType.INT64),
+                Collections.singletonList(TSEncoding.TS_2DIFF),
+                Collections.singletonList(CompressionType.SNAPPY),
+                Collections.singletonList("alias1"),
+                Collections.singletonList(Collections.singletonMap("k", "v1")),
+                Collections.singletonList(null)),
+            Arrays.asList(
+                "root.sg.d",
+                Collections.singletonList("s2"),
+                Collections.singletonList(TSDataType.TEXT),
+                Collections.singletonList(TSEncoding.PLAIN),
+                Collections.singletonList(CompressionType.LZ4),
+                Collections.singletonList(null),
+                Collections.singletonList(null),
+                Collections.singletonList(Collections.singletonMap("k", "v2"))),
+            Arrays.asList(
+                "root.sg.other",
+                Collections.singletonList("`s.3`"),
+                Collections.singletonList(TSDataType.BOOLEAN),
+                Collections.singletonList(TSEncoding.PLAIN),
+                Collections.singletonList(CompressionType.GZIP),
+                Collections.singletonList("alias3"))),
+        calls);
+    verify(pool, never())
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  public void legacyAlignedImportKeepsTheLegacyApi() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    ImportSchemaTree.aligned = true;
+    // Snapshot mutable arguments before the writer clears them.
+    List<Object> callArguments = new ArrayList<>();
+    doAnswer(
+            call -> {
+              for (Object argument : call.getArguments()) {
+                callArguments.add(
+                    argument instanceof List ? new ArrayList<>((List<?>) argument) : argument);
+              }
+              return null;
+            })
+        .when(pool)
+        .createAlignedTimeseries(any(), any(), any(), any(), any(), any());
+
+    runImport(
+        "Timeseries,Alias,DataType,Encoding,Compression\n"
+            + "root.sg.d.s1,alias1,INT64,TS_2DIFF,SNAPPY\n");
+
+    assertEquals(
+        Arrays.asList(
+            "root.sg.d",
+            Collections.singletonList("s1"),
+            Collections.singletonList(TSDataType.INT64),
+            Collections.singletonList(TSEncoding.TS_2DIFF),
+            Collections.singletonList(CompressionType.SNAPPY),
+            Collections.singletonList("alias1")),
+        callArguments);
+    verify(pool, never())
+        .createAlignedTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+    verify(pool, never())
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  public void invalidMetadataDoesNotPoisonTheBatchAndIsWrittenToFailedFile() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    File csv = temporaryFolder.newFile("invalid-metadata.csv");
+    List<List<String>> invalidRecords = new ArrayList<>();
+    try (CSVPrinter printer = CSVFormat.DEFAULT.print(csv.toPath(), StandardCharsets.UTF_8)) {
+      printer.printRecord(Constants.HEAD_COLUMNS_V2);
+      printer.printRecord("root.sg.d.valid1", "", "INT64", "TS_2DIFF", "SNAPPY", "", "");
+      for (String invalidValue : Arrays.asList("null", "101", "true", "[]", "{}")) {
+        for (int column = 5; column <= 6; column++) {
+          List<String> row =
+              new ArrayList<>(
+                  Arrays.asList(
+                      "root.sg.d.invalid" + invalidRecords.size(),
+                      "",
+                      "INT64",
+                      "TS_2DIFF",
+                      "SNAPPY",
+                      "",
+                      ""));
+          row.set(column, "{\"room\":" + invalidValue + "}");
+          invalidRecords.add(row);
+          printer.printRecord(row);
+        }
+      }
+      printer.printRecord("root.sg.d.valid2", "", "TEXT", "PLAIN", "LZ4", "", "");
+    }
+    runImportCsv(csv);
+
+    verify(pool, times(1))
+        .createMultiTimeseries(
+            Arrays.asList("root.sg.d.valid1", "root.sg.d.valid2"),
+            Arrays.asList(TSDataType.INT64, TSDataType.TEXT),
+            Arrays.asList(TSEncoding.TS_2DIFF, TSEncoding.PLAIN),
+            Arrays.asList(CompressionType.SNAPPY, CompressionType.LZ4),
+            null,
+            Arrays.asList(null, null),
+            Arrays.asList(null, null),
+            null);
+    List<List<String>> failedRows = readRows(singleFailedFile(temporaryFolder.getRoot()));
+    assertEquals(Constants.HEAD_COLUMNS_V2, failedRows.get(0));
+    assertEquals(invalidRecords, failedRows.subList(1, failedRows.size()));
+  }
+
+  @Test
+  public void v2HeaderWithoutAllColumnsCreatesNothing() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    assertFalse(
+        ImportSchemaTree.checkHeader(
+            Arrays.asList("Timeseries", "Alias", "DataType", "Encoding", "Compression", "Tags")));
+
+    verify(pool, never())
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  public void brokenJsonCellSkipsTheRecord() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+
+    runImport(
+        Constants.HEAD_COLUMNS_V2.stream().collect(Collectors.joining(","))
+            + "\nroot.sg.d.s1,,INT64,TS_2DIFF,SNAPPY,\"{not json}\",\n");
+
+    verify(pool, never())
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+  }
+
+  /**
+   * Guards the batch-flush boundary: every aliased list must be emptied together, otherwise the
+   * next batch pairs the aliases still buffered with the wrong paths.
+   */
+  @Test
+  public void batchedAliasedRecordsKeepAliasTagsAndPathsPaired() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    ImportSchemaTree.batchPointSize = 2;
+    List<List<List<?>>> calls = new ArrayList<>();
+    doAnswer(
+            call -> {
+              List<List<?>> snapshot = new ArrayList<>();
+              for (int i = 0; i < call.getArguments().length; i++) {
+                List<?> argument = call.getArgument(i);
+                snapshot.add(argument == null ? null : new ArrayList<>(argument));
+              }
+              calls.add(snapshot);
+              return null;
+            })
+        .when(pool)
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+
+    File csv = temporaryFolder.newFile("batch.csv");
+    AbstractSchemaTool.CSVPrinterWrapper printer =
+        new AbstractSchemaTool.CSVPrinterWrapper(csv.getAbsolutePath());
+    printer.printRecord(Constants.HEAD_COLUMNS_V2);
+    for (int i = 1; i <= 5; i++) {
+      printer.print("root.sg.d.s" + i);
+      printer.print("alias" + i);
+      printer.print("INT64");
+      printer.print("TS_2DIFF");
+      printer.print("SNAPPY");
+      printer.print(AbstractSchemaTool.toJsonCell(Collections.singletonMap("k", "v" + i)));
+      printer.print("");
+      printer.println();
+    }
+    printer.close();
+    runImportCsv(csv);
+
+    // 3 flushes with batchPointSize 2: [s1,s2], [s3,s4], [s5]
+    assertEquals(3, calls.size());
+    List<String> sentPaths = new ArrayList<>();
+    for (List<List<?>> call : calls) {
+      List<?> paths = call.get(0);
+      List<?> dataTypes = call.get(1);
+      List<?> encodings = call.get(2);
+      List<?> compressors = call.get(3);
+      List<?> tags = call.get(5);
+      List<?> attributes = call.get(6);
+      List<?> measurementAlias = call.get(7);
+      assertTrue(CollectionUtils.isNotEmpty(paths));
+      // every list that is indexed by the path position must have the same length
+      for (List<?> parallel :
+          Arrays.asList(dataTypes, encodings, compressors, tags, attributes, measurementAlias)) {
+        assertEquals("lists must stay positionally aligned", paths.size(), parallel.size());
+      }
+      for (int i = 0; i < paths.size(); i++) {
+        String path = (String) paths.get(i);
+        String seq = path.substring(path.length() - 1);
+        sentPaths.add(path);
+        // s<n> must travel with alias<n> and with the tag built from the same n
+        assertEquals(path, "alias" + seq, measurementAlias.get(i));
+        assertEquals("v" + seq, ((Map<?, ?>) tags.get(i)).get("k"));
+      }
+    }
+    assertEquals(
+        Arrays.asList(
+            "root.sg.d.s1", "root.sg.d.s2", "root.sg.d.s3", "root.sg.d.s4", "root.sg.d.s5"),
+        sentPaths);
+  }
+
+  @Test
+  public void metadataCellsMustBeStrictJsonObjects() {
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> AbstractSchemaTool.parseJsonCell("[[\"room\",\"101\"]]"));
+    assertThrows(
+        IllegalArgumentException.class, () -> AbstractSchemaTool.parseJsonCell("{\"room\":yes}"));
+    assertThrows(
+        IllegalArgumentException.class, () -> AbstractSchemaTool.parseJsonCell("{\"room\":101}"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> AbstractSchemaTool.parseJsonCell("{\"room\":\"101\"} tail"));
+    assertEquals(
+        Collections.singletonMap("room", "101"),
+        AbstractSchemaTool.parseJsonCell("{\"room\":\"101\"}"));
+    assertNull(AbstractSchemaTool.parseJsonCell(""));
+    assertNull(AbstractSchemaTool.parseJsonCell("null"));
+  }
+
+  @Test
+  public void duplicateKeyInMetadataCellIsRejected() {
+    IllegalArgumentException error =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> AbstractSchemaTool.parseJsonCell("{\"a\":\"1\",\"a\":\"2\"}"));
+    assertTrue(error.getMessage(), error.getMessage().contains("a"));
+  }
+
+  @Test
+  public void paddedHeaderNamesAreStillImportedAsV2() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    Map<String, String> tags = new LinkedHashMap<>();
+    tags.put("room", "101");
+
+    runImport(
+        " Tags , Attributes ,Timeseries,Alias,DataType,Encoding,Compression\n"
+            + "\""
+            + AbstractSchemaTool.toJsonCell(tags).replace("\"", "\"\"")
+            + "\",,root.sg.d.s1,,INT64,TS_2DIFF,SNAPPY\n");
+
+    verify(pool)
+        .createMultiTimeseries(
+            Arrays.asList("root.sg.d.s1"),
+            Arrays.asList(TSDataType.INT64),
+            Arrays.asList(TSEncoding.TS_2DIFF),
+            Arrays.asList(CompressionType.SNAPPY),
+            null,
+            Arrays.asList(new LinkedHashMap<>(tags)),
+            Arrays.asList((Map<String, String>) null),
+            null);
+  }
+
+  @Test
+  public void alignedRowsWithoutMetadataOmitTheMetadataParameters() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    ImportSchemaTree.aligned = true;
+    List<List<Object>> calls = new ArrayList<>();
+    doAnswer(
+            call -> {
+              List<Object> snapshot = new ArrayList<>();
+              for (Object argument : call.getArguments()) {
+                snapshot.add(
+                    argument instanceof List ? new ArrayList<>((List<?>) argument) : argument);
+              }
+              calls.add(snapshot);
+              return null;
+            })
+        .when(pool)
+        .createAlignedTimeseries(any(), any(), any(), any(), any(), any());
+
+    runImport(
+        Constants.HEAD_COLUMNS_V2.stream().collect(Collectors.joining(","))
+            + "\nroot.sg.d.s1,,INT64,TS_2DIFF,SNAPPY,,\n");
+
+    assertEquals(1, calls.size());
+    assertEquals("both metadata parameters must be omitted: " + calls, 6, calls.get(0).size());
+    assertEquals(
+        Arrays.asList(
+            "root.sg.d",
+            Collections.singletonList("s1"),
+            Arrays.asList(TSDataType.INT64),
+            Arrays.asList(TSEncoding.TS_2DIFF),
+            Arrays.asList(CompressionType.SNAPPY),
+            Arrays.asList((String) null)),
+        calls.get(0));
+  }
+
+  @Test
+  public void rejectedAliasedBatchIsRecordedWithItsAliasAndMetadata() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    ImportSchemaTree.batchPointSize = 2;
+    doThrow(new StatementExecutionException("rejected"))
+        .when(pool)
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+
+    runImport(
+        Constants.HEAD_COLUMNS_V2.stream().collect(Collectors.joining(","))
+            + "\nroot.sg.d.s1,a1,INT64,TS_2DIFF,SNAPPY,,\n"
+            + "root.sg.d.s2,a2,INT64,TS_2DIFF,SNAPPY,,\n");
+
+    String failed = readFailedFile();
+    assertTrue(failed, failed.contains("root.sg.d.s1"));
+    assertTrue(failed, failed.contains("root.sg.d.s2"));
+    assertTrue("the alias must be kept for a retry: " + failed, failed.contains("a1"));
+    assertTrue("the alias must be kept for a retry: " + failed, failed.contains("a2"));
+  }
+
+  @Test
+  public void exhaustedConnectionRetriesFailTheImportAndKeepTheRow() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    doThrow(new IoTDBConnectionException(new IllegalStateException("down")))
+        .when(pool)
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+
+    IllegalStateException error =
+        assertThrows(
+            IllegalStateException.class,
+            () ->
+                runImport(
+                    Constants.HEAD_COLUMNS_V2.stream().collect(Collectors.joining(","))
+                        + "\nroot.sg.d.s1,,INT64,TS_2DIFF,SNAPPY,,\n"));
+
+    assertTrue(error.getMessage(), error.getMessage().contains("could not be re-established"));
+    String failed = readFailedFile();
+    assertTrue(failed, failed.contains("root.sg.d.s1"));
+  }
+
+  @Test
+  public void exhaustedAlignedConnectionRetriesFailTheImportAndKeepTheRow() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    ImportSchemaTree.aligned = true;
+    Map<String, String> tags = new LinkedHashMap<>();
+    tags.put("room", "101");
+    doThrow(new IoTDBConnectionException(new IllegalStateException("down")))
+        .when(pool)
+        .createAlignedTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+
+    IllegalStateException error =
+        assertThrows(
+            IllegalStateException.class,
+            () ->
+                runImport(
+                    Constants.HEAD_COLUMNS_V2.stream().collect(Collectors.joining(","))
+                        + "\nroot.sg.d.s1,,INT64,TS_2DIFF,SNAPPY,\""
+                        + AbstractSchemaTool.toJsonCell(tags).replace("\"", "\"\"")
+                        + "\",\n"));
+
+    assertTrue(error.getMessage(), error.getMessage().contains("could not be re-established"));
+    String failed = readFailedFile();
+    assertTrue(failed, failed.contains("root.sg.d.s1"));
+  }
+
+  /**
+   * The exhausted retry must survive the per-file handler: {@code run()} swallows every exception,
+   * so the flag is the only way the entry point learns that it has to exit non-zero.
+   */
+  @Test
+  public void exhaustedConnectionRetriesMarkTheImportAsFailed() throws Exception {
+    for (boolean useAligned : new boolean[] {false, true}) {
+      AbstractSchemaTool.connectionFailed = false;
+      ImportSchemaTree.aligned = useAligned;
+      SessionPool pool = mock(SessionPool.class);
+      ImportSchemaTree.sessionPool = pool;
+      IoTDBConnectionException down =
+          new IoTDBConnectionException(new IllegalStateException("down"));
+      doThrow(down)
+          .when(pool)
+          .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+      doThrow(down)
+          .when(pool)
+          .createAlignedTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+      doThrow(down).when(pool).createAlignedTimeseries(any(), any(), any(), any(), any(), any());
+
+      File directory = temporaryFolder.newFolder("exhausted_" + useAligned);
+      File csv = new File(directory, "schema.csv");
+      Files.write(
+          csv.toPath(),
+          (Constants.HEAD_COLUMNS_V2.stream().collect(Collectors.joining(","))
+                  + "\nroot.sg.d.s1,,INT64,TS_2DIFF,SNAPPY,,\n")
+              .getBytes(StandardCharsets.UTF_8));
+      ImportSchemaTree.failedFileDirectory = directory.getAbsolutePath() + File.separator;
+
+      new ImportSchemaTree().importSchemaFromCsvFile(csv);
+
+      assertTrue("aligned=" + useAligned, AbstractSchemaTool.connectionFailed);
+      File[] failedFiles = directory.listFiles((dir, name) -> name.startsWith("schema.failed_"));
+      assertTrue("aligned=" + useAligned, failedFiles != null && failedFiles.length == 1);
+      String failed =
+          new String(Files.readAllBytes(failedFiles[0].toPath()), StandardCharsets.UTF_8);
+      assertTrue(failed, failed.contains("root.sg.d.s1"));
+    }
+  }
+
+  @Test
+  public void successfulImportDoesNotMarkTheImportAsFailed() throws Exception {
+    ImportSchemaTree.sessionPool = mock(SessionPool.class);
+    File directory = temporaryFolder.newFolder("ok");
+    File csv = new File(directory, "schema.csv");
+    Files.write(
+        csv.toPath(),
+        (Constants.HEAD_COLUMNS_V2.stream().collect(Collectors.joining(","))
+                + "\nroot.sg.d.s1,,INT64,TS_2DIFF,SNAPPY,,\n")
+            .getBytes(StandardCharsets.UTF_8));
+    ImportSchemaTree.failedFileDirectory = directory.getAbsolutePath() + File.separator;
+
+    new ImportSchemaTree().importSchemaFromCsvFile(csv);
+
+    assertFalse(AbstractSchemaTool.connectionFailed);
+  }
+
+  /**
+   * A failed file keeps one column layout for every row: the rows rejected by the CSV validation
+   * used to follow the source header while the rows rejected by the RPC were written in
+   * Tags,Attributes order, so restoring the header of the failed file swapped the two columns.
+   */
+  @Test
+  public void failedFileUsesOneColumnOrderForValidationAndRpcRejections() throws Exception {
+    String sourceHeader = "Timeseries,Alias,DataType,Encoding,Compression,Attributes,Tags";
+    // Spacing a re-serialization would drop, so the cells prove that the rejected text is kept.
+    String invalidTagsCell = "{\"room\": \"101\"}";
+    String invalidAttributesCell = "{\"owner\": \"team-a\"}";
+    Map<String, String> rejectedTags = new LinkedHashMap<>();
+    rejectedTags.put("room", "102");
+    Map<String, String> rejectedAttributes = new LinkedHashMap<>();
+    rejectedAttributes.put("owner", "team-b");
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    doThrow(new StatementExecutionException("rejected"))
+        .when(pool)
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+
+    runImport(
+        sourceHeader
+            + "\nroot.sg.d.invalid,,NOPE,TS_2DIFF,SNAPPY,\""
+            + invalidAttributesCell.replace("\"", "\"\"")
+            + "\",\""
+            + invalidTagsCell.replace("\"", "\"\"")
+            + "\"\nroot.sg.d.rejected,,INT64,TS_2DIFF,SNAPPY,\""
+            + AbstractSchemaTool.toJsonCell(rejectedAttributes).replace("\"", "\"\"")
+            + "\",\""
+            + AbstractSchemaTool.toJsonCell(rejectedTags).replace("\"", "\"\"")
+            + "\"\n");
+
+    File failedFile = singleFailedFile(temporaryFolder.getRoot());
+    List<List<String>> rows = readRows(failedFile);
+    assertEquals(
+        "the first line of the failed file must be the header its rows follow",
+        Arrays.asList(sourceHeader.split(",")),
+        rows.get(0));
+    assertEquals(3, rows.size());
+    for (List<String> row : rows) {
+      assertEquals(row.toString(), 7, row.size());
+    }
+    assertEquals("root.sg.d.invalid", rows.get(1).get(0));
+    assertEquals(
+        "a rejected JSON cell must be retried verbatim", invalidAttributesCell, rows.get(1).get(5));
+    assertEquals(invalidTagsCell, rows.get(1).get(6));
+    assertEquals("root.sg.d.rejected", rows.get(2).get(0));
+    assertEquals(AbstractSchemaTool.toJsonCell(rejectedAttributes), rows.get(2).get(5));
+    assertEquals(AbstractSchemaTool.toJsonCell(rejectedTags), rows.get(2).get(6));
+
+    // The generated file must be importable under the name the tool gave it.
+    File retryDirectory = temporaryFolder.newFolder("retry");
+    SessionPool retryPool = mock(SessionPool.class);
+    List<List<Object>> createdCalls = new ArrayList<>();
+    doAnswer(
+            call -> {
+              List<Object> snapshot = new ArrayList<>();
+              for (Object argument : call.getArguments()) {
+                snapshot.add(
+                    argument instanceof List ? new ArrayList<>((List<?>) argument) : argument);
+              }
+              createdCalls.add(snapshot);
+              return null;
+            })
+        .when(retryPool)
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+    ImportSchemaTree.sessionPool = retryPool;
+    ImportSchemaTree.failedFileDirectory = retryDirectory.getAbsolutePath() + File.separator;
+    new ImportSchemaTree().importSchemaFromCsvFile(failedFile);
+
+    assertEquals(1, createdCalls.size());
+    assertEquals(
+        "the owner attribute must come back as an attribute: " + createdCalls,
+        Arrays.asList(rejectedAttributes),
+        createdCalls.get(0).get(6));
+    assertEquals(
+        "the room tag must come back as a tag: " + createdCalls,
+        Arrays.asList(rejectedTags),
+        createdCalls.get(0).get(5));
+  }
+
+  /**
+   * An exhausted retry must keep the whole row: the failed file used to hold the path only, so
+   * importing it under the seven-column header failed with an index out of bounds.
+   */
+  @Test
+  public void exhaustedAlignedConnectionRetriesKeepTheWholeRow() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    ImportSchemaTree.aligned = true;
+    Map<String, String> tags = new LinkedHashMap<>();
+    tags.put("room", "101");
+    Map<String, String> attributes = new LinkedHashMap<>();
+    attributes.put("owner", "team-a");
+    doThrow(new IoTDBConnectionException(new IllegalStateException("down")))
+        .when(pool)
+        .createAlignedTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            runImport(
+                String.join(",", Constants.HEAD_COLUMNS_V2)
+                    + "\nroot.sg.d.s1,alias1,INT64,TS_2DIFF,SNAPPY,\""
+                    + AbstractSchemaTool.toJsonCell(tags).replace("\"", "\"\"")
+                    + "\",\""
+                    + AbstractSchemaTool.toJsonCell(attributes).replace("\"", "\"\"")
+                    + "\"\n"));
+
+    List<List<String>> rows = readRows(singleFailedFile(temporaryFolder.getRoot()));
+    assertEquals(Constants.HEAD_COLUMNS_V2, rows.get(0));
+    assertEquals(2, rows.size());
+    assertEquals(
+        Arrays.asList(
+            "root.sg.d.s1",
+            "alias1",
+            "INT64",
+            "TS_2DIFF",
+            "SNAPPY",
+            AbstractSchemaTool.toJsonCell(tags),
+            AbstractSchemaTool.toJsonCell(attributes)),
+        rows.get(1));
+  }
+
+  /**
+   * A create the server rejects must not terminate the JVM: the rejected row is kept for a retry,
+   * the remaining records are still imported, and the entry point exits non-zero.
+   */
+  @Test
+  public void serverRejectedAlignedRowIsRecordedAndTheRestIsStillImported() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    ImportSchemaTree.aligned = true;
+    List<String> createdPaths = new ArrayList<>();
+    doAnswer(
+            call -> {
+              List<?> aliases = call.getArgument(5);
+              if (aliases != null && aliases.contains("bad.alias")) {
+                throw new StatementExecutionException("alias bad.alias is invalid");
+              }
+              createdPaths.add(call.getArgument(0) + "." + ((List<?>) call.getArgument(1)).get(0));
+              return null;
+            })
+        .when(pool)
+        .createAlignedTimeseries(any(), any(), any(), any(), any(), any());
+    File directory = temporaryFolder.newFolder("aligned-rejected");
+    File csv = new File(directory, "schema.csv");
+    Files.write(
+        csv.toPath(),
+        (String.join(",", Constants.HEAD_COLUMNS_V2)
+                + "\nroot.sg.d.badmetadata,,NOPE,TS_2DIFF,SNAPPY,,"
+                + "\nroot.sg.d.s1,,INT64,TS_2DIFF,SNAPPY,,"
+                + "\nroot.sg.d.s2,bad.alias,INT64,TS_2DIFF,SNAPPY,,"
+                + "\nroot.sg.d.s3,,INT64,TS_2DIFF,SNAPPY,,\n")
+            .getBytes(StandardCharsets.UTF_8));
+    ImportSchemaTree.failedFileDirectory = directory.getAbsolutePath() + File.separator;
+
+    new ImportSchemaTree().importSchemaFromCsvFile(csv);
+
+    assertTrue("the server rejection must fail the command", AbstractSchemaTool.connectionFailed);
+    assertEquals(Arrays.asList("root.sg.d.s1", "root.sg.d.s3"), createdPaths);
+    List<List<String>> rows = readRows(singleFailedFile(directory));
+    assertEquals(Constants.HEAD_COLUMNS_V2, rows.get(0));
+    assertEquals(3, rows.size());
+    assertEquals("root.sg.d.badmetadata", rows.get(1).get(0));
+    assertEquals("NOPE", rows.get(1).get(2));
+    assertEquals("root.sg.d.s2", rows.get(2).get(0));
+    assertEquals("bad.alias", rows.get(2).get(1));
+  }
+
+  /** A legacy file keeps failing into a five-column file, only its header line is new. */
+  @Test
+  public void legacyFileFailsIntoAFiveColumnFileWithItsOwnHeader() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+
+    runImport(
+        "Timeseries,Alias,DataType,Encoding,Compression\n"
+            + "root.sg.d.s1,aliasA,NOPE,TS_2DIFF,SNAPPY\n");
+
+    List<List<String>> rows = readRows(singleFailedFile(temporaryFolder.getRoot()));
+    assertEquals(Constants.HEAD_COLUMNS, rows.get(0));
+    assertEquals(2, rows.size());
+    assertEquals(
+        Arrays.asList("root.sg.d.s1", "aliasA", "NOPE", "TS_2DIFF", "SNAPPY"), rows.get(1));
+    verify(pool, never())
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+  }
+
+  /**
+   * A failed file of a five-column source is read back with the legacy dialect, so it must be
+   * written with it: RFC4180 quoting around a path that carries an escaped comma would shift the
+   * cells that follow it when the file is imported again.
+   */
+  @Test
+  public void legacyFailedFileKeepsItsEscapedCommaAndCanBeImportedAgain() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    doThrow(new IoTDBConnectionException(new IllegalStateException("down")))
+        .when(pool)
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            runImport(
+                "Timeseries,Alias,DataType,Encoding,Compression\n"
+                    + "root.sg.d.sensor\\,1,aliasA,INT64,TS_2DIFF,SNAPPY\n"));
+
+    File failedFile = singleFailedFile(temporaryFolder.getRoot());
+    assertTrue(
+        "the failed file must be importable by name: " + failedFile,
+        failedFile.getName().endsWith(".csv"));
+    String content = new String(Files.readAllBytes(failedFile.toPath()), StandardCharsets.UTF_8);
+    assertFalse("the legacy dialect does not quote: " + content, content.contains("\""));
+    List<String> lines = Arrays.asList(content.split("\\n"));
+    assertEquals("Timeseries,Alias,DataType,Encoding,Compression", lines.get(0));
+    assertEquals(
+        "the escaped comma of the source must survive: " + content,
+        "root.sg.d.sensor\\,1,aliasA,INT64,TS_2DIFF,SNAPPY",
+        lines.get(1));
+
+    SessionPool retryPool = mock(SessionPool.class);
+    List<List<Object>> createdCalls = new ArrayList<>();
+    doAnswer(
+            call -> {
+              List<Object> snapshot = new ArrayList<>();
+              for (Object argument : call.getArguments()) {
+                snapshot.add(
+                    argument instanceof List ? new ArrayList<>((List<?>) argument) : argument);
+              }
+              createdCalls.add(snapshot);
+              return null;
+            })
+        .when(retryPool)
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+    ImportSchemaTree.sessionPool = retryPool;
+    ImportSchemaTree.failedFileDirectory =
+        temporaryFolder.newFolder("retry").getAbsolutePath() + File.separator;
+    new ImportSchemaTree().importSchemaFromCsvFile(failedFile);
+
+    assertEquals(1, createdCalls.size());
+    assertEquals(Arrays.asList("root.sg.d.sensor,1"), createdCalls.get(0).get(0));
+    assertEquals(Arrays.asList(TSDataType.INT64), createdCalls.get(0).get(1));
+    assertEquals(Arrays.asList(TSEncoding.TS_2DIFF), createdCalls.get(0).get(2));
+    assertEquals(Arrays.asList(CompressionType.SNAPPY), createdCalls.get(0).get(3));
+    assertEquals(Arrays.asList("aliasA"), createdCalls.get(0).get(7));
+  }
+
+  /** The single failed-record file the tool generated in the directory. */
+  private File singleFailedFile(File directory) {
+    File[] failedFiles =
+        directory.listFiles((dir, name) -> name.contains(".failed_") && name.endsWith(".csv"));
+    assertTrue(
+        "exactly one failed-record file is expected in " + directory,
+        failedFiles != null && failedFiles.length == 1);
+    return failedFiles[0];
+  }
+
+  private static List<List<String>> readRows(File file) throws Exception {
+    try (CSVParser parser = CSVParser.parse(file, StandardCharsets.UTF_8, CSVFormat.DEFAULT)) {
+      return parser.getRecords().stream()
+          .map(record -> record.stream().collect(Collectors.toList()))
+          .collect(Collectors.toList());
+    }
+  }
+
+  private String readFailedFile() throws Exception {
+    return new String(
+        Files.readAllBytes(singleFailedFile(temporaryFolder.getRoot()).toPath()),
+        StandardCharsets.UTF_8);
+  }
+
+  private void runImport(String csvContent) throws Exception {
+    File csv = temporaryFolder.newFile("schema_" + System.nanoTime() + ".csv");
+    Files.write(csv.toPath(), csvContent.getBytes(StandardCharsets.UTF_8));
+    runImportCsv(csv);
+  }
+
+  private void runImportCsv(File csv) throws Exception {
+    String failedFileBase = ImportSchemaTree.failedFileBaseName(csv.getAbsolutePath());
+    try (CSVParser parser = ImportSchemaTree.readCsvFile(csv.getAbsolutePath())) {
+      List<String> headerNames = parser.getHeaderNames();
+      assertTrue(ImportSchemaTree.checkHeader(headerNames));
+      ImportSchemaTree.writeScheme(csv.getName(), headerNames, parser.stream(), failedFileBase);
+    }
+  }
+}
