@@ -165,6 +165,7 @@ public class Session implements ISession {
   protected SessionConnection defaultSessionConnection;
   private boolean isClosed = true;
   private volatile boolean closing;
+  private final Object connectionStateLock = new Object();
 
   // this field only take effect in write request, nothing to do with any other type requests,
   // like query, load and so on.
@@ -722,14 +723,18 @@ public class Session implements ISession {
 
   @Override
   public synchronized void close() throws IoTDBConnectionException {
-    closing = true;
     Throwable closeException = null;
     try {
-      if (isClosed) {
-        return;
+      List<SessionConnection> connectionsToClose;
+      synchronized (connectionStateLock) {
+        closing = true;
+        if (isClosed) {
+          return;
+        }
+        connectionsToClose = getSessionConnections();
       }
 
-      for (SessionConnection sessionConnection : getSessionConnections()) {
+      for (SessionConnection sessionConnection : connectionsToClose) {
         try {
           sessionConnection.close();
         } catch (IoTDBConnectionException | RuntimeException e) {
@@ -754,12 +759,16 @@ public class Session implements ISession {
 
   /** Closes the underlying transports without waiting for a close-session RPC. */
   public synchronized void forceClose() {
-    closing = true;
-    if (isClosed) {
-      return;
+    List<SessionConnection> connectionsToClose;
+    synchronized (connectionStateLock) {
+      closing = true;
+      if (isClosed) {
+        return;
+      }
+      connectionsToClose = getSessionConnections();
     }
     try {
-      for (SessionConnection sessionConnection : getSessionConnections()) {
+      for (SessionConnection sessionConnection : connectionsToClose) {
         sessionConnection.forceCloseTransport();
       }
     } finally {
@@ -784,14 +793,16 @@ public class Session implements ISession {
   }
 
   private void finishClose() {
-    if (!isClosed) {
-      if (endPointToSessionConnection != null) {
-        // Do not wait for a concurrent computeIfAbsent that is still opening a connection.
-        endPointToSessionConnection = new ConcurrentHashMap<>();
+    synchronized (connectionStateLock) {
+      if (!isClosed) {
+        if (endPointToSessionConnection != null) {
+          // Do not wait for a concurrent computeIfAbsent that is still opening a connection.
+          endPointToSessionConnection = new ConcurrentHashMap<>();
+        }
+        setDefaultSessionConnection(null);
       }
-      setDefaultSessionConnection(null);
+      isClosed = true;
     }
-    isClosed = true;
     // if executorService is null, it means that availableNodes is got from SessionPool and we
     // shouldn't clean that
     if (this.executorService != null) {
@@ -1519,6 +1530,41 @@ public class Session implements ISession {
     return getDefaultSessionConnection().getClient().getProperties().getTimestampPrecision();
   }
 
+  boolean isClosing() {
+    return closing;
+  }
+
+  boolean registerReconnectedConnection(SessionConnection connection, TEndPoint newEndPoint) {
+    SessionConnection staleConnection = null;
+    synchronized (connectionStateLock) {
+      if (closing || connection.isForceClosed()) {
+        return false;
+      }
+      removeBrokenSessionConnection(connection);
+      defaultEndPoint = newEndPoint;
+      setDefaultSessionConnection(connection);
+      if (endPointToSessionConnection != null || enableRedirection || enableQueryRedirection) {
+        if (endPointToSessionConnection == null) {
+          endPointToSessionConnection = new ConcurrentHashMap<>();
+        }
+        SessionConnection previous = endPointToSessionConnection.put(newEndPoint, connection);
+        if (previous != null && previous != connection) {
+          staleConnection = previous;
+        }
+      }
+    }
+    if (staleConnection != null
+        && staleConnection.transport != null
+        && staleConnection.transport.isOpen()) {
+      try {
+        staleConnection.close();
+      } catch (IoTDBConnectionException e) {
+        logger.warn(SessionMessages.CLOSE_CONNECTION_FAILED, e.getMessage());
+      }
+    }
+    return true;
+  }
+
   // TODO https://issues.apache.org/jira/browse/IOTDB-1399
   public void removeBrokenSessionConnection(SessionConnection sessionConnection) {
     // remove the cached broken leader session
@@ -1535,7 +1581,7 @@ public class Session implements ISession {
         it.remove();
       }
     }
-    if (removedEndPoints.isEmpty()) {
+    if (!enableRedirection || removedEndPoints.isEmpty()) {
       return;
     }
     if (deviceIdToEndpoint != null && !deviceIdToEndpoint.isEmpty()) {
@@ -4812,7 +4858,23 @@ public class Session implements ISession {
 
   @Override
   public void setEnableQueryRedirection(boolean enableQueryRedirection) {
-    this.enableQueryRedirection = enableQueryRedirection;
+    synchronized (connectionStateLock) {
+      this.enableQueryRedirection = enableQueryRedirection;
+      if (enableQueryRedirection && !isClosed && !closing) {
+        if (defaultSessionConnection != null) {
+          defaultSessionConnection.setEnableRedirect(true);
+        }
+        if (endPointToSessionConnection == null) {
+          Map<TEndPoint, SessionConnection> connections = new ConcurrentHashMap<>();
+          if (defaultEndPoint != null && defaultSessionConnection != null) {
+            connections.put(defaultEndPoint, defaultSessionConnection);
+          }
+          endPointToSessionConnection = connections;
+        } else if (defaultEndPoint != null && defaultSessionConnection != null) {
+          endPointToSessionConnection.putIfAbsent(defaultEndPoint, defaultSessionConnection);
+        }
+      }
+    }
   }
 
   @Override
