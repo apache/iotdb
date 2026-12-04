@@ -27,8 +27,11 @@ import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.db.exception.runtime.TableLostRuntimeException;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.DeleteDataNode;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertMultiTabletsNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertRowNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertRowsNode;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertRowsOfOneDeviceNode;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertTabletNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.RelationalDeleteDataNode;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -76,6 +79,112 @@ public class DataExecutionVisitorTest {
   public void testInsertRowsTableLostFailureDoesNotLogStackTrace() throws Exception {
     assertInsertRowsFailureWithoutStackTrace(
         new TableLostRuntimeException("test_db", "test_table"));
+  }
+
+  @Test
+  public void testInsertRowSemanticFailureReturnsStatus() throws Exception {
+    assertInsertRowFailureReturnsStatus(new SemanticException("injected write failure"));
+  }
+
+  @Test
+  public void testInsertRowTableLostFailureReturnsStatus() throws Exception {
+    assertInsertRowFailureReturnsStatus(new TableLostRuntimeException("test_db", "test_table"));
+  }
+
+  @Test
+  public void testInsertTabletSemanticFailureReturnsStatus() throws Exception {
+    assertInsertTabletFailureReturnsStatus(new SemanticException("injected write failure"));
+  }
+
+  @Test
+  public void testInsertTabletTableLostFailureReturnsStatus() throws Exception {
+    assertInsertTabletFailureReturnsStatus(new TableLostRuntimeException("test_db", "test_table"));
+  }
+
+  @Test
+  public void testInsertMultiTabletsSemanticFailureReturnsStatus() throws Exception {
+    assertInsertMultiTabletsFailureReturnsStatus(new SemanticException("injected write failure"));
+  }
+
+  @Test
+  public void testInsertMultiTabletsTableLostFailureReturnsStatus() throws Exception {
+    assertInsertMultiTabletsFailureReturnsStatus(
+        new TableLostRuntimeException("test_db", "test_table"));
+  }
+
+  @Test
+  public void testInsertRowsOfOneDeviceSemanticFailureReturnsStatus() throws Exception {
+    assertInsertRowsOfOneDeviceFailureReturnsStatus(
+        new SemanticException("injected write failure"));
+  }
+
+  @Test
+  public void testInsertRowsOfOneDeviceTableLostFailureReturnsStatus() throws Exception {
+    assertInsertRowsOfOneDeviceFailureReturnsStatus(
+        new TableLostRuntimeException("test_db", "test_table"));
+  }
+
+  private void assertInsertRowFailureReturnsStatus(final IoTDBRuntimeException failure)
+      throws Exception {
+    final DataRegion dataRegion = Mockito.mock(DataRegion.class);
+    Mockito.doThrow(failure).when(dataRegion).insert(any(InsertRowNode.class));
+    final InsertRowNode insertRowNode =
+        new InsertRowNode(
+            new PlanNodeId("write-log-test"),
+            new PartialPath("root.sg.device"),
+            false,
+            new String[] {"s1"},
+            new TSDataType[] {TSDataType.INT64},
+            1L,
+            new Object[] {1L},
+            false);
+
+    final TSStatus status = new DataExecutionVisitor().visitInsertRow(insertRowNode, dataRegion);
+
+    Assert.assertEquals(failure.getErrorCode(), status.getCode());
+    Assert.assertEquals(failure.getMessage(), status.getMessage());
+  }
+
+  private void assertInsertTabletFailureReturnsStatus(final IoTDBRuntimeException failure)
+      throws Exception {
+    final DataRegion dataRegion = Mockito.mock(DataRegion.class);
+    Mockito.doThrow(failure).when(dataRegion).insertTablet(any(InsertTabletNode.class));
+    final InsertTabletNode insertTabletNode = new InsertTabletNode(new PlanNodeId("tablet-test"));
+
+    final TSStatus status =
+        new DataExecutionVisitor().visitInsertTablet(insertTabletNode, dataRegion);
+
+    Assert.assertEquals(failure.getErrorCode(), status.getCode());
+    Assert.assertEquals(failure.getMessage(), status.getMessage());
+  }
+
+  private void assertInsertMultiTabletsFailureReturnsStatus(final IoTDBRuntimeException failure)
+      throws Exception {
+    final DataRegion dataRegion = Mockito.mock(DataRegion.class);
+    Mockito.doThrow(failure).when(dataRegion).insertTablets(any(InsertMultiTabletsNode.class));
+    final InsertMultiTabletsNode insertMultiTabletsNode =
+        new InsertMultiTabletsNode(new PlanNodeId("multi-tablets-test"));
+
+    final TSStatus status =
+        new DataExecutionVisitor().visitInsertMultiTablets(insertMultiTabletsNode, dataRegion);
+
+    Assert.assertEquals(failure.getErrorCode(), status.getCode());
+    Assert.assertEquals(failure.getMessage(), status.getMessage());
+  }
+
+  private void assertInsertRowsOfOneDeviceFailureReturnsStatus(final IoTDBRuntimeException failure)
+      throws Exception {
+    final DataRegion dataRegion = Mockito.mock(DataRegion.class);
+    Mockito.doThrow(failure).when(dataRegion).insert(any(InsertRowsOfOneDeviceNode.class));
+    final InsertRowsOfOneDeviceNode insertRowsOfOneDeviceNode =
+        new InsertRowsOfOneDeviceNode(new PlanNodeId("rows-one-device-test"));
+
+    final TSStatus status =
+        new DataExecutionVisitor()
+            .visitInsertRowsOfOneDevice(insertRowsOfOneDeviceNode, dataRegion);
+
+    Assert.assertEquals(failure.getErrorCode(), status.getCode());
+    Assert.assertEquals(failure.getMessage(), status.getMessage());
   }
 
   private void assertInsertRowsFailureWithoutStackTrace(final IoTDBRuntimeException failure)

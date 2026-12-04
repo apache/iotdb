@@ -21,7 +21,7 @@ package org.apache.iotdb.confignode.persistence.schema.mnode.container;
 import org.apache.iotdb.commons.schema.node.utils.IMNodeContainer;
 import org.apache.iotdb.confignode.persistence.schema.mnode.IConfigMNode;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 import java.util.AbstractMap;
 import java.util.Collection;
@@ -69,18 +69,18 @@ public class ConfigMNodeContainer extends ConcurrentHashMap<String, IConfigMNode
     }
 
     @Override
-    @NotNull
+    @Nonnull
     public Set<String> keySet() {
       return emptySet();
     }
 
     @Override
-    @NotNull
+    @Nonnull
     public Collection<IConfigMNode> values() {
       return emptySet();
     }
 
-    @NotNull
+    @Nonnull
     public Set<Entry<String, IConfigMNode>> entrySet() {
       return emptySet();
     }

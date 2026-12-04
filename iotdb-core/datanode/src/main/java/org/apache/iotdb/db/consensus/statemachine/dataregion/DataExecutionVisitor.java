@@ -153,6 +153,9 @@ public class DataExecutionVisitor implements PlanVisitor<TSStatus, DataRegion> {
     } catch (WriteProcessException e) {
       LOGGER.error(DataNodeMiscMessages.ERROR_EXECUTING_PLAN_NODE, node, e);
       return RpcUtils.getStatus(e.getErrorCode(), e.getMessage());
+    } catch (SemanticException | TableLostRuntimeException e) {
+      LOGGER.error(DataNodeMiscMessages.ERROR_EXECUTING_PLAN_NODE_CAUSED, node, e.getMessage());
+      return RpcUtils.getStatus(e.getErrorCode(), e.getMessage());
     } catch (MetadataLeaseFencedException e) {
       return RpcUtils.getStatus(e.getErrorCode(), e.getMessage());
     }
@@ -198,6 +201,9 @@ public class DataExecutionVisitor implements PlanVisitor<TSStatus, DataRegion> {
         }
       }
       return firstStatus;
+    } catch (final SemanticException | TableLostRuntimeException e) {
+      LOGGER.error(DataNodeMiscMessages.ERROR_EXECUTING_PLAN_NODE_CAUSED, node, e.getMessage());
+      return RpcUtils.getStatus(e.getErrorCode(), e.getMessage());
     } catch (final MetadataLeaseFencedException e) {
       return RpcUtils.getStatus(e.getErrorCode(), e.getMessage());
     }
@@ -273,6 +279,9 @@ public class DataExecutionVisitor implements PlanVisitor<TSStatus, DataRegion> {
         }
       }
       return firstStatus;
+    } catch (SemanticException | TableLostRuntimeException e) {
+      LOGGER.error(DataNodeMiscMessages.ERROR_EXECUTING_PLAN_NODE_CAUSED, node, e.getMessage());
+      return RpcUtils.getStatus(e.getErrorCode(), e.getMessage());
     } catch (MetadataLeaseFencedException e) {
       return RpcUtils.getStatus(e.getErrorCode(), e.getMessage());
     }
@@ -312,6 +321,9 @@ public class DataExecutionVisitor implements PlanVisitor<TSStatus, DataRegion> {
         }
       }
       return firstStatus;
+    } catch (SemanticException | TableLostRuntimeException e) {
+      LOGGER.error(DataNodeMiscMessages.ERROR_EXECUTING_PLAN_NODE_CAUSED, node, e.getMessage());
+      return RpcUtils.getStatus(e.getErrorCode(), e.getMessage());
     } catch (MetadataLeaseFencedException e) {
       return RpcUtils.getStatus(e.getErrorCode(), e.getMessage());
     }

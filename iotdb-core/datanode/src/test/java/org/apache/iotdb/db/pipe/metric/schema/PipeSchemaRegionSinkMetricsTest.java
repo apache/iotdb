@@ -52,13 +52,15 @@ public class PipeSchemaRegionSinkMetricsTest {
     final Histogram eventSizeHistogram = Mockito.mock(Histogram.class);
 
     when(subtask.getTaskID()).thenReturn(taskId);
-    when(subtask.getAttributeSortedString()).thenReturn("schema_test");
+    when(subtask.getAttributeSortedString()).thenReturn("schema_test_password=plain-text-password");
+    when(subtask.getAttributeDisplayString()).thenReturn("untrusted-display-value");
+    when(subtask.getMetricName()).thenReturn(PipeSinkSubtask.SINK_METRIC_NAME);
     when(subtask.getCreationTime()).thenReturn(1L);
     when(metricService.getOrCreateRate(
             eq(Metric.PIPE_CONNECTOR_SCHEMA_TRANSFER.toString()),
             eq(MetricLevel.IMPORTANT),
             eq(Tag.NAME.toString()),
-            eq("schema_test"),
+            eq(PipeSinkSubtask.SINK_METRIC_NAME),
             eq(Tag.CREATION_TIME.toString()),
             eq("1")))
         .thenReturn(rate);
@@ -66,7 +68,7 @@ public class PipeSchemaRegionSinkMetricsTest {
             eq(Metric.PIPE_SCHEMA_BATCH_SIZE.toString()),
             eq(MetricLevel.IMPORTANT),
             eq(Tag.NAME.toString()),
-            eq("schema_test"),
+            eq(PipeSinkSubtask.SINK_METRIC_NAME),
             eq(Tag.CREATION_TIME.toString()),
             eq("1")))
         .thenReturn(batchSizeHistogram);
@@ -74,7 +76,7 @@ public class PipeSchemaRegionSinkMetricsTest {
             eq(Metric.PIPE_SCHEMA_BATCH_TIME_COST.toString()),
             eq(MetricLevel.IMPORTANT),
             eq(Tag.NAME.toString()),
-            eq("schema_test"),
+            eq(PipeSinkSubtask.SINK_METRIC_NAME),
             eq(Tag.CREATION_TIME.toString()),
             eq("1")))
         .thenReturn(batchTimeHistogram);
@@ -82,7 +84,15 @@ public class PipeSchemaRegionSinkMetricsTest {
             eq(Metric.PIPE_CONNECTOR_BATCH_SIZE.toString()),
             eq(MetricLevel.IMPORTANT),
             eq(Tag.NAME.toString()),
-            eq("schema_test")))
+            eq(PipeSinkSubtask.SINK_METRIC_NAME),
+            eq(Tag.TYPE.toString()),
+            eq("schema_region_sink"),
+            eq(Tag.PIPE.toString()),
+            eq(PipeSinkSubtask.METRIC_TAG_NO_PIPE),
+            eq(Tag.REGION.toString()),
+            eq(PipeSinkSubtask.METRIC_TAG_SHARED_REGION),
+            eq(Tag.CREATION_TIME.toString()),
+            eq("1")))
         .thenReturn(eventSizeHistogram);
 
     final PipeSchemaRegionSinkMetrics metrics = PipeSchemaRegionSinkMetrics.getInstance();
@@ -110,13 +120,16 @@ public class PipeSchemaRegionSinkMetricsTest {
       verify(subtask).setEventSizeHistogram(eventSizeHistogram);
 
       metrics.deregister(taskId);
+      Mockito.verify(subtask, Mockito.atLeastOnce()).getMetricName();
+      Mockito.verify(subtask, Mockito.never()).getAttributeDisplayString();
+      Mockito.verify(subtask, Mockito.never()).getAttributeSortedString();
 
       verify(metricService)
           .remove(
               MetricType.HISTOGRAM,
               Metric.PIPE_SCHEMA_BATCH_SIZE.toString(),
               Tag.NAME.toString(),
-              "schema_test",
+              PipeSinkSubtask.SINK_METRIC_NAME,
               Tag.CREATION_TIME.toString(),
               "1");
       verify(metricService)
@@ -124,7 +137,7 @@ public class PipeSchemaRegionSinkMetricsTest {
               MetricType.HISTOGRAM,
               Metric.PIPE_SCHEMA_BATCH_TIME_COST.toString(),
               Tag.NAME.toString(),
-              "schema_test",
+              PipeSinkSubtask.SINK_METRIC_NAME,
               Tag.CREATION_TIME.toString(),
               "1");
       verify(metricService)
@@ -132,13 +145,21 @@ public class PipeSchemaRegionSinkMetricsTest {
               MetricType.HISTOGRAM,
               Metric.PIPE_CONNECTOR_BATCH_SIZE.toString(),
               Tag.NAME.toString(),
-              "schema_test");
+              PipeSinkSubtask.SINK_METRIC_NAME,
+              Tag.TYPE.toString(),
+              "schema_region_sink",
+              Tag.PIPE.toString(),
+              PipeSinkSubtask.METRIC_TAG_NO_PIPE,
+              Tag.REGION.toString(),
+              PipeSinkSubtask.METRIC_TAG_SHARED_REGION,
+              Tag.CREATION_TIME.toString(),
+              "1");
       verify(metricService)
           .remove(
               MetricType.RATE,
               Metric.PIPE_CONNECTOR_SCHEMA_TRANSFER.toString(),
               Tag.NAME.toString(),
-              "schema_test",
+              PipeSinkSubtask.SINK_METRIC_NAME,
               Tag.CREATION_TIME.toString(),
               "1");
       deregistered = true;
@@ -162,14 +183,16 @@ public class PipeSchemaRegionSinkMetricsTest {
     final Histogram eventSizeHistogram = Mockito.mock(Histogram.class);
 
     when(subtask.getTaskID()).thenReturn(taskId);
-    when(subtask.getAttributeSortedString()).thenReturn("schema_test");
+    when(subtask.getAttributeSortedString()).thenReturn("schema_test_password=plain-text-password");
+    when(subtask.getAttributeDisplayString()).thenReturn("untrusted-display-value");
+    when(subtask.getMetricName()).thenReturn(PipeSinkSubtask.SINK_METRIC_NAME);
     when(subtask.getPipeName()).thenReturn("pipe");
     when(subtask.getCreationTime()).thenReturn(2L);
     when(metricService.getOrCreateRate(
             eq(Metric.PIPE_CONNECTOR_SCHEMA_TRANSFER.toString()),
             eq(MetricLevel.IMPORTANT),
             eq(Tag.NAME.toString()),
-            eq("schema_test"),
+            eq(PipeSinkSubtask.SINK_METRIC_NAME),
             eq(Tag.PIPE.toString()),
             eq("pipe"),
             eq(Tag.CREATION_TIME.toString()),
@@ -179,9 +202,13 @@ public class PipeSchemaRegionSinkMetricsTest {
             eq(Metric.PIPE_CONNECTOR_BATCH_SIZE.toString()),
             eq(MetricLevel.IMPORTANT),
             eq(Tag.NAME.toString()),
-            eq("schema_test"),
+            eq(PipeSinkSubtask.SINK_METRIC_NAME),
+            eq(Tag.TYPE.toString()),
+            eq("schema_region_sink"),
             eq(Tag.PIPE.toString()),
             eq("pipe"),
+            eq(Tag.REGION.toString()),
+            eq(PipeSinkSubtask.METRIC_TAG_SHARED_REGION),
             eq(Tag.CREATION_TIME.toString()),
             eq("2")))
         .thenReturn(eventSizeHistogram);
@@ -208,14 +235,21 @@ public class PipeSchemaRegionSinkMetricsTest {
       verify(subtask).setEventSizeHistogram(eventSizeHistogram);
 
       metrics.deregister(taskId);
+      Mockito.verify(subtask, Mockito.atLeastOnce()).getMetricName();
+      Mockito.verify(subtask, Mockito.never()).getAttributeDisplayString();
+      Mockito.verify(subtask, Mockito.never()).getAttributeSortedString();
       verify(metricService)
           .remove(
               MetricType.HISTOGRAM,
               Metric.PIPE_CONNECTOR_BATCH_SIZE.toString(),
               Tag.NAME.toString(),
-              "schema_test",
+              PipeSinkSubtask.SINK_METRIC_NAME,
+              Tag.TYPE.toString(),
+              "schema_region_sink",
               Tag.PIPE.toString(),
               "pipe",
+              Tag.REGION.toString(),
+              PipeSinkSubtask.METRIC_TAG_SHARED_REGION,
               Tag.CREATION_TIME.toString(),
               "2");
       deregistered = true;

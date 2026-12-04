@@ -70,6 +70,7 @@ import org.apache.iotdb.db.queryengine.execution.exchange.sink.ISinkHandle;
 import org.apache.iotdb.db.queryengine.execution.exchange.sink.LocalSinkChannel;
 import org.apache.iotdb.db.queryengine.execution.exchange.sink.ShuffleSinkHandle;
 import org.apache.iotdb.db.queryengine.execution.exchange.source.ISourceHandle;
+import org.apache.iotdb.db.queryengine.execution.fragment.DataNodeQueryContext;
 import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceManager;
 import org.apache.iotdb.db.queryengine.execution.operator.AggregationUtil;
 import org.apache.iotdb.db.queryengine.execution.operator.ExplainAnalyzeOperator;
@@ -2740,12 +2741,22 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
 
     final boolean isNeedUpdateLastCache = context.isNeedUpdateLastCache();
     if (isNeedUpdateLastCache) {
-      TreeDeviceSchemaCacheManager.getInstance()
-          .declareLastCache(
-              ((DataDriverContext) operatorContext.getDriverContext())
-                  .getDataRegion()
-                  .getDatabaseName(),
-              fullPath);
+      final String databaseName =
+          ((DataDriverContext) operatorContext.getDriverContext())
+              .getDataRegion()
+              .getDatabaseName();
+      final DataNodeQueryContext queryContext = context.dataNodeQueryContext;
+      if (TreeDeviceSchemaCacheManager.getInstance().isLastCacheEnabled(databaseName)) {
+        final Runnable declaration =
+            () ->
+                TreeDeviceSchemaCacheManager.getInstance().declareLastCache(databaseName, fullPath);
+        if (queryContext == null) {
+          declaration.run();
+        } else {
+          queryContext.registerDeviceAndDeclareLastCache(
+              null, fullPath.getIDeviceID(), declaration);
+        }
+      }
     }
 
     return Objects.isNull(node.getOutputPaths())
@@ -2795,14 +2806,26 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
               .getDataRegion()
               .getDatabaseName();
 
-      for (int i = 0; i < size; ++i) {
-        TreeDeviceSchemaCacheManager.getInstance()
-            .declareLastCache(
-                databaseName,
-                new MeasurementPath(
-                    devicePath.concatNode(unCachedPath.getMeasurementList().get(i)),
-                    unCachedPath.getSchemaList().get(i),
-                    true));
+      final DataNodeQueryContext queryContext = context.dataNodeQueryContext;
+      if (TreeDeviceSchemaCacheManager.getInstance().isLastCacheEnabled(databaseName)) {
+        final Runnable declaration =
+            () -> {
+              for (int i = 0; i < size; ++i) {
+                TreeDeviceSchemaCacheManager.getInstance()
+                    .declareLastCache(
+                        databaseName,
+                        new MeasurementPath(
+                            devicePath.concatNode(unCachedPath.getMeasurementList().get(i)),
+                            unCachedPath.getSchemaList().get(i),
+                            true));
+              }
+            };
+        if (queryContext == null) {
+          declaration.run();
+        } else {
+          queryContext.registerDeviceAndDeclareLastCache(
+              null, devicePath.getIDeviceID(), declaration);
+        }
       }
     }
 

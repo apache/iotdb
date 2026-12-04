@@ -194,6 +194,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.type.TypeNotFoundExc
 import org.apache.iotdb.commons.queryengine.plan.udf.TableUDFUtils;
 import org.apache.iotdb.commons.udf.builtin.relational.TableBuiltinScalarFunction;
 import org.apache.iotdb.commons.udf.utils.UDFDataTypeTransformer;
+import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.udf.api.customizer.analysis.ScalarFunctionAnalysis;
 import org.apache.iotdb.udf.api.customizer.parameter.FunctionArguments;
 import org.apache.iotdb.udf.api.relational.ScalarFunction;
@@ -1526,9 +1527,50 @@ public class ColumnTransformerBuilder
 
   private static InMultiColumnTransformer constructInColumnTransformer(
       Type childType, List<ColumnTransformer> valueColumnTransformerList, List<Literal> values) {
-    return TypeServices.IN_MULTI_COLUMN_TRANSFORMER_SERVICE
-        .call(childType)
-        .create(valueColumnTransformerList, values);
+    try {
+      return TypeServices.IN_MULTI_COLUMN_TRANSFORMER_SERVICE
+          .call(childType)
+          .create(valueColumnTransformerList, values);
+    } catch (ClassCastException e) {
+      // The IN transformers cast each literal to the value column's type; a literal of an
+      // incompatible kind surfaces here as a raw ClassCastException. Report the specific
+      // conversion the transformer cannot perform instead of leaking the cast failure.
+      for (Literal value : values) {
+        try {
+          TypeServices.IN_MULTI_COLUMN_TRANSFORMER_SERVICE
+              .call(childType)
+              .create(valueColumnTransformerList, Collections.singletonList(value));
+        } catch (ClassCastException ignored) {
+          throw new SemanticException(
+              String.format(
+                  CalcMessages.IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE,
+                  value.getLiteralTypeName(),
+                  childType));
+        }
+      }
+      throw new SemanticException(
+          String.format(
+              CalcMessages.IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE,
+              describeLiteralTypes(values),
+              childType));
+    }
+  }
+
+  private static String describeLiteralTypes(List<Literal> values) {
+    StringBuilder builder = new StringBuilder();
+    for (Literal value : values) {
+      if (builder.length() > 0) {
+        builder.append(',');
+      }
+      builder.append(value.getLiteralTypeName());
+    }
+    return builder.toString();
+  }
+
+  @TestOnly
+  public static InMultiColumnTransformer constructInColumnTransformerForTest(
+      Type childType, List<ColumnTransformer> valueColumnTransformerList, List<Literal> values) {
+    return constructInColumnTransformer(childType, valueColumnTransformerList, values);
   }
 
   @Override
@@ -1689,7 +1731,7 @@ public class ColumnTransformerBuilder
       } else {
         List<ColumnTransformer> children =
             node.getChildren().stream().map(c -> process(c, context)).collect(Collectors.toList());
-        context.cache.put(node, new CoalesceColumnTransformer(children.get(0).getType(), children));
+        context.cache.put(node, new CoalesceColumnTransformer(getWidenedType(children), children));
       }
     }
     ColumnTransformer res = context.cache.get(node);
@@ -1724,10 +1766,12 @@ public class ColumnTransformerBuilder
 
         ColumnTransformer elseColumnTransformer =
             process(node.getDefaultValue().orElse(new NullLiteral()), context);
+        List<ColumnTransformer> branches = new ArrayList<>(thenList);
+        branches.add(elseColumnTransformer);
         context.cache.put(
             node,
             new TableCaseWhenThenColumnTransformer(
-                thenList.get(0).getType(), whenList, thenList, elseColumnTransformer));
+                getWidenedType(branches), whenList, thenList, elseColumnTransformer));
       }
     }
     return getColumnTransformerFromCacheAndAddReferenceCount(node, context);
@@ -1756,13 +1800,34 @@ public class ColumnTransformerBuilder
         ColumnTransformer elseColumnTransformer =
             process(node.getDefaultValue().orElse(new NullLiteral()), context);
 
+        List<ColumnTransformer> branches = new ArrayList<>(thenList);
+        branches.add(elseColumnTransformer);
         context.cache.put(
             node,
             new TableCaseWhenThenColumnTransformer(
-                thenList.get(0).getType(), whenList, thenList, elseColumnTransformer));
+                getWidenedType(branches), whenList, thenList, elseColumnTransformer));
       }
     }
     return getColumnTransformerFromCacheAndAddReferenceCount(node, context);
+  }
+
+  // The result column must hold the widest common type of the branches: the IR type analyzer
+  // admits INT32/INT64 mixes and widens them to INT64, and the Long column builder consumes an
+  // Int column of a narrower branch through getLong() widening. Picking the first branch's type
+  // instead would make the outcome depend on the branch order.
+  private static Type getWidenedType(List<ColumnTransformer> branches) {
+    Type widened = branches.get(0).getType();
+    for (int i = 1; i < branches.size(); i++) {
+      widened = widenType(widened, branches.get(i).getType());
+    }
+    return widened;
+  }
+
+  private static Type widenType(Type left, Type right) {
+    if (INT64.equals(left) || INT64.equals(right)) {
+      return INT64;
+    }
+    return left;
   }
 
   @Override
@@ -1777,7 +1842,10 @@ public class ColumnTransformerBuilder
 
   @Override
   public ColumnTransformer visitNullIfExpression(NullIfExpression node, Context context) {
-    throw new UnsupportedOperationException(String.format(UNSUPPORTED_EXPRESSION, node));
+    // NULLIF has no execution operator yet. Reject it here (as a semantic error instead of a
+    // generic unsupported-expression failure) so that queries whose NULLIF is pruned by the
+    // optimizer can still succeed.
+    throw new SemanticException(CalcMessages.NULLIF_IS_NOT_SUPPORTED_YET);
   }
 
   private void appendIdentityColumnTransformer(

@@ -112,6 +112,11 @@ public class FloatLiteral extends Literal {
   }
 
   @Override
+  public String getLiteralTypeName() {
+    return "FLOAT";
+  }
+
+  @Override
   public long ramBytesUsed() {
     return INSTANCE_SIZE
         + AstMemoryEstimationHelper.getEstimatedSizeOfNodeLocation(getLocationInternal());

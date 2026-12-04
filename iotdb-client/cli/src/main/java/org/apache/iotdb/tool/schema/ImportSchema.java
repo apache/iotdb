@@ -160,9 +160,10 @@ public class ImportSchema extends AbstractSchemaTool {
         importSchema = new ImportSchemaTable();
       }
       importSchema.init();
-      AbstractImportSchema.init(importSchema);
-      // the failure itself has already been printed by the file that hit it
-      return connectionFailed ? Constants.CODE_ERROR : Constants.CODE_OK;
+      // importFiles() reports the per-file failures; connectionFailed covers a file that ran
+      // out of connection retries, whose failure has already been printed by that file.
+      int statusCode = importSchema.importFiles();
+      return connectionFailed ? Constants.CODE_ERROR : statusCode;
     } catch (InterruptedException e) {
       ioTPrinter.println(
           String.format(CliMessages.MESSAGE_IMPORT_SCHEMA_FAIL_ARG_609A6D30, e.getMessage()));

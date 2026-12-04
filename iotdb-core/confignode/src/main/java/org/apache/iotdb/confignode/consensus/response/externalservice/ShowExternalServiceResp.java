@@ -25,7 +25,7 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.consensus.common.DataSet;
 import org.apache.iotdb.rpc.TSStatusCode;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 import java.util.Comparator;
 import java.util.List;
@@ -34,7 +34,7 @@ public class ShowExternalServiceResp implements DataSet {
 
   private final List<TExternalServiceEntry> serviceInfoEntryList;
 
-  public ShowExternalServiceResp(@NotNull List<TExternalServiceEntry> serviceInfoEntryList) {
+  public ShowExternalServiceResp(@Nonnull List<TExternalServiceEntry> serviceInfoEntryList) {
     this.serviceInfoEntryList = serviceInfoEntryList;
   }
 

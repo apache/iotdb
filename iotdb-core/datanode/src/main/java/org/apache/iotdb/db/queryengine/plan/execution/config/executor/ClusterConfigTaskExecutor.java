@@ -64,6 +64,7 @@ import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.path.PathPatternTree;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.agent.plugin.service.PipePluginClassLoader;
 import org.apache.iotdb.commons.pipe.agent.plugin.service.PipePluginExecutableManager;
@@ -359,7 +360,7 @@ import org.apache.iotdb.pipe.api.exception.PipePasswordCheckException;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.StatementExecutionException;
 import org.apache.iotdb.rpc.TSStatusCode;
-import org.apache.iotdb.rpc.subscription.config.TopicConstant;
+import org.apache.iotdb.rpc.subscription.config.TopicProperty;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferResp;
 import org.apache.iotdb.trigger.api.Trigger;
@@ -401,10 +402,12 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -414,13 +417,13 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import static org.apache.iotdb.calc.utils.constant.SqlConstant.ROOT;
-import static org.apache.iotdb.commons.conf.IoTDBConstant.MAX_DATABASE_NAME_LENGTH;
 import static org.apache.iotdb.commons.conf.IoTDBConstant.MULTI_LEVEL_PATH_WILDCARD;
 import static org.apache.iotdb.commons.schema.SchemaConstant.ALL_MATCH_SCOPE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.ALL_RESULT_NODES;
 import static org.apache.iotdb.db.protocol.client.ConfigNodeClient.MSG_RECONNECTION_FAIL;
 import static org.apache.iotdb.db.queryengine.common.header.DatasetHeaderFactory.getShowExternalServiceHeader;
 import static org.apache.iotdb.db.queryengine.plan.execution.config.metadata.externalservice.ShowExternalServiceTask.appendServiceEntry;
+import static org.apache.iotdb.isession.util.TableModelDatabaseUtils.MAX_DATABASE_NAME_LENGTH;
 import static org.apache.iotdb.udf.api.type.Type.OBJECT;
 
 public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
@@ -431,6 +434,8 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       ConfigNodeClientManager.getInstance();
   private static final IClientManager<Integer, AINodeClient> AI_NODE_CLIENT_MANAGER =
       AINodeClientManager.getInstance();
+  private static final String REDUCED_EXTRACTOR_MODE_SNAPSHOT_KEY =
+      PipeParameters.KeyReducer.reduce(PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY);
 
   private static final class ClusterConfigTaskExecutorHolder {
 
@@ -2332,7 +2337,8 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
     }
 
     final PipeParameters sourcePipeParameters =
-        new PipeParameters(createPipeStatement.getSourceAttributes());
+        PipePluginAgent.normalizeSourceParameters(
+            new PipeParameters(createPipeStatement.getSourceAttributes()));
     final PipeParameters sinkPipeParameters =
         new PipeParameters(createPipeStatement.getSinkAttributes());
 
@@ -2408,11 +2414,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   }
 
   private void validateDoubleLivingPipeParameters(final PipeParameters sourcePipeParameters) {
-    final Boolean isForwardingPipeRequests =
-        sourcePipeParameters.getBooleanByKeys(
-            PipeSourceConstant.EXTRACTOR_FORWARDING_PIPE_REQUESTS_KEY,
-            PipeSourceConstant.SOURCE_FORWARDING_PIPE_REQUESTS_KEY);
-    if (Boolean.TRUE.equals(isForwardingPipeRequests)) {
+    if (PipeSourceConstant.isForwardingPipeRequestsEnabled(sourcePipeParameters)) {
       throw new PipeParameterNotValidException(
           PipeMessages
               .EXCEPTION_FORWARDING_PIPE_REQUESTS_CAN_NOT_SPECIFIED_TRUE_DOUBLE_LIVING_ENABLED_B000E8A1);
@@ -2446,8 +2448,13 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       final PipeParameters sinkPipeParameters)
       throws TException, IllegalPathException {
     final String pipeName = createPipeStatement.getPipeName();
-    if (PipeConfig.getInstance().getPipeAutoSplitFullEnabled()
-        && PipeDataNodeAgent.task().isFullSync(sourcePipeParameters)) {
+    final boolean pipeAutoSplitFullEnabled = PipeConfig.getInstance().getPipeAutoSplitFullEnabled();
+    final PipeParameters sourcePipeParametersWithMergedAliases =
+        pipeAutoSplitFullEnabled
+            ? mergeSourceParameterAliases(sourcePipeParameters)
+            : sourcePipeParameters;
+    if (pipeAutoSplitFullEnabled
+        && PipeDataNodeAgent.task().isFullSync(sourcePipeParametersWithMergedAliases)) {
       final String realtimePipeName = pipeName + "_realtime";
       final boolean isDoubleLiving = isDoubleLivingPipe(sourcePipeParameters);
       final boolean isTableModelPipe = isTableModelPipe(sourcePipeParameters);
@@ -2467,18 +2474,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
               .setIfNotExistsCondition(true)
               // Use extractor parameters for real-time data
               .setExtractorAttributes(
-                  sourcePipeParameters
-                      .addOrReplaceEquivalentAttributesWithClone(
-                          new PipeParameters(
-                              ImmutableMap.of(
-                                  SystemConstant.SQL_DIALECT_KEY,
-                                  sourcePipeParameters.getStringOrDefault(
-                                      SystemConstant.SQL_DIALECT_KEY,
-                                      SystemConstant.SQL_DIALECT_TREE_VALUE),
-                                  PipeSourceConstant.EXTRACTOR_REALTIME_ENABLE_KEY,
-                                  Boolean.toString(true),
-                                  PipeSourceConstant.EXTRACTOR_HISTORY_ENABLE_KEY,
-                                  Boolean.toString(false))))
+                  createRealtimeSourceParameters(sourcePipeParametersWithMergedAliases)
                       .getAttribute())
               .setProcessorAttributes(createPipeStatement.getProcessorAttributes())
               .setConnectorAttributes(createPipeStatement.getSinkAttributes());
@@ -2515,33 +2511,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
               .setIfNotExistsCondition(createPipeStatement.hasIfNotExistsCondition())
               // Use source parameters for historical data
               .setExtractorAttributes(
-                  sourcePipeParameters
-                      .addOrReplaceEquivalentAttributesWithClone(
-                          new PipeParameters(
-                              ImmutableMap.of(
-                                  SystemConstant.SQL_DIALECT_KEY,
-                                  sourcePipeParameters.getStringOrDefault(
-                                      SystemConstant.SQL_DIALECT_KEY,
-                                      SystemConstant.SQL_DIALECT_TREE_VALUE),
-                                  PipeSourceConstant.EXTRACTOR_REALTIME_ENABLE_KEY,
-                                  Boolean.toString(false),
-                                  PipeSourceConstant.EXTRACTOR_HISTORY_ENABLE_KEY,
-                                  Boolean.toString(true),
-                                  PipeSourceConstant.EXTRACTOR_MODE_KEY,
-                                  PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_VALUE,
-                                  // We force the historical pipe to transfer data (and maybe
-                                  // deletion) only
-                                  // Thus we can transfer schema only once
-                                  // And may drop the historical pipe on successfully transferred
-                                  PipeSourceConstant.SOURCE_INCLUSION_KEY,
-                                  DataRegionListeningFilter
-                                          .parseInsertionDeletionListeningOptionPair(
-                                              sourcePipeParameters)
-                                          .getRight()
-                                      ? "data"
-                                      : PipeSourceConstant.EXTRACTOR_INCLUSION_DEFAULT_VALUE,
-                                  PipeSourceConstant.SOURCE_EXCLUSION_KEY,
-                                  PipeSourceConstant.EXTRACTOR_EXCLUSION_DEFAULT_VALUE)))
+                  createHistorySourceParameters(sourcePipeParametersWithMergedAliases)
                       .getAttribute())
               .setProcessorAttributes(createPipeStatement.getProcessorAttributes())
               .setConnectorAttributes(historySinkAttributes);
@@ -2572,10 +2542,161 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         new TCreatePipeReq()
             .setPipeName(pipeName)
             .setIfNotExistsCondition(createPipeStatement.hasIfNotExistsCondition())
-            .setExtractorAttributes(sourcePipeParameters.getAttribute())
+            .setExtractorAttributes(sourcePipeParametersWithMergedAliases.getAttribute())
             .setProcessorAttributes(createPipeStatement.getProcessorAttributes())
             .setConnectorAttributes(createPipeStatement.getSinkAttributes());
     return configNodeClient.createPipe(req);
+  }
+
+  private static final class SourceParameterEntry {
+    private final String key;
+    private final String value;
+    private final String lowerCaseKey;
+    private final int aliasPriority;
+
+    private SourceParameterEntry(final Map.Entry<String, String> entry) {
+      key = entry.getKey();
+      value = entry.getValue();
+      lowerCaseKey = key.toLowerCase(Locale.ROOT);
+      aliasPriority = getSourceParameterAliasPriority(lowerCaseKey);
+    }
+  }
+
+  static PipeParameters mergeSourceParameterAliases(final PipeParameters sourcePipeParameters) {
+    final List<SourceParameterEntry> sourceAttributeEntries = new ArrayList<>();
+    for (final Map.Entry<String, String> entry : sourcePipeParameters.getAttribute().entrySet()) {
+      sourceAttributeEntries.add(new SourceParameterEntry(entry));
+    }
+    sourceAttributeEntries.sort(
+        Comparator.comparingInt((SourceParameterEntry entry) -> entry.aliasPriority)
+            .thenComparing(entry -> entry.lowerCaseKey)
+            .thenComparing(entry -> entry.key));
+
+    final Map<String, String> mergedSourceAttributes = new HashMap<>();
+    final Set<String> mergedReducedKeys = new HashSet<>();
+    for (final SourceParameterEntry entry : sourceAttributeEntries) {
+      final String key = entry.key;
+      if (isNonSourceScopedAttribute(key)) {
+        mergedSourceAttributes.put(key, entry.value);
+      } else {
+        final String reducedKey = PipeParameters.KeyReducer.reduce(key);
+        if (mergedReducedKeys.add(reducedKey)) {
+          mergedSourceAttributes.put(reducedKey, entry.value);
+        }
+      }
+    }
+    return new PipeParameters(mergedSourceAttributes);
+  }
+
+  private static int getSourceParameterAliasPriority(final String lowerCaseKey) {
+    if (lowerCaseKey.startsWith("extractor.")) {
+      return 1;
+    }
+    if (lowerCaseKey.startsWith("source.")) {
+      return 2;
+    }
+    return 0;
+  }
+
+  private static boolean isNonSourceScopedAttribute(final String key) {
+    final String lowerCaseKey = key.toLowerCase(Locale.ROOT);
+    return lowerCaseKey.startsWith("connector.")
+        || lowerCaseKey.startsWith("processor.")
+        || lowerCaseKey.startsWith("sink.");
+  }
+
+  static PipeParameters createRealtimeSourceParameters(final PipeParameters sourcePipeParameters) {
+    final Map<String, String> realtimeSourceAttributes =
+        new HashMap<>(sourcePipeParameters.getAttribute());
+    final Map<String, String> nonSourceScopedAttributes = new HashMap<>();
+    realtimeSourceAttributes
+        .keySet()
+        .removeIf(
+            key -> {
+              if (!isNonSourceScopedAttribute(key)) {
+                return false;
+              }
+              nonSourceScopedAttributes.put(key, realtimeSourceAttributes.get(key));
+              return true;
+            });
+
+    final Map<String, String> realtimeSourceAttributesWithOverrides =
+        new PipeParameters(realtimeSourceAttributes)
+            .addOrReplaceEquivalentAttributesWithClone(
+                new PipeParameters(
+                    ImmutableMap.of(
+                        SystemConstant.SQL_DIALECT_KEY,
+                        sourcePipeParameters.getStringOrDefault(
+                            SystemConstant.SQL_DIALECT_KEY, SystemConstant.SQL_DIALECT_TREE_VALUE),
+                        PipeSourceConstant.EXTRACTOR_REALTIME_ENABLE_KEY,
+                        Boolean.toString(true),
+                        PipeSourceConstant.EXTRACTOR_HISTORY_ENABLE_KEY,
+                        Boolean.toString(false))))
+            .getAttribute();
+    realtimeSourceAttributesWithOverrides.putAll(nonSourceScopedAttributes);
+    return new PipeParameters(realtimeSourceAttributesWithOverrides);
+  }
+
+  static PipeParameters createHistorySourceParameters(final PipeParameters sourcePipeParameters)
+      throws IllegalPathException {
+    final Map<String, String> historySourceAttributes =
+        new HashMap<>(sourcePipeParameters.getAttribute());
+    final Map<String, String> nonSourceScopedAttributes = new HashMap<>();
+    historySourceAttributes
+        .keySet()
+        .removeIf(
+            key -> {
+              if (!isNonSourceScopedAttribute(key)) {
+                return false;
+              }
+              nonSourceScopedAttributes.put(key, historySourceAttributes.get(key));
+              return true;
+            });
+    final Map<String, String> nonSourceModeSnapshotAttributes = new HashMap<>();
+    historySourceAttributes
+        .keySet()
+        .removeIf(
+            key -> {
+              if (!REDUCED_EXTRACTOR_MODE_SNAPSHOT_KEY.equalsIgnoreCase(
+                  PipeParameters.KeyReducer.reduce(key))) {
+                return false;
+              }
+              if (REDUCED_EXTRACTOR_MODE_SNAPSHOT_KEY.equalsIgnoreCase(key)
+                  || PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY.equalsIgnoreCase(key)
+                  || PipeSourceConstant.SOURCE_MODE_SNAPSHOT_KEY.equalsIgnoreCase(key)) {
+                return true;
+              }
+              nonSourceModeSnapshotAttributes.put(key, historySourceAttributes.get(key));
+              return true;
+            });
+
+    final PipeParameters historySourceParameters =
+        new PipeParameters(historySourceAttributes)
+            .addOrReplaceEquivalentAttributesWithClone(
+                new PipeParameters(
+                    ImmutableMap.of(
+                        SystemConstant.SQL_DIALECT_KEY,
+                        sourcePipeParameters.getStringOrDefault(
+                            SystemConstant.SQL_DIALECT_KEY, SystemConstant.SQL_DIALECT_TREE_VALUE),
+                        PipeSourceConstant.EXTRACTOR_REALTIME_ENABLE_KEY,
+                        Boolean.toString(false),
+                        PipeSourceConstant.EXTRACTOR_HISTORY_ENABLE_KEY,
+                        Boolean.toString(true),
+                        PipeSourceConstant.EXTRACTOR_MODE_KEY,
+                        PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_VALUE,
+                        PipeSourceConstant.SOURCE_INCLUSION_KEY,
+                        DataRegionListeningFilter.parseInsertionDeletionListeningOptionPair(
+                                    sourcePipeParameters)
+                                .getRight()
+                            ? "data"
+                            : PipeSourceConstant.EXTRACTOR_INCLUSION_DEFAULT_VALUE,
+                        PipeSourceConstant.SOURCE_EXCLUSION_KEY,
+                        PipeSourceConstant.EXTRACTOR_EXCLUSION_DEFAULT_VALUE)));
+    final Map<String, String> historySourceAttributesWithPreservedParameters =
+        new HashMap<>(historySourceParameters.getAttribute());
+    historySourceAttributesWithPreservedParameters.putAll(nonSourceModeSnapshotAttributes);
+    historySourceAttributesWithPreservedParameters.putAll(nonSourceScopedAttributes);
+    return new PipeParameters(historySourceAttributesWithPreservedParameters);
   }
 
   private boolean isTableModelPipe(final PipeParameters sourcePipeParameters) {
@@ -2699,24 +2820,27 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
     final Map<String, String> sinkAttributes;
     try {
       if (!alterPipeStatement.getSourceAttributes().isEmpty()) {
+        final PipeParameters existingSourceParameters =
+            pipeMetaFromCoordinator.getStaticMeta().getSourceParameters();
+        final PipeParameters updatedSourceParameters =
+            PipePluginAgent.normalizeSourceParametersForUpdate(
+                new PipeParameters(alterPipeStatement.getSourceAttributes()),
+                existingSourceParameters,
+                alterPipeStatement.isReplaceAllSourceAttributes());
         // We don't allow changing the extractor plugin type
-        if (alterPipeStatement.getSourceAttributes().containsKey(PipeSourceConstant.EXTRACTOR_KEY)
-            || alterPipeStatement.getSourceAttributes().containsKey(PipeSourceConstant.SOURCE_KEY)
+        if (updatedSourceParameters.hasAnyAttributes(
+                PipeSourceConstant.EXTRACTOR_KEY, PipeSourceConstant.SOURCE_KEY)
             || alterPipeStatement.isReplaceAllSourceAttributes()) {
-          checkIfSourcePluginChanged(
-              pipeMetaFromCoordinator.getStaticMeta().getSourceParameters(),
-              new PipeParameters(alterPipeStatement.getSourceAttributes()));
+          checkIfSourcePluginChanged(existingSourceParameters, updatedSourceParameters);
         }
         if (alterPipeStatement.isReplaceAllSourceAttributes()) {
-          sourceAttributes = alterPipeStatement.getSourceAttributes();
+          sourceAttributes = updatedSourceParameters.getAttribute();
         } else {
-          final boolean onlyContainsUser =
-              onlyContainsUser(alterPipeStatement.getSourceAttributes());
+          final boolean onlyContainsUser = onlyContainsUser(updatedSourceParameters.getAttribute());
           pipeMetaFromCoordinator
               .getStaticMeta()
               .getSourceParameters()
-              .addOrReplaceEquivalentAttributes(
-                  new PipeParameters(alterPipeStatement.getSourceAttributes()));
+              .addOrReplaceEquivalentAttributes(updatedSourceParameters);
           sourceAttributes =
               pipeMetaFromCoordinator.getStaticMeta().getSourceParameters().getAttribute();
           if (onlyContainsUser) {
@@ -2725,21 +2849,26 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         }
         hasSourcePassword =
             !checkSourceType(sourceAttributes)
-                || containsPassword(alterPipeStatement.getSourceAttributes());
+                || containsPassword(updatedSourceParameters.getAttribute());
       } else {
         sourceAttributes =
             pipeMetaFromCoordinator.getStaticMeta().getSourceParameters().getAttribute();
       }
 
       if (!alterPipeStatement.getProcessorAttributes().isEmpty()) {
+        final PipeParameters existingProcessorParameters =
+            pipeMetaFromCoordinator.getStaticMeta().getProcessorParameters();
+        final PipeParameters updatedProcessorParameters =
+            PipePluginAgent.normalizeProcessorParametersForUpdate(
+                new PipeParameters(alterPipeStatement.getProcessorAttributes()),
+                existingProcessorParameters);
         if (alterPipeStatement.isReplaceAllProcessorAttributes()) {
-          processorAttributes = alterPipeStatement.getProcessorAttributes();
+          processorAttributes = updatedProcessorParameters.getAttribute();
         } else {
           pipeMetaFromCoordinator
               .getStaticMeta()
               .getProcessorParameters()
-              .addOrReplaceEquivalentAttributes(
-                  new PipeParameters(alterPipeStatement.getProcessorAttributes()));
+              .addOrReplaceEquivalentAttributes(updatedProcessorParameters);
           processorAttributes =
               pipeMetaFromCoordinator.getStaticMeta().getProcessorParameters().getAttribute();
         }
@@ -2749,16 +2878,20 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       }
 
       if (!alterPipeStatement.getSinkAttributes().isEmpty()) {
+        final PipeParameters existingSinkParameters =
+            pipeMetaFromCoordinator.getStaticMeta().getSinkParameters();
+        final PipeParameters updatedSinkParameters =
+            PipePluginAgent.normalizeSinkParametersForUpdate(
+                new PipeParameters(alterPipeStatement.getSinkAttributes()), existingSinkParameters);
         // Do not remove for handshake
         if (alterPipeStatement.isReplaceAllSinkAttributes()) {
-          sinkAttributes = alterPipeStatement.getSinkAttributes();
+          sinkAttributes = updatedSinkParameters.getAttribute();
         } else {
-          final boolean onlyContainsUser = onlyContainsUser(alterPipeStatement.getSinkAttributes());
+          final boolean onlyContainsUser = onlyContainsUser(updatedSinkParameters.getAttribute());
           pipeMetaFromCoordinator
               .getStaticMeta()
               .getSinkParameters()
-              .addOrReplaceEquivalentAttributes(
-                  new PipeParameters(alterPipeStatement.getSinkAttributes()));
+              .addOrReplaceEquivalentAttributes(updatedSinkParameters);
           sinkAttributes =
               pipeMetaFromCoordinator.getStaticMeta().getSinkParameters().getAttribute();
           if (onlyContainsUser) {
@@ -2767,7 +2900,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         }
         hasSinkPassword =
             !checkSinkType(sinkAttributes)
-                || containsPassword(alterPipeStatement.getSinkAttributes());
+                || containsPassword(updatedSinkParameters.getAttribute());
       } else {
         sinkAttributes = pipeMetaFromCoordinator.getStaticMeta().getSinkParameters().getAttribute();
       }
@@ -2849,14 +2982,18 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
 
   private static void checkIfSourcePluginChanged(
       final PipeParameters oldPipeParameters, final PipeParameters newPipeParameters) {
+    final PipeParameters normalizedOldParameters =
+        PipePluginAgent.normalizeSourceParameters(oldPipeParameters);
+    final PipeParameters normalizedNewParameters =
+        PipePluginAgent.normalizeSourceParameters(newPipeParameters);
     final String oldPluginName =
-        oldPipeParameters
+        normalizedOldParameters
             .getStringOrDefault(
                 Arrays.asList(PipeSourceConstant.EXTRACTOR_KEY, PipeSourceConstant.SOURCE_KEY),
                 BuiltinPipePlugin.IOTDB_EXTRACTOR.getPipePluginName())
             .toLowerCase();
     final String newPluginName =
-        newPipeParameters
+        normalizedNewParameters
             .getStringOrDefault(
                 Arrays.asList(PipeSourceConstant.EXTRACTOR_KEY, PipeSourceConstant.SOURCE_KEY),
                 BuiltinPipePlugin.IOTDB_EXTRACTOR.getPipePluginName())
@@ -2883,7 +3020,8 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   }
 
   private static boolean checkSourceType(final Map<String, String> replacedSourceAttributes) {
-    final PipeParameters sourceParameters = new PipeParameters(replacedSourceAttributes);
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(new PipeParameters(replacedSourceAttributes));
     final String pluginName =
         sourceParameters
             .getStringOrDefault(
@@ -2925,7 +3063,8 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   }
 
   private static boolean checkSinkType(final Map<String, String> sinkAttributes) {
-    final PipeParameters sinkParameters = new PipeParameters(sinkAttributes);
+    final PipeParameters sinkParameters =
+        PipePluginAgent.normalizeSinkParameters(new PipeParameters(sinkAttributes));
     final String pluginName =
         sinkParameters
             .getStringOrDefault(
@@ -3225,22 +3364,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         CommonDateTimeUtils.convertMilliTimeWithPrecision(
             System.currentTimeMillis(),
             CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
-    topicAttributes.computeIfPresent(
-        TopicConstant.START_TIME_KEY,
-        (k, v) -> {
-          if (TopicConstant.NOW_TIME_VALUE.equals(v)) {
-            return String.valueOf(currentTime);
-          }
-          return v;
-        });
-    topicAttributes.computeIfPresent(
-        TopicConstant.END_TIME_KEY,
-        (k, v) -> {
-          if (TopicConstant.NOW_TIME_VALUE.equals(v)) {
-            return String.valueOf(currentTime);
-          }
-          return v;
-        });
+    TopicProperty.replaceNowTimeValues(topicAttributes, String.valueOf(currentTime));
 
     // Validate topic config
     final TopicMeta temporaryTopicMeta =

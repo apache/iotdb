@@ -21,10 +21,12 @@ package org.apache.iotdb.db.pipe.event.common.tsfile.parser.table;
 
 import org.apache.iotdb.commons.audit.IAuditEntity;
 import org.apache.iotdb.commons.exception.auth.AccessDeniedException;
+import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.db.auth.AuthorityChecker;
+import org.apache.iotdb.db.exception.load.LoadRuntimeOutOfMemoryException;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.PipeInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
@@ -32,12 +34,14 @@ import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventP
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryManager;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
+import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
 import org.apache.iotdb.db.storageengine.load.converter.LoadTsFileDataTypeConverter;
 import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
 import org.apache.tsfile.read.TsFileSequenceReader;
+import org.apache.tsfile.read.reader.BufferedTsFileInput;
 import org.apache.tsfile.write.record.Tablet;
 
 import java.io.File;
@@ -51,6 +55,14 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
 
   private final long startTime;
   private final long endTime;
+
+  /**
+   * The size of the window with which the reads of the TsFile are buffered: it holds the chunks of
+   * a chunk group that a memtable flush left with a few hundred rows, so that such a group costs a
+   * read per group instead of a read per chunk header and chunk body.
+   */
+  private static final int FILE_INPUT_BUFFER_SIZE = 64 * 1024;
+
   private final TablePattern tablePattern;
   private final boolean isWithMod;
 
@@ -58,6 +70,7 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
   private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForChunk;
   private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForChunkMeta;
   private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForTableSchemas;
+  private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForFileInput;
 
   public TsFileInsertionEventTableParser(
       final String pipeName,
@@ -124,7 +137,9 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
               TsFileInsertionEventTableParser.class.getSimpleName() + "#modifications",
               currentModifications.ramBytesUsed());
       this.allocatedMemoryBlockForChunk =
-          allocateTabletMemory(TsFileInsertionEventTableParser.class.getSimpleName() + "#chunk", 0);
+          allocateWithPreAllocationFallback(
+              TsFileInsertionEventTableParser.class.getSimpleName() + "#chunk",
+              tsFileParserPreAllocatedMemorySizeInBytes);
       this.allocatedMemoryBlockForBatchData =
           allocateTabletMemory(
               TsFileInsertionEventTableParser.class.getSimpleName() + "#batchData", 0);
@@ -134,13 +149,19 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
       this.allocatedMemoryBlockForTableSchemas =
           allocateTabletMemory(
               TsFileInsertionEventTableParser.class.getSimpleName() + "#tableSchemas", 0);
+      this.allocatedMemoryBlockForFileInput =
+          allocateTabletMemory(
+              TsFileInsertionEventTableParser.class.getSimpleName() + "#fileInput",
+              FILE_INPUT_BUFFER_SIZE);
 
       this.startTime = startTime;
       this.endTime = endTime;
       this.tablePattern = pattern;
 
       this.entity = entity;
-      tsFileSequenceReader = new TsFileSequenceReader(tsFile.getPath(), true, true);
+      tsFileSequenceReader =
+          new TsFileSequenceReader(
+              new BufferedTsFileInput(tsFile.toPath(), FILE_INPUT_BUFFER_SIZE), true, true, null);
     } catch (final Exception e) {
       close();
       throw e;
@@ -224,7 +245,18 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
                     nextEvent =
                         buildTabletInsertionEvent(currentTablet, !prepareNextNonEmptyTablet());
                     currentTablet = null;
+                    // The raw tablet event accounts the tablet from here on; the block stays
+                    // charged only while the lookahead still holds a tablet of this parser
+                    tabletIterator.setBufferedTabletMemorySize(
+                        bufferedTablet == null
+                            ? 0
+                            : PipeMemoryWeightUtil.calculateTabletSizeInBytes(bufferedTablet));
                     return true;
+                  } catch (final PipeRuntimeOutOfMemoryCriticalException
+                      | LoadRuntimeOutOfMemoryException e) {
+                    // Memory pressure is not a failure of the parse: the pipe retries the event
+                    // after releasing the parser, so the type has to reach it
+                    throw e;
                   } catch (Exception e) {
                     if (!isMemoryPressureException(e)) {
                       close();
@@ -295,18 +327,20 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
                     activeTabletIterator = tabletIterator;
                   }
 
+                  // The metadata and the first chunk group are read while the iterator is
+                  // constructed and on its first hasNext(), so the time is recorded before both
+                  recordParseStartTime();
                   while (tabletIterator.hasNext()) {
-                    if (!parseStartTimeRecorded) {
-                      recordParseStartTime();
-                    }
 
                     final Tablet tablet = tabletIterator.next();
-                    recordTabletMetrics(tablet);
-                    releaseTabletMemoryBlock();
                     if (!PipeRawTabletInsertionEvent.isTabletEmpty(tablet)) {
+                      recordTabletMetrics(tablet, tabletIterator.getLastTabletBuildTimeNanos());
                       bufferedTablet = tablet;
                       return true;
                     }
+                    // The tablet carries no insertable row: it is counted as empty instead of as a
+                    // produced tablet, so the tablet rate and memory describe what reaches the sink
+                    recordEmptyTablet();
                   }
 
                   closeIteration();
@@ -398,6 +432,10 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
 
       if (allocatedMemoryBlockForTableSchemas != null) {
         allocatedMemoryBlockForTableSchemas.close();
+      }
+
+      if (allocatedMemoryBlockForFileInput != null) {
+        allocatedMemoryBlockForFileInput.close();
       }
     }
   }

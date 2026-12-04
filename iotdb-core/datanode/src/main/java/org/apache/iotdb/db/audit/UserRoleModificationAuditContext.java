@@ -37,8 +37,7 @@ import org.apache.ratis.thirdparty.com.google.common.util.concurrent.Futures;
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.MoreExecutors;
 
-import jakarta.validation.constraints.NotNull;
-
+import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -123,7 +122,7 @@ public final class UserRoleModificationAuditContext {
             }
 
             @Override
-            public void onFailure(@NotNull Throwable throwable) {
+            public void onFailure(@Nonnull Throwable throwable) {
               log(toStatus(throwable));
             }
           },
