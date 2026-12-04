@@ -3157,7 +3157,7 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
             RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS), req.getStage());
       }
       InsertBaseStatement statement = decodeTestInsert(req);
-      if (stage == TestInsertStage.UNTIL_DECODED) {
+      if (stage == TestInsertStage.UNTIL_DECODED || statement.isEmpty()) {
         return new TSTestInsertResp(
             RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS), req.getStage());
       }
