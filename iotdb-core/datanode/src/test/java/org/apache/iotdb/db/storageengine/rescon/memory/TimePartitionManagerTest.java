@@ -25,12 +25,14 @@ import org.apache.iotdb.commons.exception.MetadataException;
 import org.apache.iotdb.db.conf.DataNodeMemoryConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.StorageEngineException;
+import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 
 import org.apache.tsfile.exception.write.WriteProcessException;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 import java.io.IOException;
 
@@ -125,5 +127,22 @@ public class TimePartitionManagerTest {
     TimePartitionInfo timePartitionInfo3 =
         new TimePartitionInfo(new DataRegionId(1), 0L, true, 101, 0);
     Assert.assertEquals(-1, timePartitionInfo.comparePriority(timePartitionInfo3));
+  }
+
+  @Test
+  public void testDegradeBeforeStorageEngineRegistration() {
+    DataRegion mockDataRegion = Mockito.mock(DataRegion.class);
+    DataRegionId dataRegionId = new DataRegionId(999);
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0, mockDataRegion));
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 11L, false, Long.MAX_VALUE, 0, mockDataRegion));
+
+    timePartitionManager.updateAfterFlushing(dataRegionId, 10L, 100L, 60L, false);
+    timePartitionManager.updateAfterFlushing(dataRegionId, 11L, 101L, 60L, false);
+
+    Mockito.verify(mockDataRegion, Mockito.times(1)).degradeFlushTimeMap(10L);
+    Assert.assertNull(timePartitionManager.getTimePartitionInfo(dataRegionId, 10L));
+    Assert.assertNotNull(timePartitionManager.getTimePartitionInfo(dataRegionId, 11L));
   }
 }

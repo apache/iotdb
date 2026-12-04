@@ -829,7 +829,8 @@ public class DataRegion implements IDataRegionForQuery {
                       latestPartitionId,
                       false,
                       Long.MAX_VALUE,
-                      lastFlushTimeMap.getMemSize(latestPartitionId)));
+                      lastFlushTimeMap.getMemSize(latestPartitionId),
+                      this));
         }
       }
       // wait until all unsealed TsFiles have been recovered
@@ -1198,7 +1199,8 @@ public class DataRegion implements IDataRegionForQuery {
                     partitionId,
                     false,
                     Long.MAX_VALUE,
-                    lastFlushTimeMap.getMemSize(partitionId)));
+                    lastFlushTimeMap.getMemSize(partitionId),
+                    this));
       }
       for (TsFileResource tsFileResource : resourceList) {
         updatePartitionLastFlushTime(tsFileResource);
@@ -1258,7 +1260,8 @@ public class DataRegion implements IDataRegionForQuery {
                     partitionId,
                     false,
                     Long.MAX_VALUE,
-                    lastFlushTimeMap.getMemSize(partitionId)));
+                    lastFlushTimeMap.getMemSize(partitionId),
+                    this));
       }
       for (TsFileResource tsFileResource : resourceList) {
         if (!tsFileResource.isDeleted()) {
@@ -1694,7 +1697,8 @@ public class DataRegion implements IDataRegionForQuery {
                   timePartitionId,
                   true,
                   Long.MAX_VALUE,
-                  0));
+                  0,
+                  this));
     }
   }
 
@@ -4798,7 +4802,8 @@ public class DataRegion implements IDataRegionForQuery {
                       timePartitionId,
                       false,
                       Long.MAX_VALUE,
-                      lastFlushTimeMap.getMemSize(timePartitionId)));
+                      lastFlushTimeMap.getMemSize(timePartitionId),
+                      this));
         }
         updateDeviceLastFlushTime(newTsFileResource);
         TimePartitionManager.getInstance()
@@ -5364,7 +5369,8 @@ public class DataRegion implements IDataRegionForQuery {
                       timePartitionId,
                       true,
                       Long.MAX_VALUE,
-                      0));
+                      0,
+                      this));
         }
 
         boolean isSequence =
@@ -5489,7 +5495,8 @@ public class DataRegion implements IDataRegionForQuery {
                       timePartitionIds[i],
                       true,
                       Long.MAX_VALUE,
-                      0));
+                      0,
+                      this));
         }
         areSequence[i] =
             config.isEnableSeparateData()

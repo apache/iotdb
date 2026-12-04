@@ -20,6 +20,9 @@
 package org.apache.iotdb.db.storageengine.rescon.memory;
 
 import org.apache.iotdb.commons.consensus.DataRegionId;
+import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
+
+import java.lang.ref.WeakReference;
 
 /** Time partition info records necessary info of a time partition for a data region */
 public class TimePartitionInfo {
@@ -33,17 +36,34 @@ public class TimePartitionInfo {
 
   long memSize;
 
+  private final WeakReference<DataRegion> dataRegionRef;
+
   public TimePartitionInfo(
       DataRegionId dataRegionId,
       long partitionId,
       boolean isActive,
       long lastSystemFlushTime,
       long memsize) {
+    this(dataRegionId, partitionId, isActive, lastSystemFlushTime, memsize, null);
+  }
+
+  public TimePartitionInfo(
+      DataRegionId dataRegionId,
+      long partitionId,
+      boolean isActive,
+      long lastSystemFlushTime,
+      long memsize,
+      DataRegion dataRegion) {
     this.dataRegionId = dataRegionId;
     this.partitionId = partitionId;
     this.isActive = isActive;
     this.lastSystemFlushTime = lastSystemFlushTime;
     this.memSize = memsize;
+    this.dataRegionRef = dataRegion == null ? null : new WeakReference<>(dataRegion);
+  }
+
+  DataRegion getDataRegion() {
+    return dataRegionRef == null ? null : dataRegionRef.get();
   }
 
   public int comparePriority(TimePartitionInfo timePartitionInfo) {

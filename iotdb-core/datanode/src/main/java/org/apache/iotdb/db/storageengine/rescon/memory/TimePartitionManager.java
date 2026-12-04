@@ -129,6 +129,9 @@ public class TimePartitionManager {
         timePartitionInfoMemoryBlock.release(timePartitionInfo.memSize);
         DataRegion dataRegion =
             StorageEngine.getInstance().getDataRegion(timePartitionInfo.dataRegionId);
+        if (dataRegion == null) {
+          dataRegion = timePartitionInfo.getDataRegion();
+        }
         if (dataRegion != null) {
           dataRegion.degradeFlushTimeMap(timePartitionInfo.partitionId);
           logger.info(
