@@ -98,9 +98,10 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
     try {
       synchronized (source) {
         Assert.assertEquals(
-            0, executor.submit(source::getPendingQueueSize).get(1, TimeUnit.SECONDS));
+            Integer.valueOf(0),
+            executor.submit(source::getPendingQueueSize).get(1, TimeUnit.SECONDS));
         Assert.assertEquals(
-            0,
+            Integer.valueOf(0),
             executor.submit(source::getPendingTsFileInsertionEventCount).get(1, TimeUnit.SECONDS));
       }
     } finally {
