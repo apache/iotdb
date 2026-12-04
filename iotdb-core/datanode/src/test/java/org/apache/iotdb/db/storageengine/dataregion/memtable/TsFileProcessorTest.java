@@ -82,6 +82,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 
 import static junit.framework.TestCase.assertTrue;
 import static org.apache.iotdb.db.storageengine.dataregion.DataRegionTest.buildInsertRowNodeByTSRecord;
@@ -198,7 +199,7 @@ public class TsFileProcessorTest {
     processor.query(Collections.singletonList(fullPath), context, tsfileResourcesForQuery, null);
     assertTrue(tsfileResourcesForQuery.get(0).getReadOnlyMemChunk(fullPath).isEmpty());
     assertEquals(1, tsfileResourcesForQuery.get(0).getChunkMetadataList(fullPath).size());
-    processor.syncClose();
+    closeProcessorByFullFlush();
 
     try (TsFileSequenceReader reader = new TsFileSequenceReader(filePath);
         TsFileReader readTsFile = new TsFileReader(reader)) {
@@ -273,7 +274,7 @@ public class TsFileProcessorTest {
     processor.query(Collections.singletonList(fullPath), context, tsfileResourcesForQuery, null);
     assertTrue(tsfileResourcesForQuery.get(0).getReadOnlyMemChunk(fullPath).isEmpty());
     assertEquals(3, tsfileResourcesForQuery.get(0).getChunkMetadataList(fullPath).size());
-    processor.syncClose();
+    closeProcessorByFullFlush();
 
     try (TsFileSequenceReader reader = new TsFileSequenceReader(filePath);
         TsFileReader readTsFile = new TsFileReader(reader)) {
@@ -353,7 +354,7 @@ public class TsFileProcessorTest {
     processor.query(Collections.singletonList(fullPath), context, tsfileResourcesForQuery, null);
     assertTrue(tsfileResourcesForQuery.get(0).getReadOnlyMemChunk(fullPath).isEmpty());
     assertEquals(3, tsfileResourcesForQuery.get(0).getChunkMetadataList(fullPath).size());
-    processor.syncClose();
+    closeProcessorByFullFlush();
 
     try (TsFileSequenceReader reader = new TsFileSequenceReader(filePath);
         TsFileReader readTsFile = new TsFileReader(reader)) {
@@ -439,7 +440,7 @@ public class TsFileProcessorTest {
     processor.query(Collections.singletonList(fullPath), context, tsfileResourcesForQuery, null);
     assertTrue(tsfileResourcesForQuery.get(0).getReadOnlyMemChunk(fullPath).isEmpty());
     assertEquals(3, tsfileResourcesForQuery.get(0).getChunkMetadataList(fullPath).size());
-    processor.syncClose();
+    closeProcessorByFullFlush();
 
     try (TsFileSequenceReader reader = new TsFileSequenceReader(filePath);
         TsFileReader readTsFile = new TsFileReader(reader)) {
@@ -528,7 +529,7 @@ public class TsFileProcessorTest {
     processor.query(Collections.singletonList(fullPath), context, tsfileResourcesForQuery, null);
     assertTrue(tsfileResourcesForQuery.get(0).getReadOnlyMemChunk(fullPath).isEmpty());
     assertEquals(3, tsfileResourcesForQuery.get(0).getChunkMetadataList(fullPath).size());
-    processor.syncClose();
+    closeProcessorByFullFlush();
 
     try (TsFileSequenceReader reader = new TsFileSequenceReader(filePath);
         TsFileReader readTsFile = new TsFileReader(reader)) {
@@ -631,12 +632,7 @@ public class TsFileProcessorTest {
       }
     }
     restorableTsFileIOWriter.close();
-    while (!processor.alreadyMarkedClosing()) {
-      processor.asyncCloseForFullFlush().get();
-      if (!processor.alreadyMarkedClosing()) {
-        processor.waitUntilFlushManagerReleased();
-      }
-    }
+    closeProcessorByFullFlush();
     assertTrue(processor.getTsFileResource().isClosed());
     // we need to close the tsfile writer first and then reopen it.
   }
@@ -1315,7 +1311,7 @@ public class TsFileProcessorTest {
     }
 
     // close synchronously
-    processor.syncClose();
+    closeProcessorByFullFlush();
 
     assertTrue(processor.getTsFileResource().isClosed());
   }
@@ -1332,6 +1328,23 @@ public class TsFileProcessorTest {
       } catch (IOException e) {
         throw new TsFileProcessorException(e);
       }
+    }
+  }
+
+  private void closeProcessorByFullFlush() throws ExecutionException {
+    try {
+      while (!processor.alreadyMarkedClosing()) {
+        final Future<?> closeFuture = processor.asyncCloseForFullFlush();
+        if (closeFuture != null) {
+          closeFuture.get();
+        }
+        if (!processor.alreadyMarkedClosing()) {
+          processor.waitUntilFlushManagerReleased();
+        }
+      }
+    } catch (final InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError(e);
     }
   }
 

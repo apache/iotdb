@@ -122,6 +122,8 @@ public class PipeRealtimeExtractTest {
 
   @Before
   public void setUp() throws Exception {
+    PipeTsFileEpochProgressIndexKeeper.getInstance()
+        .clearProgressIndex(dataRegion1, TEST_PIPE_NAME);
     dataNodeId = IoTDBDescriptor.getInstance().getConfig().getDataNodeId();
     IoTDBDescriptor.getInstance().getConfig().setDataNodeId(0);
     pipeTotalFloatingMemoryProportion =
@@ -1255,8 +1257,8 @@ public class PipeRealtimeExtractTest {
             PipeSourceConstant.SOURCE_REALTIME_REGION_LEVEL_DOWNGRADING_KEY, pipeTaskMeta)) {
       final SimpleProgressIndex firstProgressIndex = new SimpleProgressIndex(1, 1);
       final SimpleProgressIndex secondProgressIndex = new SimpleProgressIndex(1, 2);
-      final TsFileResource firstResource = createTsFileResource(dataRegion1, "123-1-0-0.tsfile");
-      final TsFileResource secondResource = createTsFileResource(dataRegion1, "123-2-0-0.tsfile");
+      final TsFileResource firstResource = createTreeTsFileResource("123-1-0-0.tsfile");
+      final TsFileResource secondResource = createTreeTsFileResource("123-2-0-0.tsfile");
       firstResource.updateProgressIndex(firstProgressIndex);
       secondResource.updateProgressIndex(secondProgressIndex);
       final PipeRealtimeEvent firstEvent =
@@ -1558,10 +1560,7 @@ public class PipeRealtimeExtractTest {
               extractor, pipeTaskMeta, createTreeTsFileResource("127-1-0-0.tsfile"), false);
       events[1] =
           extractTsFileForTest(
-              extractor,
-              pipeTaskMeta,
-              createTsFileResource(dataRegion1, "127-2-0-0.tsfile"),
-              false);
+              extractor, pipeTaskMeta, createTreeTsFileResource("127-2-0-0.tsfile"), false);
       final PipeTsFileInsertionEvent firstTsFile = (PipeTsFileInsertionEvent) extractor.supply();
       final AtomicInteger completionCount = new AtomicInteger();
       firstTsFile.addOnTransferredHook(completionCount::incrementAndGet);
@@ -1799,6 +1798,7 @@ public class PipeRealtimeExtractTest {
             "root.sg.d",
             Collections.singletonList(new MeasurementSchema("s0", TSDataType.INT64)),
             1);
+    tablet.rowSize = 1;
     tablet.addTimestamp(0, 1);
     tablet.addValue("s0", 0, 1L);
     try (final TsFileWriter writer = new TsFileWriter(tsFile)) {

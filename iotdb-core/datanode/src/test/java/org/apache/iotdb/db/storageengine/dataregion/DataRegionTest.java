@@ -2283,30 +2283,47 @@ public class DataRegionTest {
 
   @Test
   @SuppressWarnings("unchecked")
-  public void testSyncCloseWaitsForAlreadyClosingProcessor() throws Exception {
+  public void testFullFlushWaitsForAlreadyClosingProcessor() throws Exception {
     TsFileProcessor processor = Mockito.mock(TsFileProcessor.class);
     Future<?> closeFuture = Mockito.mock(Future.class);
     CountDownLatch waitStarted = new CountDownLatch(1);
     CountDownLatch allowClose = new CountDownLatch(1);
+    Field closingProcessorsField =
+        DataRegion.class.getDeclaredField("closingSequenceTsFileProcessor");
+    closingProcessorsField.setAccessible(true);
+    Set<TsFileProcessor> closingProcessors =
+        (Set<TsFileProcessor>) closingProcessorsField.get(dataRegion);
+    Field closeStorageGroupConditionField =
+        DataRegion.class.getDeclaredField("closeStorageGroupCondition");
+    closeStorageGroupConditionField.setAccessible(true);
+    Object closeStorageGroupCondition = closeStorageGroupConditionField.get(dataRegion);
+
     Mockito.doReturn(closeFuture).when(processor).getCloseFuture();
     Mockito.when(closeFuture.get())
         .thenAnswer(
             invocation -> {
               waitStarted.countDown();
               Assert.assertTrue(allowClose.await(10, TimeUnit.SECONDS));
+              closingProcessors.remove(processor);
+              synchronized (closeStorageGroupCondition) {
+                closeStorageGroupCondition.notifyAll();
+              }
               return null;
             });
 
-    Field closingProcessorsField =
-        DataRegion.class.getDeclaredField("closingSequenceTsFileProcessor");
-    closingProcessorsField.setAccessible(true);
-    Set<TsFileProcessor> closingProcessors =
-        (Set<TsFileProcessor>) closingProcessorsField.get(dataRegion);
     closingProcessors.add(processor);
 
     CompletableFuture<Void> syncCloseTask = null;
     try {
-      syncCloseTask = CompletableFuture.runAsync(dataRegion::syncCloseAllWorkingTsFileProcessors);
+      syncCloseTask =
+          CompletableFuture.runAsync(
+              () -> {
+                try {
+                  dataRegion.syncCloseAllWorkingAndClosingTsFileProcessors();
+                } catch (final InterruptedException | ExecutionException e) {
+                  throw new CompletionException(e);
+                }
+              });
       Assert.assertTrue(waitStarted.await(10, TimeUnit.SECONDS));
       Assert.assertFalse(syncCloseTask.isDone());
       allowClose.countDown();
@@ -2314,6 +2331,9 @@ public class DataRegionTest {
     } finally {
       allowClose.countDown();
       closingProcessors.remove(processor);
+      synchronized (closeStorageGroupCondition) {
+        closeStorageGroupCondition.notifyAll();
+      }
       if (syncCloseTask != null) {
         syncCloseTask.get(10, TimeUnit.SECONDS);
       }
