@@ -25,15 +25,12 @@ import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 
 import org.apache.tsfile.encoding.decoder.Decoder;
 import org.apache.tsfile.encrypt.EncryptParameter;
-import org.apache.tsfile.encrypt.IDecryptor;
 import org.apache.tsfile.enums.TSDataType;
-import org.apache.tsfile.file.MetaMarker;
 import org.apache.tsfile.file.header.ChunkHeader;
 import org.apache.tsfile.file.header.PageHeader;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.statistics.Statistics;
 import org.apache.tsfile.read.common.Chunk;
-import org.apache.tsfile.read.reader.chunk.ChunkReader;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.write.record.Tablet;
@@ -56,12 +53,8 @@ import java.util.List;
  * is decoded by a type-specialized loop that stores it at its final position in the tablet array. A
  * value is therefore written once instead of twice, and the page sized column arrays of a {@code
  * TsBlock} are not allocated at all.
- *
- * <p>The reader also owns the time range pruning of the pages and the merging of the modifications
- * into the null marks of the tablet, so that the iterator that drives it only has to decide which
- * tablet to create.
  */
-public final class ChunkDirectTabletReader implements TabletPageReader {
+public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
 
   /** How the reader decides whether a row of the page belongs to the tablet. */
   public enum RowRetention {
@@ -78,7 +71,6 @@ public final class ChunkDirectTabletReader implements TabletPageReader {
   }
 
   private final RowRetention rowRetention;
-  private final boolean trackPointCounts;
 
   private final Chunk timeChunk;
   private final List<Chunk> valueChunks;
@@ -87,40 +79,14 @@ public final class ChunkDirectTabletReader implements TabletPageReader {
   private final int fieldCount;
   private final int deviceIdSize;
 
-  private final long startTime;
-  private final long endTime;
-
   private final ChunkHeader timeChunkHeader;
   private final ChunkHeader[] valueChunkHeaders;
   private final EncryptParameter encryptParam;
-  private final boolean singlePageChunk;
   private final DeleteIntervals timeDeleteIntervals;
   private final DeleteIntervals[] valueDeleteIntervals;
 
   private final AlignedValuePage[] pageStates;
   private final PageHeader[] valuePageHeaders;
-
-  /** The decoded times of the current page. It starts empty and is grown by the first page. */
-  private long[] times = new long[0];
-
-  private int pageRowCount;
-  private int cursor;
-  private int endRow;
-  private long currentPageRamBytes;
-  private int pageIndex;
-
-  /**
-   * The rows of the current page that are dropped by {@link
-   * RowRetention#DROP_ROWS_WITHOUT_KEPT_CELL}, or null when every row of the page is kept.
-   */
-  private boolean[] rowDropped;
-
-  /**
-   * The present values of the current page per column, only tracked when the caller asks for it.
-   */
-  private long[] parsedCounts;
-
-  private long[] expectedCounts;
 
   private final boolean hasMods;
   private final List<ModsOperationUtil.ModsInfo> modsInfoList;
@@ -138,22 +104,18 @@ public final class ChunkDirectTabletReader implements TabletPageReader {
       final ModsOperationUtil.ModsInfo timeModsInfo,
       final RowRetention rowRetention,
       final boolean trackPointCounts) {
+    super(startTime, endTime, trackPointCounts);
     this.timeChunk = timeChunk;
     this.valueChunks = valueChunks;
     this.fieldDataTypes = fieldDataTypes;
     this.fieldCount = fieldDataTypes.size();
     this.deviceIdSize = deviceIdSize;
-    this.startTime = startTime;
-    this.endTime = endTime;
     this.hasMods = hasMods;
     this.modsInfoList = modsInfoList;
     this.timeModsInfo = timeModsInfo;
     this.rowRetention = rowRetention;
-    this.trackPointCounts = trackPointCounts;
 
     this.timeChunkHeader = timeChunk.getHeader();
-    this.singlePageChunk =
-        (timeChunkHeader.getChunkType() & 0x3F) == MetaMarker.ONLY_ONE_PAGE_CHUNK_HEADER;
     this.encryptParam = timeChunk.getEncryptParam();
     this.timeDeleteIntervals = new DeleteIntervals(timeChunk.getDeleteIntervalList());
 
@@ -172,19 +134,15 @@ public final class ChunkDirectTabletReader implements TabletPageReader {
     }
   }
 
-  /** Whether the current page still has a row that is not parsed. */
-  public boolean hasCurrentRow() {
-    return cursor < endRow;
-  }
-
-  /** The number of rows of the current page that are not parsed. */
-  public int remainingRows() {
-    return endRow - cursor;
-  }
-
-  /** The memory the decoded pages of the current page group occupy. */
-  public long currentPageRamBytes() {
-    return currentPageRamBytes;
+  @Override
+  public long binaryValueBytes() {
+    long bytes = 0;
+    for (int i = 0; i < fieldCount; ++i) {
+      if (columnKinds[i] == ColumnKind.BINARY) {
+        bytes += pageStates[i].valueBytes;
+      }
+    }
+    return bytes;
   }
 
   @Override
@@ -198,12 +156,9 @@ public final class ChunkDirectTabletReader implements TabletPageReader {
     if (!timeBuffer.hasRemaining()) {
       return 0L;
     }
-    long bytes = 0L;
-    final PageHeader timePageHeader =
-        singlePageChunk
-            ? PageHeader.deserializeFrom(timeBuffer, timeChunk.getChunkStatistic())
-            : PageHeader.deserializeFrom(timeBuffer, timeChunkHeader.getDataType());
-    bytes += timePageHeader.getUncompressedSize();
+    long bytes =
+        PageIo.readPageHeader(timeBuffer, timeChunkHeader, timeChunk.getChunkStatistic())
+            .getUncompressedSize();
     for (int i = 0; i < fieldCount; ++i) {
       final Chunk valueChunk = valueChunks.get(i);
       if (valueChunk == null) {
@@ -213,73 +168,19 @@ public final class ChunkDirectTabletReader implements TabletPageReader {
       if (!valueBuffer.hasRemaining()) {
         continue;
       }
-      final PageHeader valuePageHeader =
-          (valueChunkHeaders[i].getChunkType() & 0x3F) == MetaMarker.ONLY_ONE_PAGE_CHUNK_HEADER
-              ? PageHeader.deserializeFrom(valueBuffer, valueChunk.getChunkStatistic())
-              : PageHeader.deserializeFrom(valueBuffer, valueChunkHeaders[i].getDataType());
-      bytes += valuePageHeader.getUncompressedSize();
+      bytes +=
+          PageIo.readPageHeader(valueBuffer, valueChunkHeaders[i], valueChunk.getChunkStatistic())
+              .getUncompressedSize();
     }
     return bytes;
   }
 
   /**
-   * The uncompressed size of the variable length values of the current page, which is used to
-   * estimate the memory cost of the tablet that will be built from it.
-   */
-  public long binaryValueBytes() {
-    long bytes = 0;
-    for (int i = 0; i < fieldCount; ++i) {
-      if (columnKinds[i] == ColumnKind.BINARY) {
-        bytes += pageStates[i].valueBytes;
-      }
-    }
-    return bytes;
-  }
-
-  /** The number of rows the current page holds, whatever the time range of the parser is. */
-  public int pageRowCount() {
-    return pageRowCount;
-  }
-
-  /**
-   * Estimates the memory the pages of a chunk occupy once decompressed, by peeking the header of
-   * its first page. The page is not decompressed and the data of the chunk is not consumed, so the
-   * estimate costs one header parse per column.
+   * Estimates the memory the pages of a chunk occupy once decompressed, by walking their headers.
+   * The pages are not decompressed and the data of the chunk is not consumed.
    */
   public static long estimatePageBytes(final Chunk chunk) {
-    final ByteBuffer buffer = chunk.getData().duplicate();
-    buffer.rewind();
-    if (!buffer.hasRemaining()) {
-      return 0;
-    }
-    try {
-      final ChunkHeader header = chunk.getHeader();
-      final boolean singlePageChunk =
-          (header.getChunkType() & 0x3F) == MetaMarker.ONLY_ONE_PAGE_CHUNK_HEADER;
-      // The pages of the column are decoded one at a time, so its peak is the largest page and not
-      // the first one: the pages that follow are skipped by their headers without decompression
-      long maxPageBytes = 0;
-      while (buffer.hasRemaining()) {
-        final PageHeader pageHeader =
-            singlePageChunk
-                ? PageHeader.deserializeFrom(buffer, chunk.getChunkStatistic())
-                : PageHeader.deserializeFrom(buffer, header.getDataType());
-        maxPageBytes = Math.max(maxPageBytes, pageHeader.getUncompressedSize());
-        final int compressedSize = pageHeader.getCompressedSize();
-        if (singlePageChunk || compressedSize < 0 || compressedSize > buffer.remaining()) {
-          break;
-        }
-        // An all-null page is stored as a header without a body (compressedSize == 0), so the next
-        // header follows immediately and the walk must not stop at it: the largest page may be
-        // stored after an empty one
-        buffer.position(buffer.position() + compressedSize);
-      }
-      return maxPageBytes > 0 ? maxPageBytes : chunk.getData().remaining();
-    } catch (final RuntimeException e) {
-      // A chunk whose pages cannot be parsed is not expected here; the compressed size is the best
-      // remaining upper bound of what the chunk costs before it is decompressed
-      return chunk.getData().remaining();
-    }
+    return PageIo.estimatePageBytes(chunk);
   }
 
   /**
@@ -289,14 +190,13 @@ public final class ChunkDirectTabletReader implements TabletPageReader {
    *
    * @return whether such a page exists
    */
+  @Override
   public boolean loadNextPage() throws IOException {
     final ByteBuffer timeBuffer = timeChunk.getData();
     while (timeBuffer.hasRemaining()) {
       final int currentPageIndex = pageIndex++;
       final PageHeader timePageHeader =
-          singlePageChunk
-              ? PageHeader.deserializeFrom(timeBuffer, timeChunk.getChunkStatistic())
-              : PageHeader.deserializeFrom(timeBuffer, timeChunkHeader.getDataType());
+          PageIo.readPageHeader(timeBuffer, timeChunkHeader, timeChunk.getChunkStatistic());
 
       // The header of every value page of the group is read as well, so that the page bodies of the
       // time column and of the value columns are consumed in lockstep
@@ -309,10 +209,8 @@ public final class ChunkDirectTabletReader implements TabletPageReader {
         // Every chunk carries its own page marker: a value chunk may hold several pages although
         // the time chunk of the same group holds one, and the other way round
         valuePageHeaders[i] =
-            (valueChunkHeaders[i].getChunkType() & 0x3F) == MetaMarker.ONLY_ONE_PAGE_CHUNK_HEADER
-                ? PageHeader.deserializeFrom(valueChunk.getData(), valueChunk.getChunkStatistic())
-                : PageHeader.deserializeFrom(
-                    valueChunk.getData(), valueChunkHeaders[i].getDataType());
+            PageIo.readPageHeader(
+                valueChunk.getData(), valueChunkHeaders[i], valueChunk.getChunkStatistic());
       }
 
       if (!isTimePageNeeded(timePageHeader)) {
@@ -321,25 +219,20 @@ public final class ChunkDirectTabletReader implements TabletPageReader {
         continue;
       }
 
-      // The decryptor is created for the page group, exactly like the aligned chunk reader does
-      final IDecryptor decryptor = IDecryptor.getDecryptor(encryptParam);
       final ByteBuffer timePageData =
-          ChunkReader.deserializePageData(
-              timePageHeader,
-              timeBuffer,
-              timeChunkHeader,
-              decryptor,
-              encryptParam,
-              currentPageIndex);
-      decodeTimes(timePageData, timePageHeader);
+          PageIo.decompress(
+              timePageHeader, timeBuffer, timeChunkHeader, encryptParam, currentPageIndex);
+      decodeTimes(
+          timePageData,
+          Decoder.getDecoderByType(timeChunkHeader.getEncodingType(), TSDataType.INT64),
+          PageIo.expectedRows(timePageHeader));
 
-      final int from = firstRowAtOrAfter(startTime);
-      final int to = firstRowAfter(endTime);
-      if (from >= to) {
+      if (!clipPageToRange()) {
         skipValuePageData();
         clearPage();
         continue;
       }
+      final int from = cursor;
 
       long ramBytes = (long) pageRowCount * Long.BYTES;
       for (int i = 0; i < fieldCount; ++i) {
@@ -350,33 +243,27 @@ public final class ChunkDirectTabletReader implements TabletPageReader {
             || valueChunk == null
             || valuePageHeader.getUncompressedSize() == 0) {
           // The column has no chunk in this group, or an empty page: every cell is null. The body
-          // is
-          // normally absent, but a page that carries one has to be consumed, otherwise the next
+          // is normally absent, but a page that carries one has to be consumed, otherwise the next
           // header is read from the middle of its body
           if (valueChunk != null
               && valuePageHeader != null
               && valuePageHeader.getCompressedSize() > 0) {
-            valueChunk
-                .getData()
-                .position(valueChunk.getData().position() + valuePageHeader.getCompressedSize());
+            PageIo.skipBody(valuePageHeader, valueChunk.getData());
           }
           state.setEmpty();
           continue;
         }
         if (isPageDeleted(valuePageHeader, valueDeleteIntervals[i])) {
-          valueChunk
-              .getData()
-              .position(valueChunk.getData().position() + valuePageHeader.getCompressedSize());
+          PageIo.skipBody(valuePageHeader, valueChunk.getData());
           state.setEmpty();
           continue;
         }
 
         final ByteBuffer valuePageData =
-            ChunkReader.deserializePageData(
+            PageIo.decompress(
                 valuePageHeader,
                 valueChunk.getData(),
                 valueChunkHeaders[i],
-                decryptor,
                 encryptParam,
                 currentPageIndex);
         ramBytes += valuePageData.remaining();
@@ -386,22 +273,8 @@ public final class ChunkDirectTabletReader implements TabletPageReader {
         }
       }
 
-      cursor = from;
-      endRow = to;
       currentPageRamBytes = ramBytes;
-      // The retention pass and the point count both walk the delete intervals and the
-      // modifications of the page from its first row, so the cursors they leave must not be seen by
-      // the decoding pass that follows.
-      resetScanCursors();
-      rowDropped =
-          rowRetention == RowRetention.DROP_ROWS_WITHOUT_KEPT_CELL ? computeRowDropped() : null;
-      if (trackPointCounts) {
-        countPagePoints();
-      } else {
-        parsedCounts = null;
-        expectedCounts = null;
-      }
-      resetScanCursors();
+      finishPageLoad();
       return true;
     }
 
@@ -409,73 +282,84 @@ public final class ChunkDirectTabletReader implements TabletPageReader {
     return false;
   }
 
-  /**
-   * Decodes the rows of the current page into the given tablet, starting at its current row.
-   *
-   * <p>The rows that do not belong to the tablet as a whole, which are the rows in the deleted
-   * intervals of the time column, in a modification that affects every measurement, or - for the
-   * tree model - without a single surviving cell, are skipped, because a query on the TsFile does
-   * not return them either. The rows that only lose some of their cells are kept, with the deleted
-   * cells marked null.
-   *
-   * @param maxRows the number of rows the tablet can still hold
-   */
-  public void fillTablet(final Tablet tablet, final int maxRows) {
-    if (!hasRowDeletions()) {
-      final int count = Math.min(endRow - cursor, maxRows);
-      if (count <= 0) {
-        return;
+  @Override
+  public void close() {
+    timeChunk.close();
+    for (final Chunk valueChunk : valueChunks) {
+      if (valueChunk != null) {
+        valueChunk.close();
       }
-      fillTabletInBulk(tablet, tablet.getRowSize(), cursor, count);
-      cursor += count;
-      return;
-    }
-
-    // The dropped rows break the page into segments of consecutive rows that are kept, and each
-    // segment is still filled with one sequential decode per column. The decoders of the columns
-    // are advanced over the dropped rows, which are not written to the tablet at all.
-    int remainingRows = maxRows;
-    while (cursor < endRow && remainingRows > 0) {
-      final int segmentStart = nextKeptRow(cursor);
-      if (segmentStart > cursor) {
-        skipRows(segmentStart - cursor);
-        cursor = segmentStart;
-      }
-      if (cursor >= endRow) {
-        break;
-      }
-      final int segmentEnd = nextDeletedRow(cursor, Math.min(endRow, cursor + remainingRows));
-      fillTabletInBulk(tablet, tablet.getRowSize(), cursor, segmentEnd - cursor);
-      remainingRows -= segmentEnd - cursor;
-      cursor = segmentEnd;
     }
   }
 
-  /** Whether some row of the current page must not be written to the tablet. */
-  private boolean hasRowDeletions() {
+  // -------------------------------------------------------------------------
+  // Row retention and point counts
+  // -------------------------------------------------------------------------
+
+  @Override
+  protected boolean hasRowDrops() {
     return rowDropped != null || hasTimeRowDeletions();
   }
 
-  private boolean hasTimeRowDeletions() {
-    return !timeDeleteIntervals.isEmpty()
-        || (timeModsInfo != null && !timeModsInfo.getMods().isEmpty());
+  @Override
+  protected boolean mayDropRows() {
+    return rowRetention == RowRetention.DROP_ROWS_WITHOUT_KEPT_CELL
+        && (hasMods || hasTimeRowDeletions() || anyValuePageHasNulls());
   }
 
-  /** Whether the row does not exist for a query, by the time column or by the model's retention. */
-  private boolean isRowDropped(final int row) {
+  @Override
+  protected boolean isRowDropped(final int row) {
     if (rowDropped != null) {
       return rowDropped[row];
     }
     return isTimeRowDeleted(times[row]);
   }
 
-  /** Whether the time column deletes the whole row, whatever the model of the file is. */
-  private boolean isTimeRowDeleted(final long time) {
-    return (!timeDeleteIntervals.isEmpty() && timeDeleteIntervals.contains(time))
-        || ModsOperationUtil.isDelete(time, timeModsInfo);
+  @Override
+  protected boolean rowSurvives(final int row) {
+    final long time = times[row];
+    if (isTimeRowDeleted(time)) {
+      return false;
+    }
+    for (int i = 0; i < fieldCount; ++i) {
+      if (cellSurvives(i, row, time)) {
+        return true;
+      }
+    }
+    return false;
   }
 
-  private void resetScanCursors() {
+  @Override
+  protected int fieldCount() {
+    return fieldCount;
+  }
+
+  @Override
+  protected boolean isCellPresent(final int field, final int row) {
+    final AlignedValuePage state = pageStates[field];
+    return !state.empty
+        && (!state.hasNulls || AlignedValuePage.isValuePresent(state.nullBitmap, row));
+  }
+
+  @Override
+  protected boolean isCellDeleted(final int field, final long time) {
+    if (hasMods && ModsOperationUtil.isDelete(time, modsInfoList.get(deviceIdSize + field))) {
+      return true;
+    }
+    return !valueDeleteIntervals[field].isEmpty() && valueDeleteIntervals[field].contains(time);
+  }
+
+  @Override
+  protected void clearPageValues() {
+    // The page bodies of the columns are not part of the reported page memory anymore, so the
+    // buffers must not stay reachable while the reader skips pages
+    for (final AlignedValuePage state : pageStates) {
+      state.setEmpty();
+    }
+  }
+
+  @Override
+  protected void resetScanCursors() {
     timeDeleteIntervals.reset();
     for (final DeleteIntervals intervals : valueDeleteIntervals) {
       if (intervals != null) {
@@ -494,57 +378,29 @@ public final class ChunkDirectTabletReader implements TabletPageReader {
     }
   }
 
-  /**
-   * Whether the row has at least one cell that survives: the cell is present, and neither deleted
-   * by the modifications of its measurement nor in the deleted intervals of its value chunk.
-   */
-  private boolean rowSurvives(final int row) {
-    final long time = times[row];
-    if (isTimeRowDeleted(time)) {
-      return false;
-    }
-    for (int i = 0; i < fieldCount; ++i) {
-      if (cellSurvives(i, row, time)) {
-        return true;
-      }
-    }
-    return false;
+  private boolean hasTimeRowDeletions() {
+    return !timeDeleteIntervals.isEmpty()
+        || (timeModsInfo != null && !timeModsInfo.getMods().isEmpty());
   }
 
-  private boolean cellSurvives(final int fieldIndex, final int row, final long time) {
-    final AlignedValuePage state = pageStates[fieldIndex];
+  /** Whether the time column deletes the whole row, whatever the model of the file is. */
+  private boolean isTimeRowDeleted(final long time) {
+    return (!timeDeleteIntervals.isEmpty() && timeDeleteIntervals.contains(time))
+        || ModsOperationUtil.isDelete(time, timeModsInfo);
+  }
+
+  private boolean cellSurvives(final int field, final int row, final long time) {
+    final AlignedValuePage state = pageStates[field];
     if (state.empty) {
       return false;
     }
     if (state.hasNulls && !AlignedValuePage.isValuePresent(state.nullBitmap, row)) {
       return false;
     }
-    if (hasMods && ModsOperationUtil.isDelete(time, modsInfoList.get(deviceIdSize + fieldIndex))) {
+    if (hasMods && ModsOperationUtil.isDelete(time, modsInfoList.get(deviceIdSize + field))) {
       return false;
     }
-    return valueDeleteIntervals[fieldIndex].isEmpty()
-        || !valueDeleteIntervals[fieldIndex].contains(time);
-  }
-
-  /**
-   * The rows of the page that have no surviving cell, or null when every row of the page is kept.
-   * The rows are visited in ascending time order so that the forward cursors of the delete
-   * intervals stay valid.
-   */
-  private boolean[] computeRowDropped() {
-    if (!hasMods && !hasTimeRowDeletions() && !anyValuePageHasNulls()) {
-      return null;
-    }
-    boolean[] dropped = null;
-    for (int row = 0; row < pageRowCount; ++row) {
-      if (!rowSurvives(row)) {
-        if (dropped == null) {
-          dropped = new boolean[pageRowCount];
-        }
-        dropped[row] = true;
-      }
-    }
-    return dropped;
+    return valueDeleteIntervals[field].isEmpty() || !valueDeleteIntervals[field].contains(time);
   }
 
   private boolean anyValuePageHasNulls() {
@@ -556,79 +412,17 @@ public final class ChunkDirectTabletReader implements TabletPageReader {
     return false;
   }
 
-  /**
-   * Counts, per column, the values that the point metrics of the parser report for the current
-   * page: the present values, and those that neither a modification nor a deleted interval hides.
-   */
-  private void countPagePoints() {
-    parsedCounts = new long[fieldCount];
-    expectedCounts = new long[fieldCount];
-    for (int i = 0; i < fieldCount; ++i) {
-      final AlignedValuePage state = pageStates[i];
-      if (state.empty) {
-        continue;
-      }
-      for (int row = cursor; row < endRow; ++row) {
-        if (state.hasNulls && !AlignedValuePage.isValuePresent(state.nullBitmap, row)) {
-          continue;
-        }
-        ++parsedCounts[i];
-        final long time = times[row];
-        if ((!hasMods || !ModsOperationUtil.isDelete(time, modsInfoList.get(deviceIdSize + i)))
-            && (valueDeleteIntervals[i].isEmpty() || !valueDeleteIntervals[i].contains(time))) {
-          ++expectedCounts[i];
-        }
-      }
-    }
-  }
-
-  /** The present values of the current page per column, or null when they are not tracked. */
-  public long[] parsedCounts() {
-    return parsedCounts;
-  }
-
-  /** The values of the current page that survive per column, or null when they are not tracked. */
-  public long[] expectedCounts() {
-    return expectedCounts;
-  }
-
-  /**
-   * The first row in the current page that is not dropped, starting from the given row, or the end
-   * of the page if every one of them is dropped.
-   */
-  private int nextKeptRow(final int from) {
-    int row = from;
-    while (row < endRow && isRowDropped(row)) {
-      ++row;
-    }
-    return row;
-  }
-
-  /** The first dropped row in [from, limit), or limit if every row of the range is kept. */
-  private int nextDeletedRow(final int from, final int limit) {
-    int row = from + 1;
-    while (row < limit && !isRowDropped(row)) {
-      ++row;
-    }
-    return row;
-  }
-
-  /** Skips the values of the given number of rows, which are deleted, in every column decoder. */
-  private void skipRows(final int count) {
-    for (int i = 0; i < fieldCount; ++i) {
-      final AlignedValuePage state = pageStates[i];
-      if (!state.empty) {
-        columnKinds[i].skip(state, Math.min(count, state.valuesLeft()));
-      }
-    }
-  }
+  // -------------------------------------------------------------------------
+  // Tablet filling
+  // -------------------------------------------------------------------------
 
   /**
    * Copies a contiguous segment of the current page into the tablet, one sequential decode per
    * column, so that the values are written only once and no intermediate array is created.
    */
-  private void fillTabletInBulk(
-      final Tablet tablet, final int destRowIndex, final int from, final int count) {
+  @Override
+  protected void fillSegment(final Tablet tablet, final int from, final int count) {
+    final int destRowIndex = tablet.getRowSize();
     System.arraycopy(times, from, tablet.getTimestamps(), destRowIndex, count);
 
     final Object[] tabletValues = tablet.getValues();
@@ -674,6 +468,16 @@ public final class ChunkDirectTabletReader implements TabletPageReader {
     }
 
     tablet.setRowSize(destRowIndex + count);
+  }
+
+  @Override
+  protected void skipSegment(final int count) {
+    for (int i = 0; i < fieldCount; ++i) {
+      final AlignedValuePage state = pageStates[i];
+      if (!state.empty) {
+        columnKinds[i].skip(state, Math.min(count, state.valuesLeft()));
+      }
+    }
   }
 
   /** Marks the cells of the segment that the modifications of the column deleted as null. */
@@ -722,6 +526,72 @@ public final class ChunkDirectTabletReader implements TabletPageReader {
       }
     }
   }
+
+  // -------------------------------------------------------------------------
+  // Page decoding
+  // -------------------------------------------------------------------------
+
+  private boolean isTimePageNeeded(final PageHeader pageHeader) {
+    return PageIo.isPageInRange(pageHeader, startTime, endTime)
+        && !isPageDeleted(pageHeader, timeDeleteIntervals);
+  }
+
+  /** Whether the page is entirely contained in the deleted intervals of the column. */
+  private static boolean isPageDeleted(
+      final PageHeader pageHeader, final DeleteIntervals deleteIntervals) {
+    if (deleteIntervals.isEmpty()) {
+      return false;
+    }
+    final Statistics<?> statistics = pageHeader.getStatistics();
+    // An all-null page has no time range (its count is 0, so the default range is the whole long
+    // domain), and a page without statistics has none either. Deciding on that range would advance
+    // the cursor of the intervals to the end and would disable the deletions of the following
+    // pages.
+    if (statistics == null || statistics.getCount() == 0) {
+      return false;
+    }
+    return deleteIntervals.coversPage(statistics.getStartTime(), statistics.getEndTime());
+  }
+
+  /** Skips the bodies of the page of the time column and of the value columns. */
+  private void skipPageData(final PageHeader timePageHeader) {
+    PageIo.skipBody(timePageHeader, timeChunk.getData());
+    skipValuePageData();
+  }
+
+  private void skipValuePageData() {
+    for (int i = 0; i < fieldCount; ++i) {
+      final PageHeader valuePageHeader = valuePageHeaders[i];
+      if (valuePageHeader != null) {
+        PageIo.skipBody(valuePageHeader, valueChunks.get(i).getData());
+      }
+    }
+  }
+
+  /** Whether some row of {@code [fromTime, toTime]} is deleted by the mods of the given column. */
+  private static boolean hasDeletionsInRange(
+      final ModsOperationUtil.ModsInfo modsInfo, final long fromTime, final long toTime) {
+    if (modsInfo == null) {
+      return false;
+    }
+    final List<ModEntry> mods = modsInfo.getMods();
+    if (mods == null || mods.isEmpty()) {
+      return false;
+    }
+    // The mods are sorted and disjoint, and the parser always moves forward in time, so the search
+    // can start from the cursor of the mods info
+    for (int i = Math.max(0, modsInfo.getCurrentIndex()); i < mods.size(); ++i) {
+      if (mods.get(i).getTimeRange().getMax() < fromTime) {
+        continue;
+      }
+      return mods.get(i).getTimeRange().getMin() <= toTime;
+    }
+    return false;
+  }
+
+  // -------------------------------------------------------------------------
+  // Device id columns
+  // -------------------------------------------------------------------------
 
   /**
    * Fills all the rows of the device id columns at once, because the device id is identical for all
@@ -799,163 +669,9 @@ public final class ChunkDirectTabletReader implements TabletPageReader {
     }
   }
 
-  /////////////////////////////////////////////////////////////////////////////////////////////////
-  // Page decoding
-  /////////////////////////////////////////////////////////////////////////////////////////////////
-
-  private boolean isTimePageNeeded(final PageHeader pageHeader) {
-    if (pageHeader.getUncompressedSize() == 0) {
-      // Empty page, there is no row to read
-      return false;
-    }
-    final Statistics<?> statistics = pageHeader.getStatistics();
-    if (statistics == null) {
-      // A page without statistics has no time range to prune with, so it has to be read
-      return true;
-    }
-    if (statistics.getCount() == 0) {
-      return false;
-    }
-    if (statistics.getEndTime() < startTime || statistics.getStartTime() > endTime) {
-      return false;
-    }
-    return !isPageDeleted(pageHeader, timeDeleteIntervals);
-  }
-
-  /** Whether the page is entirely contained in the deleted intervals of the column. */
-  private static boolean isPageDeleted(
-      final PageHeader pageHeader, final DeleteIntervals deleteIntervals) {
-    if (deleteIntervals.isEmpty()) {
-      return false;
-    }
-    final Statistics<?> statistics = pageHeader.getStatistics();
-    // An all-null page has no time range (its count is 0, so the default range is the whole long
-    // domain), and a page without statistics has none either. Deciding on that range would advance
-    // the cursor of the intervals to the end and would disable the deletions of the following
-    // pages.
-    if (statistics == null || statistics.getCount() == 0) {
-      return false;
-    }
-    return deleteIntervals.coversPage(statistics.getStartTime(), statistics.getEndTime());
-  }
-
-  /** Skips the bodies of the page of the time column and of the value columns. */
-  private void skipPageData(final PageHeader timePageHeader) {
-    final ByteBuffer timeBuffer = timeChunk.getData();
-    timeBuffer.position(timeBuffer.position() + timePageHeader.getCompressedSize());
-    skipValuePageData();
-  }
-
-  private void skipValuePageData() {
-    for (int i = 0; i < fieldCount; ++i) {
-      final PageHeader valuePageHeader = valuePageHeaders[i];
-      if (valuePageHeader != null) {
-        final ByteBuffer valueBuffer = valueChunks.get(i).getData();
-        valueBuffer.position(valueBuffer.position() + valuePageHeader.getCompressedSize());
-      }
-    }
-  }
-
-  /** Decodes all the times of the page into the reusable time array. */
-  private void decodeTimes(final ByteBuffer timePageData, final PageHeader timePageHeader)
-      throws IOException {
-    final Decoder timeDecoder =
-        Decoder.getDecoderByType(timeChunkHeader.getEncodingType(), TSDataType.INT64);
-
-    if (timePageHeader.getStatistics() != null) {
-      final int expected = (int) timePageHeader.getStatistics().getCount();
-      if (times.length < expected) {
-        times = new long[expected];
-      }
-    }
-
-    int count = 0;
-    while (timeDecoder.hasNext(timePageData)) {
-      if (count == times.length) {
-        times = Arrays.copyOf(times, Math.max(1024, times.length << 1));
-      }
-      times[count++] = timeDecoder.readLong(timePageData);
-    }
-    pageRowCount = count;
-  }
-
-  private void clearPage() {
-    pageRowCount = 0;
-    cursor = 0;
-    endRow = 0;
-    currentPageRamBytes = 0;
-    rowDropped = null;
-    parsedCounts = null;
-    expectedCounts = null;
-    // The page bodies of the columns are not part of the reported page memory anymore, so the
-    // buffers must not stay reachable while the reader skips pages
-    for (final AlignedValuePage state : pageStates) {
-      state.setEmpty();
-    }
-  }
-
-  private int firstRowAtOrAfter(final long time) {
-    int low = 0;
-    int high = pageRowCount;
-    while (low < high) {
-      final int middle = (low + high) >>> 1;
-      if (times[middle] < time) {
-        low = middle + 1;
-      } else {
-        high = middle;
-      }
-    }
-    return low;
-  }
-
-  private int firstRowAfter(final long time) {
-    int low = 0;
-    int high = pageRowCount;
-    while (low < high) {
-      final int middle = (low + high) >>> 1;
-      if (times[middle] <= time) {
-        low = middle + 1;
-      } else {
-        high = middle;
-      }
-    }
-    return low;
-  }
-
-  /** Whether some row of {@code [fromTime, toTime]} is deleted by the mods of the given column. */
-  private static boolean hasDeletionsInRange(
-      final ModsOperationUtil.ModsInfo modsInfo, final long fromTime, final long toTime) {
-    if (modsInfo == null) {
-      return false;
-    }
-    final List<ModEntry> mods = modsInfo.getMods();
-    if (mods == null || mods.isEmpty()) {
-      return false;
-    }
-    // The mods are sorted and disjoint, and the parser always moves forward in time, so the search
-    // can start from the cursor of the mods info
-    for (int i = Math.max(0, modsInfo.getCurrentIndex()); i < mods.size(); ++i) {
-      if (mods.get(i).getTimeRange().getMax() < fromTime) {
-        continue;
-      }
-      return mods.get(i).getTimeRange().getMin() <= toTime;
-    }
-    return false;
-  }
-
-  @Override
-  public void close() {
-    timeChunk.close();
-    for (final Chunk valueChunk : valueChunks) {
-      if (valueChunk != null) {
-        valueChunk.close();
-      }
-    }
-  }
-
-  /////////////////////////////////////////////////////////////////////////////////////////////////
+  // -------------------------------------------------------------------------
   // Tablet helpers
-  /////////////////////////////////////////////////////////////////////////////////////////////////
+  // -------------------------------------------------------------------------
 
   private static BitMap nullMarks(final Tablet tablet, final int columnIndex) {
     BitMap[] bitMaps = tablet.getBitMaps();
