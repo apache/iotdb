@@ -71,6 +71,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
@@ -889,6 +890,29 @@ public class DataToolRegressionTest extends AbstractDataTool {
     assertEquals(
         List.of("time,event_ts", "2," + value),
         Files.readAllLines(directory.resolve(name + ".failed_0")));
+  }
+
+  @Test
+  public void testTableCsvInvalidPrimaryTimestampPreservesOtherRows() throws Exception {
+    ITableSession session = mockTimestampFieldImport();
+    Map<Long, Object> imported = captureTimestampField(session);
+    Path csv = directory.resolve("rows.csv");
+    String invalidTimeRow = "2026-12-04T03:33:17.083Zjunk,5";
+    Files.write(csv, List.of("time,event_ts", "1,4", "2,invalid", invalidTimeRow, "3,6"));
+    long failures = loadFileFailedNum.sum();
+    long successes = loadFileSuccessfulNum.sum();
+
+    assertEquals(1, importTableCsv(csv, "-batch", "3"));
+    assertEquals(Set.of(1L, 2L, 3L), imported.keySet());
+    assertEquals(4L, imported.get(1L));
+    assertNull(imported.get(2L));
+    assertEquals(6L, imported.get(3L));
+    verify(session).insert(any(Tablet.class));
+    assertEquals(
+        List.of("time,event_ts", "2,invalid", invalidTimeRow),
+        Files.readAllLines(directory.resolve("rows.csv.failed_0")));
+    assertEquals(failures + 1, loadFileFailedNum.sum());
+    assertEquals(successes, loadFileSuccessfulNum.sum());
   }
 
   private int importTableCsv(Path csv, String... options) throws Exception {
