@@ -35,30 +35,72 @@ import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils
 
 public abstract class CompareBinaryColumnTransformer extends BinaryColumnTransformer {
 
+  /** How a pair of values is compared, chosen once from the operand types. */
+  private enum ComparisonMode {
+    BINARY,
+    BOOLEAN,
+    // One side is INT64/TIMESTAMP, the other an integer type
+    LONG_LONG,
+    // Left is INT64/TIMESTAMP, right is FLOAT/DOUBLE
+    LONG_DOUBLE,
+    // Left is FLOAT/DOUBLE, right is INT64/TIMESTAMP
+    DOUBLE_LONG,
+    // Every other numeric pair, which a double holds exactly
+    DOUBLE
+  }
+
+  private final Type leftType;
+  private final Type rightType;
+  private final ComparisonMode mode;
+
   protected CompareBinaryColumnTransformer(
       Type returnType, ColumnTransformer leftTransformer, ColumnTransformer rightTransformer) {
     super(returnType, leftTransformer, rightTransformer);
+    this.leftType = leftTransformer.getType();
+    this.rightType = rightTransformer.getType();
+    this.mode = comparisonMode(leftType, rightType);
+  }
+
+  private static ComparisonMode comparisonMode(Type left, Type right) {
+    if (isCharType(left) || isBlobType(left)) {
+      return ComparisonMode.BINARY;
+    }
+    if (isBool(left)) {
+      return ComparisonMode.BOOLEAN;
+    }
+    // A double cannot hold every INT64/TIMESTAMP value (Long.MAX_VALUE rounds up to 2^63), so
+    // these are compared without converting the integer side to double.
+    if (isWideInteger(left) && isInteger(right) || isWideInteger(right) && isInteger(left)) {
+      return ComparisonMode.LONG_LONG;
+    }
+    if (isWideInteger(left) && isFloatingPoint(right)) {
+      return ComparisonMode.LONG_DOUBLE;
+    }
+    if (isFloatingPoint(left) && isWideInteger(right)) {
+      return ComparisonMode.DOUBLE_LONG;
+    }
+    return ComparisonMode.DOUBLE;
+  }
+
+  private static boolean isWideInteger(Type type) {
+    return type.getTypeEnum() == TypeEnum.INT64 || type.getTypeEnum() == TypeEnum.TIMESTAMP;
+  }
+
+  private static boolean isInteger(Type type) {
+    return type.getTypeEnum() == TypeEnum.INT32 || isWideInteger(type);
+  }
+
+  private static boolean isFloatingPoint(Type type) {
+    return type.getTypeEnum() == TypeEnum.FLOAT || type.getTypeEnum() == TypeEnum.DOUBLE;
   }
 
   @Override
   protected void doTransform(
       Column leftColumn, Column rightColumn, ColumnBuilder builder, int positionCount) {
-    // if either column is all null, append nullCount. For now, a RunLengthEncodeColumn with
-    // mayHaveNull == true is all null
-    if ((leftColumn.mayHaveNull() && leftColumn instanceof RunLengthEncodedColumn)
-        || (rightColumn.mayHaveNull() && rightColumn instanceof RunLengthEncodedColumn)) {
-      builder.appendNull(positionCount);
-      return;
-    }
-    for (int i = 0; i < positionCount; i++) {
-      if (!leftColumn.isNull(i) && !rightColumn.isNull(i)) {
-        evaluateAndTransform(leftColumn, rightColumn, i, builder);
-      } else {
-        builder.appendNull();
-      }
-    }
+    doTransform(leftColumn, rightColumn, builder, positionCount, null);
   }
 
+  /** {@code selection} may be null, which selects every position. */
   @Override
   protected void doTransform(
       Column leftColumn,
@@ -73,39 +115,151 @@ public abstract class CompareBinaryColumnTransformer extends BinaryColumnTransfo
       builder.appendNull(positionCount);
       return;
     }
+    // Dispatch once per column rather than once per row
+    switch (mode) {
+      case BINARY:
+        transformBinary(leftColumn, rightColumn, builder, positionCount, selection);
+        break;
+      case BOOLEAN:
+        transformBoolean(leftColumn, rightColumn, builder, positionCount, selection);
+        break;
+      case LONG_LONG:
+        transformLongLong(leftColumn, rightColumn, builder, positionCount, selection);
+        break;
+      case LONG_DOUBLE:
+        transformLongDouble(leftColumn, rightColumn, builder, positionCount, selection);
+        break;
+      case DOUBLE_LONG:
+        transformDoubleLong(leftColumn, rightColumn, builder, positionCount, selection);
+        break;
+      default:
+        transformDouble(leftColumn, rightColumn, builder, positionCount, selection);
+        break;
+    }
+  }
+
+  private static boolean isValid(
+      Column leftColumn, Column rightColumn, int index, boolean[] selection) {
+    return (selection == null || selection[index])
+        && !leftColumn.isNull(index)
+        && !rightColumn.isNull(index);
+  }
+
+  private void transformBinary(
+      Column leftColumn,
+      Column rightColumn,
+      ColumnBuilder builder,
+      int positionCount,
+      boolean[] selection) {
     for (int i = 0; i < positionCount; i++) {
-      if (selection[i] && !leftColumn.isNull(i) && !rightColumn.isNull(i)) {
-        evaluateAndTransform(leftColumn, rightColumn, i, builder);
+      if (isValid(leftColumn, rightColumn, i, selection)) {
+        returnType.writeBoolean(
+            builder,
+            transform(
+                CommonTransformUtils.compare(
+                    leftType.getBinary(leftColumn, i), rightType.getBinary(rightColumn, i))));
       } else {
         builder.appendNull();
       }
     }
   }
 
-  private void evaluateAndTransform(
-      Column leftColumn, Column rightColumn, int index, ColumnBuilder builder) {
-    boolean flag = false;
-    // compare binary type
-    if (isCharType(leftTransformer.getType()) || isBlobType(leftTransformer.getType())) {
-      flag =
-          transform(
-              CommonTransformUtils.compare(
-                  leftTransformer.getType().getBinary(leftColumn, index),
-                  rightTransformer.getType().getBinary(rightColumn, index)));
-    } else if (isBool(leftTransformer.getType())) {
-      flag =
-          transform(
-              Boolean.compare(
-                  leftTransformer.getType().getBoolean(leftColumn, index),
-                  rightTransformer.getType().getBoolean(rightColumn, index)));
-    } else {
-      final double left = leftTransformer.getType().getDouble(leftColumn, index);
-      final double right = rightTransformer.getType().getDouble(rightColumn, index);
-      if (!Double.isNaN(left) && !Double.isNaN(right)) {
-        flag = transform(Double.compare(left, right));
+  private void transformBoolean(
+      Column leftColumn,
+      Column rightColumn,
+      ColumnBuilder builder,
+      int positionCount,
+      boolean[] selection) {
+    for (int i = 0; i < positionCount; i++) {
+      if (isValid(leftColumn, rightColumn, i, selection)) {
+        returnType.writeBoolean(
+            builder,
+            transform(
+                Boolean.compare(
+                    leftType.getBoolean(leftColumn, i), rightType.getBoolean(rightColumn, i))));
+      } else {
+        builder.appendNull();
       }
     }
-    returnType.writeBoolean(builder, flag);
+  }
+
+  private void transformLongLong(
+      Column leftColumn,
+      Column rightColumn,
+      ColumnBuilder builder,
+      int positionCount,
+      boolean[] selection) {
+    for (int i = 0; i < positionCount; i++) {
+      if (isValid(leftColumn, rightColumn, i, selection)) {
+        returnType.writeBoolean(
+            builder,
+            transform(
+                Long.compare(leftType.getLong(leftColumn, i), rightType.getLong(rightColumn, i))));
+      } else {
+        builder.appendNull();
+      }
+    }
+  }
+
+  private void transformLongDouble(
+      Column leftColumn,
+      Column rightColumn,
+      ColumnBuilder builder,
+      int positionCount,
+      boolean[] selection) {
+    for (int i = 0; i < positionCount; i++) {
+      if (isValid(leftColumn, rightColumn, i, selection)) {
+        final double right = rightType.getDouble(rightColumn, i);
+        returnType.writeBoolean(
+            builder,
+            !Double.isNaN(right)
+                && transform(
+                    CommonTransformUtils.compareLongToDouble(
+                        leftType.getLong(leftColumn, i), right)));
+      } else {
+        builder.appendNull();
+      }
+    }
+  }
+
+  private void transformDoubleLong(
+      Column leftColumn,
+      Column rightColumn,
+      ColumnBuilder builder,
+      int positionCount,
+      boolean[] selection) {
+    for (int i = 0; i < positionCount; i++) {
+      if (isValid(leftColumn, rightColumn, i, selection)) {
+        final double left = leftType.getDouble(leftColumn, i);
+        returnType.writeBoolean(
+            builder,
+            !Double.isNaN(left)
+                && transform(
+                    -CommonTransformUtils.compareLongToDouble(
+                        rightType.getLong(rightColumn, i), left)));
+      } else {
+        builder.appendNull();
+      }
+    }
+  }
+
+  private void transformDouble(
+      Column leftColumn,
+      Column rightColumn,
+      ColumnBuilder builder,
+      int positionCount,
+      boolean[] selection) {
+    for (int i = 0; i < positionCount; i++) {
+      if (isValid(leftColumn, rightColumn, i, selection)) {
+        final double left = leftType.getDouble(leftColumn, i);
+        final double right = rightType.getDouble(rightColumn, i);
+        returnType.writeBoolean(
+            builder,
+            !Double.isNaN(left) && !Double.isNaN(right) && transform(Double.compare(left, right)));
+      } else {
+        builder.appendNull();
+      }
+    }
   }
 
   @Override
