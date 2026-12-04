@@ -437,14 +437,21 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
               "waitForTsFileCloseFuturesOnSnapshotRefresh", List.class);
       waitForCloseMethod.setAccessible(true);
 
+      final CountDownLatch closeWaitStarted = new CountDownLatch(1);
       final Future<?> closeWait =
           executor.submit(
               () -> {
+                closeWaitStarted.countDown();
                 waitForCloseMethod.invoke(source, closeFutures);
                 return null;
               });
 
-      Assert.assertFalse(closeWait.isDone());
+      Assert.assertTrue(closeWaitStarted.await(10, TimeUnit.SECONDS));
+      try {
+        closeWait.get(100, TimeUnit.MILLISECONDS);
+        Assert.fail("Expected the close-wait task to wait for both close futures");
+      } catch (final TimeoutException expected) {
+      }
       firstCloseFuture.complete(null);
       Assert.assertFalse(closeWait.isDone());
       secondCloseFuture.complete(null);
