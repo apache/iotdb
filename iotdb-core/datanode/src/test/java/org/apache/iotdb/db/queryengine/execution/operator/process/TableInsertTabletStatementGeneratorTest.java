@@ -203,21 +203,194 @@ public class TableInsertTabletStatementGeneratorTest {
     TimestampPrecisionUtils.TIMESTAMP_PRECISION = "ms";
     CommonDescriptor.getInstance().getConfig().setTimestampPrecisionCheckEnabled(true);
     try {
-      TableInsertTabletStatementGenerator generator =
+      long[] outOfRangeValues = new long[] {1_700_000_000_000_000L, -1_700_000_000_000_000L};
+      for (long outOfRangeValue : outOfRangeValues) {
+        TableInsertTabletStatementGenerator int64Generator =
+            createGenerator(
+                Collections.singletonList(TSDataType.INT32),
+                Collections.singletonList(TSDataType.INT64),
+                10,
+                TSDataType.INT64);
+        Column plainInt64Time = new LongColumn(1, Optional.empty(), new long[] {outOfRangeValue});
+        TsBlock plainInt64Block =
+            new TsBlock(
+                plainInt64Time,
+                new Column[] {plainInt64Time, new IntColumn(1, Optional.empty(), new int[] {7})});
+        SemanticException plainException =
+            assertThrows(
+                SemanticException.class, () -> int64Generator.processTsBlock(plainInt64Block, 0));
+        assertTrue(
+            plainException.getMessage(),
+            plainException.getMessage().contains(Long.toString(outOfRangeValue)));
+        assertEquals(0, int64Generator.getRowCount());
+        assertEquals(0, int64Generator.getWrittenCount());
+
+        Column rleInt64Time =
+            new RunLengthEncodedColumn(
+                new LongColumn(1, Optional.empty(), new long[] {outOfRangeValue}), 2);
+        TsBlock rleInt64Block =
+            new TsBlock(
+                new LongColumn(2, Optional.empty(), new long[] {1L, 2L}),
+                new Column[] {rleInt64Time, new IntColumn(2, Optional.empty(), new int[] {7, 8})});
+        SemanticException rleException =
+            assertThrows(
+                SemanticException.class, () -> int64Generator.processTsBlock(rleInt64Block, 0));
+        assertTrue(
+            rleException.getMessage(),
+            rleException.getMessage().contains(Long.toString(outOfRangeValue)));
+        assertEquals(0, int64Generator.getRowCount());
+        assertEquals(0, int64Generator.getWrittenCount());
+      }
+
+      // Native TIMESTAMP source bypasses precision check even when precision check is enabled.
+      TableInsertTabletStatementGenerator tsGenerator =
           createGenerator(
               Collections.singletonList(TSDataType.INT32),
-              Collections.singletonList(TSDataType.INT64));
-      Column outOfRangeTime =
-          new LongColumn(1, Optional.empty(), new long[] {1_700_000_000_000_000L});
-      TsBlock block =
+              Collections.singletonList(TSDataType.INT64),
+              10,
+              TSDataType.TIMESTAMP);
+      Column plainTsTime =
+          new LongColumn(
+              2, Optional.empty(), new long[] {1_700_000_000_000_000L, -1_700_000_000_000_000L});
+      TsBlock plainTsBlock =
           new TsBlock(
-              outOfRangeTime,
-              new Column[] {outOfRangeTime, new IntColumn(1, Optional.empty(), new int[] {7})});
-      SemanticException exception =
-          assertThrows(SemanticException.class, () -> generator.processTsBlock(block, 0));
-      assertTrue(exception.getMessage(), exception.getMessage().contains("1700000000000000"));
-      assertEquals(0, generator.getRowCount());
-      assertEquals(0, generator.getWrittenCount());
+              plainTsTime,
+              new Column[] {plainTsTime, new IntColumn(2, Optional.empty(), new int[] {42, 43})});
+      assertEquals(2, tsGenerator.processTsBlock(plainTsBlock, 0));
+      Column rleTsTime =
+          new RunLengthEncodedColumn(
+              new LongColumn(1, Optional.empty(), new long[] {1_700_000_000_000_000L}), 3);
+      TsBlock rleTsBlock =
+          new TsBlock(
+              new LongColumn(3, Optional.empty(), new long[] {1L, 2L, 3L}),
+              new Column[] {rleTsTime, new IntColumn(3, Optional.empty(), new int[] {44, 45, 46})});
+      assertEquals(3, tsGenerator.processTsBlock(rleTsBlock, 0));
+      InsertTabletStatement tsStatement = tsGenerator.constructInsertTabletStatement();
+      assertEquals(5, tsStatement.getRowCount());
+      assertEquals(5L, tsGenerator.getWrittenCount());
+      assertArrayEquals(
+          new long[] {
+            1_700_000_000_000_000L,
+            -1_700_000_000_000_000L,
+            1_700_000_000_000_000L,
+            1_700_000_000_000_000L,
+            1_700_000_000_000_000L
+          },
+          tsStatement.getTimes());
+
+      // Promoted INT32 source (plain and RLE) checks precision and succeeds for valid int32 values.
+      TableInsertTabletStatementGenerator int32Generator =
+          createGenerator(
+              Collections.singletonList(TSDataType.INT32),
+              Collections.singletonList(TSDataType.INT64),
+              10,
+              TSDataType.INT32);
+      Column plainInt32Time =
+          new IntColumn(2, Optional.empty(), new int[] {500, Integer.MAX_VALUE});
+      TsBlock plainInt32Block =
+          new TsBlock(
+              new LongColumn(2, Optional.empty(), new long[] {1L, 2L}),
+              new Column[] {plainInt32Time, new IntColumn(2, Optional.empty(), new int[] {1, 2})});
+      assertEquals(2, int32Generator.processTsBlock(plainInt32Block, 0));
+      Column rleInt32Time =
+          new RunLengthEncodedColumn(new IntColumn(1, Optional.empty(), new int[] {600}), 2);
+      TsBlock rleInt32Block =
+          new TsBlock(
+              new LongColumn(2, Optional.empty(), new long[] {1L, 2L}),
+              new Column[] {rleInt32Time, new IntColumn(2, Optional.empty(), new int[] {3, 4})});
+      assertEquals(2, int32Generator.processTsBlock(rleInt32Block, 0));
+      InsertTabletStatement int32Statement = int32Generator.constructInsertTabletStatement();
+      assertEquals(4, int32Statement.getRowCount());
+      assertArrayEquals(
+          new long[] {500L, Integer.MAX_VALUE, 600L, 600L}, int32Statement.getTimes());
+
+      // Native TIMESTAMP source must still reject NULL timestamps in plain, NullColumn, and RLE
+      // paths.
+      TableInsertTabletStatementGenerator nullCheckGenerator =
+          createGenerator(
+              Collections.singletonList(TSDataType.INT32),
+              Collections.singletonList(TSDataType.INT64),
+              10,
+              TSDataType.TIMESTAMP);
+      Column nullableTsTime =
+          new LongColumn(
+              2, Optional.of(new boolean[] {false, true}), new long[] {1_700_000_000_000_000L, 0L});
+      TsBlock nullableTsBlock =
+          new TsBlock(
+              nullableTsTime,
+              new Column[] {
+                nullableTsTime, new IntColumn(2, Optional.empty(), new int[] {10, 20})
+              });
+      SemanticException nullableEx =
+          assertThrows(
+              SemanticException.class, () -> nullCheckGenerator.processTsBlock(nullableTsBlock, 0));
+      assertEquals(DataNodeQueryMessages.TIMESTAMP_CANNOT_BE_NULL, nullableEx.getMessage());
+      assertEquals(0, nullCheckGenerator.getRowCount());
+      assertEquals(0, nullCheckGenerator.getWrittenCount());
+
+      TsBlock nullColBlock =
+          new TsBlock(
+              new LongColumn(1, Optional.empty(), new long[] {1L}),
+              new Column[] {new NullColumn(1), new IntColumn(1, Optional.empty(), new int[] {10})});
+      SemanticException nullColEx =
+          assertThrows(
+              SemanticException.class, () -> nullCheckGenerator.processTsBlock(nullColBlock, 0));
+      assertEquals(DataNodeQueryMessages.TIMESTAMP_CANNOT_BE_NULL, nullColEx.getMessage());
+      assertEquals(0, nullCheckGenerator.getRowCount());
+      assertEquals(0, nullCheckGenerator.getWrittenCount());
+
+      Column nullRleTsTime =
+          new RunLengthEncodedColumn(
+              new LongColumn(1, Optional.of(new boolean[] {true}), new long[] {0L}), 2);
+      TsBlock nullRleTsBlock =
+          new TsBlock(
+              new LongColumn(2, Optional.empty(), new long[] {1L, 2L}),
+              new Column[] {nullRleTsTime, new IntColumn(2, Optional.empty(), new int[] {10, 20})});
+      SemanticException nullRleEx =
+          assertThrows(
+              SemanticException.class, () -> nullCheckGenerator.processTsBlock(nullRleTsBlock, 0));
+      assertEquals(DataNodeQueryMessages.TIMESTAMP_CANNOT_BE_NULL, nullRleEx.getMessage());
+      assertEquals(0, nullCheckGenerator.getRowCount());
+      assertEquals(0, nullCheckGenerator.getWrittenCount());
+
+      // When precision checking is disabled, promoted INT64 (plain and RLE) succeeds.
+      CommonDescriptor.getInstance().getConfig().setTimestampPrecisionCheckEnabled(false);
+      TableInsertTabletStatementGenerator disabledCheckGenerator =
+          createGenerator(
+              Collections.singletonList(TSDataType.INT32),
+              Collections.singletonList(TSDataType.INT64),
+              10,
+              TSDataType.INT64);
+      Column plainOutOfRange =
+          new LongColumn(1, Optional.empty(), new long[] {1_700_000_000_000_000L});
+      assertEquals(
+          1,
+          disabledCheckGenerator.processTsBlock(
+              new TsBlock(
+                  plainOutOfRange,
+                  new Column[] {
+                    plainOutOfRange, new IntColumn(1, Optional.empty(), new int[] {1})
+                  }),
+              0));
+      Column rleOutOfRange =
+          new RunLengthEncodedColumn(
+              new LongColumn(1, Optional.empty(), new long[] {-1_700_000_000_000_000L}), 2);
+      assertEquals(
+          2,
+          disabledCheckGenerator.processTsBlock(
+              new TsBlock(
+                  new LongColumn(2, Optional.empty(), new long[] {1L, 2L}),
+                  new Column[] {
+                    rleOutOfRange, new IntColumn(2, Optional.empty(), new int[] {2, 3})
+                  }),
+              0));
+      InsertTabletStatement disabledStatement =
+          disabledCheckGenerator.constructInsertTabletStatement();
+      assertEquals(3, disabledStatement.getRowCount());
+      assertEquals(3L, disabledCheckGenerator.getWrittenCount());
+      assertArrayEquals(
+          new long[] {1_700_000_000_000_000L, -1_700_000_000_000_000L, -1_700_000_000_000_000L},
+          disabledStatement.getTimes());
     } finally {
       TimestampPrecisionUtils.TIMESTAMP_PRECISION = previousPrecision;
       CommonDescriptor.getInstance()
@@ -247,7 +420,8 @@ public class TableInsertTabletStatementGeneratorTest {
             Arrays.asList(TsTableColumnCategory.FIELD, TsTableColumnCategory.FIELD),
             true,
             10,
-            "time");
+            "time",
+            TSDataType.TIMESTAMP);
 
     Column timeColumn = new LongColumn(2, Optional.empty(), new long[] {10L, 20L});
     Column sharedInt = new IntColumn(2, Optional.empty(), new int[] {123, 456});
@@ -282,7 +456,8 @@ public class TableInsertTabletStatementGeneratorTest {
             Collections.singletonList(TsTableColumnCategory.FIELD),
             true,
             rowLimit,
-            "time");
+            "time",
+            TSDataType.TIMESTAMP);
 
     long[] timestamps = new long[totalRows];
     int[] values = new int[totalRows];
@@ -520,7 +695,8 @@ public class TableInsertTabletStatementGeneratorTest {
                 TsTableColumnCategory.FIELD),
             true,
             10,
-            "time");
+            "time",
+            TSDataType.TIMESTAMP);
 
     byte[] rawNonUtf8 = new byte[] {(byte) 0xDE, (byte) 0xAD, (byte) 0xBE, (byte) 0xEF};
     byte[] utf8Bytes = "hello".getBytes(StandardCharsets.UTF_8);
@@ -643,7 +819,8 @@ public class TableInsertTabletStatementGeneratorTest {
             Arrays.asList(TsTableColumnCategory.FIELD, TsTableColumnCategory.TAG),
             true,
             1,
-            "time");
+            "time",
+            TSDataType.TIMESTAMP);
 
     Column time1 = new LongColumn(1, Optional.empty(), new long[] {1L});
     Column erasedDate1 = new IntColumn(1, Optional.empty(), new int[] {date1});
@@ -686,7 +863,8 @@ public class TableInsertTabletStatementGeneratorTest {
             Arrays.asList(TsTableColumnCategory.FIELD, TsTableColumnCategory.TAG),
             true,
             1,
-            "time");
+            "time",
+            TSDataType.TIMESTAMP);
 
     Column intTag1 = new IntColumn(1, Optional.empty(), new int[] {7});
     assertEquals(
@@ -795,6 +973,15 @@ public class TableInsertTabletStatementGeneratorTest {
 
   private static TableInsertTabletStatementGenerator createGenerator(
       List<TSDataType> sourceTypes, List<TSDataType> targetTypes, int rowLimit) throws Exception {
+    return createGenerator(sourceTypes, targetTypes, rowLimit, TSDataType.TIMESTAMP);
+  }
+
+  private static TableInsertTabletStatementGenerator createGenerator(
+      List<TSDataType> sourceTypes,
+      List<TSDataType> targetTypes,
+      int rowLimit,
+      TSDataType timeSourceDataType)
+      throws Exception {
     Map<String, InputLocation> locations = new LinkedHashMap<>();
     Map<String, TSDataType> targets = new LinkedHashMap<>();
     List<TSDataType> inputTypes = new ArrayList<>();
@@ -816,7 +1003,8 @@ public class TableInsertTabletStatementGeneratorTest {
         categories,
         true,
         rowLimit,
-        "time");
+        "time",
+        timeSourceDataType);
   }
 
   private static TsBlock createTsBlock(Column... sourceColumns) {

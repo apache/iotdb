@@ -21,6 +21,7 @@ package org.apache.iotdb.db.queryengine.plan.relational.analyzer;
 
 import org.apache.iotdb.calc.execution.operator.Operator;
 import org.apache.iotdb.calc.plan.planner.memory.MemoryReservationManager;
+import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
@@ -34,6 +35,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.Project
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.StreamSortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
+import org.apache.iotdb.commons.queryengine.utils.TimestampPrecisionUtils;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
@@ -58,15 +60,25 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.DeviceTableS
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.ExchangeNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.IntoNode;
 
+import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.read.common.block.TsBlock;
+import org.apache.tsfile.read.common.block.column.IntColumn;
+import org.apache.tsfile.read.common.block.column.LongColumn;
+import org.apache.tsfile.read.common.block.column.NullColumn;
+import org.apache.tsfile.read.common.block.column.RunLengthEncodedColumn;
 import org.apache.tsfile.read.common.type.DateType;
+import org.apache.tsfile.read.common.type.IntType;
 import org.apache.tsfile.read.common.type.LongType;
 import org.apache.tsfile.read.common.type.StringType;
+import org.apache.tsfile.read.common.type.TimestampType;
+import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.common.type.TypeFactory;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.AnalyzerTest.analyzeSQL;
@@ -82,11 +94,13 @@ import static org.apache.iotdb.db.queryengine.plan.statement.component.Ordering.
 import static org.apache.iotdb.db.queryengine.plan.statement.component.Ordering.DESC;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class InsertIntoQueryTest {
@@ -423,6 +437,178 @@ public class InsertIntoQueryTest {
       Operator operator =
           new DataNodeTableOperatorGenerator(metadata).visitInto(operatorInto, executionContext);
       assertTrue(operator instanceof TableIntoOperator);
+    }
+  }
+
+  @Test
+  public void timeSourceLogicalTypeIsPreservedAndControlsIntoOperatorPrecisionCheck()
+      throws Exception {
+    TableSchema timeTypeSrc =
+        new TableSchema(
+            "time_type_src",
+            Arrays.asList(
+                new ColumnSchema(
+                    "time", TimestampType.TIMESTAMP, false, TsTableColumnCategory.TIME),
+                new ColumnSchema("tick", IntType.INT32, false, TsTableColumnCategory.FIELD),
+                new ColumnSchema("micro_tick", LongType.INT64, false, TsTableColumnCategory.FIELD),
+                new ColumnSchema("v", IntType.INT32, false, TsTableColumnCategory.FIELD)));
+    TableSchema timeTypeDst =
+        new TableSchema(
+            "time_type_dst",
+            Arrays.asList(
+                new ColumnSchema(
+                    "time", TimestampType.TIMESTAMP, false, TsTableColumnCategory.TIME),
+                new ColumnSchema("v", IntType.INT32, false, TsTableColumnCategory.FIELD)));
+
+    TestMetadata metadata =
+        new TestMetadata() {
+          @Override
+          public boolean tableExists(QualifiedObjectName name) {
+            String objectName = name.getObjectName();
+            return objectName.equalsIgnoreCase("time_type_src")
+                || objectName.equalsIgnoreCase("time_type_dst")
+                || super.tableExists(name);
+          }
+
+          @Override
+          public Optional<TableSchema> getTableSchema(
+              SessionInfo session, QualifiedObjectName name) {
+            if (name.getObjectName().equalsIgnoreCase("time_type_src")) {
+              return Optional.of(timeTypeSrc);
+            }
+            if (name.getObjectName().equalsIgnoreCase("time_type_dst")) {
+              return Optional.of(timeTypeDst);
+            }
+            return super.getTableSchema(session, name);
+          }
+        };
+
+    List<String> sqls =
+        Arrays.asList(
+            "INSERT INTO testdb.time_type_dst(time, v) SELECT time, v FROM testdb.time_type_src",
+            "INSERT INTO testdb.time_type_dst(time, v) SELECT tick, v FROM testdb.time_type_src",
+            "INSERT INTO testdb.time_type_dst(time, v) SELECT micro_tick, v FROM testdb.time_type_src");
+    List<Type> expectedTypes =
+        Arrays.asList(TimestampType.TIMESTAMP, IntType.INT32, LongType.INT64);
+
+    String previousPrecision = TimestampPrecisionUtils.TIMESTAMP_PRECISION;
+    boolean previousCheckEnabled =
+        CommonDescriptor.getInstance().getConfig().isTimestampPrecisionCheckEnabled();
+    TimestampPrecisionUtils.TIMESTAMP_PRECISION = "ms";
+    CommonDescriptor.getInstance().getConfig().setTimestampPrecisionCheckEnabled(true);
+    try {
+      for (int i = 0; i < sqls.size(); i++) {
+        String insertSql = sqls.get(i);
+        Type expectedTimeSourceType = expectedTypes.get(i);
+        MPPQueryContext localQueryContext =
+            new MPPQueryContext(insertSql, QUERY_ID, SESSION_INFO, null, null);
+        Analysis localAnalysis = analyzeSQL(insertSql, metadata, localQueryContext);
+        SymbolAllocator symbolAllocator = new SymbolAllocator();
+        LogicalQueryPlan plan =
+            new TableLogicalPlanner(
+                    localQueryContext, metadata, SESSION_INFO, symbolAllocator, DEFAULT_WARNING)
+                .plan(localAnalysis);
+
+        IntoNode plannedInto = (IntoNode) getChildrenNode(plan.getRootNode(), 1);
+        Symbol timeInputSymbol = plannedInto.getNeededInputColumnNames().get(0);
+        assertEquals(
+            expectedTimeSourceType, symbolAllocator.getTypes().getTableModelType(timeInputSymbol));
+
+        DistributedQueryPlan distributedPlan =
+            new TableDistributedPlanner(localAnalysis, symbolAllocator, plan, metadata, null)
+                .plan();
+        int verifiedIntoFragments = 0;
+        for (PlanFragment fragment : distributedPlan.getFragments()) {
+          PlanNode fragmentTree = fragment.getPlanNodeTree();
+          IntoNode distributedInto = findIntoNode(fragmentTree);
+          if (distributedInto != null) {
+            TypeProvider extractedTypes =
+                TableModelTypeProviderExtractor.extractor(
+                    fragmentTree, localQueryContext.getTypeProvider());
+            assertEquals(
+                expectedTimeSourceType,
+                extractedTypes.getTableModelType(
+                    distributedInto.getNeededInputColumnNames().get(0)));
+            verifiedIntoFragments++;
+          }
+        }
+        assertTrue(verifiedIntoFragments > 0);
+
+        if (expectedTimeSourceType == TimestampType.TIMESTAMP
+            || expectedTimeSourceType == LongType.INT64) {
+          Column plainTimeCol =
+              new LongColumn(1, Optional.empty(), new long[] {1_700_000_000_000_000L});
+          Column rleTimeCol =
+              new RunLengthEncodedColumn(
+                  new LongColumn(1, Optional.empty(), new long[] {1_700_000_000_000_000L}), 1);
+          for (Column timeCol : Arrays.asList(plainTimeCol, rleTimeCol)) {
+            TypeProvider typeProvider = new TypeProvider();
+            symbolAllocator
+                .getTypes()
+                .allTableModelTypes()
+                .forEach(typeProvider::putTableModelType);
+
+            List<Symbol> childOutputSymbols = plannedInto.getChild().getOutputSymbols();
+            int timeIdx =
+                childOutputSymbols.indexOf(plannedInto.getNeededInputColumnNames().get(0));
+            int valIdx = childOutputSymbols.indexOf(plannedInto.getNeededInputColumnNames().get(1));
+            Column[] valueColumns = new Column[childOutputSymbols.size()];
+            Arrays.fill(valueColumns, new NullColumn(1));
+            valueColumns[timeIdx] = timeCol;
+            valueColumns[valIdx] = new IntColumn(1, Optional.empty(), new int[] {42});
+            TsBlock inputBlock =
+                new TsBlock(
+                    new LongColumn(1, Optional.empty(), new long[] {1_700_000_000_000_000L}),
+                    valueColumns);
+
+            Operator mockChildOp = mock(Operator.class);
+            when(mockChildOp.hasNextWithTimer()).thenReturn(true);
+            when(mockChildOp.nextWithTimer()).thenReturn(inputBlock);
+
+            PlanNode mockChild = mock(PlanNode.class);
+            when(mockChild.getOutputSymbols()).thenReturn(childOutputSymbols);
+            doReturn(mockChildOp).when(mockChild).accept(any(), any());
+            IntoNode operatorInto =
+                new IntoNode(
+                    plannedInto.getPlanNodeId(),
+                    mockChild,
+                    plannedInto.getDatabase(),
+                    plannedInto.getTable(),
+                    plannedInto.getColumns(),
+                    plannedInto.getNeededInputColumnNames(),
+                    plannedInto.getRowCountSymbol());
+
+            FragmentInstanceContext fragmentContext =
+                FragmentInstanceContext.createFragmentInstanceContext(
+                    new FragmentInstanceId(new PlanFragmentId(QUERY_ID, 0), "0"),
+                    mock(FragmentInstanceStateMachine.class),
+                    mock(MemoryReservationManager.class));
+            LocalExecutionPlanContext executionContext =
+                new LocalExecutionPlanContext(
+                    typeProvider, fragmentContext, (DataNodeQueryContext) null);
+
+            Operator operator =
+                new DataNodeTableOperatorGenerator(metadata)
+                    .visitInto(operatorInto, executionContext);
+            assertTrue(operator instanceof TableIntoOperator);
+
+            // Call next() at most once so buffered rows (< maxRowNumberInStatement) do not trigger
+            // DataNodeInternalClient submission.
+            if (expectedTimeSourceType == TimestampType.TIMESTAMP) {
+              assertNull(operator.next());
+            } else {
+              SemanticException ex = assertThrows(SemanticException.class, operator::next);
+              assertTrue(ex.getMessage(), ex.getMessage().contains("1700000000000000"));
+            }
+            verify(mockChildOp).nextWithTimer();
+          }
+        }
+      }
+    } finally {
+      TimestampPrecisionUtils.TIMESTAMP_PRECISION = previousPrecision;
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setTimestampPrecisionCheckEnabled(previousCheckEnabled);
     }
   }
 

@@ -660,6 +660,121 @@ public class IoTDBInsertQueryIT {
   }
 
   /**
+   * Preserve exact TIMESTAMP-to-TIMESTAMP copies when timestamp precision checking is re-enabled,
+   * while continuing to reject out-of-precision promoted integer constants.
+   */
+  @Test
+  public void testNativeTimestampCopyPreservedWhenPrecisionCheckReEnabled() throws SQLException {
+    try (Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE test");
+      try {
+        statement.execute("CREATE TABLE native_time_src (v INT32 FIELD)");
+        statement.execute("CREATE TABLE native_time_dst (v INT32 FIELD)");
+        statement.execute(
+            "CREATE TABLE native_time_dist_src (device_id STRING TAG, v INT32 FIELD)");
+        statement.execute(
+            "CREATE TABLE native_time_dist_dst (device_id STRING TAG, v INT32 FIELD)");
+        statement.execute("CREATE TABLE native_time_rle_dst (v INT32 FIELD)");
+        statement.execute("CREATE TABLE native_time_rle_reject_dst (v INT32 FIELD)");
+
+        setTimestampPrecisionCheckEnabled(statement, false);
+        statement.execute("INSERT INTO native_time_src (time, v) VALUES (1700000000000000, 42)");
+
+        StringBuilder distInsert =
+            new StringBuilder("INSERT INTO native_time_dist_src (time, device_id, v) VALUES ");
+        int rowIdx = 0;
+        for (int dev = 0; dev < 6; dev++) {
+          for (int i = 0; i < 2; i++) {
+            if (rowIdx > 0) {
+              distInsert.append(',');
+            }
+            long ts = 1_700_000_000_000_000L + dev * 10L + i;
+            distInsert.append(String.format(Locale.ENGLISH, "(%d, 'd%d', %d)", ts, dev, rowIdx));
+            rowIdx++;
+          }
+        }
+        statement.execute(distInsert.toString());
+        statement.execute("FLUSH");
+
+        setTimestampPrecisionCheckEnabled(statement, true);
+
+        // 1. Plain TIMESTAMP -> TIMESTAMP copy succeeds even when precision check is re-enabled.
+        statement.execute("INSERT INTO native_time_dst SELECT time, v FROM native_time_src");
+        try (ResultSet resultSet =
+            statement.executeQuery("SELECT time, v FROM native_time_dst ORDER BY time")) {
+          Assert.assertTrue(resultSet.next());
+          assertEquals(1_700_000_000_000_000L, resultSet.getLong(1));
+          assertEquals(42, resultSet.getInt(2));
+          assertFalse(resultSet.next());
+        }
+
+        // 2. Distributed ExchangeNode copy across devices preserves logical TIMESTAMP type.
+        statement.execute(
+            "INSERT INTO native_time_dist_dst SELECT time, device_id, v FROM native_time_dist_src LIMIT 12");
+        int distCount = 0;
+        try (ResultSet resultSet =
+            statement.executeQuery(
+                "SELECT time, device_id, v FROM native_time_dist_dst ORDER BY time, device_id")) {
+          while (resultSet.next()) {
+            long ts = resultSet.getLong(1);
+            long offset = ts - 1_700_000_000_000_000L;
+            int dev = (int) (offset / 10L);
+            int i = (int) (offset % 10L);
+            assertEquals("d" + dev, resultSet.getString(2));
+            assertEquals(dev * 2 + i, resultSet.getInt(3));
+            distCount++;
+          }
+        }
+        assertEquals(12, distCount);
+
+        // 3. RLE TIMESTAMP constant path succeeds when precision check is enabled.
+        statement.execute(
+            "INSERT INTO native_time_rle_dst SELECT CAST(1700000000000000 AS TIMESTAMP), v FROM native_time_src");
+        try (ResultSet resultSet =
+            statement.executeQuery("SELECT time, v FROM native_time_rle_dst ORDER BY time")) {
+          Assert.assertTrue(resultSet.next());
+          assertEquals(1_700_000_000_000_000L, resultSet.getLong(1));
+          assertEquals(42, resultSet.getInt(2));
+          assertFalse(resultSet.next());
+        }
+
+        // 4. RLE INT64 constant path is still rejected when precision check is enabled.
+        try {
+          statement.execute(
+              "INSERT INTO native_time_rle_reject_dst SELECT 1700000000000000, v FROM native_time_src");
+          fail("Expected out-of-precision INT64 RLE timestamp to be rejected");
+        } catch (Exception e) {
+          Assert.assertTrue(
+              e.getMessage(),
+              e.getMessage().contains("701:") && e.getMessage().contains("1700000000000000"));
+        }
+        try (ResultSet resultSet =
+            statement.executeQuery("SELECT count(*) FROM native_time_rle_reject_dst")) {
+          Assert.assertTrue(resultSet.next());
+          assertEquals(0L, resultSet.getLong(1));
+        }
+      } finally {
+        setTimestampPrecisionCheckEnabled(statement, true);
+      }
+    }
+  }
+
+  private static void setTimestampPrecisionCheckEnabled(Statement statement, boolean enabled)
+      throws SQLException {
+    try {
+      statement.execute(
+          String.format("SET CONFIGURATION timestamp_precision_check_enabled='%s'", enabled));
+    } catch (SQLException e) {
+      // run in IDE will trigger this, ignore it
+      if (e.getMessage() == null
+          || !e.getMessage().contains("Unable to find the configuration file")) {
+        throw e;
+      }
+    }
+  }
+
+  /**
    * Support multiple destination columns (including time) reading one source column across batches.
    */
   @Test

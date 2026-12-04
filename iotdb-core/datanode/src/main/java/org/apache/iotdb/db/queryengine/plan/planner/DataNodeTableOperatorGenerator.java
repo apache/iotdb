@@ -2283,6 +2283,7 @@ public class DataNodeTableOperatorGenerator
     }
 
     ColumnSchema timeColumnOfTargetTable = null;
+    TSDataType timeSourceDataType = null;
     for (int i = 0; i < originColumns.size(); i++) {
       ColumnSchema targetColumn = originColumns.get(i);
       Symbol inputSymbol = originInputColumnNames.get(i);
@@ -2295,6 +2296,9 @@ public class DataNodeTableOperatorGenerator
       if (columnCategory == TIME) {
         if (timeColumnOfTargetTable == null) {
           timeColumnOfTargetTable = targetColumn;
+          timeSourceDataType =
+              InternalTypeManager.getTSDataType(
+                  context.getTypeProvider().getTableModelType(inputSymbol));
         } else {
           throw new SemanticException(
               DataNodeQueryMessages.MULTIPLE_COLUMNS_WITH_TIME_CATEGORY_FOUND);
@@ -2330,7 +2334,8 @@ public class DataNodeTableOperatorGenerator
         true,
         FragmentInstanceManager.getInstance().getIntoOperationExecutor(),
         statementSizePerLine,
-        timeColumnOfTargetTable);
+        timeColumnOfTargetTable,
+        timeSourceDataType);
   }
 
   private boolean[] checkStatisticAndScanOrder(

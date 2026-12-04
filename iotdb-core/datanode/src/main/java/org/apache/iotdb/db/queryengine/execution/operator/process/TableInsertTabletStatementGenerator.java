@@ -53,6 +53,7 @@ public class TableInsertTabletStatementGenerator extends InsertTabletStatementGe
   private final String databaseName;
   private long writtenCount;
   private final int timeColumnIndex;
+  private final TSDataType timeSourceDataType;
   private final TSDataType[] sourceDataTypes;
   private final TsTableColumnCategory[] columnCategories;
   private final SourceColumnToTabletValueWriter[] writers;
@@ -66,7 +67,8 @@ public class TableInsertTabletStatementGenerator extends InsertTabletStatementGe
       List<TsTableColumnCategory> tsTableColumnCategories,
       boolean isAligned,
       int rowLimit,
-      String timeColumnName) {
+      String timeColumnName,
+      TSDataType timeSourceDataType) {
     super(
         targetTable,
         measurementToDataTypeMap.keySet().toArray(new String[0]),
@@ -89,6 +91,7 @@ public class TableInsertTabletStatementGenerator extends InsertTabletStatementGe
     this.sourceDataTypes = inputColumnTypes.toArray(new TSDataType[0]);
     this.columnCategories = tsTableColumnCategories.toArray(new TsTableColumnCategory[0]);
     this.timeColumnIndex = measurementToInputLocationMap.get(timeColumnName).getValueColumnIndex();
+    this.timeSourceDataType = timeSourceDataType;
     this.writers = new SourceColumnToTabletValueWriter[dataTypes.length];
     for (int i = 0; i < dataTypes.length; i++) {
       if (!dataTypes[i].isBinary()) {
@@ -145,19 +148,22 @@ public class TableInsertTabletStatementGenerator extends InsertTabletStatementGe
     if (timeColumn instanceof NullColumn) {
       throw new SemanticException(DataNodeQueryMessages.TIMESTAMP_CANNOT_BE_NULL);
     }
+    boolean shouldCheckPrecision =
+        (timeSourceDataType == TSDataType.INT32 || timeSourceDataType == TSDataType.INT64)
+            && CommonDescriptor.getInstance().getConfig().isTimestampPrecisionCheckEnabled();
     if (timeColumn instanceof RunLengthEncodedColumn) {
       Column value = ((RunLengthEncodedColumn) timeColumn).getValue();
       if (value.isNull(0)) {
         throw new SemanticException(DataNodeQueryMessages.TIMESTAMP_CANNOT_BE_NULL);
       }
       long timestamp = value.getLong(0);
-      TimestampPrecisionUtils.checkTimestampPrecision(timestamp);
+      if (shouldCheckPrecision) {
+        TimestampPrecisionUtils.checkTimestampPrecision(timestamp);
+      }
       Arrays.fill(times, rowCount, rowCount + rowsToProcess, timestamp);
       return;
     }
 
-    boolean checkPrecision =
-        CommonDescriptor.getInstance().getConfig().isTimestampPrecisionCheckEnabled();
     boolean mayHaveNull = timeColumn.mayHaveNull();
     for (int rowOffset = 0; rowOffset < rowsToProcess; rowOffset++) {
       int sourceRowIndex = lastReadIndex + rowOffset;
@@ -165,7 +171,7 @@ public class TableInsertTabletStatementGenerator extends InsertTabletStatementGe
         throw new SemanticException(DataNodeQueryMessages.TIMESTAMP_CANNOT_BE_NULL);
       }
       long timestamp = timeColumn.getLong(sourceRowIndex);
-      if (checkPrecision) {
+      if (shouldCheckPrecision) {
         TimestampPrecisionUtils.checkTimestampPrecision(timestamp);
       }
       times[rowCount + rowOffset] = timestamp;
