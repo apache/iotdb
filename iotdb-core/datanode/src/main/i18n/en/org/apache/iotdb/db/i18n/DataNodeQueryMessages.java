@@ -2787,13 +2787,13 @@ public final class DataNodeQueryMessages {
   public static final String LOADTSFILEANALYZER_CURRENT_DATANODE_IS_READ_ONLY_WILL_TRY_TO_CONVERT_TO_TABLETS_AND =
       "LoadTsFileAnalyzer: Current datanode is read only, will try to convert to tablets and insert later.";
   public static final String LOAD_ANALYSIS_STAGE_ARG_ARG_TSFILES_HAVE_BEEN_ANALYZED_PROGRESS_ARG_PERCENT =
-      "Load - Analysis Stage: {}/{} tsfiles have been analyzed, progress: {}%";
+      "Load - Analysis Stage: {}/{} tsfiles have been analyzed, progress: {}% ({} MB/s, ETA {}s).";
   public static final String LOG_LOAD_ANALYSIS_STAGE_ANALYZING_ARG_TSFILES_ARG_BYTES_IN_TOTAL_066251CF =
       "Load - Analysis Stage: analyzing {} tsfiles ({} bytes in total).";
   public static final String LOG_LOAD_ANALYSIS_STAGE_TSFILE_ARG_ARG_ARG_ANALYZED_IN_ARG_MS_PROGRESS_ARG_PERCENT_318700FB =
       "Load - Analysis Stage: tsfile [{}/{}] {} analyzed in {} ms, progress: {}%.";
-  public static final String LOG_LOAD_ANALYSIS_STAGE_FINISHED_ARG_TSFILES_ARG_BYTES_ANALYZED_IN_ARG_MS_31066597 =
-      "Load - Analysis Stage: finished, {} tsfiles ({} bytes) analyzed in {} ms.";
+  public static final String LOG_LOAD_ANALYSIS_STAGE_FINISHED_ARG_TSFILES_ARG_BYTES_ANALYZED_IN_ARG_MS_ARG_MB_S_0DF2E133 =
+      "Load - Analysis Stage: finished, {} tsfiles ({} bytes) analyzed in {} ms, {} MB/s.";
   public static final String THE_FILE_ARG_IS_NOT_A_VALID_TSFILE_PLEASE_CHECK_THE_INPUT_FILE =
       "The file {} is not a valid tsfile. Please check the input file.";
   public static final String TSFILE_ARG_IS_A_ARG_MODEL_FILE =
@@ -2901,12 +2901,16 @@ public final class DataNodeQueryMessages {
       "Load TsFile {} Successfully, load process [{}/{}]";
   public static final String LOG_LOAD_LOADING_STAGE_LOADING_ARG_TSFILES_ARG_BYTES_IN_TOTAL_0B0317B1 =
       "Load - Loading Stage: loading {} tsfiles ({} bytes in total).";
-  public static final String LOG_LOAD_LOADING_STAGE_ARG_ARG_TSFILES_HAVE_BEEN_LOADED_PROGRESS_ARG_PERCENT_FA6CACB5 =
-      "Load - Loading Stage: {}/{} tsfiles have been loaded, progress: {}%.";
+  public static final String LOG_LOAD_LOADING_STAGE_ARG_ARG_TSFILES_HAVE_BEEN_LOADED_PROGRESS_ARG_ARG_MB_S_ETA_ARGS_5C0CACFE =
+      "Load - Loading Stage: {}/{} tsfiles have been loaded, progress: {}% ({} MB/s, ETA {}s).";
   public static final String LOG_LOAD_LOADING_STAGE_TSFILE_ARG_ARG_ARG_LOADED_IN_ARG_MS_D207F667 =
       "Load - Loading Stage: tsfile [{}/{}] {} loaded in {} ms.";
-  public static final String LOG_LOAD_LOADING_STAGE_FINISHED_ARG_ARG_TSFILES_LOADED_IN_ARG_MS_ARG_FAILED_49B3F59A =
-      "Load - Loading Stage: finished, {}/{} tsfiles loaded in {} ms, {} failed.";
+  public static final String LOG_LOAD_LOADING_STAGE_FINISHED_ARG_ARG_TSFILES_LOADED_IN_ARG_MS_ARG_MB_S_ARG_FAILED_9CBD7E37 =
+      "Load - Loading Stage: finished, {}/{} tsfiles loaded in {} ms, {} MB/s, {} failed.";
+  public static final String LOG_LOAD_LOADING_STAGE_FAILED_TSFILES_BY_REASON_ARG_40D0FAA8 =
+      "Load - Loading Stage: failed tsfiles by reason: {}.";
+  public static final String LOG_REGION_MIGRATION_B31E0BF5 = "Region migration";
+  public static final String LOG_LOAD_FAILED_2F1CD0C3 = "load failed";
   public static final String
       LOG_LOAD_BATCH_FINISHED_DELETING_ARG_SOURCE_TSFILES_AFTER_LOAD_3A9E4F5B =
           "LOAD batch finished, deleting {} source TSFiles after load";

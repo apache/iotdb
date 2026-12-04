@@ -704,7 +704,7 @@ public final class StorageEngineMessages {
   public static final String LOG_COMMITTING_LOAD_TSFILE_ARG_LOADING_PREPARED_RESOURCES_INTO_DATAREGION_EA1D6335 =
       "正在提交 LOAD TsFile {}：将已准备资源加载到 DataRegion。";
   public static final String LOG_STAGED_PIECE_ARG_OF_LOAD_TASK_ARG_ARG_BYTES_8F1C2D7F =
-      "LOAD 任务 {} 的 piece {} 已写入暂存（{} 字节）。";
+      "LOAD 任务的 piece {}（任务 {}）已写入暂存（{} 字节）。";
   public static final String LOG_LOAD_SPLIT_STAGE_SPLITTING_TSFILE_ARG_ARG_BYTES_651D7C32 =
       "加载 - 拆分阶段：开始拆分 TsFile {}（{} 字节）。";
   public static final String LOG_LOAD_SPLIT_STAGE_TSFILE_ARG_PARSED_ARG_ARG_BYTES_PROGRESS_ARG_PERCENT_3469A493 =

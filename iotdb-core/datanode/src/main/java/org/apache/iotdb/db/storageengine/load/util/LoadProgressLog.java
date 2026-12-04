@@ -101,4 +101,23 @@ public final class LoadProgressLog {
     }
     return String.format(Locale.ROOT, "%.2f", done * 100.0D / total);
   }
+
+  /** The average throughput of the stage in MB/s, or {@code 0.00} before any work has finished. */
+  public static String formatMegaBytesPerSecond(final long doneBytes, final long elapsedNanos) {
+    if (doneBytes <= 0L || elapsedNanos <= 0L) {
+      return "0.00";
+    }
+    final double bytesPerSecond = doneBytes * 1_000_000_000.0D / elapsedNanos;
+    return String.format(Locale.ROOT, "%.2f", bytesPerSecond / (1024.0D * 1024.0D));
+  }
+
+  /** The estimated seconds left for the stage, or 0 when it is finished or cannot be estimated. */
+  public static long estimateRemainingSeconds(
+      final long totalBytes, final long doneBytes, final long elapsedNanos) {
+    if (doneBytes <= 0L || elapsedNanos <= 0L || doneBytes >= totalBytes) {
+      return 0L;
+    }
+    final double bytesPerSecond = doneBytes * 1_000_000_000.0D / elapsedNanos;
+    return (long) Math.ceil((totalBytes - doneBytes) / bytesPerSecond);
+  }
 }
