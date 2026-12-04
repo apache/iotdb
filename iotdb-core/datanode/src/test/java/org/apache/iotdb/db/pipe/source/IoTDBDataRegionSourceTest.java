@@ -21,6 +21,8 @@ package org.apache.iotdb.db.pipe.source;
 
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.db.pipe.source.dataregion.IoTDBDataRegionSource;
+import org.apache.iotdb.db.pipe.source.dataregion.historical.PipeHistoricalDataRegionTsFileSource;
+import org.apache.iotdb.db.pipe.source.dataregion.realtime.PipeRealtimeDataRegionSource;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameterValidator;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.pipe.api.exception.PipeParameterNotValidException;
@@ -29,7 +31,10 @@ import org.junit.Assert;
 import org.junit.Ignore;
 import org.junit.Test;
 
+import java.lang.reflect.Field;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.Map;
 
 public class IoTDBDataRegionSourceTest {
   @Test
@@ -52,6 +57,86 @@ public class IoTDBDataRegionSourceTest {
     } catch (final Exception e) {
       Assert.fail();
     }
+  }
+
+  @Test
+  public void testGlobalLooseRangeBooleanAndStageOverrides() throws Exception {
+    assertLooseRange(
+        Collections.singletonMap(
+            PipeSourceConstant.SOURCE_LOOSE_RANGE_KEY, Boolean.FALSE.toString()),
+        false,
+        false,
+        false,
+        false);
+    assertLooseRange(
+        Collections.singletonMap(PipeSourceConstant.SOURCE_LOOSE_RANGE_KEY, " TrUe "),
+        true,
+        true,
+        true,
+        true);
+    assertLooseRange(
+        Collections.singletonMap(PipeSourceConstant.EXTRACTOR_LOOSE_RANGE_KEY, "TRUE"),
+        true,
+        true,
+        true,
+        true);
+    assertLooseRange(
+        attributes(
+            PipeSourceConstant.SOURCE_LOOSE_RANGE_KEY,
+            "true",
+            PipeSourceConstant.SOURCE_HISTORY_LOOSE_RANGE_KEY,
+            "time",
+            PipeSourceConstant.SOURCE_REALTIME_LOOSE_RANGE_KEY,
+            "path"),
+        true,
+        false,
+        false,
+        true);
+  }
+
+  private static void assertLooseRange(
+      final Map<String, String> attributes,
+      final boolean historicalTime,
+      final boolean historicalPath,
+      final boolean realtimeTime,
+      final boolean realtimePath)
+      throws Exception {
+    try (final IoTDBDataRegionSource source = new IoTDBDataRegionSource()) {
+      source.validate(new PipeParameterValidator(new PipeParameters(attributes)));
+
+      final Object historicalSource =
+          readField(IoTDBDataRegionSource.class, source, "historicalExtractor");
+      final Object realtimeSource =
+          readField(IoTDBDataRegionSource.class, source, "realtimeExtractor");
+      Assert.assertEquals(
+          historicalTime,
+          readField(
+              PipeHistoricalDataRegionTsFileSource.class, historicalSource, "sloppyTimeRange"));
+      Assert.assertEquals(
+          historicalPath,
+          readField(PipeHistoricalDataRegionTsFileSource.class, historicalSource, "sloppyPattern"));
+      Assert.assertEquals(
+          realtimeTime,
+          readField(PipeRealtimeDataRegionSource.class, realtimeSource, "sloppyTimeRange"));
+      Assert.assertEquals(
+          realtimePath,
+          readField(PipeRealtimeDataRegionSource.class, realtimeSource, "sloppyPattern"));
+    }
+  }
+
+  private static Map<String, String> attributes(final String... entries) {
+    final Map<String, String> attributes = new HashMap<>();
+    for (int index = 0; index < entries.length; index += 2) {
+      attributes.put(entries[index], entries[index + 1]);
+    }
+    return attributes;
+  }
+
+  private static Object readField(final Class<?> type, final Object target, final String name)
+      throws ReflectiveOperationException {
+    final Field field = type.getDeclaredField(name);
+    field.setAccessible(true);
+    return field.get(target);
   }
 
   @Test
