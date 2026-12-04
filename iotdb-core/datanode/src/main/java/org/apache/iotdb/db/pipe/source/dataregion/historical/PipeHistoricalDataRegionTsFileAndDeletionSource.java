@@ -126,6 +126,8 @@ import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.S
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_MODE_STRICT_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_MODS_ENABLE_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_MODS_KEY;
+import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_SKIP_ON_FAILED_CLOSE_DEFAULT_VALUE;
+import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_SKIP_ON_FAILED_CLOSE_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_START_TIME_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_TSFILE_PARSER_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_TSFILE_PARSER_PRE_ALLOCATED_MEMORY_KEY;
@@ -168,6 +170,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
   private boolean shouldExtractInsertion;
   private boolean shouldExtractDeletion;
   private boolean shouldTransferModFile; // Whether to transfer mods
+  private boolean skipOnFailedClose = SOURCE_SKIP_ON_FAILED_CLOSE_DEFAULT_VALUE;
   private String tsFileParser;
   // The parser memory that every event of this pipe carries, see
   // source.tsfile.parser.pre-allocated-memory
@@ -348,6 +351,10 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
       throws IllegalPathException {
     shouldExtractInsertion = listeningOptionPair.getLeft();
     shouldExtractDeletion = listeningOptionPair.getRight();
+    skipOnFailedClose =
+        parameters.getBooleanOrDefault(
+            Arrays.asList(SOURCE_SKIP_ON_FAILED_CLOSE_KEY),
+            SOURCE_SKIP_ON_FAILED_CLOSE_DEFAULT_VALUE);
     shouldOrderHistoricalTsFileByQueryPriority =
         parameters.getBooleanOrDefault(
             Arrays.asList(
@@ -1691,25 +1698,27 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
   PipeTsFileInsertionEvent createTsFileInsertionEvent(final TsFileResource resource) {
     final PipeTsFileInsertionEvent event =
         new PipeTsFileInsertionEvent(
-            isModelDetected ? isTableModel : null,
-            resource.getDatabaseName(),
-            resource,
-            null,
-            shouldTransferModFile,
-            false,
-            true,
-            filteredTsFileResources2TableNames.get(resource),
-            pipeName,
-            creationTime,
-            pipeTaskMeta,
-            treePattern,
-            tablePattern,
-            userId,
-            userName,
-            cliHostname,
-            skipIfNoPrivileges,
-            historicalDataExtractionStartTime,
-            historicalDataExtractionEndTime);
+                isModelDetected ? isTableModel : null,
+                resource.getDatabaseName(),
+                resource,
+                null,
+                shouldTransferModFile,
+                false,
+                true,
+                filteredTsFileResources2TableNames.get(resource),
+                pipeName,
+                creationTime,
+                pipeTaskMeta,
+                treePattern,
+                tablePattern,
+                userId,
+                userName,
+                cliHostname,
+                skipIfNoPrivileges,
+                historicalDataExtractionStartTime,
+                historicalDataExtractionEndTime)
+            .setSkipOnFailedClose(
+                skipOnFailedClose && !pipeName.startsWith(PipeStaticMeta.CONSENSUS_PIPE_PREFIX));
     event.setTsFileParser(tsFileParser);
     event.setTsFileParserPreAllocatedMemorySizeInBytes(tsFileParserPreAllocatedMemorySizeInBytes);
     return event;

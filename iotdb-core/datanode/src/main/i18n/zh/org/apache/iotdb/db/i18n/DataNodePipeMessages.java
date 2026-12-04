@@ -2975,6 +2975,15 @@ public final class DataNodePipeMessages {
           "通过创建硬链接固化 TsFile %s 失败，且该 TsFile 尚未关闭，无法改为拷贝";
   public static final String EXCEPTION_DELETION_RESOURCE_MANAGER_FOR_DATAREGION_ARG_IS_CLOSED_OR_DELETED_951C0622 =
       "DataRegion %s 的删除资源管理器已关闭或已删除。";
+  public static final String
+      LOG_TSFILE_CLOSE_FAILED_RETAINING_PIPE_HARDLINK_FOR_MANUAL_INTERVENTION_ARG_3196C2CC =
+          "TsFile 封口失败，已保留 Pipe 硬链接文件以供人工处理：{}";
+  public static final String
+      LOG_FAILED_TO_CREATE_THE_MANUAL_INTERVENTION_MARKER_FOR_PIPE_TSFILE_HARDLINK_ARG_636392CC =
+          "创建 Pipe TsFile 硬链接的人工处理标记失败：{}";
+  public static final String
+      EXCEPTION_FAILED_TO_SYNC_DIRECTORY_METADATA_FOR_ARG_WINDOWS_ERROR_ARG_9BBEA82F =
+          "同步目录 %s 的元数据失败（Windows 错误代码 %d）。";
   public static final String LOG_DELETION_PERSIST_ARG_TIMED_OUT_WAITING_FOR_ARG_DELETIONS_TO_FLUSH_BEFORE_SHUTDOWN_52469B0D =
       "Deletion persist-{}：关闭前等待 {} 条删除记录持久化超时。";
 

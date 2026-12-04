@@ -196,6 +196,7 @@ public class TsFileResource implements PersistentResource, Cloneable {
   private volatile long tsFileSize = -1L;
 
   private TsFileProcessor processor;
+  private volatile Throwable closeFailure;
 
   /**
    * Chunk metadata list of unsealed tsfile. Only be set in a temporal TsFileResource in a read
@@ -816,6 +817,14 @@ public class TsFileResource implements PersistentResource, Cloneable {
 
   public boolean isClosed() {
     return getStatus() != TsFileResourceStatus.UNCLOSED;
+  }
+
+  public void markCloseFailed(final Throwable failure) {
+    closeFailure = failure;
+  }
+
+  public Throwable getCloseFailure() {
+    return closeFailure;
   }
 
   public void close() throws IOException {
