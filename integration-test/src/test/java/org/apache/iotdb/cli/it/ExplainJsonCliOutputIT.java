@@ -22,6 +22,7 @@ package org.apache.iotdb.cli.it;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
+import org.apache.iotdb.itbase.env.BaseEnv;
 
 import org.apache.ratis.thirdparty.com.google.gson.JsonParser;
 import org.junit.AfterClass;
@@ -34,8 +35,11 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -81,6 +85,57 @@ public class ExplainJsonCliOutputIT extends AbstractScriptIT {
     } else {
       testOnUnix();
     }
+  }
+
+  @Test
+  public void testServerMessageIsAppendedToSuccessMessage() throws Exception {
+    String database = "test_cli_server_message_" + UUID.randomUUID().toString().replace("-", "");
+    try (Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+        Statement statement = connection.createStatement()) {
+      statement.execute("CREATE DATABASE " + database);
+      statement.execute(
+          "CREATE TABLE " + database + ".drop_target (device STRING TAG, reading INT32 FIELD)");
+      statement.execute(
+          "INSERT INTO " + database + ".drop_target(time, device, reading) VALUES (1, 'd1', 1)");
+      statement.execute("FLUSH");
+    }
+
+    String dropTableSql = "DROP TABLE " + database + ".drop_target";
+    ProcessBuilder builder;
+    if (System.getProperty("os.name").toLowerCase().startsWith("windows")) {
+      builder =
+          new ProcessBuilder(
+              "cmd.exe",
+              "/c",
+              sbinPath + File.separator + "windows" + File.separator + "start-cli.bat",
+              "-h",
+              ip,
+              "-p",
+              port,
+              "-sql_dialect",
+              "table",
+              "-e",
+              dropTableSql,
+              "&",
+              "exit",
+              "%^errorlevel%");
+    } else {
+      builder =
+          new ProcessBuilder(
+              "bash",
+              sbinPath + File.separator + "start-cli.sh",
+              "-h",
+              ip,
+              "-p",
+              port,
+              "-sql_dialect",
+              "table",
+              "-e",
+              "\"" + dropTableSql + "\"");
+    }
+    builder.environment().put("IOTDB_HOME", homePath);
+    testOutput(
+        builder, new String[] {"The statement is executed successfully. Table deletion task"}, 0);
   }
 
   @Override
