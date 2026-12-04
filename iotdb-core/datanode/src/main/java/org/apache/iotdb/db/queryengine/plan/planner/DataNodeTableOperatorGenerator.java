@@ -70,6 +70,7 @@ import org.apache.iotdb.db.queryengine.execution.exchange.sink.DownStreamChannel
 import org.apache.iotdb.db.queryengine.execution.exchange.sink.ISinkHandle;
 import org.apache.iotdb.db.queryengine.execution.exchange.sink.ShuffleSinkHandle;
 import org.apache.iotdb.db.queryengine.execution.exchange.source.ISourceHandle;
+import org.apache.iotdb.db.queryengine.execution.fragment.DataNodeQueryContext;
 import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceManager;
 import org.apache.iotdb.db.queryengine.execution.operator.EmptyDataOperator;
 import org.apache.iotdb.db.queryengine.execution.operator.ExplainAnalyzeOperator;
@@ -171,7 +172,7 @@ import org.apache.tsfile.utils.TsPrimitiveType;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 import java.io.File;
 import java.io.IOException;
@@ -1317,7 +1318,7 @@ public class DataNodeTableOperatorGenerator
   }
 
   private SeriesScanOptions.Builder getSeriesScanOptionsBuilder(
-      LocalExecutionPlanContext context, @NotNull Expression timePredicate) {
+      LocalExecutionPlanContext context, @Nonnull Expression timePredicate) {
     SeriesScanOptions.Builder scanOptionsBuilder = new SeriesScanOptions.Builder();
 
     Filter timeFilter =
@@ -1952,12 +1953,22 @@ public class DataNodeTableOperatorGenerator
               for (int j = 1; j < updateColumns.length; j++) {
                 updateColumns[j] = parameter.getMeasurementColumnNames().get(j - 1);
               }
-              TableDeviceSchemaCache.getInstance()
-                  .initOrInvalidateLastCache(
-                      node.getQualifiedObjectName().getDatabaseName(),
-                      deviceEntry.getDeviceID(),
-                      updateColumns,
-                      false);
+              final String databaseName = node.getQualifiedObjectName().getDatabaseName();
+              final DataNodeQueryContext queryContext = context.dataNodeQueryContext;
+              if (TableDeviceSchemaCache.getInstance()
+                  .isLastCacheEnabled(databaseName, deviceEntry.getDeviceID().getTableName())) {
+                final Runnable declaration =
+                    () ->
+                        TableDeviceSchemaCache.getInstance()
+                            .declareLastCache(
+                                databaseName, deviceEntry.getDeviceID(), updateColumns, true);
+                if (queryContext == null) {
+                  declaration.run();
+                } else {
+                  queryContext.registerDeviceAndDeclareLastCache(
+                      databaseName, deviceEntry.getDeviceID(), declaration);
+                }
+              }
             } else {
               hitCachesIndexes.add(i);
               lastRowCacheResults.add(lastByResult.get());
@@ -2046,14 +2057,28 @@ public class DataNodeTableOperatorGenerator
               unCachedDeviceEntries.add(deviceEntry);
               addUncachedDeviceToContext(node, context, deviceEntry);
 
-              TableDeviceSchemaCache.getInstance()
-                  .initOrInvalidateLastCache(
-                      node.getQualifiedObjectName().getDatabaseName(),
-                      deviceEntry.getDeviceID(),
-                      needInitTime || node.getGroupingKeys().isEmpty()
-                          ? targetColumns
-                          : Arrays.copyOfRange(targetColumns, 0, targetColumns.length - 1),
-                      false);
+              final String databaseName = node.getQualifiedObjectName().getDatabaseName();
+              final DataNodeQueryContext queryContext = context.dataNodeQueryContext;
+              if (TableDeviceSchemaCache.getInstance()
+                  .isLastCacheEnabled(databaseName, deviceEntry.getDeviceID().getTableName())) {
+                final Runnable declaration =
+                    () ->
+                        TableDeviceSchemaCache.getInstance()
+                            .declareLastCache(
+                                databaseName,
+                                deviceEntry.getDeviceID(),
+                                needInitTime || node.getGroupingKeys().isEmpty()
+                                    ? targetColumns
+                                    : Arrays.copyOfRange(
+                                        targetColumns, 0, targetColumns.length - 1),
+                                true);
+                if (queryContext == null) {
+                  declaration.run();
+                } else {
+                  queryContext.registerDeviceAndDeclareLastCache(
+                      databaseName, deviceEntry.getDeviceID(), declaration);
+                }
+              }
             } else {
               hitCachesIndexes.add(i);
               lastValuesCacheResults.add(lastResult);

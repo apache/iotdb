@@ -108,6 +108,11 @@ public class DecimalLiteral extends Literal {
   }
 
   @Override
+  public String getLiteralTypeName() {
+    return "DECIMAL";
+  }
+
+  @Override
   public long ramBytesUsed() {
     return INSTANCE_SIZE
         + AstMemoryEstimationHelper.getEstimatedSizeOfNodeLocation(getLocationInternal())

@@ -153,6 +153,10 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
   private Set<String> tableNames;
   private String tsFileDedupScopeID;
   private String tsFileParser;
+  // The memory that the parser of this pipe pre-allocates for the chunks of a chunk group, carried
+  // by the event so that the parse, which may start long after the source customized the pipe,
+  // still reserves what the pipe asked for
+  private long tsFileParserPreAllocatedMemorySizeInBytes;
   // False when generated tablet events should wait for an external progress report.
   private volatile boolean shouldReportGeneratedEventsOnCommit = true;
 
@@ -375,8 +379,8 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
       return true;
     }
 
-    if (isTsFileSealed) {
-      return !resource.isEmpty();
+    if (isTsFileSealed && !resource.isEmpty()) {
+      return true;
     }
 
     if (!isClosed.get()) {
@@ -630,7 +634,7 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
    * memTable becomes immutable.
    */
   public ProgressIndex forceGetProgressIndex() {
-    if (resource.isEmpty()) {
+    if (resource.isClosed() && resource.isEmpty()) {
       LOGGER.warn(
           DataNodePipeMessages.SKIPPING_TEMPORARY_TSFILE_S_PROGRESSINDEX_WILL_REPORT, tsFile);
       return MinimumProgressIndex.INSTANCE;
@@ -812,6 +816,15 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
     this.tsFileParser = tsFileParser;
   }
 
+  public long getTsFileParserPreAllocatedMemorySizeInBytes() {
+    return tsFileParserPreAllocatedMemorySizeInBytes;
+  }
+
+  public void setTsFileParserPreAllocatedMemorySizeInBytes(
+      final long tsFileParserPreAllocatedMemorySizeInBytes) {
+    this.tsFileParserPreAllocatedMemorySizeInBytes = tsFileParserPreAllocatedMemorySizeInBytes;
+  }
+
   @Override
   public PipeTsFileInsertionEvent shallowCopySelfAndBindPipeTaskMetaForProgressReport(
       final String pipeName,
@@ -850,6 +863,8 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
             .bindTsFileDedupScopeID(tsFileDedupScopeID)
             .setShouldReportGeneratedEventsOnCommit(shouldReportGeneratedEventsOnCommit);
     copiedEvent.setTsFileParser(tsFileParser);
+    copiedEvent.setTsFileParserPreAllocatedMemorySizeInBytes(
+        tsFileParserPreAllocatedMemorySizeInBytes);
     return copiedEvent;
   }
 

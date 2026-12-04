@@ -90,19 +90,14 @@ class InferenceManager:
         Returns:
             TSStatus: The status of the load model operation.
         """
-        devices_to_be_processed: list[torch.device] = []
-        devices_not_to_be_processed: list[torch.device] = []
-        for device_id in device_id_list:
-            if self._pool_controller.has_request_pools(
-                model_id=existing_model_id, device_id=device_id
-            ):
-                devices_not_to_be_processed.append(device_id)
-            else:
-                devices_to_be_processed.append(device_id)
-        if len(devices_to_be_processed) > 0:
-            self._pool_controller.load_model(
-                model_id=existing_model_id, device_id_list=devices_to_be_processed
-            )
+        # Deciding which devices need the load and queueing it is one step in the controller, so
+        # that a concurrent UNLOAD MODEL is ordered entirely before or after this request.
+        devices_to_be_processed = self._pool_controller.request_load(
+            existing_model_id, device_id_list
+        )
+        devices_not_to_be_processed = [
+            d for d in device_id_list if d not in devices_to_be_processed
+        ]
         logger.info(
             f"[Inference] Start loading model [{existing_model_id}] to devices [{devices_to_be_processed}], skipped devices [{devices_not_to_be_processed}] cause they have already loaded this model."
         )
@@ -114,19 +109,14 @@ class InferenceManager:
     def unload_model(
         self, model_id: str, device_id_list: list[torch.device]
     ) -> TSStatus:
-        devices_to_be_processed = []
-        devices_not_to_be_processed = []
-        for device_id in device_id_list:
-            if self._pool_controller.has_request_pools(
-                model_id=model_id, device_id=device_id
-            ):
-                devices_to_be_processed.append(device_id)
-            else:
-                devices_not_to_be_processed.append(device_id)
-        if len(devices_to_be_processed) > 0:
-            self._pool_controller.unload_model(
-                model_id=model_id, device_id_list=device_id_list
-            )
+        # As for loads: deciding and queueing are one step in the controller. A load still
+        # pending counts as loaded, and the unload follows it.
+        devices_to_be_processed = self._pool_controller.request_unload(
+            model_id, device_id_list
+        )
+        devices_not_to_be_processed = [
+            d for d in device_id_list if d not in devices_to_be_processed
+        ]
         logger.info(
             f"[Inference] Start unloading model [{model_id}] from devices [{devices_to_be_processed}], skipped devices [{devices_not_to_be_processed}] cause they haven't loaded this model."
         )
@@ -217,6 +207,21 @@ class InferenceManager:
             resp_list.append(resp)
         return resp_list
 
+    def _max_output_length(self, model_id: str) -> int:
+        """AINode's output_length limit, lowered to the model's own limit if it has one.
+
+        The check runs before a request reaches an inference pool, where a failing
+        request would stop the pool.
+        """
+        max_output_length = (
+            AINodeDescriptor().get_config().get_ain_inference_max_output_length()
+        )
+        if self._model_manager.is_model_registered(model_id):
+            model_limit = self._model_manager.get_model_info(model_id).max_output_length
+            if model_limit is not None:
+                max_output_length = min(max_output_length, model_limit)
+        return max_output_length
+
     def _run_forecast(
         self,
         req,
@@ -232,17 +237,10 @@ class InferenceManager:
 
             inference_attrs = extract_attrs(req)
             output_length = int(inference_attrs.get("output_length", 96))
-            if (
-                output_length
-                > AINodeDescriptor().get_config().get_ain_inference_max_output_length()
-            ):
+            max_output_length = self._max_output_length(model_id)
+            if not 1 <= output_length <= max_output_length:
                 raise NumericalRangeException(
-                    "output_length",
-                    output_length,
-                    1,
-                    AINodeDescriptor()
-                    .get_config()
-                    .get_ain_inference_max_output_length(),
+                    "output_length", output_length, 1, max_output_length
                 )
 
             model_inputs: list[dict[str, torch.Tensor | dict[str, torch.Tensor]]] = [

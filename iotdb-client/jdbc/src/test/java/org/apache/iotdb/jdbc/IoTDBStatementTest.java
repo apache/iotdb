@@ -164,6 +164,27 @@ public class IoTDBStatementTest {
     }
   }
 
+  @Test
+  public void executeCapturesAndClearsServerStatementMessage() throws Exception {
+    String message = "Table deletion task 123 has been submitted for asynchronous execution.";
+    TSExecuteStatementResp responseWithMessage =
+        new TSExecuteStatementResp()
+            .setStatus(
+                new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()).setMessage(message));
+    TSExecuteStatementResp responseWithoutMessage =
+        new TSExecuteStatementResp()
+            .setStatus(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()));
+    when(client.executeStatementV2(any(TSExecuteStatementReq.class)))
+        .thenReturn(responseWithMessage, responseWithoutMessage);
+    IoTDBStatement statement = new IoTDBStatement(connection, client, sessionId, zoneID, 0, 1L);
+
+    assertFalse(statement.execute("DROP TABLE test_table"));
+    verify(connection).setLastStatementMessage(message);
+
+    assertFalse(statement.execute("DROP TABLE another_table"));
+    verify(connection).setLastStatementMessage(null);
+  }
+
   @Test(expected = SQLException.class)
   public void testSetQueryTimeoutRejectsNegativeValue() throws SQLException {
     IoTDBStatement statement = new IoTDBStatement(connection, client, sessionId, zoneID);

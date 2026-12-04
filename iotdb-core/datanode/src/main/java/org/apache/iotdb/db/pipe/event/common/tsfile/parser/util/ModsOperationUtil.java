@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util;
 
 import org.apache.iotdb.commons.exception.IllegalPathException;
+import org.apache.iotdb.commons.path.AlignedPath;
 import org.apache.iotdb.commons.path.PatternTreeMap;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.CompactionPathUtils;
@@ -34,6 +35,7 @@ import org.apache.tsfile.file.metadata.IDeviceID;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
@@ -131,7 +133,14 @@ public class ModsOperationUtil {
       PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
       boolean isTableModel) {
 
-    List<ModsInfo> modsInfos = new ArrayList<>(measurements.size());
+    final List<ModsInfo> modsInfos = new ArrayList<>(measurements.size());
+    if (modifications == null || modifications.isEmpty()) {
+      // No modifications: every column gets an empty one, without building a path per column
+      for (int i = 0; i < measurements.size(); ++i) {
+        modsInfos.add(new ModsInfo(Collections.emptyList(), 0));
+      }
+      return modsInfos;
+    }
 
     for (final String measurement : measurements) {
       final List<ModEntry> mods =
@@ -158,10 +167,45 @@ public class ModsOperationUtil {
         filteredMods = mods;
       }
       // Store sorted mods and start index
-      modsInfos.add(new ModsInfo(ModificationUtils.sortAndMerge(filteredMods), 0));
+      modsInfos.add(new ModsInfo(sortAndMergeByTime(filteredMods), 0));
     }
 
     return modsInfos;
+  }
+
+  /**
+   * Initialize the mods of the time column of a device, which are the deletions that are not
+   * restricted to some measurements and thus delete the rows as a whole. The parser drops the rows
+   * deleted like this, exactly like a query on the TsFile, which applies those mods to the time
+   * column and filters the rows by the time column, does not return them either.
+   *
+   * @param deviceID device ID
+   * @param modifications modification records
+   * @param isTableModel whether the device belongs to table model
+   * @return mods information of the time column, whose mods list is empty if no row is deleted
+   */
+  public static ModsInfo initializeTimeMods(
+      final IDeviceID deviceID,
+      final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
+      final boolean isTableModel) {
+    if (modifications == null || modifications.isEmpty()) {
+      return new ModsInfo(Collections.emptyList(), 0);
+    }
+
+    final List<ModEntry> mods =
+        getOverlappedMods(deviceID, AlignedPath.VECTOR_PLACEHOLDER, modifications, isTableModel);
+    if (mods == null || mods.isEmpty()) {
+      return new ModsInfo(Collections.emptyList(), 0);
+    }
+
+    // A modification that is restricted to some measurements only deletes cells of the rows, so
+    // only the modifications that affect every measurement are kept for the time column
+    final List<ModEntry> filteredMods =
+        mods.stream()
+            .filter(modification -> modification.affectsAll(deviceID))
+            .collect(Collectors.toList());
+    return new ModsInfo(
+        filteredMods.isEmpty() ? Collections.emptyList() : sortAndMergeByTime(filteredMods), 0);
   }
 
   private static List<ModEntry> getOverlappedMods(
@@ -257,6 +301,33 @@ public class ModsOperationUtil {
    *
    * @param modsInfo mods information to update
    */
+  /**
+   * Sorts the modifications that were filtered for one cell by time and merges the ranges that
+   * overlap or touch. {@link ModificationUtils#sortAndMerge} keeps the ranges apart when their
+   * predicates differ, which leaves the maximum of the ranges non-monotonic, while the binary
+   * search of {@link ModsInfo} relies on it. Once filtered, every entry deletes the same cell, so
+   * the predicate does not need to be compared.
+   */
+  private static List<ModEntry> sortAndMergeByTime(final List<ModEntry> modifications) {
+    if (modifications.size() <= 1) {
+      return modifications;
+    }
+    modifications.sort(Comparator.comparing(ModEntry::getTimeRange));
+    final List<ModEntry> merged = new ArrayList<>(modifications.size());
+    ModEntry current = modifications.get(0).clone();
+    for (int i = 1; i < modifications.size(); ++i) {
+      final ModEntry next = modifications.get(i);
+      if (ModificationUtils.canMerge(current.getTimeRange(), next.getTimeRange())) {
+        current.getTimeRange().merge(next.getTimeRange());
+      } else {
+        merged.add(current);
+        current = next.clone();
+      }
+    }
+    merged.add(current);
+    return merged;
+  }
+
   private static void clearModsAndReset(ModsInfo modsInfo) {
     modsInfo.setMods(Collections.emptyList());
     modsInfo.setCurrentIndex(0);

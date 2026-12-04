@@ -88,7 +88,7 @@ public class IoTDBTableAggregationQueryWithNetworkPartitionIT {
         .setTimePartitionInterval(testTimePartitionInterval)
         .setDefaultDataRegionGroupNumPerDatabase(testDataRegionGroupPerDatabase)
         .setEnableTopologyProbing(true);
-    EnvFactory.getEnv().initClusterEnvironment(1, 3);
+    EnvFactory.getEnv().initClusterEnvironment(1, 3, 60);
     prepareTableData(createSqls);
     waitTsFilesOnDataNodes();
   }

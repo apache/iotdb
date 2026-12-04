@@ -28,6 +28,7 @@ import org.apache.iotdb.consensus.common.DataSet;
 import org.apache.tsfile.enums.TSDataType;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -44,9 +45,11 @@ public class DescTableResp implements DataSet {
       final Set<String> preDeletedColumns,
       final Map<String, TSDataType> preAlteredColumns) {
     this.status = status;
-    this.table = table;
-    this.preDeletedColumns = preDeletedColumns;
-    this.preAlteredColumns = preAlteredColumns;
+    this.table = Objects.isNull(table) ? null : new TsTable(table);
+    this.preDeletedColumns =
+        Objects.isNull(preDeletedColumns) ? null : new HashSet<>(preDeletedColumns);
+    this.preAlteredColumns =
+        Objects.isNull(preAlteredColumns) ? null : new HashMap<>(preAlteredColumns);
   }
 
   public TDescTableResp convertToTDescTableResp() {

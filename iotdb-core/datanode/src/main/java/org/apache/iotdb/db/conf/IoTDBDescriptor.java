@@ -95,6 +95,7 @@ import java.nio.file.FileStore;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.ServiceLoader;
@@ -1192,6 +1193,30 @@ public class IoTDBDescriptor {
             properties.getProperty(
                 "schema_thread_count", Integer.toString(conf.getSchemaThreadCount()))));
 
+    // Sending policy is a startup setting. Decoding is always available for in-flight requests.
+    String compression = properties.getProperty("data_region_iot_log_compression", "NONE").trim();
+    try {
+      String normalizedCompression = compression.toUpperCase(Locale.ROOT);
+      switch (normalizedCompression) {
+        case "NONE":
+          conf.setIotLogCompressionType(CompressionType.UNCOMPRESSED);
+          break;
+        case "LZ4":
+        case "SNAPPY":
+        case "ZSTD":
+          conf.setIotLogCompressionType(CompressionType.valueOf(normalizedCompression));
+          break;
+        default:
+          throw new IllegalArgumentException();
+      }
+    } catch (IllegalArgumentException e) {
+      throw new IOException(
+          String.format(
+              DataNodeMiscMessages
+                  .EXCEPTION_INVALID_IOTCONSENSUS_LOG_COMPRESSION_CODEC_ARG_2B9C27F7,
+              compression),
+          e);
+    }
     loadIoTConsensusProps(properties);
     loadIoTConsensusV2Props(properties);
 
@@ -2186,11 +2211,15 @@ public class IoTDBDescriptor {
     }
   }
 
-  private String[][] parseDataDirs(String dataDirs) {
+  public static String[][] parseDataDirs(String dataDirs) {
     String[] tiers = dataDirs.split(IoTDBConstant.TIER_SEPARATOR);
     String[][] tierDataDirs = new String[tiers.length][];
     for (int i = 0; i < tiers.length; ++i) {
-      tierDataDirs[i] = tiers[i].split(",");
+      // keep the last empty string if the last tier is empty, so use split(",", -1)
+      // String[] tiers = "hot,;cold".split(";", -1); // ["hot,", "cold"]
+      // String[] firstTier = tiers[0].split(",", -1); // ["hot", ""]
+      // empty string means using IOTDB_HOME
+      tierDataDirs[i] = tiers[i].split(",", -1);
       for (int j = 0; j < tierDataDirs[i].length; j++) {
         tierDataDirs[i][j] = tierDataDirs[i][j].trim();
       }

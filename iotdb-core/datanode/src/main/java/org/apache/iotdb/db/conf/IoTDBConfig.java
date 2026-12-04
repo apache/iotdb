@@ -1130,6 +1130,7 @@ public class IoTDBConfig implements DefaultEncodingProvider {
   // IoTConsensus Config
   private int maxLogEntriesNumPerBatch = 1024;
   private int maxSizePerBatch = 16 * 1024 * 1024;
+  private CompressionType iotLogCompressionType = CompressionType.UNCOMPRESSED;
   private int maxPendingBatchesNum = 5;
   private double maxMemoryRatioForQueue = 0.6;
   private long regionMigrationSpeedLimitBytesPerSecond = 48 * 1024 * 1024L;
@@ -1308,6 +1309,14 @@ public class IoTDBConfig implements DefaultEncodingProvider {
 
   public int getMaxLogEntriesNumPerBatch() {
     return maxLogEntriesNumPerBatch;
+  }
+
+  public CompressionType getIotLogCompressionType() {
+    return iotLogCompressionType;
+  }
+
+  public void setIotLogCompressionType(CompressionType type) {
+    iotLogCompressionType = type;
   }
 
   public int getMaxSizePerBatch() {
@@ -1492,7 +1501,7 @@ public class IoTDBConfig implements DefaultEncodingProvider {
   private void formulateDataDirs(String[][] tierDataDirs) {
     for (int i = 0; i < tierDataDirs.length; i++) {
       for (int j = 0; j < tierDataDirs[i].length; j++) {
-        if (tierDataDirs[i][j].equals(OBJECT_STORAGE_DIR)) {
+        if (tierDataDirs[i][j].equalsIgnoreCase(OBJECT_STORAGE_DIR)) {
           // Notice: dataNodeId hasn't been initialized
           tierDataDirs[i][j] = FSUtils.getOSDefaultPath(getObjectStorageBucket(), dataNodeId);
         }

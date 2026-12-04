@@ -20,12 +20,16 @@
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser;
 
 import org.apache.iotdb.commons.audit.IAuditEntity;
+import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
 import org.apache.iotdb.commons.path.PatternTreeMap;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
+import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TreePattern;
+import org.apache.iotdb.db.exception.load.LoadRuntimeOutOfMemoryException;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.PipeInsertionEvent;
+import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.table.TsFileInsertionEventTableParser;
 import org.apache.iotdb.db.pipe.metric.overview.PipeTsFileToTabletsMetrics;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryBlock;
@@ -71,6 +75,17 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
   protected boolean parseEndTimeRecorded = false;
 
   protected final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForTablet;
+
+  /** The bytes of the TsFile, recorded as the IO throughput of the parse when it ends. */
+  protected final long tsFileBytes;
+
+  /**
+   * The memory that the parser reserves up front for the chunks of a chunk group, configured per
+   * pipe with {@code source.tsfile.parser.pre-allocated-memory} and carried by the event, because
+   * the parse may start long after the pipe was created. A wide table that starts from zero grows
+   * the block column by column, so a pipe that knows its tables are wide can reserve for them.
+   */
+  protected final long tsFileParserPreAllocatedMemorySizeInBytes;
 
   protected final TsFileInsertionEventParserMemoryManager memoryManager;
 
@@ -139,10 +154,13 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
 
     this.pipeTaskMeta = pipeTaskMeta;
     this.sourceEvent = sourceEvent;
+    this.tsFileParserPreAllocatedMemorySizeInBytes =
+        resolvePreAllocatedMemorySize(sourceEvent, tsFile.length());
     this.memoryManager = memoryManager;
 
     this.allocatedMemoryBlockForTablet =
         allocateTabletMemory(TsFileInsertionEventParser.class.getSimpleName() + "#tablet", 0);
+    this.tsFileBytes = tsFile.length();
 
     LOGGER.debug(
         DataNodePipeMessages.TSFILE_HAS_INITIALIZED_PIPENAME_CREATION_TIME_PATTERN,
@@ -154,6 +172,51 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
         startTime,
         endTime,
         isWithMod);
+  }
+
+  private static long resolvePreAllocatedMemorySize(
+      final PipeInsertionEvent sourceEvent, final long tsFileBytes) {
+    if (!(sourceEvent instanceof PipeTsFileInsertionEvent)) {
+      return 0;
+    }
+    final long configured =
+        ((PipeTsFileInsertionEvent) sourceEvent).getTsFileParserPreAllocatedMemorySizeInBytes();
+    // The block never has to hold more than the reader chunk budget of one subset, and the chunks
+    // that one subset can hold are a part of the file, so a small file does not reserve the budget.
+    // A non-positive budget means that the pipe has no limit, so it must not clamp the value to 0.
+    final long budget = PipeConfig.getInstance().getPipeMaxReaderChunkSize();
+    return Math.min(
+        budget > 0 ? Math.min(Math.max(0L, configured), budget) : Math.max(0L, configured),
+        Math.max(0L, tsFileBytes));
+  }
+
+  /**
+   * Allocates the block with the parser memory that the pipe pre-allocated, and falls back to
+   * growing on demand when the pre-allocation cannot be satisfied: the reservation is an
+   * optimization that avoids growing the block column by column, so memory pressure must not fail
+   * the parse of the whole TsFile here. This is also why the pre-allocation does not bring back the
+   * waiting allocation that used to form a self-lock between parsers.
+   */
+  protected TsFileInsertionEventParserMemoryBlock allocateWithPreAllocationFallback(
+      final String name, final long preAllocatedSizeInBytes) {
+    // The block is registered without being charged, and the pre-allocation only grows it with a
+    // single attempt (forceResize never waits): waiting here would make every parser sleep for
+    // memory while holding the memory of its event, which is the self-lock the parser avoids
+    final TsFileInsertionEventParserMemoryBlock block = allocateTabletMemory(name, 0);
+    if (preAllocatedSizeInBytes <= 0) {
+      return block;
+    }
+    try {
+      block.forceResize(preAllocatedSizeInBytes);
+    } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
+      LOGGER.warn(
+          DataNodePipeMessages
+              .LOG_FAILED_TO_PRE_ALLOCATE_ARG_BYTES_OF_PARSER_MEMORY_FOR_ARG_FALLING_BACK_TO_GROWING_THE_CHUNK_MEMORY_ON_DEMAND_ARG_4713398A,
+          preAllocatedSizeInBytes,
+          name,
+          e.getMessage());
+    }
+    return block;
   }
 
   protected PipeMemoryBlock getParentMemoryBlock() {
@@ -212,6 +275,7 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
       final long totalTimeNanos = parseEndTimeNano - parseStartTimeNano;
       final String taskID = pipeName + "_" + creationTime;
       PipeTsFileToTabletsMetrics.getInstance().recordTsFileToTabletTime(taskID, totalTimeNanos);
+      PipeTsFileToTabletsMetrics.getInstance().recordTsFileParseBytes(taskID, tsFileBytes);
       parseEndTimeRecorded = true;
     } catch (final Exception e) {
       LOGGER.warn(DataNodePipeMessages.FAILED_TO_RECORD_PARSE_END_TIME_FOR, pipeName, e);
@@ -225,13 +289,37 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
    * @param tablet the generated tablet
    */
   protected void recordTabletMetrics(final Tablet tablet) {
+    recordTabletMetrics(tablet, -1);
+  }
+
+  /**
+   * Record metrics when a tablet is generated, including the rows it carries and the time that was
+   * spent on producing it.
+   *
+   * @param costTimeInNanos the time that was spent on producing the tablet, negative when it is not
+   *     measured
+   */
+  protected void recordTabletMetrics(final Tablet tablet, final long costTimeInNanos) {
     if (pipeName == null || tablet == null) {
       return;
     }
     try {
       final String taskID = pipeName + "_" + creationTime;
       final long tabletMemorySize = PipeMemoryWeightUtil.calculateTabletSizeInBytes(tablet);
-      PipeTsFileToTabletsMetrics.getInstance().recordTabletGenerated(taskID, tabletMemorySize);
+      PipeTsFileToTabletsMetrics.getInstance()
+          .recordTabletGenerated(taskID, tabletMemorySize, tablet.getRowSize(), costTimeInNanos);
+    } catch (final Exception e) {
+      LOGGER.warn(DataNodePipeMessages.FAILED_TO_RECORD_TABLET_METRICS_FOR_PIPE, pipeName, e);
+    }
+  }
+
+  /** Record a tablet that was produced and then dropped because it carries no insertable row. */
+  protected void recordEmptyTablet() {
+    if (pipeName == null) {
+      return;
+    }
+    try {
+      PipeTsFileToTabletsMetrics.getInstance().recordEmptyTablet(pipeName + "_" + creationTime);
     } catch (final Exception e) {
       LOGGER.warn(DataNodePipeMessages.FAILED_TO_RECORD_TABLET_METRICS_FOR_PIPE, pipeName, e);
     }

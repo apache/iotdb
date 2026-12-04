@@ -32,7 +32,7 @@ import static org.apache.iotdb.db.it.utils.TestUtils.prepareData;
 
 @RunWith(IoTDBTestRunner.class)
 @Category({LocalStandaloneIT.class, ClusterIT.class})
-public class IoTDBDiffFunction2IT extends IoTDBDiffFunctionIT {
+public class IoTDBDiffFunction2IT extends IoTDBDiffFunctionTestBase {
   // 2 devices 2 regions
   @BeforeClass
   public static void setUp() throws Exception {

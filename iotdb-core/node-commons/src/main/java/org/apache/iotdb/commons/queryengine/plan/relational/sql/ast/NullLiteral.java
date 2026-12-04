@@ -87,6 +87,11 @@ public class NullLiteral extends Literal {
   }
 
   @Override
+  public String getLiteralTypeName() {
+    return "UNKNOWN";
+  }
+
+  @Override
   public long ramBytesUsed() {
     return INSTANCE_SIZE
         + AstMemoryEstimationHelper.getEstimatedSizeOfNodeLocation(getLocationInternal());

@@ -112,6 +112,10 @@ public final class CliMessages {
       "SQL file read exception because: %s";
   public static final String EXCEPTION_UNEXPECTED_ERROR_OCCURRED_ARG_402FA331 =
       "Unexpected error occurred: %s";
+  public static final String EXCEPTION_UNTERMINATED_BLOCK_COMMENT_STARTING_AT_LINE_ARG_E08CEA95 =
+      "Unterminated block comment starting at line %d";
+  public static final String EXCEPTION_UNTERMINATED_QUOTE_ARG_AT_LINE_ARG_D26DE017 =
+      "Unterminated quote %s at line %d";
   public static final String MESSAGE_ARG_EMPTY_FILE_4366EB0C = "%s : Empty file!";
   public static final String MESSAGE_ARG_IMPORT_COMPLETELY_FAIL_9B6F42FD =
       "%s : Import completely fail!";

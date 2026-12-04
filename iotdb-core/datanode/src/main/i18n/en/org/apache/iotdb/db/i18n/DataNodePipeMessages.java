@@ -76,6 +76,9 @@ public final class DataNodePipeMessages {
 
   // ===================== CONSENSUS =====================
 
+  public static final String EXCEPTION_TAG_COLUMN_OF_TABLE_IS_OF_TYPE_BUT_A_TAG_COLUMN_CAN_ONLY_BE_OF_TYPE_STRING_166AB257 =
+      "The tag column {} of table {} is of type {}, but a tag column can only be of type STRING.";
+
   public static final String EXCEPTION_DELETION_RESOURCE_EXCEEDS_THE_DAL_BUFFER_SIZE_E2A17CAC =
       "Deletion resource exceeds the DAL buffer size";
 
@@ -311,7 +314,7 @@ public final class DataNodePipeMessages {
       "Failed to discard events of pipe {} in connector subtask {}.";
   public static final String PIPE_META_NOT_FOUND = "Pipe meta not found: ";
   public static final String PIPE_SINK_SUBTASKS_WITH_ATTRIBUTES_IS_BOUNDED =
-      "Pipe sink subtasks with attributes {} is bounded with sinkExecutor {} and "
+      "Pipe sink subtasks of type {} are bounded with sinkExecutor {} and "
           + "callbackExecutor {}.";
   public static final String PIPE_SINK_SUBTASK_CLOSE_OPERATION_STILL_RUNNING =
       "is still running";
@@ -411,6 +414,9 @@ public final class DataNodePipeMessages {
       "Failed to record parse end time for pipe {}";
   public static final String FAILED_TO_RECORD_TABLET_METRICS_FOR_PIPE =
       "Failed to record tablet metrics for pipe {}";
+  public static final String LOG_FAILED_TO_PRE_ALLOCATE_ARG_BYTES_OF_PARSER_MEMORY_FOR_ARG_FALLING_BACK_TO_GROWING_THE_CHUNK_MEMORY_ON_DEMAND_ARG_4713398A =
+      "Failed to pre-allocate {} bytes of parser memory for {}, falling back to growing the chunk "
+          + "memory on demand: {}";
   public static final String FOUND_NULL_DEVICEID_REMOVING_ENTRY =
       "Found null deviceId, removing entry";
   public static final String INITIALIZE_DATA_CONTAINER_ERROR = "Initialize data container error.";
@@ -1614,6 +1620,9 @@ public final class DataNodePipeMessages {
   public static final String
       EXCEPTION_MISSING_SOURCE_CREDENTIALS_FOR_TWO_STAGE_AGGREGATE_PIPE_ARG_ARG_FF84ED01 =
           "Missing source credentials for two-stage aggregate pipe %s-%s.";
+  public static final String
+      EXCEPTION_TWO_STAGE_AGGREGATE_SENDER_FOR_PIPE_ARG_CREATION_TIME_ARG_IS_CLOSED_D76F95EA =
+          "Two-stage aggregate sender for Pipe %s (creation time %d) is closed.";
   public static final String EXCEPTION_ONE_OF_ARG_ARG_MUST_BE_SPECIFIED_IN_CONSENSUS_PIPE_DE0285C1 =
       "One of %s, %s must be specified in consensus pipe";
   public static final String
@@ -3203,4 +3212,8 @@ public final class DataNodePipeMessages {
       "CRC mismatch while transferring TsFile {} (sender SHA-256: {}); network transmission corrupted the payload: {}";
   public static final String LOG_FAILED_TO_ENFORCE_MAXIMUM_SIZE_FOR_ACTIVE_LOAD_FAILURE_DIRECTORY_ARG_D2F9631D =
       "Failed to enforce maximum size for active load failure directory {}.";
+
+  public static final String
+      LOG_TABLET_OF_TABLE_ARG_ESTIMATED_ARG_ROWS_ARG_BYTES_FILLED_ARG_ROWS_ARG_BYTES_B6C86C00 =
+          "Tablet of table {}: estimated {} rows/{} bytes, filled {} rows/{} bytes";
 }

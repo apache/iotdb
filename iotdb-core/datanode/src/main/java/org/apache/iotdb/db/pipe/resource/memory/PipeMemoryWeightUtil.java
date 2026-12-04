@@ -54,6 +54,16 @@ import static org.apache.tsfile.utils.RamUsageEstimator.alignObjectSize;
 
 public class PipeMemoryWeightUtil {
 
+  /** The size of a {@code Binary} value besides its bytes: the object and its array headers. */
+  private static final int BINARY_VALUE_OVERHEAD = 40;
+
+  /**
+   * The size of the {@link java.time.LocalDate} that a date cell holds next to its reference in the
+   * array of the tablet: the object header and the three int fields, padded to the object
+   * alignment.
+   */
+  private static final int DATE_VALUE_OVERHEAD = 24;
+
   /** Estimates memory usage of a {@link Map}<{@link IDeviceID}, {@link Boolean}>. */
   public static long memoryOfIDeviceId2Bool(Map<IDeviceID, Boolean> map) {
     long usageInBytes = 0L;
@@ -176,6 +186,72 @@ public class PipeMemoryWeightUtil {
   }
 
   /**
+   * Given the page that is going to be decoded into a tablet, calculate the row count and memory
+   * cost of the pipe tablet that will be constructed according to config.
+   *
+   * @param dataTypeList the data types of the columns of the tablet, the device id columns first
+   * @param deviceIdSize the number of device id columns, whose values are shared by the rows
+   * @param binaryValueBytes the uncompressed size of the variable length values of the page, which
+   *     is the only sample of their size that is available before they are decoded
+   * @param pageRowCount the number of rows the page holds
+   * @param inputNum the number of rows that are available for the tablet
+   * @return left is the row count of tablet, right is the memory cost of tablet in bytes
+   */
+  public static Pair<Integer, Integer> calculateTabletRowCountAndMemory(
+      final List<TSDataType> dataTypeList,
+      final int deviceIdSize,
+      final long binaryValueBytes,
+      final int pageRowCount,
+      final int inputNum) {
+    long totalSizeInBytes = 0;
+
+    // The timestamp of a row is one slot of the long array, the null bits are added per schema in
+    // calculateTabletRowCountAndMemoryBySize
+    totalSizeInBytes += 8;
+
+    // values
+    final int schemaCount = dataTypeList == null ? 0 : dataTypeList.size();
+    int binaryColumnCount = 0;
+    for (int i = 0; i < schemaCount; ++i) {
+      final TSDataType dataType = dataTypeList.get(i);
+      if (dataType == null) {
+        continue;
+      }
+
+      if (i < deviceIdSize) {
+        // A device id column holds the same reference in every row of the tablet
+        totalSizeInBytes += 8;
+      } else if (dataType.isBinary()) {
+        // The size of a variable length value is unknown before it is decoded, so the average size
+        // of the page is used. A page may hold nulls, hence the floor of one reference.
+        ++binaryColumnCount;
+      } else if (dataType == TSDataType.DATE) {
+        // A date cell is a reference to a LocalDate in the array of the tablet, not a primitive
+        // slot: the encoded int is not what the cell holds after it is decoded
+        totalSizeInBytes += roundUpToMultiple(Long.BYTES, 8) + DATE_VALUE_OVERHEAD;
+      } else {
+        // A fixed size value is one slot of the typed array of the tablet: int[], float[] and
+        // boolean[] hold one element per cell, so the encoded size is what the array costs. The
+        // null of a cell is one bit of the bitmap of the tablet, which the row count below counts
+        // once per schema, so it costs no per cell slack here
+        totalSizeInBytes += Type.fromTsDataType(dataType).getTsPrimitiveType().getSize();
+      }
+    }
+    if (binaryColumnCount > 0) {
+      // binaryValueBytes already sums every binary column, so the average of one row is added once,
+      // while the object overhead of a value is accounted per column
+      final long averageBinaryBytes =
+          pageRowCount > 0 ? Math.max(8L, binaryValueBytes / pageRowCount) : 8L;
+      totalSizeInBytes +=
+          Math.min(Integer.MAX_VALUE, averageBinaryBytes)
+              + (long) binaryColumnCount * BINARY_VALUE_OVERHEAD;
+    }
+
+    return calculateTabletRowCountAndMemoryBySize(
+        Math.min(Integer.MAX_VALUE, totalSizeInBytes), schemaCount, inputNum);
+  }
+
+  /**
    * Given a row of a tablet, calculate the row count and memory cost of the pipe tablet that will
    * be constructed according to config.
    *
@@ -189,7 +265,7 @@ public class PipeMemoryWeightUtil {
   }
 
   private static Pair<Integer, Integer> calculateTabletRowCountAndMemoryBySize(
-      int rowBytesUsed, int schemaCount, int inputNum) {
+      final long rowBytesUsed, final int schemaCount, final int inputNum) {
     if (rowBytesUsed <= 0) {
       return new Pair<>(1, 0);
     }
@@ -211,13 +287,17 @@ public class PipeMemoryWeightUtil {
                 IoTDBDescriptor.getInstance().getConfig().getPipeDataStructureTabletSizeInBytes(),
                 Math.min(Integer.MAX_VALUE, inputSizeLimit));
 
-    int rowNumber = 8 * (sizeLimit - 100) / (8 * rowBytesUsed + schemaCount);
-    rowNumber = Math.max(1, rowNumber);
+    // The operands can exceed the range of an int (a huge page or a huge tablet size limit), so the
+    // row count is computed in long and only clamped when it is returned
+    final long rowNumberInLong = 8L * (sizeLimit - 100L) / (8L * rowBytesUsed + schemaCount);
+    int rowNumber = (int) Math.min(Integer.MAX_VALUE, Math.max(1L, rowNumberInLong));
 
     // This means the row number is larger than the max row count of a pipe tablet.
     if (hasTabletRowSizeLimit && rowNumber > configuredTabletRowSize) {
       // Bound the row number, the memory cost is rowSize * rowNumber
-      return new Pair<>(configuredTabletRowSize, rowBytesUsed * configuredTabletRowSize);
+      return new Pair<>(
+          configuredTabletRowSize,
+          (int) Math.min(Integer.MAX_VALUE, rowBytesUsed * configuredTabletRowSize));
     } else {
       return new Pair<>(rowNumber, sizeLimit);
     }

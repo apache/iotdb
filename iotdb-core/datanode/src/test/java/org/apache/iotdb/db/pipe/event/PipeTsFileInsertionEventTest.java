@@ -34,9 +34,13 @@ import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedOb
 import org.apache.iotdb.commons.utils.FileUtils;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
+import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeCompactedTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.resource.PipeDataNodeResourceManager;
+import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryBlock;
+import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryBlockCategory;
+import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryManager;
 import org.apache.iotdb.db.pipe.resource.tsfile.PipeTsFileResourceManager;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEpochProgressIndexKeeper;
 import org.apache.iotdb.db.queryengine.plan.relational.security.AccessControl;
@@ -56,10 +60,15 @@ import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.ITimeIndex;
 import org.apache.iotdb.db.utils.constant.TestConstant;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
+import org.apache.tsfile.common.conf.TSFileConfig;
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.read.common.TimeRange;
+import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.write.record.Tablet;
+import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
@@ -71,6 +80,12 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -79,6 +94,42 @@ import static org.apache.iotdb.commons.pipe.datastructure.pattern.TreePattern.bu
 import static org.apache.iotdb.db.auth.AuthorityChecker.NO_PERMISSION_PROMOTION;
 
 public class PipeTsFileInsertionEventTest {
+  @Test
+  public void testGeneratedTabletMemoryRemainsAccountedAfterSourceClose() {
+    final PipeMemoryManager memoryManager = PipeDataNodeResourceManager.memory();
+    final long usedMemoryBefore = memoryManager.getUsedMemorySizeInBytes();
+    final PipeTsFileInsertionEvent sourceEvent =
+        new PipeTsFileInsertionEvent(
+            true, "db1", new TsFileResource(new File("source.tsfile")), false);
+    final Tablet tablet =
+        new Tablet(
+            "root.test.d1",
+            Collections.singletonList(new MeasurementSchema("s1", TSDataType.TEXT)),
+            1);
+    tablet.addTimestamp(0, 1);
+    tablet.addValue("s1", 0, new Binary("payload", TSFileConfig.STRING_CHARSET));
+    final PipeRawTabletInsertionEvent tabletEvent =
+        new PipeRawTabletInsertionEvent(
+            false, "db1", null, "db1", tablet, true, null, 0, null, sourceEvent, false);
+    final PipeMemoryBlock tabletMemoryBlock = tabletEvent.getEventMemoryBlock();
+    try {
+      Assert.assertTrue(tabletEvent.increaseReferenceCount("test"));
+      Assert.assertNull(tabletMemoryBlock.getParentBlock());
+      Assert.assertEquals(PipeMemoryBlockCategory.TABLET, tabletMemoryBlock.getCategory());
+      final long tabletMemorySize = tabletMemoryBlock.getMemoryUsageInBytes();
+      Assert.assertTrue(tabletMemorySize > 0);
+      sourceEvent.close();
+      Assert.assertSame(tablet, tabletEvent.convertToTablet());
+      Assert.assertEquals(tabletMemorySize, tabletMemoryBlock.getMemoryUsageInBytes());
+      Assert.assertEquals(
+          usedMemoryBefore + tabletMemorySize, memoryManager.getUsedMemorySizeInBytes());
+    } finally {
+      tabletEvent.clearReferenceCount("test");
+      sourceEvent.close();
+    }
+    Assert.assertEquals(usedMemoryBefore, memoryManager.getUsedMemorySizeInBytes());
+  }
+
   @Test
   public void testRealtimeTsFileTimeParsingRemainsUnchanged() {
     final TsFileResource resource = new TsFileResource(new File("1-1-0-0.tsfile"));
@@ -547,6 +598,80 @@ public class PipeTsFileInsertionEventTest {
       sourceEvent.close();
     } finally {
       FileUtils.deleteFileOrDirectory(tempDir);
+    }
+  }
+
+  @Test(timeout = 60000)
+  public void testUnclosedRealtimeTsFileIsNotSkippedAsEmpty() throws Exception {
+    final TsFileResource resource = new TsFileResource(new File("1-1-0-0.tsfile"));
+    resource.setTimeIndex(new ArrayDeviceTimeIndex());
+    final SimpleProgressIndex progressIndex = new SimpleProgressIndex(1, 1);
+    resource.updateProgressIndex(progressIndex);
+    final PipeTsFileInsertionEvent event =
+        new PipeTsFileInsertionEvent(false, "root.db", resource, false);
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    try {
+      Assert.assertTrue(resource.isEmpty());
+      Assert.assertEquals(progressIndex, event.forceGetProgressIndex());
+
+      final CountDownLatch waitingStarted = new CountDownLatch(1);
+      final Future<Boolean> closeFuture =
+          executor.submit(
+              () -> {
+                waitingStarted.countDown();
+                return event.waitForTsFileClose();
+              });
+      Assert.assertTrue(waitingStarted.await(5, TimeUnit.SECONDS));
+      Assert.assertThrows(
+          TimeoutException.class, () -> closeFuture.get(300, TimeUnit.MILLISECONDS));
+
+      final IDeviceID deviceID = IDeviceID.Factory.DEFAULT_FACTORY.create("root.db.d1");
+      resource.updateStartTime(deviceID, 102);
+      resource.updateEndTime(deviceID, 102);
+      resource.setStatusForTest(TsFileResourceStatus.NORMAL);
+
+      Assert.assertTrue(closeFuture.get(5, TimeUnit.SECONDS));
+      Assert.assertFalse(resource.isEmpty());
+    } finally {
+      executor.shutdownNow();
+      event.close();
+    }
+  }
+
+  @Test(timeout = 60000)
+  public void testClosingTsFileDuringEmptyCheckDoesNotCacheTransientEmpty() throws Exception {
+    final TsFileResource resource = Mockito.spy(new TsFileResource(new File("1-1-0-0.tsfile")));
+    resource.setTimeIndex(new ArrayDeviceTimeIndex());
+    resource.setStatusForTest(TsFileResourceStatus.UNCLOSED);
+    final CountDownLatch endTimeRead = new CountDownLatch(1);
+    final CountDownLatch continueEmptyCheck = new CountDownLatch(1);
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+    Mockito.doAnswer(
+            invocation -> {
+              final long endTime = (long) invocation.callRealMethod();
+              endTimeRead.countDown();
+              Assert.assertTrue(continueEmptyCheck.await(5, TimeUnit.SECONDS));
+              return endTime;
+            })
+        .when(resource)
+        .getFileEndTime();
+
+    try {
+      final Future<Boolean> emptyCheck = executor.submit(resource::isEmpty);
+      Assert.assertTrue(endTimeRead.await(5, TimeUnit.SECONDS));
+
+      final IDeviceID deviceID = IDeviceID.Factory.DEFAULT_FACTORY.create("root.db.d1");
+      resource.updateStartTime(deviceID, 102);
+      resource.updateEndTime(deviceID, 102);
+      resource.setStatusForTest(TsFileResourceStatus.NORMAL);
+      continueEmptyCheck.countDown();
+
+      Assert.assertTrue(emptyCheck.get(5, TimeUnit.SECONDS));
+      Assert.assertFalse(resource.isEmpty());
+    } finally {
+      continueEmptyCheck.countDown();
+      executor.shutdownNow();
     }
   }
 
