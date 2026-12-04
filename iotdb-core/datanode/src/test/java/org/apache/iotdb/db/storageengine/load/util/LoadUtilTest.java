@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.db.storageengine.load.util;
 
+import org.apache.iotdb.commons.exception.DiskSpaceInsufficientException;
+import org.apache.iotdb.commons.utils.JVMCommonUtils;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
@@ -28,12 +30,19 @@ import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFil
 import org.apache.iotdb.db.storageengine.dataregion.modification.v1.ModificationFileV1;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.storageengine.load.active.ActiveLoadPathHelper;
+import org.apache.iotdb.db.storageengine.load.disk.ILoadDiskSelector;
 
 import org.apache.tsfile.write.writer.TsFileIOWriter;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.powermock.api.mockito.PowerMockito;
+import org.powermock.core.classloader.annotations.PowerMockIgnore;
+import org.powermock.core.classloader.annotations.PrepareForTest;
+import org.powermock.modules.junit4.PowerMockRunner;
+import org.powermock.reflect.Whitebox;
 
 import java.io.File;
 import java.io.IOException;
@@ -44,8 +53,16 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+@RunWith(PowerMockRunner.class)
+@PowerMockIgnore({"com.sun.org.apache.xerces.*", "javax.xml.*", "org.xml.*", "javax.management.*"})
+@PrepareForTest(JVMCommonUtils.class)
 public class LoadUtilTest {
 
   private final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
@@ -133,6 +150,54 @@ public class LoadUtilTest {
     Assert.assertTrue(invalidTsFile.exists());
     Assert.assertTrue(resourceFile.exists());
     Assert.assertEquals(0, targetDir.listFiles().length);
+  }
+
+  @Test
+  public void testPipeAsyncLoadUsesSelectedDiskThresholdAcrossMultipleDisks() throws Exception {
+    final File firstPendingDir = new File(tempDir, "first-pending");
+    final File secondPendingDir = new File(tempDir, "second-pending");
+    Assert.assertTrue(firstPendingDir.mkdirs());
+    Assert.assertTrue(secondPendingDir.mkdirs());
+    config.setLoadActiveListeningDirs(
+        new String[] {firstPendingDir.getAbsolutePath(), secondPendingDir.getAbsolutePath()});
+    LoadUtil.updateLoadDiskSelector();
+
+    final ILoadDiskSelector originalSelector =
+        Whitebox.getInternalState(LoadUtil.class, "loadDiskSelector");
+    final ILoadDiskSelector selector = mock(ILoadDiskSelector.class);
+    Whitebox.setInternalState(LoadUtil.class, "loadDiskSelector", selector);
+
+    final File tsFile = createCompletedTsFile("multi-disk.tsfile");
+    final Map<String, String> attributes =
+        new HashMap<>(Collections.singletonMap(ActiveLoadPathHelper.USER_KEY, "pipe"));
+    PowerMockito.mockStatic(JVMCommonUtils.class);
+    PowerMockito.when(JVMCommonUtils.getDiskFreeRatio(firstPendingDir.getAbsolutePath()))
+        .thenReturn(0.08);
+    PowerMockito.when(JVMCommonUtils.getDiskFreeRatio(secondPendingDir.getAbsolutePath()))
+        .thenReturn(0.20);
+    when(selector.selectTargetDirectory(sourceDir, tsFile.getName(), false, 0))
+        .thenReturn(firstPendingDir);
+
+    try {
+      Assert.assertThrows(
+          DiskSpaceInsufficientException.class,
+          () ->
+              LoadUtil.loadFilesToActiveDir(
+                  attributes, Collections.singletonList(tsFile.getAbsolutePath()), true));
+      Assert.assertTrue(tsFile.isFile());
+      Assert.assertNull(findTsFile(firstPendingDir));
+
+      when(selector.selectTargetDirectory(sourceDir, tsFile.getName(), false, 0))
+          .thenReturn(secondPendingDir);
+      Assert.assertTrue(
+          LoadUtil.loadFilesToActiveDir(
+              attributes, Collections.singletonList(tsFile.getAbsolutePath()), true));
+      Assert.assertFalse(tsFile.exists());
+      Assert.assertNotNull(findTsFile(secondPendingDir));
+    } finally {
+      Whitebox.setInternalState(LoadUtil.class, "loadDiskSelector", originalSelector);
+      PowerMockito.when(JVMCommonUtils.hasSpace(anyString())).thenReturn(true);
+    }
   }
 
   @Test

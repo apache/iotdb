@@ -51,6 +51,7 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -62,6 +63,8 @@ import java.util.stream.Collectors;
 public class LoadUtil {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(LoadUtil.class);
+
+  private static final double PIPE_ASYNC_LOAD_DISK_SPACE_SAFETY_MARGIN = 0.05;
 
   private static volatile ILoadDiskSelector loadDiskSelector = updateLoadDiskSelector();
 
@@ -213,7 +216,7 @@ public class LoadUtil {
       final Map<String, String> loadAttributes,
       final List<String> files,
       final boolean isDeleteAfterLoad)
-      throws IOException {
+      throws IOException, DiskSpaceInsufficientException {
     if (files == null || files.isEmpty()) {
       return true;
     }
@@ -223,6 +226,8 @@ public class LoadUtil {
       final File file = new File(files.get(0));
       targetFilePath =
           loadDiskSelector.selectTargetDirectory(file.getParentFile(), file.getName(), false, 0);
+    } catch (DiskSpaceInsufficientException e) {
+      throw e;
     } catch (Exception e) {
       LOGGER.warn(StorageEngineMessages.FAIL_TO_LOAD_DISK_SPACE, files.get(0), e);
       return false;
@@ -249,6 +254,12 @@ public class LoadUtil {
                 DataNodeQueryMessages.THE_FILE_S_IS_NOT_A_VALID_TSFILE_PLEASE_CHECK_THE_INPUT_FILE,
                 sourceFile.getAbsolutePath()));
       }
+    }
+    if (JVMCommonUtils.getDiskFreeRatio(targetFilePath.getAbsolutePath())
+        <= CommonDescriptor.getInstance().getConfig().getDiskSpaceWarningThreshold()
+            + PIPE_ASYNC_LOAD_DISK_SPACE_SAFETY_MARGIN) {
+      throw new DiskSpaceInsufficientException(
+          Collections.singletonList(targetFilePath.getAbsolutePath()));
     }
     sourceFiles.sort(Comparator.comparing(LoadUtil::isTsFile));
     transferFilesToActiveDir(
