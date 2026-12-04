@@ -138,11 +138,15 @@ public interface IConfigTaskExecutor {
 
   SettableFuture<ConfigTaskResult> showFunctions(Model model);
 
+  SettableFuture<ConfigTaskResult> showCreateFunction(String functionName, Model model);
+
   SettableFuture<ConfigTaskResult> createTrigger(CreateTriggerStatement createTriggerStatement);
 
   SettableFuture<ConfigTaskResult> dropTrigger(String triggerName);
 
   SettableFuture<ConfigTaskResult> showTriggers();
+
+  SettableFuture<ConfigTaskResult> showCreateTrigger(String triggerName);
 
   SettableFuture<ConfigTaskResult> createPipePlugin(CreatePipePluginStatement createPipeStatement);
 
@@ -312,6 +316,8 @@ public interface IConfigTaskExecutor {
   SettableFuture<ConfigTaskResult> dropContinuousQuery(String cqId);
 
   SettableFuture<ConfigTaskResult> showContinuousQueries();
+
+  SettableFuture<ConfigTaskResult> showCreateContinuousQuery(String cqId);
 
   SettableFuture<ConfigTaskResult> setSpaceQuota(SetSpaceQuotaStatement setSpaceQuotaStatement);
 

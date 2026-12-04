@@ -69,6 +69,9 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowClusterIdStat
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowClusterStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowConfigNodesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowContinuousQueriesStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateContinuousQueryStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateFunctionStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateTriggerStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCurrentTimestampStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowDataNodesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowDatabaseStatement;
@@ -279,6 +282,10 @@ public abstract class StatementVisitor<R, C> {
     return visitStatement(showFunctionsStatement, context);
   }
 
+  public R visitShowCreateFunction(ShowCreateFunctionStatement statement, C context) {
+    return visitStatement(statement, context);
+  }
+
   // Trigger
   public R visitCreateTrigger(CreateTriggerStatement createTriggerStatement, C context) {
     return visitStatement(createTriggerStatement, context);
@@ -290,6 +297,10 @@ public abstract class StatementVisitor<R, C> {
 
   public R visitShowTriggers(ShowTriggersStatement showTriggersStatement, C context) {
     return visitStatement(showTriggersStatement, context);
+  }
+
+  public R visitShowCreateTrigger(ShowCreateTriggerStatement statement, C context) {
+    return visitStatement(statement, context);
   }
 
   // ExternalService
@@ -754,6 +765,10 @@ public abstract class StatementVisitor<R, C> {
   public R visitShowContinuousQueries(
       ShowContinuousQueriesStatement showContinuousQueriesStatement, C context) {
     return visitStatement(showContinuousQueriesStatement, context);
+  }
+
+  public R visitShowCreateContinuousQuery(ShowCreateContinuousQueryStatement statement, C context) {
+    return visitStatement(statement, context);
   }
 
   public R visitUnsetSchemaTemplate(
