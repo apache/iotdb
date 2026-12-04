@@ -301,6 +301,10 @@ public class PipeTsFileResourceManager {
   }
 
   protected void forceDirectory(final Path directory) throws IOException {
+    forceDirectoryMetadata(directory);
+  }
+
+  public static void forceDirectoryMetadata(final Path directory) throws IOException {
     if (SystemUtils.IS_OS_WINDOWS) {
       final WinNT.HANDLE directoryHandle =
           Kernel32.INSTANCE.CreateFile(

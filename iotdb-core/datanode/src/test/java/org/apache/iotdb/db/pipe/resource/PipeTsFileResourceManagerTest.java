@@ -728,6 +728,16 @@ public class PipeTsFileResourceManagerTest {
   }
 
   @Test
+  public void testForceDirectoryMetadataSupportsDirectoryHandles() throws Exception {
+    final Path directory = Files.createTempDirectory("pipeDirectoryMetadataSync");
+    try {
+      PipeTsFileResourceManager.forceDirectoryMetadata(directory);
+    } finally {
+      FileUtils.deleteFileOrDirectory(directory.toFile());
+    }
+  }
+
+  @Test
   public void testPinSucceedsOnRetryAfterTheHardlinkFailed() throws Exception {
     final File originTsFile = new File(TS_FILE_NAME);
     final File pipeTsFile =

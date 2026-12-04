@@ -57,6 +57,8 @@ import org.apache.iotdb.db.queryengine.plan.relational.security.TreeAccessCheckC
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.RelationalAuthorStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.Statement;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.utils.CompactionTestFileWriter;
+import org.apache.iotdb.db.storageengine.dataregion.flush.CloseFileListener;
+import org.apache.iotdb.db.storageengine.dataregion.memtable.TsFileProcessor;
 import org.apache.iotdb.db.storageengine.dataregion.modification.DeletionPredicate;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
 import org.apache.iotdb.db.storageengine.dataregion.modification.TableDeletionEntry;
@@ -99,6 +101,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -893,11 +898,31 @@ public class PipeTsFileInsertionEventTest {
     final long creationTime = System.currentTimeMillis();
     final String pipeTsFileResourcePipeName =
         PipeTsFileResourceManager.getPipeTsFileResourcePipeName(pipeName, creationTime);
-    final PipeTsFileResourceManager manager = PipeDataNodeResourceManager.tsfile();
+    final PipeTsFileResourceManager originalManager = PipeDataNodeResourceManager.tsfile();
+    final PipeDataNodeResourceManager resourceManager =
+        Whitebox.getInternalState(
+            Class.forName(
+                PipeDataNodeResourceManager.class.getName() + "$PipeResourceManagerHolder"),
+            "INSTANCE");
+    final AtomicBoolean countDirectorySyncs = new AtomicBoolean(false);
+    final AtomicInteger directorySyncCount = new AtomicInteger();
+    final CountDownLatch firstDirectorySync = new CountDownLatch(1);
+    final PipeTsFileResourceManager manager =
+        new PipeTsFileResourceManager() {
+          @Override
+          protected void forceDirectory(final Path directory) throws IOException {
+            if (countDirectorySyncs.get()) {
+              directorySyncCount.incrementAndGet();
+              firstDirectorySync.countDown();
+            }
+            super.forceDirectory(directory);
+          }
+        };
     final ExecutorService executor = Executors.newSingleThreadExecutor();
     PipeTsFileInsertionEvent event = null;
 
     try {
+      Whitebox.setInternalState(resourceManager, "pipeTsFileResourceManager", manager);
       final String canonicalTempDir = tempDir.getCanonicalPath();
       PipeTsFileDirPathResolver.setInstanceForTest(() -> new String[] {canonicalTempDir});
       final TsFileResource resource =
@@ -935,16 +960,142 @@ public class PipeTsFileInsertionEventTest {
                   Long.MAX_VALUE)
               .setSkipOnFailedClose(true);
 
+      countDirectorySyncs.set(true);
       final PipeTsFileInsertionEvent eventToWaitFor = event;
       final Future<Boolean> closeFuture =
           executor.submit((Callable<Boolean>) eventToWaitFor::waitForTsFileClose);
+      Assert.assertTrue(firstDirectorySync.await(5, TimeUnit.SECONDS));
       Assert.assertThrows(
           TimeoutException.class, () -> closeFuture.get(300, TimeUnit.MILLISECONDS));
+      Assert.assertEquals(1, directorySyncCount.get());
 
       resource.setStatusForTest(TsFileResourceStatus.NORMAL);
       Assert.assertTrue(closeFuture.get(5, TimeUnit.SECONDS));
     } finally {
       executor.shutdownNow();
+      Whitebox.setInternalState(resourceManager, "pipeTsFileResourceManager", originalManager);
+      if (event != null) {
+        event.close();
+      }
+      manager.cleanPipeTsFileDir(pipeTsFileResourcePipeName);
+      PipeTsFileDirPathResolver.reset();
+      FileUtils.deleteFileOrDirectory(tempDir);
+    }
+  }
+
+  @Test(timeout = 60000)
+  public void testFailedCloseRetentionDoesNotBlockTsFileCloseListener() throws Exception {
+    final File tempDir = Files.createTempDirectory("pipeTsFileBlockedRetentionSync").toFile();
+    final String pipeName = "blocked_retention_sync_" + System.nanoTime();
+    final long creationTime = System.currentTimeMillis();
+    final String pipeTsFileResourcePipeName =
+        PipeTsFileResourceManager.getPipeTsFileResourcePipeName(pipeName, creationTime);
+    final PipeTsFileResourceManager originalManager = PipeDataNodeResourceManager.tsfile();
+    final PipeDataNodeResourceManager resourceManager =
+        Whitebox.getInternalState(
+            Class.forName(
+                PipeDataNodeResourceManager.class.getName() + "$PipeResourceManagerHolder"),
+            "INSTANCE");
+    final AtomicBoolean blockDirectorySync = new AtomicBoolean(false);
+    final CountDownLatch directorySyncStarted = new CountDownLatch(1);
+    final CountDownLatch continueDirectorySync = new CountDownLatch(1);
+    final PipeTsFileResourceManager manager =
+        new PipeTsFileResourceManager() {
+          @Override
+          protected void forceDirectory(final Path directory) throws IOException {
+            if (!blockDirectorySync.get()) {
+              super.forceDirectory(directory);
+              return;
+            }
+            directorySyncStarted.countDown();
+            try {
+              if (!continueDirectorySync.await(5, TimeUnit.SECONDS)) {
+                throw new IOException("Timed out waiting to continue directory sync");
+              }
+            } catch (final InterruptedException e) {
+              Thread.currentThread().interrupt();
+              throw new IOException("Interrupted while waiting to continue directory sync", e);
+            }
+            throw new IOException("Directory sync blocked for test");
+          }
+        };
+    final ExecutorService executor = Executors.newFixedThreadPool(2);
+    PipeTsFileInsertionEvent event = null;
+
+    try {
+      Whitebox.setInternalState(resourceManager, "pipeTsFileResourceManager", manager);
+      final String canonicalTempDir = tempDir.getCanonicalPath();
+      PipeTsFileDirPathResolver.setInstanceForTest(() -> new String[] {canonicalTempDir});
+      final TsFileResource resource =
+          createNonEmptyTsFileResource(tempDir, "blocked-retention.tsfile", 1L, 1);
+      resource.setStatusForTest(TsFileResourceStatus.UNCLOSED);
+      resource.markCloseFailed(new IOException("close failed"));
+      final TsFileProcessor processor = Mockito.mock(TsFileProcessor.class);
+      final AtomicReference<CloseFileListener> closeFileListener = new AtomicReference<>();
+      Mockito.doAnswer(
+              invocation -> {
+                closeFileListener.set(invocation.getArgument(0));
+                return null;
+              })
+          .when(processor)
+          .addCloseFileListener(Mockito.any(CloseFileListener.class));
+      resource.setProcessor(processor);
+
+      manager.pinTsFileResource(resource, false, pipeTsFileResourcePipeName);
+      final File pipeTsFile =
+          PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(
+              resource.getTsFile(), pipeTsFileResourcePipeName);
+      event =
+          new PipeTsFileInsertionEvent(
+                  false,
+                  "root.db",
+                  resource,
+                  pipeTsFile,
+                  false,
+                  false,
+                  true,
+                  Collections.emptySet(),
+                  pipeName,
+                  creationTime,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  true,
+                  Long.MIN_VALUE,
+                  Long.MAX_VALUE)
+              .setSkipOnFailedClose(true);
+
+      blockDirectorySync.set(true);
+      final PipeTsFileInsertionEvent eventToWaitFor = event;
+      final Future<Boolean> closeFuture =
+          executor.submit((Callable<Boolean>) eventToWaitFor::waitForTsFileClose);
+      Assert.assertTrue(directorySyncStarted.await(5, TimeUnit.SECONDS));
+
+      final Future<Void> listenerFuture =
+          executor.submit(
+              (Callable<Void>)
+                  () -> {
+                    closeFileListener.get().onClosed(processor);
+                    return null;
+                  });
+      boolean listenerCompletedDuringSync = true;
+      try {
+        listenerFuture.get(300, TimeUnit.MILLISECONDS);
+      } catch (final TimeoutException e) {
+        listenerCompletedDuringSync = false;
+      }
+      continueDirectorySync.countDown();
+      listenerFuture.get(5, TimeUnit.SECONDS);
+      resource.setStatusForTest(TsFileResourceStatus.NORMAL);
+      Assert.assertTrue(closeFuture.get(5, TimeUnit.SECONDS));
+      Assert.assertTrue(listenerCompletedDuringSync);
+    } finally {
+      continueDirectorySync.countDown();
+      executor.shutdownNow();
+      Whitebox.setInternalState(resourceManager, "pipeTsFileResourceManager", originalManager);
       if (event != null) {
         event.close();
       }

@@ -84,6 +84,9 @@ import java.util.stream.Collectors;
 public class PipeTsFileInsertionEvent extends PipeInsertionEvent
     implements TsFileInsertionEvent, ReferenceTrackableEvent {
 
+  private static final long INITIAL_MANUAL_INTERVENTION_MARKER_RETRY_INTERVAL_MILLIS = 1_000;
+  private static final long MAX_MANUAL_INTERVENTION_MARKER_RETRY_INTERVAL_MILLIS = 60_000;
+
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeTsFileInsertionEvent.class);
 
   private final TsFileResource resource;
@@ -144,6 +147,9 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
   private final AtomicBoolean isDiscarded = new AtomicBoolean(false);
   private final AtomicBoolean hasLoggedManualInterventionMarkerCreationFailure =
       new AtomicBoolean(false);
+  private final AtomicLong nextManualInterventionMarkerCreationAttemptTime = new AtomicLong();
+  private final AtomicLong manualInterventionMarkerCreationRetryIntervalMillis =
+      new AtomicLong(INITIAL_MANUAL_INTERVENTION_MARKER_RETRY_INTERVAL_MILLIS);
   private final List<Runnable> onTransferredHooks = new ArrayList<>();
   private final List<Runnable> onDiscardedHooks = new ArrayList<>();
 
@@ -389,30 +395,36 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
     if (!isClosed.get()) {
       isClosed.set(resource.isClosed());
 
-      synchronized (isClosed) {
-        while (!isClosed.get()) {
-          processorExecutionGuard.check();
-          final boolean isClosedNow = resource.isClosed();
-          if (isClosedNow) {
-            isClosed.set(true);
-            isClosed.notifyAll();
+      while (!isClosed.get()) {
+        processorExecutionGuard.check();
+        if (resource.isClosed()) {
+          synchronized (isClosed) {
+            if (!isClosed.get()) {
+              isClosed.set(true);
+              isClosed.notifyAll();
 
-            // Update flushPointCount after TsFile is closed
-            final TsFileProcessor processor = resource.getProcessor();
-            if (processor != null) {
-              flushPointCount = processor.getMemTableFlushPointCount();
+              // Update flushPointCount after TsFile is closed
+              final TsFileProcessor processor = resource.getProcessor();
+              if (processor != null) {
+                flushPointCount = processor.getMemTableFlushPointCount();
+              }
             }
-
-            break;
           }
-
-          if (skipOnFailedClose && retainTsFileAfterCloseFailure()) {
-            return false;
-          }
-
-          isClosed.wait(100);
-          processorExecutionGuard.check();
+          continue;
         }
+
+        if (skipOnFailedClose
+            && shouldAttemptManualInterventionMarkerCreation()
+            && retainTsFileAfterCloseFailure()) {
+          return false;
+        }
+
+        synchronized (isClosed) {
+          if (!isClosed.get()) {
+            isClosed.wait(100);
+          }
+        }
+        processorExecutionGuard.check();
       }
     }
 
@@ -420,6 +432,28 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
     // And here we guarantee that the isEmpty() is set before flushing if tsFile is empty
     // Then we know: "isClosed" --> tsFile flushed --> (isEmpty() <--> tsFile is empty)
     return !resource.isEmpty();
+  }
+
+  private boolean shouldAttemptManualInterventionMarkerCreation() {
+    if (resource.getCloseFailure() == null || resource.isClosed()) {
+      return false;
+    }
+
+    final long now = System.currentTimeMillis();
+    final long nextAttemptTime = nextManualInterventionMarkerCreationAttemptTime.get();
+    if (now < nextAttemptTime) {
+      return false;
+    }
+
+    final long retryInterval = manualInterventionMarkerCreationRetryIntervalMillis.get();
+    if (!nextManualInterventionMarkerCreationAttemptTime.compareAndSet(
+        nextAttemptTime, now + retryInterval)) {
+      return false;
+    }
+    manualInterventionMarkerCreationRetryIntervalMillis.updateAndGet(
+        currentInterval ->
+            Math.min(currentInterval * 2, MAX_MANUAL_INTERVENTION_MARKER_RETRY_INTERVAL_MILLIS));
+    return true;
   }
 
   private boolean retainTsFileAfterCloseFailure() {

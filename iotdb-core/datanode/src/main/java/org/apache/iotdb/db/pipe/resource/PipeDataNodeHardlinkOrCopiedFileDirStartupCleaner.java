@@ -33,7 +33,6 @@ import javax.annotation.Nullable;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.channels.FileChannel;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileVisitResult;
@@ -42,7 +41,6 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
-import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -314,11 +312,18 @@ public class PipeDataNodeHardlinkOrCopiedFileDirStartupCleaner {
     final Path marker = scope.resolve(PipeTsFileResource.MANUAL_INTERVENTION_MARKER_DIR);
     try {
       Files.move(marker, scope.resolve(DROPPED_RETENTION_DIR_NAME));
-      try (final FileChannel channel = FileChannel.open(scope, StandardOpenOption.READ)) {
-        channel.force(true);
-      }
     } catch (final NoSuchFileException ignored) {
       return;
+    } catch (final IOException | SecurityException | UnsupportedOperationException failure) {
+      LOGGER.warn(
+          DataNodePipeMessages.PIPE_HARDLINK_DIR_MOVE_FAILED_SKIPPING_PERIODICAL_DELETE,
+          marker,
+          failure);
+      return;
+    }
+
+    try {
+      PipeTsFileResourceManager.forceDirectoryMetadata(scope);
     } catch (final IOException | SecurityException | UnsupportedOperationException failure) {
       LOGGER.warn(
           DataNodePipeMessages.PIPE_HARDLINK_DIR_MOVE_FAILED_SKIPPING_PERIODICAL_DELETE,
