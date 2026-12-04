@@ -1522,37 +1522,38 @@ public class Session implements ISession {
   // TODO https://issues.apache.org/jira/browse/IOTDB-1399
   public void removeBrokenSessionConnection(SessionConnection sessionConnection) {
     // remove the cached broken leader session
-    if (enableRedirection) {
-      TEndPoint endPoint = null;
-      if (endPointToSessionConnection != null) {
-        for (Iterator<Entry<TEndPoint, SessionConnection>> it =
-                endPointToSessionConnection.entrySet().iterator();
-            it.hasNext(); ) {
-          Entry<TEndPoint, SessionConnection> entry = it.next();
-          if (entry.getValue().equals(sessionConnection)) {
-            endPoint = entry.getKey();
-            it.remove();
-            break;
-          }
+    if (endPointToSessionConnection == null) {
+      return;
+    }
+    Set<TEndPoint> removedEndPoints = new HashSet<>();
+    for (Iterator<Entry<TEndPoint, SessionConnection>> it =
+            endPointToSessionConnection.entrySet().iterator();
+        it.hasNext(); ) {
+      Entry<TEndPoint, SessionConnection> entry = it.next();
+      if (entry.getValue().equals(sessionConnection)) {
+        removedEndPoints.add(entry.getKey());
+        it.remove();
+      }
+    }
+    if (removedEndPoints.isEmpty()) {
+      return;
+    }
+    if (deviceIdToEndpoint != null && !deviceIdToEndpoint.isEmpty()) {
+      for (Iterator<Entry<String, TEndPoint>> it = deviceIdToEndpoint.entrySet().iterator();
+          it.hasNext(); ) {
+        Entry<String, TEndPoint> entry = it.next();
+        if (removedEndPoints.contains(entry.getValue())) {
+          it.remove();
         }
       }
-      if (deviceIdToEndpoint != null && !deviceIdToEndpoint.isEmpty()) {
-        for (Iterator<Entry<String, TEndPoint>> it = deviceIdToEndpoint.entrySet().iterator();
+    }
+    if (tableModelDeviceIdToEndpoint != null && !tableModelDeviceIdToEndpoint.isEmpty()) {
+      for (Map<IDeviceID, TEndPoint> databaseToEndpoint : tableModelDeviceIdToEndpoint.values()) {
+        for (Iterator<Entry<IDeviceID, TEndPoint>> it = databaseToEndpoint.entrySet().iterator();
             it.hasNext(); ) {
-          Entry<String, TEndPoint> entry = it.next();
-          if (entry.getValue().equals(endPoint)) {
+          Entry<IDeviceID, TEndPoint> entry = it.next();
+          if (removedEndPoints.contains(entry.getValue())) {
             it.remove();
-          }
-        }
-      }
-      if (tableModelDeviceIdToEndpoint != null && !tableModelDeviceIdToEndpoint.isEmpty()) {
-        for (Map<IDeviceID, TEndPoint> databaseToEndpoint : tableModelDeviceIdToEndpoint.values()) {
-          for (Iterator<Entry<IDeviceID, TEndPoint>> it = databaseToEndpoint.entrySet().iterator();
-              it.hasNext(); ) {
-            Entry<IDeviceID, TEndPoint> entry = it.next();
-            if (Objects.equals(entry.getValue(), endPoint)) {
-              it.remove();
-            }
           }
         }
       }

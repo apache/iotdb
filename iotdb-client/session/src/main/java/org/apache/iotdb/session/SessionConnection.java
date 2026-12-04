@@ -1301,21 +1301,25 @@ public class SessionConnection {
         session.removeBrokenSessionConnection(this);
         session.defaultEndPoint = this.endPoint;
         session.setDefaultSessionConnection(this);
-        if (session.endPointToSessionConnection == null) {
-          session.endPointToSessionConnection = new ConcurrentHashMap<>();
-        }
-        session.endPointToSessionConnection.compute(
-            session.defaultEndPoint,
-            (k, v) -> {
-              if (v != null && v.transport != null && v.transport.isOpen()) {
-                try {
-                  v.close();
-                } catch (IoTDBConnectionException e) {
-                  logger.warn(SessionMessages.CLOSE_CONNECTION_FAILED, e.getMessage());
+        if (session.endPointToSessionConnection != null
+            || session.enableRedirection
+            || session.enableQueryRedirection) {
+          if (session.endPointToSessionConnection == null) {
+            session.endPointToSessionConnection = new ConcurrentHashMap<>();
+          }
+          session.endPointToSessionConnection.compute(
+              session.defaultEndPoint,
+              (k, v) -> {
+                if (v != null && v != this && v.transport != null && v.transport.isOpen()) {
+                  try {
+                    v.close();
+                  } catch (IoTDBConnectionException e) {
+                    logger.warn(SessionMessages.CLOSE_CONNECTION_FAILED, e.getMessage());
+                  }
                 }
-              }
-              return this;
-            });
+                return this;
+              });
+        }
         break;
       }
     }
