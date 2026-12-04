@@ -178,7 +178,8 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
   private volatile boolean hasBeenStarted = false;
 
   private Queue<PersistentResource> pendingQueue;
-  private int pendingTsFileInsertionEventCount;
+  private volatile int pendingQueueSize;
+  private volatile int pendingTsFileInsertionEventCount;
   private final Map<TsFileResource, Set<String>> filteredTsFileResources2TableNames =
       new HashMap<>();
   private final Set<TsFileResource> resourcesWithPinnedTsFile = new HashSet<>();
@@ -234,6 +235,9 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
           || Boolean.parseBoolean(extractorHistoryLooseRangeValue)) {
         sloppyTimeRange = true;
         sloppyPattern = true;
+      } else if (Boolean.FALSE.toString().equalsIgnoreCase(extractorHistoryLooseRangeValue)) {
+        sloppyTimeRange = false;
+        sloppyPattern = false;
       } else {
         final Set<String> sloppyOptionSet =
             Arrays.stream(extractorHistoryLooseRangeValue.split(","))
@@ -548,6 +552,8 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
   @Override
   public synchronized void start() {
     if (!shouldExtractInsertion && !shouldExtractDeletion) {
+      pendingQueueSize = 0;
+      pendingTsFileInsertionEventCount = 0;
       hasBeenStarted = true;
       return;
     }
@@ -556,6 +562,8 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
           DataNodePipeMessages.PIPE_FAILED_TO_START_TO_EXTRACT_HISTORICAL, pipeName, dataRegionId);
       return;
     }
+    pendingQueueSize = 0;
+    pendingTsFileInsertionEventCount = 0;
     hasBeenStarted = true;
     extractedHistoricalTsFileCount = 0;
     extractedHistoricalDeletionCount = 0;
@@ -564,7 +572,6 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
     pendingHistoricalProgressIndexToReport = null;
     shouldReportMaxHistoricalProgressIndex = false;
     historicalProgressReportResources.clear();
-    pendingTsFileInsertionEventCount = 0;
 
     final DataRegion dataRegion =
         StorageEngine.getInstance().getDataRegion(new DataRegionId(dataRegionId));
@@ -633,6 +640,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
       prepareProgressReportResourcesForHistoricalTsFileQueryPriorityOrder(originalResourceList);
     }
     pendingQueue = new ArrayDeque<>(originalResourceList);
+    pendingQueueSize = originalResourceList.size();
     pendingTsFileInsertionEventCount =
         countPendingTsFileInsertionEvents(
             originalResourceList, filteredTsFileResources2TableNames.keySet());
@@ -1482,8 +1490,11 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
 
   private PersistentResource pollPendingResource(final boolean wasPendingTsFileInsertionCandidate) {
     final PersistentResource resource = pendingQueue.poll();
-    if (resource != null && wasPendingTsFileInsertionCandidate) {
-      pendingTsFileInsertionEventCount--;
+    if (resource != null) {
+      pendingQueueSize--;
+      if (wasPendingTsFileInsertionCandidate) {
+        pendingTsFileInsertionEventCount--;
+      }
     }
     return resource;
   }
@@ -1797,12 +1808,12 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
   }
 
   @Override
-  public synchronized int getPendingQueueSize() {
-    return Objects.nonNull(pendingQueue) ? pendingQueue.size() : 0;
+  public int getPendingQueueSize() {
+    return pendingQueueSize;
   }
 
   @Override
-  public synchronized int getPendingTsFileInsertionEventCount() {
+  public int getPendingTsFileInsertionEventCount() {
     return pendingTsFileInsertionEventCount;
   }
 
@@ -1829,6 +1840,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
       pendingQueue.clear();
       pendingQueue = null;
     }
+    pendingQueueSize = 0;
     pendingTsFileInsertionEventCount = 0;
     pendingResource2ReplicateIndexForIoTV2.clear();
     historicalProgressReportResources.clear();

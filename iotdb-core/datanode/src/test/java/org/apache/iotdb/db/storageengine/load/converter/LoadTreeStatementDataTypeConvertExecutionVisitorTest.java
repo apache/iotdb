@@ -549,6 +549,41 @@ public class LoadTreeStatementDataTypeConvertExecutionVisitorTest {
   }
 
   @Test
+  public void testPointCountMismatchIncludesDeviceMeasurementAndCounts() throws Exception {
+    tsFile = new File("load-tree-point-count-mismatch-diagnostic.tsfile");
+    writeAlignedBooleanTsFile(tsFile);
+
+    final IDeviceID device = IDeviceID.Factory.DEFAULT_FACTORY.create(ALIGNED_DEVICE);
+    final TsFileInsertionEventScanParser scanParser = mock(TsFileInsertionEventScanParser.class);
+    when(scanParser.toTabletWithIsAligneds()).thenReturn(Collections.emptyList());
+    when(scanParser.getParsedPointCounts())
+        .thenReturn(Collections.singletonMap(device, Collections.singletonMap("s0", 5L)));
+    when(scanParser.getExpectedPointCounts()).thenReturn(Collections.emptyMap());
+
+    try (final LoadTreeTsFileTabletIterator tabletIterator =
+        new LoadTreeTsFileTabletIterator(
+            tsFile,
+            true,
+            ignored -> scanParser,
+            (queryFile, queryDevice, measurements, startTime, endTime, withMod) ->
+                createEmptyQueryParser())) {
+      final IllegalStateException exception =
+          Assert.assertThrows(
+              IllegalStateException.class,
+              () -> {
+                while (tabletIterator.hasNext()) {
+                  tabletIterator.next();
+                }
+              });
+
+      Assert.assertTrue(exception.getMessage().contains(ALIGNED_DEVICE));
+      Assert.assertTrue(exception.getMessage().contains("s0"));
+      Assert.assertTrue(exception.getMessage().contains("4"));
+      Assert.assertTrue(exception.getMessage().contains("5"));
+    }
+  }
+
+  @Test
   public void testSplitFallbackResumesAfterAlreadyEmittedPoints() throws Exception {
     tsFile = new File("load-tree-query-fallback-split-full-range.tsfile");
     writeAlignedBooleanTsFile(tsFile);

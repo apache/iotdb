@@ -90,6 +90,24 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
 
+  @Test
+  public void testPendingCountGettersDoNotWaitForSourceMonitor() throws Exception {
+    final PipeHistoricalDataRegionTsFileAndDeletionSource source =
+        new PipeHistoricalDataRegionTsFileAndDeletionSource();
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      synchronized (source) {
+        Assert.assertEquals(
+            0, executor.submit(source::getPendingQueueSize).get(1, TimeUnit.SECONDS));
+        Assert.assertEquals(
+            0,
+            executor.submit(source::getPendingTsFileInsertionEventCount).get(1, TimeUnit.SECONDS));
+      }
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
   @SuppressWarnings("unchecked")
   @Test
   public void testActiveUnclosedTsFileIsSelectedConservatively() throws Exception {
