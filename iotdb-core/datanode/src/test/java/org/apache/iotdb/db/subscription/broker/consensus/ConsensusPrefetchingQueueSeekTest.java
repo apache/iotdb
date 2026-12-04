@@ -72,6 +72,7 @@ import static org.awaitility.Awaitility.await;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -166,6 +167,11 @@ public class ConsensusPrefetchingQueueSeekTest {
     assertActivationProgress(false, false, false, true);
   }
 
+  @Test(timeout = 20_000L)
+  public void testActiveRuntimeVersionChangeRefreshesAuthoritativeProgress() throws Exception {
+    assertActivationProgress(false, false, false, false, true);
+  }
+
   private void assertActivationProgress(
       final boolean explicitSeek, final boolean broadcastDuringActivation) throws Exception {
     assertActivationProgress(explicitSeek, broadcastDuringActivation, false, false);
@@ -184,6 +190,21 @@ public class ConsensusPrefetchingQueueSeekTest {
       final boolean broadcastDuringActivation,
       final boolean seekDuringActivation,
       final boolean broadcastDuringWorkerReset)
+      throws Exception {
+    assertActivationProgress(
+        explicitSeek,
+        broadcastDuringActivation,
+        seekDuringActivation,
+        broadcastDuringWorkerReset,
+        false);
+  }
+
+  private void assertActivationProgress(
+      final boolean explicitSeek,
+      final boolean broadcastDuringActivation,
+      final boolean seekDuringActivation,
+      final boolean broadcastDuringWorkerReset,
+      final boolean runtimeVersionChangeWhileActive)
       throws Exception {
     final int originalPrefetchThreads =
         config.getSubscriptionConsensusPrefetchExecutorMaxThreadNum();
@@ -207,6 +228,7 @@ public class ConsensusPrefetchingQueueSeekTest {
                   || explicitSeek
                   || seekDuringActivation
                   || broadcastDuringWorkerReset
+                  || runtimeVersionChangeWhileActive
               ? new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(100L, 1L)))
               : emptyProgress;
       final AtomicReference<RegionProgress> configNodeProgress =
@@ -309,6 +331,22 @@ public class ConsensusPrefetchingQueueSeekTest {
           };
       queueReference.set(queue);
       queue.setSubscriptionMemoryManager(new SubscriptionMemoryManager(16L * 1024 * 1024));
+      if (runtimeVersionChangeWhileActive) {
+        queue.setPreferredWriterNodeId(7);
+        queue.poll("consumer");
+        assertTrue(queue.isActive());
+        final RegionProgress newerConfigNodeProgress =
+            new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(300L, 3L)));
+        configNodeProgress.set(newerConfigNodeProgress);
+        queue.applyRuntimeState(
+            new ConsensusRegionRuntimeState(2L, 7, true, Collections.singleton(7)));
+        assertEquals(
+            newerConfigNodeProgress,
+            commitManager.getCommittedRegionProgress("consumerGroup", "topic", regionId));
+        queue.poll("consumer");
+        assertEquals(4L, queue.getCurrentReadSearchIndex());
+        return;
+      }
       queue.poll("consumer");
       queue.setActive(false);
       // A seek while inactive initializes the cursor, so activation must apply a worker seek.
