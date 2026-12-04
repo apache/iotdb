@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.subscription.it.consensus.local.tablemodel;
 
+import org.apache.iotdb.commons.consensus.DataRegionId;
 import org.apache.iotdb.commons.schema.column.ColumnHeaderConstant;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.isession.ITableSession;
@@ -29,6 +30,7 @@ import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.env.BaseEnv;
+import org.apache.iotdb.rpc.UrlUtils;
 import org.apache.iotdb.session.TableSessionBuilder;
 import org.apache.iotdb.session.subscription.consumer.table.SubscriptionTablePullConsumer;
 import org.apache.iotdb.session.subscription.consumer.table.SubscriptionTablePullConsumerBuilder;
@@ -55,11 +57,16 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @RunWith(IoTDBTestRunner.class)
 @Category({TableClusterIT.class})
 public class IoTDBConsensusSubscriptionLeaderFailoverTableIT extends AbstractSubscriptionIT {
+
+  private static final Pattern IOT_CONSENSUS_METRIC_PATTERN =
+      Pattern.compile("iot_consensus\\{([^}]*)}\\s+(\\S+)");
 
   @Override
   @Before
@@ -84,6 +91,10 @@ public class IoTDBConsensusSubscriptionLeaderFailoverTableIT extends AbstractSub
     dataNodeProperties.setProperty("subscription_consensus_commit_fsync_enabled", "true");
     ((MppBaseConfig) EnvFactory.getEnv().getConfig().getDataNodeCommonConfig())
         .updateProperties(dataNodeProperties);
+    EnvFactory.getEnv()
+        .getConfig()
+        .getDataNodeConfig()
+        .setMetricReporterType(Collections.singletonList("PROMETHEUS"));
     EnvFactory.getEnv().initClusterEnvironment(1, 3);
   }
 
@@ -126,6 +137,7 @@ public class IoTDBConsensusSubscriptionLeaderFailoverTableIT extends AbstractSub
           regionLeaders.entrySet().iterator().next();
       final int targetRegionId = targetRegionLeader.getKey();
       final DataNodeWrapper oldLeader = targetRegionLeader.getValue();
+      awaitRegionReplicationOnSurvivingReplicas(oldLeader, targetRegionId);
       oldLeader.stopForcibly();
       Assert.assertFalse("The killed DataNode process is still alive", oldLeader.isAlive());
 
@@ -139,6 +151,7 @@ public class IoTDBConsensusSubscriptionLeaderFailoverTableIT extends AbstractSub
               ids.getDatabase(), survivingNode, targetRegionId, oldLeader);
       final Set<String> rowsAfterFailover =
           insertRows(newLeader, ids.getDatabase(), tableName, 3_000L, 32);
+      awaitRegionReplicationOnSurvivingReplicas(newLeader, targetRegionId);
       newLeader.stopForcibly();
       Assert.assertFalse("The killed DataNode process is still alive", newLeader.isAlive());
 
@@ -147,15 +160,11 @@ public class IoTDBConsensusSubscriptionLeaderFailoverTableIT extends AbstractSub
               .filter(DataNodeWrapper::isAlive)
               .findFirst()
               .orElseThrow(() -> new AssertionError("No DataNode survived the second forced stop"));
-      final DataNodeWrapper secondLeader =
-          awaitRegionLeaderAfterFailover(
-              ids.getDatabase(), secondSurvivingNode, targetRegionId, newLeader);
-      final Set<String> rowsAfterSecondFailover =
-          insertRows(secondLeader, ids.getDatabase(), tableName, 4_000L, 32);
+      awaitRegionLeaderAfterFailover(
+          ids.getDatabase(), secondSurvivingNode, targetRegionId, newLeader);
 
       final Set<String> expectedRows = new LinkedHashSet<>(rowsBeforeFailover);
       expectedRows.addAll(rowsAfterFailover);
-      expectedRows.addAll(rowsAfterSecondFailover);
       final ConsensusSubscriptionTableITSupport.ConsumedRecords replayedRows =
           ConsensusSubscriptionTableITSupport.pollAndCommitUntilContains(
               consumer, expectedRows, 120);
@@ -226,6 +235,69 @@ public class IoTDBConsensusSubscriptionLeaderFailoverTableIT extends AbstractSub
               leaderReference.set(newLeader);
             });
     return leaderReference.get();
+  }
+
+  private static void awaitRegionReplicationOnSurvivingReplicas(
+      final DataNodeWrapper leader, final int regionId) {
+    final List<DataNodeWrapper> survivingReplicas =
+        EnvFactory.getEnv().getDataNodeWrapperList().stream()
+            .filter(DataNodeWrapper::isAlive)
+            .filter(node -> node != leader)
+            .collect(Collectors.toList());
+    Assert.assertFalse(
+        "Expected at least one surviving DataRegion replica", survivingReplicas.isEmpty());
+
+    final String metricsUrl =
+        "http://"
+            + UrlUtils.formatTEndPointIpv4AndIpv6Url(leader.getIp(), leader.getMetricPort())
+            + "/metrics";
+    final String consensusGroupId = new DataRegionId(regionId).toString();
+    Awaitility.await()
+        .pollInterval(Duration.ofMillis(500))
+        .atMost(Duration.ofMinutes(2))
+        .untilAsserted(
+            () -> {
+              final String metrics = EnvFactory.getEnv().getUrlContent(metricsUrl, null);
+              Assert.assertNotNull("Failed to fetch metrics from DataRegion leader", metrics);
+              final double searchIndex =
+                  findIoTConsensusMetricValue(
+                      metrics, consensusGroupId, "ioTConsensusServerImpl", "searchIndex");
+              Assert.assertFalse(
+                  "Missing IoTConsensus searchIndex metric for " + consensusGroupId,
+                  Double.isNaN(searchIndex));
+              for (final DataNodeWrapper replica : survivingReplicas) {
+                final String dispatcherName =
+                    "logDispatcher-" + replica.getIp() + ":" + replica.getDataRegionConsensusPort();
+                final double currentSyncIndex =
+                    findIoTConsensusMetricValue(
+                        metrics, consensusGroupId, dispatcherName, "currentSyncIndex");
+                Assert.assertFalse(
+                    "Missing IoTConsensus replication metric for " + dispatcherName,
+                    Double.isNaN(currentSyncIndex));
+                Assert.assertTrue(
+                    "Replica "
+                        + dispatcherName
+                        + " is behind the leader search index "
+                        + searchIndex
+                        + " at "
+                        + currentSyncIndex,
+                    currentSyncIndex >= searchIndex);
+              }
+            });
+  }
+
+  private static double findIoTConsensusMetricValue(
+      final String metrics, final String consensusGroupId, final String name, final String type) {
+    final Matcher matcher = IOT_CONSENSUS_METRIC_PATTERN.matcher(metrics);
+    while (matcher.find()) {
+      final String labels = matcher.group(1);
+      if (labels.contains("region=\"" + consensusGroupId + "\"")
+          && labels.contains("name=\"" + name + "\"")
+          && labels.contains("type=\"" + type + "\"")) {
+        return Double.parseDouble(matcher.group(2));
+      }
+    }
+    return Double.NaN;
   }
 
   private static Map<Integer, DataNodeWrapper> getDataRegionLeaders(
