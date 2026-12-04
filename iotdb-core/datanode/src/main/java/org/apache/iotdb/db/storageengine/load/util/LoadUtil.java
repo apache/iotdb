@@ -222,10 +222,14 @@ public class LoadUtil {
     }
 
     final File targetFilePath;
+    final double minimumFreeRatio =
+        CommonDescriptor.getInstance().getConfig().getDiskSpaceWarningThreshold()
+            + PIPE_ASYNC_LOAD_DISK_SPACE_SAFETY_MARGIN;
     try {
       final File file = new File(files.get(0));
       targetFilePath =
-          loadDiskSelector.selectTargetDirectory(file.getParentFile(), file.getName(), false, 0);
+          loadDiskSelector.selectTargetDirectory(
+              file.getParentFile(), file.getName(), false, 0, minimumFreeRatio);
     } catch (DiskSpaceInsufficientException e) {
       throw e;
     } catch (Exception e) {
@@ -255,9 +259,7 @@ public class LoadUtil {
                 sourceFile.getAbsolutePath()));
       }
     }
-    if (JVMCommonUtils.getDiskFreeRatio(targetFilePath.getAbsolutePath())
-        <= CommonDescriptor.getInstance().getConfig().getDiskSpaceWarningThreshold()
-            + PIPE_ASYNC_LOAD_DISK_SPACE_SAFETY_MARGIN) {
+    if (JVMCommonUtils.getDiskFreeRatio(targetFilePath.getAbsolutePath()) <= minimumFreeRatio) {
       throw new DiskSpaceInsufficientException(
           Collections.singletonList(targetFilePath.getAbsolutePath()));
     }
@@ -479,16 +481,40 @@ public class LoadUtil {
 
     final FolderManager finalFolderManager = folderManager;
     final DiskSpaceInsufficientException finalException = exception;
+    final ILoadDiskSelector.DiskDirectorySelector selector =
+        new ILoadDiskSelector.DiskDirectorySelector() {
+          @Override
+          public File selectDirectory(
+              final File sourceDirectory, final String fileName, final int tierLevel)
+              throws DiskSpaceInsufficientException {
+            return selectDirectory(sourceDirectory, fileName, tierLevel, 0.0);
+          }
+
+          @Override
+          public File selectDirectory(
+              final File sourceDirectory,
+              final String fileName,
+              final int tierLevel,
+              final double minimumFreeRatio)
+              throws DiskSpaceInsufficientException {
+            if (finalException != null) {
+              throw finalException;
+            }
+            if (minimumFreeRatio <= 0) {
+              return new File(finalFolderManager.getNextFolder());
+            }
+            for (int i = 0; i < dirs.length; i++) {
+              final String folder = finalFolderManager.getNextFolder();
+              if (JVMCommonUtils.getDiskFreeRatio(folder) > minimumFreeRatio) {
+                return new File(folder);
+              }
+            }
+            throw new DiskSpaceInsufficientException(Arrays.asList(dirs));
+          }
+        };
     ILoadDiskSelector loadDiskSelector =
         ILoadDiskSelector.initDiskSelector(
-            IoTDBDescriptor.getInstance().getConfig().getLoadDiskSelectStrategy(),
-            dirs,
-            (sourceDir, fileName, tierLevel) -> {
-              if (finalException != null) {
-                throw finalException;
-              }
-              return new File(finalFolderManager.getNextFolder());
-            });
+            IoTDBDescriptor.getInstance().getConfig().getLoadDiskSelectStrategy(), dirs, selector);
 
     LoadUtil.loadDiskSelector = loadDiskSelector;
     return loadDiskSelector;

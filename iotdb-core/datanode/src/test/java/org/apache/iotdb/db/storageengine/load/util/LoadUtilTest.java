@@ -19,7 +19,7 @@
 
 package org.apache.iotdb.db.storageengine.load.util;
 
-import org.apache.iotdb.commons.exception.DiskSpaceInsufficientException;
+import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.utils.JVMCommonUtils;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.conf.IoTDBConfig;
@@ -42,7 +42,6 @@ import org.powermock.api.mockito.PowerMockito;
 import org.powermock.core.classloader.annotations.PowerMockIgnore;
 import org.powermock.core.classloader.annotations.PrepareForTest;
 import org.powermock.modules.junit4.PowerMockRunner;
-import org.powermock.reflect.Whitebox;
 
 import java.io.File;
 import java.io.IOException;
@@ -57,8 +56,6 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 @RunWith(PowerMockRunner.class)
 @PowerMockIgnore({"com.sun.org.apache.xerces.*", "javax.xml.*", "org.xml.*", "javax.management.*"})
@@ -154,48 +151,37 @@ public class LoadUtilTest {
 
   @Test
   public void testPipeAsyncLoadUsesSelectedDiskThresholdAcrossMultipleDisks() throws Exception {
-    final File firstPendingDir = new File(tempDir, "first-pending");
-    final File secondPendingDir = new File(tempDir, "second-pending");
-    Assert.assertTrue(firstPendingDir.mkdirs());
-    Assert.assertTrue(secondPendingDir.mkdirs());
+    final File healthyPendingDir = new File(tempDir, "healthy-pending");
+    final File lowSpacePendingDir = new File(tempDir, "low-space-pending");
+    Assert.assertTrue(healthyPendingDir.mkdirs());
+    Assert.assertTrue(lowSpacePendingDir.mkdirs());
     config.setLoadActiveListeningDirs(
-        new String[] {firstPendingDir.getAbsolutePath(), secondPendingDir.getAbsolutePath()});
-    LoadUtil.updateLoadDiskSelector();
-
-    final ILoadDiskSelector originalSelector =
-        Whitebox.getInternalState(LoadUtil.class, "loadDiskSelector");
-    final ILoadDiskSelector selector = mock(ILoadDiskSelector.class);
-    Whitebox.setInternalState(LoadUtil.class, "loadDiskSelector", selector);
-
+        new String[] {healthyPendingDir.getAbsolutePath(), lowSpacePendingDir.getAbsolutePath()});
     final File tsFile = createCompletedTsFile("multi-disk.tsfile");
     final Map<String, String> attributes =
         new HashMap<>(Collections.singletonMap(ActiveLoadPathHelper.USER_KEY, "pipe"));
     PowerMockito.mockStatic(JVMCommonUtils.class);
-    PowerMockito.when(JVMCommonUtils.getDiskFreeRatio(firstPendingDir.getAbsolutePath()))
-        .thenReturn(0.08);
-    PowerMockito.when(JVMCommonUtils.getDiskFreeRatio(secondPendingDir.getAbsolutePath()))
-        .thenReturn(0.20);
-    when(selector.selectTargetDirectory(sourceDir, tsFile.getName(), false, 0))
-        .thenReturn(firstPendingDir);
+    PowerMockito.when(JVMCommonUtils.hasSpace(anyString())).thenReturn(true);
+    final double minimumFreeRatio =
+        CommonDescriptor.getInstance().getConfig().getDiskSpaceWarningThreshold() + 0.05;
+    PowerMockito.when(JVMCommonUtils.getDiskFreeRatio(healthyPendingDir.getAbsolutePath()))
+        .thenReturn(minimumFreeRatio + 0.05);
+    PowerMockito.when(JVMCommonUtils.getDiskFreeRatio(lowSpacePendingDir.getAbsolutePath()))
+        .thenReturn(minimumFreeRatio - 0.01);
+    final String originalStrategy = config.getLoadDiskSelectStrategy();
+    config.setLoadDiskSelectStrategy(
+        ILoadDiskSelector.LoadDiskSelectorType.MIN_IO_FIRST.getValue());
+    LoadUtil.updateLoadDiskSelector();
 
     try {
-      Assert.assertThrows(
-          DiskSpaceInsufficientException.class,
-          () ->
-              LoadUtil.loadFilesToActiveDir(
-                  attributes, Collections.singletonList(tsFile.getAbsolutePath()), true));
-      Assert.assertTrue(tsFile.isFile());
-      Assert.assertNull(findTsFile(firstPendingDir));
-
-      when(selector.selectTargetDirectory(sourceDir, tsFile.getName(), false, 0))
-          .thenReturn(secondPendingDir);
       Assert.assertTrue(
           LoadUtil.loadFilesToActiveDir(
               attributes, Collections.singletonList(tsFile.getAbsolutePath()), true));
       Assert.assertFalse(tsFile.exists());
-      Assert.assertNotNull(findTsFile(secondPendingDir));
+      Assert.assertNotNull(findTsFile(healthyPendingDir));
+      Assert.assertNull(findTsFile(lowSpacePendingDir));
     } finally {
-      Whitebox.setInternalState(LoadUtil.class, "loadDiskSelector", originalSelector);
+      config.setLoadDiskSelectStrategy(originalStrategy);
       PowerMockito.when(JVMCommonUtils.hasSpace(anyString())).thenReturn(true);
     }
   }
