@@ -309,7 +309,7 @@ public abstract class PipePluginAgent {
         throw new PipeException(
             String.format(
                 UtilMessages
-                    .EXCEPTION_DUPLICATE_PIPE_ATTRIBUTE_KEY_AFTER_NORMALIZATION_ARG_8250B187,
+                    .EXCEPTION_DUPLICATE_PIPE_ATTRIBUTE_KEY_AFTER_TRIMMING_AND_CASE_NORMALIZATION_ARG_2D62A336,
                 normalizedKey));
       } else if (rawKey.equals(normalizedKey)) {
         normalizedAttributes.put(normalizedKey, value);
