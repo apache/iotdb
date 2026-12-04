@@ -45,6 +45,11 @@ import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.util.ArrayList;
@@ -52,9 +57,11 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -145,6 +152,94 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
           isolateDatabasePaths("Time,root.vehicle.d0.s1,"),
           isolateDatabasePaths(
               Collections.unmodifiableSet(new HashSet<>(Arrays.asList("0,1.0,", "1,1.0,")))));
+    }
+  }
+
+  @Test
+  public void testDropPipeWithGloballyRateLimitedSinkAndRecreate() throws Exception {
+    final String pipeName = "rateLimitedDropPipe" + testId;
+    final String database = "root." + pipeName;
+    final Map<Path, byte[]> originalConfigFiles = readSenderConfigFiles();
+    boolean configRestored = false;
+
+    try {
+      appendGlobalSinkRateLimit(originalConfigFiles, 1);
+      loadSenderConfiguration();
+
+      TestUtils.executeNonQuery(senderEnv, "create database " + database);
+      TestUtils.executeNonQueries(
+          receiverEnv,
+          Arrays.asList(
+              "create database " + database,
+              "create timeseries "
+                  + database
+                  + ".device.value with datatype=INT32, encoding=PLAIN"),
+          null);
+      TestUtils.executeNonQuery(senderEnv, createRateLimitedPipeSql(pipeName, database));
+
+      final List<String> initialInserts = new ArrayList<>();
+      for (int timestamp = 0; timestamp < 100; timestamp++) {
+        initialInserts.add(
+            String.format(
+                "insert into %s.device(time, value) values (%d, %d)",
+                database, timestamp, timestamp));
+      }
+      initialInserts.add("flush");
+      TestUtils.executeNonQueries(senderEnv, initialInserts);
+
+      // Give the one-byte-per-second limiter time to block sink transmission while later events
+      // accumulate behind it.
+      TimeUnit.SECONDS.sleep(3);
+
+      try (final Connection connection = receiverEnv.getConnection();
+          final Statement statement = connection.createStatement()) {
+        await()
+            .pollInSameThread()
+            .pollDelay(0, TimeUnit.MILLISECONDS)
+            .pollInterval(100, TimeUnit.MILLISECONDS)
+            .during(1, TimeUnit.SECONDS)
+            .atMost(5, TimeUnit.SECONDS)
+            .untilAsserted(
+                () ->
+                    TestUtils.assertResultSetEqual(
+                        statement.executeQuery("select count(value) from " + database + ".device"),
+                        "count(" + database + ".device.value),",
+                        Collections.singleton("0,")));
+      }
+
+      CompletableFuture.runAsync(
+              () -> TestUtils.executeNonQuery(senderEnv, "drop pipe " + pipeName))
+          .get(60, TimeUnit.SECONDS);
+
+      restoreSenderConfigFiles(originalConfigFiles);
+      loadSenderConfiguration();
+      configRestored = true;
+
+      TestUtils.executeNonQuery(senderEnv, createRateLimitedPipeSql(pipeName, database));
+
+      final List<String> recoveryInserts = new ArrayList<>();
+      final Set<String> expectedRows = new HashSet<>();
+      for (int timestamp = 100; timestamp < 110; timestamp++) {
+        recoveryInserts.add(
+            String.format(
+                "insert into %s.device(time, value) values (%d, %d)",
+                database, timestamp, timestamp));
+        expectedRows.add(timestamp + "," + timestamp + ",");
+      }
+      recoveryInserts.add("flush");
+      TestUtils.executeNonQueries(senderEnv, recoveryInserts);
+
+      TestUtils.assertDataEventuallyOnEnv(
+          receiverEnv,
+          "select value from " + database + ".device",
+          "Time," + database + ".device.value,",
+          expectedRows,
+          60);
+    } finally {
+      if (!configRestored) {
+        restoreSenderConfigFiles(originalConfigFiles);
+        loadSenderConfiguration();
+      }
     }
   }
 
@@ -713,6 +808,52 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
                 Assert.assertFalse("Historical sub-pipe is still running", historicalPipeFound);
               });
     }
+  }
+
+  private Map<Path, byte[]> readSenderConfigFiles() throws Exception {
+    final Map<Path, byte[]> configFiles = new LinkedHashMap<>();
+    for (final DataNodeWrapper dataNode : senderEnv.getDataNodeWrapperList()) {
+      final Path configPath = Paths.get(dataNode.getNodePath(), "conf", "iotdb-system.properties");
+      configFiles.put(configPath, Files.readAllBytes(configPath));
+    }
+    return configFiles;
+  }
+
+  private void appendGlobalSinkRateLimit(
+      final Map<Path, byte[]> originalConfigFiles, final long bytesPerSecond) throws Exception {
+    for (final Path configPath : originalConfigFiles.keySet()) {
+      Files.writeString(
+          configPath,
+          System.lineSeparator()
+              + "pipe_all_sinks_rate_limit_bytes_per_second="
+              + bytesPerSecond
+              + System.lineSeparator(),
+          StandardCharsets.UTF_8,
+          StandardOpenOption.APPEND);
+    }
+  }
+
+  private void restoreSenderConfigFiles(final Map<Path, byte[]> originalConfigFiles)
+      throws Exception {
+    for (final Map.Entry<Path, byte[]> configFile : originalConfigFiles.entrySet()) {
+      Files.write(configFile.getKey(), configFile.getValue());
+    }
+  }
+
+  private void loadSenderConfiguration() throws Exception {
+    try (final Connection connection = senderEnv.getConnection();
+        final Statement statement = connection.createStatement()) {
+      statement.execute("LOAD CONFIGURATION");
+    }
+  }
+
+  private String createRateLimitedPipeSql(final String pipeName, final String database) {
+    return String.format(
+        "create pipe %s with source ('source.history.enable'='false',"
+            + "'source.realtime.enable'='true','source.realtime.mode'='stream',"
+            + "'inclusion'='data','path'='%s.**') with sink ('sink'='iotdb-thrift-sink',"
+            + "'sink.node-urls'='%s')",
+        pipeName, database, receiverEnv.getDataNodeWrapperList().get(0).getIpAndPortString());
   }
 
   private String isolateDatabasePaths(final String value) {

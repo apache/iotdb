@@ -59,6 +59,8 @@ public abstract class GlobalRateLimiter {
   }
 
   private void tryAcquireWithRateCheck(final int bytes) {
+    // This is a node-wide network cap and must remain enforced regardless of Pipe lifecycle,
+    // including after a Pipe is dropped.
     while (!rateLimiter.tryAcquire(
         bytes,
         PipeConfig.getInstance().getRateLimiterHotReloadCheckIntervalMs(),

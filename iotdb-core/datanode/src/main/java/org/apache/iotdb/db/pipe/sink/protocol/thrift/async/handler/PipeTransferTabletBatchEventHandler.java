@@ -24,6 +24,7 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
+import org.apache.iotdb.commons.pipe.sink.limiter.PipeEndPointRateLimiter;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.sink.payload.evolvable.batch.PipeTabletEventPlainBatch;
 import org.apache.iotdb.db.pipe.sink.protocol.thrift.async.IoTDBDataRegionAsyncSink;
@@ -75,6 +76,11 @@ public class PipeTransferTabletBatchEventHandler extends PipeTransferTrackableHa
           entry.getKey().getRight(),
           client.getEndPoint(),
           (long) (entry.getValue() * reqCompressionRatio));
+      if (!PipeEndPointRateLimiter.isPipeAlive(
+          entry.getKey().getLeft(), entry.getKey().getRight())) {
+        discardBeforeTransfer(client);
+        return;
+      }
     }
 
     tryTransfer(client, req);
