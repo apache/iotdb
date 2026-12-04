@@ -915,6 +915,23 @@ public class DataToolRegressionTest extends AbstractDataTool {
     assertEquals(successes, loadFileSuccessfulNum.sum());
   }
 
+  @Test
+  public void testTableCsvMissingTrailingFieldPreservesOtherRows() throws Exception {
+    Map<Long, Object> imported = captureTimestampField(mockTimestampFieldImport());
+    Path csv = directory.resolve("short.csv");
+    Files.write(csv, List.of("time,event_ts", "1,4", "2,invalid", "3", "4,", "5,6"));
+
+    assertEquals(1, importTableCsv(csv, "-batch", "3"));
+    assertEquals(Set.of(1L, 2L, 4L, 5L), imported.keySet());
+    assertEquals(4L, imported.get(1L));
+    assertNull(imported.get(2L));
+    assertNull(imported.get(4L));
+    assertEquals(6L, imported.get(5L));
+    assertEquals(
+        List.of("time,event_ts", "2,invalid", "3"),
+        Files.readAllLines(directory.resolve("short.csv.failed_0")));
+  }
+
   private int importTableCsv(Path csv, String... options) throws Exception {
     sqlDialectTree = false;
     host = "127.0.0.1";
