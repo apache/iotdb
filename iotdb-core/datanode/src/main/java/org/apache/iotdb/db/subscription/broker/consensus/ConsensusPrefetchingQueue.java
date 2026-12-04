@@ -6090,7 +6090,18 @@ public class ConsensusPrefetchingQueue {
   public void applyRuntimeState(final ConsensusRegionRuntimeState runtimeState) {
     Objects.requireNonNull(runtimeState, DataNodeMiscMessages.EXCEPTION_RUNTIMESTATE_D4D018BA);
     synchronized (runtimeActivationLock) {
-      final boolean requiresAuthoritativeActivation = runtimeState.isActive() && !isActive;
+      final int currentPreferredWriterNodeId;
+      synchronized (runtimeWriterStateLock) {
+        currentPreferredWriterNodeId = preferredWriterNodeId;
+      }
+      final boolean preferredWriterChanged;
+      preferredWriterChanged =
+          currentPreferredWriterNodeId >= 0
+              && currentPreferredWriterNodeId != runtimeState.getPreferredWriterNodeId()
+              && commitManager.isConfigNodeProgressAvailable(
+                  consumerGroupId, topicName, consensusGroupId);
+      final boolean requiresAuthoritativeActivation =
+          runtimeState.isActive() && (!isActive || preferredWriterChanged);
       if (requiresAuthoritativeActivation) {
         pendingActivationRuntimeState = runtimeState;
         // Keep the worker dormant until every routing field is installed and the authoritative
