@@ -36,6 +36,7 @@ import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.QuoteMode;
 import org.apache.ratis.thirdparty.com.google.gson.Gson;
 import org.apache.ratis.thirdparty.com.google.gson.GsonBuilder;
+import org.apache.ratis.thirdparty.com.google.gson.Strictness;
 import org.apache.ratis.thirdparty.com.google.gson.stream.JsonReader;
 import org.apache.ratis.thirdparty.com.google.gson.stream.JsonToken;
 import org.apache.tsfile.external.commons.lang3.StringUtils;
@@ -257,9 +258,10 @@ public abstract class AbstractSchemaTool {
   }
 
   /**
-   * Parses a Tags / Attributes cell written by {@link #toJsonCell(Map)}. The reader is strict: the
-   * document must be a JSON object whose values are strings, so a JSON array of pairs and unquoted
-   * tokens such as {@code {"room":yes}} are both rejected.
+   * Parses a Tags / Attributes cell written by {@link #toJsonCell(Map)}. The reader enforces the
+   * JSON syntax, so a raw control character such as a literal tab inside a string, an invalid
+   * escape such as {@code \'}, a trailing token and an unquoted token such as {@code {"room":yes}}
+   * are all rejected; the document must be a JSON object whose values are strings.
    *
    * @return {@code null} when the cell carries no value, never an empty map
    * @throws IllegalArgumentException when the cell is not such an object
@@ -278,7 +280,9 @@ public abstract class AbstractSchemaTool {
 
   private static Map<String, String> parseStrictJsonObject(String text) {
     JsonReader reader = new JsonReader(new StringReader(text));
-    reader.setLenient(false);
+    // setLenient(false) only selects LEGACY_STRICT, which still accepts a raw control character
+    // inside a string and the escape \'.
+    reader.setStrictness(Strictness.STRICT);
     Map<String, String> values = new TreeMap<>();
     try {
       reader.beginObject();

@@ -35,6 +35,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +43,7 @@ import java.util.Map;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /** Guards the lossless Tags / Attributes round trip of the tree model schema tools. */
@@ -134,6 +136,29 @@ public class SchemaTagsFidelityTest {
         // the export reports this and skips the record
       }
     }
+  }
+
+  /**
+   * The metadata cells must be JSON: a raw control character or an invalid escape is outside of the
+   * syntax even though the bundled reader accepted both before it was switched to
+   * Strictness.STRICT.
+   */
+  @Test
+  public void jsonSyntaxIsStrictlyEnforced() {
+    assertThrows(
+        "a raw tab inside a string is not JSON",
+        IllegalArgumentException.class,
+        () -> AbstractSchemaTool.parseJsonCell("{\"room\":\"a\tb\"}"));
+    assertThrows(
+        "the escape \\' is not JSON",
+        IllegalArgumentException.class,
+        () -> AbstractSchemaTool.parseJsonCell("{\"room\":\"it\\'s\"}"));
+    assertEquals(
+        Collections.singletonMap("room", "a\tb"),
+        AbstractSchemaTool.parseJsonCell("{\"room\":\"a\\tb\"}"));
+    assertEquals(
+        Collections.singletonMap("room", "it's"),
+        AbstractSchemaTool.parseJsonCell("{\"room\":\"it's\"}"));
   }
 
   @Test
