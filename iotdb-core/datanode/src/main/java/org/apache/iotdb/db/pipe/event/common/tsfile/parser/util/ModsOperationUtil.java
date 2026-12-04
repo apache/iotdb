@@ -261,7 +261,7 @@ public class ModsOperationUtil {
       }
     } else {
       // Current index is beyond array bounds, all mods have been processed
-      clearModsAndReset(modsInfo);
+      markModsProcessed(modsInfo);
       return false;
     }
   }
@@ -279,8 +279,8 @@ public class ModsOperationUtil {
       List<ModEntry> mods, long time, int startIndex, ModsInfo modsInfo) {
     int searchIndex = binarySearchMods(mods, time, startIndex);
     if (searchIndex >= mods.size()) {
-      // All mods checked, clear mods list and reset index to 0
-      clearModsAndReset(modsInfo);
+      // All mods checked
+      markModsProcessed(modsInfo);
       return false;
     }
 
@@ -296,11 +296,6 @@ public class ModsOperationUtil {
     return true;
   }
 
-  /**
-   * Clear mods list and reset index to 0
-   *
-   * @param modsInfo mods information to update
-   */
   /**
    * Sorts the modifications that were filtered for one cell by time and merges the ranges that
    * overlap or touch. {@link ModificationUtils#sortAndMerge} keeps the ranges apart when their
@@ -337,7 +332,7 @@ public class ModsOperationUtil {
    *
    * @param modsInfo mods information to update
    */
-  private static void clearModsAndReset(ModsInfo modsInfo) {
+  private static void markModsProcessed(final ModsInfo modsInfo) {
     modsInfo.setCurrentIndex(modsInfo.getMods().size());
   }
 
