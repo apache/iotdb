@@ -169,7 +169,8 @@ public class AlterPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
       }
       final String trimmedKey = attributeKey.trim();
       for (final String normalizedKey : normalizedKeys) {
-        if (trimmedKey.equalsIgnoreCase(normalizedKey)) {
+        if (trimmedKey.equalsIgnoreCase(normalizedKey)
+            || trimmedKey.equalsIgnoreCase(PipeParameters.KeyReducer.reduce(normalizedKey))) {
           return true;
         }
       }

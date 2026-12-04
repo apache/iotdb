@@ -63,6 +63,25 @@ public class AlterPipeProcedureV2Test {
     sinkAttributes.put(" CONNECTOR ", BuiltinPipePlugin.WRITE_BACK_CONNECTOR.getPipePluginName());
     sinkAttributes.put(" CONNECTOR.USERNAME ", "sink-user");
     sinkAttributes.put(" CONNECTOR.PASSWORD ", "sink-password");
+    assertValidateAuthenticates(sourceAttributes, sinkAttributes);
+  }
+
+  @Test
+  public void testValidateAuthenticatesUnprefixedSourceAndSinkKeys() throws Exception {
+    final Map<String, String> sourceAttributes = new HashMap<>();
+    sourceAttributes.put(" SOURCE ", BuiltinPipePlugin.IOTDB_SOURCE.getPipePluginName());
+    sourceAttributes.put(" USERNAME ", "source-user");
+    sourceAttributes.put(" PASSWORD ", "source-password");
+    final Map<String, String> sinkAttributes = new HashMap<>();
+    sinkAttributes.put(" CONNECTOR ", BuiltinPipePlugin.WRITE_BACK_CONNECTOR.getPipePluginName());
+    sinkAttributes.put(" USERNAME ", "sink-user");
+    sinkAttributes.put(" PASSWORD ", "sink-password");
+    assertValidateAuthenticates(sourceAttributes, sinkAttributes);
+  }
+
+  private void assertValidateAuthenticates(
+      final Map<String, String> sourceAttributes, final Map<String, String> sinkAttributes)
+      throws Exception {
     final TAlterPipeReq request =
         new TAlterPipeReq("authPipe", new HashMap<>(), sinkAttributes, false, true)
             .setExtractorAttributes(sourceAttributes);
