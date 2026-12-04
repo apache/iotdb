@@ -344,7 +344,7 @@ public class SchemaTagsImportTest {
             Arrays.asList(null, null),
             Arrays.asList(null, null),
             null);
-    List<List<String>> failedRows = readRows(new File(temporaryFolder.getRoot(), "failed_0"));
+    List<List<String>> failedRows = readRows(singleFailedFile(temporaryFolder.getRoot()));
     assertEquals(Constants.HEAD_COLUMNS_V2, failedRows.get(0));
     assertEquals(invalidRecords, failedRows.subList(1, failedRows.size()));
   }
@@ -636,7 +636,7 @@ public class SchemaTagsImportTest {
       new ImportSchemaTree().importSchemaFromCsvFile(csv);
 
       assertTrue("aligned=" + useAligned, AbstractSchemaTool.connectionFailed);
-      File[] failedFiles = directory.listFiles((dir, name) -> name.startsWith("schema.csv.failed"));
+      File[] failedFiles = directory.listFiles((dir, name) -> name.startsWith("schema.failed_"));
       assertTrue("aligned=" + useAligned, failedFiles != null && failedFiles.length == 1);
       String failed =
           new String(Files.readAllBytes(failedFiles[0].toPath()), StandardCharsets.UTF_8);
@@ -694,7 +694,7 @@ public class SchemaTagsImportTest {
             + AbstractSchemaTool.toJsonCell(rejectedTags).replace("\"", "\"\"")
             + "\"\n");
 
-    File failedFile = singleFailedFile(temporaryFolder.getRoot(), "failed");
+    File failedFile = singleFailedFile(temporaryFolder.getRoot());
     List<List<String>> rows = readRows(failedFile);
     assertEquals(
         "the first line of the failed file must be the header its rows follow",
@@ -712,10 +712,8 @@ public class SchemaTagsImportTest {
     assertEquals(AbstractSchemaTool.toJsonCell(rejectedAttributes), rows.get(2).get(5));
     assertEquals(AbstractSchemaTool.toJsonCell(rejectedTags), rows.get(2).get(6));
 
-    // Restoring the header of the failed file must import every row into the right column.
+    // The generated file must be importable under the name the tool gave it.
     File retryDirectory = temporaryFolder.newFolder("retry");
-    File retryFile = new File(retryDirectory, failedFile.getName());
-    Files.copy(failedFile.toPath(), retryFile.toPath());
     SessionPool retryPool = mock(SessionPool.class);
     List<List<Object>> createdCalls = new ArrayList<>();
     doAnswer(
@@ -732,7 +730,7 @@ public class SchemaTagsImportTest {
         .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
     ImportSchemaTree.sessionPool = retryPool;
     ImportSchemaTree.failedFileDirectory = retryDirectory.getAbsolutePath() + File.separator;
-    new ImportSchemaTree().importSchemaFromCsvFile(retryFile);
+    new ImportSchemaTree().importSchemaFromCsvFile(failedFile);
 
     assertEquals(1, createdCalls.size());
     assertEquals(
@@ -773,7 +771,7 @@ public class SchemaTagsImportTest {
                     + AbstractSchemaTool.toJsonCell(attributes).replace("\"", "\"\"")
                     + "\"\n"));
 
-    List<List<String>> rows = readRows(singleFailedFile(temporaryFolder.getRoot(), "failed"));
+    List<List<String>> rows = readRows(singleFailedFile(temporaryFolder.getRoot()));
     assertEquals(Constants.HEAD_COLUMNS_V2, rows.get(0));
     assertEquals(2, rows.size());
     assertEquals(
@@ -825,7 +823,7 @@ public class SchemaTagsImportTest {
 
     assertTrue("the server rejection must fail the command", AbstractSchemaTool.connectionFailed);
     assertEquals(Arrays.asList("root.sg.d.s1", "root.sg.d.s3"), createdPaths);
-    List<List<String>> rows = readRows(singleFailedFile(directory, "schema.csv.failed"));
+    List<List<String>> rows = readRows(singleFailedFile(directory));
     assertEquals(Constants.HEAD_COLUMNS_V2, rows.get(0));
     assertEquals(3, rows.size());
     assertEquals("root.sg.d.badmetadata", rows.get(1).get(0));
@@ -844,7 +842,7 @@ public class SchemaTagsImportTest {
         "Timeseries,Alias,DataType,Encoding,Compression\n"
             + "root.sg.d.s1,aliasA,NOPE,TS_2DIFF,SNAPPY\n");
 
-    List<List<String>> rows = readRows(singleFailedFile(temporaryFolder.getRoot(), "failed"));
+    List<List<String>> rows = readRows(singleFailedFile(temporaryFolder.getRoot()));
     assertEquals(Constants.HEAD_COLUMNS, rows.get(0));
     assertEquals(2, rows.size());
     assertEquals(
@@ -853,8 +851,70 @@ public class SchemaTagsImportTest {
         .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
   }
 
-  private File singleFailedFile(File directory, String prefix) {
-    File[] failedFiles = directory.listFiles((dir, name) -> name.startsWith(prefix));
+  /**
+   * A failed file of a five-column source is read back with the legacy dialect, so it must be
+   * written with it: RFC4180 quoting around a path that carries an escaped comma would shift the
+   * cells that follow it when the file is imported again.
+   */
+  @Test
+  public void legacyFailedFileKeepsItsEscapedCommaAndCanBeImportedAgain() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    doThrow(new IoTDBConnectionException(new IllegalStateException("down")))
+        .when(pool)
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            runImport(
+                "Timeseries,Alias,DataType,Encoding,Compression\n"
+                    + "root.sg.d.sensor\\,1,aliasA,INT64,TS_2DIFF,SNAPPY\n"));
+
+    File failedFile = singleFailedFile(temporaryFolder.getRoot());
+    assertTrue(
+        "the failed file must be importable by name: " + failedFile,
+        failedFile.getName().endsWith(".csv"));
+    String content = new String(Files.readAllBytes(failedFile.toPath()), StandardCharsets.UTF_8);
+    assertFalse("the legacy dialect does not quote: " + content, content.contains("\""));
+    List<String> lines = Arrays.asList(content.split("\\n"));
+    assertEquals("Timeseries,Alias,DataType,Encoding,Compression", lines.get(0));
+    assertEquals(
+        "the escaped comma of the source must survive: " + content,
+        "root.sg.d.sensor\\,1,aliasA,INT64,TS_2DIFF,SNAPPY",
+        lines.get(1));
+
+    SessionPool retryPool = mock(SessionPool.class);
+    List<List<Object>> createdCalls = new ArrayList<>();
+    doAnswer(
+            call -> {
+              List<Object> snapshot = new ArrayList<>();
+              for (Object argument : call.getArguments()) {
+                snapshot.add(
+                    argument instanceof List ? new ArrayList<>((List<?>) argument) : argument);
+              }
+              createdCalls.add(snapshot);
+              return null;
+            })
+        .when(retryPool)
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+    ImportSchemaTree.sessionPool = retryPool;
+    ImportSchemaTree.failedFileDirectory =
+        temporaryFolder.newFolder("retry").getAbsolutePath() + File.separator;
+    new ImportSchemaTree().importSchemaFromCsvFile(failedFile);
+
+    assertEquals(1, createdCalls.size());
+    assertEquals(Arrays.asList("root.sg.d.sensor,1"), createdCalls.get(0).get(0));
+    assertEquals(Arrays.asList(TSDataType.INT64), createdCalls.get(0).get(1));
+    assertEquals(Arrays.asList(TSEncoding.TS_2DIFF), createdCalls.get(0).get(2));
+    assertEquals(Arrays.asList(CompressionType.SNAPPY), createdCalls.get(0).get(3));
+    assertEquals(Arrays.asList("aliasA"), createdCalls.get(0).get(7));
+  }
+
+  /** The single failed-record file the tool generated in the directory. */
+  private File singleFailedFile(File directory) {
+    File[] failedFiles =
+        directory.listFiles((dir, name) -> name.contains(".failed_") && name.endsWith(".csv"));
     assertTrue(
         "exactly one failed-record file is expected in " + directory,
         failedFiles != null && failedFiles.length == 1);
@@ -870,9 +930,9 @@ public class SchemaTagsImportTest {
   }
 
   private String readFailedFile() throws Exception {
-    File[] files = temporaryFolder.getRoot().listFiles((dir, name) -> name.startsWith("failed"));
-    assertTrue("the failed-record file must be written", files != null && files.length > 0);
-    return new String(Files.readAllBytes(files[0].toPath()), StandardCharsets.UTF_8);
+    return new String(
+        Files.readAllBytes(singleFailedFile(temporaryFolder.getRoot()).toPath()),
+        StandardCharsets.UTF_8);
   }
 
   private void runImport(String csvContent) throws Exception {
@@ -882,11 +942,11 @@ public class SchemaTagsImportTest {
   }
 
   private void runImportCsv(File csv) throws Exception {
-    String failedFilePath = temporaryFolder.getRoot().getAbsolutePath() + "/failed";
+    String failedFileBase = ImportSchemaTree.failedFileBaseName(csv.getAbsolutePath());
     try (CSVParser parser = ImportSchemaTree.readCsvFile(csv.getAbsolutePath())) {
       List<String> headerNames = parser.getHeaderNames();
       assertTrue(ImportSchemaTree.checkHeader(headerNames));
-      ImportSchemaTree.writeScheme(csv.getName(), headerNames, parser.stream(), failedFilePath);
+      ImportSchemaTree.writeScheme(csv.getName(), headerNames, parser.stream(), failedFileBase);
     }
   }
 }

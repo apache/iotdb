@@ -18,6 +18,7 @@
  */
 package org.apache.iotdb.tools.it;
 
+import org.apache.iotdb.cli.i18n.CliMessages;
 import org.apache.iotdb.cli.it.AbstractScriptIT;
 import org.apache.iotdb.isession.ISession;
 import org.apache.iotdb.isession.SessionConfig;
@@ -50,8 +51,10 @@ import org.junit.experimental.categories.Category;
 import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.StringWriter;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
@@ -300,16 +303,61 @@ public class SchemaTagsRoundTripIT extends AbstractScriptIT {
     boolean windows = System.getProperty("os.name").toLowerCase().startsWith("windows");
     testOutput(importProcessBuilder(windows, csv), new String[] {Constants.IMPORT_COMPLETELY}, 0);
     assertSchemaEquals(expected, readSchema(database));
+    // The generated file ends in csv, so the CLI can import it again without renaming it first.
+    Path failedFile = failedFile(csv, 0);
     try (CSVParser parser =
-        CSVParser.parse(new File(csv + ".failed_0"), StandardCharsets.UTF_8, CSVFormat.DEFAULT)) {
+        CSVParser.parse(failedFile.toFile(), StandardCharsets.UTF_8, CSVFormat.DEFAULT)) {
       List<List<String>> failedRows =
           parser.getRecords().stream()
               .map(record -> record.stream().collect(Collectors.toList()))
               .collect(Collectors.toList());
-      // The failed file now starts with the header its rows follow.
+      // The failed file starts with the header its rows follow.
       assertEquals(Constants.HEAD_COLUMNS_V2, failedRows.get(0));
       assertEquals(invalidRows, failedRows.subList(1, failedRows.size()));
     }
+    List<String> retryOutput = importOutput(windows, failedFile);
+    assertFalse(
+        "the generated file must not be skipped because of its name: " + retryOutput,
+        retryOutput.contains(
+            String.format(
+                CliMessages
+                    .MESSAGE_ARG_THE_FILE_NAME_MUST_END_WITH_CSV_WHEN_SQL_DIALECT_TREE_OR_SQL_WHEN_SQL_DIALECT_TABLE_7A2FD49A,
+                failedFile.getFileName().toString())));
+    assertTrue(
+        "the rows of the generated file must be processed: " + retryOutput,
+        retryOutput.contains(
+            String.format(
+                CliMessages.MESSAGE_ARG_IMPORT_COMPLETELY_FAIL_9B6F42FD,
+                failedFile.getFileName().toString())));
+  }
+
+  /**
+   * The failed-record file the import generates for a source file: {@code <stem>.failed_<i>.csv}.
+   */
+  private static Path failedFile(Path csv, int index) {
+    String name = csv.getFileName().toString();
+    String stem = name.endsWith(".csv") ? name.substring(0, name.length() - ".csv".length()) : name;
+    return csv.resolveSibling(stem + ".failed_" + index + ".csv");
+  }
+
+  /**
+   * Runs the import and returns its output, so that a test can assert on what the CLI did not
+   * print, which {@link #testOutput} cannot express.
+   */
+  private List<String> importOutput(boolean windows, Path csv) throws Exception {
+    ProcessBuilder builder = importProcessBuilder(windows, csv);
+    builder.redirectErrorStream(true);
+    Process process = builder.start();
+    List<String> output = new ArrayList<>();
+    try (BufferedReader reader =
+        new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+      String line;
+      while ((line = reader.readLine()) != null) {
+        output.add(line);
+      }
+    }
+    assertEquals(output.toString(), 0, process.waitFor());
+    return output;
   }
 
   private Path writeSchemaFile(String name, Map<String, Series> schema, boolean legacy)

@@ -216,8 +216,23 @@ public abstract class AbstractSchemaTool {
    * @param filePath the directory to save the file
    */
   public static Boolean writeCsvFile(List<List<Object>> records, String filePath) {
+    return writeCsvFile(records, filePath, false);
+  }
+
+  /**
+   * write data to CSV file.
+   *
+   * @param records the records of CSV file
+   * @param filePath the directory to save the file
+   * @param legacy write with the escaped delimiter of the legacy schema files instead of RFC4180
+   *     quoting, i.e. the layout {@link ImportSchemaTree#readCsvFile(String)} selects for a file
+   *     whose header has no Tags or Attributes column
+   */
+  public static Boolean writeCsvFile(List<List<Object>> records, String filePath, boolean legacy) {
     try {
-      final CSVPrinterWrapper csvPrinterWrapper = new CSVPrinterWrapper(filePath);
+      final CSVPrinterWrapper csvPrinterWrapper =
+          new CSVPrinterWrapper(
+              filePath, legacy ? createLegacyCsvFormat() : createRfc4180CsvFormat());
       for (List<Object> CsvRecord : records) {
         csvPrinterWrapper.printRecordLn(CsvRecord);
       }
@@ -239,6 +254,19 @@ public abstract class AbstractSchemaTool {
     return CSVFormat.Builder.create(CSVFormat.DEFAULT)
         .setQuote('"')
         .setQuoteMode(QuoteMode.MINIMAL)
+        .setRecordSeparator('\n');
+  }
+
+  /**
+   * The CSV layout the legacy schema files were read and written with: a backslash escapes the
+   * delimiter and no quote char is used, so a comma inside a cell is written as {@code \,}. {@link
+   * ImportSchemaTree#readCsvFile(String)} selects it for a file whose header has no Tags or
+   * Attributes column, so a failed file written for such a file has to use it as well.
+   */
+  static CSVFormat.Builder createLegacyCsvFormat() {
+    return CSVFormat.Builder.create(CSVFormat.DEFAULT)
+        .setEscape('\\')
+        .setQuoteMode(QuoteMode.NONE)
         .setRecordSeparator('\n');
   }
 
@@ -319,8 +347,12 @@ public abstract class AbstractSchemaTool {
     private CSVPrinter csvPrinter;
 
     public CSVPrinterWrapper(String filePath) {
+      this(filePath, createRfc4180CsvFormat());
+    }
+
+    CSVPrinterWrapper(String filePath, CSVFormat.Builder csvFormat) {
       this.filePath = filePath;
-      this.csvFormat = createRfc4180CsvFormat().setHeader().setSkipHeaderRecord(true).build();
+      this.csvFormat = csvFormat.setHeader().setSkipHeaderRecord(true).build();
     }
 
     public void printRecord(final Iterable<?> values) throws IOException {

@@ -112,13 +112,13 @@ public class ImportSchemaTree extends AbstractImportSchema {
       if (!checkHeader(headerNames)) {
         return;
       }
-      String failedFilePath = null;
+      String failedFileBase;
       if (failedFileDirectory == null) {
-        failedFilePath = file.getAbsolutePath() + ".failed";
+        failedFileBase = failedFileBaseName(file.getAbsolutePath());
       } else {
-        failedFilePath = failedFileDirectory + file.getName() + ".failed";
+        failedFileBase = failedFileBaseName(failedFileDirectory + file.getName());
       }
-      writeScheme(file.getName(), headerNames, records, failedFilePath);
+      writeScheme(file.getName(), headerNames, records, failedFileBase);
       processSuccessFile();
     } catch (ConnectionRetriesExhaustedException e) {
       // The failed rows are already in the failed-record file; keep importing the remaining files
@@ -236,7 +236,7 @@ public class ImportSchemaTree extends AbstractImportSchema {
   }
 
   static void writeScheme(
-      String fileName, List<String> headerNames, Stream<CSVRecord> records, String failedFilePath)
+      String fileName, List<String> headerNames, Stream<CSVRecord> records, String failedFileBase)
       throws IllegalPathException {
     // Look the columns up in the same normalised names the format probe saw.
     List<String> columns = normalizeHeaderNames(headerNames);
@@ -553,7 +553,7 @@ public class ImportSchemaTree extends AbstractImportSchema {
     }
     pointSize.set(0);
     if (!failedRecords.isEmpty()) {
-      writeFailedLinesFile(failedFilePath, columns, failedRecords);
+      writeFailedLinesFile(failedFileBase, columns, failedRecords);
     }
     if (Boolean.TRUE.equals(hasStarted.get())) {
       if (!failedRecords.isEmpty()) {
@@ -877,13 +877,29 @@ public class ImportSchemaTree extends AbstractImportSchema {
   }
 
   /**
+   * The path of the failed-record files of a source file without their chunk index and csv suffix:
+   * the source keeps its name but loses the csv suffix, so the chunks end in {@code .csv} and can
+   * be imported again through this tool without being renamed first.
+   */
+  static String failedFileBaseName(String sourcePath) {
+    String csvSuffix = "." + Constants.CSV_SUFFIXS;
+    return sourcePath.endsWith(csvSuffix)
+        ? sourcePath.substring(0, sourcePath.length() - csvSuffix.length())
+        : sourcePath;
+  }
+
+  /**
    * Writes the canonical failed rows into files of {@link #linesPerFailedFile} rows. Every file
    * starts with the column names it is written with and the rows follow that order, so a file can
    * be imported again as it is, also when the header of the imported file was not in the canonical
-   * order or did not carry the Tags and Attributes columns at all.
+   * order or did not carry the Tags and Attributes columns at all. The dialect follows the columns
+   * written: a file without Tags and Attributes columns is read back with the legacy dialect, so it
+   * has to be written with it, otherwise an escaped comma inside a path would shift the cells that
+   * follow it.
    */
   private static void writeFailedLinesFile(
-      String failedFilePath, List<String> columns, List<List<Object>> failedRecords) {
+      String failedFileBase, List<String> columns, List<List<Object>> failedRecords) {
+    boolean legacy = !isV2Format(columns);
     int fileIndex = 0;
     int from = 0;
     int failedRecordsSize = failedRecords.size();
@@ -895,7 +911,10 @@ public class ImportSchemaTree extends AbstractImportSchema {
       for (List<Object> failedRow : failedRecords.subList(from, from + step)) {
         failureFileRecords.add(projectFailedRow(failedRow, columns));
       }
-      writeCsvFile(failureFileRecords, failedFilePath + "_" + fileIndex++);
+      writeCsvFile(
+          failureFileRecords,
+          failedFileBase + ".failed_" + fileIndex++ + "." + Constants.CSV_SUFFIXS,
+          legacy);
       from += step;
       restFailedRecords -= step;
     }
