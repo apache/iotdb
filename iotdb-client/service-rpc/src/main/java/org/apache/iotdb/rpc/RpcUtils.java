@@ -44,6 +44,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public class RpcUtils {
@@ -294,6 +296,8 @@ public class RpcUtils {
 
   public static final String DEFAULT_TIME_FORMAT = "default";
   public static final String DEFAULT_TIMESTAMP_PRECISION = "ms";
+  private static final Pattern OFFSET_SUFFIX =
+      Pattern.compile("(?:Z|[+-]\\d{2}:\\d{2}(?::\\d{2})?)$");
 
   public static String setTimeFormat(String newTimeFormat) {
     String timeFormat;
@@ -332,16 +336,9 @@ public class RpcUtils {
   }
 
   public static String formatDatetimeStr(String datetime, StringBuilder digits) {
-    if (datetime.contains("+")) {
-      String timeZoneStr = datetime.substring(datetime.length() - 6);
-      return datetime.substring(0, datetime.length() - 6) + "." + digits + timeZoneStr;
-    } else if (datetime.contains("Z")) {
-      String timeZoneStr = datetime.substring(datetime.length() - 1);
-      return datetime.substring(0, datetime.length() - 1) + "." + digits + timeZoneStr;
-    } else {
-      String timeZoneStr = "";
-      return datetime + "." + digits + timeZoneStr;
-    }
+    Matcher offset = OFFSET_SUFFIX.matcher(datetime);
+    int endOfTime = offset.find() ? offset.start() : datetime.length();
+    return datetime.substring(0, endOfTime) + "." + digits + datetime.substring(endOfTime);
   }
 
   @SuppressWarnings("squid:S3776") // Suppress high Cognitive Complexity warning
