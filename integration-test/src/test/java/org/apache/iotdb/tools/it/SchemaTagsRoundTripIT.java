@@ -302,11 +302,13 @@ public class SchemaTagsRoundTripIT extends AbstractScriptIT {
     assertSchemaEquals(expected, readSchema(database));
     try (CSVParser parser =
         CSVParser.parse(new File(csv + ".failed_0"), StandardCharsets.UTF_8, CSVFormat.DEFAULT)) {
-      assertEquals(
-          invalidRows,
+      List<List<String>> failedRows =
           parser.getRecords().stream()
               .map(record -> record.stream().collect(Collectors.toList()))
-              .collect(Collectors.toList()));
+              .collect(Collectors.toList());
+      // The failed file now starts with the header its rows follow.
+      assertEquals(Constants.HEAD_COLUMNS_V2, failedRows.get(0));
+      assertEquals(invalidRows, failedRows.subList(1, failedRows.size()));
     }
   }
 

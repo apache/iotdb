@@ -410,7 +410,7 @@ public class ImportSchemaTree extends AbstractImportSchema {
                     recordObj.getRecordNumber(),
                     headerNames,
                     path));
-            failedRecords.add(recordObj.stream().collect(Collectors.toList()));
+            failedRecords.add(failedRow(recordObj, columns));
           } else if (ObjectUtils.isEmpty(dataType)) {
             ioTPrinter.println(
                 String.format(
@@ -418,7 +418,7 @@ public class ImportSchemaTree extends AbstractImportSchema {
                     recordObj.getRecordNumber(),
                     path,
                     dataTypeRaw));
-            failedRecords.add(recordObj.stream().collect(Collectors.toList()));
+            failedRecords.add(failedRow(recordObj, columns));
           } else if (ObjectUtils.isEmpty(encodingType)) {
             ioTPrinter.println(
                 String.format(
@@ -426,7 +426,7 @@ public class ImportSchemaTree extends AbstractImportSchema {
                     recordObj.getRecordNumber(),
                     path,
                     encodingTypeRaw));
-            failedRecords.add(recordObj.stream().collect(Collectors.toList()));
+            failedRecords.add(failedRow(recordObj, columns));
           } else if (ObjectUtils.isEmpty(compressionType)) {
             ioTPrinter.println(
                 String.format(
@@ -434,9 +434,9 @@ public class ImportSchemaTree extends AbstractImportSchema {
                     recordObj.getRecordNumber(),
                     path,
                     compressionTypeRaw));
-            failedRecords.add(recordObj.stream().collect(Collectors.toList()));
+            failedRecords.add(failedRow(recordObj, columns));
           } else if (!tagsParsed) {
-            failedRecords.add(recordObj.stream().collect(Collectors.toList()));
+            failedRecords.add(failedRow(recordObj, columns));
           } else if (aligned) {
             MeasurementPath timeseries;
             try {
@@ -448,7 +448,7 @@ public class ImportSchemaTree extends AbstractImportSchema {
                       recordObj.getRecordNumber(),
                       headerNames,
                       path));
-              failedRecords.add(recordObj.stream().collect(Collectors.toList()));
+              failedRecords.add(failedRow(recordObj, columns));
               return;
             }
             paths.add(timeseries.getMeasurement());
@@ -553,7 +553,7 @@ public class ImportSchemaTree extends AbstractImportSchema {
     }
     pointSize.set(0);
     if (!failedRecords.isEmpty()) {
-      writeFailedLinesFile(failedFilePath, failedRecords);
+      writeFailedLinesFile(failedFilePath, columns, failedRecords);
     }
     if (Boolean.TRUE.equals(hasStarted.get())) {
       if (!failedRecords.isEmpty()) {
@@ -628,7 +628,36 @@ public class ImportSchemaTree extends AbstractImportSchema {
     }
   }
 
-  /** Records one entry per rejected row so the failed-record file can be used to retry them. */
+  /**
+   * Records the whole row of every measurement of a rejected aligned batch. Must run before the
+   * caller's finally block empties the batch lists.
+   */
+  private static void recordAlignedBatchFailure(
+      List<List<Object>> failedRecords,
+      String deviceId,
+      List<String> measurements,
+      List<String> measurementAliasList,
+      List<TSDataType> dataTypes,
+      List<TSEncoding> encodings,
+      List<CompressionType> compressors,
+      List<Map<String, String>> tagsList,
+      List<Map<String, String>> attributesList) {
+    List<String> fullPaths = new ArrayList<>(measurements.size());
+    for (String measurement : measurements) {
+      fullPaths.add(deviceId + "." + measurement);
+    }
+    recordBatchFailure(
+        failedRecords,
+        fullPaths,
+        measurementAliasList,
+        dataTypes,
+        encodings,
+        compressors,
+        tagsList,
+        attributesList);
+  }
+
+  /** Records one canonical row per rejected record so the failed file can retry them. */
   private static void recordBatchFailure(
       List<List<Object>> failedRecords,
       List<String> failedPaths,
@@ -639,19 +668,58 @@ public class ImportSchemaTree extends AbstractImportSchema {
       List<Map<String, String>> tagsList,
       List<Map<String, String>> attributesList) {
     for (int i = 0; i < failedPaths.size(); i++) {
-      List<Object> row = new ArrayList<>(7);
-      row.add(failedPaths.get(i));
-      row.add(aliases != null && i < aliases.size() ? aliases.get(i) : "");
-      row.add(i < dataTypes.size() ? dataTypes.get(i).name() : "");
-      row.add(i < encodings.size() ? encodings.get(i).name() : "");
-      row.add(i < compressors.size() ? compressors.get(i).name() : "");
-      row.add(tagsList != null && i < tagsList.size() ? toJsonCell(tagsList.get(i)) : "");
-      row.add(
-          attributesList != null && i < attributesList.size()
-              ? toJsonCell(attributesList.get(i))
-              : "");
-      failedRecords.add(row);
+      failedRecords.add(
+          failedRow(
+              failedPaths.get(i),
+              item(aliases, i),
+              item(dataTypes, i),
+              item(encodings, i),
+              item(compressors, i),
+              item(tagsList, i),
+              item(attributesList, i)));
     }
+  }
+
+  /**
+   * Builds the canonical row of a rejected record. Every failed row is kept in the column order of
+   * {@link Constants#HEAD_COLUMNS_V2} and is only projected onto the columns of the imported file
+   * when the failed file is written, so rows rejected by different stages end up in one layout.
+   */
+  private static List<Object> failedRow(
+      String path,
+      String alias,
+      TSDataType dataType,
+      TSEncoding encoding,
+      CompressionType compressionType,
+      Map<String, String> tags,
+      Map<String, String> attributes) {
+    List<Object> row = new ArrayList<>(Constants.HEAD_COLUMNS_V2.size());
+    row.add(path == null ? "" : path);
+    row.add(alias == null ? "" : alias);
+    row.add(ObjectUtils.isEmpty(dataType) ? "" : dataType.name());
+    row.add(ObjectUtils.isEmpty(encoding) ? "" : encoding.name());
+    row.add(ObjectUtils.isEmpty(compressionType) ? "" : compressionType.name());
+    row.add(toJsonCell(tags));
+    row.add(toJsonCell(attributes));
+    return row;
+  }
+
+  /**
+   * Converts a record rejected by the CSV validation into the canonical failed row. Every cell is
+   * copied verbatim, because a rejected JSON cell has to be retried exactly as it was read.
+   */
+  private static List<Object> failedRow(CSVRecord record, List<String> columns) {
+    List<Object> row = new ArrayList<>(Constants.HEAD_COLUMNS_V2.size());
+    for (String column : Constants.HEAD_COLUMNS_V2) {
+      int index = columns.indexOf(column);
+      row.add(index >= 0 && index < record.size() ? record.get(index) : "");
+    }
+    return row;
+  }
+
+  /** Reads the value a batch list holds for one position, {@code null} when it holds none. */
+  private static <T> T item(List<T> values, int index) {
+    return values != null && index < values.size() ? values.get(index) : null;
   }
 
   private static boolean allNull(List<?> values) {
@@ -709,18 +777,38 @@ public class ImportSchemaTree extends AbstractImportSchema {
             failedRecords,
             --retryTime);
       }
-      for (String measurement : measurements) {
-        failedRecords.add(Collections.singletonList(deviceId + "." + measurement));
-      }
+      // Keep the whole row of every measurement before the finally block empties the batch, so the
+      // failed file can retry them.
+      recordAlignedBatchFailure(
+          failedRecords,
+          deviceId,
+          measurements,
+          measurementAliasList,
+          dataTypes,
+          encodings,
+          compressors,
+          tagsList,
+          attributesList);
       return String.format(
           CliMessages
               .EXCEPTION_FAILED_TO_CREATE_ARG_BECAUSE_THE_CONNECTION_COULD_NOT_BE_RE_ESTABLISHED_ARG_3956569A,
           deviceId,
           String.valueOf(e.getMessage()));
     } catch (StatementExecutionException e) {
+      // The server rejected the batch: keep the rows for a retry and let this file finish, so the
+      // remaining records are still imported and the entry point reports the failure at the end.
       ioTPrinter.println(Constants.INSERT_CSV_MEET_ERROR_MSG + e.getMessage());
-      System.exit(1);
-      return null;
+      recordAlignedBatchFailure(
+          failedRecords,
+          deviceId,
+          measurements,
+          measurementAliasList,
+          dataTypes,
+          encodings,
+          compressors,
+          tagsList,
+          attributesList);
+      return Constants.INSERT_CSV_MEET_ERROR_MSG + e.getMessage();
     } finally {
       deviceId = null;
       measurements.clear();
@@ -788,17 +876,38 @@ public class ImportSchemaTree extends AbstractImportSchema {
     }
   }
 
+  /**
+   * Writes the canonical failed rows into files of {@link #linesPerFailedFile} rows. Every file
+   * starts with the column names it is written with and the rows follow that order, so a file can
+   * be imported again as it is, also when the header of the imported file was not in the canonical
+   * order or did not carry the Tags and Attributes columns at all.
+   */
   private static void writeFailedLinesFile(
-      String failedFilePath, ArrayList<List<Object>> failedRecords) {
+      String failedFilePath, List<String> columns, List<List<Object>> failedRecords) {
     int fileIndex = 0;
     int from = 0;
     int failedRecordsSize = failedRecords.size();
     int restFailedRecords = failedRecordsSize;
     while (from < failedRecordsSize) {
       int step = Math.min(restFailedRecords, linesPerFailedFile);
-      writeCsvFile(failedRecords.subList(from, from + step), failedFilePath + "_" + fileIndex++);
+      List<List<Object>> failureFileRecords = new ArrayList<>(step + 1);
+      failureFileRecords.add(new ArrayList<>(columns));
+      for (List<Object> failedRow : failedRecords.subList(from, from + step)) {
+        failureFileRecords.add(projectFailedRow(failedRow, columns));
+      }
+      writeCsvFile(failureFileRecords, failedFilePath + "_" + fileIndex++);
       from += step;
       restFailedRecords -= step;
     }
+  }
+
+  /** Projects a canonical failed row onto the columns the failed file is written with. */
+  private static List<Object> projectFailedRow(List<Object> failedRow, List<String> columns) {
+    List<Object> row = new ArrayList<>(columns.size());
+    for (String column : columns) {
+      int index = Constants.HEAD_COLUMNS_V2.indexOf(column);
+      row.add(index >= 0 && index < failedRow.size() ? failedRow.get(index) : "");
+    }
+    return row;
   }
 }

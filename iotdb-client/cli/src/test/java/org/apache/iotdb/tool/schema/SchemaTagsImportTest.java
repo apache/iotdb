@@ -344,17 +344,9 @@ public class SchemaTagsImportTest {
             Arrays.asList(null, null),
             Arrays.asList(null, null),
             null);
-    try (CSVParser parser =
-        CSVParser.parse(
-            new File(temporaryFolder.getRoot(), "failed_0"),
-            StandardCharsets.UTF_8,
-            CSVFormat.DEFAULT)) {
-      assertEquals(
-          invalidRecords,
-          parser.getRecords().stream()
-              .map(record -> record.stream().collect(Collectors.toList()))
-              .collect(Collectors.toList()));
-    }
+    List<List<String>> failedRows = readRows(new File(temporaryFolder.getRoot(), "failed_0"));
+    assertEquals(Constants.HEAD_COLUMNS_V2, failedRows.get(0));
+    assertEquals(invalidRecords, failedRows.subList(1, failedRows.size()));
   }
 
   @Test
@@ -667,6 +659,214 @@ public class SchemaTagsImportTest {
     new ImportSchemaTree().importSchemaFromCsvFile(csv);
 
     assertFalse(AbstractSchemaTool.connectionFailed);
+  }
+
+  /**
+   * A failed file keeps one column layout for every row: the rows rejected by the CSV validation
+   * used to follow the source header while the rows rejected by the RPC were written in
+   * Tags,Attributes order, so restoring the header of the failed file swapped the two columns.
+   */
+  @Test
+  public void failedFileUsesOneColumnOrderForValidationAndRpcRejections() throws Exception {
+    String sourceHeader = "Timeseries,Alias,DataType,Encoding,Compression,Attributes,Tags";
+    // Spacing a re-serialization would drop, so the cells prove that the rejected text is kept.
+    String invalidTagsCell = "{\"room\": \"101\"}";
+    String invalidAttributesCell = "{\"owner\": \"team-a\"}";
+    Map<String, String> rejectedTags = new LinkedHashMap<>();
+    rejectedTags.put("room", "102");
+    Map<String, String> rejectedAttributes = new LinkedHashMap<>();
+    rejectedAttributes.put("owner", "team-b");
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    doThrow(new StatementExecutionException("rejected"))
+        .when(pool)
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+
+    runImport(
+        sourceHeader
+            + "\nroot.sg.d.invalid,,NOPE,TS_2DIFF,SNAPPY,\""
+            + invalidAttributesCell.replace("\"", "\"\"")
+            + "\",\""
+            + invalidTagsCell.replace("\"", "\"\"")
+            + "\"\nroot.sg.d.rejected,,INT64,TS_2DIFF,SNAPPY,\""
+            + AbstractSchemaTool.toJsonCell(rejectedAttributes).replace("\"", "\"\"")
+            + "\",\""
+            + AbstractSchemaTool.toJsonCell(rejectedTags).replace("\"", "\"\"")
+            + "\"\n");
+
+    File failedFile = singleFailedFile(temporaryFolder.getRoot(), "failed");
+    List<List<String>> rows = readRows(failedFile);
+    assertEquals(
+        "the first line of the failed file must be the header its rows follow",
+        Arrays.asList(sourceHeader.split(",")),
+        rows.get(0));
+    assertEquals(3, rows.size());
+    for (List<String> row : rows) {
+      assertEquals(row.toString(), 7, row.size());
+    }
+    assertEquals("root.sg.d.invalid", rows.get(1).get(0));
+    assertEquals(
+        "a rejected JSON cell must be retried verbatim", invalidAttributesCell, rows.get(1).get(5));
+    assertEquals(invalidTagsCell, rows.get(1).get(6));
+    assertEquals("root.sg.d.rejected", rows.get(2).get(0));
+    assertEquals(AbstractSchemaTool.toJsonCell(rejectedAttributes), rows.get(2).get(5));
+    assertEquals(AbstractSchemaTool.toJsonCell(rejectedTags), rows.get(2).get(6));
+
+    // Restoring the header of the failed file must import every row into the right column.
+    File retryDirectory = temporaryFolder.newFolder("retry");
+    File retryFile = new File(retryDirectory, failedFile.getName());
+    Files.copy(failedFile.toPath(), retryFile.toPath());
+    SessionPool retryPool = mock(SessionPool.class);
+    List<List<Object>> createdCalls = new ArrayList<>();
+    doAnswer(
+            call -> {
+              List<Object> snapshot = new ArrayList<>();
+              for (Object argument : call.getArguments()) {
+                snapshot.add(
+                    argument instanceof List ? new ArrayList<>((List<?>) argument) : argument);
+              }
+              createdCalls.add(snapshot);
+              return null;
+            })
+        .when(retryPool)
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+    ImportSchemaTree.sessionPool = retryPool;
+    ImportSchemaTree.failedFileDirectory = retryDirectory.getAbsolutePath() + File.separator;
+    new ImportSchemaTree().importSchemaFromCsvFile(retryFile);
+
+    assertEquals(1, createdCalls.size());
+    assertEquals(
+        "the owner attribute must come back as an attribute: " + createdCalls,
+        Arrays.asList(rejectedAttributes),
+        createdCalls.get(0).get(6));
+    assertEquals(
+        "the room tag must come back as a tag: " + createdCalls,
+        Arrays.asList(rejectedTags),
+        createdCalls.get(0).get(5));
+  }
+
+  /**
+   * An exhausted retry must keep the whole row: the failed file used to hold the path only, so
+   * importing it under the seven-column header failed with an index out of bounds.
+   */
+  @Test
+  public void exhaustedAlignedConnectionRetriesKeepTheWholeRow() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    ImportSchemaTree.aligned = true;
+    Map<String, String> tags = new LinkedHashMap<>();
+    tags.put("room", "101");
+    Map<String, String> attributes = new LinkedHashMap<>();
+    attributes.put("owner", "team-a");
+    doThrow(new IoTDBConnectionException(new IllegalStateException("down")))
+        .when(pool)
+        .createAlignedTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            runImport(
+                String.join(",", Constants.HEAD_COLUMNS_V2)
+                    + "\nroot.sg.d.s1,alias1,INT64,TS_2DIFF,SNAPPY,\""
+                    + AbstractSchemaTool.toJsonCell(tags).replace("\"", "\"\"")
+                    + "\",\""
+                    + AbstractSchemaTool.toJsonCell(attributes).replace("\"", "\"\"")
+                    + "\"\n"));
+
+    List<List<String>> rows = readRows(singleFailedFile(temporaryFolder.getRoot(), "failed"));
+    assertEquals(Constants.HEAD_COLUMNS_V2, rows.get(0));
+    assertEquals(2, rows.size());
+    assertEquals(
+        Arrays.asList(
+            "root.sg.d.s1",
+            "alias1",
+            "INT64",
+            "TS_2DIFF",
+            "SNAPPY",
+            AbstractSchemaTool.toJsonCell(tags),
+            AbstractSchemaTool.toJsonCell(attributes)),
+        rows.get(1));
+  }
+
+  /**
+   * A create the server rejects must not terminate the JVM: the rejected row is kept for a retry,
+   * the remaining records are still imported, and the entry point exits non-zero.
+   */
+  @Test
+  public void serverRejectedAlignedRowIsRecordedAndTheRestIsStillImported() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    ImportSchemaTree.aligned = true;
+    List<String> createdPaths = new ArrayList<>();
+    doAnswer(
+            call -> {
+              List<?> aliases = call.getArgument(5);
+              if (aliases != null && aliases.contains("bad.alias")) {
+                throw new StatementExecutionException("alias bad.alias is invalid");
+              }
+              createdPaths.add(call.getArgument(0) + "." + ((List<?>) call.getArgument(1)).get(0));
+              return null;
+            })
+        .when(pool)
+        .createAlignedTimeseries(any(), any(), any(), any(), any(), any());
+    File directory = temporaryFolder.newFolder("aligned-rejected");
+    File csv = new File(directory, "schema.csv");
+    Files.write(
+        csv.toPath(),
+        (String.join(",", Constants.HEAD_COLUMNS_V2)
+                + "\nroot.sg.d.badmetadata,,NOPE,TS_2DIFF,SNAPPY,,"
+                + "\nroot.sg.d.s1,,INT64,TS_2DIFF,SNAPPY,,"
+                + "\nroot.sg.d.s2,bad.alias,INT64,TS_2DIFF,SNAPPY,,"
+                + "\nroot.sg.d.s3,,INT64,TS_2DIFF,SNAPPY,,\n")
+            .getBytes(StandardCharsets.UTF_8));
+    ImportSchemaTree.failedFileDirectory = directory.getAbsolutePath() + File.separator;
+
+    new ImportSchemaTree().importSchemaFromCsvFile(csv);
+
+    assertTrue("the server rejection must fail the command", AbstractSchemaTool.connectionFailed);
+    assertEquals(Arrays.asList("root.sg.d.s1", "root.sg.d.s3"), createdPaths);
+    List<List<String>> rows = readRows(singleFailedFile(directory, "schema.csv.failed"));
+    assertEquals(Constants.HEAD_COLUMNS_V2, rows.get(0));
+    assertEquals(3, rows.size());
+    assertEquals("root.sg.d.badmetadata", rows.get(1).get(0));
+    assertEquals("NOPE", rows.get(1).get(2));
+    assertEquals("root.sg.d.s2", rows.get(2).get(0));
+    assertEquals("bad.alias", rows.get(2).get(1));
+  }
+
+  /** A legacy file keeps failing into a five-column file, only its header line is new. */
+  @Test
+  public void legacyFileFailsIntoAFiveColumnFileWithItsOwnHeader() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+
+    runImport(
+        "Timeseries,Alias,DataType,Encoding,Compression\n"
+            + "root.sg.d.s1,aliasA,NOPE,TS_2DIFF,SNAPPY\n");
+
+    List<List<String>> rows = readRows(singleFailedFile(temporaryFolder.getRoot(), "failed"));
+    assertEquals(Constants.HEAD_COLUMNS, rows.get(0));
+    assertEquals(2, rows.size());
+    assertEquals(
+        Arrays.asList("root.sg.d.s1", "aliasA", "NOPE", "TS_2DIFF", "SNAPPY"), rows.get(1));
+    verify(pool, never())
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+  }
+
+  private File singleFailedFile(File directory, String prefix) {
+    File[] failedFiles = directory.listFiles((dir, name) -> name.startsWith(prefix));
+    assertTrue(
+        "exactly one failed-record file is expected in " + directory,
+        failedFiles != null && failedFiles.length == 1);
+    return failedFiles[0];
+  }
+
+  private static List<List<String>> readRows(File file) throws Exception {
+    try (CSVParser parser = CSVParser.parse(file, StandardCharsets.UTF_8, CSVFormat.DEFAULT)) {
+      return parser.getRecords().stream()
+          .map(record -> record.stream().collect(Collectors.toList()))
+          .collect(Collectors.toList());
+    }
   }
 
   private String readFailedFile() throws Exception {
