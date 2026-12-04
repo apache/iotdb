@@ -95,6 +95,7 @@ import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.SIN
 public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(IoTDBDataRegionSyncSink.class);
+  private static final long IGNORED_TRANSFER_POSITION = -1L;
 
   private PipeTransferBatchReqBuilder tabletBatchBuilder;
   private boolean enableSendTsFileLimit;
@@ -584,10 +585,14 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
     TPipeTransferResp resp = null;
     for (int attempt = 0; attempt < 2; attempt++) {
       final boolean crcEnabled = attempt > 0;
-      if (transferMod) {
-        transferFilePieces(pipeName2WeightMap, modFile, clientAndStatus, true, crcEnabled);
+      if (transferMod
+          && !transferFilePieces(pipeName2WeightMap, modFile, clientAndStatus, true, crcEnabled)) {
+        return;
       }
-      transferFilePieces(pipeName2WeightMap, tsFile, clientAndStatus, transferMod, crcEnabled);
+      if (!transferFilePieces(
+          pipeName2WeightMap, tsFile, clientAndStatus, transferMod, crcEnabled)) {
+        return;
+      }
       resp =
           transferTsFileSeal(
               pipeName2WeightMap,
@@ -606,10 +611,8 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
     }
 
     final TSStatus status = resp.getStatus();
-    if (PipeTransferIntegrityUtils.isCrcMismatch(status.getMessage())) {
-      logCrcMismatch(tsFile, status);
-      receiverStatusHandler.handle(status, status.getMessage(), tsFile.getName());
-      throw new PipeException(status.getMessage());
+    if (handleCrcMismatch(tsFile, status)) {
+      return;
     }
     if (PipeTransferIntegrityUtils.isStructureCorruption(status)) {
       logReceiverReportedStructureCorruption(tsFile, status);
@@ -627,6 +630,15 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
     }
 
     LOGGER.info(DataNodePipeMessages.SUCCESSFULLY_TRANSFERRED_FILE, tsFile);
+  }
+
+  private boolean handleCrcMismatch(final File file, final TSStatus status) {
+    if (!PipeTransferIntegrityUtils.isCrcMismatch(status.getMessage())) {
+      return false;
+    }
+    logCrcMismatch(file, status);
+    receiverStatusHandler.handle(status, status.getMessage(), file.getName());
+    return true;
   }
 
   private TPipeTransferResp transferTsFileSeal(
@@ -710,7 +722,7 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
     transferFilePieces(pipe2WeightMap, file, clientAndStatus, isMultiFile, false);
   }
 
-  private void transferFilePieces(
+  private boolean transferFilePieces(
       final Map<Pair<String, Long>, Double> pipe2WeightMap,
       final File file,
       final Pair<IoTDBSyncClient, Boolean> clientAndStatus,
@@ -741,8 +753,12 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
                 position,
                 readLength,
                 reader);
+        if (position == IGNORED_TRANSFER_POSITION) {
+          return false;
+        }
       }
     }
+    return true;
   }
 
   private int readNextFilePiece(final RandomAccessFile reader, final byte[] readBuffer)
@@ -825,10 +841,8 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
       final PipeTransferFilePieceResp resp)
       throws PipeException, IOException {
     final TSStatus status = resp.getStatus();
-    if (PipeTransferIntegrityUtils.isCrcMismatch(status.getMessage())) {
-      logCrcMismatch(file, status);
-      receiverStatusHandler.handle(status, status.getMessage(), file.getName());
-      throw new PipeException(status.getMessage());
+    if (handleCrcMismatch(file, status)) {
+      return IGNORED_TRANSFER_POSITION;
     }
     if (status.getCode() == TSStatusCode.PIPE_TRANSFER_FILE_OFFSET_RESET.getStatusCode()) {
       reader.seek(resp.getEndWritingOffset());

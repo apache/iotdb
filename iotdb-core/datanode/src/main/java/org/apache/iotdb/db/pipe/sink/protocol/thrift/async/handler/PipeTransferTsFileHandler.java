@@ -361,7 +361,7 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
         if (PipeTransferIntegrityUtils.isCrcMismatch(status.getMessage())) {
           logCrcMismatch(status);
           sink.statusHandler().handle(status, status.getMessage(), tsFile.getName());
-          throw new PipeException(status.getMessage());
+          return finishTransfer(false);
         }
         // Only handle the failed statuses to avoid string format performance overhead
         if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
@@ -380,38 +380,7 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
         return false;
       }
 
-      try {
-        closeReaderAndDeleteBatchFile(true);
-      } finally {
-        try {
-          final int referenceCount = eventsReferenceCount.decrementAndGet();
-          if (referenceCount <= 0) {
-            sink.clearFileNotFoundRetryTimes(events);
-            events.forEach(
-                event ->
-                    event.decreaseReferenceCount(PipeTransferTsFileHandler.class.getName(), true));
-          }
-
-          if (events.size() <= 1 || LOGGER.isDebugEnabled()) {
-            LOGGER.info(
-                DataNodePipeMessages.SUCCESSFULLY_TRANSFERRED_FILE_COMMITTER_KEY_COMMIT_ID,
-                tsFile,
-                events.stream().map(EnrichedEvent::getCommitterKey).collect(Collectors.toList()),
-                events.stream().map(EnrichedEvent::getCommitIds).collect(Collectors.toList()),
-                referenceCount);
-          } else {
-            LOGGER.info(
-                DataNodePipeMessages
-                    .SUCCESSFULLY_TRANSFERRED_FILE_BATCHED_TABLEINSERTIONEVENTS_REFERENCE_COUNT,
-                tsFile,
-                referenceCount);
-          }
-        } finally {
-          releaseReadBufferAndReturnClient();
-        }
-      }
-
-      return true;
+      return finishTransfer(true);
     }
 
     // If the isSealSignalSent is false, then the response must be a PipeTransferFilePieceResp
@@ -432,7 +401,7 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
         if (PipeTransferIntegrityUtils.isCrcMismatch(status.getMessage())) {
           logCrcMismatch(status);
           sink.statusHandler().handle(status, status.getMessage(), tsFile.getName());
-          throw new PipeException(status.getMessage());
+          return finishTransfer(false);
         }
         // Only handle the failed statuses to avoid string format performance overhead
         if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
@@ -458,6 +427,42 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
         PipeTransferIntegrityUtils.calculateSha256OrUnavailable(
             tsFile, DataNodePipeMessages.MESSAGE_UNKNOWN_AD921D60),
         status);
+  }
+
+  private boolean finishTransfer(final boolean transferSucceeded) {
+    try {
+      closeReaderAndDeleteBatchFile(transferSucceeded);
+    } finally {
+      try {
+        final int referenceCount = eventsReferenceCount.decrementAndGet();
+        if (referenceCount <= 0) {
+          sink.clearFileNotFoundRetryTimes(events);
+          events.forEach(
+              event ->
+                  event.decreaseReferenceCount(PipeTransferTsFileHandler.class.getName(), true));
+        }
+
+        if (transferSucceeded) {
+          if (events.size() <= 1 || LOGGER.isDebugEnabled()) {
+            LOGGER.info(
+                DataNodePipeMessages.SUCCESSFULLY_TRANSFERRED_FILE_COMMITTER_KEY_COMMIT_ID,
+                tsFile,
+                events.stream().map(EnrichedEvent::getCommitterKey).collect(Collectors.toList()),
+                events.stream().map(EnrichedEvent::getCommitIds).collect(Collectors.toList()),
+                referenceCount);
+          } else {
+            LOGGER.info(
+                DataNodePipeMessages
+                    .SUCCESSFULLY_TRANSFERRED_FILE_BATCHED_TABLEINSERTIONEVENTS_REFERENCE_COUNT,
+                tsFile,
+                referenceCount);
+          }
+        }
+      } finally {
+        releaseReadBufferAndReturnClient();
+      }
+    }
+    return true;
   }
 
   private void logCrcMismatch(final TSStatus status) {

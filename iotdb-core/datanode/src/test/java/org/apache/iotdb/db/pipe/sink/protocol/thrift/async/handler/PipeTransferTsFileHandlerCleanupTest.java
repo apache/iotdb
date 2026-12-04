@@ -187,6 +187,77 @@ public class PipeTransferTsFileHandlerCleanupTest {
   }
 
   @Test
+  public void testIgnoredCrcMismatchCompletesSealWithoutRetrying() throws Exception {
+    final File file = Files.createTempFile("pipe-transfer-ignored-crc-seal", ".tsfile").toFile();
+    final PipeTsFileInsertionEvent event = Mockito.mock(PipeTsFileInsertionEvent.class);
+    final IoTDBDataRegionAsyncSink sink = Mockito.mock(IoTDBDataRegionAsyncSink.class);
+    final PipeReceiverStatusHandler statusHandler = Mockito.mock(PipeReceiverStatusHandler.class);
+    Mockito.when(sink.statusHandler()).thenReturn(statusHandler);
+    final PipeTransferTsFileHandler handler =
+        new PipeTransferTsFileHandler(
+            sink,
+            Collections.emptyMap(),
+            Collections.singletonList(event),
+            new AtomicInteger(1),
+            new AtomicBoolean(false),
+            file,
+            null,
+            false,
+            null);
+    final TSStatus status = crcMismatchStatus();
+    try {
+      markSealSignalSent(handler);
+
+      Assert.assertTrue(handler.onCompleteInternal(new TPipeTransferResp(status)));
+
+      Mockito.verify(statusHandler).handle(status, status.getMessage(), file.getName());
+      Mockito.verify(sink, Mockito.never())
+          .addFailureEventsToRetryQueue(
+              Mockito.anyList(), Mockito.any(Exception.class), Mockito.any());
+    } finally {
+      handler.close();
+      Files.deleteIfExists(file.toPath());
+    }
+  }
+
+  @Test
+  public void testIgnoredCrcMismatchCompletesPieceWithoutRetrying() throws Exception {
+    final File file = Files.createTempFile("pipe-transfer-ignored-crc-piece", ".tsfile").toFile();
+    final PipeTsFileInsertionEvent event = Mockito.mock(PipeTsFileInsertionEvent.class);
+    final IoTDBDataRegionAsyncSink sink = Mockito.mock(IoTDBDataRegionAsyncSink.class);
+    final PipeReceiverStatusHandler statusHandler = Mockito.mock(PipeReceiverStatusHandler.class);
+    Mockito.when(sink.statusHandler()).thenReturn(statusHandler);
+    final PipeTransferTsFileHandler handler =
+        new PipeTransferTsFileHandler(
+            sink,
+            Collections.emptyMap(),
+            Collections.singletonList(event),
+            new AtomicInteger(1),
+            new AtomicBoolean(false),
+            file,
+            null,
+            false,
+            null);
+    final TSStatus status = crcMismatchStatus();
+    try {
+      Assert.assertTrue(handler.onCompleteInternal(new TPipeTransferResp(status)));
+
+      Mockito.verify(statusHandler).handle(status, status.getMessage(), file.getName());
+      Mockito.verify(sink, Mockito.never())
+          .addFailureEventsToRetryQueue(
+              Mockito.anyList(), Mockito.any(Exception.class), Mockito.any());
+    } finally {
+      handler.close();
+      Files.deleteIfExists(file.toPath());
+    }
+  }
+
+  private static TSStatus crcMismatchStatus() {
+    return new TSStatus(TSStatusCode.PIPE_TRANSFER_FILE_ERROR.getStatusCode())
+        .setMessage(PipeTransferIntegrityUtils.CRC_MISMATCH_MARKER);
+  }
+
+  @Test
   public void testStructuralCorruptionRetriesTsFileWithCrc() throws Exception {
     final File file = Files.createTempFile(null, null).toFile();
     final RecordingRetryHandler handler =

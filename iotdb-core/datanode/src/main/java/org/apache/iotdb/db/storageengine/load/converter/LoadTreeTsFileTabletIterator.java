@@ -976,8 +976,7 @@ class LoadTreeTsFileTabletIterator
     verifyQueryFallbackMeasurements();
     close();
     if (Objects.nonNull(unrecoverableQueryFailure)) {
-      if (unrecoverableCorruptionOffset >= 0
-          && TsFileStructureCorruptionUtils.isStructureCorruption(unrecoverableQueryFailure)
+      if (TsFileStructureCorruptionUtils.isStructureCorruption(unrecoverableQueryFailure)
           && !TsFileStructureCorruptionUtils.hasDiagnosticMessage(unrecoverableQueryFailure)) {
         throw createStructureCorruptionFailure(
             unrecoverableCorruptionOffset, unrecoverableQueryFailure);
@@ -1041,7 +1040,9 @@ class LoadTreeTsFileTabletIterator
       // source.
       if (Objects.isNull(unrecoverableQueryFailure)) {
         unrecoverableQueryFailure = toRuntimeException(failure);
-        unrecoverableCorruptionOffset = queryFailureOffset;
+        if (queryFailureOffset >= 0) {
+          unrecoverableCorruptionOffset = queryFailureOffset;
+        }
       }
       return;
     }

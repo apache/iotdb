@@ -57,6 +57,7 @@ import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferResp;
 
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.external.commons.io.FileUtils;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.junit.After;
@@ -64,6 +65,7 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.io.File;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
@@ -811,7 +813,50 @@ public class IoTDBDataNodeReceiverTest {
     }
   }
 
+  @Test
+  public void testStructureFailureArchiveIsIndependentOfReceiverRetry() throws Exception {
+    final var config = IoTDBDescriptor.getInstance().getConfig();
+    final String originalFailDir = config.getLoadActiveListeningFailDir();
+    final long originalFailDirMaxSize = config.getLoadActiveListeningFailDirMaxSizeInBytes();
+    final Path tempDirectory = Files.createTempDirectory("pipe-structure-archive-test");
+    final Path failDirectory = tempDirectory.resolve("failed");
+    final Path receiverDirectory = Files.createDirectory(tempDirectory.resolve("receiver"));
+    final Path receiverFile = receiverDirectory.resolve("source.tsfile");
+    final byte[] originalContents = new byte[] {1, 2, 3};
+    try {
+      config.setLoadActiveListeningFailDir(failDirectory.toString());
+      config.setLoadActiveListeningFailDirMaxSizeInBytes(0);
+      Files.write(receiverFile, originalContents);
+
+      Assert.assertTrue(
+          new ExposedReceiver()
+              .archiveStructureFailure(
+                  Collections.singletonList(receiverFile.toString()),
+                  new TSStatus(TSStatusCode.PIPE_TRANSFER_FILE_STRUCTURE_CORRUPTION.getStatusCode())
+                      .setMessage(PipeTransferIntegrityUtils.STRUCTURE_CORRUPTION_MARKER)));
+
+      final File[] archiveDirectories =
+          failDirectory.toFile().listFiles(file -> file.getName().startsWith("pipe-structure-"));
+      Assert.assertNotNull(archiveDirectories);
+      Assert.assertEquals(1, archiveDirectories.length);
+      final Path archivedFile = archiveDirectories[0].toPath().resolve(receiverFile.getFileName());
+      Assert.assertTrue(Files.exists(archivedFile));
+      Assert.assertFalse(Files.isSameFile(receiverFile, archivedFile));
+
+      Files.write(receiverFile, new byte[] {4, 5, 6});
+      Assert.assertArrayEquals(originalContents, Files.readAllBytes(archivedFile));
+    } finally {
+      config.setLoadActiveListeningFailDir(originalFailDir);
+      config.setLoadActiveListeningFailDirMaxSizeInBytes(originalFailDirMaxSize);
+      FileUtils.deleteDirectory(tempDirectory.toFile());
+    }
+  }
+
   private static final class ExposedReceiver extends IoTDBDataNodeReceiver {
+    private boolean archiveStructureFailure(final List<String> paths, final TSStatus status) {
+      return onFileStructureLoadFailure(paths, status);
+    }
+
     private boolean shouldDelete(
         final PipeTransferTsFileSealWithModReq req, final TSStatus status) {
       return shouldDeleteSealedFilesOnFailure(req, status);

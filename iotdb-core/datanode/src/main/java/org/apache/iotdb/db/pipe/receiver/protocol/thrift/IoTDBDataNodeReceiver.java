@@ -1008,8 +1008,10 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
                 new File(LoadUtil.getTsFileModsV2Path(filePath)));
         for (final File file : files) {
           if (file.isFile()) {
-            ActiveLoadTsFileLoader.linkOrCopyFile(
-                file.toPath(), stagingDirectory.toPath().resolve(file.getName()));
+            Files.copy(
+                file.toPath(),
+                stagingDirectory.toPath().resolve(file.getName()),
+                StandardCopyOption.COPY_ATTRIBUTES);
           }
         }
         Files.writeString(
