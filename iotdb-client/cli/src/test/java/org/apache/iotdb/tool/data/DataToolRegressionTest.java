@@ -59,6 +59,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -754,6 +755,79 @@ public class DataToolRegressionTest extends AbstractDataTool {
     assertFalse(AbstractImportData.init(new ImportDataTable()));
     assertEquals(1, goodInserted.get());
     assertNull(ImportDataScanTool.pollFromQueue());
+  }
+
+  @Test
+  public void testTableCsvTimestampFieldRoundTrip() throws Exception {
+    long eventTime = 1796355197083L;
+    ITableSession session = mockTimestampFieldImport();
+    SessionDataSet result =
+        dataSet(
+            List.of("time", "event_ts"),
+            List.of("TIMESTAMP", "TIMESTAMP"),
+            new Object[] {eventTime + 1000, eventTime});
+    String sql = "select * from t";
+    when(session.executeQueryStatement(eq(sql), anyLong())).thenReturn(result);
+    ExportConfig config =
+        ExportConfig.parse(
+            new String[] {
+              "-t", directory.toString(), "-sql_dialect", "table", "-db", "db", "-ft", "csv"
+            },
+            ZonedDateTime.now());
+    try (ExportProgressReporter progress = progress();
+        ExportDataTable exporter = new ExportDataTable(config, progress, session)) {
+      exporter.zoneId = ZoneOffset.ofHours(8);
+      exporter.export(new ExportTask(sql, directory.resolve("dump"), null, "t"));
+    }
+    Path csv = directory.resolve("dump_0.csv");
+    assertEquals(
+        "2026-12-04T11:33:18.083+08:00,2026-12-04T11:33:17.083+08:00",
+        Files.readAllLines(csv).get(1));
+    Map<Long, Object> imported = new HashMap<>();
+    doAnswer(
+            invocation -> {
+              Tablet tablet = invocation.getArgument(0);
+              for (int row = 0; row < tablet.getRowSize(); row++) {
+                imported.put(tablet.getTimestamp(row), tablet.getValue(row, 0));
+              }
+              return null;
+            })
+        .when(session)
+        .insert(any(Tablet.class));
+    Path numeric = directory.resolve("numeric.csv");
+    Files.writeString(numeric, "time,event_ts\n2,1000\n");
+    ImportDataScanTool.putToQueue(csv.toString());
+    ImportDataScanTool.putToQueue(numeric.toString());
+    assertTrue(AbstractImportData.init(new ImportDataTable()));
+    assertEquals(Map.of(eventTime + 1000, eventTime, 2L, 1000L), imported);
+    assertFalse(Files.exists(directory.resolve("dump_0.csv.failed_0")));
+    assertFalse(Files.exists(directory.resolve("numeric.csv.failed_0")));
+  }
+
+  @Test
+  public void testTableCsvInvalidTimestampFieldFailsFile() throws Exception {
+    mockTimestampFieldImport();
+    Path csv = directory.resolve("invalid.csv");
+    Files.writeString(csv, "time,event_ts\n1,1000\n2,invalid\n");
+    long failures = loadFileFailedNum.sum();
+    long successes = loadFileSuccessfulNum.sum();
+    ImportDataScanTool.putToQueue(csv.toString());
+    assertFalse(AbstractImportData.init(new ImportDataTable()));
+    assertEquals(failures + 1, loadFileFailedNum.sum());
+    assertEquals(successes, loadFileSuccessfulNum.sum());
+    assertEquals(
+        List.of("time,event_ts", "2,invalid"),
+        Files.readAllLines(directory.resolve("invalid.csv.failed_0")));
+  }
+
+  private ITableSession mockTimestampFieldImport() throws Exception {
+    set(ImportDataTable.class, "dataTypes", Map.of("event_ts", TSDataType.TIMESTAMP));
+    set(ImportDataTable.class, "columnCategory", Map.of("event_ts", ColumnCategory.FIELD));
+    ITableSession session = mock(ITableSession.class);
+    ITableSessionPool pool = mock(ITableSessionPool.class);
+    when(pool.getSession()).thenReturn(session);
+    set(ImportDataTable.class, "sessionPool", pool);
+    return session;
   }
 
   @Test
