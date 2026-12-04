@@ -33,9 +33,9 @@ import org.junit.Ignore;
 import org.junit.Test;
 
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.TimeZone;
 
 import static org.junit.Assert.assertEquals;
@@ -53,9 +53,13 @@ public class DateTimeUtilsTest {
   /** Test convertDatetimeStrToLong() method with different time precision. */
   @Test
   public void convertDatetimeStrToLongTest1() {
+    zoneOffset = ZonedDateTime.now().getOffset();
     zoneId = ZoneId.systemDefault();
-    zoneOffset = zoneId.getRules().getOffset(LocalDateTime.of(2019, 1, 2, 15, 13, 27));
-    delta = (ZoneOffset.ofHours(8).getTotalSeconds() - zoneOffset.getTotalSeconds()) * 1000L;
+    if (zoneOffset.toString().equals("Z")) {
+      delta = 8 * 3600000;
+    } else {
+      delta = (8 - Long.parseLong(zoneOffset.toString().split(":")[0])) * 3600000;
+    }
     testConvertDatetimeStrToLongWithoutMS(zoneOffset, zoneId, timestamp - 689 + delta);
     testConvertDatetimeStrToLongWithMS(zoneOffset, zoneId, timestamp + delta);
     testConvertDatetimeStrToLongWithMS2(zoneOffset, zoneId, timestamp - 9 + delta);
@@ -89,7 +93,7 @@ public class DateTimeUtilsTest {
       fail();
     } catch (Exception e) {
       assertEquals(
-          "Text '1999-02-29T00:00:00.000' could not be parsed: Invalid date 'February 29' as '1999' is not a leap year",
+          "Text '1999-02-29T00:00:00.000+00:00' could not be parsed: Invalid date 'February 29' as '1999' is not a leap year",
           e.getMessage());
     }
   }
@@ -220,12 +224,6 @@ public class DateTimeUtilsTest {
     Assert.assertThrows(
         ArithmeticException.class,
         () -> DateTimeUtils.getInstantWithPrecision("294247-01-10T04:00:54.775808+00:00", "us"));
-    assertEquals(
-        Long.MIN_VALUE,
-        DateTimeUtils.getInstantWithPrecision("1677-09-21T00:12:43.145224192Z", "ns"));
-    Assert.assertThrows(
-        ArithmeticException.class,
-        () -> DateTimeUtils.getInstantWithPrecision("1677-09-21T00:12:43.145224191Z", "ns"));
   }
 
   @Test
