@@ -260,6 +260,7 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.Compacti
 import org.apache.iotdb.db.trigger.service.TriggerClassLoader;
 import org.apache.iotdb.pipe.api.PipePlugin;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
+import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.StatementExecutionException;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -1846,14 +1847,20 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   @Override
   public SettableFuture<ConfigTaskResult> createPipe(
       final CreatePipeStatement createPipeStatement) {
-    final PipeParameters sourcePipeParameters =
-        PipePluginAgent.normalizeSourceParameters(
-            new PipeParameters(createPipeStatement.getSourceAttributes()));
+    final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
+    final PipeParameters sourcePipeParameters;
+    try {
+      sourcePipeParameters =
+          PipePluginAgent.normalizeSourceParameters(
+              new PipeParameters(createPipeStatement.getSourceAttributes()));
+    } catch (final PipeException e) {
+      future.setException(
+          new IoTDBException(e.getMessage(), TSStatusCode.PIPE_ERROR.getStatusCode()));
+      return future;
+    }
     if (!PipeDataNodeAgent.isPipeDataInsertionEnabled(sourcePipeParameters)) {
       return PIPE_DATA_INSERTION_DISABLED_BY_RATIS_ERROR_FUTURE;
     }
-
-    final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
 
     // Verify that Pipe is disabled if TSFile encryption is enabled
     final String pipeName = createPipeStatement.getPipeName();
@@ -2069,22 +2076,22 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
 
     // Construct temporary pipe static meta for validation
     final String pipeName = alterPipeStatement.getPipeName();
-    final PipeParameters existingSourceParameters =
-        pipeMetaFromCoordinator.getStaticMeta().getExtractorParameters();
-    final PipeParameters updatedSourceParameters =
-        PipePluginAgent.normalizeSourceParametersForUpdate(
-            new PipeParameters(alterPipeStatement.getExtractorAttributes()),
-            existingSourceParameters,
-            alterPipeStatement.isReplaceAllExtractorAttributes());
-    final PipeParameters sourceParameters =
-        alterPipeStatement.isReplaceAllExtractorAttributes()
-            ? updatedSourceParameters
-            : new PipeParameters(new HashMap<>(existingSourceParameters.getAttribute()))
-                .addOrReplaceEquivalentAttributes(updatedSourceParameters);
-    if (!PipeDataNodeAgent.isPipeDataInsertionEnabled(sourceParameters)) {
-      return PIPE_DATA_INSERTION_DISABLED_BY_RATIS_ERROR_FUTURE;
-    }
     try {
+      final PipeParameters existingSourceParameters =
+          pipeMetaFromCoordinator.getStaticMeta().getExtractorParameters();
+      final PipeParameters updatedSourceParameters =
+          PipePluginAgent.normalizeSourceParametersForUpdate(
+              new PipeParameters(alterPipeStatement.getExtractorAttributes()),
+              existingSourceParameters,
+              alterPipeStatement.isReplaceAllExtractorAttributes());
+      final PipeParameters sourceParameters =
+          alterPipeStatement.isReplaceAllExtractorAttributes()
+              ? updatedSourceParameters
+              : new PipeParameters(new HashMap<>(existingSourceParameters.getAttribute()))
+                  .addOrReplaceEquivalentAttributes(updatedSourceParameters);
+      if (!PipeDataNodeAgent.isPipeDataInsertionEnabled(sourceParameters)) {
+        return PIPE_DATA_INSERTION_DISABLED_BY_RATIS_ERROR_FUTURE;
+      }
       if (!alterPipeStatement.getExtractorAttributes().isEmpty()) {
         PipeDataNodeAgent.plugin().validateSource(sourceParameters.getAttribute());
       }
