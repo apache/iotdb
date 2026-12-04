@@ -22,6 +22,9 @@ package org.apache.iotdb.rpc.subscription.config;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -37,6 +40,7 @@ public class TopicConfigTest {
     attributes.put(TopicConstant.OWNER_EPOCH_KEY, "1");
     attributes.put(TopicConstant.RETENTION_MS_KEY, "60000");
     attributes.put(TopicConstant.RECYCLE_UNCOMMITTED_EVENT_INTERVAL_MS_KEY, "1000");
+    attributes.put(TopicConstant.REALTIME_MODE_KEY, TopicConstant.REALTIME_MODE_BATCH_VALUE);
     attributes.put("future.non-filtering-property", "value");
     final TopicConfig updated = new TopicConfig(attributes);
     updated.inheritFilterVersion(original);
@@ -100,6 +104,62 @@ public class TopicConfigTest {
 
     Assert.assertTrue(topicConfigWithMode(" INITIAL ").isInitialMode());
     Assert.assertTrue(topicConfigWithMode(" INCREMENTAL ").isIncrementalMode());
+    Assert.assertTrue(
+        new TopicConfig(Collections.singletonMap(" MODE ", " SNAPSHOT ")).isSnapshotMode());
+  }
+
+  @Test
+  public void testRealtimeModeDefaultsToStreamAndSupportsBatch() {
+    Assert.assertEquals(
+        TopicConstant.REALTIME_MODE_DEFAULT_VALUE, TopicConfig.normalizeRealtimeMode(null));
+
+    final TopicConfig defaultConfig = new TopicConfig();
+    Assert.assertEquals(
+        TopicConstant.REALTIME_MODE_STREAM_VALUE,
+        defaultConfig.getAttributesWithSourceRealtimeMode().get(TopicConstant.REALTIME_MODE_KEY));
+
+    final TopicConfig batchConfig =
+        new TopicConfig(Collections.singletonMap("Realtime.Mode", " BATCH "));
+    Assert.assertEquals(TopicConstant.REALTIME_MODE_BATCH_VALUE, batchConfig.getRealtimeMode());
+    Assert.assertTrue(TopicConfig.isValidRealtimeMode(batchConfig.getRealtimeMode()));
+    Assert.assertEquals(
+        TopicConstant.REALTIME_MODE_BATCH_VALUE,
+        batchConfig.getAttributesWithSourceRealtimeMode().get(TopicConstant.REALTIME_MODE_KEY));
+    Assert.assertFalse(TopicConfig.isValidRealtimeMode("hybrid"));
+  }
+
+  @Test
+  public void testRealtimeModeAliasesDoNotOverrideCanonicalTopicMode() {
+    final Map<String, String> attributes = new HashMap<>();
+    attributes.put(TopicConstant.REALTIME_MODE_KEY, TopicConstant.REALTIME_MODE_BATCH_VALUE);
+    attributes.put(TopicConstant.SOURCE_REALTIME_MODE_KEY, " BATCH ");
+    attributes.put(TopicConstant.EXTRACTOR_REALTIME_MODE_KEY, "BATCH");
+    final TopicConfig config = new TopicConfig(attributes);
+
+    Assert.assertEquals(TopicConstant.REALTIME_MODE_BATCH_VALUE, config.getRealtimeMode());
+    Assert.assertFalse(
+        config.getAttributesWithSourcePrefix().containsKey(TopicConstant.SOURCE_REALTIME_MODE_KEY));
+    Assert.assertEquals(
+        TopicConstant.REALTIME_MODE_BATCH_VALUE,
+        config.getAttributesWithSourceRealtimeMode().get(TopicConstant.REALTIME_MODE_KEY));
+    Assert.assertEquals(
+        TopicConstant.REALTIME_MODE_DEFAULT_VALUE,
+        new TopicConfig(Collections.singletonMap(TopicConstant.REALTIME_MODE_KEY, "hybrid"))
+            .getEffectiveRealtimeMode());
+  }
+
+  @Test
+  public void testRealtimeModeSurvivesSerialization() throws Exception {
+    final TopicConfig original =
+        new TopicConfig(
+            Collections.singletonMap(
+                TopicConstant.REALTIME_MODE_KEY, TopicConstant.REALTIME_MODE_BATCH_VALUE));
+    final ByteArrayOutputStream output = new ByteArrayOutputStream();
+    original.serialize(new DataOutputStream(output));
+
+    final TopicConfig restored = TopicConfig.deserialize(ByteBuffer.wrap(output.toByteArray()));
+
+    Assert.assertEquals(TopicConstant.REALTIME_MODE_BATCH_VALUE, restored.getRealtimeMode());
   }
 
   @Test
@@ -154,6 +214,19 @@ public class TopicConfigTest {
         topicConfigWithMode(TopicConstant.MODE_LIVE_VALUE)
             .getAttributesWithSourceMode()
             .get(TopicConstant.MODE_KEY));
+  }
+
+  @Test
+  public void testTrueLooseRangeMapsToAllSourceLooseRanges() {
+    final TopicConfig topicConfig =
+        new TopicConfig(Collections.singletonMap(TopicConstant.LOOSE_RANGE_KEY, " TRUE "));
+    final Map<String, String> sourceAttributes =
+        topicConfig.getAttributesWithSourceLooseRangeOrStrict();
+
+    Assert.assertEquals(
+        TopicConstant.LOOSE_RANGE_ALL_VALUE, sourceAttributes.get("history.loose-range"));
+    Assert.assertEquals(
+        TopicConstant.LOOSE_RANGE_ALL_VALUE, sourceAttributes.get("realtime.loose-range"));
   }
 
   @Test
@@ -224,6 +297,28 @@ public class TopicConfigTest {
     Assert.assertTrue(
         new TopicConfig(Collections.singletonMap("Retain.Progress.After.Unsubscribe", " TRUE "))
             .isProgressRetainedAfterUnsubscribe());
+  }
+
+  @Test
+  public void testNowTimeValuesUseNormalizedBuiltinKeysAndValues() {
+    final Map<String, String> attributes = new HashMap<>();
+    attributes.put(" START-TIME ", " NoW ");
+    attributes.put("eNd-TiMe", "nOw");
+    attributes.put("extension.end-time", " now ");
+
+    TopicProperty.replaceNowTimeValues(attributes, "123");
+
+    Assert.assertEquals("123", attributes.get(" START-TIME "));
+    Assert.assertEquals("123", attributes.get("eNd-TiMe"));
+    Assert.assertEquals(" now ", attributes.get("extension.end-time"));
+  }
+
+  @Test
+  public void testSinkAttributesWithPaddedPrefixAreIncluded() {
+    final TopicConfig topicConfig = new TopicConfig(Map.of(" SINK.Topic ", " MixedTopic "));
+
+    Assert.assertEquals(
+        Map.of(" SINK.Topic ", " MixedTopic "), topicConfig.getAttributesWithSinkPrefix());
   }
 
   private static TopicConfig topicConfigWithMode(final String mode) {

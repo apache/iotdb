@@ -740,6 +740,19 @@ public class QueryExecution implements IQueryExecution {
     return pendingResultFragment;
   }
 
+  /**
+   * Mirrors the waiting conditions of {@link #getResult}: a batch can be obtained without waiting
+   * once the result handle is finished or aborted, or once the future returned by {@link
+   * ISourceHandle#isBlocked()} completes, since the request thread is the only consumer.
+   */
+  @Override
+  public boolean isResultAvailable() {
+    return resultHandle == null
+        || resultHandle.isFinished()
+        || resultHandle.isAborted()
+        || resultHandle.isBlocked().isDone();
+  }
+
   private ByteBuffer getSerializedTsBlock() throws IoTDBException {
     return resultHandle.getSerializedTsBlock();
   }

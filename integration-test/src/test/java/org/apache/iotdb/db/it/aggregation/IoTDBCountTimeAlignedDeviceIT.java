@@ -32,6 +32,9 @@ import org.junit.runner.RunWith;
 
 import static org.apache.iotdb.db.it.utils.TestUtils.prepareData;
 import static org.apache.iotdb.db.it.utils.TestUtils.resultSetEqualTest;
+import static org.apache.iotdb.db.it.utils.TestUtils.resultSetEqualWithDescOrderTest;
+import static org.apache.iotdb.db.utils.constant.TestConstant.firstValue;
+import static org.apache.iotdb.db.utils.constant.TestConstant.lastValue;
 
 @RunWith(IoTDBTestRunner.class)
 @Category({LocalStandaloneIT.class, ClusterIT.class})
@@ -88,12 +91,48 @@ public class IoTDBCountTimeAlignedDeviceIT {
         "insert into root.aligned.null.d1(time,s1) values(3,null);",
       };
 
+  private static final String[] SCAN_ORDER_SQLS =
+      new String[] {
+        "insert into root.sg1.d1(time, s1) values (12, 12);",
+        "flush;",
+        "insert into root.sg1.d1(time, s2) values (30, 30);",
+        "flush;",
+        "insert into root.sg1.d1(time, s1) values (0, 0);",
+        "insert into root.sg1.d1(time, s1) values (8, 8);",
+        "flush;",
+        "insert into root.sg1.d1(time, s1) values (0, 0);",
+        "insert into root.sg1.d1(time, s1) values (10, 10);",
+        "flush;",
+        "insert into root.sg1.d1(time, s1) values (17, 17);",
+        "insert into root.sg1.d1(time, s1) values (20, 20);",
+        "flush;",
+        "insert into root.sg1.d2(time, s1) aligned values (12, 12);",
+        "flush;",
+        "insert into root.sg1.d2(time, s2) aligned values (30, 30);",
+        "flush;",
+        "insert into root.sg1.d2(time, s1) aligned values (0, 0);",
+        "insert into root.sg1.d2(time, s1) aligned values (8, 8);",
+        "flush;",
+        "insert into root.sg1.d2(time, s1) aligned values (0, 0);",
+        "insert into root.sg1.d2(time, s1) aligned values (10, 10);",
+        "flush;",
+        "insert into root.sg1.d2(time, s1) aligned values (17, 17);",
+        "insert into root.sg1.d2(time, s1) aligned values (20, 20);",
+        "flush;"
+      };
+
   @BeforeClass
   public static void setUp() throws Exception {
-    // TODO set
-    EnvFactory.getEnv().getConfig().getCommonConfig().setPartitionInterval(1000);
+    EnvFactory.getEnv()
+        .getConfig()
+        .getCommonConfig()
+        .setPartitionInterval(1000)
+        .setEnableSeqSpaceCompaction(false)
+        .setEnableUnseqSpaceCompaction(false)
+        .setEnableCrossSpaceCompaction(false);
     EnvFactory.getEnv().initClusterEnvironment();
     prepareData(SQL_LIST);
+    prepareData(SCAN_ORDER_SQLS);
   }
 
   @AfterClass
@@ -358,5 +397,25 @@ public class IoTDBCountTimeAlignedDeviceIT {
         "SELECT COUNT_TIME(*) FROM root.aligned.null.d1, root.aligned.null.d2;",
         expectedHeader,
         retArray);
+  }
+
+  // First and last value respect descending scan order across flushed sequence and unsequence data.
+  @Test
+  public void scanOrderTest() {
+    String device = "root.sg1.d1.s1";
+    String[] expectedHeader = {firstValue(device), lastValue(device)};
+    String[] expectedRows = {"0.0,20.0,"};
+    resultSetEqualWithDescOrderTest(
+        "select first_value(s1), last_value(s1) from root.sg1.d1", expectedHeader, expectedRows);
+  }
+
+  // Aligned devices preserve first/last aggregation results with the same multi-file scan order.
+  @Test
+  public void alignedScanOrderTest() {
+    String device = "root.sg1.d2.s1";
+    String[] expectedHeader = {firstValue(device), lastValue(device)};
+    String[] expectedRows = {"0.0,20.0,"};
+    resultSetEqualWithDescOrderTest(
+        "select first_value(s1), last_value(s1) from root.sg1.d2", expectedHeader, expectedRows);
   }
 }

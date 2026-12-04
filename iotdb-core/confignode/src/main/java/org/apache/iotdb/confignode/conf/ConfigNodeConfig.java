@@ -250,10 +250,10 @@ public class ConfigNodeConfig {
   private int procedureCoreWorkerThreadsCount =
       Math.max(Runtime.getRuntime().availableProcessors() / 4, 16);
 
-  private boolean enableSyncSchemaDeletion = false;
+  private volatile boolean enableSyncSchemaDeletion = false;
 
   /** Maximum number of tree-model timeseries deletion tasks waiting to execute. */
-  private int timeseriesDeletionQueueCapacity = 1024;
+  private volatile int timeseriesDeletionQueueCapacity = 1024;
 
   /** Minimum interval between starting tree-model timeseries deletion tasks, in milliseconds. */
   private long timeseriesDeletionExecutionIntervalMs = 1000;

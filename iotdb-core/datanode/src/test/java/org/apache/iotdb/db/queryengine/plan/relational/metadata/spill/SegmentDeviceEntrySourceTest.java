@@ -48,6 +48,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -409,6 +410,38 @@ public class SegmentDeviceEntrySourceTest {
       assertFalse(Files.exists(spillDirectory.resolve("segment-000001.tmp")));
     } finally {
       manager.deregisterQuery(queryId);
+    }
+  }
+
+  @Test
+  public void testLastOwnerCleanupPreservesNewOwner() throws Exception {
+    String queryId = "q-register-during-cleanup";
+    DeviceEntrySpillManager manager = DeviceEntrySpillManager.getInstance();
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      for (int i = 0; i < 8; i++) {
+        Path oldOwner = manager.register(queryId, new PlanNodeId("old"));
+        Future<?> cleanup =
+            executor.submit(
+                () -> {
+                  manager.deregisterOwner(queryId, oldOwner);
+                  return null;
+                });
+        await()
+            .pollInSameThread()
+            .pollInterval(0, TimeUnit.MILLISECONDS)
+            .atMost(10, TimeUnit.SECONDS)
+            .until(() -> cleanup.isDone() || Files.notExists(oldOwner));
+        Path newOwner = manager.register(queryId, new PlanNodeId("new"));
+        cleanup.get(10, TimeUnit.SECONDS);
+
+        assertTrue(Files.isDirectory(newOwner));
+        manager.deregisterOwner(queryId, newOwner);
+        assertFalse(Files.exists(newOwner.getParent()));
+      }
+    } finally {
+      executor.shutdownNow();
+      assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
     }
   }
 

@@ -253,6 +253,8 @@ public class TestUtils {
         .atMost(60, TimeUnit.SECONDS)
         .pollInSameThread()
         .pollInterval(20, TimeUnit.MILLISECONDS)
+        // DESCRIBE may disagree across DataNodes while the asynchronous column drop propagates.
+        .ignoreException(InconsistentDataException.class)
         .until(
             () -> {
               try (final ResultSet result =

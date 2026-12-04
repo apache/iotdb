@@ -24,6 +24,7 @@ import org.junit.Test;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 public class WriterSafeFrontierTrackerTest {
 
@@ -43,6 +44,20 @@ public class WriterSafeFrontierTrackerTest {
     assertEquals(20L, after.getLocalSeq());
     assertEquals(100L, before.get(7).getPhysicalTime());
     assertEquals(10L, before.get(7).getLocalSeq());
+  }
+
+  @Test
+  public void testSafeFrontierSnapshotIncludesAtomicVersion() {
+    final WriterSafeFrontierTracker tracker = new WriterSafeFrontierTracker();
+    tracker.recordAppliedProgress(100L, 7, 10L);
+
+    final WriterSafeFrontierTracker.SafeFrontierSnapshot snapshot =
+        tracker.snapshotSafeFrontiersWithVersion();
+    assertEquals(tracker.getSafeFrontierVersion(), snapshot.getVersion());
+    assertEquals(10L, snapshot.getSafeFrontiers().get(7).getLocalSeq());
+
+    tracker.recordAppliedProgress(125L, 7, 20L);
+    assertEquals(10L, snapshot.getSafeFrontiers().get(7).getLocalSeq());
   }
 
   @Test
@@ -93,5 +108,27 @@ public class WriterSafeFrontierTrackerTest {
         tracker.snapshotEffectiveSafePtsWithVersion();
     assertEquals(2L, snapshot.getVersion());
     assertEquals(Long.valueOf(250L), snapshot.getEffectiveSafePts().get(9));
+  }
+
+  @Test
+  public void testSafeFrontierVersionTracksSnapshotChanges() {
+    final WriterSafeFrontierTracker tracker = new WriterSafeFrontierTracker();
+    final long initialVersion = tracker.getSafeFrontierVersion();
+
+    tracker.observePendingWriterSafeTimeBarrier(200L, 9, 30L);
+    final long afterWriterRegistration = tracker.getSafeFrontierVersion();
+    assertTrue(afterWriterRegistration > initialVersion);
+
+    tracker.recordAppliedProgress(150L, 9, 29L);
+    final long afterAppliedProgress = tracker.getSafeFrontierVersion();
+    assertTrue(afterAppliedProgress > afterWriterRegistration);
+    assertEquals(29L, tracker.snapshotSafeFrontiers().get(9).getLocalSeq());
+
+    tracker.recordAppliedProgress(150L, 9, 29L);
+    assertEquals(afterAppliedProgress, tracker.getSafeFrontierVersion());
+
+    tracker.recordAppliedProgress(150L, 9, 30L);
+    assertTrue(tracker.getSafeFrontierVersion() > afterAppliedProgress);
+    assertEquals(200L, tracker.snapshotSafeFrontiers().get(9).getPhysicalTime());
   }
 }

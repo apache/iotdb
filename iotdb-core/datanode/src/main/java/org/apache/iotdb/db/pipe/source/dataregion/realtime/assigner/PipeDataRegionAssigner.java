@@ -380,6 +380,8 @@ public class PipeDataRegionAssigner implements Closeable {
                     (PipeTsFileInsertionEvent) innerEvent;
                 tsFileInsertionEvent.bindTsFileDedupScopeID(source.getTsFileDedupScopeID());
                 tsFileInsertionEvent.setTsFileParser(source.getTsFileParser());
+                tsFileInsertionEvent.setTsFileParserPreAllocatedMemorySizeInBytes(
+                    source.getTsFileParserPreAllocatedMemorySizeInBytes());
                 tsFileInsertionEvent.disableMod4NonTransferPipes(source.isShouldTransferModFile());
               }
 
