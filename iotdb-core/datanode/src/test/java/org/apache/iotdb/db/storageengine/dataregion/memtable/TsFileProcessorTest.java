@@ -549,7 +549,11 @@ public class TsFileProcessorTest {
 
   @Test
   public void testWriteAndRestoreMetadata()
-      throws IOException, WriteProcessException, MetadataException, ExecutionException {
+      throws IOException,
+          WriteProcessException,
+          MetadataException,
+          ExecutionException,
+          InterruptedException {
     logger.info("testWriteAndRestoreMetadata begin..");
     processor =
         new TsFileProcessor(
@@ -627,8 +631,13 @@ public class TsFileProcessorTest {
       }
     }
     restorableTsFileIOWriter.close();
-    logger.info("syncClose..");
-    processor.syncClose();
+    while (!processor.alreadyMarkedClosing()) {
+      processor.asyncCloseForFullFlush().get();
+      if (!processor.alreadyMarkedClosing()) {
+        processor.waitUntilFlushManagerReleased();
+      }
+    }
+    assertTrue(processor.getTsFileResource().isClosed());
     // we need to close the tsfile writer first and then reopen it.
   }
 
