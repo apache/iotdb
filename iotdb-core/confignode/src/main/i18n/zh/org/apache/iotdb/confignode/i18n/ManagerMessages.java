@@ -20,6 +20,8 @@
 package org.apache.iotdb.confignode.i18n;
 
 public final class ManagerMessages {
+  public static final String MESSAGE_INVALID_PIVOT_CONFIGURATION_VALUE_FOR_ARG_ARG_AB194F23 =
+      "无效的 PIVOT 配置值 %s：%s";
   public static final String
       EXCEPTION_FAILED_TO_CREATE_OR_ALTER_TOPIC_REALTIME_MODE_ARG_CONFLICTS_WITH_ARG_ARG_D08CF59B =
           "创建或修改主题失败，realtime.mode=%s 与 %s=%s 冲突";
