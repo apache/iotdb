@@ -129,7 +129,6 @@ public class AlignedSeriesScanOperatorTest {
               alignedPath,
               Ordering.ASC,
               getDefaultSeriesScanOptions(alignedPath),
-              false,
               null,
               -1);
       seriesScanOperator.initQueryDataSource(new QueryDataSource(seqResources, unSeqResources));
@@ -228,7 +227,6 @@ public class AlignedSeriesScanOperatorTest {
               alignedPath1,
               Ordering.ASC,
               getDefaultSeriesScanOptions(alignedPath1),
-              false,
               null,
               -1);
       seriesScanOperator1.initQueryDataSource(new QueryDataSource(seqResources, unSeqResources));
@@ -252,7 +250,6 @@ public class AlignedSeriesScanOperatorTest {
               alignedPath2,
               Ordering.ASC,
               getDefaultSeriesScanOptions(alignedPath2),
-              false,
               null,
               -1);
       seriesScanOperator2.initQueryDataSource(new QueryDataSource(seqResources, unSeqResources));
@@ -538,7 +535,6 @@ public class AlignedSeriesScanOperatorTest {
               alignedPath1,
               Ordering.DESC,
               getDefaultSeriesScanOptions(alignedPath1),
-              false,
               null,
               -1);
       seriesScanOperator1.initQueryDataSource(new QueryDataSource(seqResources, unSeqResources));
@@ -562,7 +558,6 @@ public class AlignedSeriesScanOperatorTest {
               alignedPath2,
               Ordering.DESC,
               getDefaultSeriesScanOptions(alignedPath2),
-              false,
               null,
               -1);
       seriesScanOperator2.initQueryDataSource(new QueryDataSource(seqResources, unSeqResources));

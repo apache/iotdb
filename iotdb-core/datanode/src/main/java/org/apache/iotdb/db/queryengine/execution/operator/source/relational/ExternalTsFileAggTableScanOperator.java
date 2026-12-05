@@ -66,7 +66,6 @@ public class ExternalTsFileAggTableScanOperator extends DefaultAggTableScanOpera
             scanOrder,
             seriesScanOptions,
             ((OperatorContext) operatorContext).getInstanceContext(),
-            true,
             measurementColumnTSDataTypes,
             this::loadTimeSeriesMetadata);
   }
