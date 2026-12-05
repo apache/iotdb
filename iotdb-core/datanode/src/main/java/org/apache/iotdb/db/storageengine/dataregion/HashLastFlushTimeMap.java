@@ -44,104 +44,123 @@ public class HashLastFlushTimeMap implements ILastFlushTimeMap {
   /** record memory cost of map for each partitionId */
   private final Map<Long, Long> memCostForEachPartition = new ConcurrentHashMap<>();
 
+  /*
+   * Concurrency note: every mutation of an ILastFlushTime (and of the memory cost of its partition)
+   * is performed inside partitionLatestFlushedTime.compute(partitionId, ...). The degradation
+   * triggered by TimePartitionManager may run in another thread (e.g. the recovery thread of
+   * another DataRegion, or a flush thread that does not hold this region's write lock), and it
+   * replaces the ILastFlushTime inside computeIfPresent(partitionId, ...). Serializing both on the
+   * same key guarantees that the degradation never iterates a DeviceLastFlushTime that is being
+   * modified, and that no update is applied to a stale DeviceLastFlushTime after it was replaced.
+   */
+
   // For sync recover resource without fileTimeIndexCache and load
   @Override
   public void updateMultiDeviceFlushedTime(
       long timePartitionId, Map<IDeviceID, Long> flushedTimeMap) {
-    ILastFlushTime flushTimeMapForPartition =
-        partitionLatestFlushedTime.computeIfAbsent(
-            timePartitionId, id -> new DeviceLastFlushTime());
-
-    long memIncr = 0L;
-    for (Map.Entry<IDeviceID, Long> entry : flushedTimeMap.entrySet()) {
-      if (flushTimeMapForPartition.getLastFlushTime(entry.getKey()) == Long.MIN_VALUE) {
-        memIncr += HASHMAP_NODE_BASIC_SIZE + entry.getKey().ramBytesUsed();
-      }
-      flushTimeMapForPartition.updateLastFlushTime(entry.getKey(), entry.getValue());
-    }
-    long finalMemIncr = memIncr;
-    memCostForEachPartition.compute(
-        timePartitionId, (k1, v1) -> v1 == null ? finalMemIncr : v1 + finalMemIncr);
+    partitionLatestFlushedTime.compute(
+        timePartitionId,
+        (id, lastFlushTime) -> {
+          ILastFlushTime flushTimeMapForPartition =
+              lastFlushTime == null ? new DeviceLastFlushTime() : lastFlushTime;
+          // a degraded partition only keeps one long, so device entries cost no extra memory
+          boolean isDeviceLevel = flushTimeMapForPartition instanceof DeviceLastFlushTime;
+          long memIncr = 0L;
+          for (Map.Entry<IDeviceID, Long> entry : flushedTimeMap.entrySet()) {
+            if (isDeviceLevel
+                && flushTimeMapForPartition.getLastFlushTime(entry.getKey()) == Long.MIN_VALUE) {
+              memIncr += HASHMAP_NODE_BASIC_SIZE + entry.getKey().ramBytesUsed();
+            }
+            flushTimeMapForPartition.updateLastFlushTime(entry.getKey(), entry.getValue());
+          }
+          memCostForEachPartition.merge(id, memIncr, Long::sum);
+          return flushTimeMapForPartition;
+        });
   }
 
   // For async recover resource with fileTimeIndexCache
   @Override
   public void upgradeAndUpdateMultiDeviceFlushedTime(
       long timePartitionId, Map<IDeviceID, Long> flushedTimeMap) {
-    ILastFlushTime flushTimeMapForPartition =
-        partitionLatestFlushedTime.computeIfAbsent(
-            timePartitionId, id -> new DeviceLastFlushTime());
-    // upgrade DeviceLastFlushTime to PartitionLastFlushTime
-    if (flushTimeMapForPartition instanceof PartitionLastFlushTime) {
-      long maxFlushTime = flushTimeMapForPartition.getLastFlushTime(null);
-      ILastFlushTime newDeviceLastFlushTime = new DeviceLastFlushTime();
-      long memIncr = 0;
-      for (Map.Entry<IDeviceID, Long> entry : flushedTimeMap.entrySet()) {
-        memIncr += HASHMAP_NODE_BASIC_SIZE + entry.getKey().ramBytesUsed();
-        newDeviceLastFlushTime.updateLastFlushTime(entry.getKey(), entry.getValue());
-        maxFlushTime = Math.max(maxFlushTime, entry.getValue());
-      }
-      long finalMemIncr = memIncr;
-      memCostForEachPartition.compute(
-          timePartitionId, (k1, v1) -> v1 == null ? finalMemIncr : v1 + finalMemIncr);
-    } else {
-      // go here when DeviceLastFlushTime was recovered by wal recovery
-      long memIncr = 0;
-      for (Map.Entry<IDeviceID, Long> entry : flushedTimeMap.entrySet()) {
-        if (flushTimeMapForPartition.getLastFlushTime(entry.getKey()) == Long.MIN_VALUE) {
-          memIncr += HASHMAP_NODE_BASIC_SIZE + entry.getKey().ramBytesUsed();
-        }
-        flushTimeMapForPartition.updateLastFlushTime(entry.getKey(), entry.getValue());
-      }
-      long finalMemIncr = memIncr;
-      memCostForEachPartition.compute(
-          timePartitionId, (k1, v1) -> v1 == null ? finalMemIncr : v1 + finalMemIncr);
-    }
+    partitionLatestFlushedTime.compute(
+        timePartitionId,
+        (id, lastFlushTime) -> {
+          ILastFlushTime flushTimeMapForPartition =
+              lastFlushTime == null ? new DeviceLastFlushTime() : lastFlushTime;
+          if (flushTimeMapForPartition instanceof PartitionLastFlushTime) {
+            // The partition only keeps a partition-level flush time, either because it was
+            // recovered from the FileTimeIndexCache, or because TimePartitionManager has degraded
+            // it to release memory. Keep it degraded, but merge the recovered maximum into it so
+            // that the partition flush time is never lower than the real max end time.
+            for (long flushedTime : flushedTimeMap.values()) {
+              flushTimeMapForPartition.updateLastFlushTime(null, flushedTime);
+            }
+          } else {
+            // go here when DeviceLastFlushTime was recovered by wal recovery
+            long memIncr = 0;
+            for (Map.Entry<IDeviceID, Long> entry : flushedTimeMap.entrySet()) {
+              if (flushTimeMapForPartition.getLastFlushTime(entry.getKey()) == Long.MIN_VALUE) {
+                memIncr += HASHMAP_NODE_BASIC_SIZE + entry.getKey().ramBytesUsed();
+              }
+              flushTimeMapForPartition.updateLastFlushTime(entry.getKey(), entry.getValue());
+            }
+            memCostForEachPartition.merge(id, memIncr, Long::sum);
+          }
+          return flushTimeMapForPartition;
+        });
   }
 
   // For fileTimeIndexCache recovered before the async resource recover start
   @Override
   public void updatePartitionFlushedTime(long timePartitionId, long maxFlushedTime) {
-    ILastFlushTime flushTimeMapForPartition =
-        partitionLatestFlushedTime.computeIfAbsent(
-            timePartitionId, id -> new PartitionLastFlushTime(maxFlushedTime));
-
-    if (flushTimeMapForPartition instanceof PartitionLastFlushTime) {
-      long memIncr = Long.BYTES;
-      flushTimeMapForPartition.updateLastFlushTime(null, maxFlushedTime);
-      memCostForEachPartition.putIfAbsent(timePartitionId, memIncr);
-    } else {
-      // go here when DeviceLastFlushTime was recovered by wal recovery
-      DeviceLastFlushTime deviceLastFlushTime = (DeviceLastFlushTime) flushTimeMapForPartition;
-      Map<IDeviceID, Long> flushedTimeMap = deviceLastFlushTime.getDeviceLastFlushTimeMap();
-      for (Map.Entry<IDeviceID, Long> entry : flushedTimeMap.entrySet()) {
-        flushTimeMapForPartition.updateLastFlushTime(entry.getKey(), entry.getValue());
-      }
-    }
+    partitionLatestFlushedTime.compute(
+        timePartitionId,
+        (id, lastFlushTime) -> {
+          ILastFlushTime flushTimeMapForPartition =
+              lastFlushTime == null ? new PartitionLastFlushTime(maxFlushedTime) : lastFlushTime;
+          if (flushTimeMapForPartition instanceof PartitionLastFlushTime) {
+            flushTimeMapForPartition.updateLastFlushTime(null, maxFlushedTime);
+            memCostForEachPartition.putIfAbsent(id, (long) Long.BYTES);
+          }
+          // Otherwise the DeviceLastFlushTime was recovered by wal recovery or sync recovery, and
+          // the device flush times of these resources are merged into it by
+          // upgradeAndUpdateMultiDeviceFlushedTime after the async recovery.
+          return flushTimeMapForPartition;
+        });
   }
 
   @Override
   public boolean checkAndCreateFlushedTimePartition(
       long timePartitionId, boolean usingDeviceFlushTime) {
-    if (!partitionLatestFlushedTime.containsKey(timePartitionId)) {
-      partitionLatestFlushedTime.put(
-          timePartitionId,
-          usingDeviceFlushTime
-              ? new DeviceLastFlushTime()
-              : new PartitionLastFlushTime(Long.MIN_VALUE));
-      return false;
+    // fast path without allocation, this method is called for every insertion
+    if (partitionLatestFlushedTime.containsKey(timePartitionId)) {
+      return true;
     }
-    return true;
+    // putIfAbsent keeps the creation atomic when several threads meet a new partition together
+    return partitionLatestFlushedTime.putIfAbsent(
+            timePartitionId,
+            usingDeviceFlushTime
+                ? new DeviceLastFlushTime()
+                : new PartitionLastFlushTime(Long.MIN_VALUE))
+        != null;
   }
 
   // For insert
   @Override
   public void updateLatestFlushTime(long partitionId, Map<IDeviceID, Long> updateMap) {
-    for (Map.Entry<IDeviceID, Long> entry : updateMap.entrySet()) {
-      partitionLatestFlushedTime
-          .computeIfAbsent(partitionId, id -> new DeviceLastFlushTime())
-          .updateLastFlushTime(entry.getKey(), entry.getValue());
+    if (updateMap.isEmpty()) {
+      return;
     }
+    partitionLatestFlushedTime.compute(
+        partitionId,
+        (id, lastFlushTime) -> {
+          ILastFlushTime flushTimeMapForPartition =
+              lastFlushTime == null ? new DeviceLastFlushTime() : lastFlushTime;
+          for (Map.Entry<IDeviceID, Long> entry : updateMap.entrySet()) {
+            flushTimeMapForPartition.updateLastFlushTime(entry.getKey(), entry.getValue());
+          }
+          return flushTimeMapForPartition;
+        });
   }
 
   @Override
@@ -158,8 +177,12 @@ public class HashLastFlushTimeMap implements ILastFlushTimeMap {
   @Override
   public void degradeLastFlushTime(long partitionId) {
     partitionLatestFlushedTime.computeIfPresent(
-        partitionId, (id, lastFlushTime) -> lastFlushTime.degradeLastFlushTime());
-    memCostForEachPartition.put(partitionId, (long) Long.BYTES);
+        partitionId,
+        (id, lastFlushTime) -> {
+          ILastFlushTime degradedLastFlushTime = lastFlushTime.degradeLastFlushTime();
+          memCostForEachPartition.put(id, (long) Long.BYTES);
+          return degradedLastFlushTime;
+        });
   }
 
   @Override
