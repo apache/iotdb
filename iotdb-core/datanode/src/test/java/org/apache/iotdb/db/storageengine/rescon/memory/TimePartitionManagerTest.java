@@ -31,11 +31,14 @@ import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.tsfile.exception.write.WriteProcessException;
 import org.junit.After;
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.Mockito;
 
 import java.io.IOException;
+import java.lang.ref.WeakReference;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -274,6 +277,102 @@ public class TimePartitionManagerTest {
     Mockito.verify(newRegion, Mockito.times(1)).degradeFlushTimeMap(10L);
     Assert.assertEquals(
         60L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+
+    // removing the region releases the charge of the replaced entry exactly once
+    timePartitionManager.removeTimePartitionInfo(dataRegionId);
+    Assert.assertEquals(
+        0L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+
+    // an unrelated partition is not degraded because of the stale charge
+    DataRegionId unrelatedRegionId = new DataRegionId(1000);
+    DataRegion unrelatedRegion = Mockito.mock(DataRegion.class);
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(unrelatedRegionId, 0L, false, Long.MAX_VALUE, 0, unrelatedRegion));
+    timePartitionManager.updateAfterFlushing(unrelatedRegionId, 0L, 102L, 60L, false);
+    Mockito.verify(unrelatedRegion, Mockito.never()).degradeFlushTimeMap(Mockito.anyLong());
+    Assert.assertEquals(
+        60L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+    timePartitionManager.removeTimePartitionInfo(unrelatedRegionId);
+    Assert.assertEquals(
+        0L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+  }
+
+  @Test
+  public void testReplacedRegionIsDegradedByLaterEviction() {
+    DataRegionId dataRegionId = new DataRegionId(999);
+    DataRegion oldRegion = Mockito.mock(DataRegion.class);
+    // fails only for the first time
+    Mockito.doThrow(new IllegalStateException("mock degrade failure"))
+        .doNothing()
+        .when(oldRegion)
+        .degradeFlushTimeMap(10L);
+    DataRegion newRegion = Mockito.mock(DataRegion.class);
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0, oldRegion));
+    timePartitionManager.updateAfterFlushing(dataRegionId, 10L, 100L, 60L, false);
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0, newRegion));
+    Assert.assertEquals(
+        60L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+
+    // the next eviction retries the replaced entry before the registered entries
+    DataRegionId unrelatedRegionId = new DataRegionId(1000);
+    DataRegion unrelatedRegion = Mockito.mock(DataRegion.class);
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(unrelatedRegionId, 0L, false, Long.MAX_VALUE, 0, unrelatedRegion));
+    timePartitionManager.updateAfterFlushing(unrelatedRegionId, 0L, 101L, 60L, false);
+
+    Mockito.verify(oldRegion, Mockito.times(2)).degradeFlushTimeMap(10L);
+    Mockito.verify(unrelatedRegion, Mockito.never()).degradeFlushTimeMap(Mockito.anyLong());
+    Mockito.verify(newRegion, Mockito.never()).degradeFlushTimeMap(Mockito.anyLong());
+    Assert.assertEquals(
+        60L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+
+    // released exactly once: removing the region only releases the registered entries
+    timePartitionManager.removeTimePartitionInfo(dataRegionId);
+    timePartitionManager.removeTimePartitionInfo(unrelatedRegionId);
+    Assert.assertEquals(
+        0L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+  }
+
+  @Test
+  public void testReplacedRegionIsReleasedAfterCollected() throws Exception {
+    DataRegionId dataRegionId = new DataRegionId(999);
+    DataRegion newRegion = Mockito.mock(DataRegion.class);
+    AtomicReference<WeakReference<DataRegion>> oldRegionRefHolder = new AtomicReference<>();
+    // create and use the old region in another thread, so that no thread local of Mockito keeps
+    // a strong reference to it
+    Thread thread =
+        new Thread(
+            () -> {
+              DataRegion oldRegion = Mockito.mock(DataRegion.class);
+              Mockito.doThrow(new IllegalStateException("mock degrade failure"))
+                  .when(oldRegion)
+                  .degradeFlushTimeMap(10L);
+              timePartitionManager.registerTimePartitionInfo(
+                  new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0, oldRegion));
+              timePartitionManager.updateAfterFlushing(dataRegionId, 10L, 100L, 60L, false);
+              timePartitionManager.registerTimePartitionInfo(
+                  new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0, newRegion));
+              oldRegionRefHolder.set(new WeakReference<>(oldRegion));
+            });
+    thread.start();
+    thread.join();
+    WeakReference<DataRegion> oldRegionRef = oldRegionRefHolder.get();
+    Assert.assertEquals(
+        60L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+
+    for (int i = 0; i < 100 && oldRegionRef.get() != null; i++) {
+      System.gc();
+      Thread.sleep(50);
+    }
+    Assume.assumeTrue("the old region is not garbage collected", oldRegionRef.get() == null);
+
+    // the charge of the collected region is released without degrading other partitions
+    timePartitionManager.updateAfterFlushing(dataRegionId, 10L, 101L, 30L, false);
+    Mockito.verify(newRegion, Mockito.never()).degradeFlushTimeMap(Mockito.anyLong());
+    Assert.assertEquals(
+        30L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
   }
 
   @Test
