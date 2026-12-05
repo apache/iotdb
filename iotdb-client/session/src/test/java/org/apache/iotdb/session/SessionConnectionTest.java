@@ -1012,8 +1012,12 @@ public class SessionConnectionTest {
               .build();
       ExecutorService executor = Executors.newSingleThreadExecutor();
       try {
-        testSession.open(false, 1000, Collections.emptyMap(), nodeSupplier);
+        // Disable client read timeout so the blocked closeSession RPC cannot time out on its own.
+        testSession.open(false, 0, Collections.emptyMap(), nodeSupplier);
         Assert.assertEquals(serverA.getEndpoint(), testSession.defaultEndPoint);
+        TTransport displacedTransport =
+            Whitebox.getInternalState(testSession.getDefaultSessionConnection(), "transport");
+        Assert.assertTrue(displacedTransport.isOpen());
 
         Future<Void> queryFuture =
             executor.submit(
@@ -1030,6 +1034,9 @@ public class SessionConnectionTest {
 
         // Force-close while staleConnection.close() is blocked waiting for serverA's reply.
         testSession.forceClose();
+        Assert.assertFalse(
+            "Displaced transport should be closed immediately when forceClose() returns",
+            displacedTransport.isOpen());
 
         try {
           queryFuture.get(5, TimeUnit.SECONDS);
@@ -1040,6 +1047,95 @@ public class SessionConnectionTest {
         Assert.assertEquals(0, serverA.getQueryCount());
         Assert.assertEquals(1, serverB.getQueryCount());
         continueCloseSession.countDown();
+        Assert.assertTrue(
+            "Server A still has active connections",
+            serverA.awaitNoActiveConnections(5, TimeUnit.SECONDS));
+        Assert.assertTrue(
+            "Server B still has active connections",
+            serverB.awaitNoActiveConnections(5, TimeUnit.SECONDS));
+      } finally {
+        continueCloseSession.countDown();
+        executor.shutdownNow();
+        testSession.forceClose();
+      }
+    }
+  }
+
+  @Test
+  public void testGracefulCloseDuringStaleConnectionCloseDoesNotThrowOrDoubleClose()
+      throws Exception {
+    CountDownLatch closeSessionStarted = new CountDownLatch(1);
+    CountDownLatch continueCloseSession = new CountDownLatch(1);
+    try (ReconnectTestServer serverA =
+            new ReconnectTestServer(0, 0, closeSessionStarted, continueCloseSession);
+        ReconnectTestServer serverB = new ReconnectTestServer(0, 1)) {
+      INodeSupplier nodeSupplier =
+          new INodeSupplier() {
+            @Override
+            public List<TEndPoint> get() {
+              return Collections.singletonList(serverA.getEndpoint());
+            }
+
+            @Override
+            public Optional<TEndPoint> getQueryEndPoint() {
+              return Optional.of(serverB.getEndpoint());
+            }
+
+            @Override
+            public void close() {}
+          };
+      Session testSession =
+          new Session.Builder()
+              .nodeUrls(
+                  Collections.singletonList(
+                      serverA.getEndpoint().getIp() + ":" + serverA.getEndpoint().getPort()))
+              .username("root")
+              .password("root")
+              .enableRedirection(false)
+              .enableAutoFetch(false)
+              .maxRetryCount(5)
+              .retryIntervalInMs(10)
+              .build();
+      ExecutorService executor = Executors.newFixedThreadPool(2);
+      try {
+        testSession.open(false, 0, Collections.emptyMap(), nodeSupplier);
+        Assert.assertEquals(serverA.getEndpoint(), testSession.defaultEndPoint);
+
+        Future<Void> queryFuture =
+            executor.submit(
+                () -> {
+                  testSession.executeQueryStatement("select s1 from root.sg.d1");
+                  return null;
+                });
+        if (!closeSessionStarted.await(5, TimeUnit.SECONDS)) {
+          if (queryFuture.isDone()) {
+            queryFuture.get(1, TimeUnit.SECONDS);
+          }
+          Assert.fail("Stale connection closeSession did not start");
+        }
+
+        Future<Void> closeFuture =
+            executor.submit(
+                () -> {
+                  testSession.close();
+                  return null;
+                });
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!testSession.isClosing() && System.nanoTime() < deadline) {
+          TimeUnit.MILLISECONDS.sleep(5);
+        }
+        Assert.assertTrue("Session.close() did not start", testSession.isClosing());
+
+        continueCloseSession.countDown();
+        closeFuture.get(5, TimeUnit.SECONDS);
+
+        try {
+          queryFuture.get(5, TimeUnit.SECONDS);
+          Assert.fail("Expected query to fail after Session.close()");
+        } catch (ExecutionException e) {
+          Assert.assertTrue(e.getCause() instanceof IoTDBConnectionException);
+        }
+        Assert.assertEquals(2, serverA.getCloseSessionCount());
         Assert.assertTrue(
             "Server A still has active connections",
             serverA.awaitNoActiveConnections(5, TimeUnit.SECONDS));
@@ -1146,7 +1242,7 @@ public class SessionConnectionTest {
                 int count = closeSessionCount.incrementAndGet();
                 if (closeSessionStarted != null && count == 1) {
                   closeSessionStarted.countDown();
-                  continueCloseSession.await(5, TimeUnit.SECONDS);
+                  continueCloseSession.await(30, TimeUnit.SECONDS);
                 }
                 return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
               });

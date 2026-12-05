@@ -105,6 +105,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
@@ -166,8 +167,7 @@ public class Session implements ISession {
   private boolean isClosed = true;
   private volatile boolean closing;
   private final Object connectionStateLock = new Object();
-  private final Set<SessionConnection> closingConnections =
-      Collections.newSetFromMap(new IdentityHashMap<>());
+  private final Map<SessionConnection, CountDownLatch> closingConnections = new IdentityHashMap<>();
 
   // this field only take effect in write request, nothing to do with any other type requests,
   // like query, load and so on.
@@ -728,12 +728,14 @@ public class Session implements ISession {
     Throwable closeException = null;
     try {
       List<SessionConnection> connectionsToClose;
+      List<CountDownLatch> inProgressCloses;
       synchronized (connectionStateLock) {
         closing = true;
         if (isClosed) {
           return;
         }
-        connectionsToClose = getSessionConnections();
+        connectionsToClose = getSessionConnections(false);
+        inProgressCloses = new ArrayList<>(closingConnections.values());
       }
 
       for (SessionConnection sessionConnection : connectionsToClose) {
@@ -745,6 +747,14 @@ public class Session implements ISession {
           } else if (closeException != e) {
             closeException.addSuppressed(e);
           }
+        }
+      }
+      for (CountDownLatch latch : inProgressCloses) {
+        try {
+          latch.await();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          break;
         }
       }
     } finally {
@@ -767,7 +777,7 @@ public class Session implements ISession {
       if (isClosed) {
         return;
       }
-      connectionsToClose = getSessionConnections();
+      connectionsToClose = getSessionConnections(true);
     }
     try {
       for (SessionConnection sessionConnection : connectionsToClose) {
@@ -778,7 +788,7 @@ public class Session implements ISession {
     }
   }
 
-  private List<SessionConnection> getSessionConnections() {
+  private List<SessionConnection> getSessionConnections(boolean includeClosingConnections) {
     List<SessionConnection> connections = new ArrayList<>();
     Set<SessionConnection> seen = Collections.newSetFromMap(new IdentityHashMap<>());
     if (endPointToSessionConnection != null) {
@@ -791,9 +801,11 @@ public class Session implements ISession {
     if (defaultSessionConnection != null && seen.add(defaultSessionConnection)) {
       connections.add(defaultSessionConnection);
     }
-    for (SessionConnection sessionConnection : closingConnections) {
-      if (sessionConnection != null && seen.add(sessionConnection)) {
-        connections.add(sessionConnection);
+    if (includeClosingConnections) {
+      for (SessionConnection sessionConnection : closingConnections.keySet()) {
+        if (sessionConnection != null && seen.add(sessionConnection)) {
+          connections.add(sessionConnection);
+        }
       }
     }
     return connections;
@@ -1543,6 +1555,7 @@ public class Session implements ISession {
 
   boolean registerReconnectedConnection(SessionConnection connection, TEndPoint newEndPoint) {
     SessionConnection staleConnection = null;
+    CountDownLatch staleCloseLatch = null;
     synchronized (connectionStateLock) {
       if (closing || connection.isForceClosed()) {
         return false;
@@ -1557,7 +1570,8 @@ public class Session implements ISession {
         SessionConnection previous = endPointToSessionConnection.put(newEndPoint, connection);
         if (previous != null && previous != connection) {
           staleConnection = previous;
-          closingConnections.add(staleConnection);
+          staleCloseLatch = new CountDownLatch(1);
+          closingConnections.put(staleConnection, staleCloseLatch);
         }
       }
     }
@@ -1574,6 +1588,7 @@ public class Session implements ISession {
         synchronized (connectionStateLock) {
           closingConnections.remove(staleConnection);
         }
+        staleCloseLatch.countDown();
       }
     }
     return true;
