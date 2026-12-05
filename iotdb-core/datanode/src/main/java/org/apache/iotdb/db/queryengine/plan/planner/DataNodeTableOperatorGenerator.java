@@ -2270,33 +2270,35 @@ public class DataNodeTableOperatorGenerator
 
     Map<String, TSDataType> tsDataTypeMap = new LinkedHashMap<>();
     Map<String, InputLocation> inputLocationMap = new LinkedHashMap<>();
-    List<TSDataType> inputColumnTypes = new ArrayList<>();
+    List<TSDataType> sourceColumnTypes = new ArrayList<>();
+    List<TSDataType> targetColumnTypes = new ArrayList<>();
     List<TsTableColumnCategory> inputColumnCategories = new ArrayList<>();
 
     List<ColumnSchema> originColumns = node.getColumns();
     List<Symbol> originInputColumnNames = node.getNeededInputColumnNames();
-    int size = originColumns.size();
-    List<ColumnSchema> inputColumns = new ArrayList<>(size);
+    List<Symbol> childOutputSymbols = node.getChild().getOutputSymbols();
+    Map<Symbol, Integer> childOutputSymbolIndexMap = new HashMap<>(childOutputSymbols.size());
+    for (int i = 0; i < childOutputSymbols.size(); i++) {
+      childOutputSymbolIndexMap.putIfAbsent(childOutputSymbols.get(i), i);
+    }
 
-    List<Symbol> childOutputName = node.getChild().getOutputSymbols();
-    Map<Symbol, Integer> map = new HashMap<>(childOutputName.size());
-    for (int i = 0; i < size; i++) {
-      map.put(childOutputName.get(i), i);
-      inputColumns.add(null);
-    }
-    for (int i = 0; i < size; i++) {
-      int index = map.get(originInputColumnNames.get(i));
-      inputColumns.set(index, originColumns.get(i));
-    }
     ColumnSchema timeColumnOfTargetTable = null;
-    for (int i = 0; i < inputColumns.size(); i++) {
-      String columnName = inputColumns.get(i).getName();
-      inputLocationMap.put(columnName, new InputLocation(0, i));
+    TSDataType timeSourceDataType = null;
+    for (int i = 0; i < originColumns.size(); i++) {
+      ColumnSchema targetColumn = originColumns.get(i);
+      Symbol inputSymbol = originInputColumnNames.get(i);
+      int childOutputIndex = childOutputSymbolIndexMap.get(inputSymbol);
 
-      TsTableColumnCategory columnCategory = inputColumns.get(i).getColumnCategory();
+      String columnName = targetColumn.getName();
+      inputLocationMap.put(columnName, new InputLocation(0, childOutputIndex));
+
+      TsTableColumnCategory columnCategory = targetColumn.getColumnCategory();
       if (columnCategory == TIME) {
         if (timeColumnOfTargetTable == null) {
-          timeColumnOfTargetTable = inputColumns.get(i);
+          timeColumnOfTargetTable = targetColumn;
+          timeSourceDataType =
+              InternalTypeManager.getTSDataType(
+                  context.getTypeProvider().getTableModelType(inputSymbol));
         } else {
           throw new SemanticException(
               DataNodeQueryMessages.MULTIPLE_COLUMNS_WITH_TIME_CATEGORY_FOUND);
@@ -2304,9 +2306,13 @@ public class DataNodeTableOperatorGenerator
         continue;
       }
 
-      TSDataType columnType = InternalTypeManager.getTSDataType(inputColumns.get(i).getType());
-      tsDataTypeMap.put(columnName, columnType);
-      inputColumnTypes.add(columnType);
+      TSDataType targetColumnType = InternalTypeManager.getTSDataType(targetColumn.getType());
+      TSDataType sourceColumnType =
+          InternalTypeManager.getTSDataType(
+              context.getTypeProvider().getTableModelType(inputSymbol));
+      tsDataTypeMap.put(columnName, targetColumnType);
+      targetColumnTypes.add(targetColumnType);
+      sourceColumnTypes.add(sourceColumnType);
       inputColumnCategories.add(columnCategory);
     }
     if (timeColumnOfTargetTable == null) {
@@ -2314,21 +2320,22 @@ public class DataNodeTableOperatorGenerator
     }
 
     long statementSizePerLine =
-        OperatorGeneratorUtil.calculateStatementSizePerLine(inputColumnTypes);
+        OperatorGeneratorUtil.calculateStatementSizePerLine(targetColumnTypes);
 
     return new TableIntoOperator(
         operatorContext,
         child,
         node.getDatabase(),
         targetTable,
-        inputColumnTypes,
+        sourceColumnTypes,
         inputColumnCategories,
         inputLocationMap,
         tsDataTypeMap,
         true,
         FragmentInstanceManager.getInstance().getIntoOperationExecutor(),
         statementSizePerLine,
-        timeColumnOfTargetTable);
+        timeColumnOfTargetTable,
+        timeSourceDataType);
   }
 
   private boolean[] checkStatisticAndScanOrder(
