@@ -923,6 +923,17 @@ storage_engine_memory_proportion=8:2
 # effectiveMode: restart
 write_memory_proportion=19:1
 
+# Whether a memtable TVList pre-allocates the containers of its data blocks. Enabled by default;
+# disable it for wide devices whose columns are rarely written.
+# effectiveMode: hot_reload
+# Datatype: boolean
+enable_tvlist_block_preallocation=true
+
+# Weight of the newest sample in the pre-allocation EWMA, in (0, 1]. Smaller is smoother.
+# effectiveMode: hot_reload
+# Datatype: double
+tvlist_preallocation_ewma_weight=0.25
+
 # primitive array size (length of each array) in array pool
 # effectiveMode: restart
 # Datatype: int
