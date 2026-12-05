@@ -87,6 +87,13 @@ public class TimePartitionInfo {
     if (cmp != 0) {
       return cmp;
     }
-    return Long.compare(lastSystemFlushTime, timePartitionInfo.lastSystemFlushTime);
+    cmp = Long.compare(lastSystemFlushTime, timePartitionInfo.lastSystemFlushTime);
+    if (cmp != 0) {
+      return cmp;
+    }
+    // Entries of different DataRegions may share the partition id and the flush time (e.g. when
+    // several regions are recovered in parallel). Tie-break by the region so that sorted sets used
+    // for eviction keep all of them.
+    return Integer.compare(dataRegionId.getId(), timePartitionInfo.dataRegionId.getId());
   }
 }

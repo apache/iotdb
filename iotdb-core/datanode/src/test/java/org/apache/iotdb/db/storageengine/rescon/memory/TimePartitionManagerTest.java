@@ -389,4 +389,41 @@ public class TimePartitionManagerTest {
     Assert.assertEquals(
         60L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
   }
+
+  @Test
+  public void testEqualPriorityAcrossDataRegions() {
+    DataRegionId firstId = new DataRegionId(1001);
+    DataRegionId secondId = new DataRegionId(1002);
+    DataRegion firstRegion = Mockito.mock(DataRegion.class);
+    DataRegion secondRegion = Mockito.mock(DataRegion.class);
+
+    timePartitionManager.setTimePartitionInfoMemoryThreshold(1_000L);
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(firstId, 10L, false, Long.MAX_VALUE, 0L, firstRegion));
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(secondId, 10L, false, Long.MAX_VALUE, 0L, secondRegion));
+    // same partition id and the same flush time, e.g. recovered in parallel in one millisecond
+    timePartitionManager.updateAfterFlushing(firstId, 10L, 100L, 60L, false);
+    timePartitionManager.updateAfterFlushing(secondId, 10L, 100L, 60L, false);
+
+    timePartitionManager.setTimePartitionInfoMemoryThreshold(50L);
+    timePartitionManager.updateAfterFlushing(firstId, 10L, 100L, 60L, false);
+
+    Mockito.verify(firstRegion, Mockito.times(1)).degradeFlushTimeMap(10L);
+    Mockito.verify(secondRegion, Mockito.times(1)).degradeFlushTimeMap(10L);
+    Assert.assertEquals(
+        0L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+    Assert.assertNull(timePartitionManager.getTimePartitionInfo(firstId, 10L));
+    Assert.assertNull(timePartitionManager.getTimePartitionInfo(secondId, 10L));
+  }
+
+  @Test
+  public void testComparePriorityTieBreaksByDataRegion() {
+    TimePartitionInfo first = new TimePartitionInfo(new DataRegionId(1), 10L, false, 100L, 0);
+    TimePartitionInfo second = new TimePartitionInfo(new DataRegionId(2), 10L, false, 100L, 0);
+    Assert.assertTrue(first.comparePriority(second) < 0);
+    Assert.assertTrue(second.comparePriority(first) > 0);
+    Assert.assertEquals(
+        0, first.comparePriority(new TimePartitionInfo(new DataRegionId(1), 10L, false, 100L, 0)));
+  }
 }
