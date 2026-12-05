@@ -105,6 +105,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
@@ -165,6 +166,8 @@ public class Session implements ISession {
   protected SessionConnection defaultSessionConnection;
   private boolean isClosed = true;
   private volatile boolean closing;
+  private final Object connectionStateLock = new Object();
+  private final Map<SessionConnection, CountDownLatch> closingConnections = new IdentityHashMap<>();
 
   // this field only take effect in write request, nothing to do with any other type requests,
   // like query, load and so on.
@@ -722,14 +725,20 @@ public class Session implements ISession {
 
   @Override
   public synchronized void close() throws IoTDBConnectionException {
-    closing = true;
     Throwable closeException = null;
     try {
-      if (isClosed) {
-        return;
+      List<SessionConnection> connectionsToClose;
+      List<CountDownLatch> inProgressCloses;
+      synchronized (connectionStateLock) {
+        closing = true;
+        if (isClosed) {
+          return;
+        }
+        connectionsToClose = getSessionConnections(false);
+        inProgressCloses = new ArrayList<>(closingConnections.values());
       }
 
-      for (SessionConnection sessionConnection : getSessionConnections()) {
+      for (SessionConnection sessionConnection : connectionsToClose) {
         try {
           sessionConnection.close();
         } catch (IoTDBConnectionException | RuntimeException e) {
@@ -738,6 +747,14 @@ public class Session implements ISession {
           } else if (closeException != e) {
             closeException.addSuppressed(e);
           }
+        }
+      }
+      for (CountDownLatch latch : inProgressCloses) {
+        try {
+          latch.await();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          break;
         }
       }
     } finally {
@@ -754,12 +771,16 @@ public class Session implements ISession {
 
   /** Closes the underlying transports without waiting for a close-session RPC. */
   public synchronized void forceClose() {
-    closing = true;
-    if (isClosed) {
-      return;
+    List<SessionConnection> connectionsToClose;
+    synchronized (connectionStateLock) {
+      closing = true;
+      if (isClosed) {
+        return;
+      }
+      connectionsToClose = getSessionConnections(true);
     }
     try {
-      for (SessionConnection sessionConnection : getSessionConnections()) {
+      for (SessionConnection sessionConnection : connectionsToClose) {
         sessionConnection.forceCloseTransport();
       }
     } finally {
@@ -767,7 +788,7 @@ public class Session implements ISession {
     }
   }
 
-  private List<SessionConnection> getSessionConnections() {
+  private List<SessionConnection> getSessionConnections(boolean includeClosingConnections) {
     List<SessionConnection> connections = new ArrayList<>();
     Set<SessionConnection> seen = Collections.newSetFromMap(new IdentityHashMap<>());
     if (endPointToSessionConnection != null) {
@@ -780,18 +801,27 @@ public class Session implements ISession {
     if (defaultSessionConnection != null && seen.add(defaultSessionConnection)) {
       connections.add(defaultSessionConnection);
     }
+    if (includeClosingConnections) {
+      for (SessionConnection sessionConnection : closingConnections.keySet()) {
+        if (sessionConnection != null && seen.add(sessionConnection)) {
+          connections.add(sessionConnection);
+        }
+      }
+    }
     return connections;
   }
 
   private void finishClose() {
-    if (!isClosed) {
-      if (endPointToSessionConnection != null) {
-        // Do not wait for a concurrent computeIfAbsent that is still opening a connection.
-        endPointToSessionConnection = new ConcurrentHashMap<>();
+    synchronized (connectionStateLock) {
+      if (!isClosed) {
+        if (endPointToSessionConnection != null) {
+          // Do not wait for a concurrent computeIfAbsent that is still opening a connection.
+          endPointToSessionConnection = new ConcurrentHashMap<>();
+        }
+        setDefaultSessionConnection(null);
       }
-      setDefaultSessionConnection(null);
+      isClosed = true;
     }
-    isClosed = true;
     // if executorService is null, it means that availableNodes is got from SessionPool and we
     // shouldn't clean that
     if (this.executorService != null) {
@@ -1519,40 +1549,86 @@ public class Session implements ISession {
     return getDefaultSessionConnection().getClient().getProperties().getTimestampPrecision();
   }
 
+  boolean isClosing() {
+    return closing;
+  }
+
+  boolean registerReconnectedConnection(SessionConnection connection, TEndPoint newEndPoint) {
+    SessionConnection staleConnection = null;
+    CountDownLatch staleCloseLatch = null;
+    synchronized (connectionStateLock) {
+      if (closing || connection.isForceClosed()) {
+        return false;
+      }
+      removeBrokenSessionConnection(connection);
+      defaultEndPoint = newEndPoint;
+      setDefaultSessionConnection(connection);
+      if (endPointToSessionConnection != null || enableRedirection || enableQueryRedirection) {
+        if (endPointToSessionConnection == null) {
+          endPointToSessionConnection = new ConcurrentHashMap<>();
+        }
+        SessionConnection previous = endPointToSessionConnection.put(newEndPoint, connection);
+        if (previous != null && previous != connection) {
+          staleConnection = previous;
+          staleCloseLatch = new CountDownLatch(1);
+          closingConnections.put(staleConnection, staleCloseLatch);
+        }
+      }
+    }
+    if (staleConnection != null) {
+      try {
+        if (staleConnection.transport != null && staleConnection.transport.isOpen()) {
+          try {
+            staleConnection.close();
+          } catch (IoTDBConnectionException e) {
+            logger.warn(SessionMessages.CLOSE_CONNECTION_FAILED, e.getMessage());
+          }
+        }
+      } finally {
+        synchronized (connectionStateLock) {
+          closingConnections.remove(staleConnection);
+        }
+        staleCloseLatch.countDown();
+      }
+    }
+    return true;
+  }
+
   // TODO https://issues.apache.org/jira/browse/IOTDB-1399
   public void removeBrokenSessionConnection(SessionConnection sessionConnection) {
     // remove the cached broken leader session
-    if (enableRedirection) {
-      TEndPoint endPoint = null;
-      if (endPointToSessionConnection != null) {
-        for (Iterator<Entry<TEndPoint, SessionConnection>> it =
-                endPointToSessionConnection.entrySet().iterator();
-            it.hasNext(); ) {
-          Entry<TEndPoint, SessionConnection> entry = it.next();
-          if (entry.getValue().equals(sessionConnection)) {
-            endPoint = entry.getKey();
-            it.remove();
-            break;
-          }
+    if (endPointToSessionConnection == null) {
+      return;
+    }
+    Set<TEndPoint> removedEndPoints = new HashSet<>();
+    for (Iterator<Entry<TEndPoint, SessionConnection>> it =
+            endPointToSessionConnection.entrySet().iterator();
+        it.hasNext(); ) {
+      Entry<TEndPoint, SessionConnection> entry = it.next();
+      if (entry.getValue().equals(sessionConnection)) {
+        removedEndPoints.add(entry.getKey());
+        it.remove();
+      }
+    }
+    if (!enableRedirection || removedEndPoints.isEmpty()) {
+      return;
+    }
+    if (deviceIdToEndpoint != null && !deviceIdToEndpoint.isEmpty()) {
+      for (Iterator<Entry<String, TEndPoint>> it = deviceIdToEndpoint.entrySet().iterator();
+          it.hasNext(); ) {
+        Entry<String, TEndPoint> entry = it.next();
+        if (removedEndPoints.contains(entry.getValue())) {
+          it.remove();
         }
       }
-      if (deviceIdToEndpoint != null && !deviceIdToEndpoint.isEmpty()) {
-        for (Iterator<Entry<String, TEndPoint>> it = deviceIdToEndpoint.entrySet().iterator();
+    }
+    if (tableModelDeviceIdToEndpoint != null && !tableModelDeviceIdToEndpoint.isEmpty()) {
+      for (Map<IDeviceID, TEndPoint> databaseToEndpoint : tableModelDeviceIdToEndpoint.values()) {
+        for (Iterator<Entry<IDeviceID, TEndPoint>> it = databaseToEndpoint.entrySet().iterator();
             it.hasNext(); ) {
-          Entry<String, TEndPoint> entry = it.next();
-          if (entry.getValue().equals(endPoint)) {
+          Entry<IDeviceID, TEndPoint> entry = it.next();
+          if (removedEndPoints.contains(entry.getValue())) {
             it.remove();
-          }
-        }
-      }
-      if (tableModelDeviceIdToEndpoint != null && !tableModelDeviceIdToEndpoint.isEmpty()) {
-        for (Map<IDeviceID, TEndPoint> databaseToEndpoint : tableModelDeviceIdToEndpoint.values()) {
-          for (Iterator<Entry<IDeviceID, TEndPoint>> it = databaseToEndpoint.entrySet().iterator();
-              it.hasNext(); ) {
-            Entry<IDeviceID, TEndPoint> entry = it.next();
-            if (Objects.equals(entry.getValue(), endPoint)) {
-              it.remove();
-            }
           }
         }
       }
@@ -4811,7 +4887,32 @@ public class Session implements ISession {
 
   @Override
   public void setEnableQueryRedirection(boolean enableQueryRedirection) {
-    this.enableQueryRedirection = enableQueryRedirection;
+    synchronized (connectionStateLock) {
+      this.enableQueryRedirection = enableQueryRedirection;
+      if (!isClosed && !closing) {
+        if (defaultSessionConnection != null) {
+          defaultSessionConnection.setEnableRedirect(enableQueryRedirection);
+        }
+        if (endPointToSessionConnection != null) {
+          for (SessionConnection connection : endPointToSessionConnection.values()) {
+            if (connection != null) {
+              connection.setEnableRedirect(enableQueryRedirection);
+            }
+          }
+        }
+        if (enableQueryRedirection) {
+          if (endPointToSessionConnection == null) {
+            Map<TEndPoint, SessionConnection> connections = new ConcurrentHashMap<>();
+            if (defaultEndPoint != null && defaultSessionConnection != null) {
+              connections.put(defaultEndPoint, defaultSessionConnection);
+            }
+            endPointToSessionConnection = connections;
+          } else if (defaultEndPoint != null && defaultSessionConnection != null) {
+            endPointToSessionConnection.putIfAbsent(defaultEndPoint, defaultSessionConnection);
+          }
+        }
+      }
+    }
   }
 
   @Override

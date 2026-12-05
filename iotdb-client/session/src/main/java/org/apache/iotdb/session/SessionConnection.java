@@ -92,7 +92,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -111,7 +110,7 @@ public class SessionConnection {
   public static final String MSG_RECONNECTION_FAIL =
       SessionMessages.EXCEPTION_FAIL_TO_RECONNECT_TO_SERVER_PLEASE_CHECK_SERVER_STATUS_D9A2790F;
   protected Session session;
-  private TTransport transport;
+  TTransport transport;
   protected IClientRPCService.Iface client;
   private long sessionId;
   private long statementId;
@@ -365,6 +364,10 @@ public class SessionConnection {
     } catch (final RuntimeException ignored) {
       return false;
     }
+  }
+
+  boolean isForceClosed() {
+    return forceClosed;
   }
 
   protected void forceCloseTransport() {
@@ -1236,13 +1239,13 @@ public class SessionConnection {
     "squid:S3776"
   }) // ignore Cognitive Complexity of methods should not be too high
   private boolean reconnect() {
-    if (forceClosed) {
+    if (forceClosed || (session != null && session.isClosing())) {
       return false;
     }
     boolean connectedSuccess = false;
     SecureRandom random = new SecureRandom();
     for (int i = 1; i <= SessionConfig.RETRY_NUM; i++) {
-      if (forceClosed) {
+      if (forceClosed || (session != null && session.isClosing())) {
         return false;
       }
       if (transport != null) {
@@ -1262,7 +1265,7 @@ public class SessionConnection {
         // Try every discovered endpoint before falling back to seeds, once per endpoint per round.
         endPointList = new ArrayList<>(new LinkedHashSet<>(endPointList));
         for (TEndPoint candidate : endPointList) {
-          if (forceClosed) {
+          if (forceClosed || (session != null && session.isClosing())) {
             return false;
           }
           this.endPoint = candidate;
@@ -1275,7 +1278,7 @@ public class SessionConnection {
                 session.keyStore,
                 session.keyStorePwd,
                 session.sslProtocol);
-            if (forceClosed) {
+            if (forceClosed || session.isClosing()) {
               forceCloseTransport();
               return false;
             }
@@ -1293,29 +1296,14 @@ public class SessionConnection {
         }
       }
       if (connectedSuccess) {
-        if (forceClosed) {
+        if (forceClosed || !session.registerReconnectedConnection(this, this.endPoint)) {
           forceCloseTransport();
           return false;
         }
-        // remove the broken end point
-        session.removeBrokenSessionConnection(this);
-        session.defaultEndPoint = this.endPoint;
-        session.setDefaultSessionConnection(this);
-        if (session.endPointToSessionConnection == null) {
-          session.endPointToSessionConnection = new ConcurrentHashMap<>();
+        if (forceClosed || session.isClosing()) {
+          forceCloseTransport();
+          return false;
         }
-        session.endPointToSessionConnection.compute(
-            session.defaultEndPoint,
-            (k, v) -> {
-              if (v != null && v.transport != null && v.transport.isOpen()) {
-                try {
-                  v.close();
-                } catch (IoTDBConnectionException e) {
-                  logger.warn(SessionMessages.CLOSE_CONNECTION_FAILED, e.getMessage());
-                }
-              }
-              return this;
-            });
         break;
       }
     }
