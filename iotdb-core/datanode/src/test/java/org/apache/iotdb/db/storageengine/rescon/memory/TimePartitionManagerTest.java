@@ -226,4 +226,68 @@ public class TimePartitionManagerTest {
     Assert.assertEquals(
         0L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
   }
+
+  @Test
+  public void testReplacedByAnotherRegionDegradesOldRegion() {
+    DataRegionId dataRegionId = new DataRegionId(999);
+    DataRegion oldRegion = Mockito.mock(DataRegion.class);
+    DataRegion newRegion = Mockito.mock(DataRegion.class);
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0, oldRegion));
+    timePartitionManager.updateAfterFlushing(dataRegionId, 10L, 100L, 60L, false);
+
+    // the replacement region (e.g. loaded from a snapshot) registers the same partition while the
+    // old region is still alive
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0, newRegion));
+    // the old map is degraded together with releasing its accounting
+    Mockito.verify(oldRegion, Mockito.times(1)).degradeFlushTimeMap(10L);
+    Assert.assertEquals(
+        0L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+
+    timePartitionManager.updateAfterFlushing(dataRegionId, 10L, 101L, 60L, false);
+    Assert.assertEquals(
+        60L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+    Mockito.verify(newRegion, Mockito.never()).degradeFlushTimeMap(Mockito.anyLong());
+  }
+
+  @Test
+  public void testReplacedRegionKeepsAccountedIfDegradeFails() {
+    DataRegionId dataRegionId = new DataRegionId(999);
+    DataRegion oldRegion = Mockito.mock(DataRegion.class);
+    Mockito.doThrow(new IllegalStateException("mock degrade failure"))
+        .when(oldRegion)
+        .degradeFlushTimeMap(10L);
+    DataRegion newRegion = Mockito.mock(DataRegion.class);
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0, oldRegion));
+    timePartitionManager.updateAfterFlushing(dataRegionId, 10L, 100L, 60L, false);
+
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0, newRegion));
+    // the old map is still on the heap, so its memory stays accounted
+    Assert.assertEquals(
+        60L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+
+    // over the threshold together with the old map, so the new map is degraded
+    timePartitionManager.updateAfterFlushing(dataRegionId, 10L, 101L, 60L, false);
+    Mockito.verify(newRegion, Mockito.times(1)).degradeFlushTimeMap(10L);
+    Assert.assertEquals(
+        60L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+  }
+
+  @Test
+  public void testReRegisteredBySameRegionDoesNotDegrade() {
+    DataRegionId dataRegionId = new DataRegionId(999);
+    DataRegion dataRegion = Mockito.mock(DataRegion.class);
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0, dataRegion));
+    timePartitionManager.updateAfterFlushing(dataRegionId, 10L, 100L, 60L, false);
+
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 60L, dataRegion));
+    Mockito.verify(dataRegion, Mockito.never()).degradeFlushTimeMap(Mockito.anyLong());
+    Assert.assertEquals(
+        60L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+  }
 }

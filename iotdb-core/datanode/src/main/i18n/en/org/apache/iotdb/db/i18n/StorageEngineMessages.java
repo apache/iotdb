@@ -1536,6 +1536,9 @@ public final class StorageEngineMessages {
   public static final String STORAGE_LOG_FAILED_TO_DEGRADE_LASTFLUSHTIMEMAP_OF_TIMEPARTITIONINFO_KEEP_IT_REGISTERED_2B2924D0 =
       "[{}]Failed to degrade LastFlushTimeMap of TimePartitionInfo-{}, keep it registered so "
           + "that its memory is still accounted";
+  public static final String STORAGE_LOG_FAILED_TO_DEGRADE_LASTFLUSHTIMEMAP_OF_REPLACED_TIMEPARTITIONINFO_47B56998 =
+      "[{}]Failed to degrade LastFlushTimeMap of replaced TimePartitionInfo-{}, keep its memory "
+          + "accounted";
   public static final String STORAGE_LOG_LIMIT_OF_ARRAY_DEQUE_SIZE_UPDATED_05DBA95E =
       "limit of {} array deque size updated: {} -> {}";
   public static final String STORAGE_LOG_LIMITUPDATETHRESHOLD_OF_PRIMITIVEARRAYMANAGER_UPDATED_394801AE =

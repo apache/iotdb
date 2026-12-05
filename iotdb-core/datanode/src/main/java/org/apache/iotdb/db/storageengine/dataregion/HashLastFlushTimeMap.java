@@ -132,6 +132,11 @@ public class HashLastFlushTimeMap implements ILastFlushTimeMap {
   @Override
   public boolean checkAndCreateFlushedTimePartition(
       long timePartitionId, boolean usingDeviceFlushTime) {
+    // fast path without allocation, this method is called for every insertion
+    if (partitionLatestFlushedTime.containsKey(timePartitionId)) {
+      return true;
+    }
+    // putIfAbsent keeps the creation atomic when several threads meet a new partition together
     return partitionLatestFlushedTime.putIfAbsent(
             timePartitionId,
             usingDeviceFlushTime

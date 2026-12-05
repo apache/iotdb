@@ -456,6 +456,38 @@ public class LastFlushTimeMapTest {
     }
   }
 
+  @Test
+  public void testReplacementRegionDegradesOldRegionMap() throws Exception {
+    for (int i = 0; i < 10; i++) {
+      TSRecord record = new TSRecord("root.vehicle.d" + i, 100);
+      record.addTuple(DataPoint.getDataPoint(TSDataType.INT32, measurementId, "100"));
+      dataRegion.insert(DataRegionTest.buildInsertRowNodeByTSRecord(record));
+    }
+    dataRegion.syncCloseAllWorkingTsFileProcessors();
+    IDeviceID device = IDeviceID.Factory.DEFAULT_FACTORY.create("root.vehicle.d0");
+
+    try {
+      TimePartitionManager.getInstance().clear();
+      // the old region, recovered from disk and registered in StorageEngine
+      DataRegion oldRegion = new DataRegionTest.DummyDataRegion(systemDir, storageGroup);
+      StorageEngine.getInstance().setDataRegion(new DataRegionId(0), oldRegion);
+      long memSizeOfPartition = oldRegion.getLastFlushTimeMap().getMemSize(0);
+      Assert.assertTrue(memSizeOfPartition > Long.BYTES);
+
+      // the replacement region (e.g. loaded from a snapshot) is recovered while the old region is
+      // still in StorageEngine
+      dataRegion = new DataRegionTest.DummyDataRegion(systemDir, storageGroup);
+
+      // the old map is degraded instead of staying on the heap without being accounted
+      Assert.assertEquals(Long.BYTES, oldRegion.getLastFlushTimeMap().getMemSize(0));
+      Assert.assertEquals(100L, oldRegion.getLastFlushTimeMap().getFlushedTime(0, device));
+      Assert.assertEquals(memSizeOfPartition, dataRegion.getLastFlushTimeMap().getMemSize(0));
+      Assert.assertEquals(100L, dataRegion.getLastFlushTimeMap().getFlushedTime(0, device));
+    } finally {
+      TimePartitionManager.getInstance().clear();
+    }
+  }
+
   private TsFileResource insertAndClose(long time)
       throws IllegalPathException, WriteProcessException {
     TSRecord record = new TSRecord("root.vehicle.d0", time);

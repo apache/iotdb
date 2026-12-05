@@ -65,10 +65,13 @@ public class TimePartitionManager {
       TimePartitionInfo previous =
           timePartitionInfoMapForRegion.put(timePartitionInfo.partitionId, timePartitionInfo);
 
-      // Account the memory of the registered partition, and release the memory of the entry it
-      // replaces (e.g. an entry of a replaced DataRegion with the same id), so that the memory
-      // block stays consistent with the memSize of the registered entries.
-      long memSizeDelta = timePartitionInfo.memSize - (previous == null ? 0 : previous.memSize);
+      // Account the memory of the registered partition. The memory of the replaced entry is only
+      // released when the LastFlushTimeMap it accounts for is gone or degraded.
+      long releasedMemSize =
+          previous != null && releaseReplacedTimePartitionInfo(previous, timePartitionInfo)
+              ? previous.memSize
+              : 0;
+      long memSizeDelta = timePartitionInfo.memSize - releasedMemSize;
       if (memSizeDelta != 0) {
         timePartitionInfoMemoryBlock.forceAllocateWithoutLimitation(memSizeDelta);
       }
@@ -82,6 +85,44 @@ public class TimePartitionManager {
                   timePartitionInfoMapForRegion.firstKey(),
                   timePartitionInfoMapForRegion.lastKey()));
     }
+  }
+
+  /**
+   * Called when {@code current} replaces {@code previous} in timePartitionInfoMap.
+   *
+   * @return whether the memory accounted by {@code previous} can be released
+   */
+  private boolean releaseReplacedTimePartitionInfo(
+      TimePartitionInfo previous, TimePartitionInfo current) {
+    DataRegion previousDataRegion = previous.getDataRegion();
+    if (previousDataRegion == null || previousDataRegion == current.getDataRegion()) {
+      // The same region registers the partition again, so the memory is accounted by the new
+      // entry; or the previous region has been garbage collected together with its map.
+      return true;
+    }
+    // The previous entry belongs to another region with the same id that is still alive, e.g. the
+    // old region kept in StorageEngine while its replacement is recovered for snapshot loading.
+    // Its LastFlushTimeMap is still on the heap and can no longer be found through
+    // timePartitionInfoMap, so degrade it now instead of only dropping its accounting.
+    try {
+      previousDataRegion.degradeFlushTimeMap(previous.partitionId);
+    } catch (RuntimeException e) {
+      logger.warn(
+          StorageEngineMessages
+              .STORAGE_LOG_FAILED_TO_DEGRADE_LASTFLUSHTIMEMAP_OF_REPLACED_TIMEPARTITIONINFO_47B56998,
+          previous.dataRegionId,
+          previous.partitionId,
+          e);
+      return false;
+    }
+    logger.info(
+        StorageEngineMessages
+            .STORAGE_LOG_DEGRADE_LASTFLUSHTIMEMAP_OF_OLD_TIMEPARTITIONINFO_MEM_SIZE_BED053EE,
+        previous.dataRegionId,
+        previous.partitionId,
+        previous.memSize,
+        timePartitionInfoMemoryBlock.getUsedMemoryInBytes() - previous.memSize);
+    return true;
   }
 
   public void updateAfterFlushing(
