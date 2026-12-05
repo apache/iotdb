@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.storageengine.rescon.memory;
 
 import org.apache.iotdb.commons.consensus.DataRegionId;
+import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 
 import java.lang.ref.WeakReference;
@@ -36,8 +37,19 @@ public class TimePartitionInfo {
 
   long memSize;
 
+  /**
+   * The DataRegion that owns this time partition. It is used to degrade the LastFlushTimeMap of the
+   * region when the region is not (or not yet) the one registered in StorageEngine, e.g. while the
+   * region is being constructed and recovered. A weak reference is used so that a region whose
+   * construction failed is not pinned in memory by TimePartitionManager.
+   */
   private final WeakReference<DataRegion> dataRegionRef;
 
+  /**
+   * Production code should always pass the owning DataRegion, otherwise the LastFlushTimeMap of a
+   * region that is not registered in StorageEngine cannot be degraded.
+   */
+  @TestOnly
   public TimePartitionInfo(
       DataRegionId dataRegionId,
       long partitionId,

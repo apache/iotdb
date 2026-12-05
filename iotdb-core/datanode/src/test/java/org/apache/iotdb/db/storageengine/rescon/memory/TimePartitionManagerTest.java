@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.exception.MetadataException;
 import org.apache.iotdb.db.conf.DataNodeMemoryConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.StorageEngineException;
+import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 
 import org.apache.tsfile.exception.write.WriteProcessException;
@@ -142,7 +143,87 @@ public class TimePartitionManagerTest {
     timePartitionManager.updateAfterFlushing(dataRegionId, 11L, 101L, 60L, false);
 
     Mockito.verify(mockDataRegion, Mockito.times(1)).degradeFlushTimeMap(10L);
+    Mockito.verify(mockDataRegion, Mockito.never()).degradeFlushTimeMap(11L);
     Assert.assertNull(timePartitionManager.getTimePartitionInfo(dataRegionId, 10L));
     Assert.assertNotNull(timePartitionManager.getTimePartitionInfo(dataRegionId, 11L));
+  }
+
+  @Test
+  public void testDegradePrefersRegisteredDataRegionOverStorageEngine() {
+    DataRegionId dataRegionId = new DataRegionId(999);
+    // e.g. the old region that is still in StorageEngine while a new region with the same id is
+    // being recovered for snapshot loading
+    DataRegion regionInStorageEngine = Mockito.mock(DataRegion.class);
+    Mockito.when(regionInStorageEngine.getDataRegionIdString()).thenReturn("999");
+    DataRegion registeringRegion = Mockito.mock(DataRegion.class);
+    StorageEngine.getInstance().setDataRegion(dataRegionId, regionInStorageEngine);
+    try {
+      timePartitionManager.registerTimePartitionInfo(
+          new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0, registeringRegion));
+      timePartitionManager.registerTimePartitionInfo(
+          new TimePartitionInfo(dataRegionId, 11L, false, Long.MAX_VALUE, 0, registeringRegion));
+
+      timePartitionManager.updateAfterFlushing(dataRegionId, 10L, 100L, 60L, false);
+      timePartitionManager.updateAfterFlushing(dataRegionId, 11L, 101L, 60L, false);
+
+      Mockito.verify(registeringRegion, Mockito.times(1)).degradeFlushTimeMap(10L);
+      Mockito.verify(registeringRegion, Mockito.never()).degradeFlushTimeMap(11L);
+      Mockito.verify(regionInStorageEngine, Mockito.never()).degradeFlushTimeMap(Mockito.anyLong());
+      Assert.assertNull(timePartitionManager.getTimePartitionInfo(dataRegionId, 10L));
+      Assert.assertNotNull(timePartitionManager.getTimePartitionInfo(dataRegionId, 11L));
+    } finally {
+      StorageEngine.getInstance().reset();
+    }
+  }
+
+  @Test
+  public void testFailedDegradeKeepsTimePartitionInfoAndMemory() {
+    DataRegion failingDataRegion = Mockito.mock(DataRegion.class);
+    Mockito.doThrow(new IllegalStateException("mock degrade failure"))
+        .when(failingDataRegion)
+        .degradeFlushTimeMap(10L);
+    DataRegionId dataRegionId = new DataRegionId(999);
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0, failingDataRegion));
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 11L, false, Long.MAX_VALUE, 0, failingDataRegion));
+
+    timePartitionManager.updateAfterFlushing(dataRegionId, 10L, 100L, 60L, false);
+    timePartitionManager.updateAfterFlushing(dataRegionId, 11L, 101L, 60L, false);
+
+    // partition 10 failed to degrade, so partition 11 is degraded instead
+    Mockito.verify(failingDataRegion, Mockito.times(1)).degradeFlushTimeMap(10L);
+    Mockito.verify(failingDataRegion, Mockito.times(1)).degradeFlushTimeMap(11L);
+    TimePartitionInfo keptInfo = timePartitionManager.getTimePartitionInfo(dataRegionId, 10L);
+    Assert.assertNotNull(keptInfo);
+    Assert.assertNull(timePartitionManager.getTimePartitionInfo(dataRegionId, 11L));
+    // only the memory of the degraded partition is released
+    Assert.assertEquals(
+        keptInfo.memSize, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+  }
+
+  @Test
+  public void testRegisterAccountsMemoryOfReplacedTimePartitionInfo() {
+    DataRegionId dataRegionId = new DataRegionId(999);
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0));
+    timePartitionManager.updateAfterFlushing(dataRegionId, 10L, 100L, 60L, false);
+    Assert.assertEquals(
+        60L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+
+    // replaced by the entry of a new region with the same id, e.g. after snapshot loading
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0));
+    Assert.assertEquals(
+        0L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+
+    // registered with a non-zero memory size
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 11L, false, Long.MAX_VALUE, Long.BYTES));
+    Assert.assertEquals(
+        Long.BYTES, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+    timePartitionManager.removeTimePartitionInfo(dataRegionId);
+    Assert.assertEquals(
+        0L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
   }
 }

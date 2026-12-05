@@ -391,7 +391,7 @@ public class DataRegion implements IDataRegionForQuery {
   /** flush listeners. */
   private List<FlushListener> customFlushListeners = Collections.emptyList();
 
-  private ILastFlushTimeMap lastFlushTimeMap;
+  private final ILastFlushTimeMap lastFlushTimeMap;
 
   /**
    * Record the insertWriteLock in SG is being hold by which method, it will be empty string if no
@@ -465,6 +465,11 @@ public class DataRegion implements IDataRegionForQuery {
       logger.error(StorageEngineMessages.CREATE_DB_SYSTEM_DIR_FAILED, dataRegionSysDir.getPath());
     }
 
+    // Must be initialized before recover(): during recovery, `this` is published to
+    // TimePartitionManager through TimePartitionInfo (before this region is registered in
+    // StorageEngine), and other threads may call degradeFlushTimeMap() on it. TimePartitionManager
+    // synchronizes registration and degradation on the same monitor, and lastFlushTimeMap is final,
+    // so those threads always see a fully initialized map.
     lastFlushTimeMap = new HashLastFlushTimeMap();
     upgradeModFileThreadPool =
         IoTDBThreadPoolFactory.newSingleThreadExecutor(
@@ -524,6 +529,7 @@ public class DataRegion implements IDataRegionForQuery {
     this.dataRegionId = new DataRegionId(Integer.parseInt(this.dataRegionIdString));
     this.dataRegionInfo = new DataRegionInfo(this);
     this.tsFileManager = new TsFileManager(databaseName, dataRegionIdString, "");
+    this.lastFlushTimeMap = new HashLastFlushTimeMap();
     this.partitionMaxFileVersions = new HashMap<>();
     partitionMaxFileVersions.put(0L, 0L);
     upgradeModFileThreadPool = null;
