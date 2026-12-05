@@ -23,8 +23,13 @@ from numpy import ndarray
 from typing import List
 
 from iotdb.tsfile.utils.date_utils import parse_date_to_int
-from iotdb.utils.IoTDBConstants import TSDataType
+from iotdb.utils.IoTDBConstants import (
+    TSDataType,
+    TS_TABLET_LENGTH_PREFIXED,
+    TS_TABLET_NUMERIC_FIXED,
+)
 from iotdb.utils.BitMap import BitMap
+from iotdb.utils.object_column import encode_object_cell
 from iotdb.utils.Tablet import ColumnType
 
 
@@ -59,6 +64,7 @@ class NumpyTablet(object):
             For BLOB columns, use np.array(blobs, dtype=object) on the original
             Python bytes to preserve trailing zeros. Fixed-width byte arrays
             treat trailing zeros as padding.
+            Use object dtype for pre-encoded OBJECT cells to preserve all bytes.
         :param timestamps: ndarray, contains the timestamps
         :param bitmaps: BitMap list, one bitmap records the position of none value in a column
         :param column_types: ColumnType List, marking the type of each column, can be none for tree-view interfaces.
@@ -109,6 +115,30 @@ class NumpyTablet(object):
             )
         else:
             self.__column_types = column_types
+
+    def add_value_object(
+        self,
+        row_index: int,
+        column_index: int,
+        is_eof: bool,
+        offset: int,
+        content: bytes,
+    ):
+        """
+        Same semantics as Tablet.add_value_object; NumpyTablet stores one ndarray per column.
+        """
+        if row_index < 0 or row_index >= self.__row_number:
+            raise IndexError("row_index out of range")
+        if column_index < 0 or column_index >= self.__column_number:
+            raise IndexError("column_index out of range")
+        if self.__data_types[column_index] != TSDataType.OBJECT:
+            raise TypeError(
+                "add_value_object requires TSDataType.OBJECT column, got %s"
+                % self.__data_types[column_index]
+            )
+        self.__values[column_index][row_index] = encode_object_cell(
+            is_eof, offset, content
+        )
 
     @staticmethod
     def _copy_blob_column(column):
@@ -176,23 +206,30 @@ class NumpyTablet(object):
     def get_binary_values(self):
         bs_len = 0
         bs_list = []
-        for data_type, value in zip(self.__data_types, self.__values):
-            # BOOLEAN, INT32, INT64, FLOAT, DOUBLE, TIMESTAMP
-            if (
-                data_type == 0
-                or data_type == 1
-                or data_type == 2
-                or data_type == 3
-                or data_type == 4
-                or data_type == 8
-            ):
+        for column_index, (data_type, value) in enumerate(
+            zip(self.__data_types, self.__values)
+        ):
+            if data_type in TS_TABLET_NUMERIC_FIXED:
                 bs = value.tobytes()
-            # TEXT, STRING, BLOB
-            elif data_type == 5 or data_type == 11 or data_type == 10:
+            elif data_type in TS_TABLET_LENGTH_PREFIXED:
                 format_str_list = [">"]
                 values_tobe_packed = []
-                for cell in value:
-                    if isinstance(cell, str):
+                for row_index, cell in enumerate(value):
+                    if data_type == TSDataType.OBJECT:
+                        if isinstance(cell, (bytes, bytearray)):
+                            value_bytes = bytes(cell)
+                        elif (
+                            cell is None
+                            and self.bitmaps is not None
+                            and self.bitmaps[column_index] is not None
+                            and self.bitmaps[column_index].is_marked(row_index)
+                        ):
+                            value_bytes = b""
+                        else:
+                            raise TypeError(
+                                "OBJECT column must be bytes or a marked null"
+                            )
+                    elif isinstance(cell, str):
                         value_bytes = bytes(cell, "utf-8")
                     else:
                         value_bytes = cell
@@ -203,8 +240,7 @@ class NumpyTablet(object):
                     values_tobe_packed.append(value_bytes)
                 format_str = "".join(format_str_list)
                 bs = struct.pack(format_str, *values_tobe_packed)
-            # DATE
-            elif data_type == 9:
+            elif data_type == TSDataType.DATE:
                 bs = (
                     np.vectorize(parse_date_to_int)(value)
                     .astype(np.dtype(">i4"))
