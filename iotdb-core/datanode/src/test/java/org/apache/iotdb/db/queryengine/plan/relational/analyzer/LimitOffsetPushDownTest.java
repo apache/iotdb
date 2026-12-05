@@ -19,15 +19,21 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.analyzer;
 
+import org.apache.iotdb.calc.plan.relational.utils.matching.Captures;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
+import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
+import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.TableScanNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.CollectNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.LimitNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OffsetNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ProjectNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.StreamSortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKNode;
+import org.apache.iotdb.commons.schema.table.InformationSchema;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.DistributedQueryPlan;
@@ -36,14 +42,20 @@ import org.apache.iotdb.db.queryengine.plan.relational.metadata.Metadata;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.PlanTester;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.SymbolAllocator;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.TableLogicalPlanner;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.assertions.PlanMatchPattern;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.distribute.TableDistributedPlanner;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.Lookup;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.Rule;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PushDownOffsetIntoTableScan;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.DeviceTableScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.ExchangeNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.InformationSchemaTableScanNode;
 
 import org.junit.BeforeClass;
 import org.junit.Test;
 
 import java.time.ZoneId;
+import java.util.Collections;
 
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.AnalyzerTest.analyzeSQL;
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.MockTableModelDataPartition.DEVICES_REGION_GROUP;
@@ -55,12 +67,16 @@ import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.TestUtils
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.TestUtils.assertTableScanWithoutEntryOrder;
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.TestUtils.getChildrenNode;
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.assertions.PlanAssert.assertPlan;
+import static org.apache.iotdb.db.queryengine.plan.relational.planner.assertions.PlanMatchPattern.limit;
+import static org.apache.iotdb.db.queryengine.plan.relational.planner.assertions.PlanMatchPattern.offset;
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.assertions.PlanMatchPattern.output;
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.assertions.PlanMatchPattern.tableScan;
 import static org.apache.iotdb.db.queryengine.plan.statement.component.Ordering.ASC;
 import static org.apache.iotdb.db.queryengine.plan.statement.component.Ordering.DESC;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
 
 public class LimitOffsetPushDownTest {
   QueryId queryId = new QueryId("test_query");
@@ -322,5 +338,103 @@ public class LimitOffsetPushDownTest {
     logicalQueryPlan = planTester.createPlan(sql);
     // the offset node has been push down into TableScanNode
     assertPlan(planTester.getFragmentPlan(0), output(tableScan("testdb.table1")));
+  }
+
+  @Test
+  public void distributedPaginationAcrossSubqueries() {
+    String device = "select * from table1 where tag1='Beijing' and tag2='A1'";
+    assertDistributedPlan(
+        "select * from (" + device + " limit 1) q offset 1",
+        output(offset(1, scanWithPagination(1, 0))));
+    assertDistributedPlan(
+        "select * from (" + device + " limit 2 offset 2) q offset 1",
+        output(offset(1, scanWithPagination(2, 2))));
+    assertDistributedPlan(
+        "select * from (" + device + " offset 2) q order by tag1, tag2, tag3, time limit 1",
+        output(limit(1, scanWithPagination(0, 2))));
+    assertDistributedPlan(
+        "select * from (" + device + " offset 2) q limit " + Long.MAX_VALUE,
+        output(limit(Long.MAX_VALUE, scanWithPagination(0, 2))));
+  }
+
+  private static void assertDistributedPlan(String query, PlanMatchPattern expected) {
+    PlanTester tester = new PlanTester();
+    tester.createPlan(query);
+    assertPlan(tester.getFragmentPlan(0), expected);
+  }
+
+  private static PlanMatchPattern scanWithPagination(long limit, long offset) {
+    return tableScan("testdb.table1")
+        .with(
+            DeviceTableScanNode.class,
+            scan ->
+                scan.getPushDownLimit() == limit
+                    && scan.getPushDownOffset() == offset
+                    && !scan.isPushLimitToEachDevice());
+  }
+
+  @Test
+  public void keepOffsetWhenItExhaustsScanLimit() {
+    DeviceTableScanNode scan = newDeviceScan();
+    scan.setPushDownLimit(1);
+    for (long offset : new long[] {1, 2}) {
+      assertTrue(applyOffset(scan, offset).isEmpty());
+      assertEquals(1, scan.getPushDownLimit());
+      assertEquals(0, scan.getPushDownOffset());
+    }
+  }
+
+  @Test
+  public void keepOffsetOverExistingScanPagination() {
+    DeviceTableScanNode scan = newDeviceScan();
+    scan.setPushDownLimit(3);
+    scan.setPushDownOffset(2);
+    for (long offset : new long[] {0, 1}) {
+      assertTrue(applyOffset(scan, offset).isEmpty());
+      assertEquals(3, scan.getPushDownLimit());
+      assertEquals(2, scan.getPushDownOffset());
+    }
+  }
+
+  @Test
+  public void onlyPushOffsetIntoInformationSchemaTablesThatSupportPagination() {
+    InformationSchemaTableScanNode databases =
+        newInformationSchemaScan(InformationSchema.DATABASES);
+    assertTrue(applyOffset(databases, 2).isEmpty());
+    assertEquals(0, databases.getPushDownOffset());
+
+    InformationSchemaTableScanNode diskUsage =
+        newInformationSchemaScan(InformationSchema.TABLE_DISK_USAGE);
+    assertSame(diskUsage, applyOffset(diskUsage, 2).getTransformedPlan().orElse(null));
+    assertEquals(2, diskUsage.getPushDownOffset());
+  }
+
+  private static Rule.Result applyOffset(TableScanNode scan, long offset) {
+    PushDownOffsetIntoTableScan rule = new PushDownOffsetIntoTableScan();
+    OffsetNode parent = new OffsetNode(new PlanNodeId("offset"), scan, offset);
+    Captures captures =
+        rule.getPattern()
+            .match(parent, Lookup.noLookup())
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("Expected OFFSET over a table scan to match"))
+            .captures();
+    return rule.apply(parent, captures, mock(Rule.Context.class));
+  }
+
+  private static DeviceTableScanNode newDeviceScan() {
+    return new DeviceTableScanNode(
+        new PlanNodeId("scan"),
+        new QualifiedObjectName("db", "table1"),
+        Collections.emptyList(),
+        Collections.emptyMap(),
+        Collections.emptyMap());
+  }
+
+  private static InformationSchemaTableScanNode newInformationSchemaScan(String table) {
+    return new InformationSchemaTableScanNode(
+        new PlanNodeId("scan"),
+        new QualifiedObjectName("information_schema", table),
+        Collections.emptyList(),
+        Collections.emptyMap());
   }
 }

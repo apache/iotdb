@@ -33,6 +33,7 @@ import org.junit.runner.RunWith;
 import static org.apache.iotdb.db.it.utils.TestUtils.prepareTableData;
 import static org.apache.iotdb.db.it.utils.TestUtils.tableAssertTestFail;
 import static org.apache.iotdb.db.it.utils.TestUtils.tableResultSetEqualTest;
+import static org.apache.iotdb.db.it.utils.TestUtils.tableResultSetEqualTestUnordered;
 
 @RunWith(IoTDBTestRunner.class)
 @Category({TableLocalStandaloneIT.class, TableClusterIT.class})
@@ -86,6 +87,8 @@ public class IoTDBUnionTableIT {
         "insert into table1 values (2, 'd1', 1, 1)",
         "insert into table1 values (3, 'd1', 1, 1)",
         "insert into table1 values (4, 'd1', 2, 2)",
+        "create table offset_values(device STRING TAG, s1 INT32 FIELD)",
+        "insert into offset_values(time, device, s1) values (1, 'd1', 10), (2, 'd1', 20), (3, 'd1', 30)",
         "create table table2(device STRING TAG, s1 INT64 FIELD, s2 DOUBLE FIELD)",
         "insert into table2 values (1, 'd1', 1, 1.0)",
         "insert into table2 values (2, 'd1', 3, 3.0)",
@@ -272,6 +275,32 @@ public class IoTDBUnionTableIT {
         expectedHeader,
         allRows,
         EXCEPT_DATABASE_NAME);
+  }
+
+  @Test
+  public void exceptDistinctWithOffsetOverLimitedScan() {
+    // At times 3 and 4, table1 contains 1 and 2. LIMIT 1 selects 1 and OFFSET 1 skips it.
+    assertExceptResult(
+        "select s1 from (select s1 from table1 where time >= 3 order by time limit 1) q offset 1");
+    // Three source rows are available, but OFFSET 2 must still exhaust the one-row subquery.
+    assertExceptResult(
+        "select s1 from (select s1 from table1 where time >= 2 order by time limit 1) q offset 2");
+    String orderedInput = "select time, s1 from offset_values order by time";
+    assertExceptResult(
+        "select s1 from (" + orderedInput + " limit 2) q order by time offset 1", "20,");
+    assertExceptResult(
+        "select s1 from (" + orderedInput + ") q order by time offset 1", "20,", "30,");
+  }
+
+  private static void assertExceptResult(String left, String... expected) {
+    // The middle branch contributes 3 and the last branch skips its only row.
+    String sql =
+        "("
+            + left
+            + ")"
+            + " except distinct (select s1 from table2 where time = 2)"
+            + " except distinct (select s1 from (select s1 from table1 order by time limit 1) q offset 1)";
+    tableResultSetEqualTestUnordered(sql, new String[] {"s1"}, expected, EXCEPT_DATABASE_NAME);
   }
 
   // Checks EXCEPT aliases preserve mapping for distinct and duplicate-preserving forms.

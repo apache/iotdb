@@ -145,6 +145,20 @@ public class IoTDBDatabaseIT {
     }
   }
 
+  @Test
+  public void testDatabaseScanOffset() throws SQLException {
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      String scan = "select * from information_schema.databases";
+      try (ResultSet rows = statement.executeQuery(scan)) {
+        assertTrue("The catalog includes information_schema", rows.next());
+      }
+      try (ResultSet rows = statement.executeQuery(scan + " offset 1000")) {
+        assertFalse("The offset should exhaust this catalog", rows.next());
+      }
+    }
+  }
+
   /**
    * Create, alter, list, count and drop databases, checking default/custom properties, duplicate
    * and missing names, invalid identifiers, and the 64-character name boundary.
