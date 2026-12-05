@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.BetweenPredi
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Extract;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.GenericLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IfExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InListExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InPredicate;
@@ -38,7 +39,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SimpleCaseEx
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 
-import com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.tsfile.read.filter.basic.Filter;
 import org.apache.tsfile.read.filter.factory.FilterFactory;
 import org.apache.tsfile.read.filter.factory.TimeFilterApi;
@@ -52,7 +53,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
-import static com.google.common.base.Preconditions.checkArgument;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
 
 /** The caller must make sure that the Expression only contains valid time predicate */
 public class ConvertPredicateToTimeFilterVisitor extends PredicateVisitor<Filter, Void> {
@@ -70,14 +71,14 @@ public class ConvertPredicateToTimeFilterVisitor extends PredicateVisitor<Filter
     checkArgument(valueList instanceof InListExpression);
     List<Expression> values = ((InListExpression) valueList).getValues();
     for (Expression value : values) {
-      checkArgument(value instanceof LongLiteral);
+      checkArgument(isLongValue(value));
     }
     if (values.size() == 1) {
       return TimeFilterApi.eq(getLongValue(values.get(0)));
     }
     Set<Long> longValues = new HashSet<>();
     for (Expression value : values) {
-      longValues.add(((LongLiteral) value).getParsedValue());
+      longValues.add(getLongValue(value));
     }
     return TimeFilterApi.in(longValues);
   }
@@ -317,6 +318,13 @@ public class ConvertPredicateToTimeFilterVisitor extends PredicateVisitor<Filter
   }
 
   public static long getLongValue(Expression expression) {
+    if (expression instanceof GenericLiteral) {
+      return Long.parseLong(((GenericLiteral) expression).getValue());
+    }
     return ((LongLiteral) expression).getParsedValue();
+  }
+
+  private static boolean isLongValue(Expression expression) {
+    return expression instanceof LongLiteral || expression instanceof GenericLiteral;
   }
 }

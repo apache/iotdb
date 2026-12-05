@@ -19,8 +19,10 @@
 
 package org.apache.iotdb.confignode.procedure.impl.subscription;
 
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerGroupMeta;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
+import org.apache.iotdb.confignode.client.async.DataNodeTransportFailureUtils;
 import org.apache.iotdb.confignode.i18n.ProcedureMessages;
 import org.apache.iotdb.confignode.persistence.subscription.SubscriptionInfo;
 import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
@@ -42,10 +44,13 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 public abstract class AbstractOperateSubscriptionProcedure
     extends AbstractNodeProcedure<OperateSubscriptionState> {
@@ -332,6 +337,38 @@ public abstract class AbstractOperateSubscriptionProcedure
 
   protected abstract void rollbackFromOperateOnDataNodes(ConfigNodeProcedureEnv env)
       throws SubscriptionException, IOException;
+
+  protected static boolean isOfflineDataNodeTransportFailure(
+      final ConfigNodeProcedureEnv env,
+      final int dataNodeId,
+      final TSStatus status,
+      final int metadataPushErrorCode,
+      final boolean hasExceptionMessages) {
+    return status.getCode() == metadataPushErrorCode
+        && DataNodeTransportFailureUtils.isTransportFailure(status)
+        && !hasExceptionMessages
+        && env.getConfigManager().getLoadManager().getNodeStatus(dataNodeId).isOffline();
+  }
+
+  protected static <T> Map<Integer, T> filterOfflineDataNodeTransportFailures(
+      final ConfigNodeProcedureEnv env,
+      final Map<Integer, T> responseMap,
+      final int metadataPushErrorCode,
+      final Function<T, TSStatus> statusExtractor,
+      final Predicate<T> hasExceptionMessages) {
+    final Map<Integer, T> filteredResponseMap = new HashMap<>(responseMap);
+    filteredResponseMap
+        .entrySet()
+        .removeIf(
+            entry ->
+                isOfflineDataNodeTransportFailure(
+                    env,
+                    entry.getKey(),
+                    statusExtractor.apply(entry.getValue()),
+                    metadataPushErrorCode,
+                    hasExceptionMessages.test(entry.getValue())));
+    return filteredResponseMap;
+  }
 
   /**
    * Pushing all the topicMeta's to all the dataNodes.

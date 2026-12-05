@@ -27,6 +27,7 @@ import org.apache.iotdb.commons.audit.AuditEventType;
 import org.apache.iotdb.commons.audit.AuditLogOperation;
 import org.apache.iotdb.commons.audit.IAuditEntity;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
+import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.plan.relational.analyzer.NodeRef;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchema;
@@ -57,7 +58,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ExplainOutputForm
 import org.apache.iotdb.db.queryengine.statistics.QueryPlanStatistics;
 import org.apache.iotdb.rpc.TSStatusCode;
 
-import com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.tsfile.read.filter.basic.Filter;
 import org.apache.tsfile.utils.Pair;
 import org.slf4j.Logger;
@@ -107,11 +108,16 @@ public class MPPQueryContext implements IAuditEntity {
   private SessionInfo session;
   private QueryType queryType = QueryType.READ;
 
+  // Set by analyzers for write statements that persist UDF expressions in schema WAL.
+  private boolean udfForbidden;
+
   /** the max executing time of query in ms. Unit: millisecond */
   private long timeOut;
 
   // time unit is ms
   private long startTime;
+
+  private int queryAttemptId;
 
   private TEndPoint localDataBlockEndpoint;
   private TEndPoint localInternalEndpoint;
@@ -215,6 +221,24 @@ public class MPPQueryContext implements IAuditEntity {
       ConcurrentHashMap.newKeySet();
   private final AtomicInteger externalTsFileQueryResourceIndex = new AtomicInteger();
 
+  private boolean testInsert;
+
+  public boolean isTestInsert() {
+    return testInsert;
+  }
+
+  public void setTestInsert(boolean testInsert) {
+    this.testInsert = testInsert;
+  }
+
+  public void checkSchemaModificationAllowed() {
+    if (testInsert) {
+      throw new SemanticException(
+          DataNodeQueryMessages
+              .EXCEPTION_TEST_INSERTION_REQUIRES_EXISTING_SCHEMA_DEVICES_AND_ATTRIBUTES_METADATA_CHANGES_ARE_NOT_ALLOWED_8CF4EF1B);
+    }
+  }
+
   @TestOnly
   public MPPQueryContext(QueryId queryId) {
     this.queryId = queryId;
@@ -289,6 +313,7 @@ public class MPPQueryContext implements IAuditEntity {
 
   public void prepareForRetry() {
     releasePivotInputStores();
+    queryAttemptId++;
     if (!isInnerTriggeredQuery()) {
       cleanUpCte();
     }
@@ -310,6 +335,10 @@ public class MPPQueryContext implements IAuditEntity {
 
   public QueryId getQueryId() {
     return queryId;
+  }
+
+  public int getQueryAttemptId() {
+    return queryAttemptId;
   }
 
   public ExternalTsFileQueryResource createExternalTsFileQueryResource(
@@ -451,6 +480,14 @@ public class MPPQueryContext implements IAuditEntity {
 
   public void setQueryType(QueryType queryType) {
     this.queryType = queryType;
+  }
+
+  public boolean isUdfForbidden() {
+    return udfForbidden;
+  }
+
+  public void setUdfForbidden(boolean udfForbidden) {
+    this.udfForbidden = udfForbidden;
   }
 
   public ResultNodeContext getResultNodeContext() {
@@ -750,6 +787,35 @@ public class MPPQueryContext implements IAuditEntity {
       }
       throw enrichResultSetColumnMemoryNotEnoughException(e, extractRequestedMemory(e));
     }
+  }
+
+  public void reserveMemoryForTimePartitionSlots(final long bytes) {
+    try {
+      this.memoryReservationManager.reserveMemoryCumulatively(bytes);
+    } catch (MemoryNotEnoughException e) {
+      long requestedBytes = bytes;
+      long freeBytes;
+      if (e instanceof OperatorMemoryNotEnoughException memoryFailure) {
+        requestedBytes = memoryFailure.getRequestedBytes();
+        freeBytes = memoryFailure.getFreeBytes();
+      } else {
+        freeBytes = LocalExecutionPlanner.getInstance().getFreeMemoryForOperators();
+      }
+      throw new MemoryNotEnoughException(
+          String.format(
+              Locale.ROOT,
+              DataNodeQueryMessages
+                  .EXCEPTION_NOT_ENOUGH_MEMORY_WHILE_ANALYZING_TIME_PARTITIONS_NARROW_THE_QUERY_TIME_RANGE_OR_INCREASE_QUERY_MEMORY_MEMORY_DETAILS_REQUESTED_THIS_TIME_ARG_CURRENT_FREE_MEMORY_ARG_ORIGINAL_ERROR_ARG_37676B2A,
+              formatBytes(requestedBytes),
+              formatBytes(freeBytes),
+              e.getMessage()));
+    }
+  }
+
+  public void finishResultSetColumnMemoryTracking() {
+    // Column expansion has finished. Later partition/planning reservations must not be diagnosed
+    // as excessive result columns just because this context still contains column statistics.
+    resultSetColumnMemoryTrackingEnabled = false;
   }
 
   public void releaseAllMemoryReservedForFrontEnd() {

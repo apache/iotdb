@@ -44,11 +44,13 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * LOAD scheduler: {@link LoadTsFileScheduler} is the coordinator of a batch of {@link
@@ -269,6 +271,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * </table>
  */
 public class LoadTsFileScheduler implements IScheduler {
+  private final AtomicBoolean started = new AtomicBoolean();
+  private volatile boolean stopped;
 
   private static final Logger LOGGER = LoggerFactory.getLogger(LoadTsFileScheduler.class);
 
@@ -350,19 +354,29 @@ public class LoadTsFileScheduler implements IScheduler {
   /** Starts the batch loading orchestration across all input TsFile nodes. */
   @Override
   public void start() {
+    if (!started.compareAndSet(false, true)) {
+      return;
+    }
     try {
+      if (stopped || stateMachine.getState().isDone()) {
+        return;
+      }
       stateMachine.transitionToRunning();
       boolean allFilesSucceeded = true;
+      final Set<Integer> tabletFallbackBlockedNodeIndexes = new HashSet<>();
 
       final int totalFiles = tsFileNodeList.size();
       for (int i = 0; i < totalFiles; ++i) {
+        if (stopped) {
+          return;
+        }
         final LoadSingleTsFileNode node = tsFileNodeList.get(i);
         final String filePath = node.getTsFileResource().getTsFilePath();
         final String userName = queryContext.getSession().getUserName();
 
         partitionFetcher.setDatabase(getPartitionQueryDatabase(node, isGeneratedByPipe));
 
-        if (!processSingleNode(node, i, totalFiles, userName)) {
+        if (!processSingleNode(node, i, totalFiles, userName, tabletFallbackBlockedNodeIndexes)) {
           allFilesSucceeded = false;
           failedTsFileNodeIndexes.add(i);
           continue;
@@ -380,6 +394,7 @@ public class LoadTsFileScheduler implements IScheduler {
                 isGeneratedByPipe,
                 tsFileNodeList,
                 failedTsFileNodeIndexes,
+                tabletFallbackBlockedNodeIndexes,
                 stateMachine)
             .convertFailedTsFilesToTablets();
       }
@@ -405,10 +420,12 @@ public class LoadTsFileScheduler implements IScheduler {
       final LoadSingleTsFileNode node,
       final int index,
       final int totalFiles,
-      final String userName) {
+      final String userName,
+      final Set<Integer> tabletFallbackBlockedNodeIndexes) {
     final String filePath = node.getTsFileResource().getTsFilePath();
     final long startTimeMs = System.currentTimeMillis();
     boolean lockAcquired = false;
+    TsFileLoadStrategy strategy = null;
 
     try {
       if (!ACTIVE_LOADING_FILES.add(filePath)) {
@@ -425,8 +442,11 @@ public class LoadTsFileScheduler implements IScheduler {
         return true;
       }
 
-      final TsFileLoadStrategy strategy = resolveStrategy(node, userName);
+      strategy = resolveStrategy(node, userName);
       final boolean loadSuccess = strategy.execute(node);
+      if (!loadSuccess && strategy.shouldSkipTabletFallback()) {
+        tabletFallbackBlockedNodeIndexes.add(index);
+      }
 
       if (isRegionMigrating(startTimeMs)) {
         LOGGER.warn(
@@ -444,6 +464,9 @@ public class LoadTsFileScheduler implements IScheduler {
 
       return true;
     } catch (final Exception e) {
+      if (strategy != null && strategy.shouldSkipTabletFallback()) {
+        tabletFallbackBlockedNodeIndexes.add(index);
+      }
       LOGGER.warn(DataNodeQueryMessages.LOADTSFILESCHEDULER_LOADS_TSFILE_ERROR, filePath, e);
       return false;
     } finally {
@@ -457,7 +480,7 @@ public class LoadTsFileScheduler implements IScheduler {
    * Resolves the load strategy: LocalLoadStrategy for local non-decoded loads, or
    * TwoPhaseConsensusLoadStrategy for distributed decoded partition loads.
    */
-  private TsFileLoadStrategy resolveStrategy(final LoadSingleTsFileNode node, final String userName)
+  TsFileLoadStrategy resolveStrategy(final LoadSingleTsFileNode node, final String userName)
       throws Exception {
     if (EncryptDBUtils.requiresFileRewrite()) {
       return new TabletRewriteLoadStrategy(queryContext, isGeneratedByPipe);
@@ -586,9 +609,15 @@ public class LoadTsFileScheduler implements IScheduler {
   /** Aborts active dispatchers and transitions the query state machine to failed. */
   @Override
   public void stop(final Throwable t) {
+    stopped = true;
     try {
       dispatcher.abort();
     } finally {
+      // The factory can now publish this scheduler before start. Release constructor-owned
+      // memory when stop wins that race; otherwise start's finally owns teardown.
+      if (started.compareAndSet(false, true)) {
+        teardown();
+      }
       if (t != null) {
         stateMachine.transitionToFailed(t);
       }

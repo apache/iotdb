@@ -139,9 +139,21 @@ struct TPlanNode {
   1: required binary body
 }
 
+// Issued and checked by one DataNode process using its own monotonic clock. Opaque to peers.
+struct TQueryAdmissionToken {
+  1: required string issuer
+  2: required i64 deadlineNanos
+  3: required i64 validityMs
+}
+
 struct TSendFragmentInstanceReq {
   1: required TFragmentInstance fragmentInstance
   2: optional common.TConsensusGroupId consensusGroupId
+  // Attempt metadata is absent for a legacy coordinator. Do not change the binary FI body.
+  3: optional i32 queryAttemptId
+  4: optional TQueryAdmissionToken admissionToken
+  // The receiver anchors the remaining duration to its own clock at RPC receipt.
+  5: optional i64 remainingQueryTimeMs
 }
 
 struct TSendFragmentInstanceResp {
@@ -187,6 +199,9 @@ struct TCancelQueryReq {
   1: required string queryId
   2: required list<TFragmentInstanceId> fragmentInstanceIds
   3: required bool hasThrowable
+  // Close this attempt even if some of its planned FIs were never dispatched.
+  4: optional i32 queryAttemptId
+  5: optional TQueryAdmissionToken admissionToken
 }
 
 struct TCancelPlanFragmentReq {
@@ -369,6 +384,7 @@ struct TUpdateTree2TableView{
 struct TInvalidateTableCacheReq {
   1: required string database
   2: required string tableName
+  3: optional bool cleanDataNodeTableCache
 }
 
 struct TInvalidateColumnCacheReq {
@@ -383,12 +399,15 @@ struct TDeleteColumnDataReq {
   2: required string tableName,
   3: required string columnName,
   4: required bool isAttributeColumn
+  5: optional i64 procedureId
+  6: optional bool trackModFileProgress
 }
 
 struct TDeleteDataOrDevicesForDropTableReq {
   1: required list<common.TConsensusGroupId> regionIdList
   2: required string tableName
   3: optional i64 procedureId
+  4: optional bool trackModFileProgress
 }
 
 struct TDropTableModProgress {
@@ -400,6 +419,7 @@ struct TDropTableModProgress {
 struct TGetDropTableModProgressReq {
   1: required i64 procedureId
   2: required list<common.TConsensusGroupId> regionIdList
+  3: optional bool clearProgress
 }
 
 struct TGetDropTableModProgressResp {
@@ -501,6 +521,8 @@ struct TDeleteDataForDeleteSchemaReq {
   1: required list<common.TConsensusGroupId> dataRegionIdList
   2: required binary pathPatternTree
   3: optional bool isGeneratedByPipe
+  4: optional i64 procedureId
+  5: optional bool trackModFileProgress
 }
 
 struct TDeleteTimeSeriesReq {
@@ -660,12 +682,21 @@ struct TPushConsumerGroupMetaRespExceptionMessage {
 }
 
 struct TPullCommitProgressReq {
+  1: optional bool includeConsensusQueueReadiness // Request a point-in-time queue binding snapshot.
+}
+
+// One entry means all matching local DataRegion queues for this subscription are bound.
+struct TConsensusSubscriptionQueueReadiness {
+  1: required string topicName
+  2: required string consumerGroupId
+  3: required bool tableModel
 }
 
 struct TPullCommitProgressResp {
   1: required common.TSStatus status
   2: optional map<string, binary> commitRegionProgress
   3: optional map<string, binary> subscriptionProgress
+  4: optional list<TConsensusSubscriptionQueueReadiness> consensusQueueReadiness
 }
 
 struct TSyncSubscriptionProgressReq {
@@ -938,12 +969,18 @@ service IDataNodeRPCService {
   /**
   * dispatch FragmentInstance to remote node for query request
   */
+  // Stateless: a delayed token request cannot create or reopen a query attempt.
+  TQueryAdmissionToken fetchQueryAdmissionToken(1: i64 validityMs);
+
   TSendFragmentInstanceResp sendFragmentInstance(TSendFragmentInstanceReq req);
 
   /**
   * dispatch PlanNodes in batches to remote node for write request in order to save resource
   */
   TSendBatchPlanNodeResp sendBatchPlanNode(TSendBatchPlanNodeReq req);
+
+  // Deserialize and validate insertion plans without executing them.
+  TSendBatchPlanNodeResp testInsertPlanNodes(TSendBatchPlanNodeReq req);
 
   TFragmentInstanceInfoResp fetchFragmentInstanceInfo(TFetchFragmentInstanceInfoReq req);
 

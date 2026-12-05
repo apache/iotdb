@@ -871,4 +871,7 @@ public final class ConfigNodeMessages {
 
   public static final String LOG_INVALID_PIVOT_CONFIGURATION_VALUE_FOR_ARG_ARG_KEEPING_ARG_FCB21FF0 =
       "无效的 PIVOT 配置值 {}：{}；保留当前值 {}";
+  public static final String
+      EXCEPTION_REGIONGROUP_POLICY_HOT_RELOAD_REQUIRES_IDENTICAL_CONFIGNODE_VERSIONS_AND_BUILDS_FA3BBFEA =
+          "RegionGroup 策略热更新要求所有 ConfigNode 的版本及构建信息一致。";
 }

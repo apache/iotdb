@@ -39,6 +39,7 @@ import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.resource.PipeResourceFailureType;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
 import org.apache.iotdb.commons.pipe.sink.limiter.PipeEndPointRateLimiter;
+import org.apache.iotdb.commons.pipe.sink.protocol.IoTDBSink;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.mpp.rpc.thrift.TPipeHeartbeatReq;
 import org.apache.iotdb.mpp.rpc.thrift.TPushPipeMetaRespExceptionMessage;
@@ -54,6 +55,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
@@ -61,6 +63,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -101,10 +104,14 @@ public abstract class PipeTaskAgent {
 
   protected final PipeMetaKeeper pipeMetaKeeper;
   protected final PipeTaskManager pipeTaskManager;
+  private final Map<String, AtomicLong> pipeNameWithCreationTime2FloatingMemoryUsageInByteMap;
+  private final Map<String, Set<Long>> pipeName2CreationTimeSetMap;
 
   protected PipeTaskAgent() {
     pipeMetaKeeper = new PipeMetaKeeper();
     pipeTaskManager = new PipeTaskManager();
+    pipeNameWithCreationTime2FloatingMemoryUsageInByteMap = new ConcurrentHashMap<>();
+    pipeName2CreationTimeSetMap = new ConcurrentHashMap<>();
 
     // Help PipeEndPointRateLimiter to check if the pipe is still alive
     PipeEndPointRateLimiter.setTaskAgent(this);
@@ -273,8 +280,20 @@ public abstract class PipeTaskAgent {
     // Then check if pipe runtime meta has changed, if so, update the pipe
     final PipeRuntimeMeta runtimeMetaInAgent = metaInAgent.getRuntimeMeta();
     final PipeRuntimeMeta runtimeMetaFromCoordinator = metaFromCoordinator.getRuntimeMeta();
-    executeSinglePipeRuntimeMetaChanges(
-        staticMetaFromCoordinator, runtimeMetaFromCoordinator, runtimeMetaInAgent);
+    try {
+      executeSinglePipeRuntimeMetaChanges(
+          staticMetaFromCoordinator, runtimeMetaFromCoordinator, runtimeMetaInAgent);
+    } finally {
+      // Partial sync can replay the local meta itself, which lacks any rolled-back assignments.
+      if (metaFromCoordinator != metaInAgent && PipeStaticMeta.isSubscriptionPipe(pipeName)) {
+        metaInAgent.setTaskInstallationIncomplete(
+            !runtimeMetaInAgent
+                .getConsensusGroupId2TaskMetaMap()
+                .keySet()
+                .containsAll(
+                    runtimeMetaFromCoordinator.getConsensusGroupId2TaskMetaMap().keySet()));
+      }
+    }
   }
 
   private void executeSinglePipeRuntimeMetaChanges(
@@ -652,6 +671,7 @@ public abstract class PipeTaskAgent {
     final Map<Integer, PipeTask> pipeTasks =
         pipeTaskManager.removePipeTasks(existedPipeMeta.getStaticMeta());
     if (pipeTasks == null) {
+      IoTDBSink.clearPipeRateLimiter(pipeName, creationTime);
       LOGGER.info(PipeMessages.PIPE_ALREADY_DROPPED_OR_NOT_CREATED_SKIP, pipeName, creationTime);
       return false;
     }
@@ -660,15 +680,21 @@ public abstract class PipeTaskAgent {
     // dropped when its region leader changes, while the other tasks of the same pipe are still
     // running. Receiver runtime sessions can only be discarded after the whole pipe is stopped.
     final long startTime = System.currentTimeMillis();
-    runPipeTasks(pipeTasks.values(), PipeTask::stop);
-    runPipeTasks(
-        pipeTasks.values(),
-        pipeTask -> pipeTask.discardReceiverRuntimeSessions(pipeName, creationTime));
-    runPipeTasks(pipeTasks.values(), PipeTask::drop);
+    try {
+      runPipeTasks(pipeTasks.values(), PipeTask::stop);
+      runPipeTasks(
+          pipeTasks.values(),
+          pipeTask -> pipeTask.discardReceiverRuntimeSessions(pipeName, creationTime));
+      runPipeTasks(pipeTasks.values(), PipeTask::drop);
+    } finally {
+      IoTDBSink.clearPipeRateLimiter(pipeName, creationTime);
+    }
     LOGGER.info(PipeMessages.DROP_ALL_PIPE_TASKS, pipeName, System.currentTimeMillis() - startTime);
 
     // Remove pipe meta from pipe meta keeper
     pipeMetaKeeper.removePipeMeta(existedPipeMeta.getStaticMeta());
+    cleanupFloatingMemoryUsageCounterIfNecessary(pipeName, creationTime);
+    clearPipeEventCommitState(pipeName, creationTime);
 
     return true;
   }
@@ -692,6 +718,7 @@ public abstract class PipeTaskAgent {
     final Map<Integer, PipeTask> pipeTasks =
         pipeTaskManager.removePipeTasks(existedPipeMeta.getStaticMeta());
     if (pipeTasks == null) {
+      IoTDBSink.clearPipeRateLimiter(pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
       LOGGER.info(PipeMessages.PIPE_ALREADY_DROPPED_SKIP_NO_CREATION_TIME, pipeName);
       return false;
     }
@@ -700,17 +727,24 @@ public abstract class PipeTaskAgent {
     // dropped when its region leader changes, while the other tasks of the same pipe are still
     // running. Receiver runtime sessions can only be discarded after the whole pipe is stopped.
     final long startTime = System.currentTimeMillis();
-    runPipeTasks(pipeTasks.values(), PipeTask::stop);
-    runPipeTasks(
-        pipeTasks.values(),
-        pipeTask ->
-            pipeTask.discardReceiverRuntimeSessions(
-                pipeName, existedPipeMeta.getStaticMeta().getCreationTime()));
-    runPipeTasks(pipeTasks.values(), PipeTask::drop);
+    try {
+      runPipeTasks(pipeTasks.values(), PipeTask::stop);
+      runPipeTasks(
+          pipeTasks.values(),
+          pipeTask ->
+              pipeTask.discardReceiverRuntimeSessions(
+                  pipeName, existedPipeMeta.getStaticMeta().getCreationTime()));
+      runPipeTasks(pipeTasks.values(), PipeTask::drop);
+    } finally {
+      IoTDBSink.clearPipeRateLimiter(pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
+    }
     LOGGER.info(PipeMessages.DROP_ALL_PIPE_TASKS, pipeName, System.currentTimeMillis() - startTime);
 
     // Remove pipe meta from pipe meta keeper
     pipeMetaKeeper.removePipeMeta(existedPipeMeta.getStaticMeta());
+    cleanupFloatingMemoryUsageCounterIfNecessary(
+        pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
+    clearPipeEventCommitState(pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
 
     return true;
   }
@@ -730,12 +764,31 @@ public abstract class PipeTaskAgent {
       return;
     }
 
+    final List<PipeTask> tasksToStart = new ArrayList<>(pipeTasks.size());
+    final Map<PipeTask, Integer> taskToRegionId = new IdentityHashMap<>();
+    pipeTasks.forEach(
+        (regionId, pipeTask) -> {
+          tasksToStart.add(pipeTask);
+          taskToRegionId.put(pipeTask, regionId);
+        });
+
     // Trigger start() method for each pipe task by parallel stream
     final long startTime = System.currentTimeMillis();
     runPipeTasks(
-        pipeTasks.values(),
-        pipeTask -> pipeTask.registerReceiverRuntimeSessions(pipeName, creationTime));
-    runPipeTasks(pipeTasks.values(), PipeTask::start);
+        tasksToStart, pipeTask -> pipeTask.registerReceiverRuntimeSessions(pipeName, creationTime));
+    runPipeTasks(
+        tasksToStart,
+        pipeTask -> {
+          try {
+            pipeTask.start();
+          } catch (final RuntimeException | Error e) {
+            final Integer regionId = taskToRegionId.get(pipeTask);
+            if (regionId != null) {
+              rollbackPipeTask(regionId, existedPipeMeta.getStaticMeta(), e);
+            }
+            throw e;
+          }
+        });
     LOGGER.info(
         PipeMessages.START_ALL_PIPE_TASKS, pipeName, System.currentTimeMillis() - startTime);
 
@@ -995,7 +1048,7 @@ public abstract class PipeTaskAgent {
 
     try {
       pipeTask.start();
-    } catch (final Exception e) {
+    } catch (final RuntimeException | Error e) {
       LOGGER.error(
           PipeMessages
               .LOG_FAILED_TO_START_THE_TASK_OF_CONSENSUS_GROUP_ARG_FOR_PIPE_ARG_THE_TASK_IS_DROPPED_AND_WILL_BE_RECREATED_BY_THE_FOLLOWING_META_SYNC_7594577C,
@@ -1006,17 +1059,24 @@ public abstract class PipeTaskAgent {
       // A created task is never started again by the following meta sync. Drop it and remove its
       // task meta so that the meta sync creates and starts the task again instead of keeping it
       // "RUNNING" but dead until the node restarts.
-      rollbackPipeTask(consensusGroupId, pipeStaticMeta);
+      rollbackPipeTask(consensusGroupId, pipeStaticMeta, e);
+      if (e instanceof Error error) {
+        throw error;
+      }
       return;
     }
 
     thawRate(pipeStaticMeta.getPipeName(), pipeStaticMeta.getCreationTime());
   }
 
-  private void rollbackPipeTask(final int consensusGroupId, final PipeStaticMeta pipeStaticMeta) {
+  private void rollbackPipeTask(
+      final int consensusGroupId, final PipeStaticMeta pipeStaticMeta, final Throwable failure) {
     try {
       dropPipeTask(consensusGroupId, pipeStaticMeta);
-    } catch (final Exception e) {
+    } catch (final RuntimeException | Error e) {
+      if (e != failure) {
+        failure.addSuppressed(e);
+      }
       LOGGER.warn(
           PipeMessages
               .LOG_FAILED_TO_DROP_THE_TASK_OF_CONSENSUS_GROUP_ARG_FOR_PIPE_ARG_AFTER_IT_FAILED_TO_START_394297EC,
@@ -1328,6 +1388,40 @@ public abstract class PipeTaskAgent {
 
   ///////////////////////// Maintain meta info /////////////////////////
 
+  private static String generatePipeNameWithCreationTime(
+      final String pipeName, final long creationTime) {
+    return pipeName + "_" + creationTime;
+  }
+
+  private AtomicLong cleanupFloatingMemoryUsageCounterIfUnused(
+      final String pipeName, final long creationTime, final AtomicLong counter) {
+    if (counter.get() != 0) {
+      return counter;
+    }
+
+    // A missing counter also reports zero; a later acquisition recreates it without scanning all
+    // pipe metadata on the event-release path.
+    pipeName2CreationTimeSetMap.computeIfPresent(
+        pipeName,
+        (key, creationTimes) -> {
+          creationTimes.remove(creationTime);
+          return creationTimes.isEmpty() ? null : creationTimes;
+        });
+    return null;
+  }
+
+  private void cleanupFloatingMemoryUsageCounterIfNecessary(
+      final String pipeName, final long creationTime) {
+    pipeNameWithCreationTime2FloatingMemoryUsageInByteMap.computeIfPresent(
+        generatePipeNameWithCreationTime(pipeName, creationTime),
+        (key, counter) ->
+            cleanupFloatingMemoryUsageCounterIfUnused(pipeName, creationTime, counter));
+  }
+
+  private void clearPipeEventCommitState(final String pipeName, final long creationTime) {
+    PipeEventCommitManager.getInstance().clear(pipeName, creationTime);
+  }
+
   public long getPipeCreationTime(final String pipeName) {
     final PipeMeta pipeMeta = pipeMetaKeeper.getPipeMeta(pipeName);
     return pipeMeta == null ? 0 : pipeMeta.getStaticMeta().getCreationTime();
@@ -1337,10 +1431,15 @@ public abstract class PipeTaskAgent {
     return pipeMetaKeeper.getPipeMeta(pipeName, creationTime) != null;
   }
 
+  public boolean isPipeAlive(final String pipeName, final long creationTime) {
+    final PipeMeta pipeMeta = pipeMetaKeeper.getPipeMeta(pipeName, creationTime);
+    return pipeMeta != null && pipeMeta.getRuntimeMeta().getStatus().get() != PipeStatus.DROPPED;
+  }
+
   public String getPipeNameWithCreationTime(final String pipeName, final long creationTime) {
     final PipeMeta pipeMeta = pipeMetaKeeper.getPipeMeta(pipeName, creationTime);
     return pipeMeta == null
-        ? pipeName + "_" + creationTime
+        ? generatePipeNameWithCreationTime(pipeName, creationTime)
         : ((PipeTemporaryMetaInAgent) pipeMeta.getTemporaryMeta()).getPipeNameWithCreationTime();
   }
 
@@ -1354,49 +1453,60 @@ public abstract class PipeTaskAgent {
   }
 
   public long getAllFloatingMemoryUsageInByte() {
-    final AtomicLong bytes = new AtomicLong(0);
-    pipeMetaKeeper
-        .getPipeMetaList()
-        .forEach(
-            pipeMeta ->
-                bytes.addAndGet(
-                    ((PipeTemporaryMetaInAgent) pipeMeta.getTemporaryMeta())
-                        .getFloatingMemoryUsageInByte()));
-    return bytes.get();
+    return pipeNameWithCreationTime2FloatingMemoryUsageInByteMap.values().stream()
+        .mapToLong(AtomicLong::get)
+        .sum();
   }
 
   public long getFloatingMemoryUsageInByte(final String pipeName) {
-    final PipeMeta pipeMeta = pipeMetaKeeper.getPipeMeta(pipeName);
-    return pipeMeta == null
-        ? 0
-        : ((PipeTemporaryMetaInAgent) pipeMeta.getTemporaryMeta()).getFloatingMemoryUsageInByte();
+    final Set<Long> creationTimes = pipeName2CreationTimeSetMap.get(pipeName);
+    if (Objects.isNull(creationTimes)) {
+      return 0;
+    }
+
+    return creationTimes.stream()
+        .map(creationTime -> generatePipeNameWithCreationTime(pipeName, creationTime))
+        .map(pipeNameWithCreationTime2FloatingMemoryUsageInByteMap::get)
+        .filter(Objects::nonNull)
+        .mapToLong(AtomicLong::get)
+        .sum();
   }
 
   public long getFloatingMemoryUsageInByte(final String pipeName, final long creationTime) {
-    final PipeMeta pipeMeta = pipeMetaKeeper.getPipeMeta(pipeName, creationTime);
-    return pipeMeta == null
-        ? 0
-        : ((PipeTemporaryMetaInAgent) pipeMeta.getTemporaryMeta()).getFloatingMemoryUsageInByte();
+    final AtomicLong counter =
+        pipeNameWithCreationTime2FloatingMemoryUsageInByteMap.get(
+            generatePipeNameWithCreationTime(pipeName, creationTime));
+    return Objects.isNull(counter) ? 0 : counter.get();
   }
 
   public void addFloatingMemoryUsageInByte(
       final String pipeName, final long creationTime, final long sizeInByte) {
-    final PipeMeta pipeMeta = pipeMetaKeeper.getPipeMeta(pipeName, creationTime);
-    // To avoid stale pipe before alter
-    if (Objects.nonNull(pipeMeta) && pipeMeta.getStaticMeta().getCreationTime() == creationTime) {
-      ((PipeTemporaryMetaInAgent) pipeMeta.getTemporaryMeta())
-          .addFloatingMemoryUsageInByte(sizeInByte);
-    }
+    // Late events still own memory after drop and must be paired with their eventual release.
+    pipeNameWithCreationTime2FloatingMemoryUsageInByteMap.compute(
+        generatePipeNameWithCreationTime(pipeName, creationTime),
+        (key, counter) -> {
+          final AtomicLong updatedCounter = Objects.isNull(counter) ? new AtomicLong(0) : counter;
+          updatedCounter.addAndGet(sizeInByte);
+          pipeName2CreationTimeSetMap.compute(
+              pipeName,
+              (name, creationTimes) -> {
+                final Set<Long> updatedCreationTimes =
+                    Objects.isNull(creationTimes) ? ConcurrentHashMap.newKeySet() : creationTimes;
+                updatedCreationTimes.add(creationTime);
+                return updatedCreationTimes;
+              });
+          return updatedCounter;
+        });
   }
 
   public void decreaseFloatingMemoryUsageInByte(
       final String pipeName, final long creationTime, final long sizeInByte) {
-    final PipeMeta pipeMeta = pipeMetaKeeper.getPipeMeta(pipeName, creationTime);
-    // To avoid stale pipe before alter
-    if (Objects.nonNull(pipeMeta) && pipeMeta.getStaticMeta().getCreationTime() == creationTime) {
-      ((PipeTemporaryMetaInAgent) pipeMeta.getTemporaryMeta())
-          .decreaseFloatingMemoryUsageInByte(sizeInByte);
-    }
+    pipeNameWithCreationTime2FloatingMemoryUsageInByteMap.computeIfPresent(
+        generatePipeNameWithCreationTime(pipeName, creationTime),
+        (key, counter) -> {
+          counter.addAndGet(-sizeInByte);
+          return cleanupFloatingMemoryUsageCounterIfUnused(pipeName, creationTime, counter);
+        });
   }
 
   public void recordPipeResourceFailure(

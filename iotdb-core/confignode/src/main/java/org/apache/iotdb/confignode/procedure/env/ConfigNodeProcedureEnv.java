@@ -35,6 +35,7 @@ import org.apache.iotdb.commons.trigger.TriggerInformation;
 import org.apache.iotdb.confignode.client.CnToCnNodeRequestType;
 import org.apache.iotdb.confignode.client.async.CnToDnAsyncRequestType;
 import org.apache.iotdb.confignode.client.async.CnToDnInternalServiceAsyncRequestManager;
+import org.apache.iotdb.confignode.client.async.DataNodeTransportFailureUtils;
 import org.apache.iotdb.confignode.client.async.handlers.DataNodeAsyncRequestContext;
 import org.apache.iotdb.confignode.client.sync.SyncConfigNodeClientPool;
 import org.apache.iotdb.confignode.consensus.request.write.confignode.RemoveConfigNodePlan;
@@ -758,6 +759,17 @@ public class ConfigNodeProcedureEnv {
   }
 
   public List<TSStatus> pushSingleTopicOnDataNode(ByteBuffer topicMeta) {
+    return pushSingleTopicMetaRequest(topicMeta).getResponseList().stream()
+        .map(TPushTopicMetaResp::getStatus)
+        .collect(Collectors.toList());
+  }
+
+  public Map<Integer, TPushTopicMetaResp> pushSingleTopicMetaToDataNodes(ByteBuffer topicMeta) {
+    return pushSingleTopicMetaRequest(topicMeta).getResponseMap();
+  }
+
+  private DataNodeAsyncRequestContext<TPushSingleTopicMetaReq, TPushTopicMetaResp>
+      pushSingleTopicMetaRequest(ByteBuffer topicMeta) {
     final Map<Integer, TDataNodeLocation> dataNodeLocationMap =
         configManager.getNodeManager().getRegisteredDataNodeLocations();
     final TPushSingleTopicMetaReq request = new TPushSingleTopicMetaReq().setTopicMeta(topicMeta);
@@ -768,20 +780,33 @@ public class ConfigNodeProcedureEnv {
     final long timeoutInMs = getRequiredSubscriptionMetadataRequestTimeoutInMs();
     sendRequiredMetadataRequest(clientHandler, timeoutInMs);
     fillMissingTopicPushMetaResponses(clientHandler, timeoutInMs);
-    return clientHandler.getResponseList().stream()
+    return clientHandler;
+  }
+
+  public List<TSStatus> dropSingleTopicOnDataNode(String topicNameToDrop) {
+    return dropSingleTopicMetaRequest(topicNameToDrop, null).getResponseList().stream()
         .map(TPushTopicMetaResp::getStatus)
         .collect(Collectors.toList());
   }
 
-  public List<TSStatus> dropSingleTopicOnDataNode(String topicNameToDrop) {
-    return dropSingleTopicOnDataNode(topicNameToDrop, null);
-  }
-
   public List<TSStatus> dropSingleTopicOnDataNode(String topicNameToDrop, boolean isTableModel) {
-    return dropSingleTopicOnDataNode(topicNameToDrop, Boolean.valueOf(isTableModel));
+    return dropSingleTopicMetaRequest(topicNameToDrop, isTableModel).getResponseList().stream()
+        .map(TPushTopicMetaResp::getStatus)
+        .collect(Collectors.toList());
   }
 
-  private List<TSStatus> dropSingleTopicOnDataNode(String topicNameToDrop, Boolean isTableModel) {
+  public Map<Integer, TPushTopicMetaResp> dropSingleTopicMetaFromDataNodes(String topicNameToDrop) {
+    return dropSingleTopicMetaRequest(topicNameToDrop, null).getResponseMap();
+  }
+
+  public Map<Integer, TPushTopicMetaResp> dropSingleTopicMetaFromDataNodes(
+      String topicNameToDrop, boolean isTableModel) {
+    return dropSingleTopicMetaRequest(topicNameToDrop, Boolean.valueOf(isTableModel))
+        .getResponseMap();
+  }
+
+  private DataNodeAsyncRequestContext<TPushSingleTopicMetaReq, TPushTopicMetaResp>
+      dropSingleTopicMetaRequest(String topicNameToDrop, Boolean isTableModel) {
     final Map<Integer, TDataNodeLocation> dataNodeLocationMap =
         configManager.getNodeManager().getRegisteredDataNodeLocations();
     final TPushSingleTopicMetaReq request =
@@ -796,9 +821,7 @@ public class ConfigNodeProcedureEnv {
     final long timeoutInMs = getRequiredSubscriptionMetadataRequestTimeoutInMs();
     sendRequiredMetadataRequest(clientHandler, timeoutInMs);
     fillMissingTopicPushMetaResponses(clientHandler, timeoutInMs);
-    return clientHandler.getResponseList().stream()
-        .map(TPushTopicMetaResp::getStatus)
-        .collect(Collectors.toList());
+    return clientHandler;
   }
 
   public Map<Integer, TPushTopicMetaResp> pushMultiTopicMetaToDataNodes(
@@ -920,9 +943,16 @@ public class ConfigNodeProcedureEnv {
   }
 
   public Map<Integer, TPullCommitProgressResp> pullCommitProgressFromDataNodesBestEffort() {
+    return pullCommitProgressFromDataNodesBestEffort(false);
+  }
+
+  public Map<Integer, TPullCommitProgressResp> pullCommitProgressFromDataNodesBestEffort(
+      final boolean includeConsensusQueueReadiness) {
     final Map<Integer, TDataNodeLocation> dataNodeLocationMap =
         configManager.getNodeManager().getRegisteredDataNodeLocations();
-    final TPullCommitProgressReq request = new TPullCommitProgressReq();
+    final TPullCommitProgressReq request =
+        new TPullCommitProgressReq()
+            .setIncludeConsensusQueueReadiness(includeConsensusQueueReadiness);
 
     final DataNodeAsyncRequestContext<TPullCommitProgressReq, TPullCommitProgressResp>
         clientHandler =
@@ -1099,11 +1129,12 @@ public class ConfigNodeProcedureEnv {
                     .putIfAbsent(
                         dataNodeId,
                         new TPushPipeMetaResp(
-                            createMetadataTimeoutStatus(
-                                clientHandler.getRequestType(),
-                                dataNodeId,
-                                TSStatusCode.PIPE_PUSH_META_ERROR,
-                                timeoutInMs))));
+                            DataNodeTransportFailureUtils.markTransportFailure(
+                                createMetadataTimeoutStatus(
+                                    clientHandler.getRequestType(),
+                                    dataNodeId,
+                                    TSStatusCode.PIPE_PUSH_META_ERROR,
+                                    timeoutInMs)))));
   }
 
   private static void fillMissingTopicPushMetaResponses(
@@ -1118,11 +1149,12 @@ public class ConfigNodeProcedureEnv {
                     .putIfAbsent(
                         dataNodeId,
                         new TPushTopicMetaResp(
-                            createMetadataTimeoutStatus(
-                                clientHandler.getRequestType(),
-                                dataNodeId,
-                                TSStatusCode.TOPIC_PUSH_META_ERROR,
-                                timeoutInMs))));
+                            DataNodeTransportFailureUtils.markTransportFailure(
+                                createMetadataTimeoutStatus(
+                                    clientHandler.getRequestType(),
+                                    dataNodeId,
+                                    TSStatusCode.TOPIC_PUSH_META_ERROR,
+                                    timeoutInMs)))));
   }
 
   private static void fillMissingConsumerGroupPushMetaResponses(
@@ -1137,11 +1169,12 @@ public class ConfigNodeProcedureEnv {
                     .putIfAbsent(
                         dataNodeId,
                         new TPushConsumerGroupMetaResp(
-                            createMetadataTimeoutStatus(
-                                clientHandler.getRequestType(),
-                                dataNodeId,
-                                TSStatusCode.CONSUMER_PUSH_META_ERROR,
-                                timeoutInMs))));
+                            DataNodeTransportFailureUtils.markTransportFailure(
+                                createMetadataTimeoutStatus(
+                                    clientHandler.getRequestType(),
+                                    dataNodeId,
+                                    TSStatusCode.CONSUMER_PUSH_META_ERROR,
+                                    timeoutInMs)))));
   }
 
   private static void fillMissingPullCommitProgressResponses(
@@ -1156,11 +1189,12 @@ public class ConfigNodeProcedureEnv {
                     .putIfAbsent(
                         dataNodeId,
                         new TPullCommitProgressResp(
-                            createMetadataTimeoutStatus(
-                                clientHandler.getRequestType(),
-                                dataNodeId,
-                                TSStatusCode.EXECUTE_STATEMENT_ERROR,
-                                timeoutInMs))));
+                            DataNodeTransportFailureUtils.markTransportFailure(
+                                createMetadataTimeoutStatus(
+                                    clientHandler.getRequestType(),
+                                    dataNodeId,
+                                    TSStatusCode.EXECUTE_STATEMENT_ERROR,
+                                    timeoutInMs)))));
   }
 
   private static void fillMissingSubscriptionRuntimeResponses(

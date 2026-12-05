@@ -31,7 +31,7 @@ import org.apache.iotdb.commons.utils.FileUtils;
 import org.apache.iotdb.commons.utils.KillPoint.KillPoint;
 import org.apache.iotdb.rpc.RpcUtils;
 
-import com.google.common.util.concurrent.RateLimiter;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.RateLimiter;
 import org.apache.tsfile.fileSystem.FSType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -61,6 +61,7 @@ public class CommonConfig {
   public static final String SYSTEM_CONFIG_TEMPLATE_NAME = "iotdb-system.properties.template";
   private static final Logger logger = LoggerFactory.getLogger(CommonConfig.class);
   public static final long DEFAULT_TIME_PARTITION_INTERVAL = 604_800_000L;
+  private static final double DEFAULT_PIPE_SEND_TSFILE_RATE_LIMIT_BYTES_PER_SECOND = 32 * MB;
   public static final boolean SUBSCRIPTION_ENABLED = false;
 
   // The authorizer provider class which extends BasicAuthorizer
@@ -327,7 +328,8 @@ public class CommonConfig {
       Math.max(16, Runtime.getRuntime().availableProcessors());
   private boolean printLogWhenEncounterException = false;
 
-  private double pipeSendTsFileRateLimitBytesPerSecond = 32 * MB;
+  private double pipeSendTsFileRateLimitBytesPerSecond =
+      DEFAULT_PIPE_SEND_TSFILE_RATE_LIMIT_BYTES_PER_SECOND;
   private double pipeAllSinksRateLimitBytesPerSecond = -1;
   private int rateLimiterHotReloadCheckIntervalMs = 1000;
 
@@ -585,6 +587,10 @@ public class CommonConfig {
 
   CommonConfig() {
     // Empty constructor
+  }
+
+  public static CommonConfig createDefaultConfig() {
+    return new CommonConfig();
   }
 
   public void updatePath(String homeDir) {

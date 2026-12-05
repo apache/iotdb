@@ -78,8 +78,8 @@ public class DeviceBlackListConstructorTest {
       assertEquals(3, constructor.getPreDeletedNum());
       assertEquals(0, statistics.getTableDevicesNumber("t"));
     }
-    tree.rollbackTableDeviceBlackList(allDevices);
-    tree.rollbackTableDeviceBlackList(allDevices);
+    tree.rollbackTableDeviceBlackList("t", allDevices);
+    tree.rollbackTableDeviceBlackList("t", allDevices);
     assertEquals(2, statistics.getTableDevicesNumber("t"));
 
     final DeviceBlackListConstructor noMatch = newConstructor(statistics, true, false);

@@ -400,6 +400,9 @@ public final class PipeMessages {
       "The subtask {} is already registered.";
   public static final String SUBTASK_NOT_REGISTERED = "The subtask {} is not registered.";
   public static final String SUBTASK_ALREADY_RUNNING = "The subtask {} is already running.";
+  public static final String
+      EXCEPTION_TIMED_OUT_AFTER_ARG_MS_WAITING_FOR_THE_FIRST_EXECUTION_OF_SUBTASK_ARG_71E546A8 =
+          "Timed out after %d ms waiting for the first execution of subtask %s";
   public static final String SUBTASK_STARTED = "The subtask {} is started to submit self.";
   public static final String SUBTASK_CLOSED = "The subtask {} is closed successfully.";
   public static final String

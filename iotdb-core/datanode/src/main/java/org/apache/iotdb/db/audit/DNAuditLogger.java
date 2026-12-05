@@ -45,8 +45,7 @@ import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.Binary;
 
-import jakarta.validation.constraints.NotNull;
-
+import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 import java.util.Arrays;
@@ -80,14 +79,14 @@ public class DNAuditLogger extends AbstractAuditLogger {
     DNAuditLoggerHolder.INSTANCE.coordinator = coordinator;
   }
 
-  @NotNull
+  @Nonnull
   private static InsertRowStatement generateInsertStatement(
       IAuditEntity auditLogFields, String log, PartialPath logDevice) {
     return generateInsertStatement(
         auditLogFields, log, logDevice, CommonDateTimeUtils.currentTime());
   }
 
-  @NotNull
+  @Nonnull
   static InsertRowStatement generateInsertStatement(
       IAuditEntity auditLogFields, String log, PartialPath logDevice, long logTimestamp) {
     String username = auditLogFields.getUsername();

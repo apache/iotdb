@@ -23,6 +23,7 @@ import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
+import org.apache.iotdb.relational.it.query.view.recent.IoTDBGapFillTableViewBase;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.AfterClass;
@@ -31,13 +32,15 @@ import org.junit.Test;
 import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
+import java.time.Instant;
+
 import static org.apache.iotdb.db.it.utils.TestUtils.prepareTableData;
 import static org.apache.iotdb.db.it.utils.TestUtils.tableAssertTestFail;
 import static org.apache.iotdb.db.it.utils.TestUtils.tableResultSetEqualTest;
 
 @RunWith(IoTDBTestRunner.class)
 @Category({TableLocalStandaloneIT.class, TableClusterIT.class})
-public class IoTDBGapFillTableIT {
+public class IoTDBGapFillTableIT extends IoTDBGapFillTableViewBase {
   private static final String DATABASE_NAME = "test";
   protected static final String[] createSqls =
       new String[] {
@@ -60,12 +63,17 @@ public class IoTDBGapFillTableIT {
       TSStatusCode.SEMANTIC_ERROR.getStatusCode()
           + ": could not infer startTime or endTime from WHERE clause";
 
+  static void prepareFixtures() throws Exception {
+    prepareTableData(createSqls);
+    prepareViewData();
+  }
+
   @BeforeClass
-  public static void setUp() {
+  public static void setUp() throws Exception {
     EnvFactory.getEnv().getConfig().getCommonConfig().setSortBufferSize(128 * 1024);
     EnvFactory.getEnv().getConfig().getCommonConfig().setEnableCrossSpaceCompaction(false);
     EnvFactory.getEnv().initClusterEnvironment();
-    prepareTableData(createSqls);
+    prepareFixtures();
   }
 
   @AfterClass
@@ -259,6 +267,44 @@ public class IoTDBGapFillTableIT {
     retArray = new String[] {};
     tableResultSetEqualTest(
         "select date_bin_gapfill(1h, time) as hour_time, avg(s1) as avg_s1 from table1 where (time >= 2024-09-24T00:00:00.000+00:00 AND time < 2024-09-24T06:00:00.00+00:00) AND device_id = 'd1' GROUP BY 1",
+        expectedHeader,
+        retArray,
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void gapFillWithTimestampCastBoundsTest() {
+    long startTime = Instant.parse("2024-09-24T04:00:00Z").toEpochMilli();
+    long endTime = Instant.parse("2024-09-24T12:00:00Z").toEpochMilli();
+    String[] expectedHeader = new String[] {"hour_time", "avg_s1"};
+    String[] retArray =
+        new String[] {
+          "2024-09-24T04:00:00.000Z,null,",
+          "2024-09-24T05:00:00.000Z,null,",
+          "2024-09-24T06:00:00.000Z,null,",
+          "2024-09-24T07:00:00.000Z,27.2,",
+          "2024-09-24T08:00:00.000Z,27.3,",
+          "2024-09-24T09:00:00.000Z,null,",
+          "2024-09-24T10:00:00.000Z,null,",
+          "2024-09-24T11:00:00.000Z,29.3,"
+        };
+    tableResultSetEqualTest(
+        "select date_bin_gapfill(1h, time) as hour_time, avg(s1) as avg_s1 from table1"
+            + " where time >= CAST("
+            + startTime
+            + " AS TIMESTAMP) and time < CAST("
+            + endTime
+            + " AS TIMESTAMP) and device_id = 'd1' group by 1 order by 1",
+        expectedHeader,
+        retArray,
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "select date_bin_gapfill(1h, time) as hour_time, avg(s1) as avg_s1 from table1"
+            + " where time between CAST("
+            + startTime
+            + " AS TIMESTAMP) and CAST("
+            + (endTime - 1)
+            + " AS TIMESTAMP) and device_id = 'd1' group by 1 order by 1",
         expectedHeader,
         retArray,
         DATABASE_NAME);

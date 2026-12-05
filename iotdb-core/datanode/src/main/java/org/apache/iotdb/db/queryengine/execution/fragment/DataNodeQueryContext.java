@@ -30,21 +30,26 @@ import org.apache.iotdb.db.protocol.client.ConfigNodeClientManager;
 import org.apache.iotdb.db.protocol.client.ConfigNodeInfo;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceSchemaCache;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableId;
 
 import org.apache.thrift.TException;
+import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.read.TimeValuePair;
 import org.apache.tsfile.utils.Pair;
 
+import javax.annotation.Nullable;
 import javax.annotation.concurrent.GuardedBy;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 
-import static com.google.common.base.Preconditions.checkArgument;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
 
 public class DataNodeQueryContext {
   // Used for TreeModel, left of Pair is DataNodeSeriesScanNum, right of Pair is the last value
@@ -66,7 +71,11 @@ public class DataNodeQueryContext {
   private static final TableDeviceSchemaCache TABLE_DEVICE_SCHEMA_CACHE =
       TableDeviceSchemaCache.getInstance();
 
-  private final AtomicInteger dataNodeFINum;
+  // Devices whose last cache is declared by this query attempt, shared by its fragment instances.
+  // database is null for the tree model.
+  private final Map<TableId, Set<IDeviceID>> declaredDevices = new HashMap<>();
+  private final Object declaredDevicesLock = new Object();
+  private boolean lastCacheInvalidationStarted = false;
 
   // Used for TableModel information table_disk_usage scan
   @GuardedBy("lock")
@@ -96,10 +105,38 @@ public class DataNodeQueryContext {
     return runtimeFilters.get(filterId);
   }
 
-  public DataNodeQueryContext(int dataNodeFINum) {
+  public DataNodeQueryContext() {
     this.uncachedPathToSeriesScanInfo = new ConcurrentHashMap<>();
-    this.dataNodeFINum = new AtomicInteger(dataNodeFINum);
     this.deviceCountAndMeasurementValues = new HashMap<>();
+  }
+
+  /** Register a device whose last cache is declared by this query attempt. */
+  public void registerDeviceAndDeclareLastCache(
+      final @Nullable String database, final IDeviceID deviceID, final Runnable declaration) {
+    final TableId tableId = new TableId(database, deviceID.getTableName());
+    synchronized (declaredDevicesLock) {
+      if (lastCacheInvalidationStarted) {
+        return;
+      }
+      declaredDevices.computeIfAbsent(tableId, ignored -> new HashSet<>()).add(deviceID);
+      declaration.run();
+    }
+  }
+
+  public void invalidateDeclaredLastCaches() {
+    synchronized (declaredDevicesLock) {
+      lastCacheInvalidationStarted = true;
+      if (!declaredDevices.isEmpty()) {
+        TABLE_DEVICE_SCHEMA_CACHE.invalidateDeviceEntries(declaredDevices);
+        declaredDevices.clear();
+      }
+    }
+  }
+
+  public boolean isLastCacheInvalidationStarted() {
+    synchronized (declaredDevicesLock) {
+      return lastCacheInvalidationStarted;
+    }
   }
 
   public boolean unCached(PartialPath path) {
@@ -164,15 +201,20 @@ public class DataNodeQueryContext {
 
   /** Update the last cache when device count decrease to zero. */
   public void updateLastCache(QualifiedObjectName tableName, DeviceEntry deviceEntry) {
+    if (isLastCacheInvalidationStarted()) {
+      return;
+    }
     Map<String, TimeValuePair> values =
         deviceCountAndMeasurementValues.get(tableName).get(deviceEntry).getRight();
     // if a device hits cache each time, the values recorded in context will be null
     if (values != null) {
-      TABLE_DEVICE_SCHEMA_CACHE.updateLastCacheFromQuery(
+      TABLE_DEVICE_SCHEMA_CACHE.putBackLastCache(
           tableName.getDatabaseName(),
           deviceEntry.getDeviceID(),
           values.keySet().toArray(new String[0]),
-          values.values().toArray(new TimeValuePair[0]));
+          null,
+          values.values().toArray(new TimeValuePair[0]),
+          true);
     }
   }
 
@@ -182,10 +224,6 @@ public class DataNodeQueryContext {
 
   public Map<PartialPath, Pair<AtomicInteger, TimeValuePair>> getUncachedPathToSeriesScanInfo() {
     return uncachedPathToSeriesScanInfo;
-  }
-
-  public int decreaseDataNodeFINum() {
-    return dataNodeFINum.decrementAndGet();
   }
 
   public void lock(boolean isDeviceInMultiRegion) {

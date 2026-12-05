@@ -31,6 +31,7 @@ import org.apache.iotdb.confignode.procedure.impl.subscription.SubscriptionOpera
 import org.apache.iotdb.confignode.procedure.store.ProcedureType;
 import org.apache.iotdb.confignode.rpc.thrift.TCreateTopicReq;
 import org.apache.iotdb.consensus.exception.ConsensusException;
+import org.apache.iotdb.mpp.rpc.thrift.TPushTopicMetaResp;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
@@ -112,7 +113,16 @@ public class CreateTopicProcedure extends AbstractOperateSubscriptionProcedure {
       throws SubscriptionException, IOException {
     LOGGER.info(ProcedureMessages.CREATETOPICPROCEDURE_EXECUTEFROMOPERATEONDATANODES, topicMeta);
 
-    final List<TSStatus> statuses = env.pushSingleTopicOnDataNode(topicMeta.serialize());
+    final Map<Integer, TPushTopicMetaResp> responseMap =
+        filterOfflineDataNodeTransportFailures(
+            env,
+            env.pushSingleTopicMetaToDataNodes(topicMeta.serialize()),
+            TSStatusCode.TOPIC_PUSH_META_ERROR.getStatusCode(),
+            TPushTopicMetaResp::getStatus,
+            response ->
+                response.isSetExceptionMessages() && !response.getExceptionMessages().isEmpty());
+    final List<TSStatus> statuses =
+        responseMap.values().stream().map(TPushTopicMetaResp::getStatus).toList();
     if (RpcUtils.squashResponseStatusList(statuses).getCode()
         != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       // throw exception instead of logging warn, do not rely on metadata synchronization
@@ -158,8 +168,17 @@ public class CreateTopicProcedure extends AbstractOperateSubscriptionProcedure {
       throws SubscriptionException {
     LOGGER.info(ProcedureMessages.CREATETOPICPROCEDURE_ROLLBACKFROMCREATEONDATANODES, topicMeta);
 
+    final Map<Integer, TPushTopicMetaResp> responseMap =
+        filterOfflineDataNodeTransportFailures(
+            env,
+            env.dropSingleTopicMetaFromDataNodes(
+                topicMeta.getTopicName(), topicMeta.visibleUnderTableModel()),
+            TSStatusCode.TOPIC_PUSH_META_ERROR.getStatusCode(),
+            TPushTopicMetaResp::getStatus,
+            response ->
+                response.isSetExceptionMessages() && !response.getExceptionMessages().isEmpty());
     final List<TSStatus> statuses =
-        env.dropSingleTopicOnDataNode(topicMeta.getTopicName(), topicMeta.visibleUnderTableModel());
+        responseMap.values().stream().map(TPushTopicMetaResp::getStatus).toList();
     if (RpcUtils.squashResponseStatusList(statuses).getCode()
         != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       // throw exception instead of logging warn, do not rely on metadata synchronization

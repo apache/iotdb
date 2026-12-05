@@ -120,6 +120,7 @@ public class WALNode implements IWALNode {
   // used to avoid write amplification caused by frequent snapshot
   private final Map<Long, Integer> memTableSnapshotCount = new ConcurrentHashMap<>();
   // insert nodes whose search index are before this value can be deleted safely
+  private final Object walRetentionLock = new Object();
   private volatile long safelyDeletedSearchIndex = DEFAULT_SAFELY_DELETED_SEARCH_INDEX;
   // notified whenever the value above advances, see setSafeDeletedSearchIndexListener
   private volatile LongConsumer safeDeletedSearchIndexListener;
@@ -363,14 +364,15 @@ public class WALNode implements IWALNode {
   private class DeleteOutdatedFileTask implements Runnable {
     private File[] sortedWalFilesExcludingLast;
 
-    private List<MemTableInfo> activeOrPinnedMemTables;
+    private List<MemTableInfo> activeMemTables;
+    private long cachedSafelyDeletedSearchIndex;
+    private int fileIndexAfterFilterSafelyDeleteIndex;
 
     private static final int MAX_RECURSION_TIME = 5;
 
     // the effective information ratio
     private double effectiveInfoRatio = 1.0d;
 
-    private int fileIndexAfterFilterSafelyDeleteIndex = Integer.MAX_VALUE;
     private List<Long> successfullyDeleted;
     private long deleteFileSize;
 
@@ -394,8 +396,8 @@ public class WALNode implements IWALNode {
       }
       this.sortedWalFilesExcludingLast =
           Arrays.copyOfRange(allWalFilesOfOneNode, 0, allWalFilesOfOneNode.length - 1);
-      this.activeOrPinnedMemTables = checkpointManager.activeOrPinnedMemTables();
-      this.fileIndexAfterFilterSafelyDeleteIndex = initFileIndexAfterFilterSafelyDeleteIndex();
+      this.activeMemTables = checkpointManager.activeMemTables();
+      updateFileIndexAfterFilterSafelyDeleteIndex();
       this.successfullyDeleted = new ArrayList<>();
       this.deleteFileSize = 0;
       return true;
@@ -448,15 +450,15 @@ public class WALNode implements IWALNode {
     private void updateEffectiveInfoRationAndUpdateMetric() {
       // calculate effective information ratio
       long costOfActiveMemTables = checkpointManager.getTotalCostOfActiveMemTables();
-      MemTableInfo oldestUnpinnedMemTableInfo = checkpointManager.getOldestMemTableInfo();
+      MemTableInfo oldestMemTableInfo = checkpointManager.getOldestMemTableInfo();
       long avgFileSize =
           getFileNum() != 0
               ? getDiskUsage() / getFileNum()
               : config.getWalFileSizeThresholdInByte();
       long totalCost =
-          oldestUnpinnedMemTableInfo == null
+          oldestMemTableInfo == null
               ? costOfActiveMemTables
-              : (getCurrentWALFileVersion() - oldestUnpinnedMemTableInfo.getFirstFileVersionId())
+              : (getCurrentWALFileVersion() - oldestMemTableInfo.getFirstFileVersionId())
                   * avgFileSize;
       if (costOfActiveMemTables == 0 || totalCost == 0) {
         effectiveInfoRatio = 1.0d;
@@ -486,18 +488,22 @@ public class WALNode implements IWALNode {
         File currentWal = sortedWalFilesExcludingLast[fileArrIdx];
         WALFileStatus walFileStatus = WALFileUtils.parseStatusCode(currentWal.getName());
         long versionId = WALFileUtils.parseVersionId(currentWal.getName());
-        if (canDeleteFile(fileArrIdx, walFileStatus, versionId)) {
-          long fileSize = currentWal.length();
-          if (org.apache.iotdb.commons.utils.FileUtils.deleteFileIfExist(currentWal)) {
-            deleteFileSize += fileSize;
-            buffer.removeMemTableIdsOfWal(versionId);
-            successfullyDeleted.add(versionId);
-          } else {
-            logger.info(
-                StorageEngineMessages
-                    .STORAGE_LOG_FAIL_TO_DELETE_OUTDATED_WAL_FILE_OF_WAL_NODE_1B1F2AF2,
-                currentWal,
-                identifier);
+        // A newly registered replica may lower the boundary while this cleanup is running.
+        // Check and delete under the same lock as boundary publication.
+        synchronized (walRetentionLock) {
+          if (canDeleteFile(fileArrIdx, walFileStatus, versionId)) {
+            long fileSize = currentWal.length();
+            if (org.apache.iotdb.commons.utils.FileUtils.deleteFileIfExist(currentWal)) {
+              deleteFileSize += fileSize;
+              buffer.removeMemTableIdsOfWal(versionId);
+              successfullyDeleted.add(versionId);
+            } else {
+              logger.info(
+                  StorageEngineMessages
+                      .STORAGE_LOG_FAIL_TO_DELETE_OUTDATED_WAL_FILE_OF_WAL_NODE_1B1F2AF2,
+                  currentWal,
+                  identifier);
+            }
           }
         }
       }
@@ -506,11 +512,13 @@ public class WALNode implements IWALNode {
       removeDeletedWalFilesFromCache(successfullyDeleted);
     }
 
-    private int initFileIndexAfterFilterSafelyDeleteIndex() {
-      return safelyDeletedSearchIndex == DEFAULT_SAFELY_DELETED_SEARCH_INDEX
-          ? sortedWalFilesExcludingLast.length
-          : WALFileUtils.binarySearchFileBySearchIndex(
-              sortedWalFilesExcludingLast, safelyDeletedSearchIndex + 1);
+    private void updateFileIndexAfterFilterSafelyDeleteIndex() {
+      cachedSafelyDeletedSearchIndex = safelyDeletedSearchIndex;
+      fileIndexAfterFilterSafelyDeleteIndex =
+          cachedSafelyDeletedSearchIndex == DEFAULT_SAFELY_DELETED_SEARCH_INDEX
+              ? sortedWalFilesExcludingLast.length
+              : WALFileUtils.binarySearchFileBySearchIndex(
+                  sortedWalFilesExcludingLast, cachedSafelyDeletedSearchIndex + 1);
     }
 
     /** Return true iff effective information ratio is too small or disk usage is too large. */
@@ -560,7 +568,11 @@ public class WALNode implements IWALNode {
       if (TsFileUtils.getTimePartition(new File(oldestMemTableInfo.getTsFilePath()))
               < dataRegion.getLatestTimePartition()
           || snapshotCount >= config.getMaxWalMemTableSnapshotNum()
-          || oldestMemTableTVListsRamCost > config.getWalMemTableSnapshotThreshold()) {
+          || oldestMemTableTVListsRamCost > config.getWalMemTableSnapshotThreshold()
+          // a snapshot larger than one WAL entry is refused by WALBuffer.write. With a small
+          // wal_buffer_size_in_byte (the entry limit's default), the limit is below the snapshot
+          // threshold, so flush right away instead of failing a snapshot first.
+          || oldestMemTableTVListsRamCost > config.getWalEntrySizeLimitInByte()) {
         flushMemTable(dataRegion, oldestTsFile, oldestMemTable);
         WRITING_METRICS.recordWalFlushMemTableCount(1);
         WRITING_METRICS.recordMemTableRamWhenCauseFlush(identifier, oldestMemTableTVListsRamCost);
@@ -664,7 +676,7 @@ public class WALNode implements IWALNode {
       }
     }
 
-    public boolean isContainsActiveOrPinnedMemTable(Long versionId) {
+    public boolean isContainsActiveMemTable(Long versionId) {
       Set<Long> memTableIdsOfCurrentWal = buffer.getMemTableIds(versionId);
       // A null result means that the WAL is still being written or its metadata could not be read.
       // Keep the file in either case because its memTable ids are unknown.
@@ -672,17 +684,19 @@ public class WALNode implements IWALNode {
         return true;
       }
       return !Collections.disjoint(
-          activeOrPinnedMemTables.stream()
-              .map(MemTableInfo::getMemTableId)
-              .collect(Collectors.toSet()),
+          activeMemTables.stream().map(MemTableInfo::getMemTableId).collect(Collectors.toSet()),
           memTableIdsOfCurrentWal);
     }
 
     private boolean canDeleteFile(long fileArrIdx, WALFileStatus walFileStatus, long versionId) {
+      // Called under walRetentionLock: a cached result is reusable only for this boundary.
+      if (cachedSafelyDeletedSearchIndex != safelyDeletedSearchIndex) {
+        updateFileIndexAfterFilterSafelyDeleteIndex();
+      }
       return (fileArrIdx < fileIndexAfterFilterSafelyDeleteIndex
               || walFileStatus == WALFileStatus.CONTAINS_NONE_SEARCH_INDEX)
           && versionId < subscriptionRetainedMinVersionId
-          && !isContainsActiveOrPinnedMemTable(versionId);
+          && !isContainsActiveMemTable(versionId);
     }
   }
 
@@ -691,9 +705,15 @@ public class WALNode implements IWALNode {
   // region Search interfaces for consensus group
   @Override
   public void setSafelyDeletedSearchIndex(long safelyDeletedSearchIndex) {
-    this.safelyDeletedSearchIndex = safelyDeletedSearchIndex;
+    final boolean advanced;
+    synchronized (walRetentionLock) {
+      advanced = safelyDeletedSearchIndex > this.safelyDeletedSearchIndex;
+      this.safelyDeletedSearchIndex = safelyDeletedSearchIndex;
+    }
+    // Lowering retention for a new peer cannot make any additional LOAD directory reclaimable.
+    // In particular, do not run cleanup callbacks while its registration holds the write lock.
     final LongConsumer listener = this.safeDeletedSearchIndexListener;
-    if (listener != null) {
+    if (advanced && listener != null) {
       listener.accept(safelyDeletedSearchIndex);
     }
   }
@@ -1079,6 +1099,11 @@ public class WALNode implements IWALNode {
   @Override
   public long getCurrentSearchIndex() {
     return buffer.getCurrentSearchIndex();
+  }
+
+  /** Returns a version that changes after a batch containing replicated WAL entries is flushed. */
+  public long getReplicatedWalVersion() {
+    return buffer.getReplicatedWalVersion();
   }
 
   @Override

@@ -20,16 +20,9 @@
 package org.apache.iotdb.relational.it.db.it;
 
 import org.apache.iotdb.it.env.EnvFactory;
-import org.apache.iotdb.it.framework.IoTDBTestRunner;
-import org.apache.iotdb.itbase.category.TableClusterIT;
-import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.itbase.runtime.ClusterTestConnection;
 
-import org.junit.AfterClass;
-import org.junit.BeforeClass;
 import org.junit.Test;
-import org.junit.experimental.categories.Category;
-import org.junit.runner.RunWith;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -43,10 +36,8 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-@RunWith(IoTDBTestRunner.class)
-@Category({TableLocalStandaloneIT.class, TableClusterIT.class})
-public class IoTDBTablePreparedStatementIT {
-  private static final String DATABASE_NAME = "test";
+public abstract class IoTDBTablePreparedStatementIT extends IoTDBFFTTableFunctionIT {
+  private static final String DATABASE_NAME = "test_prepared";
   private static final String[] sqls =
       new String[] {
         "CREATE DATABASE " + DATABASE_NAME,
@@ -70,15 +61,8 @@ public class IoTDBTablePreparedStatementIT {
     }
   }
 
-  @BeforeClass
-  public static void setUp() {
-    EnvFactory.getEnv().initClusterEnvironment();
+  static void preparePreparedStatementFixture() {
     insertData();
-  }
-
-  @AfterClass
-  public static void tearDown() {
-    EnvFactory.getEnv().cleanClusterEnvironment();
   }
 
   /**
@@ -380,6 +364,41 @@ public class IoTDBTablePreparedStatementIT {
       statement.execute("DEALLOCATE PREPARE stmt8");
     } catch (SQLException e) {
       fail("testPrepareAndExecuteWithStringParameter failed: " + e.getMessage());
+    }
+  }
+
+  @Test
+  public void testPrepareAndExecuteWithReorderedProjection() {
+    String[] expectedHeader = new String[] {"value", "name"};
+    String[] retArray = new String[] {"200.3,Bob,"};
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE " + DATABASE_NAME);
+      // Projection order differs from the table's column order
+      statement.execute("PREPARE stmt9 FROM SELECT value, name FROM test_table WHERE id = ?");
+      executePreparedStatementAndVerify(
+          connection, statement, "EXECUTE stmt9 USING 2", expectedHeader, retArray);
+      statement.execute("DEALLOCATE PREPARE stmt9");
+    } catch (SQLException e) {
+      fail("testPrepareAndExecuteWithReorderedProjection failed: " + e.getMessage());
+    }
+  }
+
+  @Test
+  public void testPrepareAndExecuteWithRepeatedProjection() {
+    String[] expectedHeader = new String[] {"x", "y"};
+    String[] retArray = new String[] {"Bob,Bob,"};
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE " + DATABASE_NAME);
+      // The same physical column is projected twice under different aliases
+      statement.execute(
+          "PREPARE stmt10 FROM SELECT name AS x, name AS y FROM test_table WHERE id = ?");
+      executePreparedStatementAndVerify(
+          connection, statement, "EXECUTE stmt10 USING 2", expectedHeader, retArray);
+      statement.execute("DEALLOCATE PREPARE stmt10");
+    } catch (SQLException e) {
+      fail("testPrepareAndExecuteWithRepeatedProjection failed: " + e.getMessage());
     }
   }
 }
