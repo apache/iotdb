@@ -17,7 +17,7 @@
  * under the License.
  */
 
-package org.apache.iotdb.db.pipe.event.common.tsfile.parser.table;
+package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet;
 
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 
@@ -33,7 +33,7 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Collections;
 
-public class TableChunkDirectTabletReaderTypeTest {
+public class ChunkDirectTabletReaderTypeTest {
 
   @Test
   public void testReaderAcceptsTheDataTypesOfTheTableModel() throws Exception {
@@ -49,7 +49,7 @@ public class TableChunkDirectTabletReaderTypeTest {
             TSDataType.STRING,
             TSDataType.BLOB,
             TSDataType.OBJECT)) {
-      try (final TableChunkDirectTabletReader reader = createReader(dataType)) {
+      try (final ChunkDirectTabletReader reader = createReader(dataType)) {
         Assert.assertFalse(reader.hasCurrentRow());
       }
     }
@@ -58,7 +58,7 @@ public class TableChunkDirectTabletReaderTypeTest {
   @Test
   public void testReaderRejectsTheDataTypesWithoutATabletCell() throws Exception {
     for (final TSDataType dataType : Arrays.asList(TSDataType.VECTOR, TSDataType.UNKNOWN)) {
-      try (final TableChunkDirectTabletReader ignored = createReader(dataType)) {
+      try (final ChunkDirectTabletReader ignored = createReader(dataType)) {
         Assert.fail("the reader must reject the column of type " + dataType);
       } catch (final UnsupportedOperationException e) {
         Assert.assertEquals(
@@ -69,11 +69,11 @@ public class TableChunkDirectTabletReaderTypeTest {
     }
   }
 
-  private static TableChunkDirectTabletReader createReader(final TSDataType dataType) {
+  private static ChunkDirectTabletReader createReader(final TSDataType dataType) {
     final ChunkHeader timeHeader =
         new ChunkHeader(
             "time", 0, TSDataType.INT64, CompressionType.UNCOMPRESSED, TSEncoding.PLAIN, 0);
-    return new TableChunkDirectTabletReader(
+    return new ChunkDirectTabletReader(
         new Chunk(timeHeader, ByteBuffer.allocate(0)),
         Collections.singletonList(null),
         Collections.singletonList(dataType),
@@ -82,6 +82,8 @@ public class TableChunkDirectTabletReaderTypeTest {
         Long.MAX_VALUE,
         false,
         null,
-        null);
+        null,
+        ChunkDirectTabletReader.RowRetention.KEEP_ALL_NULL_ROWS,
+        false);
   }
 }

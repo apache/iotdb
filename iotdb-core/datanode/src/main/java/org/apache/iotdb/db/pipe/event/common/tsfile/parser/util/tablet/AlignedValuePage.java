@@ -17,18 +17,19 @@
  * under the License.
  */
 
-package org.apache.iotdb.db.pipe.event.common.tsfile.parser.table;
+package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet;
 
 import org.apache.tsfile.encoding.decoder.Decoder;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 
 /**
  * The decoded state of the value page of one column: the page buffer, its decoder, the null bitmap
  * that the page writer stores in front of the values, and the position of the next value to read.
  */
-final class TableValuePage {
+final class AlignedValuePage {
 
   // The fields are read and advanced by the column kinds of the same package, which decode the
   // values of the page straight into the arrays of a tablet
@@ -60,6 +61,35 @@ final class TableValuePage {
     valueCount = 0;
     valueBytes = 0;
     position = 0;
+  }
+
+  /**
+   * Sets the state of a value page of a non-aligned chunk, whose body is the raw encoded values
+   * only: it has neither the value count nor the null bitmap of an aligned value page, because a
+   * non-aligned series stores no null at all.
+   */
+  void initSeries(final ByteBuffer pageData, final Decoder decoder, final int valueCount) {
+    if (pageData == null || valueCount <= 0) {
+      setEmpty();
+      return;
+    }
+    // The page has no bitmap of its own, but the skip loops of the column kinds look a value up
+    // through the bitmap: a bitmap with every bit present keeps them correct without a branch.
+    final int bitmapBytes = (valueCount + 7) >>> 3;
+    if (nullBitmap.length < bitmapBytes) {
+      nullBitmap = new byte[bitmapBytes];
+    }
+    Arrays.fill(nullBitmap, 0, bitmapBytes, (byte) 0xFF);
+    if ((valueCount & 7) != 0) {
+      nullBitmap[bitmapBytes - 1] = (byte) ((0xFF << (8 - (valueCount & 7))) & 0xFF);
+    }
+    this.buffer = pageData;
+    this.decoder = decoder;
+    this.valueCount = valueCount;
+    this.valueBytes = pageData.remaining();
+    this.position = 0;
+    this.empty = false;
+    this.hasNulls = false;
   }
 
   /**

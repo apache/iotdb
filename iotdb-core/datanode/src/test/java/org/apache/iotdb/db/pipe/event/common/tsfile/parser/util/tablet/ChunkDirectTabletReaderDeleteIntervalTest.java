@@ -17,7 +17,7 @@
  * under the License.
  */
 
-package org.apache.iotdb.db.pipe.event.common.tsfile.parser.table;
+package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet;
 
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
@@ -50,7 +50,7 @@ import java.util.List;
  * path, so they are reproduced here by wrapping the chunks read from a TsFile instead of being
  * written into one.
  */
-public class TableChunkDirectTabletReaderDeleteIntervalTest {
+public class ChunkDirectTabletReaderDeleteIntervalTest {
 
   private static final String TABLE_NAME = "delete_interval_table";
   private static final String TAG_COLUMN = "tag0";
@@ -103,9 +103,9 @@ public class TableChunkDirectTabletReaderDeleteIntervalTest {
           withDeleteIntervals(
               reader.readMemChunk((ChunkMetadata) valueChunkMetadataList.get(1)), null));
 
-      TableChunkDirectTabletReader.fillDeviceIdColumns(deviceID, tablet, columnDataTypes, 1);
-      try (final TableChunkDirectTabletReader directReader =
-          new TableChunkDirectTabletReader(
+      ChunkDirectTabletReader.fillDeviceIdColumns(deviceID, tablet, columnDataTypes, 1);
+      try (final ChunkDirectTabletReader directReader =
+          new ChunkDirectTabletReader(
               timeChunk,
               valueChunks,
               fieldDataTypes,
@@ -114,7 +114,9 @@ public class TableChunkDirectTabletReaderDeleteIntervalTest {
               Long.MAX_VALUE,
               false,
               null,
-              null)) {
+              null,
+              ChunkDirectTabletReader.RowRetention.KEEP_ALL_NULL_ROWS,
+              false)) {
         while (directReader.loadNextPage()) {
           while (directReader.hasCurrentRow()) {
             directReader.fillTablet(tablet, tablet.getMaxRowNumber() - tablet.getRowSize());

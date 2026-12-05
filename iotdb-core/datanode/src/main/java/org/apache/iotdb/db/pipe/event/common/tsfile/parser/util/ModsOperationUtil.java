@@ -261,7 +261,7 @@ public class ModsOperationUtil {
       }
     } else {
       // Current index is beyond array bounds, all mods have been processed
-      clearModsAndReset(modsInfo);
+      markModsProcessed(modsInfo);
       return false;
     }
   }
@@ -279,8 +279,8 @@ public class ModsOperationUtil {
       List<ModEntry> mods, long time, int startIndex, ModsInfo modsInfo) {
     int searchIndex = binarySearchMods(mods, time, startIndex);
     if (searchIndex >= mods.size()) {
-      // All mods checked, clear mods list and reset index to 0
-      clearModsAndReset(modsInfo);
+      // All mods checked
+      markModsProcessed(modsInfo);
       return false;
     }
 
@@ -296,11 +296,6 @@ public class ModsOperationUtil {
     return true;
   }
 
-  /**
-   * Clear mods list and reset index to 0
-   *
-   * @param modsInfo mods information to update
-   */
   /**
    * Sorts the modifications that were filtered for one cell by time and merges the ranges that
    * overlap or touch. {@link ModificationUtils#sortAndMerge} keeps the ranges apart when their
@@ -328,9 +323,17 @@ public class ModsOperationUtil {
     return merged;
   }
 
-  private static void clearModsAndReset(ModsInfo modsInfo) {
-    modsInfo.setMods(Collections.emptyList());
-    modsInfo.setCurrentIndex(0);
+  /**
+   * Marks every modification as processed by moving the cursor past the end.
+   *
+   * <p>The list is deliberately kept: the same page is walked several times (the row retention
+   * pass, the point counts and the decode pass), and a later pass must still see the modifications.
+   * The cursor at the end keeps the lookups that follow O(1) without dropping the data.
+   *
+   * @param modsInfo mods information to update
+   */
+  private static void markModsProcessed(final ModsInfo modsInfo) {
+    modsInfo.setCurrentIndex(modsInfo.getMods().size());
   }
 
   /**

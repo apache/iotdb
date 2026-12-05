@@ -17,7 +17,7 @@
  * under the License.
  */
 
-package org.apache.iotdb.db.pipe.event.common.tsfile.parser.table;
+package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet;
 
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 
@@ -37,11 +37,11 @@ import java.time.LocalDate;
  * over the array of the tablet. The kind of a column is derived from its data type once, when the
  * reader is created, so that no check is needed while decoding.
  */
-enum TableColumnKind {
+enum ColumnKind {
   LONG {
     @Override
     void decode(
-        final TableValuePage state, final Object values, final int offset, final int count) {
+        final AlignedValuePage state, final Object values, final int offset, final int count) {
       final long[] target = (long[]) values;
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
@@ -53,7 +53,7 @@ enum TableColumnKind {
 
     @Override
     void decodeWithNulls(
-        final TableValuePage state,
+        final AlignedValuePage state,
         final Object values,
         final int offset,
         final int count,
@@ -64,7 +64,7 @@ enum TableColumnKind {
       final byte[] nullBitmap = state.nullBitmap;
       int position = state.position;
       for (int row = 0; row < count; ++row, ++position) {
-        if (TableValuePage.isValuePresent(nullBitmap, position)) {
+        if (AlignedValuePage.isValuePresent(nullBitmap, position)) {
           target[offset + row] = decoder.readLong(buffer);
         } else {
           nullMarks.mark(offset + row);
@@ -74,13 +74,13 @@ enum TableColumnKind {
     }
 
     @Override
-    void skip(final TableValuePage state, final int count) {
+    void skip(final AlignedValuePage state, final int count) {
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
       final byte[] nullBitmap = state.nullBitmap;
       int position = state.position;
       for (int row = 0; row < count; ++row, ++position) {
-        if (TableValuePage.isValuePresent(nullBitmap, position)) {
+        if (AlignedValuePage.isValuePresent(nullBitmap, position)) {
           decoder.readLong(buffer);
         }
       }
@@ -90,7 +90,7 @@ enum TableColumnKind {
   INT {
     @Override
     void decode(
-        final TableValuePage state, final Object values, final int offset, final int count) {
+        final AlignedValuePage state, final Object values, final int offset, final int count) {
       final int[] target = (int[]) values;
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
@@ -102,7 +102,7 @@ enum TableColumnKind {
 
     @Override
     void decodeWithNulls(
-        final TableValuePage state,
+        final AlignedValuePage state,
         final Object values,
         final int offset,
         final int count,
@@ -113,7 +113,7 @@ enum TableColumnKind {
       final byte[] nullBitmap = state.nullBitmap;
       int position = state.position;
       for (int row = 0; row < count; ++row, ++position) {
-        if (TableValuePage.isValuePresent(nullBitmap, position)) {
+        if (AlignedValuePage.isValuePresent(nullBitmap, position)) {
           target[offset + row] = decoder.readInt(buffer);
         } else {
           nullMarks.mark(offset + row);
@@ -123,13 +123,13 @@ enum TableColumnKind {
     }
 
     @Override
-    void skip(final TableValuePage state, final int count) {
+    void skip(final AlignedValuePage state, final int count) {
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
       final byte[] nullBitmap = state.nullBitmap;
       int position = state.position;
       for (int row = 0; row < count; ++row, ++position) {
-        if (TableValuePage.isValuePresent(nullBitmap, position)) {
+        if (AlignedValuePage.isValuePresent(nullBitmap, position)) {
           decoder.readInt(buffer);
         }
       }
@@ -139,7 +139,7 @@ enum TableColumnKind {
   FLOAT {
     @Override
     void decode(
-        final TableValuePage state, final Object values, final int offset, final int count) {
+        final AlignedValuePage state, final Object values, final int offset, final int count) {
       final float[] target = (float[]) values;
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
@@ -151,7 +151,7 @@ enum TableColumnKind {
 
     @Override
     void decodeWithNulls(
-        final TableValuePage state,
+        final AlignedValuePage state,
         final Object values,
         final int offset,
         final int count,
@@ -162,7 +162,7 @@ enum TableColumnKind {
       final byte[] nullBitmap = state.nullBitmap;
       int position = state.position;
       for (int row = 0; row < count; ++row, ++position) {
-        if (TableValuePage.isValuePresent(nullBitmap, position)) {
+        if (AlignedValuePage.isValuePresent(nullBitmap, position)) {
           target[offset + row] = decoder.readFloat(buffer);
         } else {
           nullMarks.mark(offset + row);
@@ -172,13 +172,13 @@ enum TableColumnKind {
     }
 
     @Override
-    void skip(final TableValuePage state, final int count) {
+    void skip(final AlignedValuePage state, final int count) {
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
       final byte[] nullBitmap = state.nullBitmap;
       int position = state.position;
       for (int row = 0; row < count; ++row, ++position) {
-        if (TableValuePage.isValuePresent(nullBitmap, position)) {
+        if (AlignedValuePage.isValuePresent(nullBitmap, position)) {
           decoder.readFloat(buffer);
         }
       }
@@ -188,7 +188,7 @@ enum TableColumnKind {
   DOUBLE {
     @Override
     void decode(
-        final TableValuePage state, final Object values, final int offset, final int count) {
+        final AlignedValuePage state, final Object values, final int offset, final int count) {
       final double[] target = (double[]) values;
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
@@ -200,7 +200,7 @@ enum TableColumnKind {
 
     @Override
     void decodeWithNulls(
-        final TableValuePage state,
+        final AlignedValuePage state,
         final Object values,
         final int offset,
         final int count,
@@ -211,7 +211,7 @@ enum TableColumnKind {
       final byte[] nullBitmap = state.nullBitmap;
       int position = state.position;
       for (int row = 0; row < count; ++row, ++position) {
-        if (TableValuePage.isValuePresent(nullBitmap, position)) {
+        if (AlignedValuePage.isValuePresent(nullBitmap, position)) {
           target[offset + row] = decoder.readDouble(buffer);
         } else {
           nullMarks.mark(offset + row);
@@ -221,13 +221,13 @@ enum TableColumnKind {
     }
 
     @Override
-    void skip(final TableValuePage state, final int count) {
+    void skip(final AlignedValuePage state, final int count) {
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
       final byte[] nullBitmap = state.nullBitmap;
       int position = state.position;
       for (int row = 0; row < count; ++row, ++position) {
-        if (TableValuePage.isValuePresent(nullBitmap, position)) {
+        if (AlignedValuePage.isValuePresent(nullBitmap, position)) {
           decoder.readDouble(buffer);
         }
       }
@@ -237,7 +237,7 @@ enum TableColumnKind {
   BOOLEAN {
     @Override
     void decode(
-        final TableValuePage state, final Object values, final int offset, final int count) {
+        final AlignedValuePage state, final Object values, final int offset, final int count) {
       final boolean[] target = (boolean[]) values;
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
@@ -249,7 +249,7 @@ enum TableColumnKind {
 
     @Override
     void decodeWithNulls(
-        final TableValuePage state,
+        final AlignedValuePage state,
         final Object values,
         final int offset,
         final int count,
@@ -260,7 +260,7 @@ enum TableColumnKind {
       final byte[] nullBitmap = state.nullBitmap;
       int position = state.position;
       for (int row = 0; row < count; ++row, ++position) {
-        if (TableValuePage.isValuePresent(nullBitmap, position)) {
+        if (AlignedValuePage.isValuePresent(nullBitmap, position)) {
           target[offset + row] = decoder.readBoolean(buffer);
         } else {
           nullMarks.mark(offset + row);
@@ -270,13 +270,13 @@ enum TableColumnKind {
     }
 
     @Override
-    void skip(final TableValuePage state, final int count) {
+    void skip(final AlignedValuePage state, final int count) {
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
       final byte[] nullBitmap = state.nullBitmap;
       int position = state.position;
       for (int row = 0; row < count; ++row, ++position) {
-        if (TableValuePage.isValuePresent(nullBitmap, position)) {
+        if (AlignedValuePage.isValuePresent(nullBitmap, position)) {
           decoder.readBoolean(buffer);
         }
       }
@@ -286,7 +286,7 @@ enum TableColumnKind {
   BINARY {
     @Override
     void decode(
-        final TableValuePage state, final Object values, final int offset, final int count) {
+        final AlignedValuePage state, final Object values, final int offset, final int count) {
       final Binary[] target = (Binary[]) values;
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
@@ -298,7 +298,7 @@ enum TableColumnKind {
 
     @Override
     void decodeWithNulls(
-        final TableValuePage state,
+        final AlignedValuePage state,
         final Object values,
         final int offset,
         final int count,
@@ -309,7 +309,7 @@ enum TableColumnKind {
       final byte[] nullBitmap = state.nullBitmap;
       int position = state.position;
       for (int row = 0; row < count; ++row, ++position) {
-        if (TableValuePage.isValuePresent(nullBitmap, position)) {
+        if (AlignedValuePage.isValuePresent(nullBitmap, position)) {
           target[offset + row] = decoder.readBinary(buffer);
         } else {
           target[offset + row] = Binary.EMPTY_VALUE;
@@ -320,13 +320,13 @@ enum TableColumnKind {
     }
 
     @Override
-    void skip(final TableValuePage state, final int count) {
+    void skip(final AlignedValuePage state, final int count) {
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
       final byte[] nullBitmap = state.nullBitmap;
       int position = state.position;
       for (int row = 0; row < count; ++row, ++position) {
-        if (TableValuePage.isValuePresent(nullBitmap, position)) {
+        if (AlignedValuePage.isValuePresent(nullBitmap, position)) {
           decoder.readBinary(buffer);
         }
       }
@@ -336,7 +336,7 @@ enum TableColumnKind {
   DATE {
     @Override
     void decode(
-        final TableValuePage state, final Object values, final int offset, final int count) {
+        final AlignedValuePage state, final Object values, final int offset, final int count) {
       final LocalDate[] target = (LocalDate[]) values;
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
@@ -348,7 +348,7 @@ enum TableColumnKind {
 
     @Override
     void decodeWithNulls(
-        final TableValuePage state,
+        final AlignedValuePage state,
         final Object values,
         final int offset,
         final int count,
@@ -359,7 +359,7 @@ enum TableColumnKind {
       final byte[] nullBitmap = state.nullBitmap;
       int position = state.position;
       for (int row = 0; row < count; ++row, ++position) {
-        if (TableValuePage.isValuePresent(nullBitmap, position)) {
+        if (AlignedValuePage.isValuePresent(nullBitmap, position)) {
           target[offset + row] = DateUtils.parseIntToLocalDate(decoder.readInt(buffer));
         } else {
           nullMarks.mark(offset + row);
@@ -369,13 +369,13 @@ enum TableColumnKind {
     }
 
     @Override
-    void skip(final TableValuePage state, final int count) {
+    void skip(final AlignedValuePage state, final int count) {
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
       final byte[] nullBitmap = state.nullBitmap;
       int position = state.position;
       for (int row = 0; row < count; ++row, ++position) {
-        if (TableValuePage.isValuePresent(nullBitmap, position)) {
+        if (AlignedValuePage.isValuePresent(nullBitmap, position)) {
           decoder.readInt(buffer);
         }
       }
@@ -383,16 +383,16 @@ enum TableColumnKind {
     }
   };
 
-  abstract void decode(TableValuePage state, Object values, int offset, int count);
+  abstract void decode(AlignedValuePage state, Object values, int offset, int count);
 
   abstract void decodeWithNulls(
-      TableValuePage state, Object values, int offset, int count, BitMap nullMarks);
+      AlignedValuePage state, Object values, int offset, int count, BitMap nullMarks);
 
-  abstract void skip(TableValuePage state, int count);
+  abstract void skip(AlignedValuePage state, int count);
 
   // The arch rule forbids switching on TSDataType outside TypeService, so the dispatch on the
   // column type goes through a TypeService, which is also exhaustive on the type enum.
-  private static final TypeService<TableColumnKind> SERVICE =
+  private static final TypeService<ColumnKind> SERVICE =
       type ->
           switch (type.getTypeEnum()) {
             case INT64, TIMESTAMP -> LONG;
@@ -413,7 +413,7 @@ enum TableColumnKind {
                         type.getTypeEnum()));
           };
 
-  static TableColumnKind of(final TSDataType dataType) {
+  static ColumnKind of(final TSDataType dataType) {
     return dataType == null ? BINARY : SERVICE.call(Type.fromTsDataType(dataType));
   }
 }
