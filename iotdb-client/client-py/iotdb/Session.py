@@ -2106,7 +2106,7 @@ class Session(object):
             # sort by timestamp
             sorted_zipped = sorted(zip(times, measurements_list, values_list))
             result = zip(*sorted_zipped)
-            times_list, measurements_list, values_list = [list(x) for x in result]
+            times, measurements_list, values_list = [list(x) for x in result]
         request = TSInsertStringRecordsOfOneDeviceReq(
             self.__session_id,
             device_id,

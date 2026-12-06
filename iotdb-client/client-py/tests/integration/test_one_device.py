@@ -142,6 +142,23 @@ def test_one_device():
             )
         assert actual_time == expect_time
 
+        for device, insert in (
+            ("root.str_test_01.d_01", session.insert_string_records_of_one_device),
+            ("root.str_test_01.d_02", session.insert_aligned_string_records_of_one_device),
+        ):
+            insert(device, [5, 4], [["s_01"], ["s_01"]], [["False"], ["True"]])
+            result = session.execute_query_statement(
+                f"SELECT s_01 FROM {device} WHERE time >= 4 ORDER BY TIME ASC"
+            )
+            try:
+                rows = []
+                while result.has_next():
+                    row = result.next()
+                    rows.append((row.get_timestamp(), row.get_fields()[0].get_bool_value()))
+                assert rows == [(4, True), (5, False)]
+            finally:
+                result.close_operation_handle()
+
         # close session connection.
         session.close()
 
