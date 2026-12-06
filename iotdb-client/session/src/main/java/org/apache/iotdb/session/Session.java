@@ -112,7 +112,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntToLongFunction;
 import java.util.stream.Collectors;
 
@@ -163,11 +162,26 @@ public class Session implements ISession {
   protected int thriftMaxFrameSize;
   protected int thriftMaxReusableBufferSize = Integer.MAX_VALUE;
   protected TEndPoint defaultEndPoint;
-  protected SessionConnection defaultSessionConnection;
+  protected volatile SessionConnection defaultSessionConnection;
   private boolean isClosed = true;
-  private volatile boolean closing;
+
+  private enum CloseMode {
+    GRACEFUL,
+    FORCE
+  }
+
+  // Each open session owns its close state. An in-flight handshake can outlive a close and reopen.
+  static final class ConnectionState {
+    private volatile CloseMode closeMode;
+    private Map<SessionConnection, CountDownLatch> closingConnections = Collections.emptyMap();
+
+    boolean isClosing() {
+      return closeMode != null;
+    }
+  }
+
   private final Object connectionStateLock = new Object();
-  private final Map<SessionConnection, CountDownLatch> closingConnections = new IdentityHashMap<>();
+  private volatile ConnectionState connectionState = new ConnectionState();
 
   // this field only take effect in write request, nothing to do with any other type requests,
   // like query, load and so on.
@@ -177,7 +191,7 @@ public class Session implements ISession {
   // to another available DataNode)
   // so even if enableRedirection is set to false, we may also send write request to another
   // datanode while encountering retriable errors in current DataNode
-  protected boolean enableRedirection;
+  protected volatile boolean enableRedirection;
   protected boolean enableRecordsAutoConvertTablet =
       SessionConfig.DEFAULT_RECORDS_AUTO_CONVERT_TABLET;
   private static final double CONVERT_THRESHOLD = 0.5;
@@ -200,7 +214,7 @@ public class Session implements ISession {
 
   protected INodeSupplier availableNodes;
 
-  protected boolean enableQueryRedirection = false;
+  protected volatile boolean enableQueryRedirection;
 
   // The version number of the client which used for compatibility in the server
   protected Version version;
@@ -576,15 +590,10 @@ public class Session implements ISession {
     }
 
     this.connectionTimeoutInMs = connectionTimeoutInMs;
-    closing = false;
-    setDefaultSessionConnection(constructSessionConnection(this, defaultEndPoint, zoneId));
-    getDefaultSessionConnection().setEnableRedirect(enableQueryRedirection);
-    isClosed = false;
+    openDefaultSessionConnection();
     if (enableRedirection || enableQueryRedirection) {
       deviceIdToEndpoint = new ConcurrentHashMap<>();
       tableModelDeviceIdToEndpoint = new ConcurrentHashMap<>();
-      endPointToSessionConnection = new ConcurrentHashMap<>();
-      endPointToSessionConnection.put(defaultEndPoint, getDefaultSessionConnection());
     }
   }
 
@@ -659,15 +668,10 @@ public class Session implements ISession {
     this.availableNodes = nodesSupplier;
     this.enableThriftRpcCompaction = enableThriftRpcCompaction;
     this.connectionTimeoutInMs = connectionTimeoutInMs;
-    closing = false;
-    setDefaultSessionConnection(constructSessionConnection(this, defaultEndPoint, zoneId));
-    getDefaultSessionConnection().setEnableRedirect(enableQueryRedirection);
-    isClosed = false;
+    openDefaultSessionConnection();
     if (enableRedirection || enableQueryRedirection) {
       this.deviceIdToEndpoint = deviceIdToEndpoint;
       this.tableModelDeviceIdToEndpoint = new ConcurrentHashMap<>();
-      endPointToSessionConnection = new ConcurrentHashMap<>();
-      endPointToSessionConnection.put(defaultEndPoint, getDefaultSessionConnection());
     }
   }
 
@@ -708,19 +712,46 @@ public class Session implements ISession {
     this.availableNodes = nodesSupplier;
     this.enableThriftRpcCompaction = enableThriftRpcCompaction;
     this.connectionTimeoutInMs = connectionTimeoutInMs;
-    closing = false;
-    setDefaultSessionConnection(constructSessionConnection(this, defaultEndPoint, zoneId));
-    getDefaultSessionConnection().setEnableRedirect(enableQueryRedirection);
-    isClosed = false;
+    openDefaultSessionConnection();
     if (enableRedirection || enableQueryRedirection) {
       this.deviceIdToEndpoint = deviceIdToEndpoint;
       this.tableModelDeviceIdToEndpoint =
           tableModelDeviceIdToEndpoint == null
               ? new ConcurrentHashMap<>()
               : tableModelDeviceIdToEndpoint;
-      endPointToSessionConnection = new ConcurrentHashMap<>();
-      endPointToSessionConnection.put(defaultEndPoint, getDefaultSessionConnection());
     }
+  }
+
+  private void openDefaultSessionConnection() throws IoTDBConnectionException {
+    synchronized (connectionStateLock) {
+      if (connectionState.isClosing()) {
+        endPointToSessionConnection = null;
+        connectionState = new ConnectionState();
+      }
+    }
+    SessionConnection connection = constructSessionConnection(this, defaultEndPoint, zoneId);
+    synchronized (connectionStateLock) {
+      setDefaultSessionConnection(connection);
+      connection.setEnableRedirect(enableQueryRedirection);
+      if (enableRedirection || enableQueryRedirection) {
+        initializeConnectionCache(connection);
+      } else {
+        endPointToSessionConnection = null;
+      }
+      isClosed = false;
+    }
+  }
+
+  private void initializeConnectionCache(SessionConnection connection) {
+    Map<TEndPoint, SessionConnection> connections = new ConcurrentHashMap<>();
+    TEndPoint endpoint = connection.getEndPoint();
+    if (endpoint == null) {
+      endpoint = defaultEndPoint;
+    }
+    if (endpoint != null) {
+      connections.put(endpoint, connection);
+    }
+    endPointToSessionConnection = connections;
   }
 
   @Override
@@ -730,12 +761,12 @@ public class Session implements ISession {
       List<SessionConnection> connectionsToClose;
       List<CountDownLatch> inProgressCloses;
       synchronized (connectionStateLock) {
-        closing = true;
         if (isClosed) {
           return;
         }
+        connectionState.closeMode = CloseMode.GRACEFUL;
         connectionsToClose = getSessionConnections(false);
-        inProgressCloses = new ArrayList<>(closingConnections.values());
+        inProgressCloses = new ArrayList<>(connectionState.closingConnections.values());
       }
 
       for (SessionConnection sessionConnection : connectionsToClose) {
@@ -773,10 +804,10 @@ public class Session implements ISession {
   public synchronized void forceClose() {
     List<SessionConnection> connectionsToClose;
     synchronized (connectionStateLock) {
-      closing = true;
       if (isClosed) {
         return;
       }
+      connectionState.closeMode = CloseMode.FORCE;
       connectionsToClose = getSessionConnections(true);
     }
     try {
@@ -791,6 +822,7 @@ public class Session implements ISession {
   private List<SessionConnection> getSessionConnections(boolean includeClosingConnections) {
     List<SessionConnection> connections = new ArrayList<>();
     Set<SessionConnection> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+    seen.addAll(connectionState.closingConnections.keySet());
     if (endPointToSessionConnection != null) {
       for (SessionConnection sessionConnection : endPointToSessionConnection.values()) {
         if (sessionConnection != null && seen.add(sessionConnection)) {
@@ -802,11 +834,7 @@ public class Session implements ISession {
       connections.add(defaultSessionConnection);
     }
     if (includeClosingConnections) {
-      for (SessionConnection sessionConnection : closingConnections.keySet()) {
-        if (sessionConnection != null && seen.add(sessionConnection)) {
-          connections.add(sessionConnection);
-        }
-      }
+      connections.addAll(connectionState.closingConnections.keySet());
     }
     return connections;
   }
@@ -1140,40 +1168,76 @@ public class Session implements ISession {
   }
 
   private SessionConnection getQuerySessionConnection() throws IoTDBConnectionException {
-    if (closing) {
+    if (isClosing()) {
       throw new IoTDBConnectionException(SessionMessages.SESSION_NOT_OPEN);
     }
-    Optional<TEndPoint> endPoint =
-        availableNodes == null ? Optional.empty() : availableNodes.getQueryEndPoint();
-    if (!endPoint.isPresent() || endPointToSessionConnection == null) {
+    INodeSupplier nodes = availableNodes;
+    if ((!enableQueryRedirection && !enableRedirection) || nodes == null) {
       return getDefaultSessionConnection();
     }
-    SessionConnection connection =
-        endPointToSessionConnection.computeIfAbsent(
-            endPoint.get(),
-            k -> {
-              if (closing) {
-                return null;
-              }
-              try {
-                SessionConnection newConnection =
-                    constructSessionConnection(this, endPoint.get(), zoneId);
-                if (closing) {
-                  newConnection.forceCloseTransport();
+    Map<TEndPoint, SessionConnection> connections = endPointToSessionConnection;
+    Optional<TEndPoint> endpoint = nodes.getQueryEndPoint();
+    if (endpoint.isPresent() && connections != null) {
+      try {
+        return getOrCreateSessionConnection(connections, endpoint.get());
+      } catch (IoTDBConnectionException e) {
+        synchronized (connectionStateLock) {
+          if (isClosing() || connections != endPointToSessionConnection) {
+            throw e;
+          }
+          return getDefaultSessionConnection();
+        }
+      }
+    }
+    return getDefaultSessionConnection();
+  }
+
+  private SessionConnection getRedirectedConnectionOrNull(TEndPoint endpoint) {
+    try {
+      return getOrCreateSessionConnection(endPointToSessionConnection, endpoint);
+    } catch (IoTDBConnectionException e) {
+      return null;
+    }
+  }
+
+  private SessionConnection getOrCreateSessionConnection(
+      Map<TEndPoint, SessionConnection> connections, TEndPoint endpoint)
+      throws IoTDBConnectionException {
+    ConnectionState owner = connectionState;
+    if (owner.isClosing() || connections == null || connections != endPointToSessionConnection) {
+      throw new IoTDBConnectionException(SessionMessages.SESSION_NOT_OPEN);
+    }
+    SessionConnection connection = connections.get(endpoint);
+    if (connection != null) {
+      return connection;
+    }
+    try {
+      connection =
+          connections.computeIfAbsent(
+              endpoint,
+              key -> {
+                if (owner.isClosing() || connections != endPointToSessionConnection) {
                   return null;
                 }
-                return newConnection;
-              } catch (IoTDBConnectionException ex) {
-                return null;
-              }
-            });
-    if (closing) {
+                try {
+                  return constructSessionConnection(this, key, zoneId);
+                } catch (IoTDBConnectionException e) {
+                  throw new CompletionException(e);
+                }
+              });
+    } catch (CompletionException e) {
+      if (e.getCause() instanceof IoTDBConnectionException) {
+        throw (IoTDBConnectionException) e.getCause();
+      }
+      throw e;
+    }
+    if (owner.isClosing() || connections != endPointToSessionConnection || connection == null) {
       if (connection != null) {
-        connection.forceCloseTransport();
+        closeDiscardedConnection(connection, owner.closeMode);
       }
       throw new IoTDBConnectionException(SessionMessages.SESSION_NOT_OPEN);
     }
-    return connection == null ? getDefaultSessionConnection() : connection;
+    return connection;
   }
 
   /**
@@ -1549,87 +1613,130 @@ public class Session implements ISession {
     return getDefaultSessionConnection().getClient().getProperties().getTimestampPrecision();
   }
 
+  ConnectionState getConnectionState() {
+    return connectionState;
+  }
+
   boolean isClosing() {
-    return closing;
+    return connectionState.isClosing();
+  }
+
+  private void closeDiscardedConnection(SessionConnection connection, CloseMode mode) {
+    if (mode == CloseMode.FORCE) {
+      connection.forceCloseTransport();
+    } else {
+      try {
+        connection.close();
+      } catch (IoTDBConnectionException | RuntimeException e) {
+        logger.warn(SessionMessages.CLOSE_CONNECTION_FAILED, e.getMessage());
+      }
+    }
   }
 
   boolean registerReconnectedConnection(SessionConnection connection, TEndPoint newEndPoint) {
-    SessionConnection staleConnection = null;
-    CountDownLatch staleCloseLatch = null;
+    ConnectionState owner = connection.ownerState == null ? connectionState : connection.ownerState;
+    SessionConnection displaced;
+    CloseMode mode;
+    CountDownLatch closed;
     synchronized (connectionStateLock) {
-      if (closing || connection.isForceClosed()) {
+      if (connection.isClosed()
+          || owner.closingConnections.containsKey(connection)
+          || !newEndPoint.equals(connection.getEndPoint())) {
         return false;
       }
-      removeBrokenSessionConnection(connection);
-      defaultEndPoint = newEndPoint;
-      setDefaultSessionConnection(connection);
-      if (endPointToSessionConnection != null || enableRedirection || enableQueryRedirection) {
-        if (endPointToSessionConnection == null) {
-          endPointToSessionConnection = new ConcurrentHashMap<>();
+      mode = owner.closeMode;
+      if (mode == null) {
+        displaced = replaceDefaultConnection(connection, newEndPoint);
+        if (displaced == null
+            || displaced == connection
+            || owner.closingConnections.containsKey(displaced)) {
+          return true;
         }
-        SessionConnection previous = endPointToSessionConnection.put(newEndPoint, connection);
-        if (previous != null && previous != connection) {
-          staleConnection = previous;
-          staleCloseLatch = new CountDownLatch(1);
-          closingConnections.put(staleConnection, staleCloseLatch);
+      } else {
+        // close() already owns every connection in its snapshot. An uncached connection
+        // that finished its handshake later must close its own server session.
+        if (owner == connectionState
+            && (connection == defaultSessionConnection
+                || (endPointToSessionConnection != null
+                    && endPointToSessionConnection.containsValue(connection)))) {
+          return false;
         }
+        displaced = connection;
+      }
+      if (owner.closingConnections.isEmpty()) {
+        owner.closingConnections = new IdentityHashMap<>(2);
+      }
+      closed = new CountDownLatch(1);
+      owner.closingConnections.put(displaced, closed);
+    }
+
+    try {
+      closeDiscardedConnection(displaced, mode);
+    } finally {
+      synchronized (connectionStateLock) {
+        owner.closingConnections.remove(displaced, closed);
+        if (owner.closingConnections.isEmpty()) {
+          owner.closingConnections = Collections.emptyMap();
+        }
+        closed.countDown();
       }
     }
-    if (staleConnection != null) {
-      try {
-        if (staleConnection.transport != null && staleConnection.transport.isOpen()) {
-          try {
-            staleConnection.close();
-          } catch (IoTDBConnectionException e) {
-            logger.warn(SessionMessages.CLOSE_CONNECTION_FAILED, e.getMessage());
-          }
-        }
-      } finally {
-        synchronized (connectionStateLock) {
-          closingConnections.remove(staleConnection);
-        }
-        staleCloseLatch.countDown();
-      }
+    return mode == null;
+  }
+
+  // Called under connectionStateLock. The caller closes any displaced connection outside the lock.
+  private SessionConnection replaceDefaultConnection(
+      SessionConnection connection, TEndPoint endPoint) {
+    removeBrokenSessionConnection(connection);
+    defaultEndPoint = endPoint;
+    connection.setEnableRedirect(enableQueryRedirection);
+    setDefaultSessionConnection(connection);
+    if (endPointToSessionConnection != null) {
+      return endPointToSessionConnection.put(endPoint, connection);
     }
-    return true;
+    if (enableRedirection || enableQueryRedirection) {
+      initializeConnectionCache(connection);
+    }
+    return null;
   }
 
   // TODO https://issues.apache.org/jira/browse/IOTDB-1399
   public void removeBrokenSessionConnection(SessionConnection sessionConnection) {
-    // remove the cached broken leader session
-    if (endPointToSessionConnection == null) {
+    Map<TEndPoint, SessionConnection> connections = endPointToSessionConnection;
+    if (connections == null) {
       return;
     }
-    Set<TEndPoint> removedEndPoints = new HashSet<>();
-    for (Iterator<Entry<TEndPoint, SessionConnection>> it =
-            endPointToSessionConnection.entrySet().iterator();
+    if (!enableRedirection) {
+      connections.values().removeIf(connection -> connection == sessionConnection);
+      return;
+    }
+    Set<TEndPoint> removed = null;
+    for (Iterator<Entry<TEndPoint, SessionConnection>> it = connections.entrySet().iterator();
         it.hasNext(); ) {
       Entry<TEndPoint, SessionConnection> entry = it.next();
-      if (entry.getValue().equals(sessionConnection)) {
-        removedEndPoints.add(entry.getKey());
+      if (entry.getValue() == sessionConnection) {
+        if (removed == null) {
+          removed = new HashSet<>();
+        }
+        removed.add(entry.getKey());
         it.remove();
       }
     }
-    if (!enableRedirection || removedEndPoints.isEmpty()) {
-      return;
-    }
-    if (deviceIdToEndpoint != null && !deviceIdToEndpoint.isEmpty()) {
-      for (Iterator<Entry<String, TEndPoint>> it = deviceIdToEndpoint.entrySet().iterator();
-          it.hasNext(); ) {
-        Entry<String, TEndPoint> entry = it.next();
-        if (removedEndPoints.contains(entry.getValue())) {
-          it.remove();
+    if (removed != null) {
+      removeDeviceRoutes(deviceIdToEndpoint, removed);
+      if (tableModelDeviceIdToEndpoint != null) {
+        for (Map<IDeviceID, TEndPoint> routes : tableModelDeviceIdToEndpoint.values()) {
+          removeDeviceRoutes(routes, removed);
         }
       }
     }
-    if (tableModelDeviceIdToEndpoint != null && !tableModelDeviceIdToEndpoint.isEmpty()) {
-      for (Map<IDeviceID, TEndPoint> databaseToEndpoint : tableModelDeviceIdToEndpoint.values()) {
-        for (Iterator<Entry<IDeviceID, TEndPoint>> it = databaseToEndpoint.entrySet().iterator();
-            it.hasNext(); ) {
-          Entry<IDeviceID, TEndPoint> entry = it.next();
-          if (removedEndPoints.contains(entry.getValue())) {
-            it.remove();
-          }
+  }
+
+  private static void removeDeviceRoutes(Map<?, TEndPoint> routes, Set<TEndPoint> endpoints) {
+    if (routes != null) {
+      for (Iterator<TEndPoint> it = routes.values().iterator(); it.hasNext(); ) {
+        if (endpoints.contains(it.next())) {
+          it.remove();
         }
       }
     }
@@ -1637,7 +1744,7 @@ public class Session implements ISession {
 
   private void handleRedirection(String deviceId, TEndPoint endpoint) {
     if (enableRedirection) {
-      if (closing) {
+      if (isClosing()) {
         return;
       }
       // no need to redirection
@@ -1648,33 +1755,7 @@ public class Session implements ISession {
           || !deviceIdToEndpoint.get(deviceId).equals(endpoint)) {
         deviceIdToEndpoint.put(deviceId, endpoint);
       }
-      SessionConnection connection =
-          endPointToSessionConnection.computeIfAbsent(
-              endpoint,
-              k -> {
-                if (closing) {
-                  return null;
-                }
-                try {
-                  SessionConnection newConnection =
-                      constructSessionConnection(this, endpoint, zoneId);
-                  if (closing) {
-                    newConnection.forceCloseTransport();
-                    return null;
-                  }
-                  return newConnection;
-                } catch (IoTDBConnectionException ex) {
-                  return null;
-                }
-              });
-      if (closing) {
-        if (connection != null) {
-          connection.forceCloseTransport();
-        }
-        deviceIdToEndpoint.remove(deviceId);
-        return;
-      }
-      if (connection == null) {
+      if (getRedirectedConnectionOrNull(endpoint) == null) {
         deviceIdToEndpoint.remove(deviceId);
       }
     }
@@ -1682,7 +1763,9 @@ public class Session implements ISession {
 
   private void handleRedirection(String routeDatabase, IDeviceID deviceId, TEndPoint endpoint) {
     if (enableRedirection) {
-      if (closing || tableModelDeviceIdToEndpoint == null || endPointToSessionConnection == null) {
+      if (isClosing()
+          || tableModelDeviceIdToEndpoint == null
+          || endPointToSessionConnection == null) {
         return;
       }
       // no need to redirection
@@ -1695,33 +1778,7 @@ public class Session implements ISession {
       if (!endpoint.equals(resolvedDatabaseToEndpoint.get(deviceId))) {
         resolvedDatabaseToEndpoint.put(deviceId, endpoint);
       }
-      SessionConnection connection =
-          endPointToSessionConnection.computeIfAbsent(
-              endpoint,
-              k -> {
-                if (closing) {
-                  return null;
-                }
-                try {
-                  SessionConnection newConnection =
-                      constructSessionConnection(this, endpoint, zoneId);
-                  if (closing) {
-                    newConnection.forceCloseTransport();
-                    return null;
-                  }
-                  return newConnection;
-                } catch (IoTDBConnectionException ex) {
-                  return null;
-                }
-              });
-      if (closing) {
-        if (connection != null) {
-          connection.forceCloseTransport();
-        }
-        resolvedDatabaseToEndpoint.remove(deviceId, endpoint);
-        return;
-      }
-      if (connection == null) {
+      if (getRedirectedConnectionOrNull(endpoint) == null) {
         resolvedDatabaseToEndpoint.remove(deviceId, endpoint);
       }
     }
@@ -1754,42 +1811,22 @@ public class Session implements ISession {
   }
 
   private void handleQueryRedirection(TEndPoint endPoint) throws IoTDBConnectionException {
-    if (enableQueryRedirection) {
-      if (closing) {
+    if (!enableQueryRedirection) {
+      return;
+    }
+    Map<TEndPoint, SessionConnection> connections = endPointToSessionConnection;
+    getOrCreateSessionConnection(connections, endPoint);
+    synchronized (connectionStateLock) {
+      if (isClosing() || connections != endPointToSessionConnection) {
         throw new IoTDBConnectionException(SessionMessages.SESSION_NOT_OPEN);
       }
-      AtomicReference<IoTDBConnectionException> exceptionReference = new AtomicReference<>();
-      SessionConnection connection =
-          endPointToSessionConnection.computeIfAbsent(
-              endPoint,
-              k -> {
-                if (closing) {
-                  return null;
-                }
-                try {
-                  SessionConnection sessionConnection =
-                      constructSessionConnection(this, endPoint, zoneId);
-                  if (closing) {
-                    sessionConnection.forceCloseTransport();
-                    return null;
-                  }
-                  sessionConnection.setEnableRedirect(enableQueryRedirection);
-                  return sessionConnection;
-                } catch (IoTDBConnectionException ex) {
-                  exceptionReference.set(ex);
-                  return null;
-                }
-              });
-      if (closing) {
-        if (connection != null) {
-          connection.forceCloseTransport();
-        }
-        throw new IoTDBConnectionException(SessionMessages.SESSION_NOT_OPEN);
+      // A concurrent failover can replace the connection while the redirect is opening it.
+      SessionConnection current = connections.get(endPoint);
+      if (enableQueryRedirection
+          && current != null
+          && !connectionState.closingConnections.containsKey(current)) {
+        setDefaultSessionConnection(current);
       }
-      if (connection == null) {
-        throw new IoTDBConnectionException(exceptionReference.get());
-      }
-      setDefaultSessionConnection(connection);
     }
   }
 
@@ -4888,30 +4925,18 @@ public class Session implements ISession {
   @Override
   public void setEnableQueryRedirection(boolean enableQueryRedirection) {
     synchronized (connectionStateLock) {
-      this.enableQueryRedirection = enableQueryRedirection;
-      if (!isClosed && !closing) {
-        if (defaultSessionConnection != null) {
-          defaultSessionConnection.setEnableRedirect(enableQueryRedirection);
+      if (!isClosed && !isClosing()) {
+        if (enableQueryRedirection && endPointToSessionConnection == null) {
+          initializeConnectionCache(defaultSessionConnection);
         }
+        defaultSessionConnection.setEnableRedirect(enableQueryRedirection);
         if (endPointToSessionConnection != null) {
-          for (SessionConnection connection : endPointToSessionConnection.values()) {
-            if (connection != null) {
-              connection.setEnableRedirect(enableQueryRedirection);
-            }
-          }
-        }
-        if (enableQueryRedirection) {
-          if (endPointToSessionConnection == null) {
-            Map<TEndPoint, SessionConnection> connections = new ConcurrentHashMap<>();
-            if (defaultEndPoint != null && defaultSessionConnection != null) {
-              connections.put(defaultEndPoint, defaultSessionConnection);
-            }
-            endPointToSessionConnection = connections;
-          } else if (defaultEndPoint != null && defaultSessionConnection != null) {
-            endPointToSessionConnection.putIfAbsent(defaultEndPoint, defaultSessionConnection);
-          }
+          endPointToSessionConnection
+              .values()
+              .forEach(c -> c.setEnableRedirect(enableQueryRedirection));
         }
       }
+      this.enableQueryRedirection = enableQueryRedirection;
     }
   }
 
@@ -4955,10 +4980,11 @@ public class Session implements ISession {
   }
 
   protected SessionConnection getDefaultSessionConnection() throws IoTDBConnectionException {
-    if (defaultSessionConnection == null) {
+    SessionConnection connection = defaultSessionConnection;
+    if (connection == null || isClosing()) {
       throw new IoTDBConnectionException(SessionMessages.SESSION_NOT_OPEN);
     }
-    return defaultSessionConnection;
+    return connection;
   }
 
   protected void setDefaultSessionConnection(SessionConnection defaultSessionConnection) {

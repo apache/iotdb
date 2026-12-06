@@ -35,6 +35,7 @@ import org.apache.iotdb.service.rpc.thrift.IClientRPCService;
 import org.apache.iotdb.service.rpc.thrift.TCreateTimeseriesUsingSchemaTemplateReq;
 import org.apache.iotdb.service.rpc.thrift.TSAppendSchemaTemplateReq;
 import org.apache.iotdb.service.rpc.thrift.TSBackupConfigurationResp;
+import org.apache.iotdb.service.rpc.thrift.TSCloseSessionReq;
 import org.apache.iotdb.service.rpc.thrift.TSConnectionInfoResp;
 import org.apache.iotdb.service.rpc.thrift.TSCreateAlignedTimeseriesReq;
 import org.apache.iotdb.service.rpc.thrift.TSCreateMultiTimeseriesReq;
@@ -801,6 +802,9 @@ public class SessionConnectionTest {
         SessionConnection staleConnection = Mockito.mock(SessionConnection.class);
         TTransport staleTransport = Mockito.mock(TTransport.class);
         Mockito.when(staleTransport.isOpen()).thenReturn(true);
+        Mockito.doThrow(new IllegalStateException("Transport closed while reading closeSession"))
+            .when(staleConnection)
+            .close();
         Whitebox.setInternalState(staleConnection, "transport", staleTransport);
         testSession.endPointToSessionConnection.put(testSession.defaultEndPoint, staleConnection);
 
@@ -824,11 +828,25 @@ public class SessionConnectionTest {
   @Test
   public void testForceCloseDuringNonDefaultQueryConnectionReconnectReleasesSocketAndStopsRetry()
       throws Exception {
+    assertCloseDuringNonDefaultReconnect(true, false);
+  }
+
+  @Test
+  public void testGracefulCloseReleasesReconnectMissingFromCloseSnapshot() throws Exception {
+    assertCloseDuringNonDefaultReconnect(false, false);
+  }
+
+  @Test
+  public void testReopenDoesNotAdoptPreviousQueryReconnect() throws Exception {
+    assertCloseDuringNonDefaultReconnect(false, true);
+  }
+
+  private void assertCloseDuringNonDefaultReconnect(boolean forceClose, boolean reopen)
+      throws Exception {
     CountDownLatch beforeRegister = new CountDownLatch(1);
     CountDownLatch resumeRegister = new CountDownLatch(1);
     try (ReconnectTestServer serverA = new ReconnectTestServer(0, 0);
         ReconnectTestServer serverB = new ReconnectTestServer(0, 1)) {
-      List<TEndPoint> bothNodes = Arrays.asList(serverA.getEndpoint(), serverB.getEndpoint());
       INodeSupplier nodeSupplier =
           new INodeSupplier() {
             @Override
@@ -873,7 +891,7 @@ public class SessionConnectionTest {
         testSession.open(false, 1000, Collections.emptyMap(), nodeSupplier);
         Assert.assertFalse(testSession.enableRedirection);
         Assert.assertTrue(testSession.enableQueryRedirection);
-        Assert.assertEquals(bothNodes.get(0), testSession.defaultEndPoint);
+        Assert.assertEquals(serverA.getEndpoint(), testSession.defaultEndPoint);
 
         Future<Void> queryFuture =
             executor.submit(
@@ -888,16 +906,32 @@ public class SessionConnectionTest {
           Assert.fail("Reconnect did not reach registration");
         }
 
-        testSession.forceClose();
+        if (forceClose) {
+          testSession.forceClose();
+        } else {
+          // Evict B after its handshake. The close snapshot now contains only A.
+          testSession.removeBrokenSessionConnection(
+              testSession.endPointToSessionConnection.get(serverB.getEndpoint()));
+          testSession.close();
+        }
+        if (reopen) {
+          testSession.open(false, 1000, Collections.emptyMap(), nodeSupplier);
+        }
         resumeRegister.countDown();
 
         try {
           queryFuture.get(5, TimeUnit.SECONDS);
-          Assert.fail("Expected query to fail after forceClose()");
+          Assert.fail("Expected query to fail after session shutdown");
         } catch (ExecutionException e) {
           Assert.assertTrue(e.getCause() instanceof IoTDBConnectionException);
         }
         Assert.assertEquals(1, serverB.getQueryCount());
+        Assert.assertEquals(forceClose ? 0 : 1, serverB.getCloseSessionCount());
+        if (reopen) {
+          Assert.assertEquals(
+              serverA.getEndpoint(), testSession.getDefaultSessionConnection().getEndPoint());
+          testSession.close();
+        }
         Assert.assertTrue(
             "Server A still has active connections",
             serverA.awaitNoActiveConnections(5, TimeUnit.SECONDS));
@@ -906,6 +940,140 @@ public class SessionConnectionTest {
             serverB.awaitNoActiveConnections(5, TimeUnit.SECONDS));
       } finally {
         resumeRegister.countDown();
+        executor.shutdownNow();
+        testSession.forceClose();
+      }
+    }
+  }
+
+  @Test
+  public void testGracefulCloseDuringReconnectHandshakeClosesNewSessionId() throws Exception {
+    CountDownLatch secondOpen = new CountDownLatch(1);
+    CountDownLatch completeOpen = new CountDownLatch(1);
+    try (ReconnectTestServer server = new ReconnectTestServer(1)) {
+      TSOpenSessionResp response =
+          new TSOpenSessionResp(
+              new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()),
+              TSProtocolVersion.IOTDB_SERVICE_PROTOCOL_V3);
+      Mockito.when(server.handler.openSession(any()))
+          .thenReturn(response.deepCopy().setSessionId(1L))
+          .thenAnswer(
+              invocation -> {
+                secondOpen.countDown();
+                Assert.assertTrue(completeOpen.await(10, TimeUnit.SECONDS));
+                return response.deepCopy().setSessionId(2L);
+              });
+      Session testSession =
+          new Session.Builder()
+              .host(server.getEndpoint().getIp())
+              .port(server.getEndpoint().getPort())
+              .enableRedirection(false)
+              .enableAutoFetch(false)
+              .retryIntervalInMs(1)
+              .build();
+      ExecutorService executor = Executors.newFixedThreadPool(2);
+      try {
+        testSession.open(false, 0);
+        Future<?> write =
+            executor.submit(
+                () -> {
+                  testSession.insertTablet(createSingleRowTablet());
+                  return null;
+                });
+        Assert.assertTrue(secondOpen.await(5, TimeUnit.SECONDS));
+        Future<?> close =
+            executor.submit(
+                () -> {
+                  testSession.close();
+                  return null;
+                });
+        awaitSessionClosing(testSession);
+        completeOpen.countDown();
+        close.get(5, TimeUnit.SECONDS);
+        ExecutionException failure =
+            Assert.assertThrows(ExecutionException.class, () -> write.get(5, TimeUnit.SECONDS));
+        Assert.assertTrue(failure.getCause() instanceof IoTDBConnectionException);
+        Mockito.verify(server.handler).closeSession(new TSCloseSessionReq(2L));
+        Assert.assertEquals(1, server.getCloseSessionCount());
+        Assert.assertEquals(1, server.getInsertTabletCount());
+        Assert.assertTrue(server.awaitNoActiveConnections(5, TimeUnit.SECONDS));
+      } finally {
+        completeOpen.countDown();
+        executor.shutdownNow();
+        testSession.forceClose();
+      }
+    }
+  }
+
+  @Test
+  public void testGracefulCloseBeforeReconnectRegistration() throws Exception {
+    assertGracefulCloseDuringReconnect(false);
+  }
+
+  @Test
+  public void testGracefulCloseAfterReconnectRegistration() throws Exception {
+    assertGracefulCloseDuringReconnect(true);
+  }
+
+  private void assertGracefulCloseDuringReconnect(boolean pauseAfterRegistration) throws Exception {
+    CountDownLatch registration = new CountDownLatch(1);
+    CountDownLatch resumeReconnect = new CountDownLatch(1);
+    CountDownLatch closeStarted = new CountDownLatch(1);
+    CountDownLatch replyToClose = new CountDownLatch(1);
+    try (ReconnectTestServer server = new ReconnectTestServer(0, 1, closeStarted, replyToClose)) {
+      Session testSession =
+          new Session(
+              new Session.Builder()
+                  .host(server.getEndpoint().getIp())
+                  .port(server.getEndpoint().getPort())
+                  .enableRedirection(false)
+                  .enableAutoFetch(false)
+                  .retryIntervalInMs(1)) {
+            @Override
+            boolean registerReconnectedConnection(
+                SessionConnection connection, TEndPoint endPoint) {
+              boolean registered =
+                  pauseAfterRegistration
+                      && super.registerReconnectedConnection(connection, endPoint);
+              registration.countDown();
+              try {
+                Assert.assertTrue(resumeReconnect.await(10, TimeUnit.SECONDS));
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+              }
+              return pauseAfterRegistration
+                  ? registered
+                  : super.registerReconnectedConnection(connection, endPoint);
+            }
+          };
+      ExecutorService executor = Executors.newFixedThreadPool(2);
+      try {
+        testSession.open(false, 0);
+        Future<?> query = executor.submit(() -> testSession.executeQueryStatement("show devices"));
+        Assert.assertTrue(registration.await(5, TimeUnit.SECONDS));
+        TTransport reopened =
+            Whitebox.getInternalState(testSession.getDefaultSessionConnection(), "transport");
+        Future<?> close =
+            executor.submit(
+                () -> {
+                  testSession.close();
+                  return null;
+                });
+        Assert.assertTrue(closeStarted.await(5, TimeUnit.SECONDS));
+        resumeReconnect.countDown();
+        ExecutionException failure =
+            Assert.assertThrows(ExecutionException.class, () -> query.get(5, TimeUnit.SECONDS));
+        Assert.assertTrue(failure.getCause() instanceof IoTDBConnectionException);
+        Assert.assertEquals(1, server.getQueryCount());
+        Assert.assertTrue("Reconnect interrupted the closeSession RPC", reopened.isOpen());
+        replyToClose.countDown();
+        close.get(5, TimeUnit.SECONDS);
+        Assert.assertEquals(1, server.getCloseSessionCount());
+        Assert.assertTrue(server.awaitNoActiveConnections(5, TimeUnit.SECONDS));
+      } finally {
+        resumeReconnect.countDown();
+        replyToClose.countDown();
         executor.shutdownNow();
         testSession.forceClose();
       }
@@ -969,6 +1137,89 @@ public class SessionConnectionTest {
         }
         Assert.assertEquals(2, serverA.getQueryCount());
         Assert.assertEquals(2, serverB.getQueryCount());
+        Assert.assertEquals(Arrays.asList(true, true), serverA.getObservedEnableRedirectQuery());
+        Assert.assertEquals(Arrays.asList(true, true), serverB.getObservedEnableRedirectQuery());
+
+        testSession.setEnableQueryRedirection(false);
+        for (int i = 0; i < 2; i++) {
+          testSession.executeQueryStatement("show devices").close();
+        }
+        Assert.assertEquals(2, serverA.getQueryCount());
+        Assert.assertEquals(
+            Arrays.asList(true, true, false, false), serverB.getObservedEnableRedirectQuery());
+
+        testSession.close();
+        testSession.open(false, 1000, Collections.emptyMap(), nodeSupplier);
+        int opens = serverB.getOpenSessionCount();
+        testSession.executeQueryStatement("show devices").close();
+        Assert.assertEquals(2, serverA.getQueryCount());
+        Assert.assertEquals(opens, serverB.getOpenSessionCount());
+        Assert.assertEquals(5, serverB.getQueryCount());
+      } finally {
+        testSession.close();
+      }
+    }
+  }
+
+  @Test
+  public void testNonDefaultQueryConnectionKeepsRedirectFlagAfterFailover() throws Exception {
+    try (ReconnectTestServer seed = new ReconnectTestServer(0);
+        ReconnectTestServer other = new ReconnectTestServer(0, 1)) {
+      INodeSupplier nodes = Mockito.mock(INodeSupplier.class);
+      Mockito.when(nodes.getQueryEndPoint()).thenReturn(Optional.of(other.getEndpoint()));
+      Mockito.when(nodes.get()).thenReturn(Collections.singletonList(seed.getEndpoint()));
+      Session testSession =
+          new Session.Builder()
+              .host(seed.getEndpoint().getIp())
+              .port(seed.getEndpoint().getPort())
+              .enableRedirection(false)
+              .enableAutoFetch(false)
+              .retryIntervalInMs(1)
+              .build();
+      testSession.setEnableQueryRedirection(true);
+      try {
+        testSession.open(false, 1000, Collections.emptyMap(), nodes);
+        testSession.executeQueryStatement("show devices").close();
+        Assert.assertEquals(
+            Collections.singletonList(true), other.getObservedEnableRedirectQuery());
+        Assert.assertEquals(Collections.singletonList(true), seed.getObservedEnableRedirectQuery());
+        Assert.assertEquals(
+            seed.getEndpoint(), testSession.getDefaultSessionConnection().getEndPoint());
+        Assert.assertTrue(testSession.getDefaultSessionConnection().isEnableRedirect());
+        Assert.assertEquals(1, seed.getCloseSessionCount());
+      } finally {
+        testSession.close();
+      }
+    }
+  }
+
+  @Test
+  public void testEnablingQueryRedirectionAfterServerRedirectKeepsEndpointMapping()
+      throws Exception {
+    try (ReconnectTestServer target = new ReconnectTestServer(0);
+        ForceCloseTestServer seed =
+            new ForceCloseTestServer(null, null, target.getEndpoint(), null, null)) {
+      Session testSession =
+          new Session.Builder()
+              .host(seed.getEndpoint().getIp())
+              .port(seed.getEndpoint().getPort())
+              .enableRedirection(false)
+              .enableAutoFetch(false)
+              .build();
+      testSession.setEnableQueryRedirection(true);
+      try {
+        testSession.open(false, 1000);
+        SessionConnection original = testSession.getDefaultSessionConnection();
+        testSession.executeQueryStatement("show devices").close();
+        SessionConnection redirected = testSession.getDefaultSessionConnection();
+        Assert.assertEquals(target.getEndpoint(), redirected.getEndPoint());
+        testSession.removeBrokenSessionConnection(original);
+        original.close();
+
+        testSession.setEnableQueryRedirection(true);
+        Assert.assertFalse(testSession.endPointToSessionConnection.containsKey(seed.getEndpoint()));
+        Assert.assertSame(
+            redirected, testSession.endPointToSessionConnection.get(target.getEndpoint()));
       } finally {
         testSession.close();
       }
@@ -1120,11 +1371,7 @@ public class SessionConnectionTest {
                   testSession.close();
                   return null;
                 });
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (!testSession.isClosing() && System.nanoTime() < deadline) {
-          TimeUnit.MILLISECONDS.sleep(5);
-        }
-        Assert.assertTrue("Session.close() did not start", testSession.isClosing());
+        awaitSessionClosing(testSession);
 
         continueCloseSession.countDown();
         closeFuture.get(5, TimeUnit.SECONDS);
@@ -1177,10 +1424,26 @@ public class SessionConnectionTest {
 
         Assert.assertEquals(
             Arrays.asList(Boolean.TRUE, Boolean.FALSE), server.getObservedEnableRedirectQuery());
+
+        testSession.close();
+        testSession.open(false, 1000);
+        testSession.executeQueryStatement("show devices").close();
+        Assert.assertEquals(2, server.getOpenSessionCount());
+        Assert.assertNull(testSession.endPointToSessionConnection);
+        Assert.assertEquals(
+            Arrays.asList(true, false, false), server.getObservedEnableRedirectQuery());
       } finally {
         testSession.close();
       }
     }
+  }
+
+  private static void awaitSessionClosing(Session session) throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (!session.isClosing() && System.nanoTime() < deadline) {
+      TimeUnit.MILLISECONDS.sleep(5);
+    }
+    Assert.assertTrue("Session.close() did not start", session.isClosing());
   }
 
   private static Tablet createSingleRowTablet() {
@@ -1196,6 +1459,7 @@ public class SessionConnectionTest {
 
   private static class ReconnectTestServer implements AutoCloseable {
 
+    private final IClientRPCService.Iface handler = Mockito.mock(IClientRPCService.Iface.class);
     private final TEndPoint endpoint;
     private final TServerSocket socket;
     private final TThreadPoolServer server;
@@ -1225,7 +1489,6 @@ public class SessionConnectionTest {
       ServerSocket listener = new ServerSocket(0);
       endpoint = new TEndPoint("127.0.0.1", listener.getLocalPort());
       socket = new TServerSocket(listener);
-      IClientRPCService.Iface handler = Mockito.mock(IClientRPCService.Iface.class);
       Mockito.when(handler.openSession(any()))
           .thenAnswer(
               ignored ->
