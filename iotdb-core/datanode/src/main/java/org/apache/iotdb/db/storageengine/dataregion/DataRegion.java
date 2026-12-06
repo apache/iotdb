@@ -670,7 +670,14 @@ public class DataRegion implements IDataRegionForQuery {
     /** last recovery log time. */
     private long lastLogTime;
 
-    /** Unsealed TsFile recovery workers append their completed performers concurrently. */
+    /**
+     * If the node stops after recording MemTable flushes in the WAL checkpoint but before writing
+     * the {@code .resource} files, two time partitions of this region can both have unsealed
+     * TsFiles with no WAL to replay. {@code WALRecoverManager.asyncRecoverLeftTsFiles()} submits
+     * one task per such file, so their completion callbacks can append here concurrently. A lost
+     * append would leave a recovered file out of {@link TsFileManager} even if its listener reports
+     * success.
+     */
     private final List<UnsealedTsFileRecoverPerformer> recoverPerformers =
         Collections.synchronizedList(new ArrayList<>());
 
@@ -829,7 +836,8 @@ public class DataRegion implements IDataRegionForQuery {
         // update VSGRecoveryContext
         dataRegionRecoveryContext.incrementRecoveredFilesNum();
       }
-      // Sort a snapshot outside the workers' lock so older files update the last flush time first.
+      // toArray() holds the list lock only while copying references. Sort the snapshot so older
+      // files update flush times first, and run file validation and registration outside the lock.
       UnsealedTsFileRecoverPerformer[] recoveredPerformers =
           dataRegionRecoveryContext.recoverPerformers.toArray(
               new UnsealedTsFileRecoverPerformer[0]);
