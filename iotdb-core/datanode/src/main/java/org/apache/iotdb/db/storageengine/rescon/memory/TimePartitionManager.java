@@ -111,9 +111,10 @@ public class TimePartitionManager {
   private boolean canReleaseReplacedTimePartitionInfo(
       TimePartitionInfo previous, TimePartitionInfo current) {
     DataRegion previousDataRegion = previous.getDataRegion();
-    if (previousDataRegion != null && previousDataRegion == current.getDataRegion()) {
-      // The same region registers the partition again, so the memory is accounted by the new
-      // entry.
+    if (previousDataRegion == null || previousDataRegion == current.getDataRegion()) {
+      // Either the same region registers the partition again (its memory is accounted by the new
+      // entry), or the previous entry has no live region reference (garbage collected together
+      // with its map, or registered via the @TestOnly constructor without a region).
       return true;
     }
     // The previous entry belongs to another region with the same id that is still alive, e.g. the
@@ -137,8 +138,9 @@ public class TimePartitionManager {
       // garbage collected together with its LastFlushTimeMap
       return true;
     }
+    boolean degraded;
     try {
-      replacedDataRegion.degradeFlushTimeMap(replaced.partitionId);
+      degraded = replacedDataRegion.degradeFlushTimeMap(replaced.partitionId);
     } catch (RuntimeException e) {
       logger.warn(
           StorageEngineMessages.STORAGE_LOG_FAILED_TO_DEGRADE_LASTFLUSHTIMEMAP_OF_REPLACED_47B56998,
@@ -147,13 +149,15 @@ public class TimePartitionManager {
           e);
       return false;
     }
-    logger.info(
-        StorageEngineMessages
-            .STORAGE_LOG_DEGRADE_LASTFLUSHTIMEMAP_OF_OLD_TIMEPARTITIONINFO_MEM_SIZE_BED053EE,
-        replaced.dataRegionId,
-        replaced.partitionId,
-        replaced.memSize,
-        timePartitionInfoMemoryBlock.getUsedMemoryInBytes() - replaced.memSize);
+    if (degraded) {
+      logger.info(
+          StorageEngineMessages
+              .STORAGE_LOG_DEGRADE_LASTFLUSHTIMEMAP_OF_OLD_TIMEPARTITIONINFO_MEM_SIZE_BED053EE,
+          replaced.dataRegionId,
+          replaced.partitionId,
+          replaced.memSize,
+          timePartitionInfoMemoryBlock.getUsedMemoryInBytes() - replaced.memSize);
+    }
     return true;
   }
 
@@ -175,8 +179,7 @@ public class TimePartitionManager {
         timePartitionInfo.memSize = memSize;
         timePartitionInfo.isActive = isActive;
         releaseCollectedReplacedTimePartitionInfos();
-        if (timePartitionInfoMemoryBlock.getUsedMemoryInBytes()
-            > timePartitionInfoMemoryBlock.getTotalMemorySizeInBytes()) {
+        if (isMemoryExceeded()) {
           degradeLastFlushTime();
         }
       }
@@ -185,6 +188,9 @@ public class TimePartitionManager {
 
   /** Release the memory of the replaced entries whose DataRegion has been garbage collected. */
   private void releaseCollectedReplacedTimePartitionInfos() {
+    if (replacedTimePartitionInfos.isEmpty()) {
+      return;
+    }
     Iterator<TimePartitionInfo> replacedIterator = replacedTimePartitionInfos.iterator();
     while (replacedIterator.hasNext()) {
       TimePartitionInfo replaced = replacedIterator.next();
@@ -212,12 +218,12 @@ public class TimePartitionManager {
       // Replaced entries first: they belong to regions that have been replaced, and are retried
       // here because their previous degradation failed.
       degradeReplacedTimePartitionInfos();
+      if (!isMemoryExceeded()) {
+        return;
+      }
 
       TreeSet<TimePartitionInfo> treeSet = new TreeSet<>(TimePartitionInfo::comparePriority);
-      for (Map<Long, TimePartitionInfo> timePartitionInfoMapForRegion :
-          timePartitionInfoMap.values()) {
-        treeSet.addAll(timePartitionInfoMapForRegion.values());
-      }
+      collectLiveTimePartitionInfosAndReleaseCollected(treeSet);
 
       while (isMemoryExceeded()) {
         TimePartitionInfo timePartitionInfo = treeSet.pollFirst();
@@ -229,6 +235,29 @@ public class TimePartitionManager {
               .get(timePartitionInfo.dataRegionId)
               .remove(timePartitionInfo.partitionId);
         }
+      }
+    }
+  }
+
+  private void collectLiveTimePartitionInfosAndReleaseCollected(
+      TreeSet<TimePartitionInfo> livePartitionInfos) {
+    Iterator<Map.Entry<DataRegionId, Map<Long, TimePartitionInfo>>> regionIterator =
+        timePartitionInfoMap.entrySet().iterator();
+    while (regionIterator.hasNext()) {
+      Map<Long, TimePartitionInfo> timePartitionInfoMapForRegion = regionIterator.next().getValue();
+      Iterator<TimePartitionInfo> partitionIterator =
+          timePartitionInfoMapForRegion.values().iterator();
+      while (partitionIterator.hasNext()) {
+        TimePartitionInfo info = partitionIterator.next();
+        if (info.isDataRegionCollected()) {
+          timePartitionInfoMemoryBlock.release(info.memSize);
+          partitionIterator.remove();
+        } else {
+          livePartitionInfos.add(info);
+        }
+      }
+      if (timePartitionInfoMapForRegion.isEmpty()) {
+        regionIterator.remove();
       }
     }
   }
@@ -256,16 +285,18 @@ public class TimePartitionManager {
    * @return whether the entry should be removed from timePartitionInfoMap
    */
   private boolean degradeTimePartitionInfo(TimePartitionInfo timePartitionInfo) {
-    // Prefer the DataRegion that registered this entry. StorageEngine may not contain the
-    // region yet (it is still being constructed and recovered), or may still contain an old
-    // region with the same id (e.g. while a region is being replaced by snapshot loading).
-    DataRegion dataRegion = timePartitionInfo.getDataRegion();
-    if (dataRegion == null) {
-      dataRegion = StorageEngine.getInstance().getDataRegion(timePartitionInfo.dataRegionId);
-    }
+    // When the entry holds a WeakReference to its owning DataRegion, never fall back to
+    // StorageEngine if the reference has been cleared: that owner was garbage collected together
+    // with its map, and StorageEngine may now hold a different replacement region with the same
+    // DataRegionId.
+    DataRegion dataRegion =
+        timePartitionInfo.hasDataRegionRef()
+            ? timePartitionInfo.getDataRegion()
+            : StorageEngine.getInstance().getDataRegion(timePartitionInfo.dataRegionId);
+    boolean degraded = false;
     if (dataRegion != null) {
       try {
-        dataRegion.degradeFlushTimeMap(timePartitionInfo.partitionId);
+        degraded = dataRegion.degradeFlushTimeMap(timePartitionInfo.partitionId);
       } catch (RuntimeException e) {
         // The LastFlushTimeMap is not degraded, so its memory is still occupied. Keep the entry
         // and its memory accounting, it can be degraded again later.
@@ -278,7 +309,7 @@ public class TimePartitionManager {
       }
     }
     timePartitionInfoMemoryBlock.release(timePartitionInfo.memSize);
-    if (dataRegion != null) {
+    if (degraded) {
       logger.info(
           StorageEngineMessages
               .STORAGE_LOG_DEGRADE_LASTFLUSHTIMEMAP_OF_OLD_TIMEPARTITIONINFO_MEM_SIZE_BED053EE,

@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.storageengine.dataregion;
 
+import org.apache.iotdb.commons.concurrent.ExceptionalCountDownLatch;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.consensus.DataRegionId;
 import org.apache.iotdb.commons.exception.IllegalPathException;
@@ -30,6 +31,9 @@ import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.ArrayDeviceTimeIndex;
+import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.FileTimeIndex;
+import org.apache.iotdb.db.storageengine.dataregion.wal.recover.WALRecoverManager;
+import org.apache.iotdb.db.storageengine.rescon.memory.TimePartitionInfo;
 import org.apache.iotdb.db.storageengine.rescon.memory.TimePartitionManager;
 import org.apache.iotdb.db.utils.EnvironmentUtils;
 import org.apache.iotdb.db.utils.constant.TestConstant;
@@ -428,10 +432,19 @@ public class LastFlushTimeMapTest {
       TimePartitionManager.getInstance().clear();
       TimePartitionManager.getInstance().setTimePartitionInfoMemoryThreshold(memSizeOfOneDevice());
 
-      // recovering partition 1 degrades partition 0 before its async recovery task runs
+      // recovering partition 0's async unseq file degrades partition 0's DeviceLastFlushTime and
+      // merges the FileTimeIndexCache max (200) immediately, before async recovery runs
       dataRegion = new DataRegionTest.DummyDataRegion(systemDir, storageGroup);
       Assert.assertEquals(Long.BYTES, dataRegion.getLastFlushTimeMap().getMemSize(0));
-      Assert.assertEquals(100L, dataRegion.getLastFlushTimeMap().getFlushedTime(0, device));
+      Assert.assertEquals(200L, dataRegion.getLastFlushTimeMap().getFlushedTime(0, device));
+
+      // Even before async recovery completes, 150 must be routed to an unsequence writer
+      TSRecord earlyRecord = new TSRecord("root.vehicle.d0", 150);
+      earlyRecord.addTuple(DataPoint.getDataPoint(TSDataType.INT32, measurementId, "150"));
+      dataRegion.insert(DataRegionTest.buildInsertRowNodeByTSRecord(earlyRecord));
+      Assert.assertTrue(dataRegion.getWorkSequenceTsFileProcessors().isEmpty());
+      Assert.assertEquals(1, dataRegion.getWorkUnsequenceTsFileProcessors().size());
+      dataRegion.syncCloseAllWorkingTsFileProcessors();
 
       List<Callable<Void>> asyncRecoverTasks =
           new ArrayList<>(dataRegion.getAsyncTsFileResourceRecoverTaskList());
@@ -444,12 +457,191 @@ public class LastFlushTimeMapTest {
       Assert.assertEquals(200L, dataRegion.getLastFlushTimeMap().getFlushedTime(0, device));
       Assert.assertEquals(Long.BYTES, dataRegion.getLastFlushTimeMap().getMemSize(0));
 
-      // 150 is not larger than the max end time of partition 0, so it must be unsequence data
-      TSRecord record = new TSRecord("root.vehicle.d0", 150);
-      record.addTuple(DataPoint.getDataPoint(TSDataType.INT32, measurementId, "150"));
+      // After async recovery completes, 160 is still not larger than 200 -> unsequence writer
+      TSRecord record = new TSRecord("root.vehicle.d0", 160);
+      record.addTuple(DataPoint.getDataPoint(TSDataType.INT32, measurementId, "160"));
       dataRegion.insert(DataRegionTest.buildInsertRowNodeByTSRecord(record));
       Assert.assertTrue(dataRegion.getWorkSequenceTsFileProcessors().isEmpty());
       Assert.assertEquals(1, dataRegion.getWorkUnsequenceTsFileProcessors().size());
+    } finally {
+      TimePartitionManager.getInstance().setTimePartitionInfoMemoryThreshold(prevThreshold);
+      TimePartitionManager.getInstance().clear();
+    }
+  }
+
+  @Test
+  public void testUpdatePartitionFlushedTimeDegradesExistingDeviceMapWithoutEviction()
+      throws Exception {
+    IDeviceID device0 = IDeviceID.Factory.DEFAULT_FACTORY.create("root.vehicle.d0");
+    insertAndClose(100);
+
+    // Build an unsequence file with 10 devices ending at 200 in the same partition 0
+    for (int i = 0; i < 10; i++) {
+      TSRecord record = new TSRecord("root.vehicle.d" + i, 200);
+      record.addTuple(DataPoint.getDataPoint(TSDataType.INT32, measurementId, "200"));
+      dataRegion.insert(DataRegionTest.buildInsertRowNodeByTSRecord(record));
+    }
+    TsFileResource unseqResource =
+        dataRegion.getWorkSequenceTsFileProcessors().iterator().next().getTsFileResource();
+    dataRegion.syncCloseAllWorkingTsFileProcessors();
+    moveToUnsequenceDir(unseqResource);
+    // Only the unseq file is in FileTimeIndexCache (sync seq + async unseq in partition 0)
+    writeFileTimeIndexCache(unseqResource);
+
+    long prevThreshold = getTimePartitionInfoMemoryThreshold();
+    try {
+      TimePartitionManager.getInstance().clear();
+      // Large budget so TimePartitionManager does not evict partition 0 during recover()
+      TimePartitionManager.getInstance()
+          .setTimePartitionInfoMemoryThreshold(100 * memSizeOfOneDevice());
+
+      dataRegion = new DataRegionTest.DummyDataRegion(systemDir, storageGroup);
+      // Partition 0's DeviceLastFlushTime was degraded to PartitionLastFlushTime(200)
+      Assert.assertEquals(Long.BYTES, dataRegion.getLastFlushTimeMap().getMemSize(0));
+      Assert.assertEquals(200L, dataRegion.getLastFlushTimeMap().getFlushedTime(0, device0));
+      Assert.assertEquals(Long.BYTES, getTimePartitionInfoUsedMemory());
+      TimePartitionInfo info =
+          TimePartitionManager.getInstance().getTimePartitionInfo(new DataRegionId(0), 0L);
+      Assert.assertNotNull(info);
+
+      // Run async recovery: partition 0 stays degraded at Long.BYTES without unaccounted growth
+      List<Callable<Void>> asyncRecoverTasks =
+          new ArrayList<>(dataRegion.getAsyncTsFileResourceRecoverTaskList());
+      Assert.assertFalse(asyncRecoverTasks.isEmpty());
+      for (Callable<Void> task : asyncRecoverTasks) {
+        task.call();
+      }
+      dataRegion.clearAsyncTsFileResourceRecoverTaskList();
+
+      Assert.assertEquals(Long.BYTES, dataRegion.getLastFlushTimeMap().getMemSize(0));
+      Assert.assertEquals(200L, dataRegion.getLastFlushTimeMap().getFlushedTime(0, device0));
+      Assert.assertEquals(Long.BYTES, getTimePartitionInfoUsedMemory());
+    } finally {
+      TimePartitionManager.getInstance().setTimePartitionInfoMemoryThreshold(prevThreshold);
+      TimePartitionManager.getInstance().clear();
+    }
+  }
+
+  @Test
+  public void testUpgradeOnPartitionLastFlushTimeUsesTimeIndexWithoutDeviceScan() {
+    IDeviceID device = IDeviceID.Factory.DEFAULT_FACTORY.create("root.vehicle.d0");
+    TsFileResource resource = Mockito.mock(TsFileResource.class);
+    Mockito.when(resource.getTimeIndex()).thenReturn(new FileTimeIndex(10L, 250L));
+
+    dataRegion.getLastFlushTimeMap().clearFlushedTime();
+    dataRegion.getLastFlushTimeMap().updatePartitionFlushedTime(0, 100L);
+    Assert.assertTrue(dataRegion.getLastFlushTimeMap().isPartitionLastFlushTime(0));
+
+    dataRegion.upgradeAndUpdateDeviceLastFlushTime(0, Collections.singletonList(resource));
+
+    Assert.assertEquals(250L, dataRegion.getLastFlushTimeMap().getFlushedTime(0, device));
+    Assert.assertEquals(Long.BYTES, dataRegion.getLastFlushTimeMap().getMemSize(0));
+    Mockito.verify(resource, Mockito.never()).getDevices();
+  }
+
+  @Test
+  public void testDegradeLastFlushTimeReturnsBoolean() {
+    IDeviceID device = IDeviceID.Factory.DEFAULT_FACTORY.create("root.vehicle.d0");
+    HashLastFlushTimeMap map = new HashLastFlushTimeMap();
+
+    // Absent partition -> false
+    Assert.assertFalse(map.degradeLastFlushTime(99));
+
+    // Empty update is a no-op
+    map.updateMultiDeviceFlushedTime(2, Collections.emptyMap());
+    Assert.assertEquals(0, map.getMemSize(2));
+    Assert.assertFalse(map.degradeLastFlushTime(2));
+
+    // DeviceLastFlushTime -> true once, false thereafter
+    map.updateMultiDeviceFlushedTime(0, Collections.singletonMap(device, 100L));
+    Assert.assertFalse(map.isPartitionLastFlushTime(0));
+    Assert.assertTrue(map.degradeLastFlushTime(0));
+    Assert.assertTrue(map.isPartitionLastFlushTime(0));
+    Assert.assertEquals(Long.BYTES, map.getMemSize(0));
+    Assert.assertFalse(map.degradeLastFlushTime(0));
+
+    // PartitionLastFlushTime from updatePartitionFlushedTime -> false
+    map.updatePartitionFlushedTime(1, 200L);
+    Assert.assertTrue(map.isPartitionLastFlushTime(1));
+    Assert.assertFalse(map.degradeLastFlushTime(1));
+  }
+
+  @Test
+  public void testUnsealedTsFileRecoveryRegistersAndDegradesPartitions() throws Exception {
+    IDeviceID device = IDeviceID.Factory.DEFAULT_FACTORY.create("root.vehicle.d0");
+    long partitionInterval = TimePartitionUtils.getTimePartitionInterval();
+    TsFileResource resource0 = insertAndClose(100);
+    TsFileResource resource1 = insertAndClose(partitionInterval + 100);
+
+    // Delete both .resource files so both partitions only have unsealed TsFiles
+    File resourceFile0 = new File(resource0.getTsFilePath() + TsFileResource.RESOURCE_SUFFIX);
+    File resourceFile1 = new File(resource1.getTsFilePath() + TsFileResource.RESOURCE_SUFFIX);
+    Assert.assertTrue(resourceFile0.delete());
+    Assert.assertTrue(resourceFile1.delete());
+
+    long prevThreshold = getTimePartitionInfoMemoryThreshold();
+    AtomicReference<Throwable> walRecoverFailure = new AtomicReference<>();
+    try {
+      TimePartitionManager.getInstance().clear();
+      TimePartitionManager.getInstance().setTimePartitionInfoMemoryThreshold(memSizeOfOneDevice());
+      WALRecoverManager.getInstance().clear();
+      WALRecoverManager.getInstance()
+          .setAllDataRegionScannedLatch(new ExceptionalCountDownLatch(1));
+
+      Thread walRecoverThread =
+          new Thread(
+              () -> {
+                try {
+                  WALRecoverManager.getInstance().recover();
+                } catch (Throwable t) {
+                  walRecoverFailure.set(t);
+                }
+              });
+      walRecoverThread.start();
+      dataRegion = new DataRegionTest.DummyDataRegion(systemDir, storageGroup);
+      walRecoverThread.join(60_000);
+      Assert.assertNull(walRecoverFailure.get());
+
+      ILastFlushTimeMap lastFlushTimeMap = dataRegion.getLastFlushTimeMap();
+      // Partition 0 (only unsealed TsFile) was registered, accounted, and degraded when partition 1
+      // exceeded the 1-device budget
+      Assert.assertEquals(Long.BYTES, lastFlushTimeMap.getMemSize(0));
+      Assert.assertEquals(100L, lastFlushTimeMap.getFlushedTime(0, device));
+      Assert.assertEquals(memSizeOfOneDevice(), lastFlushTimeMap.getMemSize(1));
+      Assert.assertEquals(partitionInterval + 100, lastFlushTimeMap.getFlushedTime(1, device));
+
+      DataRegionId dataRegionId = new DataRegionId(0);
+      Assert.assertNull(TimePartitionManager.getInstance().getTimePartitionInfo(dataRegionId, 0));
+      Assert.assertNotNull(
+          TimePartitionManager.getInstance().getTimePartitionInfo(dataRegionId, 1));
+      Assert.assertEquals(memSizeOfOneDevice(), getTimePartitionInfoUsedMemory());
+    } finally {
+      WALRecoverManager.getInstance().clear();
+      TimePartitionManager.getInstance().setTimePartitionInfoMemoryThreshold(prevThreshold);
+      TimePartitionManager.getInstance().clear();
+    }
+  }
+
+  @Test
+  public void testSingleOversizedPartitionStaysDegradedAfterRecovery() throws Exception {
+    IDeviceID device = IDeviceID.Factory.DEFAULT_FACTORY.create("root.vehicle.d0");
+    insertAndClose(100);
+
+    long prevThreshold = getTimePartitionInfoMemoryThreshold();
+    try {
+      TimePartitionManager.getInstance().clear();
+      // Even a single partition exceeds the budget, so it is degraded during recover()
+      TimePartitionManager.getInstance()
+          .setTimePartitionInfoMemoryThreshold(memSizeOfOneDevice() - 1);
+
+      dataRegion = new DataRegionTest.DummyDataRegion(systemDir, storageGroup);
+
+      Assert.assertEquals(Long.BYTES, dataRegion.getLastFlushTimeMap().getMemSize(0));
+      Assert.assertEquals(100L, dataRegion.getLastFlushTimeMap().getFlushedTime(0, device));
+      // Must not be re-registered after degradation
+      Assert.assertNull(
+          TimePartitionManager.getInstance().getTimePartitionInfo(new DataRegionId(0), 0));
+      Assert.assertEquals(0L, getTimePartitionInfoUsedMemory());
     } finally {
       TimePartitionManager.getInstance().setTimePartitionInfoMemoryThreshold(prevThreshold);
       TimePartitionManager.getInstance().clear();
@@ -504,6 +696,13 @@ public class LastFlushTimeMapTest {
         .getMemoryConfig()
         .getTimePartitionInfoMemoryManager()
         .getTotalMemorySizeInBytes();
+  }
+
+  private static long getTimePartitionInfoUsedMemory() {
+    return IoTDBDescriptor.getInstance()
+        .getMemoryConfig()
+        .getTimePartitionInfoMemoryManager()
+        .getUsedMemorySizeInBytes();
   }
 
   private static long memSizeOfOneDevice() {

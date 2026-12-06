@@ -78,6 +78,14 @@ public class TimePartitionInfo {
     return dataRegionRef == null ? null : dataRegionRef.get();
   }
 
+  boolean hasDataRegionRef() {
+    return dataRegionRef != null;
+  }
+
+  boolean isDataRegionCollected() {
+    return dataRegionRef != null && dataRegionRef.get() == null;
+  }
+
   public int comparePriority(TimePartitionInfo timePartitionInfo) {
     int cmp = Boolean.compare(isActive, timePartitionInfo.isActive);
     if (cmp != 0) {

@@ -23,7 +23,9 @@ import org.apache.tsfile.file.metadata.IDeviceID;
 
 public class PartitionLastFlushTime implements ILastFlushTime {
 
-  private long partitionLastFlushTime;
+  // Updated inside HashLastFlushTimeMap's per-partition compute(), but read lock-free via
+  // getLastFlushTime() from insert threads while async recovery may merge a larger max end time.
+  private volatile long partitionLastFlushTime;
 
   public PartitionLastFlushTime(long initPartitionLastFlushTime) {
     this.partitionLastFlushTime = initPartitionLastFlushTime;

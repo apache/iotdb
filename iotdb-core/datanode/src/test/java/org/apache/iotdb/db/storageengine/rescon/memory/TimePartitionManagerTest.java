@@ -303,7 +303,7 @@ public class TimePartitionManagerTest {
     DataRegion oldRegion = Mockito.mock(DataRegion.class);
     // fails only for the first time
     Mockito.doThrow(new IllegalStateException("mock degrade failure"))
-        .doNothing()
+        .doReturn(true)
         .when(oldRegion)
         .degradeFlushTimeMap(10L);
     DataRegion newRegion = Mockito.mock(DataRegion.class);
@@ -425,5 +425,85 @@ public class TimePartitionManagerTest {
     Assert.assertTrue(second.comparePriority(first) > 0);
     Assert.assertEquals(
         0, first.comparePriority(new TimePartitionInfo(new DataRegionId(1), 10L, false, 100L, 0)));
+  }
+
+  @Test
+  public void testCollectedOwnerInMapReleasedWithoutEvictingLiveOrFallingBackToStorageEngine()
+      throws Exception {
+    DataRegionId oldRegionId = new DataRegionId(1001);
+    DataRegionId liveRegionId = new DataRegionId(1002);
+    DataRegion replacementInStorageEngine = Mockito.mock(DataRegion.class);
+    Mockito.when(replacementInStorageEngine.getDataRegionIdString()).thenReturn("1001");
+    DataRegion liveRegion = Mockito.mock(DataRegion.class);
+
+    timePartitionManager.setTimePartitionInfoMemoryThreshold(350L);
+    StorageEngine.getInstance().setDataRegion(oldRegionId, replacementInStorageEngine);
+    try {
+      AtomicReference<WeakReference<DataRegion>> oldOwnerRefHolder = new AtomicReference<>();
+      Thread thread =
+          new Thread(
+              () -> {
+                DataRegion oldOwner = Mockito.mock(DataRegion.class);
+                timePartitionManager.registerTimePartitionInfo(
+                    new TimePartitionInfo(oldRegionId, 100L, false, Long.MAX_VALUE, 0L, oldOwner));
+                timePartitionManager.updateAfterFlushing(oldRegionId, 100L, 100L, 240L, false);
+                oldOwnerRefHolder.set(new WeakReference<>(oldOwner));
+              });
+      thread.start();
+      thread.join();
+      WeakReference<DataRegion> oldOwnerRef = oldOwnerRefHolder.get();
+
+      for (int i = 0; i < 100 && oldOwnerRef.get() != null; i++) {
+        System.gc();
+        Thread.sleep(50);
+      }
+      Assume.assumeTrue("the old owner region is not garbage collected", oldOwnerRef.get() == null);
+
+      // Partition 50 < 100 would be ordered before the collected entry if it were not swept first,
+      // and live usage (200) is within the 350-byte budget.
+      timePartitionManager.registerTimePartitionInfo(
+          new TimePartitionInfo(liveRegionId, 50L, false, Long.MAX_VALUE, 0L, liveRegion));
+      timePartitionManager.updateAfterFlushing(liveRegionId, 50L, 101L, 200L, false);
+
+      Mockito.verify(replacementInStorageEngine, Mockito.never())
+          .degradeFlushTimeMap(Mockito.anyLong());
+      Mockito.verify(liveRegion, Mockito.never()).degradeFlushTimeMap(Mockito.anyLong());
+      Assert.assertNull(timePartitionManager.getTimePartitionInfo(oldRegionId, 100L));
+      Assert.assertNotNull(timePartitionManager.getTimePartitionInfo(liveRegionId, 50L));
+      Assert.assertEquals(
+          200L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+    } finally {
+      StorageEngine.getInstance().reset();
+    }
+  }
+
+  @Test
+  public void testLegacyNullDataRegionRefFallsBackToStorageEngine() {
+    DataRegionId dataRegionId = new DataRegionId(1003);
+    DataRegion regionInStorageEngine = Mockito.mock(DataRegion.class);
+    Mockito.when(regionInStorageEngine.getDataRegionIdString()).thenReturn("1003");
+    Mockito.when(regionInStorageEngine.degradeFlushTimeMap(10L)).thenReturn(true);
+    StorageEngine.getInstance().setDataRegion(dataRegionId, regionInStorageEngine);
+    try {
+      // Uses the @TestOnly 5-arg constructor (dataRegionRef == null)
+      TimePartitionInfo info10 =
+          new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0L);
+      TimePartitionInfo info11 =
+          new TimePartitionInfo(dataRegionId, 11L, false, Long.MAX_VALUE, 0L);
+      Assert.assertFalse(info10.hasDataRegionRef());
+      Assert.assertFalse(info10.isDataRegionCollected());
+      timePartitionManager.registerTimePartitionInfo(info10);
+      timePartitionManager.registerTimePartitionInfo(info11);
+
+      timePartitionManager.updateAfterFlushing(dataRegionId, 10L, 100L, 60L, false);
+      timePartitionManager.updateAfterFlushing(dataRegionId, 11L, 101L, 60L, false);
+
+      Mockito.verify(regionInStorageEngine, Mockito.times(1)).degradeFlushTimeMap(10L);
+      Mockito.verify(regionInStorageEngine, Mockito.never()).degradeFlushTimeMap(11L);
+      Assert.assertNull(timePartitionManager.getTimePartitionInfo(dataRegionId, 10L));
+      Assert.assertNotNull(timePartitionManager.getTimePartitionInfo(dataRegionId, 11L));
+    } finally {
+      StorageEngine.getInstance().reset();
+    }
   }
 }
