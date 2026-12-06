@@ -185,6 +185,13 @@ class Cursor(object):
             self.execute(operation)
             rows.extend(self.__result["rows"])
         else:
+            self.__result = {
+                "col_names": None,
+                "col_types": None,
+                "rows": rows,
+                "row_count": 0,
+            }
+            self.__rows = iter(rows)
             for parameters in seq_of_parameters:
                 self.execute(operation, parameters)
                 rows.extend(self.__result["rows"])
