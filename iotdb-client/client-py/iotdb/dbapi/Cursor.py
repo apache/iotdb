@@ -21,7 +21,7 @@ import warnings
 
 from iotdb.Session import Session
 
-from .Exceptions import ProgrammingError
+from .Exceptions import DatabaseError, ProgrammingError
 
 logger = logging.getLogger("IoTDB")
 
@@ -99,6 +99,9 @@ class Cursor(object):
         :param operation: a database operation
         :param parameters: parameters of the operation
         """
+        return self._execute(operation, parameters, raise_on_error=False)
+
+    def _execute(self, operation, parameters, *, raise_on_error):
         if self.__connection.is_close:
             raise ProgrammingError("Connection closed!")
 
@@ -156,7 +159,7 @@ class Cursor(object):
                 "rows": rows,
                 "row_count": len(rows),
             }
-        except Exception:
+        except Exception as exc:
             logger.error("failed to execute statement:{}".format(sql))
             self.__result = {
                 "col_names": None,
@@ -164,6 +167,9 @@ class Cursor(object):
                 "rows": [],
                 "row_count": -1,
             }
+            if raise_on_error:
+                self.__rows = iter(self.__result["rows"])
+                raise DatabaseError(str(exc)) from exc
         self.__rows = iter(self.__result["rows"])
 
     def executemany(self, operation, seq_of_parameters=None):
@@ -171,6 +177,8 @@ class Cursor(object):
         Prepare a database operation (query or command) and then execute it
         against all parameter sequences or mappings found in the sequence
         ``seq_of_parameters``
+        A statement execution failure raises DatabaseError and stops the batch.
+        Earlier writes may already have been applied.
         :param operation: a database operation
         :param seq_of_parameters: pyformat style parameter list of the operation
         """
@@ -182,11 +190,11 @@ class Cursor(object):
 
         rows = []
         if seq_of_parameters is None:
-            self.execute(operation)
+            self._execute(operation, None, raise_on_error=True)
             rows.extend(self.__result["rows"])
         else:
             for parameters in seq_of_parameters:
-                self.execute(operation, parameters)
+                self._execute(operation, parameters, raise_on_error=True)
                 rows.extend(self.__result["rows"])
 
         self.__result["rows"] = rows
