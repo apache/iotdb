@@ -37,6 +37,7 @@ import org.apache.iotdb.confignode.manager.ProcedureManager;
 import org.apache.iotdb.confignode.manager.load.LoadManager;
 import org.apache.iotdb.confignode.manager.load.balancer.router.leader.AbstractLeaderBalancer;
 import org.apache.iotdb.confignode.manager.load.balancer.router.leader.CostFlowSelectionLeaderBalancer;
+import org.apache.iotdb.confignode.manager.load.balancer.router.leader.FixedOrderLeaderBalancer;
 import org.apache.iotdb.confignode.manager.load.balancer.router.leader.GreedyLeaderBalancer;
 import org.apache.iotdb.confignode.manager.load.balancer.router.leader.HashLeaderBalancer;
 import org.apache.iotdb.confignode.manager.load.balancer.router.priority.GreedyPriorityBalancer;
@@ -244,6 +245,8 @@ public class RouteBalancer implements IClusterStatusSubscriber {
         return new GreedyLeaderBalancer();
       case AbstractLeaderBalancer.HASH_POLICY:
         return new HashLeaderBalancer();
+      case AbstractLeaderBalancer.DB_FIXED_ORDER_POLICY:
+        return new FixedOrderLeaderBalancer(configManager);
       case AbstractLeaderBalancer.CFS_POLICY:
       default:
         return new CostFlowSelectionLeaderBalancer();
