@@ -54,6 +54,24 @@ public class TableDeviceCacheAttributeGuardTest {
     assertFalse(newer.getAttributeUpdateMap().isEmpty());
   }
 
+  @Test
+  public void testMigrationOnlyAdvancesFetchedRegionVersion() {
+    final TableDeviceCacheAttributeGuard guard = new TableDeviceCacheAttributeGuard();
+    guard.setVersion(1, 5);
+    assertFalse(guard.isRegionFetched(1));
+
+    guard.addFetchedRegion(1);
+    assertTrue(guard.isRegionFetched(1));
+    guard.setVersion(1, 5);
+    guard.setVersion(1, 3);
+    final TAttributeUpdateReq stale = update(4);
+    guard.handleAttributeUpdate(stale);
+    assertTrue(stale.getAttributeUpdateMap().isEmpty());
+    final TAttributeUpdateReq newer = update(6);
+    guard.handleAttributeUpdate(newer);
+    assertFalse(newer.getAttributeUpdateMap().isEmpty());
+  }
+
   private static TAttributeUpdateReq update(final long version) {
     final byte[] body =
         new UpdateDetailContainer().getUpdateContent(new AtomicInteger(1024), new AtomicBoolean());

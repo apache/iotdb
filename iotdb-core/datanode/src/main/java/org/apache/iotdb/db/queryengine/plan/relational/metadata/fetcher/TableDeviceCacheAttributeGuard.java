@@ -98,11 +98,11 @@ public class TableDeviceCacheAttributeGuard {
 
   private void applyBatch(final String database, final byte[] body, final boolean sameVersion) {
     final UpdateContainer container = DeviceAttributeCacheUpdater.getContainer(body);
-    if (sameVersion && container instanceof UpdateDetailContainer) {
+    if (sameVersion && container instanceof UpdateDetailContainer detail) {
       // Several size-limited batches can share one write version. Invalidate the affected
       // devices after older fetches finish. This also makes a delayed retry safe when a newer
       // value has already been fetched.
-      ((UpdateDetailContainer) container)
+      detail
           .getUpdateMap()
           .forEach(
               (table, devices) ->
