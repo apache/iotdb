@@ -135,8 +135,8 @@ public class IoTDBDatetimeFormatTableIT {
         Statement statement = connection.createStatement()) {
       connection.setClientInfo("time_zone", "America/New_York");
       statement.execute("USE " + DATABASE_NAME);
+      statement.execute("CREATE TABLE dst (local_time STRING FIELD)");
       try {
-        statement.execute("CREATE TABLE dst (local_time STRING FIELD)");
         statement.execute(
             "INSERT INTO dst(time, local_time) VALUES"
                 + " (2026-01-01T12:00:00, '2026-01-01T12:00:00'),"
