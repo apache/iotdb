@@ -129,14 +129,20 @@ public class IoTDBDatetimeFormatIT {
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {
       connection.setClientInfo("time_zone", "America/New_York");
-      statement.execute(
-          "INSERT INTO root.dst.d1(time, s1) VALUES (2026-01-01T12:00:00, 1), (2026-07-01T12:00:00, 2)");
-      try (ResultSet rows = statement.executeQuery("SELECT s1 FROM root.dst.d1 ORDER BY TIME")) {
-        Assert.assertTrue(rows.next());
-        Assert.assertEquals(Instant.parse("2026-01-01T17:00:00Z").toEpochMilli(), rows.getLong(1));
-        Assert.assertTrue(rows.next());
-        Assert.assertEquals(Instant.parse("2026-07-01T16:00:00Z").toEpochMilli(), rows.getLong(1));
-        Assert.assertFalse(rows.next());
+      try {
+        statement.execute(
+            "INSERT INTO root.dst.d1(time, s1) VALUES (2026-01-01T12:00:00, 1), (2026-07-01T12:00:00, 2)");
+        try (ResultSet rows = statement.executeQuery("SELECT s1 FROM root.dst.d1 ORDER BY TIME")) {
+          Assert.assertTrue(rows.next());
+          Assert.assertEquals(
+              Instant.parse("2026-01-01T17:00:00Z").toEpochMilli(), rows.getLong(1));
+          Assert.assertTrue(rows.next());
+          Assert.assertEquals(
+              Instant.parse("2026-07-01T16:00:00Z").toEpochMilli(), rows.getLong(1));
+          Assert.assertFalse(rows.next());
+        }
+      } finally {
+        executeQuietly(statement, "DELETE DATABASE root.dst");
       }
     }
   }

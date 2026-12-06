@@ -135,21 +135,25 @@ public class IoTDBDatetimeFormatTableIT {
         Statement statement = connection.createStatement()) {
       connection.setClientInfo("time_zone", "America/New_York");
       statement.execute("USE " + DATABASE_NAME);
-      statement.execute("CREATE TABLE dst (local_time STRING FIELD)");
-      statement.execute(
-          "INSERT INTO dst(time, local_time) VALUES"
-              + " (2026-01-01T12:00:00, '2026-01-01T12:00:00'),"
-              + " (2026-07-01T12:00:00, '2026-07-01T12:00:00')");
-      try (ResultSet rows =
-          statement.executeQuery(
-              "SELECT time, CAST(local_time AS TIMESTAMP) FROM dst ORDER BY time")) {
-        for (String instant : new String[] {"2026-01-01T17:00:00Z", "2026-07-01T16:00:00Z"}) {
-          Assert.assertTrue(rows.next());
-          long expected = Instant.parse(instant).toEpochMilli();
-          Assert.assertEquals(expected, rows.getLong(1));
-          Assert.assertEquals(expected, rows.getLong(2));
+      try {
+        statement.execute("CREATE TABLE dst (local_time STRING FIELD)");
+        statement.execute(
+            "INSERT INTO dst(time, local_time) VALUES"
+                + " (2026-01-01T12:00:00, '2026-01-01T12:00:00'),"
+                + " (2026-07-01T12:00:00, '2026-07-01T12:00:00')");
+        try (ResultSet rows =
+            statement.executeQuery(
+                "SELECT time, CAST(local_time AS TIMESTAMP) FROM dst ORDER BY time")) {
+          for (String instant : new String[] {"2026-01-01T17:00:00Z", "2026-07-01T16:00:00Z"}) {
+            Assert.assertTrue(rows.next());
+            long expected = Instant.parse(instant).toEpochMilli();
+            Assert.assertEquals(expected, rows.getLong(1));
+            Assert.assertEquals(expected, rows.getLong(2));
+          }
+          Assert.assertFalse(rows.next());
         }
-        Assert.assertFalse(rows.next());
+      } finally {
+        statement.execute("DROP TABLE IF EXISTS dst");
       }
     }
   }

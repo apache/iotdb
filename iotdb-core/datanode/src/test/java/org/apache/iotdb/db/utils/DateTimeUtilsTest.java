@@ -32,10 +32,12 @@ import org.junit.Assert;
 import org.junit.Ignore;
 import org.junit.Test;
 
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
 import java.util.TimeZone;
 
 import static org.junit.Assert.assertEquals;
@@ -561,6 +563,45 @@ public class DateTimeUtilsTest {
     for (String str : timeFormatWithoutMs) {
       assertEquals(res, DateTimeUtils.convertDatetimeStrToLong(str, zoneId));
     }
+  }
+
+  @Test
+  public void testRegionZoneTimestamps() {
+    ZoneId zone = ZoneId.of("America/New_York");
+    assertEquals(
+        Instant.parse("2026-01-01T17:00:00Z").toEpochMilli(),
+        DateTimeUtils.convertDatetimeStrToLong("2026-01-01T12:00:00", zone, "ms"));
+    assertEquals(
+        Instant.parse("2026-07-01T16:00:00Z").toEpochMilli(),
+        DateTimeUtils.convertDatetimeStrToLong("2026-07-01T12:00:00", zone, "ms"));
+    assertEquals(
+        Instant.parse("2026-07-01T04:00:00Z").toEpochMilli(),
+        DateTimeUtils.convertDatetimeStrToLong("2026-07-01", zone, "ms"));
+    assertEquals(
+        Instant.parse("2026-07-01T17:00:00Z").toEpochMilli(),
+        DateTimeUtils.convertDatetimeStrToLong("2026-07-01T12:00:00-05:00", zone, "ms"));
+  }
+
+  @Test
+  public void testInvalidTimestampText() {
+    for (String input :
+        new String[] {
+          "2026-12-04T03:33:17.083Zjunk",
+          "2026-12-04T03:33:17.083+08:00junk",
+          "1999-02-29 00:00:00.000",
+          "not a date"
+        }) {
+      DateTimeParseException error =
+          Assert.assertThrows(
+              DateTimeParseException.class,
+              () -> DateTimeUtils.convertDatetimeStrToLong(input, ZoneOffset.UTC, "ms"));
+      assertEquals(input, error.getParsedString());
+    }
+    Assert.assertThrows(
+        DateTimeException.class,
+        () ->
+            DateTimeUtils.convertDatetimeStrToLong(
+                "2026-12-04T03:33:17.083Z[UTC]", ZoneOffset.UTC, "ms"));
   }
 
   @Test
