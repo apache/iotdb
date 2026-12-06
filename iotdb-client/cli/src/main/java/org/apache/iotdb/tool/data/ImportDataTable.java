@@ -29,6 +29,7 @@ import org.apache.iotdb.rpc.StatementExecutionException;
 import org.apache.iotdb.rpc.UrlUtils;
 import org.apache.iotdb.session.pool.TableSessionPoolBuilder;
 import org.apache.iotdb.tool.common.Constants;
+import org.apache.iotdb.tool.common.TableSqlStatementStream;
 import org.apache.iotdb.tool.tsfile.ImportTsFileScanTool;
 
 import org.apache.commons.csv.CSVParser;
@@ -206,32 +207,29 @@ public class ImportDataTable extends AbstractImportData {
       failedFilePath = failedFileDirectory + file.getName() + ".failed";
     }
     try (BufferedReader br = new BufferedReader(new FileReader(file.getAbsolutePath()))) {
-      String sql;
-      while ((sql = br.readLine()) != null) {
-        try (ITableSession session = sessionPool.getSession()) {
-          sql = sql.trim();
-          if (sql.endsWith(";")) {
-            sql = sql.substring(0, sql.length() - 1);
-          }
-          String dbName = extractDbFromSql(sql);
-          if (database != null && dbName != null && !dbName.equalsIgnoreCase(database)) {
-            ioTPrinter.println(
-                String.format(
-                    CliMessages
-                        .LOG_THE_EXTRACTED_DATABASE_ARG_IN_SQL_STATEMENT_DOES_NOT_MATCH_THE_TARGET_DATABASE_ARG_2A442AEB,
-                    dbName,
-                    database));
-            failedRecords.add(Collections.singletonList(sql));
-            fileFailed = true;
-            continue;
-          }
-          session.executeNonQueryStatement(sql);
-        } catch (IoTDBConnectionException | StatementExecutionException e) {
-          fileFailed = true;
-          ioTPrinter.println(e.getMessage());
-          failedRecords.add(Collections.singletonList(sql));
-        }
-      }
+      TableSqlStatementStream.forEachSqlStatement(
+          br,
+          true,
+          sql -> {
+            try (ITableSession session = sessionPool.getSession()) {
+              sql = sql.trim();
+              String dbName = extractDbFromSql(sql);
+              if (database != null && dbName != null && !dbName.equalsIgnoreCase(database)) {
+                ioTPrinter.println(
+                    String.format(
+                        CliMessages
+                            .LOG_THE_EXTRACTED_DATABASE_ARG_IN_SQL_STATEMENT_DOES_NOT_MATCH_THE_TARGET_DATABASE_ARG_2A442AEB,
+                        dbName,
+                        database));
+                failedRecords.add(Collections.singletonList(sql));
+                return;
+              }
+              session.executeNonQueryStatement(sql);
+            } catch (IoTDBConnectionException | StatementExecutionException e) {
+              ioTPrinter.println(e.getMessage());
+              failedRecords.add(Collections.singletonList(sql));
+            }
+          });
     } catch (IOException e) {
       fileFailed = true;
       ioTPrinter.println(
@@ -239,7 +237,7 @@ public class ImportDataTable extends AbstractImportData {
               CliMessages.EXCEPTION_SQL_FILE_READ_EXCEPTION_BECAUSE_ARG_1626B867,
               Objects.toString(e.getMessage())));
     }
-    if (fileFailed) {
+    if (fileFailed || !failedRecords.isEmpty()) {
       markFileFailed();
     } else {
       processSuccessFile();
