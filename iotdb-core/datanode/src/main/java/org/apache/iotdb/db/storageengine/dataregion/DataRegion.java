@@ -670,8 +670,9 @@ public class DataRegion implements IDataRegionForQuery {
     /** last recovery log time. */
     private long lastLogTime;
 
-    /** recover performers of unsealed TsFiles. */
-    private final List<UnsealedTsFileRecoverPerformer> recoverPerformers = new ArrayList<>();
+    /** Unsealed TsFile recovery workers append their completed performers concurrently. */
+    private final List<UnsealedTsFileRecoverPerformer> recoverPerformers =
+        Collections.synchronizedList(new ArrayList<>());
 
     public DataRegionRecoveryContext(long numOfFilesToRecover) {
       this.numOfFilesToRecover = numOfFilesToRecover;
@@ -828,13 +829,16 @@ public class DataRegion implements IDataRegionForQuery {
         // update VSGRecoveryContext
         dataRegionRecoveryContext.incrementRecoveredFilesNum();
       }
-      // recover unsealed TsFiles, sort make sure last flush time not be replaced by early files
-      dataRegionRecoveryContext.recoverPerformers.sort(
+      // Sort a snapshot outside the workers' lock so older files update the last flush time first.
+      UnsealedTsFileRecoverPerformer[] recoveredPerformers =
+          dataRegionRecoveryContext.recoverPerformers.toArray(
+              new UnsealedTsFileRecoverPerformer[0]);
+      Arrays.sort(
+          recoveredPerformers,
           (p1, p2) ->
               compareFileName(
                   p1.getTsFileResource().getTsFile(), p2.getTsFileResource().getTsFile()));
-      for (UnsealedTsFileRecoverPerformer recoverPerformer :
-          dataRegionRecoveryContext.recoverPerformers) {
+      for (UnsealedTsFileRecoverPerformer recoverPerformer : recoveredPerformers) {
         recoverUnsealedTsFileCallBack(recoverPerformer);
       }
       for (TsFileResource resource : tsFileManager.getTsFileList(true)) {
