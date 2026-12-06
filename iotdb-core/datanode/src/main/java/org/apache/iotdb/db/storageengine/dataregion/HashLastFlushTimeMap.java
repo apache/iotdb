@@ -58,32 +58,17 @@ public class HashLastFlushTimeMap implements ILastFlushTimeMap {
   @Override
   public void updateMultiDeviceFlushedTime(
       long timePartitionId, Map<IDeviceID, Long> flushedTimeMap) {
-    if (flushedTimeMap.isEmpty()) {
-      return;
-    }
-    partitionLatestFlushedTime.compute(
-        timePartitionId,
-        (id, lastFlushTime) -> {
-          ILastFlushTime flushTimeMapForPartition =
-              lastFlushTime == null ? new DeviceLastFlushTime() : lastFlushTime;
-          // a degraded partition only keeps one long, so device entries cost no extra memory
-          boolean isDeviceLevel = flushTimeMapForPartition instanceof DeviceLastFlushTime;
-          long memIncr = 0L;
-          for (Map.Entry<IDeviceID, Long> entry : flushedTimeMap.entrySet()) {
-            if (isDeviceLevel
-                && flushTimeMapForPartition.getLastFlushTime(entry.getKey()) == Long.MIN_VALUE) {
-              memIncr += HASHMAP_NODE_BASIC_SIZE + entry.getKey().ramBytesUsed();
-            }
-            flushTimeMapForPartition.updateLastFlushTime(entry.getKey(), entry.getValue());
-          }
-          memCostForEachPartition.merge(id, memIncr, Long::sum);
-          return flushTimeMapForPartition;
-        });
+    mergeMultiDeviceFlushedTime(timePartitionId, flushedTimeMap);
   }
 
   // For async recover resource with fileTimeIndexCache
   @Override
   public void upgradeAndUpdateMultiDeviceFlushedTime(
+      long timePartitionId, Map<IDeviceID, Long> flushedTimeMap) {
+    mergeMultiDeviceFlushedTime(timePartitionId, flushedTimeMap);
+  }
+
+  private void mergeMultiDeviceFlushedTime(
       long timePartitionId, Map<IDeviceID, Long> flushedTimeMap) {
     if (flushedTimeMap.isEmpty()) {
       return;
@@ -96,24 +81,30 @@ public class HashLastFlushTimeMap implements ILastFlushTimeMap {
           if (flushTimeMapForPartition instanceof PartitionLastFlushTime) {
             // The partition only keeps a partition-level flush time, either because it was
             // recovered from the FileTimeIndexCache, or because TimePartitionManager has degraded
-            // it to release memory. Keep it degraded, but merge the recovered maximum into it so
-            // that the partition flush time is never lower than the real max end time.
+            // it to release memory. Keep it degraded (costing no extra memory), and merge the
+            // maximum flush time so it is never lower than the real max end time.
             for (long flushedTime : flushedTimeMap.values()) {
               flushTimeMapForPartition.updateLastFlushTime(null, flushedTime);
             }
           } else {
-            // go here when DeviceLastFlushTime was recovered by wal recovery
-            long memIncr = 0;
-            for (Map.Entry<IDeviceID, Long> entry : flushedTimeMap.entrySet()) {
-              if (flushTimeMapForPartition.getLastFlushTime(entry.getKey()) == Long.MIN_VALUE) {
-                memIncr += HASHMAP_NODE_BASIC_SIZE + entry.getKey().ramBytesUsed();
-              }
-              flushTimeMapForPartition.updateLastFlushTime(entry.getKey(), entry.getValue());
-            }
-            memCostForEachPartition.merge(id, memIncr, Long::sum);
+            updateDeviceLastFlushTimeAndMemCost(id, flushTimeMapForPartition, flushedTimeMap);
           }
           return flushTimeMapForPartition;
         });
+  }
+
+  private void updateDeviceLastFlushTimeAndMemCost(
+      long timePartitionId,
+      ILastFlushTime flushTimeMapForPartition,
+      Map<IDeviceID, Long> flushedTimeMap) {
+    long memIncr = 0L;
+    for (Map.Entry<IDeviceID, Long> entry : flushedTimeMap.entrySet()) {
+      if (flushTimeMapForPartition.getLastFlushTime(entry.getKey()) == Long.MIN_VALUE) {
+        memIncr += HASHMAP_NODE_BASIC_SIZE + entry.getKey().ramBytesUsed();
+      }
+      flushTimeMapForPartition.updateLastFlushTime(entry.getKey(), entry.getValue());
+    }
+    memCostForEachPartition.merge(timePartitionId, memIncr, Long::sum);
   }
 
   // For fileTimeIndexCache recovered before the async resource recover start
