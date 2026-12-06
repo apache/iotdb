@@ -32,10 +32,12 @@ import org.junit.Assert;
 import org.junit.Ignore;
 import org.junit.Test;
 
+import java.time.DateTimeException;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.time.ZonedDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.TimeZone;
 
 import static org.junit.Assert.assertEquals;
@@ -53,13 +55,9 @@ public class DateTimeUtilsTest {
   /** Test convertDatetimeStrToLong() method with different time precision. */
   @Test
   public void convertDatetimeStrToLongTest1() {
-    zoneOffset = ZonedDateTime.now().getOffset();
     zoneId = ZoneId.systemDefault();
-    if (zoneOffset.toString().equals("Z")) {
-      delta = 8 * 3600000;
-    } else {
-      delta = (8 - Long.parseLong(zoneOffset.toString().split(":")[0])) * 3600000;
-    }
+    zoneOffset = zoneId.getRules().getOffset(LocalDateTime.of(2019, 1, 2, 15, 13, 27));
+    delta = (ZoneOffset.ofHours(8).getTotalSeconds() - zoneOffset.getTotalSeconds()) * 1000L;
     testConvertDatetimeStrToLongWithoutMS(zoneOffset, zoneId, timestamp - 689 + delta);
     testConvertDatetimeStrToLongWithMS(zoneOffset, zoneId, timestamp + delta);
     testConvertDatetimeStrToLongWithMS2(zoneOffset, zoneId, timestamp - 9 + delta);
@@ -93,9 +91,21 @@ public class DateTimeUtilsTest {
       fail();
     } catch (Exception e) {
       assertEquals(
-          "Text '1999-02-29T00:00:00.000+00:00' could not be parsed: Invalid date 'February 29' as '1999' is not a leap year",
+          "Text '1999-02-29T00:00:00.000' could not be parsed: Invalid date 'February 29' as '1999' is not a leap year",
           e.getMessage());
     }
+  }
+
+  @Test
+  public void testExplicitTimestampOffsets() {
+    assertEquals(
+        0L,
+        DateTimeUtils.convertDatetimeStrToLong(
+            "1970-01-01T00:00:00z", ZoneOffset.ofHours(8), "ms"));
+    assertEquals(
+        0L,
+        DateTimeUtils.convertDatetimeStrToLong(
+            "1970-01-01T08:00:15+08:00:15", ZoneOffset.UTC, "ms"));
   }
 
   /** Test time precision is ms. */
@@ -224,6 +234,12 @@ public class DateTimeUtilsTest {
     Assert.assertThrows(
         ArithmeticException.class,
         () -> DateTimeUtils.getInstantWithPrecision("294247-01-10T04:00:54.775808+00:00", "us"));
+    assertEquals(
+        Long.MIN_VALUE,
+        DateTimeUtils.getInstantWithPrecision("1677-09-21T00:12:43.145224192Z", "ns"));
+    Assert.assertThrows(
+        ArithmeticException.class,
+        () -> DateTimeUtils.getInstantWithPrecision("1677-09-21T00:12:43.145224191Z", "ns"));
   }
 
   @Test
@@ -547,6 +563,45 @@ public class DateTimeUtilsTest {
     for (String str : timeFormatWithoutMs) {
       assertEquals(res, DateTimeUtils.convertDatetimeStrToLong(str, zoneId));
     }
+  }
+
+  @Test
+  public void testRegionZoneTimestamps() {
+    ZoneId zone = ZoneId.of("America/New_York");
+    assertEquals(
+        Instant.parse("2026-01-01T17:00:00Z").toEpochMilli(),
+        DateTimeUtils.convertDatetimeStrToLong("2026-01-01T12:00:00", zone, "ms"));
+    assertEquals(
+        Instant.parse("2026-07-01T16:00:00Z").toEpochMilli(),
+        DateTimeUtils.convertDatetimeStrToLong("2026-07-01T12:00:00", zone, "ms"));
+    assertEquals(
+        Instant.parse("2026-07-01T04:00:00Z").toEpochMilli(),
+        DateTimeUtils.convertDatetimeStrToLong("2026-07-01", zone, "ms"));
+    assertEquals(
+        Instant.parse("2026-07-01T17:00:00Z").toEpochMilli(),
+        DateTimeUtils.convertDatetimeStrToLong("2026-07-01T12:00:00-05:00", zone, "ms"));
+  }
+
+  @Test
+  public void testInvalidTimestampText() {
+    for (String input :
+        new String[] {
+          "2026-12-04T03:33:17.083Zjunk",
+          "2026-12-04T03:33:17.083+08:00junk",
+          "1999-02-29 00:00:00.000",
+          "not a date"
+        }) {
+      DateTimeParseException error =
+          Assert.assertThrows(
+              DateTimeParseException.class,
+              () -> DateTimeUtils.convertDatetimeStrToLong(input, ZoneOffset.UTC, "ms"));
+      assertEquals(input, error.getParsedString());
+    }
+    Assert.assertThrows(
+        DateTimeException.class,
+        () ->
+            DateTimeUtils.convertDatetimeStrToLong(
+                "2026-12-04T03:33:17.083Z[UTC]", ZoneOffset.UTC, "ms"));
   }
 
   @Test
