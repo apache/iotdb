@@ -20,6 +20,27 @@
 package org.apache.iotdb.db.i18n;
 
 public final class DataNodeQueryMessages {
+
+  public static final String EXCEPTION_TEST_INSERTION_REQUIRES_AN_EXISTING_DATA_PARTITION_FOR_ARG_AT_ARG_A5AABFF2 =
+      "测试写入要求设备 %s 在时间 %s 的数据分区已存在";
+
+  public static final String EXCEPTION_INVALID_TEST_INSERTION_ACKNOWLEDGEMENT_FROM_ARG_E2F722A6 =
+      "来自 %s 的测试写入确认无效";
+
+  public static final String MESSAGE_TEST_INSERTION_TARGET_REGION_DOES_NOT_EXIST_A4645EC1 =
+      "测试写入的目标 Region 不存在";
+
+  public static final String MESSAGE_TEST_INSERTION_ACCEPTS_ONLY_INSERTION_PLANS_TARGETING_DATA_REGIONS_319E02A6 =
+      "测试写入仅接受以 DataRegion 为目标的写入计划";
+
+  public static final String EXCEPTION_TEST_INSERTION_REQUIRES_AN_EXISTING_DATABASE_FOR_EVERY_DEVICE_22548137 =
+      "测试写入要求每个设备所属的数据库已存在";
+
+  public static final String EXCEPTION_TEST_INSERTION_HAS_NO_EXECUTABLE_INSERTION_PLAN_803B3A76 =
+      "测试写入没有可执行的写入计划";
+
+  public static final String EXCEPTION_TEST_INSERTION_REQUIRES_EXISTING_SCHEMA_DEVICES_AND_ATTRIBUTES_METADATA_CHANGES_ARE_NOT_ALLOWED_8CF4EF1B =
+      "测试写入要求 schema、设备和属性已存在；不允许修改元数据";
   public static final String EXCEPTION_QUERY_ATTEMPT_ARG_IS_CLOSED_12143E89 = "查询执行轮次 %s 已关闭。";
   public static final String EXCEPTION_QUERY_ATTEMPT_ARG_ADMISSION_EXPIRED_DEADLINE_ARG_NS_NOW_ARG_NS_16A9846C = "查询执行轮次 %s 的接收凭证已过期：截止时间=%d ns，当前时间=%d ns。";
   public static final String EXCEPTION_INVALID_QUERY_ADMISSION_ISSUER_FOR_ATTEMPT_ARG_9D1C4E9C = "查询执行轮次 %s 的接收凭证签发节点进程不匹配。";
@@ -3209,7 +3230,13 @@ public final class DataNodeQueryMessages {
       "LoadTsFileAnalyzer: 当前 DataNode 为只读，将尝试转换为 tablet 后再插入。";
   public static final String LOAD_ANALYSIS_STAGE_ARG_ARG_TSFILES_HAVE_BEEN_ANALYZED_PROGRESS_ARG_PERCENT =
 
-      "加载 - 分析阶段：已分析 {}/{} 个 TsFile，进度：{}%";
+      "加载 - 分析阶段：已分析 {}/{} 个 TsFile，进度：{}%（{} MB/s，预计剩余 {}s）。";
+  public static final String LOG_LOAD_ANALYSIS_STAGE_ANALYZING_ARG_TSFILES_ARG_BYTES_IN_TOTAL_066251CF =
+      "加载 - 分析阶段：开始分析 {} 个 TsFile（共 {} 字节）。";
+  public static final String LOG_LOAD_ANALYSIS_STAGE_TSFILE_ARG_ARG_ARG_ANALYZED_IN_ARG_MS_PROGRESS_ARG_PERCENT_318700FB =
+      "加载 - 分析阶段：TsFile [{}/{}] {} 分析完成，耗时 {} ms，进度：{}%。";
+  public static final String LOG_LOAD_ANALYSIS_STAGE_FINISHED_ARG_TSFILES_ARG_BYTES_ANALYZED_IN_ARG_MS_ARG_MB_S_0DF2E133 =
+      "加载 - 分析阶段：分析完成，共 {} 个 TsFile（{} 字节），耗时 {} ms，平均 {} MB/s。";
   public static final String THE_FILE_ARG_IS_NOT_A_VALID_TSFILE_PLEASE_CHECK_THE_INPUT_FILE =
 
       "文件 {} 不是有效的 TsFile，请检查输入文件。";
@@ -3367,6 +3394,18 @@ public final class DataNodeQueryMessages {
       "LoadTsFileScheduler：加载 TsFile {} 期间检测到 Region 迁移，将转换为 insertion 以避免数据丢失。";
   public static final String LOAD_TSFILE_ARG_SUCCESSFULLY_LOAD_PROCESS_ARG_ARG =
       "成功加载 TsFile {}，加载进度 [{}/{}]";
+  public static final String LOG_LOAD_LOADING_STAGE_LOADING_ARG_TSFILES_ARG_BYTES_IN_TOTAL_0B0317B1 =
+      "加载 - 加载阶段：开始加载 {} 个 TsFile（共 {} 字节）。";
+  public static final String LOG_LOAD_LOADING_STAGE_ARG_ARG_TSFILES_HAVE_BEEN_LOADED_PROGRESS_ARG_ARG_MB_S_ETA_ARGS_5C0CACFE =
+      "加载 - 加载阶段：已加载 {}/{} 个 TsFile，进度：{}%（{} MB/s，预计剩余 {}s）。";
+  public static final String LOG_LOAD_LOADING_STAGE_TSFILE_ARG_ARG_ARG_LOADED_IN_ARG_MS_D207F667 =
+      "加载 - 加载阶段：TsFile [{}/{}] {} 加载完成，耗时 {} ms。";
+  public static final String LOG_LOAD_LOADING_STAGE_FINISHED_ARG_ARG_TSFILES_LOADED_IN_ARG_MS_ARG_MB_S_ARG_FAILED_9CBD7E37 =
+      "加载 - 加载阶段：加载完成，{}/{} 个 TsFile 已加载，耗时 {} ms，平均 {} MB/s，失败 {} 个。";
+  public static final String LOG_LOAD_LOADING_STAGE_FAILED_TSFILES_BY_REASON_ARG_40D0FAA8 =
+      "加载 - 加载阶段：失败的 TsFile 按原因分组：{}。";
+  public static final String LOG_REGION_MIGRATION_B31E0BF5 = "Region 迁移";
+  public static final String LOG_LOAD_FAILED_2F1CD0C3 = "加载失败";
   public static final String
       LOG_LOAD_BATCH_FINISHED_DELETING_ARG_SOURCE_TSFILES_AFTER_LOAD_3A9E4F5B =
           "LOAD 批次结束，加载完成后删除 {} 个源 TsFile";
@@ -5714,4 +5753,7 @@ public final class DataNodeQueryMessages {
 
   public static final String LOG_QUERYFAILED_QUERYID_ARG_SQL_ARG_249264E9 =
       "[QueryFailed] queryId: {}, SQL：{}";
+
+  public static final String EXCEPTION_ROWLIMIT_MUST_BE_POSITIVE_BUT_WAS_ARG_E10AF0CD =
+      "rowLimit 必须为正数，但实际值为：%d";
 }

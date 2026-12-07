@@ -78,6 +78,29 @@ public class RpcUtilsTest {
     Assert.assertEquals(
         "1970-01-01T07:59:59.999+08:00",
         RpcUtils.parseLongToDateWithPrecision(formatter, -1, zoneId, "ms"));
+
+    zoneId = ZoneId.of("-05:00");
+    Assert.assertEquals(
+        "2026-12-03T22:33:17.083-05:00",
+        RpcUtils.formatDatetime(RpcUtils.DEFAULT_TIME_FORMAT, "ms", 1796355197083L, zoneId));
+    Assert.assertEquals(
+        "2026-12-03T22:33:17.083",
+        RpcUtils.parseLongToDateWithPrecision(
+            DateTimeFormatter.ISO_LOCAL_DATE_TIME, 1796355197083L, zoneId, "ms"));
+    Assert.assertEquals(
+        "1969-12-31T18:59:30.000-05:00:30",
+        RpcUtils.formatDatetime("iso8601", "ms", 0, ZoneId.of("-05:00:30")));
+  }
+
+  @Test
+  public void customFormatEndingInHourAndMinuteKeepsFractionAtEnd() {
+    Assert.assertEquals(
+        "2026-12-04-11:33.083",
+        RpcUtils.parseLongToDateWithPrecision(
+            DateTimeFormatter.ofPattern("yyyy-MM-dd-HH:mm"),
+            1796355197083L,
+            ZoneId.of("Asia/Shanghai"),
+            "ms"));
   }
 
   @Test

@@ -27,12 +27,14 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.model.ShowLoadedM
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.model.ShowModelsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.DropSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.sys.AuthorStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.sys.ShowDeleteTimeSeriesProgressStatement;
 
 public class ExecuteStatementHandler {
   private ExecuteStatementHandler() {}
 
   public static boolean validateStatement(Statement statement) {
     return !(statement instanceof QueryStatement)
+        && !(statement instanceof ShowDeleteTimeSeriesProgressStatement)
         && !(statement instanceof ShowModelsStatement)
         && !(statement instanceof ShowAIDevicesStatement)
         && !(statement instanceof ShowLoadedModelsStatement)

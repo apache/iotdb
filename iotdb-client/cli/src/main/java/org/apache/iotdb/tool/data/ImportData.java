@@ -248,12 +248,16 @@ public class ImportData extends AbstractDataTool {
               Objects.toString(e.getMessage())));
       System.exit(Constants.CODE_ERROR);
     }
-    int resultCode = importFromTargetPathAsync();
+    int resultCode =
+        importFromTargetPathAsync(sqlDialectTree ? new ImportDataTree() : new ImportDataTable());
     System.exit(resultCode);
   }
 
   private static void parseSpecialParams(CommandLine commandLine) throws ArgsErrorException {
     timeZoneID = commandLine.getOptionValue(Constants.TIME_ZONE_ARGS);
+    if (!sqlDialectTree && Constants.CSV_SUFFIXS.equalsIgnoreCase(fileType)) {
+      zoneId = timeZoneID == null ? ZoneId.systemDefault() : ZoneId.of(timeZoneID);
+    }
     targetPath = commandLine.getOptionValue(Constants.FILE_ARGS);
     if (commandLine.getOptionValue(Constants.BATCH_POINT_SIZE_ARGS) != null) {
       batchPointSize =
@@ -460,14 +464,8 @@ public class ImportData extends AbstractDataTool {
     Constants.TYPE_INFER_KEY_DICT.put(key, Constants.TYPE_INFER_VALUE_DICT.get(value));
   }
 
-  private static int importFromTargetPathAsync() {
+  static int importFromTargetPathAsync(AbstractImportData importData) {
     try {
-      AbstractImportData importData;
-      if (sqlDialectTree) {
-        importData = new ImportDataTree();
-      } else {
-        importData = new ImportDataTable();
-      }
       importData.init();
       final File file = new File(targetPath);
       if (!file.isFile() && !file.isDirectory()) {
