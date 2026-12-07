@@ -105,7 +105,6 @@
         "org.javassist:javassist",
         "org.jline:jline",
         "org.jvnet.mimepull:mimepull",
-        "org.latencyutils:LatencyUtils",
         "org.ow2.asm:asm",
         "org.reactivestreams:reactive-streams",
         "org.slf4j:slf4j-api",
