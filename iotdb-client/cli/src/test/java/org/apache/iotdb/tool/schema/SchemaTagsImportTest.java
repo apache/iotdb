@@ -548,10 +548,13 @@ public class SchemaTagsImportTest {
         .when(pool)
         .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
 
-    runImport(
-        Constants.HEAD_COLUMNS_V2.stream().collect(Collectors.joining(","))
-            + "\nroot.sg.d.s1,a1,INT64,TS_2DIFF,SNAPPY,,\n"
-            + "root.sg.d.s2,a2,INT64,TS_2DIFF,SNAPPY,,\n");
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            runImport(
+                Constants.HEAD_COLUMNS_V2.stream().collect(Collectors.joining(","))
+                    + "\nroot.sg.d.s1,a1,INT64,TS_2DIFF,SNAPPY,,\n"
+                    + "root.sg.d.s2,a2,INT64,TS_2DIFF,SNAPPY,,\n"));
 
     String failed = readFailedFile();
     assertTrue(failed, failed.contains("root.sg.d.s1"));
@@ -686,17 +689,20 @@ public class SchemaTagsImportTest {
         .when(pool)
         .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
 
-    runImport(
-        sourceHeader
-            + "\nroot.sg.d.invalid,,NOPE,TS_2DIFF,SNAPPY,\""
-            + invalidAttributesCell.replace("\"", "\"\"")
-            + "\",\""
-            + invalidTagsCell.replace("\"", "\"\"")
-            + "\"\nroot.sg.d.rejected,,INT64,TS_2DIFF,SNAPPY,\""
-            + AbstractSchemaTool.toJsonCell(rejectedAttributes).replace("\"", "\"\"")
-            + "\",\""
-            + AbstractSchemaTool.toJsonCell(rejectedTags).replace("\"", "\"\"")
-            + "\"\n");
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            runImport(
+                sourceHeader
+                    + "\nroot.sg.d.invalid,,NOPE,TS_2DIFF,SNAPPY,\""
+                    + invalidAttributesCell.replace("\"", "\"\"")
+                    + "\",\""
+                    + invalidTagsCell.replace("\"", "\"\"")
+                    + "\"\nroot.sg.d.rejected,,INT64,TS_2DIFF,SNAPPY,\""
+                    + AbstractSchemaTool.toJsonCell(rejectedAttributes).replace("\"", "\"\"")
+                    + "\",\""
+                    + AbstractSchemaTool.toJsonCell(rejectedTags).replace("\"", "\"\"")
+                    + "\"\n"));
 
     File failedFile = singleFailedFile(temporaryFolder.getRoot());
     List<List<String>> rows = readRows(failedFile);
@@ -775,7 +781,8 @@ public class SchemaTagsImportTest {
                     + AbstractSchemaTool.toJsonCell(attributes).replace("\"", "\"\"")
                     + "\"\n"));
 
-    List<List<String>> rows = readRows(singleFailedFile(temporaryFolder.getRoot()));
+    File failedFile = singleFailedFile(temporaryFolder.getRoot());
+    List<List<String>> rows = readRows(failedFile);
     assertEquals(Constants.HEAD_COLUMNS_V2, rows.get(0));
     assertEquals(2, rows.size());
     assertEquals(
@@ -788,6 +795,36 @@ public class SchemaTagsImportTest {
             AbstractSchemaTool.toJsonCell(tags),
             AbstractSchemaTool.toJsonCell(attributes)),
         rows.get(1));
+
+    // Re-importing the generated file must create the series with the whole row.
+    SessionPool retryPool = mock(SessionPool.class);
+    List<List<Object>> createdCalls = new ArrayList<>();
+    doAnswer(
+            call -> {
+              List<Object> snapshot = new ArrayList<>();
+              for (Object argument : call.getArguments()) {
+                snapshot.add(
+                    argument instanceof List ? new ArrayList<>((List<?>) argument) : argument);
+              }
+              createdCalls.add(snapshot);
+              return null;
+            })
+        .when(retryPool)
+        .createAlignedTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+    ImportSchemaTree.sessionPool = retryPool;
+    ImportSchemaTree.failedFileDirectory =
+        temporaryFolder.newFolder("retry").getAbsolutePath() + File.separator;
+    new ImportSchemaTree().importSchemaFromCsvFile(failedFile);
+
+    assertEquals(1, createdCalls.size());
+    assertEquals("root.sg.d", createdCalls.get(0).get(0));
+    assertEquals(Arrays.asList("s1"), createdCalls.get(0).get(1));
+    assertEquals(Arrays.asList(TSDataType.INT64), createdCalls.get(0).get(2));
+    assertEquals(Arrays.asList(TSEncoding.TS_2DIFF), createdCalls.get(0).get(3));
+    assertEquals(Arrays.asList(CompressionType.SNAPPY), createdCalls.get(0).get(4));
+    assertEquals(Arrays.asList("alias1"), createdCalls.get(0).get(5));
+    assertEquals(Arrays.asList(tags), createdCalls.get(0).get(6));
+    assertEquals(Arrays.asList(attributes), createdCalls.get(0).get(7));
   }
 
   /**
@@ -1210,6 +1247,55 @@ public class SchemaTagsImportTest {
         directory.listFiles((dir, name) -> name.contains(".failed_") && name.endsWith(".csv"));
     assertTrue("failed chunks are expected in " + directory, chunks != null);
     return chunks;
+  }
+
+  /**
+   * A batch the server rejects must fail the run like the aligned path does: the rows go into the
+   * failed file, the remaining records of the file are still imported, and the exit status is an
+   * error instead of a success.
+   */
+  @Test
+  public void nonAlignedServerRejectionMarksTheImportAsFailedAndKeepsProcessing() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    ImportSchemaTree.batchPointSize = 1;
+    List<String> createdPaths = new ArrayList<>();
+    doAnswer(
+            call -> {
+              List<?> aliases = call.getArgument(7);
+              if (aliases != null && aliases.contains("bad.alias")) {
+                throw new StatementExecutionException("alias bad.alias is invalid");
+              }
+              for (Object path : (List<?>) call.getArgument(0)) {
+                createdPaths.add(String.valueOf(path));
+              }
+              return null;
+            })
+        .when(pool)
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+    File directory = temporaryFolder.newFolder("non-aligned-rejected");
+    File csv = new File(directory, "schema.csv");
+    Files.write(
+        csv.toPath(),
+        (String.join(",", Constants.HEAD_COLUMNS_V2)
+                + "\nroot.sg.d.s1,,INT64,TS_2DIFF,SNAPPY,,"
+                + "\nroot.sg.d.bad,bad.alias,INT64,TS_2DIFF,SNAPPY,,"
+                + "\nroot.sg.d.s2,,TEXT,PLAIN,LZ4,,\n")
+            .getBytes(StandardCharsets.UTF_8));
+    ImportSchemaTree.failedFileDirectory = directory.getAbsolutePath() + File.separator;
+
+    new ImportSchemaTree().importSchemaFromCsvFile(csv);
+
+    assertTrue("a server rejection must fail the command", AbstractSchemaTool.connectionFailed);
+    assertEquals(
+        "the records after the rejected batch are still created",
+        Arrays.asList("root.sg.d.s1", "root.sg.d.s2"),
+        createdPaths);
+    List<List<String>> rows = readRows(singleFailedFile(directory));
+    assertEquals(Constants.HEAD_COLUMNS_V2, rows.get(0));
+    assertEquals(2, rows.size());
+    assertEquals("root.sg.d.bad", rows.get(1).get(0));
+    assertEquals("bad.alias", rows.get(1).get(1));
   }
 
   /** The single failed-record file the tool generated in the directory. */

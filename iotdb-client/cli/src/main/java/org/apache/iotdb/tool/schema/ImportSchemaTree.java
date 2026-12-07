@@ -143,10 +143,12 @@ public class ImportSchemaTree extends AbstractImportSchema {
       }
       writeScheme(file.getName(), headerNames, records, failedFileBase);
       processSuccessFile();
-    } catch (ConnectionRetriesExhaustedException e) {
+    } catch (ImportFailedException e) {
       // The failed rows are already in the failed-record file; keep importing the remaining files
       // and let the entry point turn the flag into a non-zero exit status.
       connectionFailed = true;
+      // AbstractImportSchema prints its success line unless the run is marked as failed there too.
+      importFailed = true;
       ioTPrinter.println(
           String.format(
               CliMessages.MESSAGE_IMPORT_SCHEMA_FAIL_ARG_609A6D30, String.valueOf(e.getMessage())));
@@ -317,8 +319,10 @@ public class ImportSchemaTree extends AbstractImportSchema {
                   }
                 }
               } catch (Exception e) {
-                recordBatchFailure(
+                recordFailedBatch(
+                    connectionFailures,
                     failedRecords,
+                    e,
                     paths,
                     null,
                     dataTypes,
@@ -354,8 +358,10 @@ public class ImportSchemaTree extends AbstractImportSchema {
                   }
                 }
               } catch (Exception e) {
-                recordBatchFailure(
+                recordFailedBatch(
+                    connectionFailures,
                     failedRecords,
+                    e,
                     pathsWithAlias,
                     measurementAlias,
                     dataTypesWithAlias,
@@ -534,8 +540,17 @@ public class ImportSchemaTree extends AbstractImportSchema {
         }
       }
     } catch (Exception e) {
-      recordBatchFailure(
-          failedRecords, paths, null, dataTypes, encodings, compressors, tags, attributes);
+      recordFailedBatch(
+          connectionFailures,
+          failedRecords,
+          e,
+          paths,
+          null,
+          dataTypes,
+          encodings,
+          compressors,
+          tags,
+          attributes);
     }
     try {
       if (CollectionUtils.isNotEmpty(pathsWithAlias)) {
@@ -564,8 +579,10 @@ public class ImportSchemaTree extends AbstractImportSchema {
         }
       }
     } catch (Exception e) {
-      recordBatchFailure(
+      recordFailedBatch(
+          connectionFailures,
           failedRecords,
+          e,
           pathsWithAlias,
           measurementAlias,
           dataTypesWithAlias,
@@ -596,7 +613,7 @@ public class ImportSchemaTree extends AbstractImportSchema {
     if (connectionFailures.get() != null) {
       // The failed rows are already in the failed-record file; surface the error so that the
       // command exits with a non-zero status instead of reporting success.
-      throw new ConnectionRetriesExhaustedException(connectionFailures.get());
+      throw new ImportFailedException(connectionFailures.get());
     }
   }
 
@@ -678,6 +695,31 @@ public class ImportSchemaTree extends AbstractImportSchema {
         compressors,
         tagsList,
         attributesList);
+  }
+
+  /**
+   * Records a batch the importer could not create. A server rejection additionally marks the run as
+   * failed, so that the entry point exits non-zero instead of reporting a successful import, while
+   * the remaining records of the file are still processed.
+   */
+  private static void recordFailedBatch(
+      AtomicReference<String> connectionFailures,
+      List<List<Object>> failedRecords,
+      Exception e,
+      List<String> paths,
+      List<String> aliases,
+      List<TSDataType> dataTypes,
+      List<TSEncoding> encodings,
+      List<CompressionType> compressors,
+      List<Map<String, String>> tags,
+      List<Map<String, String>> attributes) {
+    if (e instanceof StatementExecutionException) {
+      String failure = Constants.INSERT_CSV_MEET_ERROR_MSG + e.getMessage();
+      connectionFailures.compareAndSet(null, failure);
+      ioTPrinter.println(failure);
+    }
+    recordBatchFailure(
+        failedRecords, paths, aliases, dataTypes, encodings, compressors, tags, attributes);
   }
 
   /** Records one canonical row per rejected record so the failed file can retry them. */
@@ -891,10 +933,11 @@ public class ImportSchemaTree extends AbstractImportSchema {
   }
 
   /**
-   * Raised by {@link #writeScheme} after the rows hit by exhausted connection retries are saved.
+   * Raised by {@link #writeScheme} once the rows it could not create are saved, i.e. after a server
+   * rejection or after a batch ran out of connection retries.
    */
-  static class ConnectionRetriesExhaustedException extends IllegalStateException {
-    ConnectionRetriesExhaustedException(String message) {
+  static class ImportFailedException extends IllegalStateException {
+    ImportFailedException(String message) {
       super(message);
     }
   }

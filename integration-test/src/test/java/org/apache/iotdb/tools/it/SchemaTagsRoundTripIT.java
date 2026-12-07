@@ -332,6 +332,57 @@ public class SchemaTagsRoundTripIT extends AbstractScriptIT {
   }
 
   /**
+   * A row the server rejects has to fail the CLI run while the rows around it are still imported,
+   * and the rejected row has to be kept in the generated retry file.
+   */
+  @Test
+  public void serverRejectedAliasIsIsolatedThroughCli() throws Exception {
+    String database = "root.rejected_alias";
+    try (ISession session = EnvFactory.getEnv().getSessionConnection()) {
+      session.createDatabase(database);
+    }
+    Map<String, Series> expected = new LinkedHashMap<>();
+    expected.put(
+        database + ".d1.s1",
+        new Series(Format.INT32_TS_2DIFF_SNAPPY, mapOf("room", "101"), NO_VALUES, null));
+    expected.put(
+        database + ".d2.s2",
+        new Series(Format.TEXT_DICTIONARY_SNAPPY, NO_VALUES, mapOf("note", "kept"), null));
+    Path csv = writeSchemaFile("rejected-alias.csv", expected, false);
+    // A dotted alias is not an identifier the server accepts, so the batch carrying it is rejected.
+    Files.writeString(
+        csv,
+        Files.readString(csv, StandardCharsets.UTF_8)
+            + database
+            + ".bad.s3,bad.alias,INT32,TS_2DIFF,SNAPPY,,\n",
+        StandardCharsets.UTF_8);
+    boolean windows = System.getProperty("os.name").toLowerCase().startsWith("windows");
+
+    List<String> rejectedOutput = importOutput(windows, csv, Constants.CODE_ERROR);
+    assertTrue(
+        "the run has to be reported as failed: " + rejectedOutput,
+        rejectedOutput
+            .get(rejectedOutput.size() - 1)
+            .contains(String.format(CliMessages.MESSAGE_IMPORT_SCHEMA_FAIL_ARG_609A6D30, "")));
+    assertFalse(
+        "a failed run must not claim success: " + rejectedOutput,
+        rejectedOutput.contains(Constants.IMPORT_COMPLETELY));
+
+    assertSchemaEquals(expected, readSchema(database));
+    try (CSVParser parser =
+        CSVParser.parse(failedFile(csv, 0).toFile(), StandardCharsets.UTF_8, CSVFormat.DEFAULT)) {
+      List<List<String>> failedRows =
+          parser.getRecords().stream()
+              .map(record -> record.stream().collect(Collectors.toList()))
+              .collect(Collectors.toList());
+      assertEquals(Constants.HEAD_COLUMNS_V2, failedRows.get(0));
+      assertEquals("only the rejected row is kept: " + failedRows, 2, failedRows.size());
+      assertEquals(database + ".bad.s3", failedRows.get(1).get(0));
+      assertEquals("bad.alias", failedRows.get(1).get(1));
+    }
+  }
+
+  /**
    * The failed-record file the import generates for a source file: {@code <stem>.failed_<i>.csv}.
    */
   private static Path failedFile(Path csv, int index) {
@@ -345,6 +396,11 @@ public class SchemaTagsRoundTripIT extends AbstractScriptIT {
    * print, which {@link #testOutput} cannot express.
    */
   private List<String> importOutput(boolean windows, Path csv) throws Exception {
+    return importOutput(windows, csv, 0);
+  }
+
+  private List<String> importOutput(boolean windows, Path csv, int expectedStatus)
+      throws Exception {
     ProcessBuilder builder = importProcessBuilder(windows, csv);
     builder.redirectErrorStream(true);
     Process process = builder.start();
@@ -356,7 +412,7 @@ public class SchemaTagsRoundTripIT extends AbstractScriptIT {
         output.add(line);
       }
     }
-    assertEquals(output.toString(), 0, process.waitFor());
+    assertEquals(output.toString(), expectedStatus, process.waitFor());
     return output;
   }
 
