@@ -25,7 +25,6 @@ import org.apache.iotdb.calc.plan.planner.memory.MemoryReservationManager;
 import org.apache.iotdb.commons.path.AlignedFullPath;
 import org.apache.iotdb.commons.path.IFullPath;
 import org.apache.iotdb.commons.path.NonAlignedFullPath;
-import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodeSchemaMessages;
 import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceContext;
 import org.apache.iotdb.db.queryengine.execution.fragment.QueryContext;
@@ -421,9 +420,7 @@ class AlignedResourceByPathUtils extends ResourceByPathUtils {
     timeTimeSeriesMetadata.setMeasurementId("");
     timeTimeSeriesMetadata.setTsDataType(TSDataType.VECTOR);
 
-    boolean useFakeStatistics =
-        !readOnlyMemChunk.isEmpty()
-            && IoTDBDescriptor.getInstance().getConfig().isStreamingQueryMemChunk();
+    boolean useFakeStatistics = !readOnlyMemChunk.isEmpty();
     long startTime = Long.MAX_VALUE;
     long endTime = Long.MIN_VALUE;
     Statistics<? extends Serializable> timeStatistics =
@@ -476,31 +473,13 @@ class AlignedResourceByPathUtils extends ResourceByPathUtils {
     for (ReadOnlyMemChunk memChunk : readOnlyMemChunk) {
       if (!memChunk.isEmpty()) {
         memChunk.sortTvLists();
-        if (useFakeStatistics) {
-          memChunk.initChunkMetaFromTVListsWithFakeStatistics();
-          startTime = Math.min(startTime, memChunk.getChunkMetaData().getStartTime());
-          endTime = Math.max(endTime, memChunk.getChunkMetaData().getEndTime());
-        } else {
-          memChunk.initChunkMetaFromTvLists(globalTimeFilter);
-        }
+        memChunk.initChunkMetaFromTVListsWithFakeStatistics();
+        startTime = Math.min(startTime, memChunk.getChunkMetaData().getStartTime());
+        endTime = Math.max(endTime, memChunk.getChunkMetaData().getEndTime());
         AbstractAlignedChunkMetadata alignedChunkMetadata =
             (AbstractAlignedChunkMetadata) memChunk.getChunkMetaData();
         isTable = isTable || (alignedChunkMetadata instanceof TableDeviceChunkMetadata);
         rewriteStatistics(alignedChunkMetadata, measurementMap);
-        if (!useFakeStatistics) {
-          timeStatistics.mergeStatistics(
-              alignedChunkMetadata.getTimeChunkMetadata().getStatistics());
-          for (int i = 0; i < valueTimeSeriesMetadataList.size(); i++) {
-            if (alignedChunkMetadata.getValueChunkMetadataList().get(i) != null) {
-              exist[i] = true;
-              valueTimeSeriesMetadataList
-                  .get(i)
-                  .getStatistics()
-                  .mergeStatistics(
-                      alignedChunkMetadata.getValueChunkMetadataList().get(i).getStatistics());
-            }
-          }
-        }
       }
     }
 
@@ -725,9 +704,7 @@ class MeasurementResourceByPathUtils extends ResourceByPathUtils {
       List<ReadOnlyMemChunk> readOnlyMemChunk,
       List<IChunkMetadata> chunkMetadataList,
       Filter globalTimeFilter) {
-    boolean useFakeStatistics =
-        !readOnlyMemChunk.isEmpty()
-            && IoTDBDescriptor.getInstance().getConfig().isStreamingQueryMemChunk();
+    boolean useFakeStatistics = !readOnlyMemChunk.isEmpty();
     TimeseriesMetadata timeSeriesMetadata = new TimeseriesMetadata();
     timeSeriesMetadata.setMeasurementId(fullPath.getMeasurementSchema().getMeasurementName());
     timeSeriesMetadata.setTsDataType(fullPath.getMeasurementSchema().getType());
@@ -781,14 +758,9 @@ class MeasurementResourceByPathUtils extends ResourceByPathUtils {
           memChunk.setChunkMetadata(rewritedChunkMetadata);
           memChunk.getChunkMetaData().setDataTypeModifiedAndCannotUseStatistics(true);
         }
-        if (useFakeStatistics) {
-          memChunk.initChunkMetaFromTVListsWithFakeStatistics();
-          startTime = Math.min(startTime, memChunk.getChunkMetaData().getStartTime());
-          endTime = Math.max(endTime, memChunk.getChunkMetaData().getEndTime());
-        } else {
-          memChunk.initChunkMetaFromTvLists(globalTimeFilter);
-          seriesStatistics.mergeStatistics(memChunk.getChunkMetaData().getStatistics());
-        }
+        memChunk.initChunkMetaFromTVListsWithFakeStatistics();
+        startTime = Math.min(startTime, memChunk.getChunkMetaData().getStartTime());
+        endTime = Math.max(endTime, memChunk.getChunkMetaData().getEndTime());
       }
     }
     if (useFakeStatistics) {

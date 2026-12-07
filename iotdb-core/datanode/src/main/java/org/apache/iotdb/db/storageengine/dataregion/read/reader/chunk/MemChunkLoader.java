@@ -19,8 +19,8 @@
 
 package org.apache.iotdb.db.storageengine.dataregion.read.reader.chunk;
 
+import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.queryengine.execution.fragment.QueryContext;
-import org.apache.iotdb.db.queryengine.metric.SeriesScanCostMetricSet;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.ReadOnlyMemChunk;
 
 import org.apache.tsfile.file.metadata.ChunkMetadata;
@@ -30,31 +30,21 @@ import org.apache.tsfile.read.controller.IChunkLoader;
 import org.apache.tsfile.read.filter.basic.Filter;
 import org.apache.tsfile.read.reader.IChunkReader;
 
-import static org.apache.iotdb.db.queryengine.metric.SeriesScanCostMetricSet.INIT_CHUNK_READER_NONALIGNED_MEM;
-
 /** To read one chunk from memory, and only used in iotdb server module. */
 public class MemChunkLoader implements IChunkLoader {
   protected final QueryContext context;
   protected final ReadOnlyMemChunk chunk;
-  protected final boolean streamingQueryMemChunk;
-
-  protected static final SeriesScanCostMetricSet SERIES_SCAN_COST_METRIC_SET =
-      SeriesScanCostMetricSet.getInstance();
 
   public MemChunkLoader(QueryContext context, ReadOnlyMemChunk chunk) {
-    this(context, chunk, false);
-  }
-
-  public MemChunkLoader(
-      QueryContext context, ReadOnlyMemChunk chunk, boolean streamingQueryMemChunk) {
     this.context = context;
     this.chunk = chunk;
-    this.streamingQueryMemChunk = streamingQueryMemChunk;
   }
 
   @Override
   public Chunk loadChunk(ChunkMetadata chunkMetaData) {
-    throw new UnsupportedOperationException();
+    throw new UnsupportedOperationException(
+        StorageEngineMessages
+            .EXCEPTION_MEMCHUNKLOADER_DOES_NOT_SUPPORT_LOADCHUNK_READ_IN_MEMORY_CHUNKS_VIA_GETREADONLYMEMCHUNK_302B44CB);
   }
 
   @Override
@@ -64,22 +54,12 @@ public class MemChunkLoader implements IChunkLoader {
 
   @Override
   public IChunkReader getChunkReader(IChunkMetadata chunkMetaData, Filter globalTimeFilter) {
-    long startTime = System.nanoTime();
-    try {
-      return new MemChunkReader(chunk, globalTimeFilter);
-    } finally {
-      long duration = System.nanoTime() - startTime;
-      context.getQueryStatistics().getConstructNonAlignedChunkReadersMemCount().getAndAdd(1);
-      context.getQueryStatistics().getConstructNonAlignedChunkReadersMemTime().getAndAdd(duration);
-      SERIES_SCAN_COST_METRIC_SET.recordSeriesScanCost(INIT_CHUNK_READER_NONALIGNED_MEM, duration);
-    }
+    throw new UnsupportedOperationException(
+        StorageEngineMessages
+            .EXCEPTION_MEMCHUNKLOADER_DOES_NOT_SUPPORT_GETCHUNKREADER_READ_IN_MEMORY_CHUNKS_VIA_GETREADONLYMEMCHUNK_STREAMING_PATH_21963BCC);
   }
 
   public ReadOnlyMemChunk getReadOnlyMemChunk() {
     return chunk;
-  }
-
-  public boolean isStreamingQueryMemChunk() {
-    return streamingQueryMemChunk;
   }
 }

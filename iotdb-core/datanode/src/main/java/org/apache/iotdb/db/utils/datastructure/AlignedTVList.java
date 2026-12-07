@@ -2114,6 +2114,8 @@ public abstract class AlignedTVList extends TVList {
 
     // remember the selected index of last not-null value for each column during prepareNext phase
     private final int[] selectedIndices;
+    // remember whether each column of the prepared row is deleted by valueColumnsDeletionList
+    private final boolean[] deletedColumns;
     private boolean findValidRow;
     private boolean lastRowComplete = false;
 
@@ -2161,6 +2163,8 @@ public abstract class AlignedTVList extends TVList {
                           Type.fromTsDataType(dataType)))
               .collect(Collectors.toList());
       this.selectedIndices = new int[dataTypeList.size()];
+      this.deletedColumns =
+          valueColumnsDeletionList == null ? null : new boolean[dataTypeList.size()];
       timeDeleteCursor[0] =
           (timeColumnDeletion == null || scanOrder.isAscending())
               ? 0
@@ -2173,6 +2177,28 @@ public abstract class AlignedTVList extends TVList {
                 ? 0
                 : (valueColumnDeletions.size() - 1);
         valueColumnDeleteCursor.add(new int[] {cursor});
+      }
+    }
+
+    /**
+     * Rewinds this iterator to the start of its scan order, restoring both the time-column and
+     * per-value-column deletion cursors. Retained as part of the reusable {@link TVListIterator}
+     * API for multi-pass consumers and tests.
+     */
+    @Override
+    public void reset() {
+      super.reset();
+      timeDeleteCursor[0] =
+          (timeColumnDeletion == null || scanOrder.isAscending())
+              ? 0
+              : (timeColumnDeletion.size() - 1);
+      for (int i = 0; i < valueColumnDeleteCursor.size(); i++) {
+        List<TimeRange> valueColumnDeletions =
+            valueColumnsDeletionList == null ? null : valueColumnsDeletionList.get(i);
+        valueColumnDeleteCursor.get(i)[0] =
+            (valueColumnDeletions == null || scanOrder.isAscending())
+                ? 0
+                : (valueColumnDeletions.size() - 1);
       }
     }
 
@@ -2248,23 +2274,25 @@ public abstract class AlignedTVList extends TVList {
         // valueColumnsDeletionList is set when AlignedTVList iterator is created by
         // MemPointIterator.single method. Otherwise, it is checked by
         // MergeSortMultiAlignedTVListIterator or OrderedMultiAlignedTVListIterator.
-        if (ignoreAllNullRows) {
-          BitMap bitMap = null;
+        if (valueColumnsDeletionList != null || ignoreAllNullRows) {
+          boolean hasNonNull = false;
           time = getTime(getScanOrderIndex(index));
           for (int columnIndex = 0; columnIndex < dataTypeList.size(); columnIndex++) {
-            if (selectedIndices[columnIndex] == -1
-                || (valueColumnsDeletionList != null
+            boolean isDeleted =
+                valueColumnsDeletionList != null
                     && isPointDeleted(
                         time,
                         valueColumnsDeletionList.get(columnIndex),
                         valueColumnDeleteCursor.get(columnIndex),
-                        scanOrder))) {
-              bitMap =
-                  bitMap == null ? BitMap.createBitMapDynamically(dataTypeList.size()) : bitMap;
-              bitMap.mark(columnIndex);
+                        scanOrder);
+            if (deletedColumns != null) {
+              deletedColumns[columnIndex] = isDeleted;
+            }
+            if (selectedIndices[columnIndex] != -1 && !isDeleted) {
+              hasNonNull = true;
             }
           }
-          if (bitMap != null && bitMap.isAllMarked()) {
+          if (ignoreAllNullRows && !dataTypeList.isEmpty() && !hasNonNull) {
             findValidRow = false;
             index++;
             continue;
@@ -2295,7 +2323,10 @@ public abstract class AlignedTVList extends TVList {
       TsPrimitiveType[] vector = new TsPrimitiveType[dataTypeList.size()];
       boolean complete = true;
       for (int columnIndex = 0; columnIndex < dataTypeList.size(); columnIndex++) {
-        TsPrimitiveType val = getPrimitiveTypeObject(selectedIndices[columnIndex], columnIndex);
+        TsPrimitiveType val =
+            (deletedColumns != null && deletedColumns[columnIndex])
+                ? null
+                : getPrimitiveTypeObject(selectedIndices[columnIndex], columnIndex);
         vector[columnIndex] = val;
         if (complete
             && (val == null
@@ -2320,12 +2351,15 @@ public abstract class AlignedTVList extends TVList {
 
     @Override
     public TimeValuePair currentTimeValuePair() {
-      if (!hasCurrent()) {
+      if (!hasNextTimeValuePair()) {
         return null;
       }
       TsPrimitiveType[] vector = new TsPrimitiveType[dataTypeList.size()];
       for (int columnIndex = 0; columnIndex < dataTypeList.size(); columnIndex++) {
-        vector[columnIndex] = getPrimitiveTypeObject(selectedIndices[columnIndex], columnIndex);
+        vector[columnIndex] =
+            (deletedColumns != null && deletedColumns[columnIndex])
+                ? null
+                : getPrimitiveTypeObject(selectedIndices[columnIndex], columnIndex);
       }
       return new TimeValuePair(
           getTime(getScanOrderIndex(index)),
@@ -2417,7 +2451,11 @@ public abstract class AlignedTVList extends TVList {
       LazyBitMap timeInvalidInfo = null;
       LazyBitMap timeDuplicatedInfo = null;
 
-      int[] deleteCursor = {0};
+      int[] deleteCursor = {
+        (timeColumnDeletion == null || scanOrder.isAscending())
+            ? 0
+            : (timeColumnDeletion.size() - 1)
+      };
       int startIndex = index;
 
       boolean isVerbose = this.getQueryContext().isVerbose();
@@ -2473,7 +2511,16 @@ public abstract class AlignedTVList extends TVList {
       for (int columnIndex = 0; columnIndex < columnCount; columnIndex++) {
         int validColumnIndex = columnIndexList.get(columnIndex);
 
-        deleteCursor = new int[] {0};
+        List<TimeRange> valueColumnDeletions =
+            Objects.isNull(valueColumnsDeletionList)
+                ? null
+                : valueColumnsDeletionList.get(columnIndex);
+        deleteCursor =
+            new int[] {
+              (valueColumnDeletions == null || scanOrder.isAscending())
+                  ? 0
+                  : (valueColumnDeletions.size() - 1)
+            };
         // Pair of Time and Index
         Pair<Long, Integer> lastValidPointIndexForTimeDupCheck = null;
         if (Objects.nonNull(timeDuplicatedInfo)) {
@@ -2589,7 +2636,6 @@ public abstract class AlignedTVList extends TVList {
       } else {
         tsBlock = paginationController.applyTsBlock(tsBlock);
       }
-      addTsBlock(tsBlock);
 
       probeNext = false;
       return tsBlock;
