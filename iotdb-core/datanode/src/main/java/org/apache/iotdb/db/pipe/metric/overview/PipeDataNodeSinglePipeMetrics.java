@@ -354,15 +354,6 @@ public class PipeDataNodeSinglePipeMetrics implements IMetricSet {
     }
   }
 
-  public void deregister(final IoTDBDataRegionSource extractor) {
-    final String pipeID = generatePipeID(extractor.getPipeName(), extractor.getCreationTime());
-    final PipeDataNodeRemainingEventAndTimeOperator operator =
-        remainingEventAndTimeOperatorMap.get(pipeID);
-    if (Objects.nonNull(operator)) {
-      operator.deregister(extractor);
-    }
-  }
-
   public void increaseInsertNodeEventCount(final String pipeName, final long creationTime) {
     final PipeDataNodeRemainingEventAndTimeOperator operator =
         getOrCreateOperatorIfPipeAlive(pipeName, creationTime);
