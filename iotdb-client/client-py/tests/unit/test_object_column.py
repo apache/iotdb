@@ -151,6 +151,20 @@ def test_numpy_tablet_object_with_marked_null():
     )
 
 
+def test_numpy_tablet_overwrites_marked_null_object():
+    tablet = NumpyTablet(
+        "t", ["obj"], [TSDataType.OBJECT], [np.array([None, None])], np.array([1, 2])
+    )
+    tablet.mark_none_value(0, 0)
+    tablet.mark_none_value(0, 1)
+    tablet.add_value_object(1, 0, True, 0, b"x")
+
+    request = Session("localhost", 6667).gen_insert_relational_tablet_req(tablet)
+    assert request is not None
+    assert request.measurements == ["obj"]
+    assert request.values == struct.pack(">ii?q1s?B", 0, 10, True, 0, b"x", True, 1)
+
+
 def test_numpy_tablet_object_with_fixed_width_array():
     tablet = NumpyTablet(
         "t", ["obj"], [TSDataType.OBJECT], [np.array([b""], dtype="S1")], np.array([1])

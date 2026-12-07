@@ -139,6 +139,8 @@ class NumpyTablet(object):
         self.__values[column_index][row_index] = encode_object_cell(
             is_eof, offset, content
         )
+        if self.bitmaps is not None and self.bitmaps[column_index] is not None:
+            self.bitmaps[column_index].unmark(row_index)
 
     @staticmethod
     def _copy_blob_column(column):
