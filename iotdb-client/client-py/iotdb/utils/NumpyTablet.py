@@ -17,6 +17,7 @@
 #
 
 import struct
+from copy import deepcopy
 
 import numpy as np
 from numpy import ndarray
@@ -79,13 +80,19 @@ class NumpyTablet(object):
             )
 
         values = list(values)
-        if not self.check_sorted(timestamps):
+        timestamps_sorted = self.check_sorted(timestamps)
+        if not timestamps_sorted:
             index = timestamps.argsort()
             timestamps = timestamps[index]
             for i in range(len(values)):
                 values[i] = values[i][index]
             if bitmaps is not None:
                 bitmaps = [self._sort_bitmap(bitmap, index) for bitmap in bitmaps]
+        elif bitmaps is not None and TSDataType.OBJECT in data_types:
+            bitmaps = [
+                deepcopy(bitmap) if data_type == TSDataType.OBJECT else bitmap
+                for data_type, bitmap in zip(data_types, bitmaps)
+            ]
 
         if timestamps.dtype != TSDataType.INT64.np_dtype():
             timestamps = timestamps.astype(TSDataType.INT64.np_dtype())
@@ -98,7 +105,9 @@ class NumpyTablet(object):
                 and column.dtype.names is None
             ):
                 values[i] = self._copy_blob_column(column)
-            elif column.dtype != dtype:
+            elif column.dtype != dtype or (
+                data_type == TSDataType.OBJECT and timestamps_sorted
+            ):
                 values[i] = column.astype(dtype)
 
         self.__values = values

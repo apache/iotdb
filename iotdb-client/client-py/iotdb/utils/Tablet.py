@@ -84,6 +84,8 @@ class Tablet(object):
         else:
             self.__values = values
             self.__timestamps = timestamps
+        if TSDataType.OBJECT in data_types:
+            self.__values = [list(row) for row in self.__values]
 
         self.__insert_target_name = insert_target_name
         self.__measurements = column_names

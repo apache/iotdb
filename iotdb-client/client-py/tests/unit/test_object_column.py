@@ -30,6 +30,7 @@ from iotdb.tsfile.utils.tsblock_serde import (
     read_binary_column,
     read_run_length_column,
 )
+from iotdb.utils.BitMap import BitMap
 from iotdb.utils.Field import Field
 from iotdb.utils.IoTDBConstants import TSDataType
 from iotdb.utils.NumpyTablet import NumpyTablet
@@ -90,6 +91,35 @@ def test_tablet_add_value_object_and_pack():
         0,
         b"payload-bytes",
     )
+
+
+def test_tablet_object_write_isolated_from_shared_rows():
+    rows = [[None]]
+    first = Tablet("t", ["obj"], [TSDataType.OBJECT], rows, [1])
+    second = Tablet("t", ["obj"], [TSDataType.OBJECT], rows, [1])
+    original = second.get_binary_values()
+
+    first.add_value_object(0, 0, True, 0, b"x")
+
+    assert rows == [[None]]
+    assert second.get_binary_values() == original
+    assert first.get_binary_values() == struct.pack(">i?q1s", 10, True, 0, b"x")
+
+
+def test_numpy_tablet_object_write_isolated_from_shared_column_and_bitmap():
+    column = np.array([None], dtype=object)
+    bitmap = BitMap(1)
+    bitmap.mark(0)
+    args = ("t", ["obj"], [TSDataType.OBJECT], [column], np.array([1]), [bitmap])
+    first, second = NumpyTablet(*args), NumpyTablet(*args)
+    original = second.get_binary_values()
+
+    first.add_value_object(0, 0, True, 0, b"x")
+
+    assert column[0] is None
+    assert bitmap.is_marked(0)
+    assert second.get_binary_values() == original
+    assert first.get_binary_values() == struct.pack(">i?q1s?", 10, True, 0, b"x", False)
 
 
 def test_tablet_add_value_object_wrong_column():
