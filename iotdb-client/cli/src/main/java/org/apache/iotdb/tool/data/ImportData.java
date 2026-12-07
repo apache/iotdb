@@ -513,7 +513,7 @@ public class ImportData extends AbstractDataTool {
 
       File file = new File(targetPath);
       if (file.isFile()) {
-        if (file.getName().endsWith(Constants.SQL_SUFFIXS)) {
+        if (file.getName().endsWith("." + Constants.SQL_SUFFIXS)) {
           sqlImportSucceeded = importFromSqlFile(session, file);
         } else {
           importFromSingleFile(session, file);
@@ -526,7 +526,7 @@ public class ImportData extends AbstractDataTool {
 
         for (File subFile : files) {
           if (subFile.isFile()) {
-            if (subFile.getName().endsWith(Constants.SQL_SUFFIXS)) {
+            if (subFile.getName().endsWith("." + Constants.SQL_SUFFIXS)) {
               if (!importFromSqlFile(session, subFile)) {
                 sqlImportSucceeded = false;
               }
@@ -615,6 +615,9 @@ public class ImportData extends AbstractDataTool {
     try (BufferedReader br = new BufferedReader(new FileReader(file.getAbsolutePath()))) {
       String sql;
       while ((sql = br.readLine()) != null) {
+        if (sql.isBlank()) {
+          continue;
+        }
         try {
           session.executeNonQueryStatement(sql);
         } catch (IoTDBConnectionException | StatementExecutionException e) {

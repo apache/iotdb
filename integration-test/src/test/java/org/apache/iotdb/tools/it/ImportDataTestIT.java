@@ -46,6 +46,7 @@ import static org.apache.iotdb.db.it.utils.TestUtils.resultSetEqualTest;
 import static org.apache.iotdb.tool.common.Constants.CODE_ERROR;
 import static org.apache.iotdb.tool.common.Constants.CODE_OK;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 
 @RunWith(IoTDBTestRunner.class)
@@ -102,6 +103,49 @@ public class ImportDataTestIT extends AbstractScriptIT {
         "SELECT s FROM root.sync_import.d ORDER BY TIME",
         "Time,root.sync_import.d.s,",
         new String[] {"1,11,", "2,22,", "3,33,"});
+  }
+
+  @Test
+  public void testSynchronousSqlImportSkipsBlankLines() throws Exception {
+    Path schema = folder.newFile("blank-lines-schema.sql").toPath();
+    Files.writeString(schema, "CREATE TIMESERIES root.sync_import_blank.d.s WITH DATATYPE=INT32");
+    assertEquals(CODE_OK, importPath(schema));
+
+    Path sql = folder.newFile("blank-lines.sql").toPath();
+    Files.writeString(
+        sql,
+        "INSERT INTO root.sync_import_blank.d(time,s) VALUES (1,11)\n\n"
+            + "INSERT INTO root.sync_import_blank.d(time,s) VALUES (2,22)\n");
+    assertEquals(CODE_OK, importPath(sql));
+    resultSetEqualTest(
+        "SELECT s FROM root.sync_import_blank.d ORDER BY TIME",
+        "Time,root.sync_import_blank.d.s,",
+        new String[] {"1,11,", "2,22,"});
+  }
+
+  @Test
+  public void testSynchronousSqlImportRequiresSqlExtension() throws Exception {
+    Path schema = folder.newFile("extension-schema.sql").toPath();
+    Files.writeString(
+        schema, "CREATE TIMESERIES root.sync_import_extension.d.s WITH DATATYPE=INT32");
+    assertEquals(CODE_OK, importPath(schema));
+
+    Path nonSqlFile = folder.newFile("notes.nosql").toPath();
+    Files.writeString(nonSqlFile, "INVALID SQL\n");
+    assertEquals(CODE_OK, importPath(nonSqlFile));
+    assertFalse(Files.exists(nonSqlFile.resolveSibling("notes.nosql.failed")));
+
+    Path directory = folder.newFolder("extension-directory").toPath();
+    Files.writeString(
+        directory.resolve("valid.sql"),
+        "INSERT INTO root.sync_import_extension.d(time,s) VALUES (1,11)\n");
+    Files.writeString(directory.resolve("notes.nosql"), "INVALID SQL\n");
+    assertEquals(CODE_OK, importPath(directory));
+    assertFalse(Files.exists(directory.resolve("notes.nosql.failed")));
+    resultSetEqualTest(
+        "SELECT s FROM root.sync_import_extension.d ORDER BY TIME",
+        "Time,root.sync_import_extension.d.s,",
+        new String[] {"1,11,"});
   }
 
   @Test
