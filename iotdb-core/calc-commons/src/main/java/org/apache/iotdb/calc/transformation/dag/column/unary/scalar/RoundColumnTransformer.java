@@ -67,8 +67,8 @@ public class RoundColumnTransformer extends BinaryColumnTransformer {
   private void transform(
       Type sourceType, Column leftColumn, Column rightColumn, ColumnBuilder builder, int i) {
     int places = rightTransformer.getType().getInt(rightColumn, i);
-    double scale = Math.pow(10, places);
-    builder.writeDouble(Math.rint(sourceType.getDouble(leftColumn, i) * scale) / scale);
+    builder.writeDouble(
+        RoundFunctionColumnTransformer.round(sourceType.getDouble(leftColumn, i), places));
   }
 
   @Override

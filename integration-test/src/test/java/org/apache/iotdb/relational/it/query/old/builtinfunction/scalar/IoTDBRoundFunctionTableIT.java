@@ -305,6 +305,19 @@ public class IoTDBRoundFunctionTableIT extends IoTDBDiffFunctionTableBase {
         "select time, round(s4, -1) from table1", expectedHeader, intRetArray, DATABASE_NAME);
   }
 
+  // Verifies ROUND returns finite, unshifted values when 10^places overflows, underflows, or is
+  // inexact, for literal and column places.
+  @Test
+  public void testRoundWithLargePlaces() {
+    String[] expectedHeader = new String[] {"_col0", "_col1", "_col2", "_col3", "_col4", "_col5"};
+    String[] retArray = new String[] {"1.0E300,123.456,0.0,295.197,0.11234,0.11234,"};
+    tableResultSetEqualTest(
+        "select round(1.0E300, 10), round(123.456, 400), round(123.456, -400), round(295.197, 18), round(s3, 400), round(s3, s1 * 200) from table1 where time = 1",
+        expectedHeader,
+        retArray,
+        DATABASE_NAME);
+  }
+
   // Verifies ROUND rejects boolean, string, and timestamp inputs.
   @Test
   public void testRoundBooleanAndText() {
