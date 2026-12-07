@@ -46,6 +46,7 @@ import static org.apache.iotdb.db.it.utils.TestUtils.resultSetEqualTest;
 import static org.apache.iotdb.tool.common.Constants.CODE_ERROR;
 import static org.apache.iotdb.tool.common.Constants.CODE_OK;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 
 @RunWith(IoTDBTestRunner.class)
 @Category({LocalStandaloneIT.class, ClusterIT.class})
@@ -101,6 +102,29 @@ public class ImportDataTestIT extends AbstractScriptIT {
         "SELECT s FROM root.sync_import.d ORDER BY TIME",
         "Time,root.sync_import.d.s,",
         new String[] {"1,11,", "2,22,", "3,33,"});
+  }
+
+  @Test
+  public void testDirectoryImportRetainsFailureAfterSuccessfulFile() throws Exception {
+    Path directory = folder.newFolder("mixed-status").toPath();
+    String alter = "ALTER TIMESERIES root.sync_import_order.d.s UPSERT TAGS('unit'='flag')";
+    // The first ALTER fails until the first INSERT creates the series, whichever file runs first.
+    for (int time = 1; time <= 2; time++) {
+      Files.write(
+          directory.resolve(time + ".sql"),
+          List.of(
+              alter, "INSERT INTO root.sync_import_order.d(time,s) VALUES (" + time + ",true)"));
+    }
+
+    assertEquals(CODE_ERROR, importPath(directory));
+    assertNotEquals(
+        "Exactly one file should have a rejected statement",
+        Files.exists(directory.resolve("1.sql.failed")),
+        Files.exists(directory.resolve("2.sql.failed")));
+    resultSetEqualTest(
+        "SELECT s FROM root.sync_import_order.d ORDER BY TIME",
+        "Time,root.sync_import_order.d.s,",
+        new String[] {"1,true,", "2,true,"});
   }
 
   private static int importPath(Path path) throws IoTDBConnectionException {
