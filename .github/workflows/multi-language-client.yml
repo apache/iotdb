@@ -124,15 +124,8 @@ jobs:
         with:
           distribution: corretto
           java-version: 17
-      - name: Cache pinned Maven (Windows)
-        if: runner.os == 'Windows'
-        id: windows-maven
-        uses: actions/cache@v5
-        with:
-          path: ${{ runner.temp }}/apache-maven-${{ env.WINDOWS_MAVEN_VERSION }}
-          key: windows-cpp-maven-${{ runner.arch }}-${{ env.WINDOWS_MAVEN_VERSION }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
       - name: Download pinned Maven (Windows)
-        if: runner.os == 'Windows' && steps.windows-maven.outputs.cache-hit != 'true'
+        if: runner.os == 'Windows'
         shell: pwsh
         env:
           # SHA-512 published by the Apache Maven release archive.
