@@ -156,11 +156,20 @@ public class IoTDBAuthIT {
         statement.execute("DROP ROLE " + role);
       }
 
-      List<String> databases = TestUtils.showUserDatabasesWithRetry(statement, false);
-      for (String database : databases) {
-        TestUtils.deleteDatabaseWithRetry(statement, database);
+      List<String> databases = new ArrayList<>();
+      try (ResultSet resultSet = statement.executeQuery("SHOW DATABASES")) {
+        while (resultSet.next()) {
+          String database = resultSet.getString(1);
+          if (database != null
+              && !database.startsWith("root.__")
+              && !database.startsWith("information_schema")) {
+            databases.add(database);
+          }
+        }
       }
-      TestUtils.waitForDatabasesAbsent(statement, databases);
+      for (String database : databases) {
+        statement.execute("DELETE DATABASE " + database);
+      }
 
       List<String> timeseries = new ArrayList<>();
       try (ResultSet resultSet = statement.executeQuery("SHOW TIMESERIES root.**")) {

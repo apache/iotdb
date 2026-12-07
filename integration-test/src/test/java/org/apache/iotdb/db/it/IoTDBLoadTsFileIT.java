@@ -214,8 +214,11 @@ public class IoTDBLoadTsFileIT {
 
   private void deleteDatabaseIfExists(final Statement statement, final String database)
       throws SQLException {
-    TestUtils.deleteDatabaseWithRetry(statement, database);
-    TestUtils.waitForDatabasesAbsent(statement, Collections.singletonList(database));
+    try (final ResultSet resultSet = statement.executeQuery("show databases " + database)) {
+      if (resultSet.next()) {
+        statement.execute("delete database " + database);
+      }
+    }
   }
 
   private boolean deleteDir() {
@@ -361,7 +364,7 @@ public class IoTDBLoadTsFileIT {
               Files.readAllBytes(entry.getKey().toPath()));
         }
       } finally {
-        deleteDatabaseIfExists(statement, database);
+        statement.execute("delete database " + database);
       }
     }
   }
