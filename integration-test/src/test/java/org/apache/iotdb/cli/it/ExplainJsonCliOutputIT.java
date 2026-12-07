@@ -34,8 +34,10 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -81,6 +83,45 @@ public class ExplainJsonCliOutputIT extends AbstractScriptIT {
     } else {
       testOnUnix();
     }
+  }
+
+  @Test
+  public void testServerMessageIsAppendedToSuccessMessage() throws Exception {
+    String tableDatabase = "test_cli_server_message_table";
+    String tableSetupSql =
+        "CREATE DATABASE IF NOT EXISTS "
+            + tableDatabase
+            + "; USE "
+            + tableDatabase
+            + "; CREATE TABLE IF NOT EXISTS drop_column_table(id STRING TAG, v FLOAT FIELD);"
+            + " CREATE TABLE IF NOT EXISTS drop_table_table(id STRING TAG, v FLOAT FIELD)";
+    assertSuccessfulCliCommand("table", tableSetupSql);
+
+    assertAsyncServerMessage(
+        "table",
+        "ALTER TABLE " + tableDatabase + ".drop_column_table DROP COLUMN v",
+        "Column deletion",
+        "Query information_schema.drop_table_column_procedures to check its progress.");
+    assertAsyncServerMessage(
+        "table",
+        "DROP TABLE " + tableDatabase + ".drop_table_table",
+        "Table deletion",
+        "Query information_schema.drop_table_procedures to check its progress.");
+
+    String treeDatabase = "root.test_cli_server_message_tree";
+    String treeSetupSql =
+        "CREATE DATABASE IF NOT EXISTS "
+            + treeDatabase
+            + "; CREATE TIMESERIES "
+            + treeDatabase
+            + ".device.s1 WITH DATATYPE=INT64, ENCODING=PLAIN";
+    assertSuccessfulCliCommand("tree", treeSetupSql);
+
+    assertAsyncServerMessage(
+        "tree",
+        "DELETE TIMESERIES " + treeDatabase + ".device.s1",
+        "Timeseries deletion",
+        "Use SHOW DELETE TIMESERIES PROGRESS to check its progress.");
   }
 
   @Override
@@ -341,5 +382,71 @@ public class ExplainJsonCliOutputIT extends AbstractScriptIT {
       }
     }
     assertEquals("Process exit code should be 0. Full output:\n" + fullOutput, 0, p.exitValue());
+  }
+
+  private void assertSuccessfulCliCommand(String sqlDialect, String sql) throws IOException {
+    ProcessBuilder builder = createCliCommandBuilder(sqlDialect, sql);
+    builder.environment().put("IOTDB_HOME", homePath);
+    testOutput(builder, new String[] {"Msg: The statement is executed successfully."}, 0);
+  }
+
+  private void assertAsyncServerMessage(
+      String sqlDialect, String sql, String taskName, String progressMessage) throws Exception {
+    ProcessBuilder builder = createCliCommandBuilder(sqlDialect, sql);
+    builder.environment().put("IOTDB_HOME", homePath);
+    builder.redirectErrorStream(true);
+    Process process = builder.start();
+    String output;
+    try (var inputStream = process.getInputStream()) {
+      output = new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
+    }
+
+    assertEquals("CLI command failed. Full output:\n" + output, 0, process.waitFor());
+
+    String successAndTaskPrefix =
+        "Msg: The statement is executed successfully. " + taskName + " task ";
+    String taskSuffix = " has been submitted for asynchronous execution. " + progressMessage;
+    Pattern expectedOutputLine =
+        Pattern.compile(
+            "(?m)^"
+                + Pattern.quote(successAndTaskPrefix)
+                + "\\d+"
+                + Pattern.quote(taskSuffix)
+                + "$");
+    assertTrue(
+        "Expected the success and asynchronous status messages on one line. Full output:\n"
+            + output,
+        expectedOutputLine.matcher(output.replace("\r", "")).find());
+  }
+
+  private ProcessBuilder createCliCommandBuilder(String sqlDialect, String sql) {
+    if (System.getProperty("os.name").toLowerCase().startsWith("windows")) {
+      return new ProcessBuilder(
+          "cmd.exe",
+          "/c",
+          sbinPath + File.separator + "windows" + File.separator + "start-cli.bat",
+          "-h",
+          ip,
+          "-p",
+          port,
+          "-sql_dialect",
+          sqlDialect,
+          "-e",
+          sql,
+          "&",
+          "exit",
+          "%^errorlevel%");
+    }
+    return new ProcessBuilder(
+        "bash",
+        sbinPath + File.separator + "start-cli.sh",
+        "-h",
+        ip,
+        "-p",
+        port,
+        "-sql_dialect",
+        sqlDialect,
+        "-e",
+        "\"" + sql + "\"");
   }
 }

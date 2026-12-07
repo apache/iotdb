@@ -141,6 +141,7 @@ public class AbstractCliTest {
           String.format(
                   CliMessages.LOG_MSG_ARG_240992E0,
                   CliMessages.EXCEPTION_THE_STATEMENT_IS_EXECUTED_SUCCESSFULLY_B07F8CCB
+                      + " "
                       + statusMessage)
               + System.lineSeparator(),
           output);
@@ -169,6 +170,7 @@ public class AbstractCliTest {
           String.format(
                   CliMessages.LOG_MSG_ARG_240992E0,
                   CliMessages.EXCEPTION_THE_STATEMENT_IS_EXECUTED_SUCCESSFULLY_B07F8CCB
+                      + " "
                       + statusMessage)
               + System.lineSeparator(),
           output);

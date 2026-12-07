@@ -777,7 +777,8 @@ public abstract class AbstractCli {
         } else {
           ctx.getPrinter()
               .println(
-                  String.format(CliMessages.LOG_MSG_ARG_240992E0, SUCCESS_MESSAGE + serverMessage));
+                  String.format(
+                      CliMessages.LOG_MSG_ARG_240992E0, SUCCESS_MESSAGE + " " + serverMessage));
         }
       }
     } catch (Exception e) {
