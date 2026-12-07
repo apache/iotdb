@@ -228,9 +228,9 @@ com.fasterxml.jackson.module:jackson-module-jakarta-xmlbind-annotations:2.18.12
 com.github.moquette-io.moquette:moquette-broker:0.18.0
 commons-cli:commons-cli:1.5.0
 io.airlift:units:1.7
-io.micrometer:micrometer-commons:1.18.0
-io.micrometer:micrometer-core:1.18.0
-io.micrometer:micrometer-observation:1.18.0
+io.micrometer:micrometer-commons:1.17.3
+io.micrometer:micrometer-core:1.17.3
+io.micrometer:micrometer-observation:1.17.3
 io.netty:netty-buffer:4.1.137.Final
 io.netty:netty-codec:4.1.137.Final
 io.netty:netty-codec-http:4.1.137.Final
