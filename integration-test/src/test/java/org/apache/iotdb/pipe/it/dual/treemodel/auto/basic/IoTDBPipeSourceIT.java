@@ -681,7 +681,7 @@ public class IoTDBPipeSourceIT extends AbstractPipeTreeModelSharedClusterIT {
     final Map<String, String> sinkAttributes = new HashMap<>();
 
     sourceAttributes.put("source.inclusion", "data.insert");
-    sourceAttributes.put("source.pattern", database + ".**");
+    sourceAttributes.put("source.pattern", database);
     sourceAttributes.put("source.history.enable", "true");
     sourceAttributes.put("source.realtime.enable", "true");
     sourceAttributes.put("source.realtime.mode", "batch");
