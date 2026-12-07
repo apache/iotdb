@@ -425,6 +425,9 @@ import static org.apache.iotdb.db.utils.ErrorHandlingUtils.onQueryException;
 public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface {
   private static final Logger LOGGER =
       LoggerFactory.getLogger(DataNodeInternalRPCServiceImpl.class);
+  // Slow invalidations can exceed the ConfigNode's internal RPC timeout and trigger retries.
+  private static final long INVALIDATE_MATCHED_SCHEMA_CACHE_SLOW_LOG_THRESHOLD_MS =
+      TimeUnit.SECONDS.toMillis(1);
 
   private static final SessionManager SESSION_MANAGER = SessionManager.getInstance();
 
@@ -904,21 +907,53 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
   @Override
   public TSStatus invalidateMatchedSchemaCache(final TInvalidateMatchedSchemaCacheReq req) {
     final TreeDeviceSchemaCacheManager cache = TreeDeviceSchemaCacheManager.getInstance();
-    if (req.needLock || !req.isSetNeedLock()) {
-      DataNodeSchemaLockManager.getInstance()
-          .takeWriteLock(SchemaLockType.VALIDATE_VS_DELETION_TREE);
+    final boolean needLock = req.needLock || !req.isSetNeedLock();
+    final DataNodeSchemaLockManager schemaLockManager = DataNodeSchemaLockManager.getInstance();
+    final long startNanos = System.nanoTime();
+    long deletionTreeLockWaitMs = 0;
+    long schemaCacheLockWaitMs = 0;
+    long cacheInvalidationMs = 0;
+    List<MeasurementPath> paths = Collections.emptyList();
+    boolean deletionTreeLockAcquired = false;
+    if (needLock) {
+      final long lockWaitStartNanos = System.nanoTime();
+      schemaLockManager.takeWriteLock(SchemaLockType.VALIDATE_VS_DELETION_TREE);
+      deletionTreeLockAcquired = true;
+      deletionTreeLockWaitMs =
+          TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lockWaitStartNanos);
     }
     try {
+      final long lockWaitStartNanos = System.nanoTime();
       cache.takeWriteLock();
+      schemaCacheLockWaitMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lockWaitStartNanos);
       try {
-        cache.invalidate(PathPatternTree.deserialize(req.pathPatternTree).getAllPathPatterns(true));
+        paths = PathPatternTree.deserialize(req.pathPatternTree).getAllPathPatterns(true);
+        final long invalidationStartNanos = System.nanoTime();
+        try {
+          cache.invalidate(paths);
+        } finally {
+          cacheInvalidationMs =
+              TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - invalidationStartNanos);
+        }
       } finally {
         cache.releaseWriteLock();
       }
     } finally {
-      if (req.needLock || !req.isSetNeedLock()) {
-        DataNodeSchemaLockManager.getInstance()
-            .releaseWriteLock(SchemaLockType.VALIDATE_VS_DELETION_TREE);
+      if (deletionTreeLockAcquired) {
+        schemaLockManager.releaseWriteLock(SchemaLockType.VALIDATE_VS_DELETION_TREE);
+      }
+      final long totalDurationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+      if (totalDurationMs >= INVALIDATE_MATCHED_SCHEMA_CACHE_SLOW_LOG_THRESHOLD_MS) {
+        LOGGER.warn(
+            DataNodeMiscMessages
+                .LOG_INVALIDATE_MATCHED_SCHEMA_CACHE_ON_DATANODE_ARG_FOR_PATHS_ARG_TOOK_ARG_MS_NEEDLOCK_ARG_DELETION_TREE_LOCK_WAIT_ARG_MS_SCHEMA_CACHE_LOCK_WAIT_ARG_MS_CACHE_INVALIDATION_ARG_MS_7FE36B45,
+            IoTDBDescriptor.getInstance().getConfig().getDataNodeId(),
+            paths,
+            totalDurationMs,
+            needLock,
+            deletionTreeLockWaitMs,
+            schemaCacheLockWaitMs,
+            cacheInvalidationMs);
       }
     }
     return RpcUtils.SUCCESS_STATUS;
