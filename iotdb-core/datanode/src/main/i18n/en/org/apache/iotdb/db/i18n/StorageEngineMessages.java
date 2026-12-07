@@ -722,6 +722,18 @@ public final class StorageEngineMessages {
       "Preparing LOAD TsFile {}: {} pieces, {} bytes of staged resources.";
   public static final String LOG_COMMITTING_LOAD_TSFILE_ARG_LOADING_PREPARED_RESOURCES_INTO_DATAREGION_EA1D6335 =
       "Committing LOAD TsFile {}: loading prepared resources into DataRegion.";
+  public static final String LOG_STAGED_PIECE_ARG_OF_LOAD_TASK_ARG_ARG_BYTES_8F1C2D7F =
+      "Staged piece {} of LOAD task {} ({} bytes).";
+  public static final String LOG_LOAD_SPLIT_STAGE_SPLITTING_TSFILE_ARG_ARG_BYTES_651D7C32 =
+      "Load - Split Stage: splitting tsfile {} ({} bytes).";
+  public static final String LOG_LOAD_SPLIT_STAGE_TSFILE_ARG_PARSED_ARG_ARG_BYTES_PROGRESS_ARG_PERCENT_3469A493 =
+      "Load - Split Stage: tsfile {} parsed {}/{} bytes, progress: {}%.";
+  public static final String LOG_LOAD_SPLIT_STAGE_TSFILE_ARG_DISPATCHED_ARG_ARG_BYTES_IN_ARG_PIECES_PROGRESS_ARG_PERCENT_9BCD218E =
+      "Load - Split Stage: tsfile {} dispatched {}/{} bytes in {} pieces, progress: {}%.";
+  public static final String LOG_LOAD_SPLIT_STAGE_TSFILE_ARG_FINISHED_ARG_PIECES_ARG_BYTES_ARG_REGIONS_IN_ARG_MS_B2F8219C =
+      "Load - Split Stage: tsfile {} finished, {} pieces, {} bytes, {} regions, in {} ms.";
+  public static final String LOG_LOAD_LOADING_STAGE_TSFILE_ARG_COMMITTED_ARG_ARG_REGIONS_PROGRESS_ARG_PERCENT_23980B14 =
+      "Load - Loading Stage: tsfile {} committed {}/{} regions, progress: {}%.";
   public static final String LOG_RECEIVE_LOAD_TSFILE_NODE_ARG_C36E832B =
       "Receive LOAD TsFile node: {}.";
   public static final String LOG_RECEIVE_LOAD_TSFILE_NODE_SUCCESS_ARG_27F8ECD6 =
@@ -1533,6 +1545,12 @@ public final class StorageEngineMessages {
   public static final String STORAGE_LOG_DEGRADE_LASTFLUSHTIMEMAP_OF_OLD_TIMEPARTITIONINFO_MEM_SIZE_BED053EE =
       "[{}]degrade LastFlushTimeMap of old TimePartitionInfo-{}, mem size is {}, remaining mem "
           + "cost is {}";
+  public static final String STORAGE_LOG_FAILED_TO_DEGRADE_LASTFLUSHTIMEMAP_OF_2B2924D0 =
+      "[{}]Failed to degrade LastFlushTimeMap of TimePartitionInfo-{}, keep it registered so "
+          + "that its memory is still accounted";
+  public static final String STORAGE_LOG_FAILED_TO_DEGRADE_LASTFLUSHTIMEMAP_OF_REPLACED_47B56998 =
+      "[{}]Failed to degrade LastFlushTimeMap of replaced TimePartitionInfo-{}, keep its memory "
+          + "accounted";
   public static final String STORAGE_LOG_LIMIT_OF_ARRAY_DEQUE_SIZE_UPDATED_05DBA95E =
       "limit of {} array deque size updated: {} -> {}";
   public static final String STORAGE_LOG_LIMITUPDATETHRESHOLD_OF_PRIMITIVEARRAYMANAGER_UPDATED_394801AE =

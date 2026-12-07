@@ -587,7 +587,7 @@ public class IoTDBDataBackTool {
       for (int j = 0; j < dirs.length; j++) {
         if (i == tiers.length - 1
             && j == dirs.length - 1
-            && IoTDBConstant.OBJECT_STORAGE_DIR.equals(dirs[j])) {
+            && IoTDBConstant.OBJECT_STORAGE_DIR.equalsIgnoreCase(dirs[j])) {
           break;
         }
         // Resolve before joining so an empty local entry retains its place in the tier.
@@ -600,7 +600,7 @@ public class IoTDBDataBackTool {
 
   private static String getObjectStorageSuffix(String dataDirs) {
     int separator = Math.max(dataDirs.lastIndexOf(';'), dataDirs.lastIndexOf(','));
-    if (IoTDBConstant.OBJECT_STORAGE_DIR.equals(dataDirs.substring(separator + 1))) {
+    if (IoTDBConstant.OBJECT_STORAGE_DIR.equalsIgnoreCase(dataDirs.substring(separator + 1))) {
       return dataDirs.substring(Math.max(0, separator));
     }
     return "";
@@ -875,7 +875,7 @@ public class IoTDBDataBackTool {
   private static boolean matchDirectory(String inputDir, String patternDir) {
     String[] inputLevels = inputDir.split(",");
     String[] patternLevels = patternDir.split(",");
-    return inputLevels.length == patternLevels.length || patternLevels.length == 1;
+    return inputLevels.length == patternLevels.length || inputLevels.length == 1;
   }
 
   private static void initDataNodeProperties(Properties properties) {

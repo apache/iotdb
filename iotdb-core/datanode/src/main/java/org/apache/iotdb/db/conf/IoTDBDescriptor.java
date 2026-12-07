@@ -2215,7 +2215,11 @@ public class IoTDBDescriptor {
     String[] tiers = dataDirs.split(IoTDBConstant.TIER_SEPARATOR);
     String[][] tierDataDirs = new String[tiers.length][];
     for (int i = 0; i < tiers.length; ++i) {
-      tierDataDirs[i] = tiers[i].split(",");
+      // keep the last empty string if the last tier is empty, so use split(",", -1)
+      // String[] tiers = "hot,;cold".split(";", -1); // ["hot,", "cold"]
+      // String[] firstTier = tiers[0].split(",", -1); // ["hot", ""]
+      // empty string means using IOTDB_HOME
+      tierDataDirs[i] = tiers[i].split(",", -1);
       for (int j = 0; j < tierDataDirs[i].length; j++) {
         tierDataDirs[i][j] = tierDataDirs[i][j].trim();
       }

@@ -99,6 +99,7 @@ import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.LongType;
 import org.apache.tsfile.read.common.type.StringType;
+import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.common.type.TypeFactory;
 
 import java.util.ArrayList;
@@ -118,7 +119,6 @@ import static org.apache.iotdb.db.queryengine.metric.QueryPlanCostMetricSet.LOGI
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.QueryPlanner.visibleFields;
 import static org.apache.iotdb.db.queryengine.plan.relational.sql.ast.CountDevice.COUNT_DEVICE_HEADER_STRING;
 import static org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowDevice.getDeviceColumnHeaderList;
-import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList.toImmutableList;
 
 public class TableLogicalPlanner {
   private final MPPQueryContext queryContext;
@@ -304,28 +304,28 @@ public class TableLogicalPlanner {
 
     Assignments.Builder assignments = Assignments.builder();
     List<Symbol> neededInputColumnNames = new ArrayList<>(insertColumns.size());
+    ImmutableList.Builder<Field> fields = ImmutableList.builder();
 
     for (int i = 0, size = insertColumns.size(); i < size; i++) {
-      Symbol output =
-          symbolAllocator.newSymbol(insertColumns.get(i).getName(), insertColumns.get(i).getType());
+      ColumnSchema insertColumn = insertColumns.get(i);
       Symbol input = visibleFieldMappings.get(i);
+      Type inputType = symbolAllocator.getTypes().getTableModelType(input);
+      Symbol output = symbolAllocator.newSymbol(insertColumn.getName(), inputType);
       neededInputColumnNames.add(output);
       assignments.put(output, input.toSymbolReference());
+      fields.add(
+          Field.newUnqualified(
+              insertColumn.getName(), inputType, insertColumn.getColumnCategory()));
     }
 
     // Project Node
     ProjectNode projectNode =
         new ProjectNode(
             queryContext.getQueryId().genPlanNodeId(), plan.getRoot(), assignments.build());
-    List<Field> fields =
-        insertColumns.stream()
-            .map(
-                column ->
-                    Field.newUnqualified(
-                        column.getName(), column.getType(), column.getColumnCategory()))
-            .collect(toImmutableList());
     Scope scope =
-        Scope.builder().withRelationType(RelationId.anonymous(), new RelationType(fields)).build();
+        Scope.builder()
+            .withRelationType(RelationId.anonymous(), new RelationType(fields.build()))
+            .build();
     plan = new RelationPlan(projectNode, scope, projectNode.getOutputSymbols(), Optional.empty());
 
     // Into Node

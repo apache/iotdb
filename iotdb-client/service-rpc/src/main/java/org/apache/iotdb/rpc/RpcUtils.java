@@ -344,6 +344,17 @@ public class RpcUtils {
     }
   }
 
+  private static String formatDatetimeWithFraction(
+      ZonedDateTime dateTime, DateTimeFormatter formatter, StringBuilder digits) {
+    if (formatter == DateTimeFormatter.ISO_OFFSET_DATE_TIME) {
+      return dateTime.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+          + "."
+          + digits
+          + dateTime.getOffset().getId();
+    }
+    return formatDatetimeStr(dateTime.format(formatter), digits);
+  }
+
   @SuppressWarnings("squid:S3776") // Suppress high Cognitive Complexity warning
   public static String parseLongToDateWithPrecision(
       DateTimeFormatter formatter, long timestamp, ZoneId zoneid, String timestampPrecision) {
@@ -359,14 +370,13 @@ public class RpcUtils {
       }
       ZonedDateTime dateTime =
           ZonedDateTime.ofInstant(Instant.ofEpochSecond(integerOfDate), zoneid);
-      String datetime = dateTime.format(formatter);
       int length = digits.length();
       if (length != 3) {
         for (int i = 0; i < 3 - length; i++) {
           digits.insert(0, "0");
         }
       }
-      return formatDatetimeStr(datetime, digits);
+      return formatDatetimeWithFraction(dateTime, formatter, digits);
     } else if (MICROSECOND.equals(timestampPrecision)) {
       if (timestamp > 0 || timestamp % 1000_000 == 0) {
         integerOfDate = timestamp / 1000_000;
@@ -377,14 +387,13 @@ public class RpcUtils {
       }
       ZonedDateTime dateTime =
           ZonedDateTime.ofInstant(Instant.ofEpochSecond(integerOfDate), zoneid);
-      String datetime = dateTime.format(formatter);
       int length = digits.length();
       if (length != 6) {
         for (int i = 0; i < 6 - length; i++) {
           digits.insert(0, "0");
         }
       }
-      return formatDatetimeStr(datetime, digits);
+      return formatDatetimeWithFraction(dateTime, formatter, digits);
     } else {
       if (timestamp > 0 || timestamp % 1000_000_000L == 0) {
         integerOfDate = timestamp / 1000_000_000L;
@@ -395,14 +404,13 @@ public class RpcUtils {
       }
       ZonedDateTime dateTime =
           ZonedDateTime.ofInstant(Instant.ofEpochSecond(integerOfDate), zoneid);
-      String datetime = dateTime.format(formatter);
       int length = digits.length();
       if (length != 9) {
         for (int i = 0; i < 9 - length; i++) {
           digits.insert(0, "0");
         }
       }
-      return formatDatetimeStr(datetime, digits);
+      return formatDatetimeWithFraction(dateTime, formatter, digits);
     }
   }
 

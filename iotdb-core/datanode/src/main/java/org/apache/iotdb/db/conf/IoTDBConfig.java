@@ -1500,7 +1500,7 @@ public class IoTDBConfig implements DefaultEncodingProvider {
   private void formulateDataDirs(String[][] tierDataDirs) {
     for (int i = 0; i < tierDataDirs.length; i++) {
       for (int j = 0; j < tierDataDirs[i].length; j++) {
-        if (tierDataDirs[i][j].equals(OBJECT_STORAGE_DIR)) {
+        if (tierDataDirs[i][j].equalsIgnoreCase(OBJECT_STORAGE_DIR)) {
           // Notice: dataNodeId hasn't been initialized
           tierDataDirs[i][j] = FSUtils.getOSDefaultPath(getObjectStorageBucket(), dataNodeId);
         }

@@ -133,6 +133,11 @@ public class GenericLiteral extends Literal {
   }
 
   @Override
+  public String getLiteralTypeName() {
+    return type;
+  }
+
+  @Override
   public long ramBytesUsed() {
     return INSTANCE_SIZE
         + AstMemoryEstimationHelper.getEstimatedSizeOfNodeLocation(getLocationInternal())

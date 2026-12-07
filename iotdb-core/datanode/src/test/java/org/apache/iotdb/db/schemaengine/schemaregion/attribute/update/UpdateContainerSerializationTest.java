@@ -19,8 +19,12 @@
 
 package org.apache.iotdb.db.schemaengine.schemaregion.attribute.update;
 
+import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
+import org.apache.iotdb.db.schemaengine.rescon.MemSchemaRegionStatistics;
+
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.junit.Test;
 
@@ -39,8 +43,51 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 public class UpdateContainerSerializationTest {
+
+  @Test
+  public void testBatchVersionWhenAttributeChangesDuringSerialization() {
+    final MemSchemaRegionStatistics statistics = mock(MemSchemaRegionStatistics.class);
+    when(statistics.isAllowToCreateNewSeries()).thenReturn(true);
+    final DeviceAttributeCacheUpdater updater = new DeviceAttributeCacheUpdater(statistics, "db");
+    final TDataNodeLocation remote = new TDataNodeLocation().setDataNodeId(Integer.MAX_VALUE);
+    updater.addLocation(remote);
+    final String[] device = {"d1"};
+    final Binary updated = new Binary("after", TSFileConfig.STRING_CHARSET);
+    final Binary initial =
+        new Binary("before", TSFileConfig.STRING_CHARSET) {
+          @Override
+          public byte[] getValues() {
+            // Complete the next write after the broadcaster has selected the previous value.
+            updater.update("t", device, Collections.singletonMap("model", updated));
+            updater.afterUpdate();
+            return super.getValues();
+          }
+        };
+    updater.update("t", device, Collections.singletonMap("model", initial));
+    updater.afterUpdate();
+
+    final Pair<Long, Map<TDataNodeLocation, byte[]>> first =
+        updater.getAttributeUpdateInfo(new AtomicInteger(4096), new AtomicBoolean());
+    final Pair<Long, Map<TDataNodeLocation, byte[]>> second =
+        updater.getAttributeUpdateInfo(new AtomicInteger(4096), new AtomicBoolean());
+    assertEquals(
+        new Binary("before", TSFileConfig.STRING_CHARSET),
+        modelInBatch(first.getRight().get(remote)));
+    assertEquals(updated, modelInBatch(second.getRight().get(remote)));
+    assertTrue(
+        "Versions of the two writes: " + first.getLeft() + ", " + second.getLeft(),
+        first.getLeft() < second.getLeft());
+  }
+
+  private static Binary modelInBatch(final byte[] bytes) {
+    final UpdateDetailContainer container =
+        (UpdateDetailContainer) DeviceAttributeCacheUpdater.getContainer(bytes);
+    return container.getUpdateMap().get("t").get(Collections.singletonList("d1")).get("model");
+  }
 
   @Test
   public void testTableAddedDuringSerialization() throws Exception {

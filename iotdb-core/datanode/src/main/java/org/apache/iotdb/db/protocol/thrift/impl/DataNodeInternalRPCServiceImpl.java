@@ -154,6 +154,7 @@ import org.apache.iotdb.db.queryengine.plan.analyze.schema.ClusterSchemaFetcher;
 import org.apache.iotdb.db.queryengine.plan.analyze.schema.ISchemaFetcher;
 import org.apache.iotdb.db.queryengine.plan.execution.ExecutionResult;
 import org.apache.iotdb.db.queryengine.plan.execution.IQueryExecution;
+import org.apache.iotdb.db.queryengine.plan.execution.TestInsertPlanValidator;
 import org.apache.iotdb.db.queryengine.plan.expression.Expression;
 import org.apache.iotdb.db.queryengine.plan.expression.binary.GreaterEqualExpression;
 import org.apache.iotdb.db.queryengine.plan.expression.binary.LessThanExpression;
@@ -606,6 +607,11 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
     } finally {
       fragmentInstance.closeUDFQueryScopeIfPresent();
     }
+  }
+
+  @Override
+  public TSendBatchPlanNodeResp testInsertPlanNodes(TSendBatchPlanNodeReq req) {
+    return TestInsertPlanValidator.validate(req);
   }
 
   @Override
@@ -2010,9 +2016,13 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
     DataNodeSchemaLockManager.getInstance()
         .takeWriteLock(SchemaLockType.VALIDATE_VS_DELETION_TABLE);
     try {
-      TableDeviceSchemaCache.getInstance()
-          .invalidateAndPreDelete(
-              PathUtils.unQualifyDatabaseName(req.getDatabase()), req.getTableName());
+      final String database = PathUtils.unQualifyDatabaseName(req.getDatabase());
+      if (req.isSetCleanDataNodeTableCache() && !req.isCleanDataNodeTableCache()) {
+        TableDeviceSchemaCache.getInstance()
+            .invalidate(database, req.getTableName(), Collections.emptyList());
+      } else {
+        TableDeviceSchemaCache.getInstance().invalidateAndPreDelete(database, req.getTableName());
+      }
       return StatusUtils.OK;
     } finally {
       DataNodeSchemaLockManager.getInstance()
