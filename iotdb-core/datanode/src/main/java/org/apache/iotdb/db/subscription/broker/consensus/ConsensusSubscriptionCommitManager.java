@@ -630,6 +630,18 @@ public class ConsensusSubscriptionCommitManager {
     }
   }
 
+  /** Reads the ConfigNode frontier without changing the local commit state. */
+  ConfigNodeProgressQueryResult queryAuthoritativeProgress(
+      final String consumerGroupId, final String topicName, final ConsensusGroupId regionId) {
+    return configNodeProgressFetcher.fetch(consumerGroupId, topicName, regionId);
+  }
+
+  /** Returns whether a user seek has intentionally reset the local committed frontier. */
+  boolean isExplicitSeekReset(
+      final String consumerGroupId, final String topicName, final ConsensusGroupId regionId) {
+    return explicitSeekResetKeys.contains(generateKey(consumerGroupId, topicName, regionId));
+  }
+
   /** Refreshes the activation frontier without regressing newer locally replicated progress. */
   public ConfigNodeProgressQueryResult refreshAuthoritativeProgress(
       final String consumerGroupId, final String topicName, final ConsensusGroupId regionId) {

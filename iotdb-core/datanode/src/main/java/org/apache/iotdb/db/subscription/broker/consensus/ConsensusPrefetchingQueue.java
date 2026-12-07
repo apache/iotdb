@@ -6098,9 +6098,9 @@ public class ConsensusPrefetchingQueue {
           runtimeState.isActive() && (!isActive || shouldRefreshAuthoritativeProgress);
       if (requiresAuthoritativeActivation) {
         pendingActivationRuntimeState = runtimeState;
-        // Keep the worker dormant until every routing field is installed and the authoritative
-        // seek has either completed or remains pending.
-        setActive(false);
+        // Keep polls dormant until every routing field is installed and the authoritative seek has
+        // either completed or remains pending. An active queue stays active so a concurrent user
+        // seek is not failed by an active-to-active runtime refresh.
       }
       this.runtimeVersion = runtimeState.getRuntimeVersion();
       runtimeVersionChangeCount.incrementAndGet();
@@ -6154,13 +6154,45 @@ public class ConsensusPrefetchingQueue {
       }
       final long activationSeekGeneration;
       final ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult queryResult;
+      final boolean wasActive = isActive;
       synchronized (this) {
         // Wait for an already submitted user seek to finish before capturing the activation
         // snapshot. A later user seek is detected again when the resolved lookup is submitted.
         activationSeekGeneration = seekGeneration.get();
-        queryResult =
-            commitManager.refreshAuthoritativeProgress(
-                consumerGroupId, topicName, consensusGroupId);
+        if (wasActive) {
+          if (Objects.nonNull(pendingSeekRequest)
+              || commitManager.isExplicitSeekReset(consumerGroupId, topicName, consensusGroupId)) {
+            pendingActivationRuntimeState = null;
+            return true;
+          }
+          final ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult fetchedProgress =
+              commitManager.queryAuthoritativeProgress(
+                  consumerGroupId, topicName, consensusGroupId);
+          if (!fetchedProgress.isAvailable()) {
+            return false;
+          }
+          final RegionProgress committedProgress =
+              commitManager.getCommittedRegionProgress(
+                  consumerGroupId, topicName, consensusGroupId);
+          if (isProgressAtLeast(committedProgress, fetchedProgress.getRegionProgress())) {
+            pendingActivationRuntimeState = null;
+            return true;
+          }
+          if (prefetchInitialized) {
+            queryResult =
+                ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                    mergeRecoveryRegionProgress(
+                        committedProgress, fetchedProgress.getRegionProgress()));
+          } else {
+            queryResult =
+                commitManager.refreshAuthoritativeProgress(
+                    consumerGroupId, topicName, consensusGroupId);
+          }
+        } else {
+          queryResult =
+              commitManager.refreshAuthoritativeProgress(
+                  consumerGroupId, topicName, consensusGroupId);
+        }
       }
       if (!queryResult.isAvailable()) {
         return false;
