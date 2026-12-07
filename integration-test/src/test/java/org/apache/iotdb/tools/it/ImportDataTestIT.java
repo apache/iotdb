@@ -20,19 +20,32 @@
 package org.apache.iotdb.tools.it;
 
 import org.apache.iotdb.cli.it.AbstractScriptIT;
+import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
+import org.apache.iotdb.rpc.IoTDBConnectionException;
+import org.apache.iotdb.tool.data.ImportData;
 
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.apache.iotdb.db.it.utils.TestUtils.resultSetEqualTest;
+import static org.apache.iotdb.tool.common.Constants.CODE_ERROR;
+import static org.apache.iotdb.tool.common.Constants.CODE_OK;
+import static org.junit.Assert.assertEquals;
 
 @RunWith(IoTDBTestRunner.class)
 @Category({LocalStandaloneIT.class, ClusterIT.class})
@@ -45,6 +58,8 @@ public class ImportDataTestIT extends AbstractScriptIT {
   private static String toolsPath;
 
   private static String libPath;
+
+  @Rule public TemporaryFolder folder = new TemporaryFolder();
 
   @BeforeClass
   public static void setUp() {
@@ -60,7 +75,44 @@ public class ImportDataTestIT extends AbstractScriptIT {
     EnvFactory.getEnv().cleanClusterEnvironment();
   }
 
-  // TODO: add real tests
+  @Test
+  public void testSynchronousSqlImportStatus() throws Exception {
+    Path schema = folder.newFile("schema.sql").toPath();
+    Files.writeString(schema, "CREATE TIMESERIES root.sync_import.d.s WITH DATATYPE=INT32");
+    assertEquals(CODE_OK, importPath(schema));
+
+    String invalid = "INVALID SQL";
+    Path mixed = folder.newFile("mixed.sql").toPath();
+    Files.write(mixed, List.of(invalid, "INSERT INTO root.sync_import.d(time,s) VALUES (1,11)"));
+    assertEquals(CODE_ERROR, importPath(mixed));
+    assertEquals(List.of(invalid), Files.readAllLines(mixed.resolveSibling("mixed.sql.failed")));
+
+    Path directory = folder.newFolder("directory").toPath();
+    Files.write(
+        directory.resolve("one.sql"),
+        List.of(invalid, "INSERT INTO root.sync_import.d(time,s) VALUES (2,22)"));
+    Files.write(
+        directory.resolve("two.sql"),
+        List.of(invalid, "INSERT INTO root.sync_import.d(time,s) VALUES (3,33)"));
+    assertEquals(CODE_ERROR, importPath(directory));
+    assertEquals(List.of(invalid), Files.readAllLines(directory.resolve("one.sql.failed")));
+    assertEquals(List.of(invalid), Files.readAllLines(directory.resolve("two.sql.failed")));
+    resultSetEqualTest(
+        "SELECT s FROM root.sync_import.d ORDER BY TIME",
+        "Time,root.sync_import.d.s,",
+        new String[] {"1,11,", "2,22,", "3,33,"});
+  }
+
+  private static int importPath(Path path) throws IoTDBConnectionException {
+    return ImportData.importFromTargetPath(
+        ip,
+        Integer.parseInt(port),
+        SessionConfig.DEFAULT_USER,
+        SessionConfig.DEFAULT_PASSWORD,
+        path.toString(),
+        null);
+  }
+
   @Test
   public void test() throws IOException {
     String os = System.getProperty("os.name").toLowerCase();

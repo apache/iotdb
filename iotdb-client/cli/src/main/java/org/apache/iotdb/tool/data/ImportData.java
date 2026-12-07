@@ -489,23 +489,22 @@ public class ImportData extends AbstractDataTool {
   }
 
   /**
-   * Specifying a CSV file or a directory including CSV files that you want to import. This method
-   * can be offered to console cli to implement importing CSV file by command. Available for Cli
-   * import
+   * Imports a file or the files in a directory for the CLI import command.
    *
    * @param host
    * @param port
    * @param username
    * @param password
-   * @param targetPath a CSV file or a directory including CSV files
+   * @param targetPath the file or directory to import
    * @param timeZone
-   * @return the status code
+   * @return the import status, including {@link Constants#CODE_ERROR} if a SQL statement fails
    * @throws IoTDBConnectionException
    */
   @SuppressWarnings({"squid:S2093"}) // ignore try-with-resources
   public static int importFromTargetPath(
       String host, int port, String username, String password, String targetPath, String timeZone)
       throws IoTDBConnectionException {
+    boolean sqlImportSucceeded = true;
     try {
       session = new Session(host, port, username, password, false);
       session.open(false);
@@ -515,7 +514,7 @@ public class ImportData extends AbstractDataTool {
       File file = new File(targetPath);
       if (file.isFile()) {
         if (file.getName().endsWith(Constants.SQL_SUFFIXS)) {
-          importFromSqlFile(session, file);
+          sqlImportSucceeded = importFromSqlFile(session, file);
         } else {
           importFromSingleFile(session, file);
         }
@@ -528,7 +527,9 @@ public class ImportData extends AbstractDataTool {
         for (File subFile : files) {
           if (subFile.isFile()) {
             if (subFile.getName().endsWith(Constants.SQL_SUFFIXS)) {
-              importFromSqlFile(session, subFile);
+              if (!importFromSqlFile(session, subFile)) {
+                sqlImportSucceeded = false;
+              }
             } else {
               importFromSingleFile(session, subFile);
             }
@@ -549,7 +550,7 @@ public class ImportData extends AbstractDataTool {
         session.close();
       }
     }
-    return Constants.CODE_OK;
+    return sqlImportSucceeded ? Constants.CODE_OK : Constants.CODE_ERROR;
   }
 
   private static void setTimeZone() throws IoTDBConnectionException, StatementExecutionException {
@@ -601,14 +602,9 @@ public class ImportData extends AbstractDataTool {
     }
   }
 
-  /**
-   * import the SQL file and load headers and records. Available for Cli import
-   *
-   * @param session
-   * @param file
-   */
+  /** Returns whether the file was read and every SQL statement executed successfully. */
   @SuppressWarnings("java:S2259")
-  private static void importFromSqlFile(Session session, File file) {
+  private static boolean importFromSqlFile(Session session, File file) {
     ArrayList<List<Object>> failedRecords = new ArrayList<>();
     String failedFilePath = null;
     if (failedFileDirectory == null) {
@@ -625,9 +621,11 @@ public class ImportData extends AbstractDataTool {
           failedRecords.add(Arrays.asList(sql));
         }
       }
-      ioTPrinter.println(
-          String.format(
-              CliMessages.LOG_ARG_IMPORT_COMPLETELY_790B9524, Objects.toString(file.getName())));
+      if (failedRecords.isEmpty()) {
+        ioTPrinter.println(
+            String.format(CliMessages.LOG_ARG_IMPORT_COMPLETELY_790B9524, file.getName()));
+        return true;
+      }
     } catch (IOException e) {
       ioTPrinter.println(
           String.format(
@@ -635,6 +633,11 @@ public class ImportData extends AbstractDataTool {
               Objects.toString(e.getMessage())));
     }
     if (!failedRecords.isEmpty()) {
+      ioTPrinter.println(
+          String.format(
+              CliMessages.LOG_FAILED_SQL_STATEMENTS_IN_ARG_ARG_872B53D7,
+              file.getName(),
+              failedRecords.size()));
       FileWriter writer = null;
       try {
         writer = new FileWriter(failedFilePath);
@@ -656,5 +659,6 @@ public class ImportData extends AbstractDataTool {
         }
       }
     }
+    return false;
   }
 }
