@@ -146,17 +146,28 @@ jobs:
           }
 
           $archive = Join-Path $env:RUNNER_TEMP $archiveName
-          $releaseUrl = "https://archive.apache.org/dist/maven/maven-3/$version/binaries/$archiveName"
-          curl.exe --fail --location --retry 2 --connect-timeout 20 --max-time 120 --output $archive $distributionUrl
-          if ($LASTEXITCODE -ne 0) {
-            Write-Warning "Maven Central download failed. Trying the Apache release archive."
-            curl.exe --fail --location --retry 2 --connect-timeout 20 --max-time 120 --output $archive $releaseUrl
+          $downloadUrls = @(
+            $distributionUrl
+            "https://archive.apache.org/dist/maven/maven-3/$version/binaries/$archiveName"
+            "https://maven-central.storage-download.googleapis.com/maven2/org/apache/maven/apache-maven/$version/$archiveName"
+          )
+          $downloadVerified = $false
+          foreach ($url in $downloadUrls) {
+            Write-Host "Downloading Apache Maven $version from $url"
+            curl.exe --fail --location --retry 2 --connect-timeout 20 --max-time 120 --output $archive $url
             if ($LASTEXITCODE -ne 0) {
-              throw "Failed to download Apache Maven $version from Maven Central and the Apache release archive."
+              Write-Warning "Maven download failed from $url (curl exit code $LASTEXITCODE)."
+              continue
             }
+            if ((Get-FileHash -Algorithm SHA512 -LiteralPath $archive).Hash -ne $env:MAVEN_ZIP_SHA512) {
+              Write-Warning "Maven SHA-512 mismatch for $url."
+              continue
+            }
+            $downloadVerified = $true
+            break
           }
-          if ((Get-FileHash -Algorithm SHA512 -LiteralPath $archive).Hash -ne $env:MAVEN_ZIP_SHA512) {
-            throw "SHA-512 mismatch for $archiveName."
+          if (-not $downloadVerified) {
+            throw "Could not download and verify Apache Maven $version from any configured source."
           }
 
           Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
