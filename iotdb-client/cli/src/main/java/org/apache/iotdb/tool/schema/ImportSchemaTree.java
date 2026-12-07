@@ -53,6 +53,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -63,6 +64,10 @@ public class ImportSchemaTree extends AbstractImportSchema {
 
   private static final IoTPrinter ioTPrinter = new IoTPrinter(System.out);
   static SessionPool sessionPool;
+
+  /** {@code <source>.failed_<chunk>.csv}, the names {@link #writeFailedLinesFile} generates. */
+  private static final Pattern GENERATED_FAILED_FILE_NAME =
+      Pattern.compile(".+\\.failed_\\d+\\." + Constants.CSV_SUFFIXS);
 
   public void init()
       throws InterruptedException, IoTDBConnectionException, StatementExecutionException {
@@ -90,7 +95,21 @@ public class ImportSchemaTree extends AbstractImportSchema {
       System.exit(Constants.CODE_ERROR);
     }
     ImportDataScanTool.setSourceFullPath(targetPath);
-    ImportDataScanTool.traverseAndCollectFiles();
+    collectFilesToImport();
+  }
+
+  /**
+   * Queues the files to import. The chunks a previous run generated are left alone when a directory
+   * is scanned, so an old retry file cannot add a row that the source no longer has; a failed file
+   * named explicitly as the source is still queued, which is what makes a retry possible.
+   */
+  static void collectFilesToImport() throws InterruptedException {
+    ImportDataScanTool.traverseAndCollectFiles(filePath -> !isGeneratedFailedFile(filePath));
+  }
+
+  /** Whether the name is one of the chunk files {@link #writeFailedLinesFile} generates. */
+  static boolean isGeneratedFailedFile(String filePath) {
+    return GENERATED_FAILED_FILE_NAME.matcher(new File(filePath).getName()).matches();
   }
 
   @Override
@@ -911,10 +930,11 @@ public class ImportSchemaTree extends AbstractImportSchema {
       for (List<Object> failedRow : failedRecords.subList(from, from + step)) {
         failureFileRecords.add(projectFailedRow(failedRow, columns));
       }
-      writeCsvFile(
-          failureFileRecords,
-          failedFileBase + ".failed_" + fileIndex++ + "." + Constants.CSV_SUFFIXS,
-          legacy);
+      String failureFile;
+      do {
+        failureFile = failedFileBase + ".failed_" + fileIndex++ + "." + Constants.CSV_SUFFIXS;
+      } while (new File(failureFile).exists());
+      writeCsvFile(failureFileRecords, failureFile, legacy);
       from += step;
       restFailedRecords -= step;
     }

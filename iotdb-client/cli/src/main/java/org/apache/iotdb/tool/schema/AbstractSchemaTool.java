@@ -258,15 +258,17 @@ public abstract class AbstractSchemaTool {
   }
 
   /**
-   * The CSV layout the legacy schema files were read and written with: a backslash escapes the
-   * delimiter and no quote char is used, so a comma inside a cell is written as {@code \,}. {@link
-   * ImportSchemaTree#readCsvFile(String)} selects it for a file whose header has no Tags or
-   * Attributes column, so a failed file written for such a file has to use it as well.
+   * The CSV layout the legacy schema files were read and written with, i.e. a backtick quotes a
+   * cell and a backslash escapes it. {@link ImportSchemaTree#readCsvFile(String)} parses a file
+   * whose header has no Tags or Attributes column with exactly those settings, so a failed file
+   * written for such a file has to quote the same way: {@link QuoteMode#NONE} would leave a
+   * backtick, a delimiter or a backslash unescaped and the reader would split or requote the cell.
    */
   static CSVFormat.Builder createLegacyCsvFormat() {
     return CSVFormat.Builder.create(CSVFormat.DEFAULT)
+        .setQuote('`')
+        .setQuoteMode(QuoteMode.MINIMAL)
         .setEscape('\\')
-        .setQuoteMode(QuoteMode.NONE)
         .setRecordSeparator('\n');
   }
 
