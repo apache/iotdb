@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.analyzer;
 
+import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.partition.DataPartition;
@@ -62,6 +63,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.With;
 import org.apache.iotdb.commons.queryengine.plan.statement.component.FillPolicy;
 import org.apache.iotdb.commons.schema.table.InformationSchema;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
+import org.apache.iotdb.db.queryengine.common.DataNodeEndPoints;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.common.header.DatasetHeader;
 import org.apache.iotdb.db.queryengine.plan.analyze.IAnalysis;
@@ -74,13 +76,13 @@ import org.apache.iotdb.db.queryengine.plan.relational.analyzer.tablefunction.Ta
 import org.apache.iotdb.db.queryengine.plan.relational.security.AccessControl;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.parser.SqlParser;
 
-import com.google.common.collect.ArrayListMultimap;
-import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableSet;
-import com.google.common.collect.Multimap;
-import com.google.common.collect.Streams;
 import com.google.errorprone.annotations.Immutable;
+import org.apache.ratis.thirdparty.com.google.common.collect.ArrayListMultimap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet;
+import org.apache.ratis.thirdparty.com.google.common.collect.Multimap;
+import org.apache.ratis.thirdparty.com.google.common.collect.Streams;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.TimeDuration;
@@ -101,22 +103,24 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 
-import static com.google.common.base.MoreObjects.toStringHelper;
-import static com.google.common.base.Preconditions.checkArgument;
-import static com.google.common.base.Preconditions.checkNotNull;
-import static com.google.common.base.Preconditions.checkState;
-import static com.google.common.collect.ImmutableList.toImmutableList;
-import static com.google.common.collect.ImmutableSet.toImmutableSet;
 import static java.lang.String.format;
 import static java.util.Collections.unmodifiableList;
 import static java.util.Collections.unmodifiableMap;
 import static java.util.Collections.unmodifiableSet;
 import static java.util.Objects.requireNonNull;
+import static org.apache.ratis.thirdparty.com.google.common.base.MoreObjects.toStringHelper;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkNotNull;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkState;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList.toImmutableList;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet.toImmutableSet;
 
 public class Analysis implements IAnalysis {
 
   private String databaseName;
   private List<TEndPoint> redirectNodeList;
+
+  private boolean internalRpcSession;
 
   @Nullable private Statement root;
   private boolean needSetHighestPriority;
@@ -271,6 +275,10 @@ public class Analysis implements IAnalysis {
         ImmutableMap.copyOf(
             requireNonNull(
                 parameters, DataNodeQueryMessages.EXCEPTION_PARAMETERS_IS_NULL_418C7892));
+  }
+
+  public void setInternalRpcSession(final boolean internalRpcSession) {
+    this.internalRpcSession = internalRpcSession;
   }
 
   public void updateNeedSetHighestPriority(QualifiedObjectName tableName) {
@@ -1050,16 +1058,21 @@ public class Analysis implements IAnalysis {
   }
 
   @Override
-  public void setRedirectNodeList(final List<TEndPoint> redirectNodeList) {
-    this.redirectNodeList = redirectNodeList;
+  public void setRedirectNodeList(final List<TDataNodeLocation> dataNodeLocations) {
+    redirectNodeList = new ArrayList<>(dataNodeLocations.size());
+    for (final TDataNodeLocation dataNodeLocation : dataNodeLocations) {
+      redirectNodeList.add(
+          DataNodeEndPoints.getRedirectEndPoint(dataNodeLocation, internalRpcSession));
+    }
   }
 
   @Override
-  public void addEndPointToRedirectNodeList(final TEndPoint endPoint) {
+  public void addEndPointToRedirectNodeList(final TDataNodeLocation dataNodeLocation) {
     if (redirectNodeList == null) {
       redirectNodeList = new ArrayList<>();
     }
-    redirectNodeList.add(endPoint);
+    redirectNodeList.add(
+        DataNodeEndPoints.getRedirectEndPoint(dataNodeLocation, internalRpcSession));
   }
 
   public void setTableFunctionAnalysis(

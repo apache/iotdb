@@ -108,6 +108,10 @@ public final class CliMessages {
   public static final String EXCEPTION_SQL_FILE_READ_EXCEPTION_BECAUSE_ARG_1626B867 =
       "读取 SQL 文件异常，原因是：%s";
   public static final String EXCEPTION_UNEXPECTED_ERROR_OCCURRED_ARG_402FA331 = "发生意外错误：%s";
+  public static final String EXCEPTION_UNTERMINATED_BLOCK_COMMENT_STARTING_AT_LINE_ARG_E08CEA95 =
+      "从第 %d 行开始的块注释未闭合";
+  public static final String EXCEPTION_UNTERMINATED_QUOTE_ARG_AT_LINE_ARG_D26DE017 =
+      "引号 %s 在第 %d 行未闭合";
   public static final String MESSAGE_ARG_EMPTY_FILE_4366EB0C = "%s : 空文件！";
   public static final String MESSAGE_ARG_IMPORT_COMPLETELY_FAIL_9B6F42FD = "%s : 导入全部失败！";
   public static final String MESSAGE_ARG_IMPORT_COMPLETELY_SUCCESSFUL_BB17250E = "%s : 导入全部成功！";
@@ -426,6 +430,9 @@ public final class CliMessages {
 
   public static final String LOG_THE_FILE_NAME_MUST_END_WITH_CSV_OR_TXT_0C020AB3 =
       "文件名必须以 \"csv\" 或 \"txt\" 结尾！";
+
+  public static final String LOG_CSV_RECORD_ARG_HAS_ARG_COLUMNS_EXPECTED_AT_LEAST_ARG_8678387E =
+      "CSV 第 %d 条记录有 %d 列，至少需要 %d 列。";
 
   public static final String LOG_LINE_ARG_COLUMN_ARG_ARG_UNKNOWN_TYPE_ARG_93D3B31D =
       "第 '%s' 行，第 '%s' 列：'%s' 类型未知%n";

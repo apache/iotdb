@@ -21,6 +21,27 @@ package org.apache.iotdb.session.i18n;
 
 public final class SessionMessages {
 
+  public static final String EXCEPTION_SERVER_DID_NOT_ACKNOWLEDGE_THE_REQUESTED_TEST_INSERTION_STAGE_41067D1C =
+      "Server did not acknowledge the requested test insertion stage";
+
+  public static final String MESSAGE_SERVER_DOES_NOT_SUPPORT_STAGED_TEST_INSERTION_0127CF25 =
+      "Server does not support staged test insertion";
+
+  public static final String EXCEPTION_TEST_INSERTION_HAS_NO_NON_NULL_VALUES_40F5D116 =
+      "Test insertion has no non-null values";
+
+  public static final String EXCEPTION_TEST_INSERTION_STAGE_MUST_NOT_BE_NULL_EC9D4E51 =
+      "Test insertion stage must not be null";
+
+  public static final String EXCEPTION_INTERNAL_NODE_SUPPLIER_MUST_NOT_BE_NULL_C5CAF392 =
+      "Internal node supplier must not be null";
+
+  public static final String EXCEPTION_AN_INTERNAL_NODE_SUPPLIER_IS_REQUIRED_WHEN_AUTO_FETCH_IS_ENABLED_9CB6BA02 =
+      "An internal node supplier is required when auto-fetch is enabled";
+
+  public static final String EXCEPTION_AN_INTERNAL_SUBSCRIPTION_PULL_CONSUMER_REQUIRES_AN_EXPLICIT_HOST_AND_PORT_7B82801E =
+      "An internal subscription pull consumer requires an explicit host and port";
+
   // Session
   public static final String NODE_URLS_EMPTY = "nodeUrls shouldn't be empty.";
   public static final String REDIRECT_TWICE_LOG = "redirect twice";
@@ -81,6 +102,17 @@ public final class SessionMessages {
       "timeout to get a connection from %s";
   public static final String INTERRUPTED = "Interrupted!";
   public static final String CLOSING_SESSION_POOL = "closing the session pool, cleaning queues...";
+
+  // SessionPool - configuration
+  public static final String SESSION_POOL_MAX_SIZE_ARG_ILLEGAL =
+      "the maxSize %d must be positive";
+  public static final String SESSION_POOL_CORE_SIZE_ARG_ILLEGAL =
+      "the coreSize %d must be in [0, maxSize(%d)]";
+  public static final String SESSION_POOL_MAX_IDLE_TIME_ARG_ILLEGAL =
+      "the maxIdleTimeInMs %d must not be negative";
+  public static final String EVICT_IDLE_SESSIONS =
+      "evicted {} idle sessions, remaining session count: {}, coreSize: {}";
+  public static final String EVICT_IDLE_SESSIONS_FAILED = "failed to evict idle sessions";
 
   // SessionPool - operation failed (warn)
   public static final String INSERT_TABLET_FAILED = "insertTablet failed";
@@ -302,6 +334,15 @@ public final class SessionMessages {
 
   public static final String EXCEPTION_SESSION_CAN_NOT_CONNECT_TO_ARG_226FBA66 =
       "Session can not connect to {}";
+
+  public static final String EXCEPTION_INVALID_TABLE_MODEL_DATABASE_NAME_ARG_ARG_BC5566E2 =
+      "Invalid table-model database name \"%s\". Expected an identifier of at most %d characters"
+          + " using letters, numbers, Chinese characters, backticks, underscores, or hyphens.";
+
+  public static final String
+      EXCEPTION_SERVER_DOES_NOT_SUPPORT_DATABASE_SCOPED_TABLET_INSERTION_01CFFAF8 =
+          "The connected server does not support database-scoped Tablet insertion. Upgrade the"
+              + " server to use insert(Tablet, String database).";
 
   public static final String
       EXCEPTION_ALL_VALUES_ARE_NULL_AND_THIS_SUBMISSION_IS_IGNORED_DEVICEID_IS_ARG_TIME_IS_ARG_MEASUREMENTS_IS_ARG_5524221C =

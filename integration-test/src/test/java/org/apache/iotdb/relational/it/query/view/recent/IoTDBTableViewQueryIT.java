@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.relational.it.query.view.recent;
 
+import org.apache.iotdb.isession.ISession;
 import org.apache.iotdb.isession.ITableSession;
 import org.apache.iotdb.isession.SessionDataSet;
 import org.apache.iotdb.it.env.EnvFactory;
@@ -26,9 +27,10 @@ import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 
 import org.apache.tsfile.read.common.RowRecord;
-import org.junit.After;
+import org.junit.AfterClass;
 import org.junit.Assert;
 import org.junit.Before;
+import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
@@ -38,9 +40,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
-
-import static org.apache.iotdb.db.it.utils.TestUtils.prepareData;
-import static org.apache.iotdb.db.it.utils.TestUtils.prepareTableData;
 
 @RunWith(Parameterized.class)
 @Category({TableLocalStandaloneIT.class, TableClusterIT.class})
@@ -101,9 +100,17 @@ public class IoTDBTableViewQueryIT {
     "INSERT INTO root.db.battery.b4(time, voltage, current) values (4, 4, 4)",
   };
 
+  private static final String[] createTreeAlignedNotMatchedDataSqls = {
+    "CREATE ALIGNED TIMESERIES root.db.battery.b1(current FLOAT)",
+    "INSERT INTO root.db.battery.b1(time, current) aligned values (1, 1)",
+  };
+
+  private static final String[] createTreeNonAlignedNotMatchedDataSqls = {
+    "CREATE TIMESERIES root.db.battery.b1.current FLOAT",
+    "INSERT INTO root.db.battery.b1(time, current) values (1, 1)",
+  };
+
   protected static String[] createTableSqls = {
-    "CREATE DATABASE " + DATABASE_NAME,
-    "USE " + DATABASE_NAME,
     "CREATE VIEW view1 (battery TAG, voltage INT32 FIELD, current FLOAT FIELD) as root.db.battery.**",
     "CREATE VIEW view2 (battery TAG, voltage INT32 FIELD FROM voltage, current_rename FLOAT FIELD FROM current) as root.db.battery.**",
     "CREATE VIEW view3 (battery TAG, voltage INT32 FIELD FROM voltage, current_rename FLOAT FIELD FROM current) with (ttl=1) as root.db.battery.**",
@@ -129,40 +136,103 @@ public class IoTDBTableViewQueryIT {
     "INSERT INTO table1 (time, battery, voltage, current) values (4, 'b4', 4, 4)",
   };
 
-  @Parameterized.Parameters(name = "aligned={0}, flush={1}")
+  // Keep both view-query fixtures in one suite so they share its cluster lifecycle.
+  @Parameterized.Parameters(name = "{3}")
   public static Collection<Object[]> data() {
     return Arrays.asList(
-        new Object[][] {{true, true}, {false, true}, {true, false}, {false, false}});
+        new Object[][] {
+          {true, true, false, "aligned=true, flush=true"},
+          {false, true, false, "aligned=false, flush=true"},
+          {true, false, false, "aligned=true, flush=false"},
+          {false, false, false, "aligned=false, flush=false"},
+          {true, false, true, "aligned=true"},
+          {false, false, true, "aligned=false"}
+        });
   }
 
   private final boolean aligned;
   private final boolean flush;
+  private final boolean notMatchedDataType;
+  private final String databaseName;
+  private final String treeDatabaseName;
 
-  public IoTDBTableViewQueryIT(boolean aligned, boolean flush) {
+  public IoTDBTableViewQueryIT(
+      boolean aligned, boolean flush, boolean notMatchedDataType, String parameterName) {
     this.aligned = aligned;
     this.flush = flush;
+    this.notMatchedDataType = notMatchedDataType;
+    // Preserve each original case's database name while isolating fixtures in the shared cluster.
+    databaseName =
+        DATABASE_NAME
+            + (aligned ? "_aligned" : "_non_aligned")
+            + (notMatchedDataType ? "" : (flush ? "_flushed" : "_memory"));
+    treeDatabaseName = "root." + databaseName;
   }
 
-  @Before
-  public void setUp() throws Exception {
+  @BeforeClass
+  public static void setUp() throws Exception {
     EnvFactory.getEnv().getConfig().getCommonConfig().setSortBufferSize(128 * 1024);
     EnvFactory.getEnv().getConfig().getCommonConfig().setMaxTsBlockSizeInByte(4 * 1024);
     EnvFactory.getEnv().initClusterEnvironment();
-    prepareData(aligned ? createTreeAlignedDataSqls : createTreeNonAlignedDataSqls);
-    if (flush) {
-      prepareData(new String[] {"flush"});
-    }
-    prepareTableData(createTableSqls);
   }
 
-  @After
-  public void tearDown() throws Exception {
+  @Before
+  public void prepareData() throws Exception {
+    // Reuse the tree session for schema, writes and the optional flush of this case's source.
+    try (ISession session = EnvFactory.getEnv().getSessionConnection()) {
+      session.executeNonQueryStatement("CREATE DATABASE " + treeDatabaseName);
+      String[] treeDataSqls =
+          notMatchedDataType
+              ? (aligned
+                  ? createTreeAlignedNotMatchedDataSqls
+                  : createTreeNonAlignedNotMatchedDataSqls)
+              : (aligned ? createTreeAlignedDataSqls : createTreeNonAlignedDataSqls);
+      for (String sql : treeDataSqls) {
+        session.executeNonQueryStatement(sql.replace("root.db.", treeDatabaseName + "."));
+      }
+      if (flush) {
+        // A global flush would also flush another case's source intended to stay in memory.
+        session.executeNonQueryStatement("FLUSH " + treeDatabaseName);
+      }
+    }
+    try (ITableSession session = EnvFactory.getEnv().getTableSessionConnection()) {
+      session.executeNonQueryStatement("CREATE DATABASE " + databaseName);
+      session.executeNonQueryStatement("USE " + databaseName);
+      if (notMatchedDataType) {
+        session.executeNonQueryStatement(
+            "CREATE VIEW view1 (battery TAG, current BLOB FIELD) as "
+                + treeDatabaseName
+                + ".battery.**");
+      } else {
+        for (String sql : createTableSqls) {
+          session.executeNonQueryStatement(sql.replace("root.db.", treeDatabaseName + "."));
+        }
+      }
+    }
+  }
+
+  @AfterClass
+  public static void tearDown() throws Exception {
     EnvFactory.getEnv().cleanClusterEnvironment();
   }
 
+  // Compare tree-backed views with a physical table for aligned/non-aligned, flushed/memory
+  // fixtures; nulls, TTL, filters, fills, joins and aggregations must keep the same results.
   @Test
   public void test() throws Exception {
+    if (notMatchedDataType) {
+      try (ITableSession session = EnvFactory.getEnv().getTableSessionConnection()) {
+        session.executeNonQueryStatement("USE " + databaseName);
+        SessionDataSet sessionDataSet =
+            session.executeQueryStatement("select * from view1 where current is not null");
+        Assert.assertFalse(sessionDataSet.hasNext());
+        sessionDataSet.close();
+      }
+      return;
+    }
     try (ITableSession session = EnvFactory.getEnv().getTableSessionConnection()) {
+      // All comparisons use this case's database, so select it only once per session.
+      session.executeNonQueryStatement("USE " + databaseName);
       compareQueryResults(session, "select * from view1", "select * from table1", true);
       compareQueryResults(
           session,
@@ -436,7 +506,6 @@ public class IoTDBTableViewQueryIT {
       ITableSession session, String sql1, String sql2, boolean sort) throws Exception {
     List<String> records1 = new ArrayList<>();
     List<String> records2 = new ArrayList<>();
-    session.executeNonQueryStatement("USE " + DATABASE_NAME);
     SessionDataSet sessionDataSet = session.executeQueryStatement(sql1);
     while (sessionDataSet.hasNext()) {
       RowRecord record = sessionDataSet.next();

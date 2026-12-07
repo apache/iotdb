@@ -31,10 +31,12 @@ import org.apache.iotdb.metrics.type.Timer;
 import org.apache.iotdb.metrics.utils.MetricLevel;
 import org.apache.iotdb.metrics.utils.MetricType;
 
-import com.google.common.collect.ImmutableSet;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -75,56 +77,44 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   }
 
   private static String[] getIndexedTags(final PipeSinkSubtask sink) {
-    return sink.getPipeName() == null
-        ? new String[] {
-          Tag.NAME.toString(),
-          sink.getAttributeSortedString(),
-          Tag.INDEX.toString(),
-          String.valueOf(sink.getSinkIndex()),
-          Tag.CREATION_TIME.toString(),
-          String.valueOf(sink.getCreationTime())
-        }
-        : new String[] {
-          Tag.NAME.toString(),
-          sink.getAttributeSortedString(),
-          Tag.PIPE.toString(),
-          sink.getPipeName(),
-          Tag.INDEX.toString(),
-          String.valueOf(sink.getSinkIndex()),
-          Tag.CREATION_TIME.toString(),
-          String.valueOf(sink.getCreationTime())
-        };
+    return getTags(sink, true);
   }
 
   private static String[] getCreationTimeTags(final PipeSinkSubtask sink) {
-    return sink.getPipeName() == null
-        ? new String[] {
-          Tag.NAME.toString(),
-          sink.getAttributeSortedString(),
-          Tag.CREATION_TIME.toString(),
-          String.valueOf(sink.getCreationTime())
-        }
-        : new String[] {
-          Tag.NAME.toString(),
-          sink.getAttributeSortedString(),
-          Tag.PIPE.toString(),
-          sink.getPipeName(),
-          Tag.CREATION_TIME.toString(),
-          String.valueOf(sink.getCreationTime())
-        };
+    return getTags(sink, false);
   }
 
   private static String[] getNameTags(final PipeSinkSubtask sink) {
-    return sink.getPipeName() == null
-        ? new String[] {Tag.NAME.toString(), sink.getAttributeSortedString()}
-        : new String[] {
-          Tag.NAME.toString(),
-          sink.getAttributeSortedString(),
-          Tag.PIPE.toString(),
-          sink.getPipeName(),
-          Tag.CREATION_TIME.toString(),
-          String.valueOf(sink.getCreationTime())
-        };
+    return getTags(sink, false, true);
+  }
+
+  private static String[] getTags(final PipeSinkSubtask sink, final boolean includeIndex) {
+    return getTags(sink, includeIndex, false);
+  }
+
+  private static String[] getTags(
+      final PipeSinkSubtask sink, final boolean includeIndex, final boolean includeSinkType) {
+    final List<String> tags = new ArrayList<>();
+    tags.add(Tag.NAME.toString());
+    tags.add(sink.getMetricName());
+    if (includeSinkType) {
+      tags.add(Tag.TYPE.toString());
+      tags.add("data_region_sink");
+    }
+    tags.add(Tag.PIPE.toString());
+    tags.add(sink.getPipeName() == null ? PipeSinkSubtask.METRIC_TAG_NO_PIPE : sink.getPipeName());
+    tags.add(Tag.REGION.toString());
+    tags.add(
+        sink.getMetricRegionId() == null
+            ? PipeSinkSubtask.METRIC_TAG_SHARED_REGION
+            : String.valueOf(sink.getMetricRegionId()));
+    if (includeIndex) {
+      tags.add(Tag.INDEX.toString());
+      tags.add(String.valueOf(sink.getSinkIndex()));
+    }
+    tags.add(Tag.CREATION_TIME.toString());
+    tags.add(String.valueOf(sink.getCreationTime()));
+    return tags.toArray(new String[0]);
   }
 
   private void createAutoGauge(final String taskID) {

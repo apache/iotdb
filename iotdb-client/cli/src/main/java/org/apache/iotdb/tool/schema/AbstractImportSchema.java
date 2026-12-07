@@ -33,6 +33,7 @@ import java.util.List;
 public abstract class AbstractImportSchema extends AbstractSchemaTool implements Runnable {
 
   private static final IoTPrinter ioTPrinter = new IoTPrinter(System.out);
+  protected volatile boolean importFailed;
 
   public abstract void init()
       throws InterruptedException, IoTDBConnectionException, StatementExecutionException;
@@ -40,8 +41,8 @@ public abstract class AbstractImportSchema extends AbstractSchemaTool implements
   @Override
   public void run() {
     String filePath;
-    try {
-      while ((filePath = ImportDataScanTool.pollFromQueue()) != null) {
+    while ((filePath = ImportDataScanTool.pollFromQueue()) != null) {
+      try {
         File file = new File(filePath);
         if (!sqlDialectTree && file.getName().endsWith(Constants.SQL_SUFFIXS)) {
           importSchemaFromSqlFile(file);
@@ -54,43 +55,51 @@ public abstract class AbstractImportSchema extends AbstractSchemaTool implements
                       .MESSAGE_ARG_THE_FILE_NAME_MUST_END_WITH_CSV_WHEN_SQL_DIALECT_TREE_OR_SQL_WHEN_SQL_DIALECT_TABLE_7A2FD49A,
                   String.valueOf(file.getName())));
         }
+      } catch (Exception e) {
+        importFailed = true;
+        ioTPrinter.println(
+            String.format(
+                CliMessages.EXCEPTION_UNEXPECTED_ERROR_OCCURRED_ARG_402FA331,
+                String.valueOf(e.getMessage())));
       }
-    } catch (Exception e) {
-      ioTPrinter.println(
-          String.format(
-              CliMessages.EXCEPTION_UNEXPECTED_ERROR_OCCURRED_ARG_402FA331,
-              String.valueOf(e.getMessage())));
     }
   }
 
-  protected abstract Runnable getAsyncImportRunnable();
-
-  protected class ThreadManager {
-    public void asyncImportSchemaFiles() {
-      List<Thread> list = new ArrayList<>(threadNum);
-      for (int i = 0; i < threadNum; i++) {
-        Thread thread = new Thread(getAsyncImportRunnable());
-        thread.start();
-        list.add(thread);
-      }
-      list.forEach(
-          thread -> {
-            try {
-              thread.join();
-            } catch (InterruptedException e) {
-              Thread.currentThread().interrupt();
-              ioTPrinter.println(
-                  String.format(
-                      CliMessages.EXCEPTION_IMPORTDATA_THREAD_JOIN_INTERRUPTED_ARG_B94FC04B,
-                      String.valueOf(e.getMessage())));
-            }
-          });
-      ioTPrinter.println(Constants.IMPORT_COMPLETELY);
+  int importFiles() {
+    importFailed = false;
+    List<Thread> workers = new ArrayList<>(threadNum);
+    for (int i = 0; i < threadNum; i++) {
+      Thread worker = new Thread(this);
+      worker.start();
+      workers.add(worker);
     }
+    boolean interrupted = false;
+    for (Thread worker : workers) {
+      while (worker.isAlive()) {
+        try {
+          worker.join();
+        } catch (InterruptedException e) {
+          interrupted = true;
+          ioTPrinter.println(
+              String.format(
+                  CliMessages.EXCEPTION_IMPORTDATA_THREAD_JOIN_INTERRUPTED_ARG_B94FC04B,
+                  String.valueOf(e.getMessage())));
+        }
+      }
+    }
+    if (interrupted) {
+      Thread.currentThread().interrupt();
+      return Constants.CODE_ERROR;
+    }
+    if (importFailed) {
+      return Constants.CODE_ERROR;
+    }
+    ioTPrinter.println(Constants.IMPORT_COMPLETELY);
+    return Constants.CODE_OK;
   }
 
   public static void init(AbstractImportSchema instance) {
-    instance.new ThreadManager().asyncImportSchemaFiles();
+    instance.importFiles();
   }
 
   protected abstract void importSchemaFromSqlFile(File file);

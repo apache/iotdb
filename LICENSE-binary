@@ -217,54 +217,32 @@ Apache License 2.0
 ------------------
 at.yawk.lz4:lz4-java:1.11.4
 cglib:cglib:3.3.0
-ch.qos.reload4j:reload4j:1.2.22
-com.fasterxml.jackson.core:jackson-annotations:2.18.11
-com.fasterxml.jackson.core:jackson-core:2.18.11 (bundles FastDoubleParser, MIT License, with portions of fast_double_parser, Boost Software License 1.0, fast_float, MIT License, and bigint, BSD 2-Clause; and Schubfach, MIT License)
-com.fasterxml.jackson.core:jackson-databind:2.18.11
+com.fasterxml.jackson.core:jackson-annotations:2.18.12
+com.fasterxml.jackson.core:jackson-core:2.18.12 (bundles FastDoubleParser, MIT License, with portions of fast_double_parser, Boost Software License 1.0, fast_float, MIT License, and bigint, BSD 2-Clause; and Schubfach, MIT License)
+com.fasterxml.jackson.core:jackson-databind:2.18.12
 com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.21.1
-com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.18.11
-com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-base:2.18.11
-com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-json-provider:2.18.11
-com.fasterxml.jackson.module:jackson-module-jakarta-xmlbind-annotations:2.18.11
-com.github.ben-manes.caffeine:caffeine:2.9.3
+com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.18.12
+com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-base:2.18.12
+com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-json-provider:2.18.12
+com.fasterxml.jackson.module:jackson-module-jakarta-xmlbind-annotations:2.18.12
 com.github.moquette-io.moquette:moquette-broker:0.18.0
-com.google.code.findbugs:jsr305:3.0.2
-com.google.code.gson:gson:2.13.1
-com.google.errorprone:error_prone_annotations:2.18.0
-com.google.guava:failureaccess:1.0.1
-com.google.guava:guava:32.1.2-jre
-com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava
-com.google.j2objc:j2objc-annotations:2.8
-com.zaxxer:HikariCP:2.4.7
 commons-cli:commons-cli:1.5.0
-commons-codec:commons-codec:1.16.1
-io.airlift:airline:0.9
 io.airlift:units:1.7
-io.dropwizard.metrics:metrics-core:4.2.19
 io.micrometer:micrometer-commons:1.11.4
 io.micrometer:micrometer-core:1.11.4
 io.micrometer:micrometer-observation:1.11.4
 io.netty:netty-buffer:4.1.137.Final
 io.netty:netty-codec:4.1.137.Final
-io.netty:netty-codec-dns:4.1.137.Final
 io.netty:netty-codec-http:4.1.137.Final
 io.netty:netty-codec-http2:4.1.137.Final
 io.netty:netty-codec-mqtt:4.1.137.Final
-io.netty:netty-codec-socks:4.1.137.Final
 io.netty:netty-common:4.1.137.Final
 io.netty:netty-handler:4.1.137.Final
-io.netty:netty-handler-proxy:4.1.137.Final
 io.netty:netty-resolver:4.1.137.Final
 io.netty:netty-resolver-dns:4.1.137.Final
-io.netty:netty-resolver-dns-classes-macos:4.1.137.Final
-io.netty:netty-resolver-dns-native-macos:4.1.137.Final
-io.netty:netty-tcnative-boringssl-static:2.0.81.Final
-io.netty:netty-tcnative-classes:2.0.81.Final
 io.netty:netty-transport:4.1.137.Final
 io.netty:netty-transport-classes-epoll:4.1.137.Final
-io.netty:netty-transport-classes-kqueue:4.1.137.Final
 io.netty:netty-transport-native-epoll:4.1.137.Final
-io.netty:netty-transport-native-kqueue:4.1.137.Final
 io.netty:netty-transport-native-unix-common:4.1.137.Final
 io.projectreactor:reactor-core:3.7.19
 io.projectreactor.netty:reactor-netty-core:1.2.18
@@ -290,13 +268,13 @@ org.apache.ratis:ratis-server:3.3.1
 org.apache.ratis:ratis-server-api:3.3.1
 org.apache.ratis:ratis-thirdparty-misc:1.1.0
 org.apache.thrift:libthrift:0.25.0
-org.eclipse.jetty:jetty-http:12.0.36
-org.eclipse.jetty:jetty-io:12.0.36
-org.eclipse.jetty:jetty-security:12.0.36
-org.eclipse.jetty:jetty-server:12.0.36
-org.eclipse.jetty:jetty-session:12.0.36
-org.eclipse.jetty:jetty-util:12.0.36
-org.eclipse.jetty.ee10:jetty-ee10-servlet:12.0.36
+org.eclipse.jetty:jetty-http:12.0.41
+org.eclipse.jetty:jetty-io:12.0.41
+org.eclipse.jetty:jetty-security:12.0.41
+org.eclipse.jetty:jetty-server:12.0.41
+org.eclipse.jetty:jetty-session:12.0.41
+org.eclipse.jetty:jetty-util:12.0.41
+org.eclipse.jetty.ee10:jetty-ee10-servlet:12.0.41
 org.javassist:javassist:3.30.2-GA
 org.xerial.snappy:snappy-java:1.1.10.9
 org.yaml:snakeyaml:2.6
@@ -305,7 +283,7 @@ org.yaml:snakeyaml:2.6
 BSD 3-Clause
 ------------
 org.antlr:antlr4-runtime:4.13.2
-org.jline:jline:3.26.2
+org.jline:jline:3.30.17
 org.ow2.asm:asm:9.3
 
 
@@ -317,10 +295,8 @@ com.github.luben:zstd-jni:1.5.6-3
 MIT License
 ------------
 io.github.classgraph:classgraph:4.8.184
-org.checkerframework:checker-qual:3.33.0
 org.java-websocket:Java-WebSocket:1.5.4
 org.slf4j:slf4j-api:2.0.9
-org.slf4j:slf4j-reload4j:1.7.36
 
 
 MIT No Attribution (MIT-0)

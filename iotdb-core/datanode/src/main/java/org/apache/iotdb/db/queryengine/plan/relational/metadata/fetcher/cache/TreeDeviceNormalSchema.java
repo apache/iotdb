@@ -57,31 +57,6 @@ public class TreeDeviceNormalSchema implements IDeviceSchema {
     return measurementMap.get(measurement);
   }
 
-  public int update(final String[] measurements, final IMeasurementSchema[] schemas) {
-    int diff = 0;
-    if (schemas == null) {
-      return diff;
-    }
-
-    final int length = measurements.length;
-
-    for (int i = 0; i < length; ++i) {
-      final String inputMeasurement = measurements[i];
-      if (Objects.isNull(inputMeasurement)) {
-        continue;
-      }
-      final IMeasurementSchema schema = i < schemas.length ? schemas[i] : null;
-      final String measurement =
-          Objects.nonNull(schema) ? schema.getMeasurementName() : inputMeasurement;
-      // Skip this to avoid instance creation/gc for writing performance
-      if (schema == null || measurementMap.containsKey(measurement)) {
-        continue;
-      }
-      diff += putEntry(measurement, schema, null);
-    }
-    return diff;
-  }
-
   public int update(final List<IMeasurementSchemaInfo> schemaInfoList) {
     return schemaInfoList.stream()
         .mapToInt(

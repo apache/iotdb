@@ -70,6 +70,7 @@ import org.apache.iotdb.db.queryengine.execution.exchange.sink.DownStreamChannel
 import org.apache.iotdb.db.queryengine.execution.exchange.sink.ISinkHandle;
 import org.apache.iotdb.db.queryengine.execution.exchange.sink.ShuffleSinkHandle;
 import org.apache.iotdb.db.queryengine.execution.exchange.source.ISourceHandle;
+import org.apache.iotdb.db.queryengine.execution.fragment.DataNodeQueryContext;
 import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceManager;
 import org.apache.iotdb.db.queryengine.execution.operator.EmptyDataOperator;
 import org.apache.iotdb.db.queryengine.execution.operator.ExplainAnalyzeOperator;
@@ -148,8 +149,8 @@ import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTreeViewSchemaUtils;
 import org.apache.iotdb.db.storageengine.dataregion.read.QueryDataSourceType;
 
-import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
@@ -171,7 +172,7 @@ import org.apache.tsfile.utils.TsPrimitiveType;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 import java.io.File;
 import java.io.IOException;
@@ -190,7 +191,6 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import static com.google.common.base.Preconditions.checkArgument;
 import static java.util.Objects.requireNonNull;
 import static org.apache.iotdb.calc.plan.relational.planner.ir.GlobalTimePredicateExtractVisitor.isTimeColumn;
 import static org.apache.iotdb.calc.utils.constant.SqlConstant.AVG;
@@ -216,6 +216,7 @@ import static org.apache.iotdb.db.queryengine.plan.planner.OperatorTreeGenerator
 import static org.apache.iotdb.db.queryengine.plan.planner.plan.parameter.SeriesScanOptions.updateFilterUsingTTL;
 import static org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceLastCache.PLACEHOLDER_EMPTY_COLUMN;
 import static org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceLastCache.PLACEHOLDER_STALE_VALUE;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
 import static org.apache.tsfile.read.common.type.TimestampType.TIMESTAMP;
 
 public class DataNodeTableOperatorGenerator
@@ -1317,7 +1318,7 @@ public class DataNodeTableOperatorGenerator
   }
 
   private SeriesScanOptions.Builder getSeriesScanOptionsBuilder(
-      LocalExecutionPlanContext context, @NotNull Expression timePredicate) {
+      LocalExecutionPlanContext context, @Nonnull Expression timePredicate) {
     SeriesScanOptions.Builder scanOptionsBuilder = new SeriesScanOptions.Builder();
 
     Filter timeFilter =
@@ -1444,7 +1445,11 @@ public class DataNodeTableOperatorGenerator
                                 0,
                                 context.getTypeProvider(),
                                 metadata,
-                                context.getMemoryReservationManager())),
+                                context.getMemoryReservationManager(),
+                                getFragmentInstanceId(context),
+                                getQueryId(context),
+                                getOuterQueryDeadlineMs(context),
+                                getIoTDBLocalFactory(context))),
                     columnSchemaList,
                     database,
                     table)
@@ -1948,12 +1953,22 @@ public class DataNodeTableOperatorGenerator
               for (int j = 1; j < updateColumns.length; j++) {
                 updateColumns[j] = parameter.getMeasurementColumnNames().get(j - 1);
               }
-              TableDeviceSchemaCache.getInstance()
-                  .initOrInvalidateLastCache(
-                      node.getQualifiedObjectName().getDatabaseName(),
-                      deviceEntry.getDeviceID(),
-                      updateColumns,
-                      false);
+              final String databaseName = node.getQualifiedObjectName().getDatabaseName();
+              final DataNodeQueryContext queryContext = context.dataNodeQueryContext;
+              if (TableDeviceSchemaCache.getInstance()
+                  .isLastCacheEnabled(databaseName, deviceEntry.getDeviceID().getTableName())) {
+                final Runnable declaration =
+                    () ->
+                        TableDeviceSchemaCache.getInstance()
+                            .declareLastCache(
+                                databaseName, deviceEntry.getDeviceID(), updateColumns, true);
+                if (queryContext == null) {
+                  declaration.run();
+                } else {
+                  queryContext.registerDeviceAndDeclareLastCache(
+                      databaseName, deviceEntry.getDeviceID(), declaration);
+                }
+              }
             } else {
               hitCachesIndexes.add(i);
               lastRowCacheResults.add(lastByResult.get());
@@ -2042,14 +2057,28 @@ public class DataNodeTableOperatorGenerator
               unCachedDeviceEntries.add(deviceEntry);
               addUncachedDeviceToContext(node, context, deviceEntry);
 
-              TableDeviceSchemaCache.getInstance()
-                  .initOrInvalidateLastCache(
-                      node.getQualifiedObjectName().getDatabaseName(),
-                      deviceEntry.getDeviceID(),
-                      needInitTime || node.getGroupingKeys().isEmpty()
-                          ? targetColumns
-                          : Arrays.copyOfRange(targetColumns, 0, targetColumns.length - 1),
-                      false);
+              final String databaseName = node.getQualifiedObjectName().getDatabaseName();
+              final DataNodeQueryContext queryContext = context.dataNodeQueryContext;
+              if (TableDeviceSchemaCache.getInstance()
+                  .isLastCacheEnabled(databaseName, deviceEntry.getDeviceID().getTableName())) {
+                final Runnable declaration =
+                    () ->
+                        TableDeviceSchemaCache.getInstance()
+                            .declareLastCache(
+                                databaseName,
+                                deviceEntry.getDeviceID(),
+                                needInitTime || node.getGroupingKeys().isEmpty()
+                                    ? targetColumns
+                                    : Arrays.copyOfRange(
+                                        targetColumns, 0, targetColumns.length - 1),
+                                true);
+                if (queryContext == null) {
+                  declaration.run();
+                } else {
+                  queryContext.registerDeviceAndDeclareLastCache(
+                      databaseName, deviceEntry.getDeviceID(), declaration);
+                }
+              }
             } else {
               hitCachesIndexes.add(i);
               lastValuesCacheResults.add(lastResult);
@@ -2241,33 +2270,35 @@ public class DataNodeTableOperatorGenerator
 
     Map<String, TSDataType> tsDataTypeMap = new LinkedHashMap<>();
     Map<String, InputLocation> inputLocationMap = new LinkedHashMap<>();
-    List<TSDataType> inputColumnTypes = new ArrayList<>();
+    List<TSDataType> sourceColumnTypes = new ArrayList<>();
+    List<TSDataType> targetColumnTypes = new ArrayList<>();
     List<TsTableColumnCategory> inputColumnCategories = new ArrayList<>();
 
     List<ColumnSchema> originColumns = node.getColumns();
     List<Symbol> originInputColumnNames = node.getNeededInputColumnNames();
-    int size = originColumns.size();
-    List<ColumnSchema> inputColumns = new ArrayList<>(size);
+    List<Symbol> childOutputSymbols = node.getChild().getOutputSymbols();
+    Map<Symbol, Integer> childOutputSymbolIndexMap = new HashMap<>(childOutputSymbols.size());
+    for (int i = 0; i < childOutputSymbols.size(); i++) {
+      childOutputSymbolIndexMap.putIfAbsent(childOutputSymbols.get(i), i);
+    }
 
-    List<Symbol> childOutputName = node.getChild().getOutputSymbols();
-    Map<Symbol, Integer> map = new HashMap<>(childOutputName.size());
-    for (int i = 0; i < size; i++) {
-      map.put(childOutputName.get(i), i);
-      inputColumns.add(null);
-    }
-    for (int i = 0; i < size; i++) {
-      int index = map.get(originInputColumnNames.get(i));
-      inputColumns.set(index, originColumns.get(i));
-    }
     ColumnSchema timeColumnOfTargetTable = null;
-    for (int i = 0; i < inputColumns.size(); i++) {
-      String columnName = inputColumns.get(i).getName();
-      inputLocationMap.put(columnName, new InputLocation(0, i));
+    TSDataType timeSourceDataType = null;
+    for (int i = 0; i < originColumns.size(); i++) {
+      ColumnSchema targetColumn = originColumns.get(i);
+      Symbol inputSymbol = originInputColumnNames.get(i);
+      int childOutputIndex = childOutputSymbolIndexMap.get(inputSymbol);
 
-      TsTableColumnCategory columnCategory = inputColumns.get(i).getColumnCategory();
+      String columnName = targetColumn.getName();
+      inputLocationMap.put(columnName, new InputLocation(0, childOutputIndex));
+
+      TsTableColumnCategory columnCategory = targetColumn.getColumnCategory();
       if (columnCategory == TIME) {
         if (timeColumnOfTargetTable == null) {
-          timeColumnOfTargetTable = inputColumns.get(i);
+          timeColumnOfTargetTable = targetColumn;
+          timeSourceDataType =
+              InternalTypeManager.getTSDataType(
+                  context.getTypeProvider().getTableModelType(inputSymbol));
         } else {
           throw new SemanticException(
               DataNodeQueryMessages.MULTIPLE_COLUMNS_WITH_TIME_CATEGORY_FOUND);
@@ -2275,9 +2306,13 @@ public class DataNodeTableOperatorGenerator
         continue;
       }
 
-      TSDataType columnType = InternalTypeManager.getTSDataType(inputColumns.get(i).getType());
-      tsDataTypeMap.put(columnName, columnType);
-      inputColumnTypes.add(columnType);
+      TSDataType targetColumnType = InternalTypeManager.getTSDataType(targetColumn.getType());
+      TSDataType sourceColumnType =
+          InternalTypeManager.getTSDataType(
+              context.getTypeProvider().getTableModelType(inputSymbol));
+      tsDataTypeMap.put(columnName, targetColumnType);
+      targetColumnTypes.add(targetColumnType);
+      sourceColumnTypes.add(sourceColumnType);
       inputColumnCategories.add(columnCategory);
     }
     if (timeColumnOfTargetTable == null) {
@@ -2285,21 +2320,22 @@ public class DataNodeTableOperatorGenerator
     }
 
     long statementSizePerLine =
-        OperatorGeneratorUtil.calculateStatementSizePerLine(inputColumnTypes);
+        OperatorGeneratorUtil.calculateStatementSizePerLine(targetColumnTypes);
 
     return new TableIntoOperator(
         operatorContext,
         child,
         node.getDatabase(),
         targetTable,
-        inputColumnTypes,
+        sourceColumnTypes,
         inputColumnCategories,
         inputLocationMap,
         tsDataTypeMap,
         true,
         FragmentInstanceManager.getInstance().getIntoOperationExecutor(),
         statementSizePerLine,
-        timeColumnOfTargetTable);
+        timeColumnOfTargetTable,
+        timeSourceDataType);
   }
 
   private boolean[] checkStatisticAndScanOrder(

@@ -30,9 +30,6 @@ import org.apache.iotdb.itbase.env.BaseEnv;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.google.gson.JsonArray;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import org.apache.http.HttpEntity;
 import org.apache.http.client.methods.CloseableHttpResponse;
 import org.apache.http.client.methods.HttpGet;
@@ -41,6 +38,9 @@ import org.apache.http.entity.StringEntity;
 import org.apache.http.impl.client.CloseableHttpClient;
 import org.apache.http.impl.client.HttpClientBuilder;
 import org.apache.http.util.EntityUtils;
+import org.apache.ratis.thirdparty.com.google.gson.JsonArray;
+import org.apache.ratis.thirdparty.com.google.gson.JsonObject;
+import org.apache.ratis.thirdparty.com.google.gson.JsonParser;
 import org.junit.AfterClass;
 import org.junit.Assert;
 import org.junit.BeforeClass;
@@ -485,6 +485,17 @@ public class IoTDBRestServiceIT {
 
     nonQuery(httpClient, "{\"sql\":\"CREATE USER `root1` 'rooT@11234567'\"}", httpPost2);
     nonQuery(httpClient, "{\"sql\":\"GRANT WRITE ON  root.** to user root1\"}", httpPostV2);
+  }
+
+  @Test
+  public void showDeleteTimeSeriesProgressIsQueryableThroughRestV1() throws IOException {
+    try (CloseableHttpClient httpClient = HttpClientBuilder.create().build()) {
+      Map result = queryMetaData(httpClient, "{\"sql\":\"SHOW DELETE TIMESERIES PROGRESS\"}");
+      List<String> columnNames = (List<String>) result.get("columnNames");
+      Assert.assertNotNull(columnNames);
+      Assert.assertEquals(8, columnNames.size());
+      Assert.assertTrue(columnNames.contains("ProcedureId"));
+    }
   }
 
   @Test

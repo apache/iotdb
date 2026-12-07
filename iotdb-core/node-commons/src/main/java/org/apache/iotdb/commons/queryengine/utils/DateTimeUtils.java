@@ -227,6 +227,7 @@ public class DateTimeUtils {
   }
 
   /** such as '2011-12-03T10:15:30+01:00' or '2011-12-03T10:15:30.123+01:00'. */
+  // Legacy offset formatters retained for callers of the public formatter API.
   public static final DateTimeFormatter ISO_OFFSET_DATE_TIME_WITH_MS;
 
   static {
@@ -478,6 +479,7 @@ public class DateTimeUtils {
             .toFormatter();
   }
 
+  /** Legacy formatter. Use convertDatetimeStrToLong to parse timestamp literals. */
   public static final DateTimeFormatter formatter =
       new DateTimeFormatterBuilder()
           /**
@@ -539,6 +541,33 @@ public class DateTimeUtils {
           .toFormatter()
           .withResolverStyle(ResolverStyle.STRICT);
 
+  private static final DateTimeFormatter DASHED_TIMESTAMP =
+      timestampParser(ISO_LOCAL_DATE_WIDTH_1_2, 'T');
+  private static final DateTimeFormatter ISO_TIMESTAMP =
+      timestampParser(DateTimeFormatter.ISO_LOCAL_DATE, ' ');
+  private static final DateTimeFormatter SLASHED_TIMESTAMP =
+      timestampParser(ISO_LOCAL_DATE_WITH_SLASH, 'T');
+  private static final DateTimeFormatter DOTTED_TIMESTAMP =
+      timestampParser(ISO_LOCAL_DATE_WITH_DOT, 'T');
+
+  private static final DateTimeFormatter SLASHED_SPACE_TIMESTAMP =
+      timestampParser(ISO_LOCAL_DATE_WITH_SLASH, ' ');
+  private static final DateTimeFormatter DOTTED_SPACE_TIMESTAMP =
+      timestampParser(ISO_LOCAL_DATE_WITH_DOT, ' ');
+
+  private static DateTimeFormatter timestampParser(DateTimeFormatter date, char separator) {
+    return new DateTimeFormatterBuilder()
+        .parseCaseInsensitive()
+        .append(date)
+        .appendLiteral(separator)
+        .append(ISO_LOCAL_TIME_WITH_NS)
+        .optionalStart()
+        .appendOffsetId()
+        .optionalEnd()
+        .toFormatter()
+        .withResolverStyle(ResolverStyle.STRICT);
+  }
+
   public static long convertTimestampOrDatetimeStrToLongWithDefaultZone(String timeStr) {
     try {
       return Long.parseLong(timeStr);
@@ -549,35 +578,57 @@ public class DateTimeUtils {
 
   public static long convertDatetimeStrToLong(String str, ZoneId zoneId) {
     return convertDatetimeStrToLong(
-        str,
-        toZoneOffset(zoneId),
-        0,
-        CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
+        str, zoneId, CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
   }
 
   public static long convertDatetimeStrToLong(
       String str, ZoneId zoneId, String timestampPrecision) {
-    return convertDatetimeStrToLong(str, toZoneOffset(zoneId), 0, timestampPrecision);
+    if (str.contains("[") || str.contains("]")) {
+      throw new DateTimeException(
+          String.format(QueryMessages.DATETIME_TIME_REGION_NOT_SUPPORTED, str));
+    }
+    if (str.length() == 10 && str.indexOf(' ') < 0) {
+      str += "T00:00:00";
+    }
+    return getInstantWithPrecision(parseDateTime(str, zoneId), timestampPrecision);
   }
 
   public static long getInstantWithPrecision(String str, String timestampPrecision) {
-    ZonedDateTime zonedDateTime = ZonedDateTime.parse(str, formatter);
-    Instant instant = zonedDateTime.toInstant();
+    return getInstantWithPrecision(parseDateTime(str, null), timestampPrecision);
+  }
+
+  private static Instant parseDateTime(String str, ZoneId defaultZone) {
+    DateTimeFormatter parser;
+    boolean spaceSeparated = str.indexOf(' ') >= 0;
+    int dot = str.indexOf('.');
+    if (str.indexOf('/') >= 0) {
+      parser = spaceSeparated ? SLASHED_SPACE_TIMESTAMP : SLASHED_TIMESTAMP;
+    } else if (dot >= 0 && dot < str.indexOf(':')) {
+      parser = spaceSeparated ? DOTTED_SPACE_TIMESTAMP : DOTTED_TIMESTAMP;
+    } else {
+      // The space-separated ISO form also supports signed years.
+      parser = spaceSeparated ? ISO_TIMESTAMP : DASHED_TIMESTAMP;
+    }
+    return parser.withZone(defaultZone).parse(str, Instant::from);
+  }
+
+  private static long getInstantWithPrecision(Instant instant, String timestampPrecision) {
     if ("us".equals(timestampPrecision) || "microsecond".equals(timestampPrecision)) {
-      if (instant.getEpochSecond() < 0 && instant.getNano() > 0) {
-        // adjustment can reduce the loss of the division
-        long millis = Math.multiplyExact(instant.getEpochSecond() + 1, 1000_000L);
-        long adjustment = instant.getNano() / 1000 - 1L;
-        return Math.addExact(millis, adjustment);
-      } else {
-        long millis = Math.multiplyExact(instant.getEpochSecond(), 1000_000L);
-        return Math.addExact(millis, instant.getNano() / 1000);
-      }
+      return scaleEpochSecond(instant, 1_000_000L, instant.getNano() / 1000);
     } else if ("ns".equals(timestampPrecision) || "nanosecond".equals(timestampPrecision)) {
-      long millis = Math.multiplyExact(instant.getEpochSecond(), 1000_000_000L);
-      return Math.addExact(millis, instant.getNano());
+      return scaleEpochSecond(instant, 1_000_000_000L, instant.getNano());
     }
     return instant.toEpochMilli();
+  }
+
+  private static long scaleEpochSecond(Instant instant, long unitsPerSecond, long fraction) {
+    long seconds = instant.getEpochSecond();
+    if (seconds < 0 && fraction > 0) {
+      // As in Instant.toEpochMilli(), avoid intermediate overflow near Long.MIN_VALUE.
+      seconds++;
+      fraction -= unitsPerSecond;
+    }
+    return Math.addExact(Math.multiplyExact(seconds, unitsPerSecond), fraction);
   }
 
   /** convert date time string to millisecond, microsecond or nanosecond. */
@@ -587,19 +638,7 @@ public class DateTimeUtils {
       throw new DateTimeException(
           String.format(QueryMessages.DATETIME_CONVERT_FAILED, str, offset));
     }
-    if (str.contains("Z")) {
-      return convertDatetimeStrToLong(
-          str.substring(0, str.indexOf('Z')) + "+00:00", offset, depth, timestampPrecision);
-    } else if (str.length() == 10) {
-      return convertDatetimeStrToLong(str + "T00:00:00", offset, depth, timestampPrecision);
-    } else if (str.length() - str.lastIndexOf('+') != 6
-        && str.length() - str.lastIndexOf('-') != 6) {
-      return convertDatetimeStrToLong(str + offset, offset, depth + 1, timestampPrecision);
-    } else if (str.contains("[") || str.contains("]")) {
-      throw new DateTimeException(
-          String.format(QueryMessages.DATETIME_TIME_REGION_NOT_SUPPORTED, str));
-    }
-    return getInstantWithPrecision(str, timestampPrecision);
+    return convertDatetimeStrToLong(str, offset, timestampPrecision);
   }
 
   public static TimeUnit timestampPrecisionStringToTimeUnit(String timestampPrecision) {
@@ -655,6 +694,7 @@ public class DateTimeUtils {
     return ZonedDateTime.ofInstant(Instant.ofEpochMilli(timestamp), zoneId);
   }
 
+  /** Returns the offset at the current instant. Historical timestamps need their own zone rules. */
   public static ZoneOffset toZoneOffset(ZoneId zoneId) {
     return zoneId.getRules().getOffset(Instant.now());
   }

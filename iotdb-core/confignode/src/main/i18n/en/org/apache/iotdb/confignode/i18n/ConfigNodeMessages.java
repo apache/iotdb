@@ -532,7 +532,9 @@ public final class ConfigNodeMessages {
   public static final String UNKNOWN_HOST_WHEN_CHECKING_SEED_CONFIGNODE_IP =
       "Unknown host when checking seed configNode IP {}";
   public static final String UNKNOWN_LEADER_DISTRIBUTION_POLICY =
-      "Unknown leader_distribution_policy: %s, please set to \"GREEDY\" or \"CFS\" or \"HASH\"";
+      "Unknown leader_distribution_policy: %s. Supported values are GREEDY, CFS, HASH and DB_FIXED_ORDER.";
+  public static final String EXCEPTION_DB_FIXED_ORDER_REQUIRES_REGION_GROUP_ALLOCATE_POLICY_DB_FIXED_ORDER_LEADER_DISTRIBUTION_POLICY_DB_FIXED_ORDER_AND_ROUTE_PRIORITY_POLICY_LEADER_EA87C6A2 =
+      "DB_FIXED_ORDER requires region_group_allocate_policy=DB_FIXED_ORDER, leader_distribution_policy=DB_FIXED_ORDER and route_priority_policy=LEADER";
   public static final String UNKNOWN_PHYSICALPLAN_CONFIGPHYSICALPLANTYPE =
       "unknown PhysicalPlan configPhysicalPlanType: ";
   public static final String UNKNOWN_READ_CONSISTENCY_LEVEL_PLEASE_SET_TO =
@@ -838,4 +840,8 @@ public final class ConfigNodeMessages {
       "Get error when serialize pattern tree.";
 
   public static final String EXCEPTION_NO_SUCH_USER_9F8AB2B7 = "No such user : ";
+
+  public static final String
+      EXCEPTION_REGIONGROUP_POLICY_HOT_RELOAD_REQUIRES_IDENTICAL_CONFIGNODE_VERSIONS_AND_BUILDS_FA3BBFEA =
+          "RegionGroup policy hot reload requires identical ConfigNode versions and builds.";
 }

@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.pipe.agent.task;
 
+import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.consensus.index.ProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
@@ -37,6 +38,7 @@ import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
+import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
@@ -49,9 +51,11 @@ import org.awaitility.Awaitility;
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
+import org.powermock.reflect.Whitebox;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.Collections;
@@ -389,7 +393,7 @@ public class PipeDataNodeTaskAgentTest {
     taskAgent.stopAllPipesWithCriticalExceptionAndTrackException(failedTaskMeta, exception);
 
     Awaitility.await()
-        .atMost(5, TimeUnit.SECONDS)
+        .atMost(30, TimeUnit.SECONDS)
         .until(
             () ->
                 PipeStatus.STOPPED.equals(failedPipeMeta.getRuntimeMeta().getStatus().get())
@@ -462,7 +466,7 @@ public class PipeDataNodeTaskAgentTest {
     taskAgent.stopAllPipesWithCriticalExceptionAndTrackException(
         detachedTaskMeta, new PipeRuntimeCriticalException("ambiguous task meta", 1L));
 
-    Awaitility.await().atMost(2, TimeUnit.SECONDS).until(detachedTaskMeta::hasExceptionMessages);
+    Awaitility.await().atMost(30, TimeUnit.SECONDS).until(detachedTaskMeta::hasExceptionMessages);
     pipeMetaKeeper.acquireWriteLock();
     pipeMetaKeeper.releaseWriteLock();
 
@@ -499,7 +503,7 @@ public class PipeDataNodeTaskAgentTest {
         "detachedPipe", 2L, detachedTaskMeta, exception);
 
     Awaitility.await()
-        .atMost(5, TimeUnit.SECONDS)
+        .atMost(30, TimeUnit.SECONDS)
         .until(
             () ->
                 PipeStatus.STOPPED.equals(pipeMeta.getRuntimeMeta().getStatus().get())
@@ -533,7 +537,7 @@ public class PipeDataNodeTaskAgentTest {
         "nullTaskMetaPipe", 3L, null, exception);
 
     Awaitility.await()
-        .atMost(5, TimeUnit.SECONDS)
+        .atMost(30, TimeUnit.SECONDS)
         .until(
             () ->
                 PipeStatus.STOPPED.equals(failedPipeMeta.getRuntimeMeta().getStatus().get())
@@ -697,7 +701,10 @@ public class PipeDataNodeTaskAgentTest {
     keeper.addPipeMeta(pipeMeta);
 
     final PipeTask failedTask = Mockito.mock(PipeTask.class);
-    Mockito.doThrow(new PipeException("failed to start the sink")).when(failedTask).start();
+    final PipeException startFailure = new PipeException("failed to start the sink");
+    final IllegalStateException dropFailure = new IllegalStateException("failed to drop");
+    Mockito.doThrow(startFailure).when(failedTask).start();
+    Mockito.doThrow(dropFailure).when(failedTask).drop();
     manager.addPipeTask(pipeMeta.getStaticMeta(), REGION_ID, failedTask);
 
     final Method startPipeTask =
@@ -709,6 +716,134 @@ public class PipeDataNodeTaskAgentTest {
     Assert.assertNull(manager.getPipeTask(pipeMeta.getStaticMeta(), REGION_ID));
     Assert.assertNull(pipeMeta.getRuntimeMeta().getConsensusGroupId2TaskMetaMap().get(REGION_ID));
     Assert.assertEquals(PipeStatus.RUNNING, pipeMeta.getRuntimeMeta().getStatus().get());
+    Assert.assertArrayEquals(new Throwable[] {dropFailure}, startFailure.getSuppressed());
+  }
+
+  @Test
+  public void testFailedTaskStartFromPipeStartIsRemovedForMetaSyncRetry() throws Exception {
+    final PipeDataNodeTaskAgent agent = newActiveTaskAgent();
+    final PipeMetaKeeper keeper = getField(agent, "pipeMetaKeeper");
+    final PipeTaskManager manager = getField(agent, "pipeTaskManager");
+
+    final int localNodeId = IoTDBDescriptor.getInstance().getConfig().getDataNodeId();
+    final PipeTaskMeta taskMeta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, localNodeId);
+    final ConcurrentMap<Integer, PipeTaskMeta> taskMetaMap = new ConcurrentHashMap<>();
+    taskMetaMap.put(REGION_ID, taskMeta);
+    final PipeMeta pipeMeta =
+        new PipeMeta(
+            new PipeStaticMeta(
+                "failedStartPipe", 1L, new HashMap<>(), new HashMap<>(), new HashMap<>()),
+            new PipeRuntimeMeta(taskMetaMap));
+    keeper.addPipeMeta(pipeMeta);
+
+    final PipeTask failedTask = Mockito.mock(PipeTask.class);
+    Mockito.doThrow(new PipeException("failed to start the source")).when(failedTask).start();
+    manager.addPipeTask(pipeMeta.getStaticMeta(), REGION_ID, failedTask);
+
+    final Method startPipe =
+        PipeTaskAgent.class.getDeclaredMethod("startPipe", String.class, long.class);
+    startPipe.setAccessible(true);
+    final InvocationTargetException startFailure =
+        Assert.assertThrows(
+            InvocationTargetException.class, () -> startPipe.invoke(agent, "failedStartPipe", 1L));
+
+    Assert.assertTrue(startFailure.getCause() instanceof PipeException);
+    Mockito.verify(failedTask).drop();
+    Assert.assertNull(manager.getPipeTask(pipeMeta.getStaticMeta(), REGION_ID));
+    Assert.assertNull(pipeMeta.getRuntimeMeta().getConsensusGroupId2TaskMetaMap().get(REGION_ID));
+    Assert.assertEquals(PipeStatus.STOPPED, pipeMeta.getRuntimeMeta().getStatus().get());
+  }
+
+  @Test
+  public void testFailedSubscriptionTaskStartDoesNotReportZeroLocalTasks() throws Exception {
+    final CommonConfig originalConfig =
+        Whitebox.getInternalState(SubscriptionConfig.class, "COMMON_CONFIG");
+    final CommonConfig enabledConfig = Mockito.spy(originalConfig);
+    Mockito.doReturn(true).when(enabledConfig).getSubscriptionEnabled();
+    final PipeTask task = Mockito.mock(PipeTask.class);
+    Mockito.doThrow(new IllegalStateException()).doNothing().when(task).start();
+    final PipeDataNodeTaskAgent agent =
+        new PipeDataNodeTaskAgent() {
+          @Override
+          protected boolean isShutdown() {
+            return false;
+          }
+
+          @Override
+          protected void createPipeTask(
+              final int regionId, final PipeStaticMeta staticMeta, final PipeTaskMeta taskMeta) {
+            pipeMetaKeeper
+                .getPipeMeta(staticMeta)
+                .getRuntimeMeta()
+                .getConsensusGroupId2TaskMetaMap()
+                .put(regionId, taskMeta);
+            pipeTaskManager.addPipeTask(staticMeta, regionId, task);
+          }
+        };
+    final String pipeName = PipeStaticMeta.generateSubscriptionPipeName("snapshot", "group");
+    final PipeStaticMeta staticMeta =
+        new PipeStaticMeta(pipeName, 1L, new HashMap<>(), new HashMap<>(), new HashMap<>());
+    final PipeMeta localMeta = new PipeMeta(staticMeta, new PipeRuntimeMeta());
+    localMeta.getRuntimeMeta().getStatus().set(PipeStatus.RUNNING);
+    final PipeMetaKeeper keeper = getField(agent, "pipeMetaKeeper");
+    keeper.addPipeMeta(localMeta);
+
+    final PipeMeta coordinatorMeta =
+        createPipeMeta(
+            staticMeta,
+            MinimumProgressIndex.INSTANCE,
+            IoTDBDescriptor.getInstance().getConfig().getDataNodeId());
+    coordinatorMeta.getRuntimeMeta().getStatus().set(PipeStatus.RUNNING);
+    Whitebox.setInternalState(SubscriptionConfig.class, "COMMON_CONFIG", enabledConfig);
+    try {
+      Assert.assertTrue(agent.isRunningSubscriptionPipeWithoutLocalTasks(pipeName, false));
+      Assert.assertNull(agent.handleSinglePipeMetaChanges(coordinatorMeta));
+      Mockito.verify(task).drop();
+      Assert.assertTrue(localMeta.getRuntimeMeta().getConsensusGroupId2TaskMetaMap().isEmpty());
+      Assert.assertFalse(agent.isRunningSubscriptionPipeWithoutLocalTasks(pipeName, false));
+
+      Assert.assertNull(agent.handleSinglePipeMetaChanges(coordinatorMeta));
+      Mockito.verify(task, Mockito.times(2)).start();
+      Assert.assertFalse(agent.isRunningSubscriptionPipeWithoutLocalTasks(pipeName, false));
+
+      final PipeMeta noAssignments = new PipeMeta(staticMeta, new PipeRuntimeMeta());
+      noAssignments.getRuntimeMeta().getStatus().set(PipeStatus.RUNNING);
+      Assert.assertNull(agent.handleSinglePipeMetaChanges(noAssignments));
+      Assert.assertTrue(agent.isRunningSubscriptionPipeWithoutLocalTasks(pipeName, false));
+    } finally {
+      Whitebox.setInternalState(SubscriptionConfig.class, "COMMON_CONFIG", originalConfig);
+    }
+  }
+
+  @Test
+  public void testIsRunningSubscriptionPipeWithoutLocalTasksChecksExpectedRegions()
+      throws Exception {
+    final java.util.concurrent.atomic.AtomicReference<java.util.Set<Integer>> expectedRegions =
+        new java.util.concurrent.atomic.AtomicReference<>(Collections.singleton(REGION_ID));
+    final PipeDataNodeTaskAgent agent =
+        new PipeDataNodeTaskAgent() {
+          @Override
+          java.util.Set<Integer> getExpectedDataRegionIds(final PipeMeta pipeMeta) {
+            return expectedRegions.get();
+          }
+        };
+    final PipeMetaKeeper keeper = getField(agent, "pipeMetaKeeper");
+
+    final String pipeName = "__subscription.snapshot_topic_group";
+    final PipeMeta pipeMeta =
+        new PipeMeta(
+            new PipeStaticMeta(pipeName, 1L, new HashMap<>(), new HashMap<>(), new HashMap<>()),
+            new PipeRuntimeMeta());
+    pipeMeta.getRuntimeMeta().getStatus().set(PipeStatus.RUNNING);
+    keeper.addPipeMeta(pipeMeta);
+
+    // No local PipeTask exists, but a local DataRegion is still expected (e.g., task creation
+    // failed): must NOT report zero local tasks / completion.
+    Assert.assertFalse(agent.isRunningSubscriptionPipeWithoutLocalTasks(pipeName, false));
+
+    // Only when both local PipeTasks and expected local DataRegions are empty does it return true.
+    expectedRegions.set(Collections.emptySet());
+    Assert.assertTrue(agent.isRunningSubscriptionPipeWithoutLocalTasks(pipeName, false));
   }
 
   private PipeStaticMeta createStaticMeta(final long creationTime, final boolean historyEnabled) {

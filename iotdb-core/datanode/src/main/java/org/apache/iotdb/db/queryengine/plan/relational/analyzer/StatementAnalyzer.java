@@ -20,9 +20,11 @@
 package org.apache.iotdb.db.queryengine.plan.relational.analyzer;
 
 import org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils;
+import org.apache.iotdb.common.rpc.thrift.Model;
 import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.exception.SemanticException;
+import org.apache.iotdb.commons.i18n.CommonMessages;
 import org.apache.iotdb.commons.i18n.QueryMessages;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.plan.relational.analyzer.NodeRef;
@@ -118,6 +120,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.With;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.WithQuery;
 import org.apache.iotdb.commons.queryengine.plan.relational.type.TypeManager;
 import org.apache.iotdb.commons.queryengine.plan.statement.component.FillPolicy;
+import org.apache.iotdb.commons.queryengine.plan.udf.UDFManagementService;
 import org.apache.iotdb.commons.queryengine.utils.cte.CteDataStore;
 import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
@@ -134,6 +137,7 @@ import org.apache.iotdb.db.queryengine.common.MPPQueryContext.ExplainType;
 import org.apache.iotdb.db.queryengine.execution.warnings.IoTDBWarning;
 import org.apache.iotdb.db.queryengine.execution.warnings.WarningCollector;
 import org.apache.iotdb.db.queryengine.plan.analyze.AnalyzeUtils;
+import org.apache.iotdb.db.queryengine.plan.analyze.ClusterPartitionFetcher;
 import org.apache.iotdb.db.queryengine.plan.analyze.QueryType;
 import org.apache.iotdb.db.queryengine.plan.analyze.load.LoadTsFileAnalyzer;
 import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManager;
@@ -189,6 +193,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Insert;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.InsertRow;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.InsertRows;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.InsertTablet;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.InsertValues;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.LoadTsFile;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.PipeEnriched;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Property;
@@ -226,21 +231,23 @@ import org.apache.iotdb.udf.api.relational.table.argument.Argument;
 import org.apache.iotdb.udf.api.relational.table.argument.DescribedSchema;
 import org.apache.iotdb.udf.api.relational.table.argument.ScalarArgument;
 import org.apache.iotdb.udf.api.relational.table.argument.TableArgument;
+import org.apache.iotdb.udf.api.relational.table.specification.OrderByRequirement;
 import org.apache.iotdb.udf.api.relational.table.specification.ParameterSpecification;
 import org.apache.iotdb.udf.api.relational.table.specification.ScalarParameterSpecification;
 import org.apache.iotdb.udf.api.relational.table.specification.TableParameterSpecification;
 
-import com.google.common.base.Joiner;
-import com.google.common.base.VerifyException;
-import com.google.common.collect.ArrayListMultimap;
-import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableMultimap;
-import com.google.common.collect.ImmutableSet;
-import com.google.common.collect.Iterables;
-import com.google.common.collect.ListMultimap;
-import com.google.common.collect.Streams;
+import org.apache.ratis.thirdparty.com.google.common.base.Joiner;
+import org.apache.ratis.thirdparty.com.google.common.base.VerifyException;
+import org.apache.ratis.thirdparty.com.google.common.collect.ArrayListMultimap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMultimap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet;
+import org.apache.ratis.thirdparty.com.google.common.collect.Iterables;
+import org.apache.ratis.thirdparty.com.google.common.collect.ListMultimap;
+import org.apache.ratis.thirdparty.com.google.common.collect.Streams;
 import org.apache.tsfile.common.conf.TSFileConfig;
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.BinaryType;
 import org.apache.tsfile.read.common.type.ObjectType;
 import org.apache.tsfile.read.common.type.RowType;
@@ -277,14 +284,6 @@ import java.util.regex.PatternSyntaxException;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import static com.google.common.base.Preconditions.checkArgument;
-import static com.google.common.base.Preconditions.checkNotNull;
-import static com.google.common.base.Preconditions.checkState;
-import static com.google.common.collect.ImmutableList.toImmutableList;
-import static com.google.common.collect.ImmutableMap.toImmutableMap;
-import static com.google.common.collect.ImmutableSet.toImmutableSet;
-import static com.google.common.collect.Iterables.getLast;
-import static com.google.common.collect.Iterables.getOnlyElement;
 import static java.lang.Math.toIntExact;
 import static java.util.Collections.emptyList;
 import static java.util.Locale.ENGLISH;
@@ -298,6 +297,7 @@ import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Join.
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Join.Type.LEFT;
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Join.Type.RIGHT;
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PatternRecognitionRelation.RowsPerMatch.ONE;
+import static org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager.getTSDataType;
 import static org.apache.iotdb.commons.schema.table.TsTable.TABLE_ALLOWED_PROPERTIES;
 import static org.apache.iotdb.commons.udf.builtin.relational.TableBuiltinScalarFunction.DATE_BIN;
 import static org.apache.iotdb.db.queryengine.execution.warnings.StandardWarningCode.REDUNDANT_ORDER_BY;
@@ -313,6 +313,14 @@ import static org.apache.iotdb.db.queryengine.plan.relational.planner.IrExpressi
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations.PushPredicateIntoTableScan.containsDiffFunction;
 import static org.apache.iotdb.db.queryengine.plan.relational.sql.util.AstUtil.preOrder;
 import static org.apache.iotdb.db.queryengine.plan.relational.utils.NodeUtils.getSortItemsFromOrderBy;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkNotNull;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkState;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList.toImmutableList;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap.toImmutableMap;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet.toImmutableSet;
+import static org.apache.ratis.thirdparty.com.google.common.collect.Iterables.getLast;
+import static org.apache.ratis.thirdparty.com.google.common.collect.Iterables.getOnlyElement;
 import static org.apache.tsfile.read.common.type.BooleanType.BOOLEAN;
 
 public class StatementAnalyzer {
@@ -979,6 +987,7 @@ public class StatementAnalyzer {
           sessionContext.getUserName(),
           new QualifiedObjectName(node.getDatabase(), node.getTableName()),
           queryContext);
+      queryContext.setUdfForbidden(true);
       final TranslationMap translationMap = analyzeTraverseDevice(node, context, true);
       final TsTable table =
           DataNodeTableCache.getInstance().getTable(node.getDatabase(), node.getTableName());
@@ -1029,6 +1038,7 @@ public class StatementAnalyzer {
                     })
                 .collect(Collectors.toList()));
       } else {
+        validateNoUdfInPreAnalyzedUpdate(node);
         final Set<String> attributeNames = new HashSet<>();
         node.getAssignments()
             .forEach(
@@ -1052,6 +1062,39 @@ public class StatementAnalyzer {
         return null;
       }
       return null;
+    }
+
+    /**
+     * Validates an UPDATE whose expressions were analyzed by the sender and are reused directly by
+     * the receiver. This happens for pipe-transferred UPDATE statements, which have no source
+     * location and also store their predicate in {@link Update#getTagFuzzyPredicate()} instead of
+     * the regular WHERE expression.
+     */
+    private void validateNoUdfInPreAnalyzedUpdate(final Update node) {
+      final List<Expression> expressions =
+          node.getAssignments().stream()
+              .map(UpdateAssignment::getValue)
+              .collect(Collectors.toList());
+      node.getWhere().ifPresent(expressions::add);
+      if (Objects.nonNull(node.getTagFuzzyPredicate())) {
+        expressions.add(node.getTagFuzzyPredicate());
+      }
+      validateNoUdfInExpressions(expressions);
+    }
+
+    private void validateNoUdfInExpressions(final Iterable<? extends Expression> expressions) {
+      for (final FunctionCall functionCall :
+          ExpressionTreeUtils.extractExpressions(expressions, FunctionCall.class)) {
+        final String functionName = functionCall.getName().getSuffix();
+        if (UDFManagementService.getInstance().getUDFInformation(Model.TABLE, functionName)
+            != null) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages
+                      .EXCEPTION_EXTERNAL_USER_DEFINED_FUNCTION_ARG_IS_NOT_SUPPORTED_IN_THIS_WRITE_STATEMENT_8329DC8E,
+                  functionName));
+        }
+      }
     }
 
     private void validateUpdateAttributeColumn(
@@ -1164,6 +1207,9 @@ public class StatementAnalyzer {
       final TsTable table =
           DataNodeTableCache.getInstance().getTable(node.getDatabase(), node.getTableName());
       DataNodeTreeViewSchemaUtils.checkTableInWrite(node.getDatabase(), table);
+      // DELETE DEVICE currently rejects function expressions before expression analysis. Keep the
+      // guard so future changes cannot silently allow external UDFs into this schema-write path.
+      queryContext.setUdfForbidden(true);
       node.parseModEntries(table, node.getDatabase(), queryContext);
       analyzeTraverseDevice(node, context, node.getWhere().isPresent());
       node.parseWhere(
@@ -1207,19 +1253,48 @@ public class StatementAnalyzer {
       return false;
     }
 
-    // Do not consider type coercion at the moment
-    private boolean typesMatchForInsert(List<Type> tableTypes, List<Type> queryTypes) {
-      if (tableTypes.size() != queryTypes.size()) {
+    private boolean typesMatchForInsert(List<ColumnSchema> targetColumns, List<Type> queryTypes) {
+      if (targetColumns.size() != queryTypes.size()) {
         return false;
       }
 
-      for (int i = 0; i < tableTypes.size(); i++) {
-        if (!tableTypes.get(i).equals(queryTypes.get(i))) {
+      for (int i = 0; i < targetColumns.size(); i++) {
+        ColumnSchema targetColumn = targetColumns.get(i);
+        Type tableType = targetColumn.getType();
+        Type queryType = queryTypes.get(i);
+        if (tableType.equals(queryType)) {
+          continue;
+        }
+        if (!isCompatibleSinkType(targetColumn, queryType)) {
           return false;
         }
       }
 
       return true;
+    }
+
+    private static boolean isCompatibleSinkType(ColumnSchema targetColumn, Type queryType) {
+      TSDataType sink = toScalarTsDataType(targetColumn.getType());
+      TSDataType source = toScalarTsDataType(queryType);
+      if (sink == null || source == null || !sink.isCompatible(source)) {
+        return false;
+      }
+      // TAG segments are converted to UTF-8 strings via Binary.toString() for IDeviceID; raw BLOB
+      // bytes containing invalid UTF-8 would decode to '\uFFFD' and collide distinct devices.
+      return !(targetColumn.getColumnCategory() == TsTableColumnCategory.TAG
+          && source == TSDataType.BLOB);
+    }
+
+    private static TSDataType toScalarTsDataType(Type type) {
+      switch (type.getTypeEnum()) {
+        case ROW:
+        case VECTOR:
+        case OBJECT:
+        case UNKNOWN:
+          return null;
+        default:
+          return getTSDataType(type);
+      }
     }
 
     @Override
@@ -1306,20 +1381,17 @@ public class StatementAnalyzer {
       }
 
       // set Insert in analysis
-      analysis.setInsert(
-          new Analysis.Insert(
-              insert.getTable(),
-              insertColumns.stream().map(columnSchemaMap::get).collect(toImmutableList())));
+      List<ColumnSchema> targetColumns =
+          insertColumns.stream().map(columnSchemaMap::get).collect(toImmutableList());
+      analysis.setInsert(new Analysis.Insert(insert.getTable(), targetColumns));
 
-      List<Type> tableTypes =
-          insertColumns.stream()
-              .map(insertColumn -> tableSchema.get().getColumn(insertColumn).getType())
-              .collect(toImmutableList());
       List<Type> queryTypes =
           queryScope.getRelationType().getVisibleFields().stream()
               .map(Field::getType)
               .collect(toImmutableList());
-      if (!typesMatchForInsert(tableTypes, queryTypes)) {
+      if (!typesMatchForInsert(targetColumns, queryTypes)) {
+        List<Type> tableTypes =
+            targetColumns.stream().map(ColumnSchema::getType).collect(toImmutableList());
         throw new SemanticException(
             String.format(
                 DataNodeQueryMessages.INSERT_QUERY_HAS_MISMATCHED_COLUMN_TYPES_TABLE_S_QUERY_S,
@@ -1346,6 +1418,11 @@ public class StatementAnalyzer {
     }
 
     private Scope visitInsert(WrappedInsertStatement insert, Optional<Scope> scope) {
+      if (insert instanceof InsertValues) {
+        ((InsertValues) insert)
+            .materialize(new PlannerContext(metadata, typeManager), sessionContext);
+      }
+
       final Scope ret = Scope.create();
 
       final MPPQueryContext context = insert.getContext();
@@ -1357,7 +1434,9 @@ public class StatementAnalyzer {
               context,
               innerInsert,
               () -> SchemaValidator.validate(metadata, insert, context, accessControl),
-              metadata::getOrCreateDataPartition,
+              context.isTestInsert()
+                  ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
+                  : metadata::getOrCreateDataPartition,
               AnalyzeUtils::computeTableDataPartitionParams,
               analysis,
               false);
@@ -6069,7 +6148,9 @@ public class StatementAnalyzer {
           || TableBuiltinTableFunction.LOWPASS.getFunctionName().equalsIgnoreCase(functionName)
           || TableBuiltinTableFunction.HIGHPASS.getFunctionName().equalsIgnoreCase(functionName)
           || TableBuiltinTableFunction.XCORR.getFunctionName().equalsIgnoreCase(functionName)
-          || TableBuiltinTableFunction.FFT.getFunctionName().equalsIgnoreCase(functionName);
+          || TableBuiltinTableFunction.FFT.getFunctionName().equalsIgnoreCase(functionName)
+          || TableBuiltinTableFunction.SAMPLE.getFunctionName().equalsIgnoreCase(functionName)
+          || TableBuiltinTableFunction.DERIVATIVE.getFunctionName().equalsIgnoreCase(functionName);
     }
 
     private void tryAppendFFTInternalArguments(
@@ -6096,35 +6177,10 @@ public class StatementAnalyzer {
         throw new SemanticException(QueryMessages.FFT_N_MUST_BE_POSITIVE_INTEGER);
       }
 
-      validateFFTOrderBySortOrder(arguments, parameterSpecifications);
       passedArguments.put(
           FFTTableFunction.SAMPLE_INTERVAL_SPECIFIED_PARAMETER_NAME,
           new ScalarArgument(
               org.apache.iotdb.udf.api.type.Type.BOOLEAN, sampleIntervalArgument.isPresent()));
-    }
-
-    private void validateFFTOrderBySortOrder(
-        List<TableFunctionArgument> arguments,
-        List<ParameterSpecification> parameterSpecifications) {
-      Optional<TableFunctionArgument> dataArgument =
-          findOptionalTableFunctionArgument(
-              arguments, parameterSpecifications, FFTTableFunction.DATA_PARAMETER_NAME);
-      if (!dataArgument.isPresent()
-          || !(dataArgument.get().getValue() instanceof TableFunctionTableArgument)) {
-        return;
-      }
-
-      Optional<OrderBy> orderBy =
-          ((TableFunctionTableArgument) dataArgument.get().getValue()).getOrderBy();
-      if (!orderBy.isPresent()) {
-        return;
-      }
-
-      for (SortItem sortItem : orderBy.get().getSortItems()) {
-        if (sortItem.getOrdering() != SortItem.Ordering.ASCENDING) {
-          throw new SemanticException(QueryMessages.FFT_ORDER_BY_MUST_SORT_ASCENDING);
-        }
-      }
     }
 
     private void tryAppendM4ModeArgument(
@@ -6171,36 +6227,9 @@ public class StatementAnalyzer {
             QueryMessages
                 .EXCEPTION_THE_ORIGIN_ARGUMENT_IS_ONLY_SUPPORTED_IN_TIME_WINDOW_MODE_B3F358B9);
       }
-      validateM4OrderBySortOrder(arguments, parameterSpecifications);
       passedArguments.put(
           M4TableFunction.WINDOW_MODE_PARAMETER_NAME,
           new ScalarArgument(org.apache.iotdb.udf.api.type.Type.BOOLEAN, isTimeWindow));
-    }
-
-    private void validateM4OrderBySortOrder(
-        List<TableFunctionArgument> arguments,
-        List<ParameterSpecification> parameterSpecifications) {
-      Optional<TableFunctionArgument> dataArgument =
-          findOptionalTableFunctionArgument(
-              arguments, parameterSpecifications, M4TableFunction.DATA_PARAMETER_NAME);
-      if (!dataArgument.isPresent()
-          || !(dataArgument.get().getValue() instanceof TableFunctionTableArgument)) {
-        return;
-      }
-
-      Optional<OrderBy> orderBy =
-          ((TableFunctionTableArgument) dataArgument.get().getValue()).getOrderBy();
-      if (!orderBy.isPresent()) {
-        return;
-      }
-
-      for (SortItem sortItem : orderBy.get().getSortItems()) {
-        if (sortItem.getOrdering() != SortItem.Ordering.ASCENDING) {
-          throw new SemanticException(
-              QueryMessages
-                  .EXCEPTION_THE_ORDER_BY_CLAUSE_OF_THE_DATA_ARGUMENT_MUST_SORT_THE_TIME_COLUMN_IN_ASCENDING_ORDER_C3FD0F6A);
-        }
-      }
     }
 
     private boolean containsTableFunctionArgument(
@@ -6467,6 +6496,14 @@ public class StatementAnalyzer {
                 .collect(toImmutableList());
       }
 
+      Optional<OrderByRequirement> orderByRequirement =
+          argumentSpecification.getOrderByRequirement();
+      if (orderByRequirement.isPresent() && tableArgument.getOrderBy().isEmpty()) {
+        throw new SemanticException(
+            CommonMessages
+                .EXCEPTION_TABLE_ARGUMENT_WITH_SET_SEMANTICS_REQUIRES_AN_ORDER_BY_CLAUSE_10C986D9);
+      }
+
       // analyze ORDER BY
       if (tableArgument.getOrderBy().isPresent()) {
         if (argumentSpecification.isRowSemantics()) {
@@ -6478,6 +6515,10 @@ public class StatementAnalyzer {
         }
         OrderBy orderByExpression = tableArgument.getOrderBy().get();
         analysisBuilder.withOrderBy(orderByExpression);
+        orderByRequirement.ifPresent(
+            order ->
+                validateOrderByDirection(
+                    order, orderByExpression, argumentSpecification.getName()));
         orderByExpression.getSortItems().stream()
             .map(SortItem::getSortKey)
             .forEach(
@@ -6523,6 +6564,30 @@ public class StatementAnalyzer {
           Optional.of(analysisBuilder.build()));
     }
 
+    private static void validateOrderByDirection(
+        OrderByRequirement orderByRequirement, OrderBy orderBy, String argumentName) {
+      if (orderByRequirement == OrderByRequirement.ORDERED) {
+        // any direction is accepted, only the presence of the clause matters
+        return;
+      }
+      final SortItem.Ordering requiredOrdering =
+          orderByRequirement == OrderByRequirement.ASCENDING
+              ? SortItem.Ordering.ASCENDING
+              : SortItem.Ordering.DESCENDING;
+      for (SortItem sortItem : orderBy.getSortItems()) {
+        if (sortItem.getOrdering() != requiredOrdering) {
+          throw new SemanticException(
+              String.format(
+                  requiredOrdering == SortItem.Ordering.ASCENDING
+                      ? DataNodeQueryMessages
+                          .EXCEPTION_THE_ORDER_BY_CLAUSE_OF_THE_ARGUMENT_S_MUST_BE_IN_ASCENDING_ORDER_5E26E74A
+                      : DataNodeQueryMessages
+                          .EXCEPTION_THE_ORDER_BY_CLAUSE_OF_THE_ARGUMENT_S_MUST_BE_IN_DESCENDING_ORDER_C2B688D7,
+                  argumentName));
+        }
+      }
+    }
+
     private ArgumentAnalysis analyzeScalarArgument(
         Expression expression, ScalarParameterSpecification argumentSpecification) {
       if (expression instanceof TimeDurationLiteral) {
@@ -6548,7 +6613,15 @@ public class StatementAnalyzer {
           constantValue = ((Binary) constantValue).getStringValue(TSFileConfig.STRING_CHARSET);
         } else if (argumentSpecification.getType().equals(org.apache.iotdb.udf.api.type.Type.INT32)
             && constantValue instanceof Long) {
-          constantValue = ((Long) constantValue).intValue();
+          try {
+            constantValue = toIntExact((Long) constantValue);
+          } catch (ArithmeticException e) {
+            throw new SemanticException(
+                String.format(
+                    DataNodeQueryMessages
+                        .INVALID_SCALAR_ARGUMENT_S_VALUE_OUT_OF_RANGE_FOR_INT32_A865664C,
+                    argumentSpecification.getName()));
+          }
         } else {
           throw new SemanticException(
               String.format(

@@ -60,6 +60,9 @@ public final class StorageEngineMessages {
     public static final String IS_NOT_SUPPORTED =
       " 不受支持";
 
+  public static final String
+      EXCEPTION_QUERY_FALLBACK_POINT_COUNT_MISMATCH_FOR_DEVICE_ARG_MEASUREMENT_ARG_EXPECTED_ARG_POINTS_BUT_RECOVERED_ARG_POINTS_0BEC4004 =
+          "设备 %s 的测量值 %s 查询回退点数不匹配：预期 %d 个点，但恢复了 %d 个点。";
   public static final String EXCEPTION_FAILED_TO_ITERATE_TABLETS_WHILE_LOADING_TSFILE_4E6289F3 =
       "加载 TsFile 时迭代 tablet 失败。";
   public static final String EXCEPTION_USAGE_WALPRINTTOOL_FILE_11D2FB79 = "用法：WALPrintTool <file>";
@@ -616,7 +619,7 @@ public final class StorageEngineMessages {
   public static final String CANNOT_SNAPSHOT_UNCLOSED_TSFILE =
       "无法创建快照，因为 TsFile {} 尚未关闭";
   public static final String HARD_LINK_TARGET_DIR_NOT_EXIST = "硬链接目标目录 {} 不存在";
-  public static final String HARD_LINK_SOURCE_FILE_NOT_EXIST = "硬链接源文件 {} 不存在，该文件将被忽略。";
+  public static final String HARD_LINK_SOURCE_FILE_NOT_EXIST = "硬链接源文件 {} 不存在。";
   public static final String COPY_TARGET_DIR_NOT_EXIST = "复制目标目录 {} 不存在";
   public static final String COPY_SOURCE_FILE_NOT_EXIST = "复制源文件 {} 不存在";
   public static final String CANNOT_CREATE_DIRECTORY = "无法创建目录: ";
@@ -653,8 +656,6 @@ public final class StorageEngineMessages {
   public static final String FAILED_TO_CREATE_TSFILE_DIR_AFTER_RETRIES = "重试后仍无法创建 TsFile 目录";
   public static final String FAILED_TO_CREATE_DIR_AFTER_RETRIES = "重试后仍无法创建目录";
   public static final String TSFILE_NAME_FORMAT_INCORRECT = "TsFile 文件名格式不正确: ";
-  public static final String WRONG_TIME_INDEX_TYPE_LOG = "错误的 timeIndex 类型 {}";
-  public static final String WRONG_TIME_INDEX_TYPE = "错误的 timeIndex 类型 ";
   public static final String ERROR_RECORD_FILE_TIME_INDEX_CACHE = "记录 FileTimeIndexCache 时遇到错误: {}";
   public static final String ERROR_RECORD_FILE_TIME_INDEX_CACHE_NO_DETAIL = "记录 FileTimeIndexCache 时遇到错误";
   public static final String ERROR_COMPACT_FILE_TIME_INDEX_CACHE = "压缩 FileTimeIndexCache 时遇到错误: {}";
@@ -702,6 +703,18 @@ public final class StorageEngineMessages {
       "正在准备 LOAD TsFile {}：{} 个分片、{} 字节暂存资源。";
   public static final String LOG_COMMITTING_LOAD_TSFILE_ARG_LOADING_PREPARED_RESOURCES_INTO_DATAREGION_EA1D6335 =
       "正在提交 LOAD TsFile {}：将已准备资源加载到 DataRegion。";
+  public static final String LOG_STAGED_PIECE_ARG_OF_LOAD_TASK_ARG_ARG_BYTES_8F1C2D7F =
+      "LOAD 任务的 piece {}（任务 {}）已写入暂存（{} 字节）。";
+  public static final String LOG_LOAD_SPLIT_STAGE_SPLITTING_TSFILE_ARG_ARG_BYTES_651D7C32 =
+      "加载 - 拆分阶段：开始拆分 TsFile {}（{} 字节）。";
+  public static final String LOG_LOAD_SPLIT_STAGE_TSFILE_ARG_PARSED_ARG_ARG_BYTES_PROGRESS_ARG_PERCENT_3469A493 =
+      "加载 - 拆分阶段：TsFile {} 已解析 {}/{} 字节，进度：{}%。";
+  public static final String LOG_LOAD_SPLIT_STAGE_TSFILE_ARG_DISPATCHED_ARG_ARG_BYTES_IN_ARG_PIECES_PROGRESS_ARG_PERCENT_9BCD218E =
+      "加载 - 拆分阶段：TsFile {} 已发送 {}/{} 字节，共 {} 个 piece，进度：{}%。";
+  public static final String LOG_LOAD_SPLIT_STAGE_TSFILE_ARG_FINISHED_ARG_PIECES_ARG_BYTES_ARG_REGIONS_IN_ARG_MS_B2F8219C =
+      "加载 - 拆分阶段：TsFile {} 完成，{} 个 piece，{} 字节，{} 个 Region，耗时 {} ms。";
+  public static final String LOG_LOAD_LOADING_STAGE_TSFILE_ARG_COMMITTED_ARG_ARG_REGIONS_PROGRESS_ARG_PERCENT_23980B14 =
+      "加载 - 加载阶段：TsFile {} 已提交 {}/{} 个 Region，进度：{}%。";
   public static final String LOG_RECEIVE_LOAD_TSFILE_NODE_ARG_C36E832B =
       "接收 LOAD TsFile 节点：{}。";
   public static final String LOG_RECEIVE_LOAD_TSFILE_NODE_SUCCESS_ARG_27F8ECD6 =
@@ -788,6 +801,8 @@ public final class StorageEngineMessages {
   public static final String USER_IN_ACTIVE_LOAD_PATH_DOES_NOT_EXIST =
       "Active 加载路径中的用户不存在";
   public static final String ERROR_MOVING_FILE_TO_FAIL_DIR = "将文件 {} 移动到失败目录时发生错误。";
+  public static final String LOG_FAILED_TO_READ_ACTIVE_LOAD_FAILURE_METADATA_ARG_E152544E =
+      "读取主动 LOAD 失败元数据 {} 失败";
   public static final String FAILED_COUNT_FILES_IN_FAIL_DIR = "统计失败目录中的失败文件数量失败。";
 
   public static final String STRING_NOT_LEGAL_REPAIR_LOG = "字符串 '%s' 不是合法的修复日志";
@@ -915,6 +930,11 @@ public final class StorageEngineMessages {
       "无法恢复 unsealed TsFile {}，跳过该文件。";
   public static final String STORAGE_LOG_REMOTE_REQUEST_CONFIG_NODE_FAILED_THAT_JUDGMENT_IF_TABLE_25FE3602 =
       "向 ConfigNode 远程请求判断表是否存在失败，发生异常：{}";
+  public static final String EXCEPTION_FAILED_TO_DESCRIBE_TABLE_ARG_ARG_FROM_CONFIGNODE_BFBC7FBC =
+      "从 ConfigNode 获取表 %s.%s 的描述失败";
+  public static final String
+      EXCEPTION_FAILED_TO_OBTAIN_A_STABLE_TABLE_SCHEMA_FOR_TSFILE_REGISTRATION_24F0C44B =
+          "无法为 TsFile 注册获取稳定的表 schema";
   public static final String STORAGE_LOG_DUE_TSTABLE_IS_NULL_TABLE_SCHEMA_CAN_T_BE_GOT_LEADER_NODE_C3EF524D =
       "由于 tsTable 为 null，无法获取表 schema，leader 节点发生特殊情况，需要处理。";
   public static final String STORAGE_LOG_DISK_SPACE_IS_INSUFFICIENT_WHEN_CREATING_TSFILE_PROCESSOR_4032BAF0 =
@@ -1444,6 +1464,10 @@ public final class StorageEngineMessages {
       "SG ({}) 已释放内存 (delta：{})，但系统仍处于拒绝状态 (totalSgMemCost：{})。";
   public static final String STORAGE_LOG_DEGRADE_LASTFLUSHTIMEMAP_OF_OLD_TIMEPARTITIONINFO_MEM_SIZE_BED053EE =
       "[{}] 降级旧 TimePartitionInfo-{} 的 LastFlushTimeMap，内存大小为 {}，剩余内存开销为 {}";
+  public static final String STORAGE_LOG_FAILED_TO_DEGRADE_LASTFLUSHTIMEMAP_OF_2B2924D0 =
+      "[{}] 降级 TimePartitionInfo-{} 的 LastFlushTimeMap 失败，保留该分区的注册信息以继续统计其内存";
+  public static final String STORAGE_LOG_FAILED_TO_DEGRADE_LASTFLUSHTIMEMAP_OF_REPLACED_47B56998 =
+      "[{}] 降级被替换的 TimePartitionInfo-{} 的 LastFlushTimeMap 失败，继续统计其内存";
   public static final String STORAGE_LOG_LIMIT_OF_ARRAY_DEQUE_SIZE_UPDATED_05DBA95E =
       "{} array deque 大小限制已更新：{} -> {}";
   public static final String STORAGE_LOG_LIMITUPDATETHRESHOLD_OF_PRIMITIVEARRAYMANAGER_UPDATED_394801AE =

@@ -81,11 +81,11 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.ir.GapFillStartAn
 import org.apache.iotdb.db.queryengine.plan.relational.planner.ir.PredicateWithUncorrelatedScalarSubqueryReconstructor;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Delete;
 
-import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableSet;
-import com.google.common.collect.Iterables;
-import com.google.common.collect.Sets;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet;
+import org.apache.ratis.thirdparty.com.google.common.collect.Iterables;
+import org.apache.ratis.thirdparty.com.google.common.collect.Sets;
 import org.apache.tsfile.read.common.type.Type;
 
 import javax.annotation.Nonnull;
@@ -106,10 +106,6 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
-import static com.google.common.base.Preconditions.checkArgument;
-import static com.google.common.collect.ImmutableList.toImmutableList;
-import static com.google.common.collect.ImmutableMap.toImmutableMap;
-import static com.google.common.collect.ImmutableSet.toImmutableSet;
 import static java.lang.String.format;
 import static java.util.Objects.requireNonNull;
 import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isNumericType;
@@ -130,6 +126,10 @@ import static org.apache.iotdb.db.queryengine.plan.relational.planner.SymbolAllo
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.ir.GapFillStartAndEndTimeExtractVisitor.CAN_NOT_INFER_TIME_RANGE;
 import static org.apache.iotdb.db.queryengine.plan.relational.sql.util.AstUtil.preOrder;
 import static org.apache.iotdb.db.queryengine.plan.relational.utils.NodeUtils.getSortItemsFromOrderBy;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList.toImmutableList;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap.toImmutableMap;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet.toImmutableSet;
 import static org.apache.tsfile.read.common.type.BooleanType.BOOLEAN;
 
 public class QueryPlanner {
@@ -1356,7 +1356,12 @@ public class QueryPlanner {
     long origin = ((LongLiteral) gapFillColumn.getChildren().get(3)).getParsedValue();
     long[] startAndEndTime =
         getStartTimeAndEndTimeOfGapFill(
-            timeColumn, wherePredicate, origin, monthDuration, nonMonthDuration);
+            timeColumn,
+            wherePredicate,
+            origin,
+            monthDuration,
+            nonMonthDuration,
+            subPlan.getTranslations().getPlannerContext());
     return subPlan.withNewRoot(
         new GapFillNode(
             queryIdAllocator.genPlanNodeId(),
@@ -1375,11 +1380,12 @@ public class QueryPlanner {
       Expression wherePredicate,
       long origin,
       int monthDuration,
-      long nonMonthDuration) {
+      long nonMonthDuration,
+      PlannerContext plannerContext) {
     GapFillStartAndEndTimeExtractVisitor.Context context =
         new GapFillStartAndEndTimeExtractVisitor.Context();
     GapFillStartAndEndTimeExtractVisitor visitor =
-        new GapFillStartAndEndTimeExtractVisitor(timeColumn);
+        new GapFillStartAndEndTimeExtractVisitor(timeColumn, plannerContext, session);
     if (!Boolean.TRUE.equals(wherePredicate.accept(visitor, context))) {
       throw new SemanticException(CAN_NOT_INFER_TIME_RANGE);
     } else {

@@ -21,7 +21,7 @@ package org.apache.iotdb.db.pipe.resource.memory;
 
 import org.apache.tsfile.utils.Pair;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -43,7 +43,7 @@ public class PipeDynamicMemoryBlock {
   private volatile double currentMemoryEfficiency;
 
   PipeDynamicMemoryBlock(
-      final @NotNull PipeModelFixedMemoryBlock fixedMemoryBlock, final long memoryUsageInBytes) {
+      final @Nonnull PipeModelFixedMemoryBlock fixedMemoryBlock, final long memoryUsageInBytes) {
     this.memoryUsageInBytes = Math.max(memoryUsageInBytes, 0);
     this.fixedMemoryBlock = fixedMemoryBlock;
   }

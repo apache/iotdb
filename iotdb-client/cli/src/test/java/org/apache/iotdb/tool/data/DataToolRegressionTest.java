@@ -24,14 +24,19 @@ import org.apache.iotdb.exception.ArgsErrorException;
 import org.apache.iotdb.isession.ITableSession;
 import org.apache.iotdb.isession.SessionDataSet;
 import org.apache.iotdb.isession.pool.ITableSessionPool;
+import org.apache.iotdb.isession.pool.SessionDataSetWrapper;
 import org.apache.iotdb.rpc.IoTDBConnectionException;
 import org.apache.iotdb.rpc.StatementExecutionException;
 import org.apache.iotdb.session.Session;
 import org.apache.iotdb.session.pool.SessionPool;
+import org.apache.iotdb.tool.common.Constants;
 import org.apache.iotdb.tool.common.ImportTsFileOperation;
+import org.apache.iotdb.tool.common.OptionsUtil;
 import org.apache.iotdb.tool.tsfile.ImportTsFileBase;
 import org.apache.iotdb.tool.tsfile.ImportTsFileScanTool;
 
+import org.apache.commons.cli.CommandLine;
+import org.apache.commons.cli.DefaultParser;
 import org.apache.commons.csv.CSVParser;
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
@@ -44,6 +49,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
@@ -52,10 +58,14 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -63,6 +73,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
@@ -84,6 +95,7 @@ import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -101,6 +113,7 @@ public class DataToolRegressionTest extends AbstractDataTool {
             AbstractDataTool.class,
             ImportDataTree.class,
             ImportDataTable.class,
+            ImportDataScanTool.class,
             ImportTsFileBase.class,
             ImportTsFileScanTool.class)) {
       for (Field field : owner.getDeclaredFields()) {
@@ -754,6 +767,328 @@ public class DataToolRegressionTest extends AbstractDataTool {
   }
 
   @Test
+  public void testTableCsvFailedDirectoryPreservesRelativePaths() throws Exception {
+    mockTimestampFieldImport();
+    Path source = Files.createDirectory(directory.resolve("source"));
+    Path failed = Files.createDirectory(directory.resolve("failed"));
+    String header = "time,event_ts";
+    for (String name : List.of("a", "b")) {
+      Path file = Files.createDirectory(source.resolve(name)).resolve("data.csv");
+      Files.write(file, List.of(header, "1,bad_" + name));
+    }
+    Files.write(source.resolve("top.csv"), List.of(header, "2,bad_top"));
+    Path good = Files.createDirectory(source.resolve("good")).resolve("data.csv");
+    Files.write(good, List.of(header, "3,123"));
+
+    targetPath = source.toString();
+    failedFileDirectory = failed.toString() + File.separator;
+    threadNum = 2;
+    ImportDataTable importer = spy(new ImportDataTable());
+    doAnswer(
+            invocation -> {
+              ImportDataScanTool.setSourceFullPath(targetPath);
+              ImportDataScanTool.traverseAndCollectFiles();
+              return null;
+            })
+        .when(importer)
+        .init();
+    assertEquals(1, ImportData.importFromTargetPathAsync(importer));
+
+    for (String name : List.of("a", "b")) {
+      assertEquals(
+          List.of(header, "1,bad_" + name),
+          Files.readAllLines(failed.resolve(name).resolve("data.csv.failed_0")));
+    }
+    assertEquals(
+        List.of(header, "2,bad_top"), Files.readAllLines(failed.resolve("top.csv.failed_0")));
+    assertFalse(Files.exists(failed.resolve("good")));
+  }
+
+  @Test
+  public void testTableCsvSingleSourceUsesFlatFailedFileName() throws Exception {
+    mockTimestampFieldImport();
+    Path csv = Files.createDirectory(directory.resolve("nested")).resolve("data.csv");
+    Path failed = directory.resolve("failed");
+    List<String> lines = List.of("time,event_ts", "1,bad");
+    Files.write(csv, lines);
+
+    assertEquals(1, importTableCsv(csv, "-fd", failed.toString()));
+    assertEquals(lines, Files.readAllLines(failed.resolve("data.csv.failed_0")));
+  }
+
+  @Test
+  public void testTableCsvTimestampFieldRoundTrip() throws Exception {
+    long eventTime = 1796355197083L;
+    ITableSession session = mockTimestampFieldImport();
+    Path csv =
+        exportTimestampField(session, eventTime + 1000, eventTime, ZoneOffset.ofHours(8), "ms");
+    assertEquals(
+        "2026-12-04T11:33:18.083+08:00,2026-12-04T11:33:17.083+08:00",
+        Files.readAllLines(csv).get(1));
+    Map<Long, Object> imported = captureTimestampField(session);
+    Path numeric = directory.resolve("numeric.csv");
+    Files.writeString(numeric, "time,event_ts\n2,1000\n");
+    ImportDataScanTool.putToQueue(csv.toString());
+    ImportDataScanTool.putToQueue(numeric.toString());
+    assertTrue(AbstractImportData.init(new ImportDataTable()));
+    assertEquals(Map.of(eventTime + 1000, eventTime, 2L, 1000L), imported);
+    assertFalse(Files.exists(directory.resolve("dump_0.csv.failed_0")));
+    assertFalse(Files.exists(directory.resolve("numeric.csv.failed_0")));
+  }
+
+  @Test
+  public void testTableCsvMicrosecondTimestampFieldRoundTrip() throws Exception {
+    assertTimestampRoundTrip(
+        1796355197083123L, ZoneOffset.UTC, "us", "2026-12-04T03:33:17.083123Z");
+  }
+
+  @Test
+  public void testTableCsvNanosecondTimestampFieldRoundTrip() throws Exception {
+    assertTimestampRoundTrip(
+        Long.MIN_VALUE + 1, ZoneOffset.UTC, "ns", "1677-09-21T00:12:43.145224193Z");
+  }
+
+  @Test
+  public void testTableCsvNegativeOffsetTimestampRoundTrip() throws Exception {
+    assertTimestampRoundTrip(
+        1796355197083L, ZoneOffset.ofHours(-5), "ms", "2026-12-03T22:33:17.083-05:00");
+  }
+
+  private void assertTimestampRoundTrip(
+      long timestamp, ZoneOffset zone, String precision, String expected) throws Exception {
+    ITableSession session = mockTimestampFieldImport();
+    Path csv = exportTimestampField(session, timestamp, timestamp, zone, precision);
+    assertEquals(expected + "," + expected, Files.readAllLines(csv).get(1));
+    Map<Long, Object> imported = captureTimestampField(session);
+    assertEquals(0, importTableCsv(csv, "-tp", precision));
+    assertEquals(Map.of(timestamp, timestamp), imported);
+  }
+
+  @Test
+  public void testTableCsvTimestampFieldUsesConfiguredTimeZone() throws Exception {
+    zoneId = ZoneOffset.UTC;
+    Map<Long, Object> imported = captureTimestampField(mockTimestampFieldImport());
+    Path csv = directory.resolve("local.csv");
+    Files.writeString(csv, "time,event_ts\n1970-01-01T08:00:00,1970-01-01T08:00:00\n");
+    assertEquals(0, importTableCsv(csv, "-tz", "+08:00"));
+    assertEquals(Map.of(0L, 0L), imported);
+
+    imported.clear();
+    Files.writeString(
+        csv,
+        "time,event_ts\n1,2026-07-01T12:00:00\n2,2026-01-01T12:00:00\n3,1970-01-01T08:00:00+08:00\n");
+    assertEquals(0, importTableCsv(csv, "-tz", "America/New_York"));
+    assertEquals(
+        Map.of(
+            1L,
+            Instant.parse("2026-07-01T16:00:00Z").toEpochMilli(),
+            2L,
+            Instant.parse("2026-01-01T17:00:00Z").toEpochMilli(),
+            3L,
+            0L),
+        imported);
+  }
+
+  private Path exportTimestampField(
+      ITableSession session, long rowTime, long eventTime, ZoneOffset offset, String precision)
+      throws Exception {
+    SessionDataSet result =
+        dataSet(
+            List.of("time", "event_ts"),
+            List.of("TIMESTAMP", "TIMESTAMP"),
+            new Object[] {rowTime, eventTime});
+    String sql = "select * from t";
+    when(session.executeQueryStatement(eq(sql), anyLong())).thenReturn(result);
+    ExportConfig config =
+        ExportConfig.parse(
+            new String[] {
+              "-t", directory.toString(), "-sql_dialect", "table", "-db", "db", "-ft", "csv"
+            },
+            ZonedDateTime.now());
+    try (ExportProgressReporter progress = progress();
+        ExportDataTable exporter = new ExportDataTable(config, progress, session)) {
+      exporter.zoneId = offset;
+      exporter.timestampPrecision = precision;
+      exporter.export(new ExportTask(sql, directory.resolve("dump"), null, "t"));
+    }
+    return directory.resolve("dump_0.csv");
+  }
+
+  private Map<Long, Object> captureTimestampField(ITableSession session) throws Exception {
+    Map<Long, Object> imported = new HashMap<>();
+    doAnswer(
+            invocation -> {
+              Tablet tablet = invocation.getArgument(0);
+              for (int row = 0; row < tablet.getRowSize(); row++) {
+                imported.put(tablet.getTimestamp(row), tablet.getValue(row, 0));
+              }
+              return null;
+            })
+        .when(session)
+        .insert(any(Tablet.class));
+    return imported;
+  }
+
+  @Test
+  public void testTableCsvInvalidTimestampFieldFailsFile() throws Exception {
+    assertTimestampFieldFailsFile("invalid.csv", "invalid");
+    assertTimestampFieldFailsFile("suffix.csv", "2026-12-04T03:33:17.083Zjunk");
+    assertTimestampFieldFailsFile(
+        "concatenated.csv", "2026-12-04T03:33:17.083Z2026-12-04T03:33:17.083Z");
+  }
+
+  private void assertTimestampFieldFailsFile(String name, String value) throws Exception {
+    Map<Long, Object> imported = captureTimestampField(mockTimestampFieldImport());
+    Path csv = directory.resolve(name);
+    Files.writeString(csv, "time,event_ts\n1,1000\n2," + value + "\n");
+    long failures = loadFileFailedNum.sum();
+    long successes = loadFileSuccessfulNum.sum();
+    assertEquals(1, importTableCsv(csv));
+    assertEquals(1000L, imported.get(1L));
+    assertEquals(failures + 1, loadFileFailedNum.sum());
+    assertEquals(successes, loadFileSuccessfulNum.sum());
+    assertEquals(
+        List.of("time,event_ts", "2," + value),
+        Files.readAllLines(directory.resolve(name + ".failed_0")));
+  }
+
+  @Test
+  public void testTableCsvInvalidPrimaryTimestampPreservesOtherRows() throws Exception {
+    ITableSession session = mockTimestampFieldImport();
+    Map<Long, Object> imported = captureTimestampField(session);
+    Path csv = directory.resolve("rows.csv");
+    String invalidTimeRow = "2026-12-04T03:33:17.083Zjunk,5";
+    Files.write(csv, List.of("time,event_ts", "1,4", "2,invalid", invalidTimeRow, "3,6"));
+    long failures = loadFileFailedNum.sum();
+    long successes = loadFileSuccessfulNum.sum();
+
+    assertEquals(1, importTableCsv(csv, "-batch", "3"));
+    assertEquals(Set.of(1L, 2L, 3L), imported.keySet());
+    assertEquals(4L, imported.get(1L));
+    assertNull(imported.get(2L));
+    assertEquals(6L, imported.get(3L));
+    verify(session).insert(any(Tablet.class));
+    assertEquals(
+        List.of("time,event_ts", "2,invalid", invalidTimeRow),
+        Files.readAllLines(directory.resolve("rows.csv.failed_0")));
+    assertEquals(failures + 1, loadFileFailedNum.sum());
+    assertEquals(successes, loadFileSuccessfulNum.sum());
+  }
+
+  @Test
+  public void testTableCsvMissingTrailingFieldPreservesOtherRows() throws Exception {
+    Map<Long, Object> imported = captureTimestampField(mockTimestampFieldImport());
+    Path csv = directory.resolve("short.csv");
+    Files.write(csv, List.of("time,event_ts", "1,4", "2,invalid", "3", "4,", "5,6"));
+
+    assertEquals(1, importTableCsv(csv, "-batch", "3"));
+    assertEquals(Set.of(1L, 2L, 4L, 5L), imported.keySet());
+    assertEquals(4L, imported.get(1L));
+    assertNull(imported.get(2L));
+    assertNull(imported.get(4L));
+    assertEquals(6L, imported.get(5L));
+    assertEquals(
+        List.of("time,event_ts", "2,invalid", "3"),
+        Files.readAllLines(directory.resolve("short.csv.failed_0")));
+  }
+
+  @Test
+  public void testTableCsvInvalidDateAndBlobPreserveValidFields() throws Exception {
+    ITableSession session = mockTimestampFieldImport();
+    Map<String, TSDataType> types = new LinkedHashMap<>();
+    types.put("event_ts", TSDataType.TIMESTAMP);
+    types.put("day", TSDataType.DATE);
+    types.put("payload", TSDataType.BLOB);
+    set(ImportDataTable.class, "dataTypes", types);
+    set(
+        ImportDataTable.class,
+        "columnCategory",
+        Map.of(
+            "event_ts",
+            ColumnCategory.FIELD,
+            "day",
+            ColumnCategory.FIELD,
+            "payload",
+            ColumnCategory.FIELD));
+    Map<Long, List<Object>> imported = new HashMap<>();
+    doAnswer(
+            invocation -> {
+              Tablet tablet = invocation.getArgument(0);
+              for (int row = 0; row < tablet.getRowSize(); row++) {
+                imported.put(
+                    tablet.getTimestamp(row),
+                    Arrays.asList(
+                        tablet.getValue(row, 0), tablet.getValue(row, 1), tablet.getValue(row, 2)));
+              }
+              return null;
+            })
+        .when(session)
+        .insert(any(Tablet.class));
+    Path csv = directory.resolve("fields.csv");
+    String header = "time,event_ts,day,payload";
+    String badTimestamp = "1,invalid,2024-02-29,0x0a";
+    String badDate = "2,102,2026-02-30,FE";
+    String badBlob = "3,103,2024-02-29,0xABC";
+    String both = "4,104,not-a-date,0xGG";
+    Files.write(
+        csv,
+        List.of(
+            header,
+            badTimestamp,
+            badDate,
+            badBlob,
+            both,
+            "5,105,2024-02-29,0x",
+            "6,106,2024-02-29,"));
+
+    assertEquals(1, importTableCsv(csv, "-batch", "3"));
+    LocalDate leapDay = LocalDate.of(2024, 2, 29);
+    assertEquals(
+        Map.of(
+            1L, Arrays.asList(null, leapDay, new Binary(new byte[] {0x0a})),
+            2L, Arrays.asList(102L, null, new Binary(new byte[] {(byte) 0xfe})),
+            3L, Arrays.asList(103L, leapDay, null),
+            4L, Arrays.asList(104L, null, null),
+            5L, List.of(105L, leapDay, new Binary(new byte[0])),
+            6L, Arrays.asList(106L, leapDay, null)),
+        imported);
+    assertEquals(
+        List.of(header, badTimestamp, badDate, badBlob, both),
+        Files.readAllLines(directory.resolve("fields.csv.failed_0")));
+  }
+
+  private int importTableCsv(Path csv, String... options) throws Exception {
+    sqlDialectTree = false;
+    host = "127.0.0.1";
+    List<String> args =
+        new ArrayList<>(List.of("-ft", "csv", "-s", csv.toString(), "-db", "db", "-table", "t"));
+    args.addAll(Arrays.asList(options));
+    CommandLine commandLine =
+        new DefaultParser()
+            .parse(OptionsUtil.createTableImportCsvOptions(), args.toArray(new String[0]));
+    invoke(
+        ImportData.class,
+        "parseSpecialParams",
+        null,
+        new Class<?>[] {CommandLine.class},
+        commandLine);
+    ImportDataTable importer = spy(new ImportDataTable());
+    doNothing().when(importer).init();
+    ImportDataScanTool.putToQueue(csv.toString());
+    return ImportData.importFromTargetPathAsync(importer);
+  }
+
+  private ITableSession mockTimestampFieldImport() throws Exception {
+    set(ImportDataTable.class, "dataTypes", Map.of("event_ts", TSDataType.TIMESTAMP));
+    set(ImportDataTable.class, "columnCategory", Map.of("event_ts", ColumnCategory.FIELD));
+    ITableSession session = mock(ITableSession.class);
+    ITableSessionPool pool = mock(ITableSessionPool.class);
+    when(pool.getSession()).thenReturn(session);
+    set(ImportDataTable.class, "sessionPool", pool);
+    return session;
+  }
+
+  @Test
   public void testTypedTableCsvUsesOriginalHeaderSpelling() throws Exception {
     Map<String, TSDataType> types = new LinkedHashMap<>();
     types.put("id", TSDataType.STRING);
@@ -927,6 +1262,240 @@ public class DataToolRegressionTest extends AbstractDataTool {
     }
     verify(session, times(2)).insert(any(Tablet.class));
     assertFalse(Files.exists(directory.resolve("roundtrip.failed")));
+  }
+
+  @Test
+  public void testTypeInferKeepsIntegersExact() {
+    // FLOAT holds every integer with |v| <= 2^24, so only those get the FLOAT ("int") type.
+    for (String value : new String[] {"0", "-0", "+5", "-5", "16777215", "16777216", "-16777216"}) {
+      assertInferred(value, TSDataType.FLOAT, Float.parseFloat(value));
+      assertStoredExactly(value, TSDataType.FLOAT);
+    }
+    // 16777218 and 33554432 are exact as FLOAT, but their neighbours in the same column are not.
+    for (String value :
+        new String[] {
+          "16777217",
+          "16777218",
+          "-16777217",
+          "33554431",
+          "33554432",
+          "33554433",
+          "-33554433",
+          "-100000001",
+          "-123456789",
+          "-3000000001",
+          "1099511627776"
+        }) {
+      assertInferred(value, TSDataType.DOUBLE, Double.parseDouble(value));
+      assertStoredExactly(value, TSDataType.DOUBLE);
+    }
+    // Wider than DOUBLE's significand, or than INT64, but inferred without failing.
+    for (String value :
+        new String[] {"9223372036854775807", "-9223372036854775808", "99999999999999999999"}) {
+      assertInferred(value, TSDataType.DOUBLE, Double.parseDouble(value));
+    }
+  }
+
+  @Test
+  public void testTypeInferAcceptsEveryNumberThatIsNumberAccepts() {
+    // Same type as decimals; "1.5f" and "1.5d" were already inferred as FLOAT.
+    for (String value :
+        new String[] {
+          "1.5",
+          ".5",
+          "1.",
+          "1.5f",
+          "1.5d",
+          "12f",
+          "3d",
+          "1e5",
+          "1E10",
+          "1.5e3",
+          "0x1p3",
+          "3.4e38",
+          "Infinity",
+          "-Infinity",
+          "-NaN"
+        }) {
+      assertInferred(value, TSDataType.FLOAT, Float.parseFloat(value));
+    }
+    // Finite values that FLOAT would store as infinity or zero.
+    for (String value : new String[] {"1e39", "-1.0e39", "1e-50"}) {
+      assertInferred(value, TSDataType.DOUBLE, Double.parseDouble(value));
+    }
+    // Beyond DOUBLE as well, so DOUBLE would not keep more of them.
+    assertInferred("1e309", TSDataType.FLOAT, Float.POSITIVE_INFINITY);
+    assertInferred("1e-400", TSDataType.FLOAT, 0f);
+    assertFalse(isNumber("NaN"));
+    assertEquals(TSDataType.DOUBLE, typeInfer("NaN"));
+    assertFalse(isNumber("abc"));
+    assertEquals(TSDataType.STRING, typeInfer("abc"));
+  }
+
+  @Test
+  public void testTypeInferWithInt32MappingTreatsBothSignsAlike() {
+    TSDataType original = Constants.TYPE_INFER_KEY_DICT.get(Constants.DATATYPE_INT);
+    Constants.TYPE_INFER_KEY_DICT.put(Constants.DATATYPE_INT, TSDataType.INT32);
+    try {
+      assertInferred("16777216", TSDataType.INT32, 16777216);
+      assertInferred("-16777216", TSDataType.INT32, -16777216);
+      assertInferred("20000000", TSDataType.INT32, 20000000);
+      assertInferred("-20000000", TSDataType.INT32, -20000000);
+      assertInferred("2147483647", TSDataType.INT32, Integer.MAX_VALUE);
+      assertInferred("-2147483648", TSDataType.INT32, Integer.MIN_VALUE);
+      assertInferred("2147483648", TSDataType.DOUBLE, 2147483648d);
+      assertInferred("-2147483649", TSDataType.DOUBLE, -2147483649d);
+      assertInferred("3000000001", TSDataType.DOUBLE, 3000000001d);
+      assertInferred("-3000000001", TSDataType.DOUBLE, -3000000001d);
+    } finally {
+      Constants.TYPE_INFER_KEY_DICT.put(Constants.DATATYPE_INT, original);
+    }
+  }
+
+  @Test
+  public void testTypeInferRespectsNonFloatMappings() {
+    TSDataType originalInt = Constants.TYPE_INFER_KEY_DICT.get(Constants.DATATYPE_INT);
+    TSDataType originalFloat = Constants.TYPE_INFER_KEY_DICT.get(Constants.DATATYPE_FLOAT);
+    try {
+      Constants.TYPE_INFER_KEY_DICT.put(Constants.DATATYPE_INT, TSDataType.INT64);
+      assertInferred("20000000", TSDataType.INT64, 20000000L);
+      assertInferred("-20000000", TSDataType.INT64, -20000000L);
+      assertInferred("-2000000000", TSDataType.INT64, -2000000000L);
+      assertInferred("9223372036854775807", TSDataType.INT64, Long.MAX_VALUE);
+      assertInferred("-9223372036854775808", TSDataType.INT64, Long.MIN_VALUE);
+      assertInferred("99999999999999999999", TSDataType.DOUBLE, 1e20);
+
+      Constants.TYPE_INFER_KEY_DICT.put(Constants.DATATYPE_INT, TSDataType.STRING);
+      assertEquals(TSDataType.STRING, typeInfer("-20000000"));
+      assertEquals(TSDataType.STRING, typeInfer("-2000000000"));
+
+      Constants.TYPE_INFER_KEY_DICT.put(Constants.DATATYPE_FLOAT, TSDataType.TEXT);
+      assertEquals(TSDataType.TEXT, typeInfer("1.0e39"));
+      assertEquals(TSDataType.TEXT, typeInfer("1.0e-50"));
+      assertEquals(TSDataType.TEXT, typeInfer("1.5"));
+    } finally {
+      Constants.TYPE_INFER_KEY_DICT.put(Constants.DATATYPE_INT, originalInt);
+      Constants.TYPE_INFER_KEY_DICT.put(Constants.DATATYPE_FLOAT, originalFloat);
+    }
+  }
+
+  @Test
+  public void testTreeCsvImportInfersNumbersWithoutLosingRows() throws Exception {
+    batchPointSize = 2;
+    Path csv = directory.resolve("numbers.csv");
+    Files.writeString(
+        csv,
+        "Time,root.a.d1.s1,root.a.d1.s2,root.a.d1.s3,root.a.d1.s4(INT64)\n"
+            + "1,1e5,16777217,-123456789,16777217\n"
+            + "2,7,5,Infinity,3\n"
+            + "3,1.5,-16777217,8,-16777217\n");
+    SessionPool pool = mock(SessionPool.class);
+    SessionDataSetWrapper noSeries = mock(SessionDataSetWrapper.class);
+    when(noSeries.getColumnNames()).thenReturn(List.of());
+    when(pool.executeQueryStatement(anyString())).thenReturn(noSeries);
+    set(ImportDataTree.class, "sessionPool", pool);
+    Map<String, TSDataType> types = new HashMap<>();
+    Map<String, Map<Long, Object>> values = new HashMap<>();
+    AtomicInteger batches = new AtomicInteger();
+    doAnswer(
+            invocation -> {
+              batches.incrementAndGet();
+              List<Long> times = invocation.getArgument(1);
+              List<List<String>> measurements = invocation.getArgument(2);
+              List<List<TSDataType>> typesList = invocation.getArgument(3);
+              List<List<Object>> valuesList = invocation.getArgument(4);
+              for (int row = 0; row < times.size(); row++) {
+                for (int i = 0; i < measurements.get(row).size(); i++) {
+                  String measurement = measurements.get(row).get(i);
+                  types.put(measurement, typesList.get(row).get(i));
+                  values
+                      .computeIfAbsent(measurement, k -> new LinkedHashMap<>())
+                      .put(times.get(row), valuesList.get(row).get(i));
+                }
+              }
+              return null;
+            })
+        .when(pool)
+        .insertRecords(any(), any(), any(), any(), any());
+    ImportDataScanTool.putToQueue(csv.toString());
+
+    assertTrue(AbstractImportData.init(new ImportDataTree()));
+
+    assertTrue(batches.get() > 1);
+    assertEquals(
+        Map.of(
+            "s1", TSDataType.FLOAT,
+            "s2", TSDataType.DOUBLE,
+            "s3", TSDataType.DOUBLE,
+            "s4", TSDataType.INT64),
+        types);
+    assertEquals(Map.of(1L, 100000f, 2L, 7f, 3L, 1.5f), values.get("s1"));
+    assertEquals(Map.of(1L, 16777217d, 2L, 5d, 3L, -16777217d), values.get("s2"));
+    assertEquals(Map.of(1L, -123456789d, 2L, Double.POSITIVE_INFINITY, 3L, 8d), values.get("s3"));
+    assertEquals(Map.of(1L, 16777217L, 2L, 3L, 3L, -16777217L), values.get("s4"));
+    assertFalse(Files.exists(directory.resolve("numbers.csv.failed_0")));
+  }
+
+  @Test
+  public void testTableCsvImportInfersNumbersWithoutLosingRows() throws Exception {
+    batchPointSize = 2;
+    Map<String, TSDataType> tableTypes = new LinkedHashMap<>();
+    tableTypes.put("dev", TSDataType.STRING);
+    tableTypes.put("s3", TSDataType.INT64);
+    Map<String, ColumnCategory> categories = new LinkedHashMap<>();
+    categories.put("dev", ColumnCategory.TAG);
+    categories.put("s3", ColumnCategory.FIELD);
+    set(ImportDataTable.class, "dataTypes", tableTypes);
+    set(ImportDataTable.class, "columnCategory", categories);
+    ITableSessionPool pool = mock(ITableSessionPool.class);
+    ITableSession session = mock(ITableSession.class);
+    when(pool.getSession()).thenReturn(session);
+    set(ImportDataTable.class, "sessionPool", pool);
+    Map<String, TSDataType> types = new HashMap<>();
+    Map<String, Map<Long, Object>> values = new HashMap<>();
+    AtomicInteger batches = new AtomicInteger();
+    doAnswer(
+            invocation -> {
+              Tablet tablet = invocation.getArgument(0);
+              if (tablet.getRowSize() > 0) {
+                batches.incrementAndGet();
+              }
+              for (int column = 0; column < tablet.getSchemas().size(); column++) {
+                String name = tablet.getSchemas().get(column).getMeasurementName();
+                types.put(name, tablet.getSchemas().get(column).getType());
+                for (int row = 0; row < tablet.getRowSize(); row++) {
+                  if (!tablet.isNull(row, column)) {
+                    values
+                        .computeIfAbsent(name, k -> new LinkedHashMap<>())
+                        .put(tablet.getTimestamp(row), tablet.getValue(row, column));
+                  }
+                }
+              }
+              return null;
+            })
+        .when(session)
+        .insert(any(Tablet.class));
+    Path csv = directory.resolve("numbers.csv");
+    Files.writeString(
+        csv,
+        "time,dev,s1,s2,s3\n"
+            + "1,a,1e5,-16777217,16777217\n"
+            + "2,a,7,16777217,3\n"
+            + "3,a,Infinity,4,-16777217\n"
+            + "4,a,1.5,5,4\n");
+    ImportDataScanTool.putToQueue(csv.toString());
+
+    assertTrue(AbstractImportData.init(new ImportDataTable()));
+
+    assertTrue(batches.get() > 1);
+    assertEquals(TSDataType.FLOAT, types.get("s1"));
+    assertEquals(TSDataType.DOUBLE, types.get("s2"));
+    assertEquals(TSDataType.INT64, types.get("s3"));
+    assertEquals(
+        Map.of(1L, 100000f, 2L, 7f, 3L, Float.POSITIVE_INFINITY, 4L, 1.5f), values.get("s1"));
+    assertEquals(Map.of(1L, -16777217d, 2L, 16777217d, 3L, 4d, 4L, 5d), values.get("s2"));
+    assertEquals(Map.of(1L, 16777217L, 2L, 3L, 3L, -16777217L, 4L, 4L), values.get("s3"));
+    assertFalse(Files.exists(directory.resolve("numbers.csv.failed_0")));
   }
 
   @Test
@@ -1138,6 +1707,17 @@ public class DataToolRegressionTest extends AbstractDataTool {
 
   private String firstLine(String name) throws IOException {
     return Files.readAllLines(directory.resolve(name)).get(0);
+  }
+
+  private static void assertInferred(String value, TSDataType type, Object stored) {
+    assertTrue(value, isNumber(value));
+    assertEquals(value, type, typeInfer(value));
+    assertEquals(value, stored, typeTrans(value, type));
+  }
+
+  private static void assertStoredExactly(String value, TSDataType type) {
+    double stored = ((Number) typeTrans(value, type)).doubleValue();
+    assertEquals(value, 0, new BigDecimal(value).compareTo(new BigDecimal(stored)));
   }
 
   private static void set(Class<?> owner, String name, Object value) throws Exception {

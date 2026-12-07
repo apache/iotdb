@@ -112,6 +112,10 @@ public final class CliMessages {
       "SQL file read exception because: %s";
   public static final String EXCEPTION_UNEXPECTED_ERROR_OCCURRED_ARG_402FA331 =
       "Unexpected error occurred: %s";
+  public static final String EXCEPTION_UNTERMINATED_BLOCK_COMMENT_STARTING_AT_LINE_ARG_E08CEA95 =
+      "Unterminated block comment starting at line %d";
+  public static final String EXCEPTION_UNTERMINATED_QUOTE_ARG_AT_LINE_ARG_D26DE017 =
+      "Unterminated quote %s at line %d";
   public static final String MESSAGE_ARG_EMPTY_FILE_4366EB0C = "%s : Empty file!";
   public static final String MESSAGE_ARG_IMPORT_COMPLETELY_FAIL_9B6F42FD =
       "%s : Import completely fail!";
@@ -452,6 +456,9 @@ public final class CliMessages {
 
   public static final String LOG_THE_FILE_NAME_MUST_END_WITH_CSV_OR_TXT_0C020AB3 =
       "The file name must end with \"csv\" or \"txt\"!";
+
+  public static final String LOG_CSV_RECORD_ARG_HAS_ARG_COLUMNS_EXPECTED_AT_LEAST_ARG_8678387E =
+      "CSV record %d has %d columns, expected at least %d.";
 
   public static final String LOG_LINE_ARG_COLUMN_ARG_ARG_UNKNOWN_TYPE_ARG_93D3B31D =
       "Line '%s', column '%s': '%s' unknown type%n";

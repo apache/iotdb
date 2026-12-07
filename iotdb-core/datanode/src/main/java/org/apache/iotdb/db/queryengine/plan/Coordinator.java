@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.queryengine.plan;
 
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.ClientPoolFactory;
 import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.client.async.AsyncDataNodeInternalServiceClient;
@@ -57,17 +58,23 @@ import org.apache.iotdb.db.queryengine.common.MPPQueryContext.ExplainType;
 import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.execution.QueryIdGenerator;
 import org.apache.iotdb.db.queryengine.execution.QueryState;
+import org.apache.iotdb.db.queryengine.plan.analyze.IAnalysis;
 import org.apache.iotdb.db.queryengine.plan.analyze.IPartitionFetcher;
 import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManager;
 import org.apache.iotdb.db.queryengine.plan.analyze.schema.ISchemaFetcher;
 import org.apache.iotdb.db.queryengine.plan.execution.ExecutionResult;
 import org.apache.iotdb.db.queryengine.plan.execution.IQueryExecution;
 import org.apache.iotdb.db.queryengine.plan.execution.QueryExecution;
+import org.apache.iotdb.db.queryengine.plan.execution.TestInsertPlanValidator;
 import org.apache.iotdb.db.queryengine.plan.execution.config.ConfigExecution;
 import org.apache.iotdb.db.queryengine.plan.execution.config.TableConfigTaskVisitor;
 import org.apache.iotdb.db.queryengine.plan.execution.config.TreeConfigTaskVisitor;
+import org.apache.iotdb.db.queryengine.plan.planner.IPlanner;
 import org.apache.iotdb.db.queryengine.plan.planner.LocalExecutionPlanner;
 import org.apache.iotdb.db.queryengine.plan.planner.TreeModelPlanner;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.DistributedQueryPlan;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.FragmentInstance;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.LogicalQueryPlan;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.Metadata;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.PlannerContext;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.TableModelPlanner;
@@ -159,10 +166,18 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.rewrite.StatementRewr
 import org.apache.iotdb.db.queryengine.plan.relational.sql.rewrite.StatementRewriteFactory;
 import org.apache.iotdb.db.queryengine.plan.statement.IConfigStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.Statement;
+import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertBaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipeMemoryStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.pipe.PipeEnrichedStatement;
 import org.apache.iotdb.db.queryengine.udf.InternalQueryExecutor;
 import org.apache.iotdb.db.utils.SetThreadName;
+import org.apache.iotdb.mpp.rpc.thrift.TPlanNode;
+import org.apache.iotdb.mpp.rpc.thrift.TSendBatchPlanNodeReq;
+import org.apache.iotdb.mpp.rpc.thrift.TSendBatchPlanNodeResp;
+import org.apache.iotdb.mpp.rpc.thrift.TSendSinglePlanNodeReq;
+import org.apache.iotdb.rpc.RpcUtils;
+import org.apache.iotdb.rpc.TSStatusCode;
+import org.apache.iotdb.service.rpc.thrift.TestInsertStage;
 
 import org.apache.thrift.TBase;
 import org.apache.tsfile.utils.Accountable;
@@ -283,6 +298,115 @@ public class Coordinator {
     }
   }
 
+  /** Analyze and plan an insertion without scheduling any writes. */
+  public TSStatus testInsert(
+      InsertBaseStatement statement,
+      TestInsertStage stage,
+      long queryId,
+      SessionInfo session,
+      SqlParser sqlParser,
+      Metadata metadata,
+      IPartitionFetcher partitionFetcher,
+      ISchemaFetcher schemaFetcher)
+      throws Exception {
+    MPPQueryContext context =
+        new MPPQueryContext(
+            "",
+            queryIdGenerator.createNextQueryId(),
+            queryId,
+            session,
+            DataNodeEndPoints.LOCAL_HOST_DATA_BLOCK_ENDPOINT,
+            DataNodeEndPoints.LOCAL_HOST_INTERNAL_ENDPOINT);
+    context.setTestInsert(true);
+    context.setStartTime(System.currentTimeMillis());
+    context.setTimeOut(CONFIG.getQueryTimeoutThreshold());
+    try {
+      IPlanner planner =
+          statement.isWriteToTable()
+              ? new TableModelPlanner(
+                  statement.toRelationalStatement(context),
+                  sqlParser,
+                  metadata,
+                  scheduledExecutor,
+                  SYNC_INTERNAL_SERVICE_CLIENT_MANAGER,
+                  ASYNC_INTERNAL_SERVICE_CLIENT_MANAGER,
+                  statementRewrite,
+                  logicalPlanOptimizers,
+                  distributionPlanOptimizers,
+                  AuthorityChecker.getAccessControl(),
+                  dataNodeLocationSupplier,
+                  Collections.emptyList(),
+                  Collections.emptyMap(),
+                  typeManager)
+              : new TreeModelPlanner(
+                  statement,
+                  executor,
+                  scheduledExecutor,
+                  partitionFetcher,
+                  schemaFetcher,
+                  SYNC_INTERNAL_SERVICE_CLIENT_MANAGER,
+                  ASYNC_INTERNAL_SERVICE_CLIENT_MANAGER);
+      IAnalysis analysis = planner.analyze(context);
+      if (analysis.isFailed()) {
+        return analysis.getFailStatus();
+      }
+      context.checkTimeOut();
+      if (stage == TestInsertStage.UNTIL_ANALYZED) {
+        return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
+      }
+      if (analysis.isFinishQueryAfterAnalyze()) {
+        throw new SemanticException(
+            DataNodeQueryMessages
+                .EXCEPTION_TEST_INSERTION_HAS_NO_EXECUTABLE_INSERTION_PLAN_803B3A76);
+      }
+      context.checkTimeOut();
+      LogicalQueryPlan logicalPlan = planner.doLogicalPlan(analysis, context);
+      if (analysis.isFailed()) {
+        return analysis.getFailStatus();
+      }
+      DistributedQueryPlan plan = planner.doDistributionPlan(analysis, logicalPlan, context);
+      context.reserveMemoryForFrontEndImmediately();
+      if (stage == TestInsertStage.UNTIL_WRITE_TARGET_RECEIVED) {
+        for (FragmentInstance instance : plan.getInstances()) {
+          context.checkTimeOut();
+          TSendBatchPlanNodeReq request =
+              new TSendBatchPlanNodeReq(
+                  Collections.singletonList(
+                      new TSendSinglePlanNodeReq(
+                          new TPlanNode(
+                              instance.getFragment().getPlanNodeTree().serializeToByteBuffer()),
+                          instance.getRegionReplicaSet().getRegionId())));
+          TEndPoint endpoint = instance.getHostDataNode().getInternalEndPoint();
+          TSendBatchPlanNodeResp response;
+          if (DataNodeEndPoints.LOCAL_HOST_INTERNAL_ENDPOINT.equals(endpoint)) {
+            response = TestInsertPlanValidator.validate(request);
+          } else {
+            try (SyncDataNodeInternalServiceClient client =
+                SYNC_INTERNAL_SERVICE_CLIENT_MANAGER.borrowClient(endpoint)) {
+              response = client.testInsertPlanNodes(request);
+            }
+          }
+          if (response.getResponsesSize() != 1) {
+            throw new SemanticException(
+                String.format(
+                    DataNodeQueryMessages
+                        .EXCEPTION_INVALID_TEST_INSERTION_ACKNOWLEDGEMENT_FROM_ARG_E2F722A6,
+                    endpoint));
+          }
+          if (!response.getResponses().get(0).isAccepted()) {
+            return response.getResponses().get(0).getStatus();
+          }
+          RpcUtils.verifySuccess(response.getResponses().get(0).getStatus());
+        }
+      }
+      context.checkTimeOut();
+      return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
+    } finally {
+      context.releaseAllMemoryReservedForFrontEnd();
+      DataNodeSchemaLockManager.getInstance().releaseReadLock(context);
+    }
+  }
+
   private Coordinator() {
     this.queryExecutionMap = new ConcurrentHashMap<>();
     this.typeManager = new InternalTypeManager();
@@ -320,6 +444,8 @@ public class Coordinator {
     return execution(queryId, session, sql, userQuery, debug, false, iQueryExecutionFactory);
   }
 
+  // Record the SQL for Errors as well, preserving the original failure and finally cleanup.
+  @SuppressWarnings("java:S1181")
   private ExecutionResult execution(
       long queryId,
       SessionInfo session,
@@ -347,7 +473,14 @@ public class Coordinator {
       queryContext.setDebug(debug);
       IQueryExecution execution = iQueryExecutionFactory.apply(queryContext, startTime);
       if (readOnlyInternalQuery) {
-        InternalQueryExecutor.validateReadOnlyQuery(execution);
+        try {
+          InternalQueryExecutor.validateReadOnlyQuery(execution);
+        } catch (RuntimeException e) {
+          // The execution is neither registered nor started, so nothing else would release what
+          // its analysis acquired, such as the UDF class loaders pinned in its query scope.
+          execution.stopAndCleanup(e);
+          throw e;
+        }
       }
       if (execution.isQuery()) {
         queryExecutionMap.put(queryId, execution);
@@ -362,6 +495,13 @@ public class Coordinator {
         result.status.setNeedRetry(true);
       }
       return result;
+    } catch (RuntimeException | Error e) {
+      // Analysis can fail before registration. Only link the query ID to its SQL here; callers
+      // classify the failure and log its stack, avoiding duplicate stacks and WARNs for user
+      // errors.
+      LOGGER.info(
+          DataNodeQueryMessages.LOG_QUERYFAILED_QUERYID_ARG_SQL_ARG_249264E9, globalQueryId, sql);
+      throw e;
     } finally {
       if (queryContext != null) {
         queryContext.releaseAllMemoryReservedForFrontEnd();
@@ -437,14 +577,9 @@ public class Coordinator {
       // Reuse the information_schema scan and access checks.
       // The fragment planner selects its operators using the query's session dialect.
       final SessionInfo session = queryContext.getSession();
-      queryContext.setSession(
-          new SessionInfo(
-              session.getSessionId(),
-              session.getUserEntity(),
-              session.getZoneId(),
-              session.getVersion(),
-              session.getDatabaseName().orElse(null),
-              SqlDialect.TABLE));
+      final SessionInfo tableSessionInfo =
+          new SessionInfo(session, session.getZoneId(), SqlDialect.TABLE);
+      queryContext.setSession(tableSessionInfo);
       return createQueryExecutionForTableModel(
           statement,
           new SqlParser(),
@@ -1013,14 +1148,18 @@ public class Coordinator {
    * We need to reclaim resources from queries that have exceeded their timeout by more than one
    * minute. This indicates that the associated clients have failed to perform proper resource
    * cleanup.
+   *
+   * <p>Whether an RPC of the query is in progress does not matter here. The timeout bounds the
+   * whole lifetime of a query, so a query without an RPC in progress has been abandoned by its
+   * client, and an RPC that is still in progress this long after the timeout is stuck, e.g. in a
+   * dispatch that never returns, and is only unblocked by stopping the query. Sparing the queries
+   * with an RPC in progress would also keep forever every query whose caller never reports the end
+   * of its RPC through {@link #recordExecutionTime}.
    */
   public void cleanUpStaleQueries() {
     long currentTime = System.currentTimeMillis();
     queryExecutionMap.forEach(
         (queryId, queryExecution) -> {
-          if (queryExecution.isActive()) {
-            return;
-          }
           long timeout = queryExecution.getTimeout();
           long queryStartTime = queryExecution.getStartExecutionTime();
           long executeTime = currentTime - queryStartTime;
@@ -1033,6 +1172,11 @@ public class Coordinator {
                 new QueryTimeoutRuntimeException(queryStartTime, currentTime, timeout));
           }
         });
+  }
+
+  /** Registers an already materialized execution, e.g. an oversized Fast LAST cache hit. */
+  public void registerQueryExecution(Long queryId, IQueryExecution queryExecution) {
+    queryExecutionMap.put(queryId, queryExecution);
   }
 
   public void cleanupQueryExecution(Long queryId) {
