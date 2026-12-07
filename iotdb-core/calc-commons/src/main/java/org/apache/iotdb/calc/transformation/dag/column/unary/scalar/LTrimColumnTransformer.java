@@ -24,10 +24,13 @@ import org.apache.iotdb.calc.transformation.dag.column.unary.UnaryColumnTransfor
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
+import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.Binary;
 
-import static org.apache.iotdb.calc.transformation.dag.column.unary.scalar.TrimColumnTransformer.isContain;
+import java.util.Arrays;
+
+import static org.apache.iotdb.calc.transformation.dag.column.unary.scalar.TrimColumnTransformer.matchedLength;
 
 public class LTrimColumnTransformer extends UnaryColumnTransformer {
   private final byte[] character;
@@ -35,7 +38,7 @@ public class LTrimColumnTransformer extends UnaryColumnTransformer {
   public LTrimColumnTransformer(
       Type returnType, ColumnTransformer childColumnTransformer, String characterStr) {
     super(returnType, childColumnTransformer);
-    this.character = characterStr.getBytes();
+    this.character = characterStr.getBytes(TSFileConfig.STRING_CHARSET);
   }
 
   @Override
@@ -67,16 +70,11 @@ public class LTrimColumnTransformer extends UnaryColumnTransformer {
       return source;
     }
     int start = 0;
-
-    while (start < source.length && isContain(character, source[start])) {
-      start++;
+    int matched = matchedLength(source, start, source.length, character, false);
+    while (matched > 0) {
+      start += matched;
+      matched = matchedLength(source, start, source.length, character, false);
     }
-    if (start >= source.length) {
-      return new byte[0];
-    } else {
-      byte[] result = new byte[source.length - start];
-      System.arraycopy(source, start, result, 0, source.length - start);
-      return result;
-    }
+    return Arrays.copyOfRange(source, start, source.length);
   }
 }
