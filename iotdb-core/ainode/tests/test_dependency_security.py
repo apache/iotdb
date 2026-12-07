@@ -88,6 +88,22 @@ class DependencySecurityTest(unittest.TestCase):
         self.assertIsInstance(model, TinyModel)
         self.assertEqual("eager", config._experts_implementation)
 
+    def test_toto_model_skips_experts_source_probe(self):
+        from iotdb.ainode.core.model.toto.configuration_toto import TotoConfig
+        from iotdb.ainode.core.model.toto.modeling_toto import TotoPreTrainedModel
+
+        config = TotoConfig()
+        with mock.patch.object(
+            PreTrainedModel,
+            "_can_set_experts_implementation",
+            side_effect=AssertionError("frozen model source must not be read"),
+        ):
+            model = TotoPreTrainedModel(config)
+
+        self.assertIs(model.config, config)
+        self.assertEqual("eager", config._experts_implementation)
+        self.assertEqual("eager", config._experts_implementation_internal)
+
     def test_empty_packed_sequences_are_rejected(self):
         # CVE-2025-2998 / CVE-2025-2999: reject empty batch_sizes before
         # _pad_packed_sequence reads its first element.
