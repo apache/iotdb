@@ -88,6 +88,31 @@ class DependencySecurityTest(unittest.TestCase):
         self.assertIsInstance(model, TinyModel)
         self.assertEqual("eager", config._experts_implementation)
 
+    def test_custom_pretrained_model_bases_skip_experts_source_probe(self):
+        from iotdb.ainode.core.model.moirai2.configuration_moirai2 import Moirai2Config
+        from iotdb.ainode.core.model.moirai2.modeling_moirai2 import (
+            Moirai2PreTrainedModel,
+        )
+        from iotdb.ainode.core.model.moment.configuration_moment import MomentConfig
+        from iotdb.ainode.core.model.moment.modeling_moment import MomentPreTrainedModel
+
+        for config_class, model_class in (
+            (MomentConfig, MomentPreTrainedModel),
+            (Moirai2Config, Moirai2PreTrainedModel),
+        ):
+            with self.subTest(model=model_class.__name__):
+                config = config_class()
+                with mock.patch.object(
+                    PreTrainedModel,
+                    "_can_set_experts_implementation",
+                    side_effect=AssertionError("frozen model source must not be read"),
+                ):
+                    model = model_class(config)
+
+                self.assertIs(model.config, config)
+                self.assertEqual("eager", config._experts_implementation)
+                self.assertEqual("eager", config._experts_implementation_internal)
+
     def test_toto_model_skips_experts_source_probe(self):
         from iotdb.ainode.core.model.toto.configuration_toto import TotoConfig
         from iotdb.ainode.core.model.toto.modeling_toto import TotoPreTrainedModel
@@ -103,6 +128,33 @@ class DependencySecurityTest(unittest.TestCase):
         self.assertIs(model.config, config)
         self.assertEqual("eager", config._experts_implementation)
         self.assertEqual("eager", config._experts_implementation_internal)
+
+    def test_sundial_generation_uses_patch_position_ids(self):
+        from iotdb.ainode.core.model.sundial.configuration_sundial import SundialConfig
+        from iotdb.ainode.core.model.sundial.modeling_sundial import (
+            SundialForPrediction,
+        )
+
+        config = SundialConfig(
+            input_token_len=16,
+            hidden_size=16,
+            intermediate_size=32,
+            output_token_lens=[16],
+            num_hidden_layers=1,
+            num_attention_heads=2,
+            flow_loss_depth=1,
+            num_sampling_steps=1,
+            diffusion_batch_mul=1,
+        )
+        model = SundialForPrediction(config).eval()
+        inputs = torch.linspace(-1, 1, 64).reshape(1, -1)
+
+        with torch.no_grad():
+            predictions = model.generate(
+                inputs=inputs, max_new_tokens=32, revin=False, num_samples=1
+            )
+
+        self.assertEqual((1, 1, 32), tuple(predictions.shape))
 
     def test_empty_packed_sequences_are_rejected(self):
         # CVE-2025-2998 / CVE-2025-2999: reject empty batch_sizes before
