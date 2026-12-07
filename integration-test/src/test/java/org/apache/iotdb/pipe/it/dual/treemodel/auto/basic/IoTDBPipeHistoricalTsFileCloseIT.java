@@ -46,6 +46,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.awaitility.Awaitility.await;
 
@@ -53,9 +54,9 @@ import static org.awaitility.Awaitility.await;
 @Category({MultiClusterIT2DualTreeAutoBasic.class})
 public class IoTDBPipeHistoricalTsFileCloseIT extends AbstractPipeTreeModelSharedClusterIT {
 
-  private static final long TIME_PARTITION_INTERVAL_IN_MS = 1_000L;
-  private static final int PRE_PIPE_INSERT_COUNT = 10;
-  private static final int TOTAL_INSERT_COUNT = 50;
+  private static final String PIPE_NAME = "historicalTsFileClose";
+  private static final long TIME_PARTITION_INTERVAL_IN_MS = 1_000_000L;
+  private static final int PRE_PIPE_INSERT_COUNT = 50;
 
   @Override
   protected void setupConfig() {
@@ -95,29 +96,48 @@ public class IoTDBPipeHistoricalTsFileCloseIT extends AbstractPipeTreeModelShare
 
     final CountDownLatch initialWritesCompleted = new CountDownLatch(1);
     final CountDownLatch continueWriting = new CountDownLatch(1);
+    final CountDownLatch stopWriting = new CountDownLatch(1);
+    final CountDownLatch startPipeCallInvoked = new CountDownLatch(1);
+    final CountDownLatch historicalExtractionStarted = new CountDownLatch(1);
+    final CountDownLatch writeCompletedAfterStartPipe = new CountDownLatch(1);
+    final CountDownLatch writeCompletedAfterExtractionStarted = new CountDownLatch(1);
+    final AtomicInteger insertedRowCount = new AtomicInteger();
     final ExecutorService writerExecutor = Executors.newSingleThreadExecutor();
+    final ExecutorService pipeStarterExecutor = Executors.newSingleThreadExecutor();
     final Future<?> writeFuture =
         writerExecutor.submit(
             () -> {
               try (final Connection connection = senderEnv.getConnection();
                   final Statement statement = connection.createStatement()) {
-                for (int index = 0; index < TOTAL_INSERT_COUNT; ++index) {
-                  final long timestamp = index * TIME_PARTITION_INTERVAL_IN_MS + 1;
+                for (int index = 0; index < PRE_PIPE_INSERT_COUNT; ++index) {
                   statement.execute(
                       "insert into root.db.d1 (time, s1) values ("
-                          + timestamp
+                          + timestampFor(index)
                           + ", "
                           + index
                           + ")");
-
-                  if (index + 1 == PRE_PIPE_INSERT_COUNT) {
-                    initialWritesCompleted.countDown();
-                    if (!continueWriting.await(1, TimeUnit.MINUTES)) {
-                      throw new AssertionError("Timed out waiting to continue the writes");
-                    }
-                  } else if (index >= PRE_PIPE_INSERT_COUNT) {
-                    TimeUnit.MILLISECONDS.sleep(40);
+                  insertedRowCount.incrementAndGet();
+                }
+                initialWritesCompleted.countDown();
+                if (!continueWriting.await(1, TimeUnit.MINUTES)) {
+                  throw new AssertionError("Timed out waiting to continue the writes");
+                }
+                while (stopWriting.getCount() > 0) {
+                  final int index = insertedRowCount.get();
+                  statement.execute(
+                      "insert into root.db.d1 (time, s1) values ("
+                          + timestampFor(index)
+                          + ", "
+                          + index
+                          + ")");
+                  insertedRowCount.incrementAndGet();
+                  if (startPipeCallInvoked.getCount() == 0) {
+                    writeCompletedAfterStartPipe.countDown();
                   }
+                  if (historicalExtractionStarted.getCount() == 0) {
+                    writeCompletedAfterExtractionStarted.countDown();
+                  }
+                  TimeUnit.MILLISECONDS.sleep(20);
                 }
               } catch (final Exception e) {
                 throw new RuntimeException(e);
@@ -129,7 +149,7 @@ public class IoTDBPipeHistoricalTsFileCloseIT extends AbstractPipeTreeModelShare
 
       final Map<String, String> sourceAttributes = new HashMap<>();
       sourceAttributes.put("source.inclusion", "data.insert");
-      sourceAttributes.put("source.pattern", "root.db.**");
+      sourceAttributes.put("source.pattern", "root.db.d1");
       sourceAttributes.put("source.history.enable", "true");
       sourceAttributes.put("source.realtime.enable", "true");
       sourceAttributes.put("user", "root");
@@ -142,23 +162,40 @@ public class IoTDBPipeHistoricalTsFileCloseIT extends AbstractPipeTreeModelShare
 
       try (final SyncConfigNodeIServiceClient client =
           (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
-        continueWriting.countDown();
         final TSStatus createStatus =
             client.createPipe(
-                new TCreatePipeReq("historicalTsFileClose", sinkAttributes)
+                new TCreatePipeReq(PIPE_NAME, sinkAttributes)
                     .setExtractorAttributes(sourceAttributes)
                     .setProcessorAttributes(Collections.emptyMap()));
         Assert.assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), createStatus.getCode());
 
-        final TSStatus startStatus = client.startPipe("historicalTsFileClose");
-        Assert.assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), startStatus.getCode());
+        continueWriting.countDown();
+        final Future<TSStatus> startPipeFuture =
+            pipeStarterExecutor.submit(
+                () -> {
+                  startPipeCallInvoked.countDown();
+                  return client.startPipe(PIPE_NAME);
+                });
+        Assert.assertTrue(writeCompletedAfterStartPipe.await(1, TimeUnit.MINUTES));
+        await()
+            .pollInSameThread()
+            .pollDelay(0, TimeUnit.MILLISECONDS)
+            .pollInterval(100, TimeUnit.MILLISECONDS)
+            .atMost(1, TimeUnit.MINUTES)
+            .until(this::hasHistoricalExtractionStarted);
+        historicalExtractionStarted.countDown();
+        Assert.assertTrue(writeCompletedAfterExtractionStarted.await(1, TimeUnit.MINUTES));
+        Assert.assertEquals(
+            TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+            startPipeFuture.get(1, TimeUnit.MINUTES).getCode());
       }
 
+      stopWriting.countDown();
       writeFuture.get(2, TimeUnit.MINUTES);
 
       final Set<String> expectedRows = new HashSet<>();
-      for (int index = 0; index < TOTAL_INSERT_COUNT; ++index) {
-        expectedRows.add(index * TIME_PARTITION_INTERVAL_IN_MS + 1 + "," + index + ",");
+      for (int index = 0; index < insertedRowCount.get(); ++index) {
+        expectedRows.add(timestampFor(index) + "," + index + ".0,");
       }
       await()
           .pollInSameThread()
@@ -176,8 +213,32 @@ public class IoTDBPipeHistoricalTsFileCloseIT extends AbstractPipeTreeModelShare
               });
     } finally {
       continueWriting.countDown();
+      stopWriting.countDown();
       writerExecutor.shutdownNow();
+      pipeStarterExecutor.shutdownNow();
       Assert.assertTrue(writerExecutor.awaitTermination(1, TimeUnit.MINUTES));
+      Assert.assertTrue(pipeStarterExecutor.awaitTermination(1, TimeUnit.MINUTES));
     }
+  }
+
+  private static long timestampFor(final int index) {
+    if (index < PRE_PIPE_INSERT_COUNT) {
+      return index * TIME_PARTITION_INTERVAL_IN_MS + 1;
+    }
+    return PRE_PIPE_INSERT_COUNT * TIME_PARTITION_INTERVAL_IN_MS
+        + index
+        - PRE_PIPE_INSERT_COUNT
+        + 1;
+  }
+
+  private boolean hasHistoricalExtractionStarted() throws Exception {
+    for (final DataNodeWrapper dataNode : senderEnv.getDataNodeWrapperList()) {
+      if (dataNode.logContains("Pipe " + PIPE_NAME + "@")
+          && dataNode.logContains(
+              "start to extract historical TsFile, original sequence file count ")) {
+        return true;
+      }
+    }
+    return false;
   }
 }
