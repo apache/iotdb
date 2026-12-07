@@ -112,6 +112,10 @@ jobs:
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04, ubuntu-22.04-arm, windows-2022, windows-2025-vs2026, macos-latest]
     runs-on: ${{ matrix.os}}
+    env:
+      MAVEN_COMMAND: ${{ startsWith(matrix.os, 'windows-') && 'mvn' || './mvnw' }}
+      # Match .mvn/wrapper/maven-wrapper.properties.
+      WINDOWS_MAVEN_VERSION: '3.9.12'
 
     steps:
       - uses: actions/checkout@v5
@@ -120,6 +124,52 @@ jobs:
         with:
           distribution: corretto
           java-version: 17
+      - name: Cache pinned Maven (Windows)
+        if: runner.os == 'Windows'
+        id: windows-maven
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/apache-maven-${{ env.WINDOWS_MAVEN_VERSION }}
+          key: windows-cpp-maven-${{ runner.arch }}-${{ env.WINDOWS_MAVEN_VERSION }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
+      - name: Download pinned Maven (Windows)
+        if: runner.os == 'Windows' && steps.windows-maven.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          # SHA-512 published by the Apache Maven release archive.
+          MAVEN_ZIP_SHA512: 0ef0d074761a55e7b982fd7f2cd6ea2da028289c73156ebd488c0513efbff8a64ac5bc0c11c3b8bbced930ce15238ecef344b0e065ae54f7cdca8c86cf39e736
+        run: |
+          $version = $env:WINDOWS_MAVEN_VERSION
+          $archiveName = "apache-maven-$version-bin.zip"
+          $distributionUrl = (Select-String -Path .mvn/wrapper/maven-wrapper.properties -Pattern '^distributionUrl=').Line -replace '^distributionUrl=', ''
+          if (-not $distributionUrl.EndsWith("/$archiveName")) {
+            throw "Update WINDOWS_MAVEN_VERSION and MAVEN_ZIP_SHA512 to match the Maven Wrapper distribution."
+          }
+
+          $archive = Join-Path $env:RUNNER_TEMP $archiveName
+          $releaseUrl = "https://archive.apache.org/dist/maven/maven-3/$version/binaries/$archiveName"
+          curl.exe --fail --location --retry 2 --connect-timeout 20 --max-time 120 --output $archive $distributionUrl
+          if ($LASTEXITCODE -ne 0) {
+            Write-Warning "Maven Central download failed. Trying the Apache release archive."
+            curl.exe --fail --location --retry 2 --connect-timeout 20 --max-time 120 --output $archive $releaseUrl
+            if ($LASTEXITCODE -ne 0) {
+              throw "Failed to download Apache Maven $version from Maven Central and the Apache release archive."
+            }
+          }
+          if ((Get-FileHash -Algorithm SHA512 -LiteralPath $archive).Hash -ne $env:MAVEN_ZIP_SHA512) {
+            throw "SHA-512 mismatch for $archiveName."
+          }
+
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+      - name: Set up pinned Maven (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $mavenBin = Join-Path $env:RUNNER_TEMP "apache-maven-$env:WINDOWS_MAVEN_VERSION/bin"
+          & (Join-Path $mavenBin 'mvn.cmd') --version
+          if ($LASTEXITCODE -ne 0) {
+            throw "Apache Maven $env:WINDOWS_MAVEN_VERSION failed to start."
+          }
+          $mavenBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Install CPP Dependencies (Ubuntu)
         if: runner.os == 'Linux'
         shell: bash
@@ -193,23 +243,23 @@ jobs:
       - name: Check C++ format (Spotless)
         shell: bash
         run: |
-          ./mvnw -P with-cpp -pl iotdb-client/client-cpp spotless:check
+          "$MAVEN_COMMAND" -P with-cpp -pl iotdb-client/client-cpp spotless:check
       - name: Build IoTDB server
         shell: bash
-        run: ./mvnw clean install -pl distribution -am -DskipTests
+        run: |
+          "$MAVEN_COMMAND" clean install -pl distribution -am -DskipTests
       - name: Test with Maven
         shell: bash
-        # Explicitly using mvnw here as the build requires maven 3.9 and the default installation is older
         # Explicitly using "install" instead of package in order to be sure we're using libs built on this machine
         # (was causing problems on windows, but could cause problem on linux, when updating the thrift module)
         run: |
           if [[ "${{ matrix.os }}" == "windows-2025-vs2026" ]]; then
-            ./mvnw clean verify -P with-cpp -pl iotdb-client/client-cpp -am -Diotdb.openssl.from.source=OFF -Dcmake.generator="Visual Studio 18 2026"
+            "$MAVEN_COMMAND" clean verify -P with-cpp -pl iotdb-client/client-cpp -am -Diotdb.openssl.from.source=OFF -Dcmake.generator="Visual Studio 18 2026"
           elif [[ "${{ runner.os }}" == "macOS" ]]; then
             # Exercise the default source build, including bundled dylib relocation, on pull requests.
-            ./mvnw clean verify -P with-cpp -pl iotdb-client/client-cpp -am
+            "$MAVEN_COMMAND" clean verify -P with-cpp -pl iotdb-client/client-cpp -am
           else
-            ./mvnw clean verify -P with-cpp -pl iotdb-client/client-cpp -am -Diotdb.openssl.from.source=OFF
+            "$MAVEN_COMMAND" clean verify -P with-cpp -pl iotdb-client/client-cpp -am -Diotdb.openssl.from.source=OFF
           fi
       - name: Test installed SDK with a C++11 consumer
         shell: bash
