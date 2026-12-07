@@ -473,6 +473,9 @@ public final class CliMessages {
   public static final String LOG_THE_FILE_NAME_MUST_END_WITH_CSV_OR_TXT_0C020AB3 =
       "The file name must end with \"csv\" or \"txt\"!";
 
+  public static final String LOG_CSV_RECORD_ARG_HAS_ARG_COLUMNS_EXPECTED_AT_LEAST_ARG_8678387E =
+      "CSV record %d has %d columns, expected at least %d.";
+
   public static final String LOG_LINE_ARG_COLUMN_ARG_ARG_UNKNOWN_TYPE_ARG_93D3B31D =
       "Line '%s', column '%s': '%s' unknown type%n";
 

@@ -488,6 +488,17 @@ public class IoTDBRestServiceIT {
   }
 
   @Test
+  public void showDeleteTimeSeriesProgressIsQueryableThroughRestV1() throws IOException {
+    try (CloseableHttpClient httpClient = HttpClientBuilder.create().build()) {
+      Map result = queryMetaData(httpClient, "{\"sql\":\"SHOW DELETE TIMESERIES PROGRESS\"}");
+      List<String> columnNames = (List<String>) result.get("columnNames");
+      Assert.assertNotNull(columnNames);
+      Assert.assertEquals(8, columnNames.size());
+      Assert.assertTrue(columnNames.contains("ProcedureId"));
+    }
+  }
+
+  @Test
   public void insertAndQuery() {
     CloseableHttpClient httpClient = HttpClientBuilder.create().build();
     try {

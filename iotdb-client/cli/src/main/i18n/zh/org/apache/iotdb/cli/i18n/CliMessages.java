@@ -447,6 +447,9 @@ public final class CliMessages {
   public static final String LOG_THE_FILE_NAME_MUST_END_WITH_CSV_OR_TXT_0C020AB3 =
       "文件名必须以 \"csv\" 或 \"txt\" 结尾！";
 
+  public static final String LOG_CSV_RECORD_ARG_HAS_ARG_COLUMNS_EXPECTED_AT_LEAST_ARG_8678387E =
+      "CSV 第 %d 条记录有 %d 列，至少需要 %d 列。";
+
   public static final String LOG_LINE_ARG_COLUMN_ARG_ARG_UNKNOWN_TYPE_ARG_93D3B31D =
       "第 '%s' 行，第 '%s' 列：'%s' 类型未知%n";
 
