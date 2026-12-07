@@ -704,6 +704,9 @@ public class IoTDBPipeSourceIT extends AbstractPipeTreeModelSharedClusterIT {
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(), client.startPipe(pipeName).getCode());
 
+      // Pipe startup can leave the previous leader's historical TsFile open until a flush.
+      TestUtils.executeNonQuery(senderEnv, "flush", null);
+
       final TShowPipeInfo pipeInfo =
           client
               .showPipe(new TShowPipeReq().setUserName(SessionConfig.DEFAULT_USER))
