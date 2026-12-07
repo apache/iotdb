@@ -275,6 +275,9 @@ public final class CliMessages {
       "Export started.";
   public static final String LOG_EXPORT_COMPLETELY_34200D19 =
       "Export completely!";
+  public static final String MESSAGE_ARG_ARG_RECORDS_COULD_NOT_BE_EXPORTED_BECAUSE_THEIR_TAGS_OR_ATTRIBUTES_ARE_NOT_VALID_JSON_THE_EXPORT_IS_INCOMPLETE_4E2349AB =
+      "%s : %s records could not be exported because their tags or attributes are not valid"
+          + " JSON, the export is incomplete!";
   public static final String EXCEPTION_EXPORT_CANCELLED_85D44F54 =
       "Export cancelled.";
   public static final String LOG_EXPORT_FAILED_77EE72CD =

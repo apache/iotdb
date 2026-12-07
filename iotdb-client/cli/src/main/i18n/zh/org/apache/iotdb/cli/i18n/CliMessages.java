@@ -259,6 +259,8 @@ public final class CliMessages {
       "导出已开始。";
   public static final String LOG_EXPORT_COMPLETELY_34200D19 =
       "导出完成！";
+  public static final String MESSAGE_ARG_ARG_RECORDS_COULD_NOT_BE_EXPORTED_BECAUSE_THEIR_TAGS_OR_ATTRIBUTES_ARE_NOT_VALID_JSON_THE_EXPORT_IS_INCOMPLETE_4E2349AB =
+      "%s：%s 条记录无法导出，因为其 tags 或 attributes 不是合法的 JSON，导出不完整！";
   public static final String EXCEPTION_EXPORT_CANCELLED_85D44F54 =
       "导出已取消。";
   public static final String LOG_EXPORT_FAILED_77EE72CD =

@@ -19,37 +19,62 @@
 
 package org.apache.iotdb.tool.schema;
 
+import org.apache.iotdb.cli.i18n.CliMessages;
+import org.apache.iotdb.cli.utils.IoTPrinter;
+import org.apache.iotdb.isession.SessionDataSet;
+import org.apache.iotdb.session.Session;
 import org.apache.iotdb.tool.common.Constants;
 
+import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.Field;
+import org.apache.tsfile.read.common.RowRecord;
 import org.apache.tsfile.utils.Binary;
+import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** Guards the lossless Tags / Attributes round trip of the tree model schema tools. */
 public class SchemaTagsFidelityTest {
 
   @Rule public TemporaryFolder temporaryFolder = new TemporaryFolder();
+
+  @After
+  public void resetExport() {
+    ExportSchemaTree.session = null;
+    ExportSchemaTree.ioTPrinter = new IoTPrinter(System.out);
+    ExportSchemaTree.skippedRecordNum.reset();
+    AbstractSchemaTool.targetDirectory = null;
+    AbstractSchemaTool.targetFile = Constants.DUMP_FILE_NAME_DEFAULT;
+  }
 
   @Test
   public void jsonCellSortsKeysAndKeepsPrintableCharactersReadable() {
@@ -423,6 +448,136 @@ public class SchemaTagsFidelityTest {
     assertFalse(ExportSchemaTree.printRecord(printer, headers, fields, "root.t.d1.s1"));
     printer.close();
     assertEquals(0, csv.length());
+  }
+
+  /**
+   * A record whose Tags or Attributes cell is not JSON cannot be exported. Losing it silently and
+   * still printing the success summary would hide data loss, so the file is reported and the export
+   * status becomes an error.
+   */
+  @Test
+  public void recordWithUnparseableMetadataFailsTheExport() throws Exception {
+    File directory = temporaryFolder.newFolder("export-broken");
+    ByteArrayOutputStream output = new ByteArrayOutputStream();
+    String file = directory.getAbsolutePath() + File.separator + "export0";
+    try {
+      ExportSchemaTree.ioTPrinter =
+          new IoTPrinter(new PrintStream(output, true, StandardCharsets.UTF_8.name()));
+      AbstractSchemaTool.targetDirectory = directory.getAbsolutePath() + File.separator;
+      AbstractSchemaTool.targetFile = "export";
+      showTimeseriesResult(
+          showTimeseriesHeader(),
+          showTimeseriesRow("root.t.d1.good", "{\"room\":\"101\"}", ""),
+          showTimeseriesRow("root.t.d1.broken", "{not json}", ""),
+          showTimeseriesRow("root.t.d1.after", "", "{\"owner\":\"team a\"}"));
+
+      new ExportSchemaTree().exportSchemaToCsvFile("root.**", 0);
+
+      List<List<String>> rows = readExportRows(new File(file + "_0.csv"));
+      assertEquals("the header and the two records that could be exported", 3, rows.size());
+      assertEquals("root.t.d1.good", rows.get(1).get(0));
+      assertEquals(
+          "the record after the skipped one is still exported",
+          "root.t.d1.after",
+          rows.get(2).get(0));
+      String printed = output.toString(StandardCharsets.UTF_8.name());
+      assertTrue(printed, printed.contains("root.t.d1.broken"));
+      assertTrue(
+          printed,
+          printed.contains(
+              String.format(
+                  CliMessages
+                      .MESSAGE_ARG_ARG_RECORDS_COULD_NOT_BE_EXPORTED_BECAUSE_THEIR_TAGS_OR_ATTRIBUTES_ARE_NOT_VALID_JSON_THE_EXPORT_IS_INCOMPLETE_4E2349AB,
+                  file,
+                  "1")));
+      assertFalse(
+          "a lossy export must not report success: " + printed,
+          printed.contains(Constants.EXPORT_COMPLETELY));
+      assertEquals(Constants.CODE_ERROR, ExportSchemaTree.exportStatus());
+    } finally {
+      ExportSchemaTree.ioTPrinter = new IoTPrinter(System.out);
+    }
+  }
+
+  @Test
+  public void exportWithoutASkippedRecordSucceeds() throws Exception {
+    File directory = temporaryFolder.newFolder("export-complete");
+    ByteArrayOutputStream output = new ByteArrayOutputStream();
+    try {
+      ExportSchemaTree.ioTPrinter =
+          new IoTPrinter(new PrintStream(output, true, StandardCharsets.UTF_8.name()));
+      AbstractSchemaTool.targetDirectory = directory.getAbsolutePath() + File.separator;
+      AbstractSchemaTool.targetFile = "export";
+      showTimeseriesResult(
+          showTimeseriesHeader(),
+          showTimeseriesRow("root.t.d1.s1", "{\"room\":\"101\"}", ""),
+          showTimeseriesRow("root.t.d1.s2", "", "{\"owner\":\"team a\"}"));
+
+      new ExportSchemaTree().exportSchemaToCsvFile("root.**", 0);
+
+      List<List<String>> rows = readExportRows(new File(directory, "export0_0.csv"));
+      assertEquals(3, rows.size());
+      assertEquals("root.t.d1.s1", rows.get(1).get(0));
+      assertEquals("root.t.d1.s2", rows.get(2).get(0));
+      String printed = output.toString(StandardCharsets.UTF_8.name());
+      assertFalse(
+          "a complete export must not report an incomplete one: " + printed,
+          printed.contains("records could not be exported"));
+      assertTrue(printed, printed.contains(Constants.EXPORT_COMPLETELY));
+      assertEquals(Constants.CODE_OK, ExportSchemaTree.exportStatus());
+    } finally {
+      ExportSchemaTree.ioTPrinter = new IoTPrinter(System.out);
+    }
+  }
+
+  /** The columns a tree model {@code SHOW TIMESERIES} returns. */
+  private static List<String> showTimeseriesHeader() {
+    return Arrays.asList(
+        Constants.HEADER_TIMESERIES,
+        Constants.HEADER_ALIAS,
+        "Database",
+        Constants.HEADER_DATATYPE,
+        Constants.HEADER_ENCODING,
+        Constants.HEADER_COMPRESSION,
+        Constants.HEADER_TAGS,
+        Constants.HEADER_ATTRIBUTES,
+        Constants.HEADER_VIEW_TYPE);
+  }
+
+  private static RowRecord showTimeseriesRow(String timeseries, String tags, String attributes) {
+    List<Field> fields = new ArrayList<>();
+    fields.add(text(timeseries));
+    fields.add(emptyField());
+    fields.add(text("root.t"));
+    fields.add(text("INT64"));
+    fields.add(text("TS_2DIFF"));
+    fields.add(text("SNAPPY"));
+    fields.add(tags.isEmpty() ? emptyField() : text(tags));
+    fields.add(attributes.isEmpty() ? emptyField() : text(attributes));
+    fields.add(text(Constants.BASE_VIEW_TYPE));
+    return new RowRecord(0, fields);
+  }
+
+  /** Stubs one {@code SHOW TIMESERIES} response whose row iterator is walked once. */
+  private static SessionDataSet showTimeseriesResult(List<String> headers, RowRecord... rows)
+      throws Exception {
+    Session session = mock(Session.class);
+    SessionDataSet dataSet = mock(SessionDataSet.class);
+    when(session.executeQueryStatement(anyString(), anyLong())).thenReturn(dataSet);
+    when(dataSet.getColumnNames()).thenReturn(headers);
+    Iterator<RowRecord> iterator = Arrays.asList(rows).iterator();
+    when(dataSet.hasNext()).thenAnswer(call -> iterator.hasNext());
+    when(dataSet.next()).thenAnswer(call -> iterator.next());
+    ExportSchemaTree.session = session;
+    return dataSet;
+  }
+
+  private static List<List<String>> readExportRows(File file) throws IOException {
+    try (CSVParser parser = CSVParser.parse(file, StandardCharsets.UTF_8, CSVFormat.DEFAULT)) {
+      return parser.getRecords().stream()
+          .map(record -> record.stream().collect(Collectors.toList()))
+          .collect(Collectors.toList());
+    }
   }
 
   /**
