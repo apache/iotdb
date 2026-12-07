@@ -88,6 +88,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.doAnswer;
@@ -623,6 +624,96 @@ public class DataToolRegressionTest extends AbstractDataTool {
     assertTrue(AbstractImportData.init(new ImportDataTree()));
     assertEquals(0, loadFileFailedNum.sum());
     assertEquals(1, loadFileSuccessfulNum.sum());
+  }
+
+  @Test
+  public void testTsFileImportCountsOnlyFilesFromTheCurrentRun() throws Exception {
+    configureTsFileArchiving();
+    Path good = Files.writeString(directory.resolve("good.tsfile"), "good");
+    Path retry = Files.writeString(directory.resolve("retry.tsfile"), "retry");
+    SessionPool pool = mock(SessionPool.class);
+    set(ImportDataTree.class, "sessionPool", pool);
+    doThrow(new StatementExecutionException("load failed"))
+        .doNothing()
+        .when(pool)
+        .executeNonQueryStatement(contains(retry.toString()));
+    ImportDataTree importer = new ImportDataTree();
+
+    ImportTsFileScanTool.putToQueue(good.toString());
+    ImportTsFileScanTool.putToQueue(retry.toString());
+    assertFalse(AbstractImportData.init(importer));
+    assertTsFileCounts(1, 1, 1, 1);
+    assertEquals("good", Files.readString(Path.of(successDir, "good.tsfile")));
+    assertEquals("retry", Files.readString(Path.of(failDir, "retry.tsfile")));
+
+    ImportTsFileScanTool.putToQueue(retry.toString());
+    assertTrue(AbstractImportData.init(importer));
+    assertTsFileCounts(1, 0, 1, 0);
+    assertEquals("retry", Files.readString(Path.of(successDir, "retry.tsfile")));
+  }
+
+  @Test
+  public void testTsFileMemoryRetryCountsTheFileOnce() throws Exception {
+    configureTsFileArchiving();
+    Path source = Files.writeString(directory.resolve("retry.tsfile"), "retry");
+    ITableSession session = mock(ITableSession.class);
+    ITableSessionPool pool = mock(ITableSessionPool.class);
+    when(pool.getSession()).thenReturn(session);
+    set(ImportDataTable.class, "sessionPool", pool);
+    doThrow(new StatementExecutionException("insufficient memory"))
+        .doNothing()
+        .when(session)
+        .executeNonQueryStatement(anyString());
+
+    ImportTsFileScanTool.putToQueue(source.toString());
+    assertTrue(AbstractImportData.init(new ImportDataTable()));
+    verify(session, times(2)).executeNonQueryStatement(contains(source.toString()));
+    assertTsFileCounts(1, 0, 1, 0);
+    assertEquals("retry", Files.readString(Path.of(successDir, "retry.tsfile")));
+    assertFalse(Files.exists(Path.of(failDir, "retry.tsfile")));
+  }
+
+  @Test
+  public void testTsFileArchiveConflictsKeepLoadAndProcessingCountsSeparate() throws Exception {
+    configureTsFileArchiving();
+    Path source = Files.writeString(directory.resolve("one.tsfile"), "source");
+    Path successArchive = Files.writeString(Path.of(successDir, "one.tsfile"), "existing success");
+    Path failArchive = Files.writeString(Path.of(failDir, "one.tsfile"), "existing failure");
+    SessionPool pool = mock(SessionPool.class);
+    set(ImportDataTree.class, "sessionPool", pool);
+    doNothing()
+        .doThrow(new StatementExecutionException("load failed"))
+        .when(pool)
+        .executeNonQueryStatement(anyString());
+    ImportDataTree importer = new ImportDataTree();
+
+    ImportTsFileScanTool.putToQueue(source.toString());
+    assertFalse(AbstractImportData.init(importer));
+    assertTsFileCounts(1, 0, 0, 0);
+    assertEquals("existing success", Files.readString(successArchive));
+
+    ImportTsFileScanTool.putToQueue(source.toString());
+    assertFalse(AbstractImportData.init(importer));
+    assertTsFileCounts(0, 1, 0, 0);
+    assertEquals("existing failure", Files.readString(failArchive));
+    assertEquals("source", Files.readString(source));
+  }
+
+  private void configureTsFileArchiving() throws IOException {
+    fileType = Constants.TSFILE_SUFFIXS;
+    ImportTsFileScanTool.setSourceFullPath(directory.toString());
+    successDir = Files.createDirectory(directory.resolve("success")).toString();
+    failDir = Files.createDirectory(directory.resolve("fail")).toString();
+    successOperation = ImportTsFileOperation.CP;
+    failOperation = ImportTsFileOperation.CP;
+  }
+
+  private static void assertTsFileCounts(
+      long loaded, long failed, long processedAfterSuccess, long processedAfterFailure) {
+    assertEquals(loaded, loadFileSuccessfulNum.sum());
+    assertEquals(failed, loadFileFailedNum.sum());
+    assertEquals(processedAfterSuccess, processingLoadSuccessfulFileSuccessfulNum.sum());
+    assertEquals(processedAfterFailure, processingLoadFailedFileSuccessfulNum.sum());
   }
 
   @Test
