@@ -62,6 +62,8 @@ public class IoTDBPredicateConversionTableIT {
         "INSERT INTO InListBoundaryTable(time, device, payload) VALUES(2, 'null_dev', 2)",
         "INSERT INTO InListBoundaryTable(time, device, payload, int32_col, int64_col) "
             + "VALUES(1, 'value_dev', 1, 7, 9223372036854775807)",
+        "CREATE TABLE ZeroTable(int32_col INT32 FIELD)",
+        "INSERT INTO ZeroTable(time, int32_col) VALUES(1, 0)",
         "FLUSH"
       };
 
@@ -614,6 +616,23 @@ public class IoTDBPredicateConversionTableIT {
         "SELECT 9223372036854775807 = 9223372036854775808.0 AS m FROM InListBoundaryTable WHERE device = 'value_dev'",
         constantHeader,
         new String[] {"false,"},
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testInt32ConstantFoldingMatchesProjection() {
+    // An INT32 literal is interpreted as a Java Long, but constant folding must still compare it
+    // as INT32, the same way the column transformer compares an INT32 field
+    String[] header = {"folded", "projected"};
+    tableResultSetEqualTest(
+        "SELECT 0 = -0.0 AS folded, int32_col = -0.0 AS projected FROM ZeroTable",
+        header,
+        new String[] {"false,false,"},
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "SELECT 0 IN (-0.0, -0.0) AS folded, int32_col IN (-0.0, -0.0) AS projected FROM ZeroTable",
+        header,
+        new String[] {"false,false,"},
         DATABASE_NAME);
   }
 }
