@@ -114,8 +114,6 @@ jobs:
     runs-on: ${{ matrix.os}}
     env:
       MAVEN_COMMAND: ${{ startsWith(matrix.os, 'windows-') && 'mvn' || './mvnw' }}
-      # Match .mvn/wrapper/maven-wrapper.properties.
-      WINDOWS_MAVEN_VERSION: '3.9.12'
 
     steps:
       - uses: actions/checkout@v5
@@ -124,56 +122,10 @@ jobs:
         with:
           distribution: corretto
           java-version: 17
-      - name: Download pinned Maven (Windows)
+      - name: Show preinstalled Maven version (Windows)
         if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          # SHA-512 published by the Apache Maven release archive.
-          MAVEN_ZIP_SHA512: 0ef0d074761a55e7b982fd7f2cd6ea2da028289c73156ebd488c0513efbff8a64ac5bc0c11c3b8bbced930ce15238ecef344b0e065ae54f7cdca8c86cf39e736
-        run: |
-          $version = $env:WINDOWS_MAVEN_VERSION
-          $archiveName = "apache-maven-$version-bin.zip"
-          $distributionUrl = (Select-String -Path .mvn/wrapper/maven-wrapper.properties -Pattern '^distributionUrl=').Line -replace '^distributionUrl=', ''
-          if (-not $distributionUrl.EndsWith("/$archiveName")) {
-            throw "Update WINDOWS_MAVEN_VERSION and MAVEN_ZIP_SHA512 to match the Maven Wrapper distribution."
-          }
-
-          $archive = Join-Path $env:RUNNER_TEMP $archiveName
-          $downloadUrls = @(
-            $distributionUrl
-            "https://archive.apache.org/dist/maven/maven-3/$version/binaries/$archiveName"
-            "https://maven-central.storage-download.googleapis.com/maven2/org/apache/maven/apache-maven/$version/$archiveName"
-          )
-          $downloadVerified = $false
-          foreach ($url in $downloadUrls) {
-            Write-Host "Downloading Apache Maven $version from $url"
-            curl.exe --fail --location --retry 2 --connect-timeout 20 --max-time 120 --output $archive $url
-            if ($LASTEXITCODE -ne 0) {
-              Write-Warning "Maven download failed from $url (curl exit code $LASTEXITCODE)."
-              continue
-            }
-            if ((Get-FileHash -Algorithm SHA512 -LiteralPath $archive).Hash -ne $env:MAVEN_ZIP_SHA512) {
-              Write-Warning "Maven SHA-512 mismatch for $url."
-              continue
-            }
-            $downloadVerified = $true
-            break
-          }
-          if (-not $downloadVerified) {
-            throw "Could not download and verify Apache Maven $version from any configured source."
-          }
-
-          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
-      - name: Set up pinned Maven (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $mavenBin = Join-Path $env:RUNNER_TEMP "apache-maven-$env:WINDOWS_MAVEN_VERSION/bin"
-          & (Join-Path $mavenBin 'mvn.cmd') --version
-          if ($LASTEXITCODE -ne 0) {
-            throw "Apache Maven $env:WINDOWS_MAVEN_VERSION failed to start."
-          }
-          $mavenBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        shell: bash
+        run: mvn --version
       - name: Install CPP Dependencies (Ubuntu)
         if: runner.os == 'Linux'
         shell: bash
