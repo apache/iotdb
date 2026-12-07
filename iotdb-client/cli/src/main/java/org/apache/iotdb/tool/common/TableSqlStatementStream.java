@@ -32,6 +32,10 @@ import java.io.Reader;
 import java.util.function.Consumer;
 
 public class TableSqlStatementStream extends UnbufferedCharStream {
+  // Each import worker's lexer stores one int per code point in its lookahead buffer.
+  private static final int MAX_DATA_LOOKAHEAD_CODE_POINTS =
+      SessionConfig.DEFAULT_MAX_FRAME_SIZE / Integer.BYTES;
+
   private final int maxLookahead;
   private int tokenLine;
   // Reader.skip counts UTF-16 characters, whereas ANTLR indexes Unicode code points.
@@ -53,7 +57,7 @@ public class TableSqlStatementStream extends UnbufferedCharStream {
 
   public static void forEachSqlStatement(
       Reader reader, boolean lineDelimited, Consumer<String> consumer) throws IOException {
-    forEachSqlStatement(reader, lineDelimited, consumer, SessionConfig.DEFAULT_MAX_FRAME_SIZE);
+    forEachSqlStatement(reader, lineDelimited, consumer, MAX_DATA_LOOKAHEAD_CODE_POINTS);
   }
 
   static void forEachSqlStatement(
@@ -71,7 +75,7 @@ public class TableSqlStatementStream extends UnbufferedCharStream {
   }
 
   protected TableSqlStatementStream(Reader reader) {
-    this(reader, SessionConfig.DEFAULT_MAX_FRAME_SIZE);
+    this(reader, MAX_DATA_LOOKAHEAD_CODE_POINTS);
   }
 
   private TableSqlStatementStream(Reader reader, int maxLookahead) {

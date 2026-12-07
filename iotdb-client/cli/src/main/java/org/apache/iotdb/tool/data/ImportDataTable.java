@@ -52,11 +52,11 @@ import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 
 import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.File;
-import java.io.FileReader;
-import java.io.FileWriter;
 import java.io.IOException;
 import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.DateTimeException;
@@ -185,22 +185,12 @@ public class ImportDataTable extends AbstractImportData {
         new RelationalSqlLexer(new UnbufferedCharStream(new StringReader(sql)));
     lexer.setTokenFactory(new CommonTokenFactory(true));
     CommonTokenStream tokens = new CommonTokenStream(lexer);
-    int start = tokens.LA(1) == RelationalSqlLexer.DEBUG ? 2 : 1;
-    while (tokens.LA(start) == RelationalSqlLexer.PREPARE
-        && tokens.LA(start + 2) == RelationalSqlLexer.FROM) {
-      start += 3;
-    }
-    if (tokens.LA(start) == RelationalSqlLexer.EXECUTE
-        && tokens.LA(start + 1) == RelationalSqlLexer.IMMEDIATE) {
-      String innerSql = immediateSql(tokens, start + 2);
-      return innerSql == null ? null : extractDbFromSql(innerSql);
-    }
-    if (tokens.LA(start) != RelationalSqlLexer.INSERT
-        || tokens.LA(start + 1) != RelationalSqlLexer.INTO
-        || !".".equals(tokens.LT(start + 3).getText())) {
+    if (tokens.LA(1) != RelationalSqlLexer.INSERT
+        || tokens.LA(2) != RelationalSqlLexer.INTO
+        || !".".equals(tokens.LT(4).getText())) {
       return null;
     }
-    Token name = tokens.LT(start + 2);
+    Token name = tokens.LT(3);
     String text = name.getText();
     if (name.getType() == RelationalSqlLexer.QUOTED_IDENTIFIER) {
       return text.substring(1, text.length() - 1).replace("\"\"", "\"");
@@ -209,64 +199,6 @@ public class ImportDataTable extends AbstractImportData {
       return text.substring(1, text.length() - 1).replace("``", "`");
     }
     return text;
-  }
-
-  private static String immediateSql(CommonTokenStream tokens, int index) {
-    Token literal = tokens.LT(index);
-    if (literal.getType() == RelationalSqlLexer.STRING) {
-      return unquoteString(literal.getText());
-    }
-    if (literal.getType() != RelationalSqlLexer.UNICODE_STRING) {
-      return null;
-    }
-    // The standalone CLI ships the SQL grammar but excludes the server's AST literal decoder.
-    char escape = '\\';
-    if (tokens.LA(index + 1) == RelationalSqlLexer.UESCAPE) {
-      if (tokens.LA(index + 2) != RelationalSqlLexer.STRING) {
-        return null;
-      }
-      String value = unquoteString(tokens.LT(index + 2).getText());
-      if (value.length() != 1) {
-        return null;
-      }
-      escape = value.charAt(0);
-    }
-    String raw = unquoteString(literal.getText().substring(2));
-    StringBuilder result = new StringBuilder();
-    int start = 0;
-    for (int i = raw.indexOf(escape); i >= 0; i = raw.indexOf(escape, start)) {
-      result.append(raw, start, i);
-      if (++i == raw.length()) {
-        return null;
-      }
-      if (raw.charAt(i) == escape) {
-        result.append(escape);
-        start = i + 1;
-        continue;
-      }
-      boolean extended = raw.charAt(i) == '+';
-      int digits = extended ? i + 1 : i;
-      int count = extended ? 6 : 4;
-      if (raw.length() - digits < count) {
-        return null;
-      }
-      start = digits + count;
-      try {
-        int codePoint = Integer.parseUnsignedInt(raw, digits, start, 16);
-        if (!Character.isValidCodePoint(codePoint)
-            || (codePoint >= Character.MIN_SURROGATE && codePoint <= Character.MAX_SURROGATE)) {
-          return null;
-        }
-        result.appendCodePoint(codePoint);
-      } catch (NumberFormatException e) {
-        return null;
-      }
-    }
-    return result.append(raw, start, raw.length()).toString();
-  }
-
-  private static String unquoteString(String token) {
-    return token.substring(1, token.length() - 1).replace("''", "'");
   }
 
   @SuppressWarnings("java:S2259")
@@ -280,7 +212,7 @@ public class ImportDataTable extends AbstractImportData {
     } else {
       failedFilePath = failedFileDirectory + file.getName() + ".failed";
     }
-    try (BufferedReader br = new BufferedReader(new FileReader(file.getAbsolutePath()))) {
+    try (BufferedReader br = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
       TableSqlStatementStream.forEachSqlStatement(
           br,
           true,
@@ -320,12 +252,14 @@ public class ImportDataTable extends AbstractImportData {
       processSuccessFile();
     }
     if (!failedRecords.isEmpty() || retryOffset >= 0) {
-      try (FileWriter writer = new FileWriter(failedFilePath)) {
+      try (BufferedWriter writer =
+          Files.newBufferedWriter(Path.of(failedFilePath), StandardCharsets.UTF_8)) {
         for (List<Object> failedRecord : failedRecords) {
           writer.write(failedRecord.get(0).toString() + "\n");
         }
         if (retryOffset >= 0) {
-          try (BufferedReader source = new BufferedReader(new FileReader(file))) {
+          try (BufferedReader source =
+              Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
             long skipped = source.skip(retryOffset);
             if (skipped != retryOffset) {
               throw new IOException(
