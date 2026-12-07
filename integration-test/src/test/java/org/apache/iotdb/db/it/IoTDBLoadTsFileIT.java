@@ -331,7 +331,12 @@ public class IoTDBLoadTsFileIT {
                             + "'auto-create-schema'='false','tablet-conversion-threshold'='-1',"
                             + "'on-success'='delete')"));
         Assert.assertEquals(TSStatusCode.LOAD_FILE_ERROR.getStatusCode(), failure.getErrorCode());
-        Assert.assertTrue(failure.getMessage(), failure.getMessage().contains(source.getName()));
+        final String diagnostic = failure.getMessage();
+        Assert.assertTrue(diagnostic, diagnostic.contains(source.getName()));
+        Assert.assertTrue(diagnostic, diagnostic.contains("[TSFILE_STRUCTURE_CORRUPTION]"));
+        Assert.assertTrue(diagnostic, diagnostic.matches("(?s).*(?:at offset|在偏移)\\s+\\d+.*"));
+        Assert.assertTrue(
+            diagnostic, diagnostic.matches("(?s).*SHA-256: [0-9a-f]{64}[)）][:： ]+.+"));
         final String fallbackMessage =
             String.format(
                 StorageEngineMessages
