@@ -21,6 +21,7 @@ package org.apache.iotdb.tool.data;
 
 import java.io.File;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.function.Predicate;
 
 public class ImportDataScanTool {
 
@@ -28,18 +29,33 @@ public class ImportDataScanTool {
   private static String sourceFullPath;
 
   public static void traverseAndCollectFiles() throws InterruptedException {
-    traverseAndCollectFilesBySourceFullPath(new File(sourceFullPath));
+    traverseAndCollectFiles(filePath -> true);
   }
 
-  private static void traverseAndCollectFilesBySourceFullPath(final File file)
+  /**
+   * Collects the files of the configured source path. A file the source path names is always
+   * collected; a file found by walking a directory is collected only when the filter accepts it.
+   *
+   * @param directoryFileFilter applied to the path of every file found inside a directory, so that
+   *     a scan can leave the files a previous run generated alone
+   */
+  public static void traverseAndCollectFiles(Predicate<String> directoryFileFilter)
       throws InterruptedException {
+    traverseAndCollectFilesBySourceFullPath(new File(sourceFullPath), directoryFileFilter);
+  }
+
+  private static void traverseAndCollectFilesBySourceFullPath(
+      final File file, final Predicate<String> directoryFileFilter) throws InterruptedException {
     if (file.isFile()) {
       putToQueue(file.getAbsolutePath());
     } else if (file.isDirectory()) {
       final File[] files = file.listFiles();
       if (files != null) {
         for (File f : files) {
-          traverseAndCollectFilesBySourceFullPath(f);
+          if (f.isFile() && !directoryFileFilter.test(f.getAbsolutePath())) {
+            continue;
+          }
+          traverseAndCollectFilesBySourceFullPath(f, directoryFileFilter);
         }
       }
     }
