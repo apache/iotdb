@@ -120,6 +120,9 @@ jobs:
         with:
           distribution: corretto
           java-version: 17
+      - name: Show preinstalled Maven version
+        shell: bash
+        run: mvn --version
       - name: Install CPP Dependencies (Ubuntu)
         if: runner.os == 'Linux'
         shell: bash
@@ -193,23 +196,22 @@ jobs:
       - name: Check C++ format (Spotless)
         shell: bash
         run: |
-          ./mvnw -P with-cpp -pl iotdb-client/client-cpp spotless:check
+          mvn -P with-cpp -pl iotdb-client/client-cpp spotless:check
       - name: Build IoTDB server
         shell: bash
-        run: ./mvnw clean install -pl distribution -am -DskipTests
+        run: mvn clean install -pl distribution -am -DskipTests
       - name: Test with Maven
         shell: bash
-        # Explicitly using mvnw here as the build requires maven 3.9 and the default installation is older
         # Explicitly using "install" instead of package in order to be sure we're using libs built on this machine
         # (was causing problems on windows, but could cause problem on linux, when updating the thrift module)
         run: |
           if [[ "${{ matrix.os }}" == "windows-2025-vs2026" ]]; then
-            ./mvnw clean verify -P with-cpp -pl iotdb-client/client-cpp -am -Diotdb.openssl.from.source=OFF -Dcmake.generator="Visual Studio 18 2026"
+            mvn clean verify -P with-cpp -pl iotdb-client/client-cpp -am -Diotdb.openssl.from.source=OFF -Dcmake.generator="Visual Studio 18 2026"
           elif [[ "${{ runner.os }}" == "macOS" ]]; then
             # Exercise the default source build, including bundled dylib relocation, on pull requests.
-            ./mvnw clean verify -P with-cpp -pl iotdb-client/client-cpp -am
+            mvn clean verify -P with-cpp -pl iotdb-client/client-cpp -am
           else
-            ./mvnw clean verify -P with-cpp -pl iotdb-client/client-cpp -am -Diotdb.openssl.from.source=OFF
+            mvn clean verify -P with-cpp -pl iotdb-client/client-cpp -am -Diotdb.openssl.from.source=OFF
           fi
       - name: Test installed SDK with a C++11 consumer
         shell: bash

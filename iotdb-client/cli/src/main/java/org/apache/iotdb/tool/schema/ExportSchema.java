@@ -93,6 +93,7 @@ public class ExportSchema extends AbstractSchemaTool {
   }
 
   private static int exportToTargetPath() {
+    ExportSchemaTree.skippedRecordNum.reset();
     AbstractExportSchema exportSchema;
     try {
       if (sqlDialectTree) {
@@ -126,6 +127,10 @@ public class ExportSchema extends AbstractSchemaTool {
         exportSchema = new ExportSchemaTable();
         exportSchema.init();
         exportSchema.exportSchemaToSqlFile();
+      }
+      if (ExportSchemaTree.exportStatus() != Constants.CODE_OK) {
+        // The per-file message names the file and the number of records that were left out.
+        return Constants.CODE_ERROR;
       }
       ioTPrinter.println(Constants.EXPORT_COMPLETELY);
       return Constants.CODE_OK;
