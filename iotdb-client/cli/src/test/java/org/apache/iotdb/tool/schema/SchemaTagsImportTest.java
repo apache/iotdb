@@ -81,6 +81,48 @@ public class SchemaTagsImportTest {
     AbstractSchemaTool.connectionFailed = false;
   }
 
+  /**
+   * A legacy header missing a column used to pass the check and then read index -1 from the CSV
+   * record, so the file failed with an index exception instead of the header message.
+   */
+  @Test
+  public void legacyHeaderWithAMissingColumnIsRejected() {
+    assertFalse(
+        ImportSchemaTree.checkHeader(Arrays.asList("Timeseries", "Alias", "DataType", "Encoding")));
+  }
+
+  @Test
+  public void legacyHeaderWithAnUnknownColumnIsRejected() {
+    assertFalse(
+        ImportSchemaTree.checkHeader(
+            Arrays.asList(
+                "Timeseries", "Alias", "DataType", "Encoding", "Compression", "Database")));
+  }
+
+  @Test
+  public void legacyHeaderIsAcceptedInAnyColumnOrder() {
+    List<String> reversed = new ArrayList<>(Constants.HEAD_COLUMNS);
+    Collections.reverse(reversed);
+    assertTrue(ImportSchemaTree.checkHeader(reversed));
+  }
+
+  @Test
+  public void legacyFileWithAMissingColumnIsSkippedInsteadOfFailing() throws Exception {
+    SessionPool pool = mock(SessionPool.class);
+    ImportSchemaTree.sessionPool = pool;
+    File csv = temporaryFolder.newFile("broken-header.csv");
+    Files.write(
+        csv.toPath(),
+        ("Timeseries,Alias,DataType,Encoding\n" + "root.sg.d.s1,,INT64,TS_2DIFF\n")
+            .getBytes(StandardCharsets.UTF_8));
+
+    new ImportSchemaTree().importSchemaFromCsvFile(csv);
+
+    verify(pool, never())
+        .createMultiTimeseries(any(), any(), any(), any(), any(), any(), any(), any());
+    assertFalse(AbstractSchemaTool.connectionFailed);
+  }
+
   @Test
   public void alignedOptionIsAcceptedByTheImportSchemaCli() throws Exception {
     for (String option : Arrays.asList("-aligned", "--use_aligned")) {

@@ -244,18 +244,14 @@ public class ImportSchemaTree extends AbstractImportSchema {
               .MESSAGE_THE_HEADER_OF_THE_CSV_FILE_TO_BE_IMPORTED_IS_ILLEGAL_THE_CORRECT_FORMAT_IS_TIMESERIES_ALIAS_DATATYPE_ENCODING_COMPRESSION_TAGS_ATTRIBUTES_14EDBFB9);
       return false;
     }
-    if (CollectionUtils.isNotEmpty(columns)
-        && new HashSet<>(columns).size() == Constants.HEAD_COLUMNS.size()) {
-      List<String> strangers =
-          columns.stream()
-              .filter(t -> !Constants.HEAD_COLUMNS.contains(t))
-              .collect(Collectors.toList());
-      if (CollectionUtils.isNotEmpty(strangers)) {
-        ioTPrinter.println(
-            CliMessages
-                .MESSAGE_THE_HEADER_OF_THE_CSV_FILE_TO_BE_IMPORTED_IS_ILLEGAL_THE_CORRECT_FORMAT_IS_TIMESERIES_ALIAS_DATATYPE_ENCODING_COMPRESSION_FB573E37);
-        return false;
-      }
+    // A legacy file has to carry exactly the five columns: writeScheme looks the cells up by
+    // name, so a missing column would read index -1 and fail with an index exception from the
+    // CSV record instead of reporting the header.
+    if (!new HashSet<>(columns).equals(new HashSet<>(Constants.HEAD_COLUMNS))) {
+      ioTPrinter.println(
+          CliMessages
+              .MESSAGE_THE_HEADER_OF_THE_CSV_FILE_TO_BE_IMPORTED_IS_ILLEGAL_THE_CORRECT_FORMAT_IS_TIMESERIES_ALIAS_DATATYPE_ENCODING_COMPRESSION_FB573E37);
+      return false;
     }
     return true;
   }
