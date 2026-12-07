@@ -45,6 +45,10 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -919,7 +923,7 @@ public class ImportSchemaTree extends AbstractImportSchema {
   private static void writeFailedLinesFile(
       String failedFileBase, List<String> columns, List<List<Object>> failedRecords) {
     boolean legacy = !isV2Format(columns);
-    int fileIndex = 0;
+    AtomicInteger fileIndex = new AtomicInteger();
     int from = 0;
     int failedRecordsSize = failedRecords.size();
     int restFailedRecords = failedRecordsSize;
@@ -930,13 +934,52 @@ public class ImportSchemaTree extends AbstractImportSchema {
       for (List<Object> failedRow : failedRecords.subList(from, from + step)) {
         failureFileRecords.add(projectFailedRow(failedRow, columns));
       }
-      String failureFile;
-      do {
-        failureFile = failedFileBase + ".failed_" + fileIndex++ + "." + Constants.CSV_SUFFIXS;
-      } while (new File(failureFile).exists());
-      writeCsvFile(failureFileRecords, failureFile, legacy);
+      Path failureFile;
+      try {
+        failureFile = reserveFailedFile(failedFileBase, fileIndex);
+      } catch (IOException e) {
+        ioTPrinter.printException(e);
+        return;
+      }
+      if (!Boolean.TRUE.equals(writeCsvFile(failureFileRecords, failureFile.toString(), legacy))) {
+        discardFailedFile(failureFile);
+      }
       from += step;
       restFailedRecords -= step;
+    }
+  }
+
+  /**
+   * Reserves the path of the next failed-record chunk. The creation of the file is the reservation,
+   * so two imports that write into the same failed-file directory can never pick the same chunk,
+   * not even when they run at the same time; a chunk of an earlier run is skipped by taking the
+   * next index.
+   *
+   * @return the created and still empty chunk file
+   */
+  static Path reserveFailedFile(String failedFileBase, AtomicInteger fileIndex) throws IOException {
+    while (true) {
+      Path candidate =
+          Paths.get(
+              failedFileBase
+                  + ".failed_"
+                  + fileIndex.getAndIncrement()
+                  + "."
+                  + Constants.CSV_SUFFIXS);
+      try {
+        return Files.createFile(candidate);
+      } catch (FileAlreadyExistsException e) {
+        // The chunk belongs to an earlier run or to a concurrent import: take the next index.
+      }
+    }
+  }
+
+  /** Removes a reserved chunk whose rows could not be written, so no empty chunk is left behind. */
+  private static void discardFailedFile(Path failureFile) {
+    try {
+      Files.deleteIfExists(failureFile);
+    } catch (IOException e) {
+      ioTPrinter.printException(e);
     }
   }
 

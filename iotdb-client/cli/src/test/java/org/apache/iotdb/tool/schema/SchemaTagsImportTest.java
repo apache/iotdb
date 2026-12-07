@@ -43,12 +43,15 @@ import org.junit.rules.TemporaryFolder;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 import static org.junit.Assert.assertEquals;
@@ -1037,6 +1040,176 @@ public class SchemaTagsImportTest {
       paths.add(path);
     }
     return paths;
+  }
+
+  /**
+   * The chunk path must be reserved by creating the file, not by polling the file system: a poll
+   * leaves a window in which two imports pick the same chunk and the second one truncates it.
+   */
+  @Test
+  public void failedFileChunkPathIsReservedInsteadOfPolled() throws Exception {
+    String base = temporaryFolder.getRoot().getAbsolutePath() + File.separator + "schema";
+    AtomicInteger fileIndex = new AtomicInteger();
+
+    Path first = ImportSchemaTree.reserveFailedFile(base, fileIndex);
+    assertEquals(new File(base + ".failed_0.csv").toPath(), first);
+    assertEquals("the reservation creates the chunk", 0L, Files.size(first));
+
+    // The chunk exists before the second reservation is attempted, so the index has to advance.
+    Path second = ImportSchemaTree.reserveFailedFile(base, fileIndex);
+    assertEquals(new File(base + ".failed_1.csv").toPath(), second);
+    assertTrue(Files.exists(first));
+
+    // A chunk of an earlier run that this import did not create is skipped as well.
+    Files.createFile(new File(base + ".failed_2.csv").toPath());
+    Path third = ImportSchemaTree.reserveFailedFile(base, fileIndex);
+    assertEquals(new File(base + ".failed_3.csv").toPath(), third);
+  }
+
+  /**
+   * Two imports that share the failed-file directory write one rejected row each. The chunk paths
+   * are reserved by creating them, so no row may be lost or truncated, however the workers
+   * interleave.
+   */
+  @Test
+  public void concurrentImportsNeverShareAFailedFileChunk() throws Exception {
+    int writers = 4;
+    for (int round = 0; round < 5; round++) {
+      File failedDirectory = temporaryFolder.newFolder("concurrent-" + round);
+      File sources = temporaryFolder.newFolder("sources-" + round);
+      ImportSchemaTree.sessionPool = mock(SessionPool.class);
+      ImportSchemaTree.failedFileDirectory = failedDirectory.getAbsolutePath() + File.separator;
+      String sharedBase =
+          ImportSchemaTree.failedFileBaseName(
+              failedDirectory.getAbsolutePath() + File.separator + "schema.csv");
+      List<File> csvFiles = new ArrayList<>();
+      List<String> rejectedPaths = new ArrayList<>();
+      for (int i = 0; i < writers; i++) {
+        File csv = new File(sources, "source" + i + ".csv");
+        String rejectedPath = "root.sg.d.r" + round + "_" + i;
+        Files.write(
+            csv.toPath(),
+            ("Timeseries,Alias,DataType,Encoding,Compression\n"
+                    + rejectedPath
+                    + ",,NOPE,TS_2DIFF,SNAPPY\n")
+                .getBytes(StandardCharsets.UTF_8));
+        csvFiles.add(csv);
+        rejectedPaths.add(rejectedPath);
+      }
+
+      CountDownLatch start = new CountDownLatch(1);
+      List<Throwable> failures = Collections.synchronizedList(new ArrayList<>());
+      List<Thread> threads = new ArrayList<>();
+      for (File csv : csvFiles) {
+        Thread thread =
+            new Thread(
+                () -> {
+                  try {
+                    start.await();
+                    try (CSVParser parser = ImportSchemaTree.readCsvFile(csv.getAbsolutePath())) {
+                      ImportSchemaTree.writeScheme(
+                          csv.getName(), parser.getHeaderNames(), parser.stream(), sharedBase);
+                    }
+                  } catch (Throwable t) {
+                    failures.add(t);
+                  }
+                });
+        thread.start();
+        threads.add(thread);
+      }
+      start.countDown();
+      for (Thread thread : threads) {
+        thread.join();
+      }
+      assertTrue("workers must not fail: " + failures, failures.isEmpty());
+
+      File[] chunks = failedChunks(failedDirectory);
+      assertEquals(
+          "round " + round + " must keep one chunk per writer: " + Arrays.asList(chunks),
+          writers,
+          chunks.length);
+      List<String> written = new ArrayList<>();
+      for (File chunk : chunks) {
+        List<List<String>> rows = readRows(chunk);
+        assertEquals("every chunk holds its header and one row: " + chunk, 2, rows.size());
+        assertEquals(Constants.HEAD_COLUMNS, rows.get(0));
+        written.add(rows.get(1).get(0));
+      }
+      Collections.sort(written);
+      List<String> expected = new ArrayList<>(rejectedPaths);
+      Collections.sort(expected);
+      assertEquals("no rejected row may be lost", expected, written);
+    }
+  }
+
+  /**
+   * The reported scenario: two source directories each holding a schema.csv with one rejected row,
+   * one shared failed-file directory, imported by the workers the CLI starts.
+   */
+  @Test
+  public void sourcesWithTheSameNameKeepTheirOwnChunkInASharedDirectory() throws Exception {
+    drainQueue();
+    File failedDirectory = temporaryFolder.newFolder("shared-failed");
+    File parent = temporaryFolder.newFolder("shared-sources");
+    List<String> rejectedPaths = new ArrayList<>();
+    for (String subdirectory : Arrays.asList("a", "b")) {
+      File directory = new File(parent, subdirectory);
+      assertTrue(directory.mkdirs());
+      String rejectedPath = "root.sg." + subdirectory + ".bad";
+      rejectedPaths.add(rejectedPath);
+      Files.write(
+          new File(directory, "schema.csv").toPath(),
+          ("Timeseries,Alias,DataType,Encoding,Compression\n"
+                  + rejectedPath
+                  + ",,NOPE,TS_2DIFF,SNAPPY\n")
+              .getBytes(StandardCharsets.UTF_8));
+    }
+    ImportSchemaTree.sessionPool = mock(SessionPool.class);
+    ImportSchemaTree.failedFileDirectory = failedDirectory.getAbsolutePath() + File.separator;
+    ImportDataScanTool.setSourceFullPath(parent.getAbsolutePath());
+    ImportSchemaTree.collectFilesToImport();
+
+    CountDownLatch start = new CountDownLatch(1);
+    List<Thread> workers = new ArrayList<>();
+    for (int i = 0; i < 2; i++) {
+      Thread worker =
+          new Thread(
+              () -> {
+                try {
+                  start.await();
+                  new ImportSchemaTree().run();
+                } catch (InterruptedException e) {
+                  Thread.currentThread().interrupt();
+                }
+              });
+      worker.start();
+      workers.add(worker);
+    }
+    start.countDown();
+    for (Thread worker : workers) {
+      worker.join();
+    }
+
+    File[] chunks = failedChunks(failedDirectory);
+    assertEquals(
+        "each source must keep its own retry chunk: " + Arrays.asList(chunks), 2, chunks.length);
+    List<String> written = new ArrayList<>();
+    for (File chunk : chunks) {
+      List<List<String>> rows = readRows(chunk);
+      assertEquals(2, rows.size());
+      written.add(rows.get(1).get(0));
+    }
+    Collections.sort(written);
+    List<String> expected = new ArrayList<>(rejectedPaths);
+    Collections.sort(expected);
+    assertEquals(expected, written);
+  }
+
+  private static File[] failedChunks(File directory) {
+    File[] chunks =
+        directory.listFiles((dir, name) -> name.contains(".failed_") && name.endsWith(".csv"));
+    assertTrue("failed chunks are expected in " + directory, chunks != null);
+    return chunks;
   }
 
   /** The single failed-record file the tool generated in the directory. */
