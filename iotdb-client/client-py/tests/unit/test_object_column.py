@@ -25,7 +25,11 @@ import pytest
 from iotdb.Session import Session
 from iotdb.table_session import TableSession
 from iotdb.thrift.common.ttypes import TSStatus
-from iotdb.tsfile.utils.tsblock_serde import read_binary_column
+from iotdb.tsfile.utils.tsblock_serde import (
+    TsBlockColumnEncoding,
+    read_binary_column,
+    read_run_length_column,
+)
 from iotdb.utils.Field import Field
 from iotdb.utils.IoTDBConstants import TSDataType
 from iotdb.utils.NumpyTablet import NumpyTablet
@@ -135,6 +139,15 @@ def test_read_object_query_result():
     field = Field.get_field(values[0], TSDataType.OBJECT)
     assert field.get_object_value(TSDataType.OBJECT) == value
     assert str(field) == repr(value)
+
+
+def test_rle_object_preserves_trailing_zero_bytes():
+    value = b"object\xff\x00\x00"
+    header = struct.pack(">BBi", TsBlockColumnEncoding.PLAIN_BINARY, 0, len(value))
+    values, _, _ = read_run_length_column(
+        memoryview(header + value), TSDataType.OBJECT, 2
+    )
+    assert values.tolist() == [value, value]
 
 
 def test_numpy_tablet_object_with_marked_null():

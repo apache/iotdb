@@ -254,14 +254,7 @@ def read_run_length_column(buffer, data_type, position_count):
 
 def repeat(column, data_type, position_count):
     if data_type in (TSDataType.BOOLEAN, TSDataType.TEXT, TSDataType.OBJECT):
-        if column.size == 1:
-            return np.full(
-                position_count,
-                column[0],
-                dtype=(bool if data_type == TSDataType.BOOLEAN else object),
-            )
-        else:
-            return np.array(column * position_count, dtype=object)
+        return np.repeat(column, position_count)
     else:
         res = bytearray()
         for _ in range(position_count):
