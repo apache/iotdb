@@ -18,6 +18,7 @@
 
 import io
 import unittest
+from unittest import mock
 
 import torch
 from torch.nn.utils.rnn import (
@@ -26,6 +27,7 @@ from torch.nn.utils.rnn import (
     pad_packed_sequence,
     unpack_sequence,
 )
+from transformers import PretrainedConfig, PreTrainedModel
 
 
 def bare_list_annotation():
@@ -39,6 +41,53 @@ def bare_tuple_annotation():
 
 
 class DependencySecurityTest(unittest.TestCase):
+    def test_frozen_builtin_transformers_model_skips_experts_source_probe(self):
+        from iotdb.ainode.core.model import model_loader
+        from iotdb.ainode.core.model.model_constants import ModelCategory, ModelStates
+        from iotdb.ainode.core.model.model_info import ModelInfo
+
+        class TinyModel(PreTrainedModel):
+            @classmethod
+            def from_pretrained(cls, model_path, config, **kwargs):
+                return cls(config)
+
+            def __init__(self, config):
+                super().__init__(config)
+
+            def forward(self, input_ids):
+                return input_ids
+
+        model_info = ModelInfo(
+            model_id="tiny",
+            category=ModelCategory.BUILTIN,
+            state=ModelStates.ACTIVE,
+            auto_map={"AutoConfig": "config.Config", "AutoModel": "model.Model"},
+        )
+        config = PretrainedConfig()
+
+        with (
+            mock.patch.object(
+                model_loader,
+                "get_model_and_config_by_native_code",
+                return_value=(TinyModel, config),
+            ),
+            mock.patch.object(model_loader, "get_model_path", return_value="unused"),
+            mock.patch.object(
+                model_loader.BACKEND,
+                "move_model",
+                side_effect=lambda model, device: model,
+            ),
+            mock.patch.object(
+                PreTrainedModel,
+                "_can_set_experts_implementation",
+                side_effect=AssertionError("frozen model source must not be read"),
+            ),
+        ):
+            model = model_loader.load_transformers_model(model_info)
+
+        self.assertIsInstance(model, TinyModel)
+        self.assertEqual("eager", config._experts_implementation)
+
     def test_empty_packed_sequences_are_rejected(self):
         # CVE-2025-2998 / CVE-2025-2999: reject empty batch_sizes before
         # _pad_packed_sequence reads its first element.
