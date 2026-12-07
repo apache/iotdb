@@ -21,6 +21,7 @@ package org.apache.iotdb.tool.data;
 
 import org.apache.iotdb.cli.i18n.CliMessages;
 import org.apache.iotdb.cli.utils.IoTPrinter;
+import org.apache.iotdb.db.relational.grammar.sql.RelationalSqlLexer;
 import org.apache.iotdb.isession.ITableSession;
 import org.apache.iotdb.isession.SessionDataSet;
 import org.apache.iotdb.isession.pool.ITableSessionPool;
@@ -32,6 +33,10 @@ import org.apache.iotdb.tool.common.Constants;
 import org.apache.iotdb.tool.common.TableSqlStatementStream;
 import org.apache.iotdb.tool.tsfile.ImportTsFileScanTool;
 
+import org.antlr.v4.runtime.CommonTokenFactory;
+import org.antlr.v4.runtime.CommonTokenStream;
+import org.antlr.v4.runtime.Token;
+import org.antlr.v4.runtime.UnbufferedCharStream;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
 import org.apache.tsfile.enums.ColumnCategory;
@@ -50,6 +55,7 @@ import java.io.File;
 import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.DateTimeException;
@@ -73,17 +79,6 @@ public class ImportDataTable extends AbstractImportData {
   private static ITableSessionPool sessionPool;
   private static Map<String, TSDataType> dataTypes = new HashMap<>();
   private static Map<String, ColumnCategory> columnCategory = new HashMap<>();
-
-  private static final Pattern DB_FROM_SQL_PATTERN;
-
-  static {
-    // group N:   双引号标识符 (""转义)
-    // group N+1: 反引号标识符 (``转义)
-    // group N+2: 普通标识符
-    String id = "(?:\"((?:[^\"]|\"\")*)\"" + "|`((?:[^`]|``)*)`" + "|(\\w+))";
-    DB_FROM_SQL_PATTERN =
-        Pattern.compile("into\\s+" + id + "\\s*\\.\\s*" + id, Pattern.CASE_INSENSITIVE);
-  }
 
   public void init() throws InterruptedException {
     TableSessionPoolBuilder tableSessionPoolBuilder =
@@ -185,15 +180,24 @@ public class ImportDataTable extends AbstractImportData {
   }
 
   private static String extractDbFromSql(String sql) {
-
-    Matcher matcher = DB_FROM_SQL_PATTERN.matcher(sql);
-    if (matcher.find()) {
-      // db name: group 1 (双引号), group 2 (反引号), group 3 (普通)
-      if (matcher.group(1) != null) return matcher.group(1).replace("\"\"", "\"");
-      if (matcher.group(2) != null) return matcher.group(2).replace("``", "`");
-      return matcher.group(3);
+    RelationalSqlLexer lexer =
+        new RelationalSqlLexer(new UnbufferedCharStream(new StringReader(sql)));
+    lexer.setTokenFactory(new CommonTokenFactory(true));
+    CommonTokenStream tokens = new CommonTokenStream(lexer);
+    if (tokens.LA(1) != RelationalSqlLexer.INSERT
+        || tokens.LA(2) != RelationalSqlLexer.INTO
+        || !".".equals(tokens.LT(4).getText())) {
+      return null;
     }
-    return null;
+    Token name = tokens.LT(3);
+    String text = name.getText();
+    if (name.getType() == RelationalSqlLexer.QUOTED_IDENTIFIER) {
+      return text.substring(1, text.length() - 1).replace("\"\"", "\"");
+    }
+    if (name.getType() == RelationalSqlLexer.BACKQUOTED_IDENTIFIER) {
+      return text.substring(1, text.length() - 1).replace("``", "`");
+    }
+    return text;
   }
 
   @SuppressWarnings("java:S2259")
@@ -213,8 +217,8 @@ public class ImportDataTable extends AbstractImportData {
           sql -> {
             try (ITableSession session = sessionPool.getSession()) {
               sql = sql.trim();
-              String dbName = extractDbFromSql(sql);
-              if (database != null && dbName != null && !dbName.equalsIgnoreCase(database)) {
+              String dbName = database == null ? null : extractDbFromSql(sql);
+              if (dbName != null && !dbName.equalsIgnoreCase(database)) {
                 ioTPrinter.println(
                     String.format(
                         CliMessages

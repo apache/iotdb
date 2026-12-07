@@ -112,6 +112,8 @@ public final class CliMessages {
       "SQL file read exception because: %s";
   public static final String EXCEPTION_UNEXPECTED_ERROR_OCCURRED_ARG_402FA331 =
       "Unexpected error occurred: %s";
+  public static final String EXCEPTION_SQL_TOKEN_AT_LINE_ARG_EXCEEDS_THE_DATA_IMPORT_LOOKAHEAD_LIMIT_OF_ARG_CODE_POINTS_0BD288E0 =
+      "SQL token at line %d exceeds the data import lookahead limit of %d code points";
   public static final String EXCEPTION_UNTERMINATED_BLOCK_COMMENT_STARTING_AT_LINE_ARG_E08CEA95 =
       "Unterminated block comment starting at line %d";
   public static final String EXCEPTION_UNTERMINATED_QUOTE_ARG_AT_LINE_ARG_D26DE017 =

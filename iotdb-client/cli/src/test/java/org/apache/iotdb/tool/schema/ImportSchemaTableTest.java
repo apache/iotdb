@@ -153,6 +153,21 @@ public class ImportSchemaTableTest {
     assertEquals(List.of(first, next, next), statements);
   }
 
+  @Test
+  public void testDataImportStopsAtUnterminatedQuoteOrComment() {
+    String complete = "INSERT INTO t(time,v) VALUES (1,10)";
+    for (String opener : List.of("/*", "'", "\"", "`")) {
+      StringReader input =
+          new StringReader(
+              complete + "\n" + opener + "unfinished; INSERT INTO t(time,v) VALUES (2,20);");
+      List<String> statements = new ArrayList<>();
+      assertThrows(
+          IOException.class,
+          () -> TableSqlStatementStream.forEachSqlStatement(input, true, statements::add));
+      assertEquals(opener, List.of(complete), statements);
+    }
+  }
+
   private List<String> splitStatements(String sql) throws IOException {
     List<String> statements = new ArrayList<>();
     TableSqlStatementStream.forEachSqlStatement(new StringReader(sql), false, statements::add);

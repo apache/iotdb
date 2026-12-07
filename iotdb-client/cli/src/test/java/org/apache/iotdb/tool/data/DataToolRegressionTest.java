@@ -684,6 +684,27 @@ public class DataToolRegressionTest extends AbstractDataTool {
   }
 
   @Test
+  public void testTableSqlChecksDatabaseOnlyInInsertTarget() throws Exception {
+    database = "my\"db";
+    String unqualified = "insert into \"t\"(\"time\",\"v\") values(1,'into\nother.t')";
+    String qualified = "INSERT /* into other.t */ INTO \"MY\"\"DB\".\"t\"(time,v) values(2,'ok')";
+    String wrongDb = "insert into /* target */ other.t(time,v) values(3,'into mydb.t')";
+    Path source = directory.resolve("inserts.sql");
+    Files.writeString(source, String.join(";\n", unqualified, wrongDb, qualified) + ";\n");
+    ITableSessionPool pool = mock(ITableSessionPool.class);
+    ITableSession session = mock(ITableSession.class);
+    when(pool.getSession()).thenReturn(session);
+    set(ImportDataTable.class, "sessionPool", pool);
+    ImportDataScanTool.putToQueue(source.toString());
+
+    assertFalse(AbstractImportData.init(new ImportDataTable()));
+    verify(session).executeNonQueryStatement(unqualified);
+    verify(session).executeNonQueryStatement(qualified);
+    verify(session, never()).executeNonQueryStatement(wrongDb);
+    assertEquals(wrongDb + "\n", Files.readString(directory.resolve("inserts.sql.failed")));
+  }
+
+  @Test
   public void testRejectedFilesAreCountedOnceInBothModels() throws Exception {
     Path empty = directory.resolve("empty.csv");
     Path header = directory.resolve("invalid.csv");
