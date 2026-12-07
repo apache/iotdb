@@ -309,9 +309,6 @@ public final class DataNodeMiscMessages {
   public static final String RECEIVE_LOAD_NODE = "Receive load node from uuid {}.";
   public static final String SCHEMA_CACHE_INVALIDATED =
       "Schema cache of {} has been invalidated";
-  public static final String
-      LOG_INVALIDATE_MATCHED_SCHEMA_CACHE_ON_DATANODE_ARG_FOR_PATHS_ARG_TOOK_ARG_MS_NEEDLOCK_ARG_DELETION_TREE_LOCK_WAIT_ARG_MS_SCHEMA_CACHE_LOCK_WAIT_ARG_MS_CACHE_INVALIDATION_ARG_MS_7FE36B45 =
-          "INVALIDATE_MATCHED_SCHEMA_CACHE on DataNode {} for paths {} took {} ms (needLock={}, deletion-tree lock wait={} ms, schema-cache lock wait={} ms, cache invalidation={} ms)";
   public static final String ERROR_PUSHING_PIPE_META =
       "Error occurred when pushing pipe meta";
   public static final String ERROR_PUSHING_SINGLE_PIPE_META =

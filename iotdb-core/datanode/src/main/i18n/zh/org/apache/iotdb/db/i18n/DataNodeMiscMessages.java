@@ -311,9 +311,6 @@ public final class DataNodeMiscMessages {
   public static final String RECEIVE_LOAD_NODE = "收到 UUID 为 {} 的加载节点请求。";
   public static final String SCHEMA_CACHE_INVALIDATED =
       "{} 的 Schema 缓存已失效";
-  public static final String
-      LOG_INVALIDATE_MATCHED_SCHEMA_CACHE_ON_DATANODE_ARG_FOR_PATHS_ARG_TOOK_ARG_MS_NEEDLOCK_ARG_DELETION_TREE_LOCK_WAIT_ARG_MS_SCHEMA_CACHE_LOCK_WAIT_ARG_MS_CACHE_INVALIDATION_ARG_MS_7FE36B45 =
-          "DataNode {} 上对路径 {} 执行 INVALIDATE_MATCHED_SCHEMA_CACHE 耗时 {} ms（needLock={}，删除协调锁等待 {} ms，schema cache 锁等待 {} ms，cache invalidation 耗时 {} ms）";
   public static final String ERROR_PUSHING_PIPE_META =
       "推送 Pipe 元数据时发生错误";
   public static final String ERROR_PUSHING_SINGLE_PIPE_META =
