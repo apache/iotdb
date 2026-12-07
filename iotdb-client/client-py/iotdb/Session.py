@@ -2103,8 +2103,10 @@ class Session(object):
                 "insert records of one device error: times, measurementsList and valuesList's size should be equal!"
             )
         if not Session.check_sorted(times):
-            # sort by timestamp
-            sorted_zipped = sorted(zip(times, measurements_list, values_list))
+            # Preserve write order for records with the same timestamp.
+            sorted_zipped = sorted(
+                zip(times, measurements_list, values_list), key=lambda row: row[0]
+            )
             result = zip(*sorted_zipped)
             times, measurements_list, values_list = [list(x) for x in result]
         request = TSInsertStringRecordsOfOneDeviceReq(
