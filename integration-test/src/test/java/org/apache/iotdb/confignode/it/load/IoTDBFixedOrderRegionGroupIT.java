@@ -65,6 +65,7 @@ import java.util.stream.Collectors;
 import static org.apache.iotdb.common.rpc.thrift.TConsensusGroupType.DataRegion;
 import static org.apache.iotdb.common.rpc.thrift.TConsensusGroupType.SchemaRegion;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -224,10 +225,22 @@ public class IoTDBFixedOrderRegionGroupIT {
         statement.execute("SET SYSTEM TO RUNNING ON LOCAL");
         awaitGroups(client, DataRegion, DATABASE, 2, originalOrder, nodes.get(2));
         insert(observerStatement, DATABASE + ".d0", 3);
-        try (ResultSet rows = statement.executeQuery("SELECT count(s) FROM " + DATABASE + ".d0")) {
-          assertTrue(rows.next());
-          assertEquals(3, rows.getLong(1));
-        }
+        // The route can switch back before the replica serving the query has caught up.
+        Awaitility.await()
+            .atMost(60, TimeUnit.SECONDS)
+            .untilAsserted(
+                () -> {
+                  try (ResultSet rows =
+                      statement.executeQuery(
+                          "SELECT s FROM " + DATABASE + ".d0 ORDER BY TIME ASC")) {
+                    for (long expected = 1; expected <= 3; expected++) {
+                      assertTrue("Missing row at time " + expected, rows.next());
+                      assertEquals(expected, rows.getLong(1));
+                      assertEquals(expected, rows.getLong(2));
+                    }
+                    assertFalse("Unexpected row after time 3", rows.next());
+                  }
+                });
       }
 
       // A lost heartbeat triggers takeover without an explicit status change from the primary.
