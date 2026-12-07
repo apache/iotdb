@@ -117,6 +117,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.crud.LoadTsFileStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.DatabaseSchemaStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.pipe.PipeEnrichedStatement;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
+import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.db.storageengine.load.active.ActiveLoadPathHelper;
 import org.apache.iotdb.db.storageengine.load.active.ActiveLoadTsFileLoader;
 import org.apache.iotdb.db.storageengine.load.converter.PipeTsFileConversionTaskManager;
@@ -1020,8 +1021,8 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
           Files.move(stagingDirectory.toPath(), targetDirectory.toPath());
         }
         stagingDirectory = null;
-        if (!ActiveLoadTsFileLoader.enforceFailureDirectoryMaxSize(
-            failDirectory, targetDirectory)) {
+        if (!StorageEngine.getInstance()
+            .enforceActiveLoadFailureDirectoryMaxSize(failDirectory, targetDirectory)) {
           return false;
         }
       } catch (final IOException e) {

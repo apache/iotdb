@@ -273,6 +273,28 @@ public class ActiveLoadTsFileLoaderTest {
   }
 
   @Test
+  public void testPruningPipeStructureGroupMakesSourceEligibleForLoading() throws Exception {
+    final ActiveLoadTsFileLoader loader = new ActiveLoadTsFileLoader();
+    final File oldTsFile = createTsFileWithCompanionFiles("pruned-pipe-structure.tsfile");
+    final File oldGroup = writePublishedFailureGroup(oldTsFile, "active-load-pruned");
+    Assert.assertTrue(loader.isFilePendingOrLoading(oldTsFile));
+
+    final File newestGroup =
+        new File(config.getLoadActiveListeningFailDir(), "pipe-structure-newest");
+    Assert.assertTrue(newestGroup.mkdirs());
+    Files.write(new File(newestGroup, "new.tsfile").toPath(), new byte[] {1});
+    config.setLoadActiveListeningFailDirMaxSizeInBytes(1);
+
+    Assert.assertTrue(
+        loader.enforceFailureDirectoryMaxSizeWithIndexInvalidation(
+            new File(config.getLoadActiveListeningFailDir()), newestGroup));
+
+    Assert.assertFalse(oldGroup.exists());
+    Assert.assertTrue(newestGroup.isDirectory());
+    Assert.assertFalse(loader.isFilePendingOrLoading(oldTsFile));
+  }
+
+  @Test
   public void testFailureDirectoryMaxSizeZeroIsUnlimited() throws Exception {
     final File failDir = new File(config.getLoadActiveListeningFailDir());
     final File newestGroup = new File(failDir, "active-load-newest");

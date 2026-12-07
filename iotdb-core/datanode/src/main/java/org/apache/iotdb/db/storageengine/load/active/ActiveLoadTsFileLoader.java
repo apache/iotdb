@@ -535,6 +535,12 @@ public class ActiveLoadTsFileLoader {
     return enforceFailureDirectoryMaxSize(failDirectory, newestGroup, deletedGroup -> {});
   }
 
+  public boolean enforceFailureDirectoryMaxSizeWithIndexInvalidation(
+      final File failDirectory, final File newestGroup) {
+    return enforceFailureDirectoryMaxSize(
+        failDirectory, newestGroup, this::invalidateFailedFileIndexForGroup);
+  }
+
   public static void linkOrCopyFile(final Path sourcePath, final Path destinationPath)
       throws IOException {
     try {
