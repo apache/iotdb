@@ -75,6 +75,55 @@ public class TableSqlStatementStreamTest {
   }
 
   @Test
+  public void testDataImportEmitsStatementBeforeReadingBlankLines() throws IOException {
+    String sql = "insert into t(time,v) values(1,1)";
+    CountingReader input = new CountingReader(sql + "\n" + " \t\r\n".repeat(100));
+    List<String> statements = new ArrayList<>();
+    TableSqlStatementStream.forEachSqlStatement(
+        input,
+        true,
+        statement -> {
+          assertTrue(input.charactersRead() <= sql.length() + 2);
+          statements.add(statement);
+        });
+    assertEquals(List.of(sql), statements);
+  }
+
+  @Test
+  public void testDataWhitespacePreservesCommentsAndErrorLine() {
+    String first = "insert\t into t(time,v) values(1,1) -- inline\r\n";
+    String second = "insert into t(time,v) /* first\nsecond */ values(2,2)";
+    StringReader input = new StringReader(" \t\n" + first + second + " \t\r\n\n\t 'open");
+    List<String> statements = new ArrayList<>();
+    IOException error =
+        assertThrows(
+            IOException.class,
+            () -> TableSqlStatementStream.forEachSqlStatement(input, true, statements::add));
+    assertEquals(List.of(first, second), statements);
+    assertEquals(
+        String.format(CliMessages.EXCEPTION_UNTERMINATED_QUOTE_ARG_AT_LINE_ARG_D26DE017, "'", 6),
+        error.getMessage());
+  }
+
+  @Test
+  public void testDataImportTrimsLongTrailingSpacesAndPreservesInternalSpaces() throws IOException {
+    int limit = 8;
+    String padding = "\t ".repeat(limit);
+    String sql = "SELECT" + padding.substring(0, limit) + "1";
+    List<String> statements = new ArrayList<>();
+    TableSqlStatementStream.forEachSqlStatement(
+        new StringReader(sql + padding + ";\n" + sql + padding), true, statements::add, limit);
+    assertEquals(List.of(sql, sql), statements);
+
+    assertThrows(
+        IOException.class,
+        () ->
+            TableSqlStatementStream.forEachSqlStatement(
+                new StringReader("SELECT" + padding + "1"), true, statements::add, limit));
+    assertEquals(List.of(sql, sql), statements);
+  }
+
+  @Test
   public void testSchemaImportKeepsLongMultilineTokens() throws IOException {
     String sql = "CREATE TABLE t (v STRING FIELD COMMENT 'first\nsecond; third')";
     List<String> statements = new ArrayList<>();

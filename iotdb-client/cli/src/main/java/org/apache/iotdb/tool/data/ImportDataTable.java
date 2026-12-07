@@ -31,6 +31,7 @@ import org.apache.iotdb.rpc.UrlUtils;
 import org.apache.iotdb.session.pool.TableSessionPoolBuilder;
 import org.apache.iotdb.tool.common.Constants;
 import org.apache.iotdb.tool.common.TableSqlStatementStream;
+import org.apache.iotdb.tool.common.TableSqlStatementStream.IncompleteStatementException;
 import org.apache.iotdb.tool.tsfile.ImportTsFileScanTool;
 
 import org.antlr.v4.runtime.CommonTokenFactory;
@@ -184,12 +185,22 @@ public class ImportDataTable extends AbstractImportData {
         new RelationalSqlLexer(new UnbufferedCharStream(new StringReader(sql)));
     lexer.setTokenFactory(new CommonTokenFactory(true));
     CommonTokenStream tokens = new CommonTokenStream(lexer);
-    if (tokens.LA(1) != RelationalSqlLexer.INSERT
-        || tokens.LA(2) != RelationalSqlLexer.INTO
-        || !".".equals(tokens.LT(4).getText())) {
+    int start = tokens.LA(1) == RelationalSqlLexer.DEBUG ? 2 : 1;
+    while (tokens.LA(start) == RelationalSqlLexer.PREPARE
+        && tokens.LA(start + 2) == RelationalSqlLexer.FROM) {
+      start += 3;
+    }
+    if (tokens.LA(start) == RelationalSqlLexer.EXECUTE
+        && tokens.LA(start + 1) == RelationalSqlLexer.IMMEDIATE) {
+      String innerSql = immediateSql(tokens, start + 2);
+      return innerSql == null ? null : extractDbFromSql(innerSql);
+    }
+    if (tokens.LA(start) != RelationalSqlLexer.INSERT
+        || tokens.LA(start + 1) != RelationalSqlLexer.INTO
+        || !".".equals(tokens.LT(start + 3).getText())) {
       return null;
     }
-    Token name = tokens.LT(3);
+    Token name = tokens.LT(start + 2);
     String text = name.getText();
     if (name.getType() == RelationalSqlLexer.QUOTED_IDENTIFIER) {
       return text.substring(1, text.length() - 1).replace("\"\"", "\"");
@@ -200,10 +211,69 @@ public class ImportDataTable extends AbstractImportData {
     return text;
   }
 
+  private static String immediateSql(CommonTokenStream tokens, int index) {
+    Token literal = tokens.LT(index);
+    if (literal.getType() == RelationalSqlLexer.STRING) {
+      return unquoteString(literal.getText());
+    }
+    if (literal.getType() != RelationalSqlLexer.UNICODE_STRING) {
+      return null;
+    }
+    // The standalone CLI ships the SQL grammar but excludes the server's AST literal decoder.
+    char escape = '\\';
+    if (tokens.LA(index + 1) == RelationalSqlLexer.UESCAPE) {
+      if (tokens.LA(index + 2) != RelationalSqlLexer.STRING) {
+        return null;
+      }
+      String value = unquoteString(tokens.LT(index + 2).getText());
+      if (value.length() != 1) {
+        return null;
+      }
+      escape = value.charAt(0);
+    }
+    String raw = unquoteString(literal.getText().substring(2));
+    StringBuilder result = new StringBuilder();
+    int start = 0;
+    for (int i = raw.indexOf(escape); i >= 0; i = raw.indexOf(escape, start)) {
+      result.append(raw, start, i);
+      if (++i == raw.length()) {
+        return null;
+      }
+      if (raw.charAt(i) == escape) {
+        result.append(escape);
+        start = i + 1;
+        continue;
+      }
+      boolean extended = raw.charAt(i) == '+';
+      int digits = extended ? i + 1 : i;
+      int count = extended ? 6 : 4;
+      if (raw.length() - digits < count) {
+        return null;
+      }
+      start = digits + count;
+      try {
+        int codePoint = Integer.parseUnsignedInt(raw, digits, start, 16);
+        if (!Character.isValidCodePoint(codePoint)
+            || (codePoint >= Character.MIN_SURROGATE && codePoint <= Character.MAX_SURROGATE)) {
+          return null;
+        }
+        result.appendCodePoint(codePoint);
+      } catch (NumberFormatException e) {
+        return null;
+      }
+    }
+    return result.append(raw, start, raw.length()).toString();
+  }
+
+  private static String unquoteString(String token) {
+    return token.substring(1, token.length() - 1).replace("''", "'");
+  }
+
   @SuppressWarnings("java:S2259")
   protected void importFromSqlFile(File file) {
     ArrayList<List<Object>> failedRecords = new ArrayList<>();
     boolean fileFailed = false;
+    long retryOffset = -1;
     String failedFilePath;
     if (failedFileDirectory == null) {
       failedFilePath = file.getAbsolutePath() + ".failed";
@@ -236,6 +306,9 @@ public class ImportDataTable extends AbstractImportData {
           });
     } catch (IOException e) {
       fileFailed = true;
+      if (e instanceof IncompleteStatementException) {
+        retryOffset = ((IncompleteStatementException) e).getRetryOffset();
+      }
       ioTPrinter.println(
           String.format(
               CliMessages.EXCEPTION_SQL_FILE_READ_EXCEPTION_BECAUSE_ARG_1626B867,
@@ -246,12 +319,25 @@ public class ImportDataTable extends AbstractImportData {
     } else {
       processSuccessFile();
     }
-    if (!failedRecords.isEmpty()) {
-      FileWriter writer = null;
-      try {
-        writer = new FileWriter(failedFilePath);
+    if (!failedRecords.isEmpty() || retryOffset >= 0) {
+      try (FileWriter writer = new FileWriter(failedFilePath)) {
         for (List<Object> failedRecord : failedRecords) {
           writer.write(failedRecord.get(0).toString() + "\n");
+        }
+        if (retryOffset >= 0) {
+          try (BufferedReader source = new BufferedReader(new FileReader(file))) {
+            long skipped = source.skip(retryOffset);
+            if (skipped != retryOffset) {
+              throw new IOException(
+                  String.format(
+                      CliMessages
+                          .EXCEPTION_CANNOT_RESUME_READING_ARG_AT_CHARACTER_ARG_REACHED_EOF_AT_CHARACTER_ARG_BF590775,
+                      file,
+                      retryOffset,
+                      skipped));
+            }
+            source.transferTo(writer);
+          }
         }
       } catch (IOException e) {
         markImportFailed();
@@ -259,15 +345,6 @@ public class ImportDataTable extends AbstractImportData {
             String.format(
                 CliMessages.EXCEPTION_CANNOT_DUMP_FAIL_RESULT_BECAUSE_ARG_5C6E82E0,
                 Objects.toString(e.getMessage())));
-      } finally {
-        if (ObjectUtils.isNotEmpty(writer)) {
-          try {
-            writer.flush();
-            writer.close();
-          } catch (IOException e) {
-            ;
-          }
-        }
       }
     }
   }

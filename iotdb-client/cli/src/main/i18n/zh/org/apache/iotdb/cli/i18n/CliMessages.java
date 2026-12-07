@@ -110,6 +110,8 @@ public final class CliMessages {
   public static final String EXCEPTION_UNEXPECTED_ERROR_OCCURRED_ARG_402FA331 = "发生意外错误：%s";
   public static final String EXCEPTION_SQL_TOKEN_AT_LINE_ARG_EXCEEDS_THE_DATA_IMPORT_LOOKAHEAD_LIMIT_OF_ARG_CODE_POINTS_0BD288E0 =
       "第 %d 行的 SQL 词元超出了数据导入预读上限（%d 个 Unicode 码点）";
+  public static final String EXCEPTION_CANNOT_RESUME_READING_ARG_AT_CHARACTER_ARG_REACHED_EOF_AT_CHARACTER_ARG_BF590775 =
+      "无法从文件 %s 的第 %d 个字符恢复读取：文件已在第 %d 个字符处结束";
   public static final String EXCEPTION_UNTERMINATED_BLOCK_COMMENT_STARTING_AT_LINE_ARG_E08CEA95 =
       "从第 %d 行开始的块注释未闭合";
   public static final String EXCEPTION_UNTERMINATED_QUOTE_ARG_AT_LINE_ARG_D26DE017 =

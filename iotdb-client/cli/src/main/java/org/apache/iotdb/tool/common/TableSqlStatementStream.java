@@ -34,6 +34,22 @@ import java.util.function.Consumer;
 public class TableSqlStatementStream extends UnbufferedCharStream {
   private final int maxLookahead;
   private int tokenLine;
+  // Reader.skip counts UTF-16 characters, whereas ANTLR indexes Unicode code points.
+  private long consumedChars;
+  private long retryOffset;
+
+  public static class IncompleteStatementException extends IOException {
+    private final long retryOffset;
+
+    private IncompleteStatementException(String message, long retryOffset) {
+      super(message);
+      this.retryOffset = retryOffset;
+    }
+
+    public long getRetryOffset() {
+      return retryOffset;
+    }
+  }
 
   public static void forEachSqlStatement(
       Reader reader, boolean lineDelimited, Consumer<String> consumer) throws IOException {
@@ -68,14 +84,52 @@ public class TableSqlStatementStream extends UnbufferedCharStream {
     // ANTLR keeps the current token in data[] while looking for its closing delimiter.
     // Check before it reads and grows that buffer, including when matching falls back at EOF.
     if (tokenLine != 0 && n >= maxLookahead) {
-      throw new IOException(
-          String.format(
-              CliMessages
-                  .EXCEPTION_SQL_TOKEN_AT_LINE_ARG_EXCEEDS_THE_DATA_IMPORT_LOOKAHEAD_LIMIT_OF_ARG_CODE_POINTS_0BD288E0,
-              tokenLine,
-              maxLookahead));
+      throw lookaheadLimitExceeded(tokenLine);
     }
     return super.nextChar();
+  }
+
+  private IOException lookaheadLimitExceeded(int line) {
+    return new IncompleteStatementException(
+        String.format(
+            CliMessages
+                .EXCEPTION_SQL_TOKEN_AT_LINE_ARG_EXCEEDS_THE_DATA_IMPORT_LOOKAHEAD_LIMIT_OF_ARG_CODE_POINTS_0BD288E0,
+            line,
+            maxLookahead),
+        retryOffset);
+  }
+
+  // Stop at the first line ending so the caller can deliver a completed statement immediately.
+  private boolean consumeDataWhitespace(RelationalSqlLexer lexer, StringBuilder sql)
+      throws IOException {
+    tokenLine = 0;
+    int beforeWhitespace = sql.length();
+    long start = consumedChars;
+    int next = LA(1);
+    while (next == ' ' || next == '\t') {
+      if (beforeWhitespace != 0 && consumedChars - start < maxLookahead) {
+        sql.append((char) next);
+      }
+      lexer.getInterpreter().consume(this);
+      consumedChars++;
+      currentCharIndex = 0;
+      next = LA(1);
+    }
+    if (next == '\r' || next == '\n') {
+      sql.setLength(beforeWhitespace);
+      lexer.getInterpreter().consume(this);
+      consumedChars++;
+      currentCharIndex = 0;
+      return true;
+    }
+    if (beforeWhitespace != 0 && consumedChars - start > maxLookahead) {
+      if (next != ';' && next != Token.EOF) {
+        throw lookaheadLimitExceeded(lexer.getLine());
+      }
+      // The data importer trims horizontal padding at the end of a statement.
+      sql.setLength(beforeWhitespace);
+    }
+    return false;
   }
 
   protected void forEachStatement(boolean lineDelimited, Consumer<String> consumer)
@@ -86,31 +140,43 @@ public class TableSqlStatementStream extends UnbufferedCharStream {
     StringBuilder sql = new StringBuilder();
     boolean hasStatement = false;
     while (true) {
-      // Inter-statement whitespace is not part of the RPC payload.
       int first = LA(1);
-      tokenLine =
-          lineDelimited && first != ' ' && first != '\t' && first != '\r' && first != '\n'
-              ? lexer.getLine()
-              : 0;
+      if (lineDelimited && (first == ' ' || first == '\t' || first == '\r' || first == '\n')) {
+        // The grammar combines consecutive blank lines into one WS token. Consume those without
+        // keeping a lexer mark over an arbitrarily long run of inter-statement padding.
+        if (consumeDataWhitespace(lexer, sql)) {
+          if (hasStatement) {
+            consumer.accept(sql.toString());
+          }
+          retryOffset = consumedChars;
+          sql.setLength(0);
+          hasStatement = false;
+        }
+        continue;
+      }
+      tokenLine = lineDelimited ? lexer.getLine() : 0;
       Token token = lexer.nextToken();
+      if (lineDelimited && token.getType() != Token.EOF) {
+        consumedChars += token.getText().length();
+      }
       // A closed block comment is a single token. A slash followed by '*' means EOF
       // was reached without finding its closing delimiter.
       if (token.getType() == RelationalSqlLexer.SLASH && LA(1) == '*') {
-        throw new IOException(
+        throw new IncompleteStatementException(
             String.format(
                 CliMessages.EXCEPTION_UNTERMINATED_BLOCK_COMMENT_STARTING_AT_LINE_ARG_E08CEA95,
-                token.getLine()));
+                token.getLine()),
+            retryOffset);
       }
       boolean lineEnd =
           lineDelimited
-              && (token.getType() == RelationalSqlLexer.WS
-                  || token.getType() == RelationalSqlLexer.SIMPLE_COMMENT)
+              && token.getType() == RelationalSqlLexer.SIMPLE_COMMENT
               && (token.getText().indexOf('\n') >= 0 || token.getText().indexOf('\r') >= 0);
       if (lineEnd
           || token.getType() == RelationalSqlLexer.SEMICOLON
           || token.getType() == Token.EOF) {
         if (hasStatement) {
-          if (lineEnd && token.getType() == RelationalSqlLexer.SIMPLE_COMMENT) {
+          if (lineEnd) {
             sql.append(token.getText());
           }
           consumer.accept(sql.toString());
@@ -120,6 +186,7 @@ public class TableSqlStatementStream extends UnbufferedCharStream {
         }
         // nextToken() released its marks. Rebase ANTLR's int index but keep buffered lookahead.
         currentCharIndex = 0;
+        retryOffset = consumedChars;
         sql.setLength(0);
         hasStatement = false;
       } else {
@@ -127,11 +194,12 @@ public class TableSqlStatementStream extends UnbufferedCharStream {
         // A matched string or identifier includes both quotes in a single token.
         if (token.getType() == RelationalSqlLexer.UNRECOGNIZED
             && ("'".equals(text) || "\"".equals(text) || "`".equals(text))) {
-          throw new IOException(
+          throw new IncompleteStatementException(
               String.format(
                   CliMessages.EXCEPTION_UNTERMINATED_QUOTE_ARG_AT_LINE_ARG_D26DE017,
                   text,
-                  token.getLine()));
+                  token.getLine()),
+              retryOffset);
         }
         sql.append(text);
         hasStatement |= token.getChannel() == Token.DEFAULT_CHANNEL;
