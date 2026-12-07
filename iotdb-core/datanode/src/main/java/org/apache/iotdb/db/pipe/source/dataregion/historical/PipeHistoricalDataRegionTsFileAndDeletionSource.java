@@ -834,7 +834,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
         final long timePartition = entry.getKey();
         currentResult = extractTsFilesInPartition(entry.getValue());
 
-        if (currentResult.statistics.pinFailedCount > 0) {
+        if (currentResult.statistics.missingTsFilePinFailedCount > 0) {
           final TsFileResourcesByPartition refreshedResources = new TsFileResourcesByPartition();
           tsFileManager.readLock();
           try {
@@ -858,7 +858,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
           if (refreshUnpinException != null) {
             throw new PipeException(refreshUnpinException.getMessage(), refreshUnpinException);
           }
-          if (currentResult.statistics.pinFailedCount > 0) {
+          if (currentResult.statistics.missingTsFilePinFailedCount > 0) {
             final String snapshotChangedMessage =
                 MessageFormatter.arrayFormat(
                         DataNodePipeMessages
@@ -868,15 +868,15 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
             LOGGER.warn(snapshotChangedMessage);
             final TsFilePartitionExtractionResult previousResultBeforeFallback = currentResult;
             currentResult =
-                extractTsFilesInPartitionWithTsFileManagerReadLock(
-                    dataRegion, tsFileManager, timePartition, snapshotChangedMessage);
+                extractTsFilesInPartitionFromCurrentSnapshot(
+                    dataRegion, tsFileManager, timePartition);
             final Exception fallbackRefreshUnpinException =
                 unpinTsFilesNotInPartition(previousResultBeforeFallback, currentResult);
             if (fallbackRefreshUnpinException != null) {
               throw new PipeException(
                   fallbackRefreshUnpinException.getMessage(), fallbackRefreshUnpinException);
             }
-            if (currentResult.statistics.pinFailedCount > 0) {
+            if (currentResult.statistics.missingTsFilePinFailedCount > 0) {
               final Exception fallbackUnpinException = unpinTsFilesInPartition(currentResult);
               if (fallbackUnpinException != null) {
                 throw new PipeException(
@@ -971,38 +971,35 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
     }
   }
 
-  private TsFilePartitionExtractionResult extractTsFilesInPartitionWithTsFileManagerReadLock(
-      final DataRegion dataRegion,
-      final TsFileManager tsFileManager,
-      final long timePartition,
-      final String snapshotChangedMessage) {
-    final TsFileResourcesByPartition resources = new TsFileResourcesByPartition();
+  private TsFilePartitionExtractionResult extractTsFilesInPartitionFromCurrentSnapshot(
+      final DataRegion dataRegion, final TsFileManager tsFileManager, final long timePartition) {
+    final TsFileResourcesByPartition resourcesToClose = new TsFileResourcesByPartition();
     tsFileManager.readLock();
     try {
       final Pair<List<TsFileResource>, List<TsFileResource>> snapshot =
           tsFileManager.getAllTsFileListForQuery(Collections.singletonList(timePartition), null);
-      resources.sequenceResources.addAll(snapshot.left);
-      resources.unsequenceResources.addAll(snapshot.right);
+      resourcesToClose.sequenceResources.addAll(snapshot.left);
+      resourcesToClose.unsequenceResources.addAll(snapshot.right);
     } finally {
       tsFileManager.readUnlock();
     }
 
     final List<Future<?>> closeFutures =
-        requestCloseOfUnclosedTsFilesOnSnapshotRefresh(dataRegion, resources);
+        requestCloseOfUnclosedTsFilesOnSnapshotRefresh(dataRegion, resourcesToClose);
     waitForTsFileCloseFuturesOnSnapshotRefresh(closeFutures);
 
+    final TsFileResourcesByPartition currentResources = new TsFileResourcesByPartition();
     tsFileManager.readLock();
     try {
       final Pair<List<TsFileResource>, List<TsFileResource>> currentSnapshot =
           tsFileManager.getAllTsFileListForQuery(Collections.singletonList(timePartition), null);
-      if (!areSameTsFileResources(resources.sequenceResources, currentSnapshot.left)
-          || !areSameTsFileResources(resources.unsequenceResources, currentSnapshot.right)) {
-        throw new PipeException(snapshotChangedMessage);
-      }
-      return extractTsFilesInPartition(resources);
+      currentResources.sequenceResources.addAll(currentSnapshot.left);
+      currentResources.unsequenceResources.addAll(currentSnapshot.right);
     } finally {
       tsFileManager.readUnlock();
     }
+
+    return extractTsFilesInPartition(currentResources);
   }
 
   private List<Future<?>> requestCloseOfUnclosedTsFilesOnSnapshotRefresh(
@@ -1130,7 +1127,11 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
         ++result.statistics.pinFailedCount;
         LOGGER.warn(
             DataNodePipeMessages.PIPE_FAILED_TO_PIN_TSFILERESOURCE, resource.getTsFilePath(), e);
-        if (wasUnclosed || resourcesWithPinnedTsFile.contains(resource)) {
+        if (!wasUnclosed
+            && !resourcesWithPinnedTsFile.contains(resource)
+            && !resource.getTsFile().exists()) {
+          ++result.statistics.missingTsFilePinFailedCount;
+        } else {
           result.filteredResources2TableNames.put(resource, tableNames);
         }
       }
@@ -1139,34 +1140,6 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
         resource.readUnlock();
       }
     }
-  }
-
-  private boolean isTsFilePartitionSnapshotCurrent(
-      final TsFileManager tsFileManager,
-      final long timePartition,
-      final TsFileResourcesByPartition snapshot) {
-    tsFileManager.readLock();
-    try {
-      final Pair<List<TsFileResource>, List<TsFileResource>> currentSnapshot =
-          tsFileManager.getAllTsFileListForQuery(Collections.singletonList(timePartition), null);
-      return areSameTsFileResources(snapshot.sequenceResources, currentSnapshot.left)
-          && areSameTsFileResources(snapshot.unsequenceResources, currentSnapshot.right);
-    } finally {
-      tsFileManager.readUnlock();
-    }
-  }
-
-  private boolean areSameTsFileResources(
-      final List<TsFileResource> first, final List<TsFileResource> second) {
-    if (first.size() != second.size()) {
-      return false;
-    }
-    for (int i = 0; i < first.size(); ++i) {
-      if (first.get(i) != second.get(i)) {
-        return false;
-      }
-    }
-    return true;
   }
 
   private Exception unpinTsFilesInPartition(final TsFilePartitionExtractionResult result) {
@@ -1442,6 +1415,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
     private int skippedDeletedCount;
     private int skippedGeneratedByPipeCount;
     private int pinFailedCount;
+    private int missingTsFilePinFailedCount;
 
     private void add(final HistoricalTsFileExtractionStatistics statistics) {
       selectedByProgressUncoveredCount += statistics.selectedByProgressUncoveredCount;
@@ -1453,6 +1427,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
       skippedDeletedCount += statistics.skippedDeletedCount;
       skippedGeneratedByPipeCount += statistics.skippedGeneratedByPipeCount;
       pinFailedCount += statistics.pinFailedCount;
+      missingTsFilePinFailedCount += statistics.missingTsFilePinFailedCount;
     }
   }
 
