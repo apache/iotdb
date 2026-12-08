@@ -1101,6 +1101,12 @@ public class WALNode implements IWALNode {
     return buffer.getCurrentSearchIndex();
   }
 
+  @Override
+  public long getMaxWriterPhysicalTime() {
+    return WALFileUtils.getMaxWriterPhysicalTime(
+        logDirectory, buffer.getCurrentWALMetaDataSnapshot());
+  }
+
   /** Returns a version that changes after a batch containing replicated WAL entries is flushed. */
   public long getReplicatedWalVersion() {
     return buffer.getReplicatedWalVersion();

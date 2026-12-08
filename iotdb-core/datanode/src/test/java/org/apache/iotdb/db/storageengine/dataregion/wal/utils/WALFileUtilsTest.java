@@ -291,6 +291,43 @@ public class WALFileUtilsTest {
     }
   }
 
+  // The recovery bound includes sealed WAL progress metadata and the active WAL metadata snapshot.
+  @Test
+  public void testGetMaxWriterPhysicalTime() throws Exception {
+    final Path dir = Files.createTempDirectory("wal-max-writer-physical-time");
+    final File wal0 =
+        dir.resolve(WALFileUtils.getLogFileName(0, 0, WALFileStatus.CONTAINS_SEARCH_INDEX))
+            .toFile();
+    final File wal1 =
+        dir.resolve(WALFileUtils.getLogFileName(1, 12, WALFileStatus.CONTAINS_SEARCH_INDEX))
+            .toFile();
+    final File wal2 =
+        dir.resolve(WALFileUtils.getLogFileName(2, 13, WALFileStatus.CONTAINS_SEARCH_INDEX))
+            .toFile();
+
+    try {
+      try (final WALWriter writer = new WALWriter(wal0, WALFileVersion.V3)) {
+        writer.write(entryBuffer(10L), singleEntryMeta(19, 10L, 1L, 10000L, 1, 10L));
+      }
+      try (final WALWriter writer = new WALWriter(wal1, WALFileVersion.V3)) {
+        writer.write(entryBuffer(13L), singleEntryMeta(19, 13L, 1L, 40000L, 2, 13L));
+      }
+      try (final WALWriter writer = new WALWriter(wal2, WALFileVersion.V3)) {
+        writer.write(entryBuffer(20L), singleEntryMeta(19, 20L, 1L, 20000L, 3, 20L));
+      }
+
+      Assert.assertEquals(
+          40000L,
+          WALFileUtils.getMaxWriterPhysicalTime(
+              dir.toFile(), singleEntryMeta(19, 21L, 1L, 30000L, 4, 21L)));
+    } finally {
+      Files.deleteIfExists(wal0.toPath());
+      Files.deleteIfExists(wal1.toPath());
+      Files.deleteIfExists(wal2.toPath());
+      Files.deleteIfExists(dir);
+    }
+  }
+
   private static ByteBuffer entryBuffer(final long bodySearchIndex) {
     final ByteBuffer buffer =
         ByteBuffer.allocate(WALInfoEntry.FIXED_SERIALIZED_SIZE + PlanNodeType.BYTES + Long.BYTES);
