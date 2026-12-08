@@ -470,6 +470,33 @@ public class IoTDBFileReceiverTest {
   }
 
   @Test
+  public void testCrcRetryAtOffsetZeroTruncatesAfterRequestTranslation() throws Exception {
+    final Path baseDir = Files.createTempDirectory("iotdb-file-receiver-test");
+    final DummyFileReceiver receiver = new DummyFileReceiver(baseDir.toFile());
+    try {
+      receiver.createWritingFile("normal.tsfile", true);
+      receiver.writeToCurrentWritingFile(new byte[] {1, 2, 3});
+
+      final DummyFilePieceReq wireReq =
+          DummyFilePieceReq.toTPipeTransferReq("normal.tsfile", 0, new byte[] {4, 5});
+      PipeTransferIntegrityUtils.setCrc32(wireReq);
+      final DummyFilePieceReq translatedReq = DummyFilePieceReq.fromTPipeTransferReq(wireReq);
+
+      final TPipeTransferResp response = receiver.writeFilePiece(translatedReq);
+
+      Assert.assertTrue(translatedReq.isSetCrc32());
+      Assert.assertEquals(wireReq.getCrc32(), translatedReq.getCrc32());
+      Assert.assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(), response.getStatus().getCode());
+      Assert.assertArrayEquals(
+          new byte[] {4, 5},
+          Files.readAllBytes(receiver.getWritingFileInBaseDir("normal.tsfile").toPath()));
+    } finally {
+      receiver.handleExit();
+    }
+  }
+
+  @Test
   public void testCrcRetryAtOffsetZeroTruncatesExistingModFile() throws Exception {
     final Path baseDir = Files.createTempDirectory("iotdb-file-receiver-test");
     final DummyFileReceiver receiver = new DummyFileReceiver(baseDir.toFile());
@@ -733,6 +760,10 @@ public class IoTDBFileReceiverTest {
       return (DummyFilePieceReq)
           new DummyFilePieceReq()
               .convertToTPipeTransferReq(fileName, startWritingOffset, filePiece);
+    }
+
+    static DummyFilePieceReq fromTPipeTransferReq(final TPipeTransferReq transferReq) {
+      return (DummyFilePieceReq) new DummyFilePieceReq().translateFromTPipeTransferReq(transferReq);
     }
 
     @Override
