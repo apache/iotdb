@@ -67,6 +67,8 @@ public class IoTDBConsensusSubscriptionLeaderFailoverTableIT extends AbstractSub
 
   private static final Pattern IOT_CONSENSUS_METRIC_PATTERN =
       Pattern.compile("iot_consensus\\{([^}]*)}\\s+(\\S+)");
+  private static final Pattern SUBSCRIPTION_QUEUE_METRIC_PATTERN =
+      Pattern.compile("(subscription_consensus_[a-z_]+)\\{([^}]*)}\\s+(\\S+)");
 
   @Override
   @Before
@@ -109,7 +111,8 @@ public class IoTDBConsensusSubscriptionLeaderFailoverTableIT extends AbstractSub
   }
 
   @Test
-  public void testSubscriptionContinuesAfterRepeatedKill9RegionLeaderFailovers() throws Exception {
+  public void testSubscriptionContinuesAfterSameWriterRuntimeRefreshAndLeaderFailovers()
+      throws Exception {
     final ConsensusSubscriptionTableITSupport.TestIdentifiers ids =
         ConsensusSubscriptionTableITSupport.newIdentifiers("leader_kill_9");
     final String tableName = "t1";
@@ -138,37 +141,135 @@ public class IoTDBConsensusSubscriptionLeaderFailoverTableIT extends AbstractSub
       final int targetRegionId = targetRegionLeader.getKey();
       final DataNodeWrapper oldLeader = targetRegionLeader.getValue();
       awaitRegionReplicationOnSurvivingReplicas(oldLeader, targetRegionId);
+      final Set<String> rowsBeforeRuntimeRefresh = new LinkedHashSet<>(rowsBeforeFailover);
+      final Set<String> consumedRowsBeforeFailover =
+          ConsensusSubscriptionTableITSupport.pollAndCommitUntilContains(
+                  consumer, rowsBeforeRuntimeRefresh, 120)
+              .getRowKeys();
+      Assert.assertTrue(consumedRowsBeforeFailover.containsAll(rowsBeforeRuntimeRefresh));
+      final Set<String> rowsAfterLeaderWrites =
+          insertRows(oldLeader, ids.getDatabase(), tableName, 3_000L, 32);
+      rowsBeforeRuntimeRefresh.addAll(rowsAfterLeaderWrites);
+      awaitRegionReplicationOnSurvivingReplicas(oldLeader, targetRegionId);
+      final ConsensusSubscriptionTableITSupport.ConsumedRecords consumedBeforeRuntimeRefresh =
+          ConsensusSubscriptionTableITSupport.pollAndCommitUntilContains(
+              consumer, rowsAfterLeaderWrites, 120);
+      Assert.assertTrue(
+          consumedBeforeRuntimeRefresh.getRowKeys().containsAll(rowsAfterLeaderWrites));
+
+      final String queueId = ids.getConsumerGroupId() + "_" + ids.getTopic();
+      final String consensusGroupId = new DataRegionId(targetRegionId).toString();
+      final double runtimeChangesBeforeRestart =
+          getSubscriptionQueueMetricValue(
+              oldLeader, "subscription_consensus_routing_epoch_change", queueId, consensusGroupId);
+      final double seekGenerationBeforeRestart =
+          getSubscriptionQueueMetricValue(
+              oldLeader, "subscription_consensus_seek_generation", queueId, consensusGroupId);
+      final double activeBeforeStop =
+          getSubscriptionQueueMetricValue(
+              oldLeader, "subscription_consensus_active", queueId, consensusGroupId);
+      Assert.assertFalse(
+          "Missing active queue runtime metric", Double.isNaN(runtimeChangesBeforeRestart));
+      Assert.assertFalse(
+          "Missing active queue seek metric", Double.isNaN(seekGenerationBeforeRestart));
+      Assert.assertEquals("The elected leader queue is inactive", 1.0, activeBeforeStop, 0.0);
+
+      final List<DataNodeWrapper> dataNodes = EnvFactory.getEnv().getDataNodeWrapperList();
+      final DataNodeWrapper followerToRestart =
+          dataNodes.stream()
+              .filter(DataNodeWrapper::isAlive)
+              .filter(node -> node != oldLeader)
+              .findFirst()
+              .orElseThrow(() -> new AssertionError("No follower is available to restart"));
+      final int followerIndex = dataNodes.indexOf(followerToRestart);
+      Assert.assertTrue(
+          "The follower is not registered in the test environment", followerIndex >= 0);
+      EnvFactory.getEnv().shutdownDataNode(followerIndex);
+      Awaitility.await()
+          .pollInSameThread()
+          .atMost(Duration.ofSeconds(60))
+          .until(() -> !followerToRestart.isAlive());
+      awaitRegionLeaderRemains(ids.getDatabase(), oldLeader, targetRegionId, oldLeader);
+      awaitSubscriptionRuntimeUpdateWithoutProgressAdvance(
+          oldLeader,
+          ids.getConsumerGroupId(),
+          ids.getTopic(),
+          targetRegionId,
+          runtimeChangesBeforeRestart,
+          seekGenerationBeforeRestart);
+
+      final double runtimeChangesBeforeFollowerRestart =
+          getSubscriptionQueueMetricValue(
+              oldLeader, "subscription_consensus_routing_epoch_change", queueId, consensusGroupId);
+      final double seekGenerationBeforeFollowerRestart =
+          getSubscriptionQueueMetricValue(
+              oldLeader, "subscription_consensus_seek_generation", queueId, consensusGroupId);
+      EnvFactory.getEnv().startDataNode(followerIndex);
+      Awaitility.await()
+          .pollInSameThread()
+          .atMost(Duration.ofSeconds(60))
+          .until(followerToRestart::isAlive);
+      awaitRegionReplicationOnSurvivingReplicas(oldLeader, targetRegionId);
+      awaitSubscriptionRuntimeUpdateWithoutProgressAdvance(
+          oldLeader,
+          ids.getConsumerGroupId(),
+          ids.getTopic(),
+          targetRegionId,
+          runtimeChangesBeforeFollowerRestart,
+          seekGenerationBeforeFollowerRestart);
+
+      final Set<String> rowsAfterRuntimeRefresh =
+          insertRows(oldLeader, ids.getDatabase(), tableName, 4_000L, 32);
+      awaitRegionReplicationOnSurvivingReplicas(oldLeader, targetRegionId);
+      final ConsensusSubscriptionTableITSupport.ConsumedRecords consumedAfterRuntimeRefresh =
+          ConsensusSubscriptionTableITSupport.pollAndCommitUntilContains(
+              consumer, rowsAfterRuntimeRefresh, 120);
+      Assert.assertTrue(
+          consumedAfterRuntimeRefresh.getRowKeys().containsAll(rowsAfterRuntimeRefresh));
+
+      final Set<String> rowsAfterFailover =
+          insertRows(oldLeader, ids.getDatabase(), tableName, 5_000L, 32);
+      awaitRegionReplicationOnSurvivingReplicas(oldLeader, targetRegionId);
       oldLeader.stopForcibly();
       Assert.assertFalse("The killed DataNode process is still alive", oldLeader.isAlive());
-
-      final DataNodeWrapper survivingNode =
-          EnvFactory.getEnv().getDataNodeWrapperList().stream()
-              .filter(DataNodeWrapper::isAlive)
-              .findFirst()
-              .orElseThrow(() -> new AssertionError("No DataNode survived the forced stop"));
-      final DataNodeWrapper newLeader =
-          awaitRegionLeaderAfterFailover(
-              ids.getDatabase(), survivingNode, targetRegionId, oldLeader);
-      final Set<String> rowsAfterFailover =
-          insertRows(newLeader, ids.getDatabase(), tableName, 3_000L, 32);
-      awaitRegionReplicationOnSurvivingReplicas(newLeader, targetRegionId);
-      newLeader.stopForcibly();
-      Assert.assertFalse("The killed DataNode process is still alive", newLeader.isAlive());
 
       final DataNodeWrapper secondSurvivingNode =
           EnvFactory.getEnv().getDataNodeWrapperList().stream()
               .filter(DataNodeWrapper::isAlive)
               .findFirst()
               .orElseThrow(() -> new AssertionError("No DataNode survived the second forced stop"));
-      awaitRegionLeaderAfterFailover(
-          ids.getDatabase(), secondSurvivingNode, targetRegionId, newLeader);
+      final DataNodeWrapper leaderAfterFailover =
+          awaitRegionLeaderAfterFailover(
+              ids.getDatabase(), secondSurvivingNode, targetRegionId, oldLeader);
 
-      final Set<String> expectedRows = new LinkedHashSet<>(rowsBeforeFailover);
-      expectedRows.addAll(rowsAfterFailover);
-      final ConsensusSubscriptionTableITSupport.ConsumedRecords replayedRows =
+      leaderAfterFailover.stopForcibly();
+      Assert.assertFalse(
+          "The killed DataNode process is still alive", leaderAfterFailover.isAlive());
+
+      final DataNodeWrapper lastSurvivingNode =
+          EnvFactory.getEnv().getDataNodeWrapperList().stream()
+              .filter(DataNodeWrapper::isAlive)
+              .findFirst()
+              .orElseThrow(() -> new AssertionError("No DataNode survived the second forced stop"));
+      final DataNodeWrapper secondNewLeader =
+          awaitRegionLeaderAfterFailover(
+              ids.getDatabase(), lastSurvivingNode, targetRegionId, leaderAfterFailover);
+
+      final ConsensusSubscriptionTableITSupport.ConsumedRecords consumedAfterSecondFailover =
           ConsensusSubscriptionTableITSupport.pollAndCommitUntilContains(
-              consumer, expectedRows, 120);
-      Assert.assertTrue(replayedRows.getRowKeys().containsAll(expectedRows));
+              consumer, rowsAfterFailover, 120);
+      Assert.assertTrue(consumedAfterSecondFailover.getRowKeys().containsAll(rowsAfterFailover));
+
+      final Set<String> expectedRows = new LinkedHashSet<>(baselineRows);
+      expectedRows.addAll(rowsBeforeRuntimeRefresh);
+      expectedRows.addAll(rowsAfterRuntimeRefresh);
+      expectedRows.addAll(rowsAfterFailover);
+      final Set<String> consumedRows = new LinkedHashSet<>(baselineRows);
+      consumedRows.addAll(consumedRowsBeforeFailover);
+      consumedRows.addAll(consumedBeforeRuntimeRefresh.getRowKeys());
+      consumedRows.addAll(consumedAfterRuntimeRefresh.getRowKeys());
+      consumedRows.addAll(consumedAfterSecondFailover.getRowKeys());
+      Assert.assertTrue(consumedRows.containsAll(expectedRows));
     } finally {
       ConsensusSubscriptionTableITSupport.cleanup(consumer, ids.getTopic(), ids.getDatabase());
     }
@@ -298,6 +399,93 @@ public class IoTDBConsensusSubscriptionLeaderFailoverTableIT extends AbstractSub
       }
     }
     return Double.NaN;
+  }
+
+  private static double getSubscriptionQueueMetricValue(
+      final DataNodeWrapper node,
+      final String metricName,
+      final String queueId,
+      final String consensusGroupId) {
+    final String metricsUrl =
+        "http://"
+            + UrlUtils.formatTEndPointIpv4AndIpv6Url(node.getIp(), node.getMetricPort())
+            + "/metrics";
+    final String metrics = EnvFactory.getEnv().getUrlContent(metricsUrl, null);
+    Assert.assertNotNull("Failed to fetch subscription queue metrics", metrics);
+
+    final Matcher matcher = SUBSCRIPTION_QUEUE_METRIC_PATTERN.matcher(metrics);
+    while (matcher.find()) {
+      final String labels = matcher.group(2);
+      if (metricName.equals(matcher.group(1))
+          && labels.contains("name=\"" + queueId + "\"")
+          && labels.contains("region=\"" + consensusGroupId + "\"")) {
+        return Double.parseDouble(matcher.group(3));
+      }
+    }
+    return Double.NaN;
+  }
+
+  private static void awaitSubscriptionRuntimeUpdateWithoutProgressAdvance(
+      final DataNodeWrapper activeLeader,
+      final String consumerGroupId,
+      final String topicName,
+      final int regionId,
+      final double previousRuntimeChanges,
+      final double previousSeekGeneration) {
+    final String queueId = consumerGroupId + "_" + topicName;
+    final String consensusGroupId = new DataRegionId(regionId).toString();
+    Awaitility.await()
+        .pollInterval(Duration.ofMillis(500))
+        .atMost(Duration.ofMinutes(2))
+        .untilAsserted(
+            () -> {
+              final double runtimeChanges =
+                  getSubscriptionQueueMetricValue(
+                      activeLeader,
+                      "subscription_consensus_routing_epoch_change",
+                      queueId,
+                      consensusGroupId);
+              final double seekGeneration =
+                  getSubscriptionQueueMetricValue(
+                      activeLeader,
+                      "subscription_consensus_seek_generation",
+                      queueId,
+                      consensusGroupId);
+              final double active =
+                  getSubscriptionQueueMetricValue(
+                      activeLeader, "subscription_consensus_active", queueId, consensusGroupId);
+              Assert.assertFalse(
+                  "Missing active queue runtime metric", Double.isNaN(runtimeChanges));
+              Assert.assertFalse("Missing active queue seek metric", Double.isNaN(seekGeneration));
+              Assert.assertEquals(
+                  "The runtime update deactivated the current leader queue", 1.0, active, 0.0);
+              Assert.assertTrue(
+                  "The active queue did not apply a newer runtime state",
+                  runtimeChanges > previousRuntimeChanges);
+              Assert.assertEquals(
+                  "The runtime update triggered an unnecessary seek",
+                  previousSeekGeneration,
+                  seekGeneration,
+                  0.0);
+            });
+  }
+
+  private static void awaitRegionLeaderRemains(
+      final String database,
+      final DataNodeWrapper queryNode,
+      final int regionId,
+      final DataNodeWrapper expectedLeader)
+      throws SQLException {
+    Awaitility.await()
+        .pollInSameThread()
+        .atMost(Duration.ofMinutes(2))
+        .untilAsserted(
+            () -> {
+              final DataNodeWrapper currentLeader =
+                  getDataRegionLeaders(database, queryNode, new ArrayList<>()).get(regionId);
+              Assert.assertNotNull("Expected an elected DataRegion leader", currentLeader);
+              Assert.assertEquals(expectedLeader.getPort(), currentLeader.getPort());
+            });
   }
 
   private static Map<Integer, DataNodeWrapper> getDataRegionLeaders(
