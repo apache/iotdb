@@ -604,7 +604,6 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
               conversionTaskId,
               crcEnabled);
       if (attempt == 0 && PipeTransferIntegrityUtils.isStructureCorruption(resp.getStatus())) {
-        logReceiverReportedStructureCorruption(tsFile, resp.getStatus());
         continue;
       }
       break;
@@ -693,12 +692,16 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
   }
 
   private void logReceiverReportedStructureCorruption(final File tsFile, final TSStatus status) {
+    final String sha256 =
+        LOGGER.isDebugEnabled()
+            ? PipeTransferIntegrityUtils.calculateSha256OrUnavailable(
+                tsFile, DataNodePipeMessages.MESSAGE_UNKNOWN_AD921D60)
+            : DataNodePipeMessages.MESSAGE_UNKNOWN_AD921D60;
     LOGGER.warn(
         DataNodePipeMessages
             .LOG_RECEIVER_REPORTED_STRUCTURAL_CORRUPTION_IN_TSFILE_ARG_SENDER_SHA_256_ARG_RECEIVER_STATUS_ARG_026A14BB,
         tsFile,
-        PipeTransferIntegrityUtils.calculateSha256OrUnavailable(
-            tsFile, DataNodePipeMessages.MESSAGE_UNKNOWN_AD921D60),
+        sha256,
         status);
   }
 
