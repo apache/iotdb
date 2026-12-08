@@ -2012,12 +2012,20 @@ public class ProcedureManager {
 
   public TSStatus pipeHandleMetaChangeWithBlock(
       boolean needWriteConsensusOnConfigNodes, boolean needPushPipeMetaToDataNodes) {
+    return pipeHandleMetaChangeWithBlock(
+        needWriteConsensusOnConfigNodes, needPushPipeMetaToDataNodes, PROCEDURE_WAIT_TIME_OUT);
+  }
+
+  public TSStatus pipeHandleMetaChangeWithBlock(
+      boolean needWriteConsensusOnConfigNodes,
+      boolean needPushPipeMetaToDataNodes,
+      long waitTimeoutInMs) {
     try {
       PipeHandleMetaChangeProcedure procedure =
           new PipeHandleMetaChangeProcedure(
               needWriteConsensusOnConfigNodes, needPushPipeMetaToDataNodes);
       executor.submitProcedure(procedure);
-      TSStatus status = waitingProcedureFinished(procedure);
+      TSStatus status = waitingProcedureFinished(procedure, waitTimeoutInMs);
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
         return status;
       } else {

@@ -112,4 +112,25 @@ public class PipeRuntimeCoordinator implements IClusterStatusSubscriber {
             pipeRecentFailureListFromAgent,
             pipeCompletedDataRegionListFromAgent));
   }
+
+  public boolean parseShutdownHeartbeat(
+      final int dataNodeId,
+      final List<ByteBuffer> pipeMetaByteBufferListFromDataNode,
+      /* @Nullable */ final List<Boolean> pipeCompletedListFromAgent,
+      /* @Nullable */ final List<Long> pipeRemainingEventCountListFromAgent,
+      /* @Nullable */ final List<Double> pipeRemainingTimeListFromAgent,
+      /* @Nullable */ final List<Integer> pipeDegradedStatusListFromAgent,
+      /* @Nullable */ final List<Map<String, Long>> pipeRecentFailureListFromAgent,
+      /* @Nullable */ final List<TPipeCompletedDataRegion> pipeCompletedDataRegionListFromAgent) {
+    return pipeHeartbeatScheduler.parseShutdownHeartbeat(
+        dataNodeId,
+        new PipeHeartbeat(
+            pipeMetaByteBufferListFromDataNode,
+            pipeCompletedListFromAgent,
+            pipeRemainingEventCountListFromAgent,
+            pipeRemainingTimeListFromAgent,
+            pipeDegradedStatusListFromAgent,
+            pipeRecentFailureListFromAgent,
+            pipeCompletedDataRegionListFromAgent));
+  }
 }

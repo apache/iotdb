@@ -3596,18 +3596,19 @@ public class ConfigManager implements IManager {
     if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       return status;
     }
-    pipeManager
-        .getPipeRuntimeCoordinator()
-        .parseHeartbeat(
-            dataNodeId,
-            resp.getPipeMetaList(),
-            resp.getPipeCompletedList(),
-            resp.getPipeRemainingEventCountList(),
-            resp.getPipeRemainingTimeList(),
-            resp.getPipeDegradedStatusList(),
-            resp.getPipeRecentFailureList(),
-            resp.getPipeCompletedDataRegionList());
-    return StatusUtils.OK;
+    return pipeManager
+            .getPipeRuntimeCoordinator()
+            .parseShutdownHeartbeat(
+                dataNodeId,
+                resp.getPipeMetaList(),
+                resp.getPipeCompletedList(),
+                resp.getPipeRemainingEventCountList(),
+                resp.getPipeRemainingTimeList(),
+                resp.getPipeDegradedStatusList(),
+                resp.getPipeRecentFailureList(),
+                resp.getPipeCompletedDataRegionList())
+        ? StatusUtils.OK
+        : RpcUtils.getStatus(TSStatusCode.PIPE_ERROR);
   }
 
   @Override

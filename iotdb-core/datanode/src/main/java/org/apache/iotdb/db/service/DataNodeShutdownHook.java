@@ -59,6 +59,7 @@ import java.util.Map;
 public class DataNodeShutdownHook extends Thread {
 
   private static final Logger logger = LoggerFactory.getLogger(DataNodeShutdownHook.class);
+  private static final long SHUTDOWN_PROGRESS_PERSIST_WAIT_TIMEOUT_IN_MS = 5_000;
 
   private final TDataNodeLocation nodeLocation;
   private Thread watcherThread;
@@ -183,7 +184,9 @@ public class DataNodeShutdownHook extends Thread {
     }
     // Persist progress index before shutdown to accurate recovery after restart
     final long shutdownProgressPersistTimeoutInMs =
-        PipeDataNodeAgent.task().getShutdownProgressPersistTimeoutInMs();
+        Math.min(
+            PipeDataNodeAgent.task().getShutdownProgressPersistTimeoutInMs(),
+            SHUTDOWN_PROGRESS_PERSIST_WAIT_TIMEOUT_IN_MS);
     logger.info(
         DataNodePipeMessages.PERSISTING_PIPE_PROGRESS_INDEXES_BEFORE_SHUTDOWN,
         shutdownProgressPersistTimeoutInMs);

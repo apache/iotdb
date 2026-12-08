@@ -154,4 +154,8 @@ public class PipeHeartbeatScheduler {
   public void parseHeartbeat(final int dataNodeId, final PipeHeartbeat pipeHeartbeat) {
     pipeHeartbeatParser.parseHeartbeat(dataNodeId, pipeHeartbeat);
   }
+
+  public boolean parseShutdownHeartbeat(final int dataNodeId, final PipeHeartbeat pipeHeartbeat) {
+    return pipeHeartbeatParser.parseShutdownHeartbeat(dataNodeId, pipeHeartbeat);
+  }
 }

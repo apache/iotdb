@@ -21,6 +21,7 @@ package org.apache.iotdb.confignode.manager.pipe.coordinator.runtime.heartbeat;
 
 import org.apache.iotdb.common.rpc.thrift.TConsensusGroupId;
 import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.consensus.index.ProgressIndex;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeCriticalException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeException;
@@ -41,6 +42,7 @@ import org.apache.iotdb.confignode.manager.pipe.resource.PipeConfigNodeResourceM
 import org.apache.iotdb.confignode.persistence.pipe.PipeTaskInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TDatabaseSchema;
 import org.apache.iotdb.db.pipe.source.dataregion.DataRegionListeningFilter;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,12 +50,17 @@ import org.slf4j.LoggerFactory;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class PipeHeartbeatParser {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeHeartbeatParser.class);
+  private static final long SHUTDOWN_HEARTBEAT_PERSIST_TIMEOUT_IN_MS = 4_000;
 
   private final ConfigManager configManager;
 
@@ -74,9 +81,37 @@ public class PipeHeartbeatParser {
   }
 
   synchronized void parseHeartbeat(final int nodeId, final PipeHeartbeat pipeHeartbeat) {
+    submitHeartbeat(nodeId, pipeHeartbeat, false, null, 0);
+  }
+
+  public boolean parseShutdownHeartbeat(final int nodeId, final PipeHeartbeat pipeHeartbeat) {
+    final long deadlineNanos =
+        System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SHUTDOWN_HEARTBEAT_PERSIST_TIMEOUT_IN_MS);
+    final CompletableFuture<Boolean> result = new CompletableFuture<>();
+    synchronized (this) {
+      submitHeartbeat(nodeId, pipeHeartbeat, true, result, deadlineNanos);
+    }
+
+    try {
+      final long remainingNanos = deadlineNanos - System.nanoTime();
+      return remainingNanos > 0 && result.get(remainingNanos, TimeUnit.NANOSECONDS);
+    } catch (final InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return false;
+    } catch (final ExecutionException | TimeoutException e) {
+      return false;
+    }
+  }
+
+  private void submitHeartbeat(
+      final int nodeId,
+      final PipeHeartbeat pipeHeartbeat,
+      final boolean isShutdownReport,
+      final CompletableFuture<Boolean> result,
+      final long deadlineNanos) {
     final long heartbeatCount = ++heartbeatCounter;
 
-    final AtomicBoolean canSubmitHandleMetaChangeProcedure = new AtomicBoolean(false);
+    final AtomicBoolean canSubmitHandleMetaChangeProcedure = new AtomicBoolean(isShutdownReport);
     // registeredNodeNumber can not be 0 when the method is called
     if (heartbeatCount % registeredNodeNumber == 0) {
       canSubmitHandleMetaChangeProcedure.set(true);
@@ -86,46 +121,94 @@ public class PipeHeartbeatParser {
     }
 
     if (pipeHeartbeat.isEmpty() && !canSubmitHandleMetaChangeProcedure.get()) {
+      if (result != null) {
+        result.complete(true);
+      }
       return;
     }
 
-    configManager
-        .getPipeManager()
-        .getPipeRuntimeCoordinator()
-        .getProcedureSubmitter()
-        .submit(
-            () -> {
-              final AtomicReference<PipeTaskInfo> pipeTaskInfo =
-                  configManager.getPipeManager().getPipeTaskCoordinator().tryLock();
-              if (pipeTaskInfo == null) {
-                PipeLogger.log(
-                    LOGGER::warn,
-                    ManagerMessages.FAILED_TO_ACQUIRE_LOCK_WHEN_PARSEHEARTBEAT_FROM_NODE_ID,
-                    nodeId);
-                return;
-              }
-
-              try {
-                if (!pipeHeartbeat.isEmpty()) {
-                  parseHeartbeatAndSaveMetaChangeLocally(pipeTaskInfo, nodeId, pipeHeartbeat);
+    try {
+      configManager
+          .getPipeManager()
+          .getPipeRuntimeCoordinator()
+          .getProcedureSubmitter()
+          .submit(
+              () -> {
+                final AtomicReference<PipeTaskInfo> pipeTaskInfo =
+                    configManager.getPipeManager().getPipeTaskCoordinator().tryLock();
+                if (pipeTaskInfo == null) {
+                  PipeLogger.log(
+                      LOGGER::warn,
+                      ManagerMessages.FAILED_TO_ACQUIRE_LOCK_WHEN_PARSEHEARTBEAT_FROM_NODE_ID,
+                      nodeId);
+                  if (result != null) {
+                    result.complete(false);
+                  }
+                  return;
                 }
 
-                if (canSubmitHandleMetaChangeProcedure.get()
-                    && (needWriteConsensusOnConfigNodes.get()
-                        || needPushPipeMetaToDataNodes.get())) {
-                  if (configManager
-                      .getProcedureManager()
-                      .pipeHandleMetaChange(
-                          needWriteConsensusOnConfigNodes.get(),
-                          needPushPipeMetaToDataNodes.get())) {
+                boolean needMetaChangeProcedure = false;
+                boolean isSubmitted = true;
+                try {
+                  if (!pipeHeartbeat.isEmpty()) {
+                    parseHeartbeatAndSaveMetaChangeLocally(pipeTaskInfo, nodeId, pipeHeartbeat);
+                  }
+
+                  needMetaChangeProcedure =
+                      canSubmitHandleMetaChangeProcedure.get()
+                          && (needWriteConsensusOnConfigNodes.get()
+                              || needPushPipeMetaToDataNodes.get());
+                  if (!isShutdownReport && needMetaChangeProcedure) {
+                    isSubmitted =
+                        configManager
+                            .getProcedureManager()
+                            .pipeHandleMetaChange(
+                                needWriteConsensusOnConfigNodes.get(),
+                                needPushPipeMetaToDataNodes.get());
+                    if (isSubmitted) {
+                      needWriteConsensusOnConfigNodes.set(false);
+                      needPushPipeMetaToDataNodes.set(false);
+                    }
+                  }
+                } catch (final RuntimeException | Error e) {
+                  if (result != null) {
+                    result.completeExceptionally(e);
+                  }
+                  throw e;
+                } finally {
+                  configManager.getPipeManager().getPipeTaskCoordinator().unlock();
+                }
+
+                if (isShutdownReport && needMetaChangeProcedure) {
+                  final long remainingNanos = deadlineNanos - System.nanoTime();
+                  final long remainingTimeInMs = TimeUnit.NANOSECONDS.toMillis(remainingNanos);
+                  final TSStatus status =
+                      remainingTimeInMs <= 0
+                          ? new TSStatus(TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode())
+                          : configManager
+                              .getProcedureManager()
+                              .pipeHandleMetaChangeWithBlock(
+                                  needWriteConsensusOnConfigNodes.get(),
+                                  needPushPipeMetaToDataNodes.get(),
+                                  remainingTimeInMs);
+                  isSubmitted = status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode();
+                  if (isSubmitted) {
                     needWriteConsensusOnConfigNodes.set(false);
                     needPushPipeMetaToDataNodes.set(false);
                   }
                 }
-              } finally {
-                configManager.getPipeManager().getPipeTaskCoordinator().unlock();
-              }
-            });
+
+                if (result != null) {
+                  result.complete(isSubmitted);
+                }
+              });
+    } catch (final RuntimeException e) {
+      if (result != null) {
+        result.completeExceptionally(e);
+      } else {
+        throw e;
+      }
+    }
   }
 
   private int getExpectedHeartbeatNodeCount() {
