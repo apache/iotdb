@@ -29,7 +29,6 @@ import org.apache.iotdb.commons.cluster.RegionStatus;
 import org.apache.iotdb.commons.partition.DataPartitionTable;
 import org.apache.iotdb.commons.partition.SchemaPartitionTable;
 import org.apache.iotdb.commons.utils.TestOnly;
-import org.apache.iotdb.confignode.conf.ConfigNodeDescriptor;
 import org.apache.iotdb.confignode.consensus.request.write.region.CreateRegionGroupsPlan;
 import org.apache.iotdb.confignode.exception.DatabaseNotExistsException;
 import org.apache.iotdb.confignode.exception.NoAvailableRegionGroupException;
@@ -49,7 +48,6 @@ import org.apache.iotdb.confignode.manager.load.service.StatisticsService;
 import org.apache.iotdb.confignode.manager.load.service.TopologyService;
 import org.apache.iotdb.confignode.manager.partition.RegionGroupStatus;
 import org.apache.iotdb.confignode.rpc.thrift.TTimeSlotList;
-import org.apache.iotdb.consensus.ConsensusFactory;
 
 import java.util.List;
 import java.util.Map;
@@ -58,7 +56,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
-import java.util.stream.Collectors;
 
 /**
  * The {@link LoadManager} at ConfigNodeGroup-Leader is active. It proactively implements the
@@ -563,24 +560,8 @@ public class LoadManager {
    * @param regionGroupIds Specified RegionGroupIds
    */
   public void waitForRegionGroupReady(List<TConsensusGroupId> regionGroupIds) {
-    loadCache.waitForLeaderElection(
-        getRegionGroupsForLeaderElection(
-            regionGroupIds,
-            ConfigNodeDescriptor.getInstance().getConf().getDataRegionConsensusProtocolClass()));
+    loadCache.waitForLeaderElection(regionGroupIds);
     routeBalancer.waitForPriorityUpdate(regionGroupIds);
-  }
-
-  static List<TConsensusGroupId> getRegionGroupsForLeaderElection(
-      List<TConsensusGroupId> regionGroupIds, String dataRegionConsensusProtocolClass) {
-    if (!ConsensusFactory.IOT_CONSENSUS_V2.equals(
-        ConsensusFactory.normalizeConsensusProtocolClass(dataRegionConsensusProtocolClass))) {
-      return regionGroupIds;
-    }
-
-    // IoTConsensusV2 does not publish leader-election samples, while SchemaRegions still do.
-    return regionGroupIds.stream()
-        .filter(regionGroupId -> !TConsensusGroupType.DataRegion.equals(regionGroupId.getType()))
-        .collect(Collectors.toList());
   }
 
   /**

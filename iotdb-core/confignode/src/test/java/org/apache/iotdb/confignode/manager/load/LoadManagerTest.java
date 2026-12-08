@@ -41,7 +41,6 @@ import org.apache.iotdb.confignode.manager.load.cache.region.RegionHeartbeatSamp
 import org.apache.iotdb.confignode.manager.load.cache.region.RegionStatistics;
 import org.apache.iotdb.confignode.manager.node.NodeManager;
 import org.apache.iotdb.confignode.manager.partition.RegionGroupStatus;
-import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.utils.Pair;
@@ -52,7 +51,6 @@ import org.junit.Test;
 
 import java.io.IOException;
 import java.util.Collections;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -344,42 +342,6 @@ public class LoadManagerTest {
     Assert.assertEquals(
         new Pair<>(new ConsensusGroupStatistics(newLeaderId), null),
         differentConsensusGroupStatisticsMap.get(regionGroupId));
-  }
-
-  // V2 DataRegions do not report leader-election samples, while SchemaRegions still require them.
-  @Test
-  public void testIoTConsensusV2DataRegionsDoNotWaitForLeaderElection() {
-    TConsensusGroupId dataRegionId = new TConsensusGroupId(TConsensusGroupType.DataRegion, 101);
-    TConsensusGroupId schemaRegionId = new TConsensusGroupId(TConsensusGroupType.SchemaRegion, 102);
-    List<TConsensusGroupId> regionGroupIds = List.of(dataRegionId, schemaRegionId);
-
-    Assert.assertEquals(
-        Collections.singletonList(schemaRegionId),
-        LoadManager.getRegionGroupsForLeaderElection(
-            regionGroupIds, ConsensusFactory.IOT_CONSENSUS_V2));
-    Assert.assertEquals(
-        Collections.singletonList(schemaRegionId),
-        LoadManager.getRegionGroupsForLeaderElection(
-            regionGroupIds, ConsensusFactory.LEGACY_IOT_CONSENSUS_V2));
-    Assert.assertEquals(
-        Collections.singletonList(schemaRegionId),
-        LoadManager.getRegionGroupsForLeaderElection(
-            regionGroupIds, ConsensusFactory.REAL_IOT_CONSENSUS_V2));
-  }
-
-  // Ratis DataRegions publish leader samples, so activation must continue waiting for their
-  // election.
-  @Test
-  public void testRatisDataRegionsStillWaitForLeaderElection() {
-    List<TConsensusGroupId> regionGroupIds =
-        List.of(
-            new TConsensusGroupId(TConsensusGroupType.DataRegion, 103),
-            new TConsensusGroupId(TConsensusGroupType.SchemaRegion, 104));
-
-    Assert.assertEquals(
-        regionGroupIds,
-        LoadManager.getRegionGroupsForLeaderElection(
-            regionGroupIds, ConsensusFactory.RATIS_CONSENSUS));
   }
 
   @Test
