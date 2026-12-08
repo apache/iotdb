@@ -2588,7 +2588,17 @@ public class DataRegionTest {
 
     dataRegion.getTsFileManager().lockForHistoricalTsFileExtraction();
     try {
-      dataRegion.deleteDataDirectly(path, deleteDataNode);
+      final Thread deletionThread =
+          new Thread(
+              () -> {
+                try {
+                  dataRegion.deleteDataDirectly(path, deleteDataNode);
+                } catch (final IOException | WriteProcessRejectException e) {
+                  throw new RuntimeException(e);
+                }
+              });
+      deletionThread.start();
+      deletionThread.join();
     } finally {
       dataRegion.getTsFileManager().unlockForHistoricalTsFileExtraction();
     }

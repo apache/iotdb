@@ -112,7 +112,10 @@ public class TsFileManagerTest {
       } catch (final TimeoutException expected) {
         // The extraction lock keeps the compaction writer blocked.
       }
-      assertFalse(tsFileManager.tryLockForDirectTsFileDeletion());
+      final Thread deletionThread =
+          new Thread(() -> assertFalse(tsFileManager.tryLockForDirectTsFileDeletion()));
+      deletionThread.start();
+      deletionThread.join();
 
       tsFileManager.unlockForHistoricalTsFileExtraction();
       extractionLockHeld = false;
