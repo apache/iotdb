@@ -39,8 +39,10 @@ import org.apache.iotdb.db.subscription.task.execution.ConsensusSubscriptionPref
 import org.apache.iotdb.db.subscription.task.execution.ConsensusSubscriptionPrefetchExecutorManager;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 import org.apache.iotdb.rpc.subscription.payload.poll.RegionProgress;
+import org.apache.iotdb.rpc.subscription.payload.poll.SubscriptionCommitContext;
 import org.apache.iotdb.rpc.subscription.payload.poll.SubscriptionPollResponseType;
 import org.apache.iotdb.rpc.subscription.payload.poll.TabletsPayload;
+import org.apache.iotdb.rpc.subscription.payload.poll.WatermarkPayload;
 import org.apache.iotdb.rpc.subscription.payload.poll.WriterId;
 import org.apache.iotdb.rpc.subscription.payload.poll.WriterProgress;
 
@@ -58,12 +60,14 @@ import org.powermock.core.classloader.annotations.PrepareForTest;
 import org.powermock.modules.junit4.PowerMockRunner;
 
 import java.io.File;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -90,7 +94,9 @@ public class ConsensusPrefetchingQueueSeekTest {
     PROGRESS_ADVANCED,
     PROGRESS_UNCHANGED,
     EXPLICIT_SEEK_DURING_REFRESH,
-    UNINITIALIZED_QUEUE
+    UNINITIALIZED_QUEUE,
+    PROGRESS_ABSENT,
+    PROGRESS_UNAVAILABLE
   }
 
   @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
@@ -200,6 +206,18 @@ public class ConsensusPrefetchingQueueSeekTest {
         false, false, false, false, ActiveRuntimeRefreshCase.UNINITIALIZED_QUEUE);
   }
 
+  @Test(timeout = 20_000L)
+  public void testActiveRuntimeRefreshWithoutConfigNodeProgressKeepsServing() throws Exception {
+    assertActivationProgress(false, false, false, false, ActiveRuntimeRefreshCase.PROGRESS_ABSENT);
+  }
+
+  @Test(timeout = 20_000L)
+  public void testActiveRuntimeRefreshRetriesUnavailableConfigNodeProgressWithoutStalling()
+      throws Exception {
+    assertActivationProgress(
+        false, false, false, false, ActiveRuntimeRefreshCase.PROGRESS_UNAVAILABLE);
+  }
+
   private void assertActivationProgress(
       final boolean explicitSeek, final boolean broadcastDuringActivation) throws Exception {
     assertActivationProgress(explicitSeek, broadcastDuringActivation, false, false);
@@ -259,8 +277,11 @@ public class ConsensusPrefetchingQueueSeekTest {
                   || activeRuntimeRefreshCase != ActiveRuntimeRefreshCase.NONE
               ? new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(100L, 1L)))
               : emptyProgress;
-      final AtomicReference<RegionProgress> configNodeProgress =
-          new AtomicReference<>(initialProgress);
+      final AtomicReference<ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult>
+          configNodeProgress =
+              new AtomicReference<>(
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                      initialProgress));
       final RegionProgress broadcastProgress =
           new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(200L, 2L)));
       final AtomicReference<ConsensusPrefetchingQueue> queueReference = new AtomicReference<>();
@@ -269,9 +290,7 @@ public class ConsensusPrefetchingQueueSeekTest {
       final AtomicInteger replayLookupCount = new AtomicInteger();
       final ConsensusSubscriptionCommitManager commitManager =
           new ConsensusSubscriptionCommitManager(
-              (consumerGroupId, topicName, ignored) ->
-                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
-                      configNodeProgress.get())) {
+              (consumerGroupId, topicName, ignored) -> configNodeProgress.get()) {
             @Override
             RegionProgress resetState(
                 final String consumerGroupId,
@@ -372,9 +391,19 @@ public class ConsensusPrefetchingQueueSeekTest {
         final RegionProgress newerConfigNodeProgress =
             new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(300L, 3L)));
         final boolean runtimeVersionProgressAdvances =
-            activeRuntimeRefreshCase != ActiveRuntimeRefreshCase.PROGRESS_UNCHANGED;
+            activeRuntimeRefreshCase != ActiveRuntimeRefreshCase.PROGRESS_UNCHANGED
+                && activeRuntimeRefreshCase != ActiveRuntimeRefreshCase.PROGRESS_ABSENT
+                && activeRuntimeRefreshCase != ActiveRuntimeRefreshCase.PROGRESS_UNAVAILABLE;
         if (runtimeVersionProgressAdvances) {
-          configNodeProgress.set(newerConfigNodeProgress);
+          configNodeProgress.set(
+              ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                  newerConfigNodeProgress));
+        } else if (activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.PROGRESS_ABSENT) {
+          configNodeProgress.set(
+              ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.absent());
+        } else if (activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.PROGRESS_UNAVAILABLE) {
+          configNodeProgress.set(
+              ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.unavailable());
         }
         final boolean seekDuringActiveRuntimeRefresh =
             activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.EXPLICIT_SEEK_DURING_REFRESH;
@@ -396,6 +425,47 @@ public class ConsensusPrefetchingQueueSeekTest {
         assertEquals(
             expectedProgress,
             commitManager.getCommittedRegionProgress("consumerGroup", "topic", regionId));
+        if (activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.PROGRESS_ABSENT
+            || activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.PROGRESS_UNAVAILABLE) {
+          enqueueWatermark(queue);
+          final SubscriptionEvent event = queue.poll("consumer");
+          assertTrue(event != null);
+          assertEquals(
+              SubscriptionPollResponseType.WATERMARK.getType(),
+              event.getCurrentResponse().getResponseType());
+          assertTrue(queue.isActive());
+          if (activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.PROGRESS_UNAVAILABLE) {
+            configNodeProgress.set(
+                ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                    newerConfigNodeProgress));
+            final ConsensusPrefetchingQueue queueToPoll = queue;
+            final AtomicReference<SubscriptionEvent> retriedEventReference =
+                new AtomicReference<>();
+            await()
+                .pollInterval(10L, TimeUnit.MILLISECONDS)
+                .atMost(5L, TimeUnit.SECONDS)
+                .until(
+                    () -> {
+                      enqueueWatermark(queueToPoll);
+                      final SubscriptionEvent retriedEvent = queueToPoll.poll("consumer");
+                      if (retriedEvent == null) {
+                        return false;
+                      }
+                      retriedEventReference.set(retriedEvent);
+                      return true;
+                    });
+            final SubscriptionEvent retriedEvent = retriedEventReference.get();
+            assertEquals(
+                SubscriptionPollResponseType.WATERMARK.getType(),
+                retriedEvent.getCurrentResponse().getResponseType());
+            assertEquals(2, replayLookupCount.get());
+            assertEquals(4L, queue.getCurrentReadSearchIndex());
+          } else {
+            assertEquals(1, replayLookupCount.get());
+            assertEquals(2L, queue.getCurrentReadSearchIndex());
+          }
+          return;
+        }
         queue.poll("consumer");
         assertEquals(
             initializeBeforeRuntimeVersionChange && runtimeVersionProgressAdvances ? 2 : 1,
@@ -452,7 +522,9 @@ public class ConsensusPrefetchingQueueSeekTest {
 
       final RegionProgress newerConfigNodeProgress =
           new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(300L, 3L)));
-      configNodeProgress.set(newerConfigNodeProgress);
+      configNodeProgress.set(
+          ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+              newerConfigNodeProgress));
       queue.setActive(false);
       queue.applyRuntimeState(
           new ConsensusRegionRuntimeState(3L, 7, true, Collections.singleton(7)));
@@ -616,6 +688,20 @@ public class ConsensusPrefetchingQueueSeekTest {
                 StatementTestUtils.genInsertRowNode(Math.toIntExact(localSeq))))
         .setPhysicalTime(1000L + localSeq)
         .setNodeId(writerNodeId);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static void enqueueWatermark(final ConsensusPrefetchingQueue queue) throws Exception {
+    final Field prefetchingQueueField =
+        ConsensusPrefetchingQueue.class.getDeclaredField("prefetchingQueue");
+    prefetchingQueueField.setAccessible(true);
+    final PriorityBlockingQueue<SubscriptionEvent> prefetchingQueue =
+        (PriorityBlockingQueue<SubscriptionEvent>) prefetchingQueueField.get(queue);
+    prefetchingQueue.add(
+        new SubscriptionEvent(
+            SubscriptionPollResponseType.WATERMARK.getType(),
+            new WatermarkPayload(1L, 1),
+            new SubscriptionCommitContext(-1, -1, "topic", "consumerGroup", -1L)));
   }
 
   private static Tablet createTablet(final long timestamp) {

@@ -6144,7 +6144,9 @@ public class ConsensusPrefetchingQueue {
     if (isClosed || closeRequested) {
       return false;
     }
-    return tryActivatePendingRuntimeState();
+    // A failed progress refresh must not stop an already active queue from serving its local WAL.
+    // Keep the refresh pending so a later poll can retry the ConfigNode lookup.
+    return tryActivatePendingRuntimeState() || isActive;
   }
 
   private boolean tryActivatePendingRuntimeState() {
@@ -6169,6 +6171,12 @@ public class ConsensusPrefetchingQueue {
               commitManager.queryAuthoritativeProgress(
                   consumerGroupId, topicName, consensusGroupId);
           if (!fetchedProgress.isAvailable()) {
+            if (fetchedProgress.getAvailability()
+                == ConsensusSubscriptionCommitManager.ConfigNodeProgressAvailability.ABSENT) {
+              // No committed frontier exists yet. The active queue's local cursor remains valid.
+              pendingActivationRuntimeState = null;
+              return true;
+            }
             return false;
           }
           final RegionProgress committedProgress =
