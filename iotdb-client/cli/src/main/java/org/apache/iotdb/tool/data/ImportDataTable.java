@@ -21,6 +21,7 @@ package org.apache.iotdb.tool.data;
 
 import org.apache.iotdb.cli.i18n.CliMessages;
 import org.apache.iotdb.cli.utils.IoTPrinter;
+import org.apache.iotdb.db.relational.grammar.sql.RelationalSqlLexer;
 import org.apache.iotdb.isession.ITableSession;
 import org.apache.iotdb.isession.SessionDataSet;
 import org.apache.iotdb.isession.pool.ITableSessionPool;
@@ -29,8 +30,14 @@ import org.apache.iotdb.rpc.StatementExecutionException;
 import org.apache.iotdb.rpc.UrlUtils;
 import org.apache.iotdb.session.pool.TableSessionPoolBuilder;
 import org.apache.iotdb.tool.common.Constants;
+import org.apache.iotdb.tool.common.TableSqlStatementStream;
+import org.apache.iotdb.tool.common.TableSqlStatementStream.IncompleteStatementException;
 import org.apache.iotdb.tool.tsfile.ImportTsFileScanTool;
 
+import org.antlr.v4.runtime.CommonTokenFactory;
+import org.antlr.v4.runtime.CommonTokenStream;
+import org.antlr.v4.runtime.Token;
+import org.antlr.v4.runtime.UnbufferedCharStream;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
 import org.apache.tsfile.enums.ColumnCategory;
@@ -45,10 +52,11 @@ import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 
 import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.File;
-import java.io.FileReader;
-import java.io.FileWriter;
 import java.io.IOException;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.DateTimeException;
@@ -72,17 +80,6 @@ public class ImportDataTable extends AbstractImportData {
   private static ITableSessionPool sessionPool;
   private static Map<String, TSDataType> dataTypes = new HashMap<>();
   private static Map<String, ColumnCategory> columnCategory = new HashMap<>();
-
-  private static final Pattern DB_FROM_SQL_PATTERN;
-
-  static {
-    // group N:   双引号标识符 (""转义)
-    // group N+1: 反引号标识符 (``转义)
-    // group N+2: 普通标识符
-    String id = "(?:\"((?:[^\"]|\"\")*)\"" + "|`((?:[^`]|``)*)`" + "|(\\w+))";
-    DB_FROM_SQL_PATTERN =
-        Pattern.compile("into\\s+" + id + "\\s*\\.\\s*" + id, Pattern.CASE_INSENSITIVE);
-  }
 
   public void init() throws InterruptedException {
     TableSessionPoolBuilder tableSessionPoolBuilder =
@@ -184,72 +181,97 @@ public class ImportDataTable extends AbstractImportData {
   }
 
   private static String extractDbFromSql(String sql) {
-
-    Matcher matcher = DB_FROM_SQL_PATTERN.matcher(sql);
-    if (matcher.find()) {
-      // db name: group 1 (双引号), group 2 (反引号), group 3 (普通)
-      if (matcher.group(1) != null) return matcher.group(1).replace("\"\"", "\"");
-      if (matcher.group(2) != null) return matcher.group(2).replace("``", "`");
-      return matcher.group(3);
+    RelationalSqlLexer lexer =
+        new RelationalSqlLexer(new UnbufferedCharStream(new StringReader(sql)));
+    lexer.setTokenFactory(new CommonTokenFactory(true));
+    CommonTokenStream tokens = new CommonTokenStream(lexer);
+    if (tokens.LA(1) != RelationalSqlLexer.INSERT
+        || tokens.LA(2) != RelationalSqlLexer.INTO
+        || !".".equals(tokens.LT(4).getText())) {
+      return null;
     }
-    return null;
+    Token name = tokens.LT(3);
+    String text = name.getText();
+    if (name.getType() == RelationalSqlLexer.QUOTED_IDENTIFIER) {
+      return text.substring(1, text.length() - 1).replace("\"\"", "\"");
+    }
+    if (name.getType() == RelationalSqlLexer.BACKQUOTED_IDENTIFIER) {
+      return text.substring(1, text.length() - 1).replace("``", "`");
+    }
+    return text;
   }
 
   @SuppressWarnings("java:S2259")
   protected void importFromSqlFile(File file) {
     ArrayList<List<Object>> failedRecords = new ArrayList<>();
     boolean fileFailed = false;
+    long retryOffset = -1;
     String failedFilePath;
     if (failedFileDirectory == null) {
       failedFilePath = file.getAbsolutePath() + ".failed";
     } else {
       failedFilePath = failedFileDirectory + file.getName() + ".failed";
     }
-    try (BufferedReader br = new BufferedReader(new FileReader(file.getAbsolutePath()))) {
-      String sql;
-      while ((sql = br.readLine()) != null) {
-        try (ITableSession session = sessionPool.getSession()) {
-          sql = sql.trim();
-          if (sql.endsWith(";")) {
-            sql = sql.substring(0, sql.length() - 1);
-          }
-          String dbName = extractDbFromSql(sql);
-          if (database != null && dbName != null && !dbName.equalsIgnoreCase(database)) {
-            ioTPrinter.println(
-                String.format(
-                    CliMessages
-                        .LOG_THE_EXTRACTED_DATABASE_ARG_IN_SQL_STATEMENT_DOES_NOT_MATCH_THE_TARGET_DATABASE_ARG_2A442AEB,
-                    dbName,
-                    database));
-            failedRecords.add(Collections.singletonList(sql));
-            fileFailed = true;
-            continue;
-          }
-          session.executeNonQueryStatement(sql);
-        } catch (IoTDBConnectionException | StatementExecutionException e) {
-          fileFailed = true;
-          ioTPrinter.println(e.getMessage());
-          failedRecords.add(Collections.singletonList(sql));
-        }
-      }
+    try (BufferedReader br = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
+      TableSqlStatementStream.forEachSqlStatement(
+          br,
+          true,
+          sql -> {
+            try (ITableSession session = sessionPool.getSession()) {
+              sql = sql.trim();
+              String dbName = database == null ? null : extractDbFromSql(sql);
+              if (dbName != null && !dbName.equalsIgnoreCase(database)) {
+                ioTPrinter.println(
+                    String.format(
+                        CliMessages
+                            .LOG_THE_EXTRACTED_DATABASE_ARG_IN_SQL_STATEMENT_DOES_NOT_MATCH_THE_TARGET_DATABASE_ARG_2A442AEB,
+                        dbName,
+                        database));
+                failedRecords.add(Collections.singletonList(sql));
+                return;
+              }
+              session.executeNonQueryStatement(sql);
+            } catch (IoTDBConnectionException | StatementExecutionException e) {
+              ioTPrinter.println(e.getMessage());
+              failedRecords.add(Collections.singletonList(sql));
+            }
+          });
     } catch (IOException e) {
       fileFailed = true;
+      if (e instanceof IncompleteStatementException) {
+        retryOffset = ((IncompleteStatementException) e).getRetryOffset();
+      }
       ioTPrinter.println(
           String.format(
               CliMessages.EXCEPTION_SQL_FILE_READ_EXCEPTION_BECAUSE_ARG_1626B867,
               Objects.toString(e.getMessage())));
     }
-    if (fileFailed) {
+    if (fileFailed || !failedRecords.isEmpty()) {
       markFileFailed();
     } else {
       processSuccessFile();
     }
-    if (!failedRecords.isEmpty()) {
-      FileWriter writer = null;
-      try {
-        writer = new FileWriter(failedFilePath);
+    if (!failedRecords.isEmpty() || retryOffset >= 0) {
+      try (BufferedWriter writer =
+          Files.newBufferedWriter(Path.of(failedFilePath), StandardCharsets.UTF_8)) {
         for (List<Object> failedRecord : failedRecords) {
           writer.write(failedRecord.get(0).toString() + "\n");
+        }
+        if (retryOffset >= 0) {
+          try (BufferedReader source =
+              Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
+            long skipped = source.skip(retryOffset);
+            if (skipped != retryOffset) {
+              throw new IOException(
+                  String.format(
+                      CliMessages
+                          .EXCEPTION_CANNOT_RESUME_READING_ARG_AT_CHARACTER_ARG_REACHED_EOF_AT_CHARACTER_ARG_BF590775,
+                      file,
+                      retryOffset,
+                      skipped));
+            }
+            source.transferTo(writer);
+          }
         }
       } catch (IOException e) {
         markImportFailed();
@@ -257,15 +279,6 @@ public class ImportDataTable extends AbstractImportData {
             String.format(
                 CliMessages.EXCEPTION_CANNOT_DUMP_FAIL_RESULT_BECAUSE_ARG_5C6E82E0,
                 Objects.toString(e.getMessage())));
-      } finally {
-        if (ObjectUtils.isNotEmpty(writer)) {
-          try {
-            writer.flush();
-            writer.close();
-          } catch (IOException e) {
-            ;
-          }
-        }
       }
     }
   }

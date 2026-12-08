@@ -20,6 +20,7 @@
 package org.apache.iotdb.tool.schema;
 
 import org.apache.iotdb.cli.i18n.CliMessages;
+import org.apache.iotdb.tool.common.TableSqlStatementStream;
 
 import org.junit.Test;
 
@@ -62,7 +63,7 @@ public class ImportSchemaTableTest {
       IOException error =
           assertThrows(
               IOException.class,
-              () -> ImportSchemaTable.forEachSqlStatement(input, statements::add));
+              () -> TableSqlStatementStream.forEachSqlStatement(input, false, statements::add));
       assertEquals(
           String.format(
               CliMessages.EXCEPTION_UNTERMINATED_QUOTE_ARG_AT_LINE_ARG_D26DE017,
@@ -79,7 +80,8 @@ public class ImportSchemaTableTest {
     StringReader input = new StringReader(complete + "; SELECT 'three''; four");
     List<String> statements = new ArrayList<>();
     assertThrows(
-        IOException.class, () -> ImportSchemaTable.forEachSqlStatement(input, statements::add));
+        IOException.class,
+        () -> TableSqlStatementStream.forEachSqlStatement(input, false, statements::add));
     assertEquals(List.of(complete), statements);
   }
 
@@ -99,7 +101,8 @@ public class ImportSchemaTableTest {
     StringReader input = new StringReader("/* paused;\nSELECT 1;");
     List<String> statements = new ArrayList<>();
     assertThrows(
-        IOException.class, () -> ImportSchemaTable.forEachSqlStatement(input, statements::add));
+        IOException.class,
+        () -> TableSqlStatementStream.forEachSqlStatement(input, false, statements::add));
     assertEquals(List.of(), statements);
   }
 
@@ -110,7 +113,8 @@ public class ImportSchemaTableTest {
     List<String> statements = new ArrayList<>();
     IOException error =
         assertThrows(
-            IOException.class, () -> ImportSchemaTable.forEachSqlStatement(input, statements::add));
+            IOException.class,
+            () -> TableSqlStatementStream.forEachSqlStatement(input, false, statements::add));
     assertEquals(
         String.format(
             CliMessages.EXCEPTION_UNTERMINATED_BLOCK_COMMENT_STARTING_AT_LINE_ARG_E08CEA95, 2),
@@ -122,22 +126,51 @@ public class ImportSchemaTableTest {
   public void testStatementsAcrossIntegerIndexLimit() throws IOException {
     String drop = "DROP TABLE t";
     String create = "CREATE TABLE t (v INT64 FIELD COMMENT 'intake; exhaust')";
-    class NearLimitStream extends ImportSchemaTable.SqlStatementStream {
+    class NearLimitStream extends TableSqlStatementStream {
       NearLimitStream() {
         super(new StringReader(drop + ";" + create));
         // Leave room for the first delimiter and lookahead, but not the second statement.
         currentCharIndex = Integer.MAX_VALUE - drop.length() - 8;
       }
+
+      void collect(List<String> result) throws IOException {
+        forEachStatement(false, result::add);
+      }
     }
 
     List<String> statements = new ArrayList<>();
-    new NearLimitStream().forEachStatement(statements::add);
+    new NearLimitStream().collect(statements);
     assertEquals(List.of(drop, create), statements);
+  }
+
+  @Test
+  public void testDataImportPreservesQuotedLineEndings() throws IOException {
+    String first = "insert into t(time,v) values(1,'first'';\r\nsecond\nthird')";
+    String next = "insert into t(time,v) values(2,'next')";
+    List<String> statements = new ArrayList<>();
+    TableSqlStatementStream.forEachSqlStatement(
+        new StringReader(first + ";\n" + next + "\r\n" + next), true, statements::add);
+    assertEquals(List.of(first, next, next), statements);
+  }
+
+  @Test
+  public void testDataImportStopsAtUnterminatedQuoteOrComment() {
+    String complete = "INSERT INTO t(time,v) VALUES (1,10)";
+    for (String opener : List.of("/*", "'", "\"", "`")) {
+      StringReader input =
+          new StringReader(
+              complete + "\n" + opener + "unfinished; INSERT INTO t(time,v) VALUES (2,20);");
+      List<String> statements = new ArrayList<>();
+      assertThrows(
+          IOException.class,
+          () -> TableSqlStatementStream.forEachSqlStatement(input, true, statements::add));
+      assertEquals(opener, List.of(complete), statements);
+    }
   }
 
   private List<String> splitStatements(String sql) throws IOException {
     List<String> statements = new ArrayList<>();
-    ImportSchemaTable.forEachSqlStatement(new StringReader(sql), statements::add);
+    TableSqlStatementStream.forEachSqlStatement(new StringReader(sql), false, statements::add);
     return statements;
   }
 }

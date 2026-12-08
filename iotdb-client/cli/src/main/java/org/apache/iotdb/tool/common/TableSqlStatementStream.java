@@ -1,0 +1,213 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+package org.apache.iotdb.tool.common;
+
+import org.apache.iotdb.cli.i18n.CliMessages;
+import org.apache.iotdb.db.relational.grammar.sql.RelationalSqlLexer;
+import org.apache.iotdb.isession.SessionConfig;
+
+import org.antlr.v4.runtime.CommonTokenFactory;
+import org.antlr.v4.runtime.Token;
+import org.antlr.v4.runtime.UnbufferedCharStream;
+
+import java.io.IOException;
+import java.io.Reader;
+import java.util.function.Consumer;
+
+public class TableSqlStatementStream extends UnbufferedCharStream {
+  // Each import worker's lexer stores one int per code point in its lookahead buffer.
+  private static final int MAX_DATA_LOOKAHEAD_CODE_POINTS =
+      SessionConfig.DEFAULT_MAX_FRAME_SIZE / Integer.BYTES;
+
+  private final int maxLookahead;
+  private int tokenLine;
+  // Reader.skip counts UTF-16 characters, whereas ANTLR indexes Unicode code points.
+  private long consumedChars;
+  private long retryOffset;
+
+  public static class IncompleteStatementException extends IOException {
+    private final long retryOffset;
+
+    private IncompleteStatementException(String message, long retryOffset) {
+      super(message);
+      this.retryOffset = retryOffset;
+    }
+
+    public long getRetryOffset() {
+      return retryOffset;
+    }
+  }
+
+  public static void forEachSqlStatement(
+      Reader reader, boolean lineDelimited, Consumer<String> consumer) throws IOException {
+    forEachSqlStatement(reader, lineDelimited, consumer, MAX_DATA_LOOKAHEAD_CODE_POINTS);
+  }
+
+  static void forEachSqlStatement(
+      Reader reader, boolean lineDelimited, Consumer<String> consumer, int maxLookahead)
+      throws IOException {
+    try {
+      new TableSqlStatementStream(reader, maxLookahead).forEachStatement(lineDelimited, consumer);
+    } catch (RuntimeException e) {
+      // UnbufferedCharStream wraps IOExceptions from the reader.
+      if (e.getCause() instanceof IOException) {
+        throw (IOException) e.getCause();
+      }
+      throw e;
+    }
+  }
+
+  protected TableSqlStatementStream(Reader reader) {
+    this(reader, MAX_DATA_LOOKAHEAD_CODE_POINTS);
+  }
+
+  private TableSqlStatementStream(Reader reader, int maxLookahead) {
+    super(reader);
+    this.maxLookahead = maxLookahead;
+  }
+
+  @Override
+  protected int nextChar() throws IOException {
+    // ANTLR keeps the current token in data[] while looking for its closing delimiter.
+    // Check before it reads and grows that buffer, including when matching falls back at EOF.
+    if (tokenLine != 0 && n >= maxLookahead) {
+      throw lookaheadLimitExceeded(tokenLine);
+    }
+    return super.nextChar();
+  }
+
+  private IOException lookaheadLimitExceeded(int line) {
+    return new IncompleteStatementException(
+        String.format(
+            CliMessages
+                .EXCEPTION_SQL_TOKEN_AT_LINE_ARG_EXCEEDS_THE_DATA_IMPORT_LOOKAHEAD_LIMIT_OF_ARG_CODE_POINTS_0BD288E0,
+            line,
+            maxLookahead),
+        retryOffset);
+  }
+
+  // Stop at the first line ending so the caller can deliver a completed statement immediately.
+  private boolean consumeDataWhitespace(RelationalSqlLexer lexer, StringBuilder sql)
+      throws IOException {
+    tokenLine = 0;
+    int beforeWhitespace = sql.length();
+    long start = consumedChars;
+    int next = LA(1);
+    while (next == ' ' || next == '\t') {
+      if (beforeWhitespace != 0 && consumedChars - start < maxLookahead) {
+        sql.append((char) next);
+      }
+      lexer.getInterpreter().consume(this);
+      consumedChars++;
+      currentCharIndex = 0;
+      next = LA(1);
+    }
+    if (next == '\r' || next == '\n') {
+      sql.setLength(beforeWhitespace);
+      lexer.getInterpreter().consume(this);
+      consumedChars++;
+      currentCharIndex = 0;
+      return true;
+    }
+    if (beforeWhitespace != 0 && consumedChars - start > maxLookahead) {
+      if (next != ';' && next != Token.EOF) {
+        throw lookaheadLimitExceeded(lexer.getLine());
+      }
+      // The data importer trims horizontal padding at the end of a statement.
+      sql.setLength(beforeWhitespace);
+    }
+    return false;
+  }
+
+  protected void forEachStatement(boolean lineDelimited, Consumer<String> consumer)
+      throws IOException {
+    RelationalSqlLexer lexer = new RelationalSqlLexer(this);
+    // Copy token text before the streaming lexer releases its input buffer.
+    lexer.setTokenFactory(new CommonTokenFactory(true));
+    StringBuilder sql = new StringBuilder();
+    boolean hasStatement = false;
+    while (true) {
+      int first = LA(1);
+      if (lineDelimited && (first == ' ' || first == '\t' || first == '\r' || first == '\n')) {
+        // The grammar combines consecutive blank lines into one WS token. Consume those without
+        // keeping a lexer mark over an arbitrarily long run of inter-statement padding.
+        if (consumeDataWhitespace(lexer, sql)) {
+          if (hasStatement) {
+            consumer.accept(sql.toString());
+          }
+          retryOffset = consumedChars;
+          sql.setLength(0);
+          hasStatement = false;
+        }
+        continue;
+      }
+      tokenLine = lineDelimited ? lexer.getLine() : 0;
+      Token token = lexer.nextToken();
+      if (lineDelimited && token.getType() != Token.EOF) {
+        consumedChars += token.getText().length();
+      }
+      // A closed block comment is a single token. A slash followed by '*' means EOF
+      // was reached without finding its closing delimiter.
+      if (token.getType() == RelationalSqlLexer.SLASH && LA(1) == '*') {
+        throw new IncompleteStatementException(
+            String.format(
+                CliMessages.EXCEPTION_UNTERMINATED_BLOCK_COMMENT_STARTING_AT_LINE_ARG_E08CEA95,
+                token.getLine()),
+            retryOffset);
+      }
+      boolean lineEnd =
+          lineDelimited
+              && token.getType() == RelationalSqlLexer.SIMPLE_COMMENT
+              && (token.getText().indexOf('\n') >= 0 || token.getText().indexOf('\r') >= 0);
+      if (lineEnd
+          || token.getType() == RelationalSqlLexer.SEMICOLON
+          || token.getType() == Token.EOF) {
+        if (hasStatement) {
+          if (lineEnd) {
+            sql.append(token.getText());
+          }
+          consumer.accept(sql.toString());
+        }
+        if (token.getType() == Token.EOF) {
+          return;
+        }
+        // nextToken() released its marks. Rebase ANTLR's int index but keep buffered lookahead.
+        currentCharIndex = 0;
+        retryOffset = consumedChars;
+        sql.setLength(0);
+        hasStatement = false;
+      } else {
+        String text = token.getText();
+        // A matched string or identifier includes both quotes in a single token.
+        if (token.getType() == RelationalSqlLexer.UNRECOGNIZED
+            && ("'".equals(text) || "\"".equals(text) || "`".equals(text))) {
+          throw new IncompleteStatementException(
+              String.format(
+                  CliMessages.EXCEPTION_UNTERMINATED_QUOTE_ARG_AT_LINE_ARG_D26DE017,
+                  text,
+                  token.getLine()),
+              retryOffset);
+        }
+        sql.append(text);
+        hasStatement |= token.getChannel() == Token.DEFAULT_CHANNEL;
+      }
+    }
+  }
+}

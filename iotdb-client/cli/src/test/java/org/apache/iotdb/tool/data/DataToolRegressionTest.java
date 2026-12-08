@@ -782,6 +782,70 @@ public class DataToolRegressionTest extends AbstractDataTool {
   }
 
   @Test
+  public void testTableSqlChecksDatabaseOnlyInInsertTarget() throws Exception {
+    database = "my\"db";
+    String unqualified = "insert into \"t\"(\"time\",\"v\") values(1,'into\nother.t')";
+    String qualified = "INSERT /* into other.t */ INTO \"MY\"\"DB\".\"t\"(time,v) values(2,'ok')";
+    String wrongDb = "insert into /* target */ other.t(time,v) values(3,'into mydb.t')";
+    Path source = directory.resolve("inserts.sql");
+    Files.writeString(source, unqualified + ";\n" + qualified + ";\n" + wrongDb + ";\n");
+    ITableSessionPool pool = mock(ITableSessionPool.class);
+    ITableSession session = mock(ITableSession.class);
+    when(pool.getSession()).thenReturn(session);
+    set(ImportDataTable.class, "sessionPool", pool);
+    ImportDataScanTool.putToQueue(source.toString());
+
+    assertFalse(AbstractImportData.init(new ImportDataTable()));
+    verify(session).executeNonQueryStatement(unqualified);
+    verify(session).executeNonQueryStatement(qualified);
+    verify(session, never()).executeNonQueryStatement(wrongDb);
+    assertEquals(wrongDb + "\n", Files.readString(directory.resolve("inserts.sql.failed")));
+  }
+
+  @Test
+  public void testTableSqlFailedFilePreservesUnsubmittedTail() throws Exception {
+    String rejected = "insert into t(time,v) values(1,'caf\u00e9')";
+    String accepted = "insert into t(time,v) values(2,'\uD83D\uDE80\r\nnext')";
+    String malformed = "insert into t(time,v) values(3,'\u672a\u5b8c";
+    String unsubmitted = "insert into t(time,v) values(4,44);";
+    String tail = malformed + "\r\n" + unsubmitted;
+    Path source = directory.resolve("partial.sql");
+    Files.writeString(source, rejected + ";\r\n" + accepted + "\r\n" + tail);
+    ITableSessionPool pool = mock(ITableSessionPool.class);
+    ITableSession session = mock(ITableSession.class);
+    when(pool.getSession()).thenReturn(session);
+    doThrow(new StatementExecutionException("rejected"))
+        .when(session)
+        .executeNonQueryStatement(rejected);
+    set(ImportDataTable.class, "sessionPool", pool);
+    ImportDataScanTool.putToQueue(source.toString());
+
+    assertFalse(AbstractImportData.init(new ImportDataTable()));
+    verify(session).executeNonQueryStatement(rejected);
+    verify(session).executeNonQueryStatement(accepted);
+    verify(session, times(2)).executeNonQueryStatement(anyString());
+    assertEquals(rejected + "\n" + tail, Files.readString(directory.resolve("partial.sql.failed")));
+  }
+
+  @Test
+  public void testTableSqlFirstParseFailureCreatesRetryFile() throws Exception {
+    Path source = directory.resolve("incomplete.sql");
+    String complete = "insert into t(time,v) values(1,1)";
+    String tail = "  /* unfinished;\r\ninsert into t(time,v) values(2,2)";
+    Files.writeString(source, complete + ";" + tail);
+    ITableSessionPool pool = mock(ITableSessionPool.class);
+    ITableSession session = mock(ITableSession.class);
+    when(pool.getSession()).thenReturn(session);
+    set(ImportDataTable.class, "sessionPool", pool);
+    ImportDataScanTool.putToQueue(source.toString());
+
+    assertFalse(AbstractImportData.init(new ImportDataTable()));
+    verify(session).executeNonQueryStatement(complete);
+    verify(session, times(1)).executeNonQueryStatement(anyString());
+    assertEquals(tail, Files.readString(directory.resolve("incomplete.sql.failed")));
+  }
+
+  @Test
   public void testRejectedFilesAreCountedOnceInBothModels() throws Exception {
     Path empty = directory.resolve("empty.csv");
     Path header = directory.resolve("invalid.csv");
