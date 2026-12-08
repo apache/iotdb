@@ -49,6 +49,56 @@ public abstract class IoTDBPredicateConversionTableIT extends IoTDBGroupByAllTab
       };
 
   @Test
+  public void testInListWithNullLiteral() {
+    String[] expectedHeader = {"time", "int32_col"};
+
+    // TC-1: int32_col IN (20, null)
+    // Logic: a NULL member never matches, but it does not turn a non-matching row into false
+    // either, so only the row that really holds 20 is returned.
+    tableResultSetEqualTest(
+        "SELECT time, int32_col FROM PredicateTestTable WHERE int32_col IN (20, null) ORDER BY time",
+        expectedHeader,
+        new String[] {"1970-01-01T00:00:00.001Z,20,"},
+        DATABASE_NAME);
+
+    // TC-2: int32_col NOT IN (20, null)
+    // Logic: every row is unknown instead of true, so nothing is returned.
+    tableResultSetEqualTest(
+        "SELECT time, int32_col FROM PredicateTestTable WHERE int32_col NOT IN (20, null)"
+            + " ORDER BY time",
+        expectedHeader,
+        new String[] {},
+        DATABASE_NAME);
+
+    // TC-3: the projection of a non-matching row is unknown (null), not false.
+    tableResultSetEqualTest(
+        "SELECT time, int32_col FROM PredicateTestTable"
+            + " WHERE (int32_col IN (20, null)) IS NOT NULL ORDER BY time",
+        expectedHeader,
+        new String[] {"1970-01-01T00:00:00.001Z,20,"},
+        DATABASE_NAME);
+
+    // TC-4: both the rows that do not match and the rows whose int32_col is null are unknown,
+    // while the row that really holds 20 makes NOT IN false instead of unknown.
+    tableResultSetEqualTest(
+        "SELECT time, int32_col FROM PredicateTestTable"
+            + " WHERE (int32_col NOT IN (20, null)) IS NULL ORDER BY time",
+        expectedHeader,
+        new String[] {
+          "1970-01-01T00:00:00.002Z,29,",
+          "1970-01-01T00:00:00.003Z,30,",
+          "1970-01-01T00:00:00.004Z,31,",
+          "1970-01-01T00:00:00.005Z,null,",
+          "1970-01-01T00:00:00.006Z,35,",
+          "1970-01-01T00:00:00.007Z,null,",
+          "1970-01-01T00:00:00.008Z,1000,",
+          "1970-01-01T00:00:00.009Z,-29,",
+          "1970-01-01T00:00:00.010Z,-30,"
+        },
+        DATABASE_NAME);
+  }
+
+  @Test
   public void testDoubleLiteralAndInt32Column() {
     // Common header definition
     String[] expectedHeader = {"time", "int32_col"};

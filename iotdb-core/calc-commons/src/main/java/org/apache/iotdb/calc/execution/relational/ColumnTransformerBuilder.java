@@ -1527,6 +1527,23 @@ public class ColumnTransformerBuilder
 
   private static InMultiColumnTransformer constructInColumnTransformer(
       Type childType, List<ColumnTransformer> valueColumnTransformerList, List<Literal> values) {
+    // A NULL member never matches a row, but it makes the predicate unknown rather than false
+    // for a non-matching row (`x IN (20, NULL)` is NULL when x is not 20), so it is kept out of
+    // the converted constants and only flagged on the transformer.
+    final boolean hasNullLiteral = values.stream().anyMatch(NullLiteral.class::isInstance);
+    final List<Literal> nonNullValues =
+        hasNullLiteral
+            ? values.stream()
+                .filter(value -> !(value instanceof NullLiteral))
+                .collect(Collectors.toList())
+            : values;
+    final InMultiColumnTransformer transformer =
+        createInColumnTransformer(childType, valueColumnTransformerList, nonNullValues);
+    return hasNullLiteral ? transformer.withNullLiteral() : transformer;
+  }
+
+  private static InMultiColumnTransformer createInColumnTransformer(
+      Type childType, List<ColumnTransformer> valueColumnTransformerList, List<Literal> values) {
     try {
       return TypeServices.IN_MULTI_COLUMN_TRANSFORMER_SERVICE
           .call(childType)
