@@ -1,32 +1,9 @@
 name: Cluster IT - 1C1D1A
 
 on:
-  push:
-    branches:
-      - master
-      - 'rel/*'
-      - 'rc/*'
-    paths-ignore:
-      - 'docs/**'
-      - 'site/**'
-      - 'iotdb-client/client-cpp/**'
-      - '.github/workflows/client-cpp-package.yml'
-      - '.github/scripts/package-client-cpp-*.sh'
-      - '.github/workflows/multi-language-client.yml'
-  pull_request:
-    branches:
-      - master
-      - 'rel/*'
-      - 'rc/*'
-      - 'force_ci/**'
-    paths-ignore:
-      - 'docs/**'
-      - 'site/**'
-      - 'iotdb-client/client-cpp/**'
-      - '.github/workflows/client-cpp-package.yml'
-      - '.github/scripts/package-client-cpp-*.sh'
-      - '.github/workflows/multi-language-client.yml'
-  # allow manually run the action:
+  schedule:
+    # Run at UTC 19:00 every day (CST 03:00 AM)
+    - cron: "0 19 * * *"
   workflow_dispatch:
 
 concurrency:
