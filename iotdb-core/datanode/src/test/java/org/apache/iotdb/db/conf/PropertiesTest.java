@@ -71,6 +71,53 @@ public class PropertiesTest {
     }
   }
 
+  /** The pre-allocation switch and EWMA weight default on and are hot reloadable. */
+  @Test
+  public void testTVListBlockPreallocationConfiguration() throws Exception {
+    final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
+    final boolean originalValue = descriptor.getConfig().isEnableTVListBlockPreallocation();
+    final double originalWeight = descriptor.getConfig().getTvListPreallocationEwmaWeight();
+    final TrimProperties properties = new TrimProperties();
+
+    try {
+      Assert.assertTrue(new IoTDBConfig().isEnableTVListBlockPreallocation());
+      Assert.assertEquals(0.25d, new IoTDBConfig().getTvListPreallocationEwmaWeight(), 1e-9);
+      Assert.assertEquals(
+          "true",
+          ConfigurationFileUtils.getConfigurationDefaultValue("enable_tvlist_block_preallocation"));
+      Assert.assertEquals(
+          "0.25",
+          ConfigurationFileUtils.getConfigurationDefaultValue("tvlist_preallocation_ewma_weight"));
+
+      properties.setProperty("enable_tvlist_block_preallocation", "false");
+      properties.setProperty("tvlist_preallocation_ewma_weight", "0.5");
+      descriptor.loadProperties(properties);
+      Assert.assertFalse(descriptor.getConfig().isEnableTVListBlockPreallocation());
+      Assert.assertEquals(0.5d, descriptor.getConfig().getTvListPreallocationEwmaWeight(), 1e-9);
+
+      properties.setProperty("enable_tvlist_block_preallocation", "true");
+      properties.setProperty("tvlist_preallocation_ewma_weight", "0.1");
+      descriptor.loadHotModifiedProps(properties);
+      Assert.assertTrue(descriptor.getConfig().isEnableTVListBlockPreallocation());
+      Assert.assertEquals(0.1d, descriptor.getConfig().getTvListPreallocationEwmaWeight(), 1e-9);
+
+      // Out-of-range weights are ignored, the previous value stays.
+      properties.setProperty("tvlist_preallocation_ewma_weight", "1.5");
+      descriptor.loadHotModifiedProps(properties);
+      Assert.assertEquals(0.1d, descriptor.getConfig().getTvListPreallocationEwmaWeight(), 1e-9);
+
+      // Removing the keys from the file restores the template defaults on hot reload.
+      properties.remove("enable_tvlist_block_preallocation");
+      properties.remove("tvlist_preallocation_ewma_weight");
+      descriptor.loadHotModifiedProps(properties);
+      Assert.assertTrue(descriptor.getConfig().isEnableTVListBlockPreallocation());
+      Assert.assertEquals(0.25d, descriptor.getConfig().getTvListPreallocationEwmaWeight(), 1e-9);
+    } finally {
+      descriptor.getConfig().setEnableTVListBlockPreallocation(originalValue);
+      descriptor.getConfig().setTvListPreallocationEwmaWeight(originalWeight);
+    }
+  }
+
   /**
    * The memory budget of a parser and the tablet estimate cap of a pipe are hot reloadable: a
    * running parse reads them at the beginning of every chunk group, so a change applies to the next
