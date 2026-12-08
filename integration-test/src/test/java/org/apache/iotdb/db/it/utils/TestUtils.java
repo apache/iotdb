@@ -39,6 +39,7 @@ import org.apache.iotdb.it.env.cluster.env.AbstractEnv;
 import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.itbase.env.BaseEnv;
 import org.apache.iotdb.itbase.exception.InconsistentDataException;
+import org.apache.iotdb.itbase.exception.ParallelRequestTimeoutException;
 import org.apache.iotdb.itbase.runtime.ClusterTestConnection;
 import org.apache.iotdb.itbase.runtime.ClusterTestResultSet;
 import org.apache.iotdb.rpc.IoTDBConnectionException;
@@ -97,7 +98,7 @@ public class TestUtils {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(TestUtils.class);
   private static final int MAX_RESULT_SET_DIFF_ROWS = 20;
-  private static final int DATABASE_QUERY_TIMEOUT_SECONDS = 5;
+  private static final int DATABASE_RETRY_TIMEOUT_SECONDS = 60;
   // Retry promptly while asynchronous data becomes visible, without continuously querying.
   private static final long DATA_ASSERTION_POLL_INTERVAL_MILLIS = 100;
 
@@ -1304,8 +1305,8 @@ public class TestUtils {
               .pollInSameThread()
               .pollDelay(0L, TimeUnit.MILLISECONDS)
               .pollInterval(100L, TimeUnit.MILLISECONDS)
-              .atMost(60L, TimeUnit.SECONDS)
-              .ignoreExceptionsMatching(e -> e instanceof InconsistentDataException)
+              .atMost(DATABASE_RETRY_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+              .ignoreExceptionsMatching(TestUtils::isRetryableDatabaseReadFailure)
               .until(
                   () -> {
                     databases.clear();
@@ -1345,11 +1346,18 @@ public class TestUtils {
               .pollInSameThread()
               .pollDelay(0L, TimeUnit.MILLISECONDS)
               .pollInterval(100L, TimeUnit.MILLISECONDS)
-              .atMost(60L, TimeUnit.SECONDS)
-              .ignoreExceptionsMatching(e -> e instanceof InconsistentDataException)
+              .atMost(DATABASE_RETRY_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+              .ignoreExceptionsMatching(TestUtils::isRetryableDatabaseReadFailure)
               .until(() -> Collections.disjoint(readDatabases(statement), databases));
           return null;
         });
+  }
+
+  private static boolean isRetryableDatabaseReadFailure(final Throwable failure) {
+    // The query is fixed; cluster fan-out wraps transient per-node failures as SQLException.
+    return failure instanceof SQLException
+        || failure instanceof InconsistentDataException
+        || failure instanceof ParallelRequestTimeoutException;
   }
 
   private static <T> T withDatabaseQueryTimeout(
@@ -1357,8 +1365,8 @@ public class TestUtils {
     final int originalQueryTimeout = statement.getQueryTimeout();
     final int boundedQueryTimeout =
         originalQueryTimeout > 0
-            ? Math.min(originalQueryTimeout, DATABASE_QUERY_TIMEOUT_SECONDS)
-            : DATABASE_QUERY_TIMEOUT_SECONDS;
+            ? Math.min(originalQueryTimeout, DATABASE_RETRY_TIMEOUT_SECONDS)
+            : DATABASE_RETRY_TIMEOUT_SECONDS;
     Throwable operationFailure = null;
     try {
       statement.setQueryTimeout(boundedQueryTimeout);

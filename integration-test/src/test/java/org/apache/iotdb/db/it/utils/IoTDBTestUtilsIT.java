@@ -27,6 +27,7 @@ import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.itbase.env.BaseEnv;
+import org.apache.iotdb.itbase.exception.ParallelRequestTimeoutException;
 
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
@@ -37,6 +38,7 @@ import org.junit.runner.RunWith;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collections;
@@ -94,6 +96,86 @@ public class IoTDBTestUtilsIT {
                 "DELETE DATABASE " + TestUtils.quoteTreeDatabasePath("root.select"),
                 TestUtils.DEFAULT_ZONE_ID)
             instanceof DeleteDatabaseStatement);
+  }
+
+  @Test
+  public void testShowDatabasesWithRetryRetriesSqlException() throws SQLException {
+    final AtomicInteger queryCount = new AtomicInteger();
+    final AtomicInteger queryTimeout = new AtomicInteger(120);
+    final AtomicInteger lastQueryTimeout = new AtomicInteger();
+    final Statement statement =
+        statementWithTransientDatabaseReadFailure(
+            new SQLException("Transient fan-out failure"),
+            queryCount,
+            queryTimeout,
+            lastQueryTimeout);
+
+    assertTrue(TestUtils.showDatabasesWithRetry(statement).isEmpty());
+
+    assertEquals(2, queryCount.get());
+    assertEquals(60, lastQueryTimeout.get());
+    assertEquals(120, queryTimeout.get());
+  }
+
+  @Test
+  public void testWaitForDatabasesAbsentRetriesParallelRequestTimeout() throws SQLException {
+    final AtomicInteger queryCount = new AtomicInteger();
+    final AtomicInteger queryTimeout = new AtomicInteger(120);
+    final AtomicInteger lastQueryTimeout = new AtomicInteger();
+    final Statement statement =
+        statementWithTransientDatabaseReadFailure(
+            new ParallelRequestTimeoutException("Transient fan-out timeout", null),
+            queryCount,
+            queryTimeout,
+            lastQueryTimeout);
+
+    TestUtils.waitForDatabasesAbsent(statement, Collections.singletonList("root.test"));
+
+    assertEquals(2, queryCount.get());
+    assertEquals(60, lastQueryTimeout.get());
+    assertEquals(120, queryTimeout.get());
+  }
+
+  private Statement statementWithTransientDatabaseReadFailure(
+      final Exception failure,
+      final AtomicInteger queryCount,
+      final AtomicInteger queryTimeout,
+      final AtomicInteger lastQueryTimeout) {
+    final ResultSet emptyResultSet =
+        (ResultSet)
+            Proxy.newProxyInstance(
+                ResultSet.class.getClassLoader(),
+                new Class<?>[] {ResultSet.class},
+                (proxy, method, args) -> {
+                  if ("next".equals(method.getName())) {
+                    return false;
+                  }
+                  if ("close".equals(method.getName())) {
+                    return null;
+                  }
+                  throw new UnsupportedOperationException(method.getName());
+                });
+    return (Statement)
+        Proxy.newProxyInstance(
+            Statement.class.getClassLoader(),
+            new Class<?>[] {Statement.class},
+            (proxy, method, args) -> {
+              switch (method.getName()) {
+                case "getQueryTimeout":
+                  return queryTimeout.get();
+                case "setQueryTimeout":
+                  queryTimeout.set((Integer) args[0]);
+                  return null;
+                case "executeQuery":
+                  lastQueryTimeout.set(queryTimeout.get());
+                  if (queryCount.getAndIncrement() == 0) {
+                    throw failure;
+                  }
+                  return emptyResultSet;
+                default:
+                  throw new UnsupportedOperationException(method.getName());
+              }
+            });
   }
 
   @Test
