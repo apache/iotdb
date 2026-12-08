@@ -228,6 +228,8 @@ public class ProcedureManager {
   private static final CommonConfig COMMON_CONFIG = CommonDescriptor.getInstance().getConfig();
 
   public static final long PROCEDURE_WAIT_TIME_OUT = COMMON_CONFIG.getDnConnectionTimeoutInMS();
+  // Leave time for the DataNode to receive the timeout status before its ConfigNode RPC times out.
+  private static final long PIPE_PROCEDURE_WAIT_TIME_OUT = PROCEDURE_WAIT_TIME_OUT * 2 / 3;
   public static final int PROCEDURE_WAIT_RETRY_TIMEOUT = 10;
   private static final String PROCEDURE_TIMEOUT_MESSAGE =
       ManagerMessages
@@ -1806,7 +1808,7 @@ public class ProcedureManager {
     try {
       final CreatePipeProcedureV2 procedure = new CreatePipeProcedureV2(req);
       executor.submitProcedure(procedure);
-      final TSStatus status = waitingProcedureFinished(procedure, PROCEDURE_WAIT_TIME_OUT << 1);
+      final TSStatus status = waitingProcedureFinished(procedure, PIPE_PROCEDURE_WAIT_TIME_OUT);
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
         return status;
       } else {
@@ -1822,7 +1824,7 @@ public class ProcedureManager {
     try {
       final AlterPipeProcedureV2 procedure = new AlterPipeProcedureV2(req);
       executor.submitProcedure(procedure);
-      final TSStatus status = waitingProcedureFinished(procedure, PROCEDURE_WAIT_TIME_OUT << 1);
+      final TSStatus status = waitingProcedureFinished(procedure, PIPE_PROCEDURE_WAIT_TIME_OUT);
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
         return status;
       } else {
@@ -1853,7 +1855,7 @@ public class ProcedureManager {
     try {
       StartPipeProcedureV2 procedure = new StartPipeProcedureV2(pipeName, isTableModel);
       executor.submitProcedure(procedure);
-      TSStatus status = waitingProcedureFinished(procedure);
+      TSStatus status = waitingProcedureFinished(procedure, PIPE_PROCEDURE_WAIT_TIME_OUT);
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
         return status;
       } else {
@@ -1884,7 +1886,7 @@ public class ProcedureManager {
     try {
       StopPipeProcedureV2 procedure = new StopPipeProcedureV2(pipeName, isTableModel);
       executor.submitProcedure(procedure);
-      TSStatus status = waitingProcedureFinished(procedure);
+      TSStatus status = waitingProcedureFinished(procedure, PIPE_PROCEDURE_WAIT_TIME_OUT);
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
         return status;
       } else {
@@ -1931,7 +1933,7 @@ public class ProcedureManager {
     try {
       final DropPipeProcedureV2 procedure = new DropPipeProcedureV2(pipeName, isTableModel);
       executor.submitProcedure(procedure);
-      final TSStatus status = waitingProcedureFinished(procedure, PROCEDURE_WAIT_TIME_OUT << 1);
+      final TSStatus status = waitingProcedureFinished(procedure, PIPE_PROCEDURE_WAIT_TIME_OUT);
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
         return status;
       } else {

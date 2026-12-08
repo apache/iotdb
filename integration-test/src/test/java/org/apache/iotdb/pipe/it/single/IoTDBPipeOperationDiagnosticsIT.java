@@ -49,6 +49,9 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -109,8 +112,7 @@ public class IoTDBPipeOperationDiagnosticsIT {
       awaitPipeLeaderChange(configNode, PIPE_NAME);
       try (final SyncConfigNodeIServiceClient client = getLeaderClient()) {
         final int acceptedConnectionCountBeforeDrop = ignored.getAcceptedConnectionCount();
-        final TSStatus dropStatus = client.dropPipe(PIPE_NAME);
-        assertDropTimeout(dropStatus, unavailableDataNodeId);
+        assertDropTimeoutThroughDataNode(PIPE_NAME, unavailableDataNodeId);
         Assert.assertTrue(ignored.getAcceptedConnectionCount() > acceptedConnectionCountBeforeDrop);
         assertPipeState(client, PIPE_NAME, "PRE_DELETE");
 
@@ -247,12 +249,35 @@ public class IoTDBPipeOperationDiagnosticsIT {
 
   private static void assertDropTimeout(final TSStatus status, final int unavailableDataNodeId) {
     Assert.assertEquals(TSStatusCode.PIPE_ERROR.getStatusCode(), status.getCode());
-    Assert.assertNotNull(status.getMessage());
-    Assert.assertTrue(status.getMessage(), status.getMessage().contains("DROP_PIPE"));
-    Assert.assertTrue(status.getMessage(), status.getMessage().contains("procedureId="));
-    Assert.assertTrue(status.getMessage(), status.getMessage().contains("OPERATE_ON_DATA_NODES"));
-    Assert.assertTrue(
-        status.getMessage(), status.getMessage().contains(String.valueOf(unavailableDataNodeId)));
+    assertDropTimeoutMessage(status.getMessage(), unavailableDataNodeId);
+  }
+
+  private static void assertDropTimeoutThroughDataNode(
+      final String pipeName, final int unavailableDataNodeId) throws Exception {
+    try (final Connection connection =
+            EnvFactory.getEnv().getConnection(EnvFactory.getEnv().getDataNodeWrapper(0));
+        final Statement statement = connection.createStatement()) {
+      statement.execute("DROP PIPE " + pipeName);
+      Assert.fail("Expected DROP PIPE to return a timeout diagnostic.");
+    } catch (final SQLException e) {
+      Assert.assertEquals(TSStatusCode.PIPE_ERROR.getStatusCode(), e.getErrorCode());
+      assertDropTimeoutMessage(e.getMessage(), unavailableDataNodeId);
+    }
+  }
+
+  private static void assertDropTimeoutMessage(
+      final String message, final int unavailableDataNodeId) {
+    final String timeoutMessageTemplate =
+        ProcedureMessages
+            .MESSAGE_PIPE_OPERATION_ARG_TIMED_OUT_PROCEDUREID_ARG_STUCK_AT_ARG_REASON_ARG_THE_PROCEDURE_IS_STILL_RUNNING_7EEAC50E;
+    final String stillRunningSuffix =
+        timeoutMessageTemplate.substring(timeoutMessageTemplate.lastIndexOf("%s") + 2);
+    Assert.assertNotNull(message);
+    Assert.assertTrue(message, message.contains("DROP_PIPE"));
+    Assert.assertTrue(message, message.contains("procedureId="));
+    Assert.assertTrue(message, message.contains("OPERATE_ON_DATA_NODES"));
+    Assert.assertTrue(message, message.endsWith(stillRunningSuffix));
+    Assert.assertTrue(message, message.contains(String.valueOf(unavailableDataNodeId)));
   }
 
   private static void assertPipeBeingDropped(final TSStatus status, final String expectedMessage) {
