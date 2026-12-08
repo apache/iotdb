@@ -666,6 +666,7 @@ public class IoTDBPipeSourceIT extends AbstractPipeTreeModelSharedClusterIT {
     final DataNodeWrapper receiverDataNode = receiverEnv.getDataNodeWrapper(0);
     final String database = "root.pipe_skip_on_failed_close";
     final String pipeName = "pipe_skip_on_failed_close";
+    final String selectSql = "select s1 as s1 from " + database + ".d1";
 
     TestUtils.executeNonQueries(
         senderEnv,
@@ -718,10 +719,7 @@ public class IoTDBPipeSourceIT extends AbstractPipeTreeModelSharedClusterIT {
       Assert.assertTrue(pipeInfo.getPipeExtractor().contains("source.skip-on-failed-close=true"));
 
       TestUtils.assertDataEventuallyOnEnv(
-          receiverEnv,
-          "select * from " + database + ".d1",
-          "Time,s1,",
-          Collections.singleton("1,10,"));
+          receiverEnv, selectSql, "Time,s1,", Collections.singleton("1,10,"));
 
       TestUtils.executeNonQueries(
           senderEnv,
@@ -729,10 +727,7 @@ public class IoTDBPipeSourceIT extends AbstractPipeTreeModelSharedClusterIT {
           null);
 
       TestUtils.assertDataEventuallyOnEnv(
-          receiverEnv,
-          "select * from " + database + ".d1",
-          "Time,s1,",
-          new HashSet<>(Arrays.asList("1,10,", "2,20,")));
+          receiverEnv, selectSql, "Time,s1,", new HashSet<>(Arrays.asList("1,10,", "2,20,")));
     }
   }
 
