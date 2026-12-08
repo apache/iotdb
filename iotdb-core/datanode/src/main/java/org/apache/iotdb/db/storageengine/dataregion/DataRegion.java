@@ -4101,6 +4101,23 @@ public class DataRegion implements IDataRegionForQuery {
       ModEntry deletion,
       SchemaDeletionModProgress progress)
       throws IOException {
+    final boolean directDeletionAllowed = tsFileManager.tryLockForDirectTsFileDeletion();
+    try {
+      deleteDataInSealedFilesWithDirectDeletionPermission(
+          sealedTsFiles, deletion, progress, directDeletionAllowed);
+    } finally {
+      if (directDeletionAllowed) {
+        tsFileManager.unlockForDirectTsFileDeletion();
+      }
+    }
+  }
+
+  private void deleteDataInSealedFilesWithDirectDeletionPermission(
+      Collection<TsFileResource> sealedTsFiles,
+      ModEntry deletion,
+      SchemaDeletionModProgress progress,
+      boolean directDeletionAllowed)
+      throws IOException {
     Set<ModificationFile> involvedModificationFiles = new HashSet<>();
     List<TsFileResource> deletedByMods = new ArrayList<>();
     List<TsFileResource> deletedByFiles = new ArrayList<>();
@@ -4195,7 +4212,8 @@ public class DataRegion implements IDataRegionForQuery {
             }
           }
           if (matchSize == devicesInFile.size()) {
-            if (sealedTsFile.transformStatus(TsFileResourceStatus.DELETED)) {
+            if (directDeletionAllowed
+                && sealedTsFile.transformStatus(TsFileResourceStatus.DELETED)) {
               deletedByFiles.add(sealedTsFile);
             } else {
               deletedByMods.add(sealedTsFile);
@@ -4306,9 +4324,27 @@ public class DataRegion implements IDataRegionForQuery {
       ModEntry modEntry,
       SchemaDeletionModProgress progress)
       throws IOException {
+    final boolean directDeletionAllowed = tsFileManager.tryLockForDirectTsFileDeletion();
+    try {
+      deleteDataDirectlyInFileWithDirectDeletionPermission(
+          tsfileResourceList, modEntry, progress, directDeletionAllowed);
+    } finally {
+      if (directDeletionAllowed) {
+        tsFileManager.unlockForDirectTsFileDeletion();
+      }
+    }
+  }
+
+  private void deleteDataDirectlyInFileWithDirectDeletionPermission(
+      List<TsFileResource> tsfileResourceList,
+      ModEntry modEntry,
+      SchemaDeletionModProgress progress,
+      boolean directDeletionAllowed)
+      throws IOException {
     List<TsFileResource> deletedByMods = new ArrayList<>();
     List<TsFileResource> deletedByFiles = new ArrayList<>();
-    separateTsFileToDelete(modEntry, tsfileResourceList, deletedByMods, deletedByFiles);
+    separateTsFileToDelete(
+        modEntry, tsfileResourceList, deletedByMods, deletedByFiles, directDeletionAllowed);
 
     // can be deleted by mods.
     Set<ModificationFile> involvedModificationFiles = new HashSet<>();
@@ -4354,7 +4390,8 @@ public class DataRegion implements IDataRegionForQuery {
       ModEntry modEntry,
       List<TsFileResource> tsFileResourceList,
       List<TsFileResource> deletedByMods,
-      List<TsFileResource> deletedByFiles) {
+      List<TsFileResource> deletedByFiles,
+      boolean directDeletionAllowed) {
     long startTime = modEntry.getStartTime();
     long endTime = modEntry.getEndTime();
     for (TsFileResource file : tsFileResourceList) {
@@ -4365,6 +4402,7 @@ public class DataRegion implements IDataRegionForQuery {
         if (startTime <= fileStartTime
             && endTime >= fileEndTime
             && file.isClosed()
+            && directDeletionAllowed
             && file.transformStatus(TsFileResourceStatus.DELETED)) {
           deletedByFiles.add(file);
         } else {

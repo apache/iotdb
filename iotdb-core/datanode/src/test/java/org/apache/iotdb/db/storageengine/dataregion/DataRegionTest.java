@@ -2570,6 +2570,34 @@ public class DataRegionTest {
   // of the given time range.
 
   @Test
+  public void testDeleteDataDirectlyWritesModsDuringHistoricalExtraction() throws Exception {
+    for (int timestamp = 100; timestamp < 110; timestamp++) {
+      TSRecord record = new TSRecord(deviceId, timestamp);
+      record.addTuple(
+          DataPoint.getDataPoint(TSDataType.INT32, measurementId, String.valueOf(timestamp)));
+      dataRegion.insert(buildInsertRowNodeByTSRecord(record));
+    }
+    dataRegion.syncCloseAllWorkingTsFileProcessors();
+
+    final TsFileResource resource = dataRegion.getTsFileManager().getTsFileList(true).get(0);
+    final MeasurementPath path = new MeasurementPath("root.vehicle.d0.**");
+    final DeleteDataNode deleteDataNode =
+        new DeleteDataNode(
+            new PlanNodeId("historical-extraction"), Collections.singletonList(path), 100, 109);
+    deleteDataNode.setSearchIndex(0);
+
+    dataRegion.getTsFileManager().lockForHistoricalTsFileExtraction();
+    try {
+      dataRegion.deleteDataDirectly(path, deleteDataNode);
+    } finally {
+      dataRegion.getTsFileManager().unlockForHistoricalTsFileExtraction();
+    }
+
+    assertTrue(resource.getTsFile().exists());
+    assertTrue(resource.anyModFileExists());
+  }
+
+  @Test
   public void testDeleteDataDirectlySeqWriteModsOrDeleteFiles()
       throws IllegalPathException, WriteProcessException, IOException {
     for (int j = 100; j < 200; j++) {
