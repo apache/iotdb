@@ -20,6 +20,7 @@
 package org.apache.iotdb.pipe.it.manual;
 
 import org.apache.iotdb.consensus.ConsensusFactory;
+import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.it.env.MultiEnvFactory;
 import org.apache.iotdb.itbase.env.BaseEnv;
 
@@ -35,8 +36,8 @@ abstract class AbstractPipeDualManualIT {
 
   protected Map<String, String> withRootSourceAuthentication(
       final Map<String, String> sourceAttributes) {
-    sourceAttributes.put("source.user", "root");
-    sourceAttributes.put("source.password", "root");
+    sourceAttributes.put("source.user", SessionConfig.DEFAULT_USER);
+    sourceAttributes.put("source.password", SessionConfig.DEFAULT_PASSWORD);
     return sourceAttributes;
   }
 

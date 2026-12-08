@@ -25,6 +25,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.db.it.utils.TestUtils;
 import org.apache.iotdb.db.queryengine.common.header.ColumnHeaderConstant;
+import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.it.env.MultiEnvFactory;
 import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
@@ -97,6 +98,74 @@ public class IoTDBPipePermissionIT extends AbstractPipeDualManualIT {
   @Test
   public void testWithAsyncConnector() throws Exception {
     testWithConnector("iotdb-thrift-async-connector");
+  }
+
+  @Test
+  public void testSourcePermissionIsEnforced() throws Exception {
+    final String database = "root.pipe_source_permission";
+    final String device = database + ".d1";
+    final String timeseries = device + ".s1";
+    final String sourceUser = "pipe_reader";
+    final String sourcePassword = "Pipe!Test2024";
+
+    TestUtils.executeNonQueries(
+        senderEnv,
+        Arrays.asList(
+            "create user " + sourceUser + " '" + sourcePassword + "'",
+            "create database " + database,
+            "create timeseries " + timeseries + " with datatype=INT32,encoding=RLE",
+            "insert into " + device + "(time,s1) values (1,1)"),
+        null);
+    TestUtils.executeNonQueries(
+        receiverEnv,
+        Arrays.asList(
+            "create database " + database,
+            "create timeseries " + timeseries + " with datatype=INT32,encoding=RLE"),
+        null);
+    TestUtils.executeNonQuery(senderEnv, "flush", null);
+
+    final DataNodeWrapper receiverDataNode = receiverEnv.getDataNodeWrapper(0);
+    final Map<String, String> extractorAttributes = new HashMap<>();
+    extractorAttributes.put("source.path", timeseries);
+    extractorAttributes.put("source.user", sourceUser);
+    extractorAttributes.put("source.password", sourcePassword);
+
+    final Map<String, String> processorAttributes = new HashMap<>();
+    final Map<String, String> connectorAttributes = new HashMap<>();
+    connectorAttributes.put("connector", "iotdb-thrift-connector");
+    connectorAttributes.put("connector.ip", receiverDataNode.getIp());
+    connectorAttributes.put("connector.port", Integer.toString(receiverDataNode.getPort()));
+    connectorAttributes.put("connector.username", SessionConfig.DEFAULT_USER);
+    connectorAttributes.put("connector.password", SessionConfig.DEFAULT_PASSWORD);
+
+    try (final SyncConfigNodeIServiceClient client =
+        (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
+      final TSStatus createStatus =
+          client.createPipe(
+              new TCreatePipeReq("sourcePermissionPipe", connectorAttributes)
+                  .setExtractorAttributes(extractorAttributes)
+                  .setProcessorAttributes(processorAttributes));
+      Assert.assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), createStatus.getCode());
+      Assert.assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          client.startPipe("sourcePermissionPipe").getCode());
+    }
+
+    TestUtils.assertDataAlwaysOnEnv(
+        receiverEnv,
+        "select count(s1) from " + device,
+        "count(" + timeseries + "),",
+        Collections.singleton("0,"));
+
+    TestUtils.executeNonQuery(
+        senderEnv, "grant READ on " + database + ".** to user " + sourceUser, null);
+    TestUtils.executeNonQuery(senderEnv, "insert into " + device + "(time,s1) values (2,2)", null);
+    TestUtils.executeNonQuery(senderEnv, "start pipe sourcePermissionPipe", null);
+    TestUtils.assertDataEventuallyOnEnv(
+        receiverEnv,
+        "select count(s1) from " + device,
+        "count(" + timeseries + "),",
+        Collections.singleton("1,"));
   }
 
   private void testWithConnector(final String connector) throws Exception {
