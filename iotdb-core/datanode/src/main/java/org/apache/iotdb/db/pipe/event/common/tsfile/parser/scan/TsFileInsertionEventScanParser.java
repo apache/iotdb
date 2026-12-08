@@ -124,8 +124,12 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private final TabletStringInternPool tabletStringInternPool = new TabletStringInternPool();
   private Exception deferredException;
   private final List<ModsOperationUtil.ModsInfo> modsInfos = new ArrayList<>();
-  // Cached time chunk
+  // Cached time chunk. Slots of chunks that no value column still references are nulled so the
+  // chunk bytes can be collected before the chunk group ends.
   private final List<Chunk> timeChunkList = new ArrayList<>();
+
+  /** Time chunk held by the aligned reader that is currently parsing, or -1. */
+  private int heldTimeChunkIndex = -1;
 
   private final Map<String, Integer> measurementIndexMap = new HashMap<>();
   private final List<PendingAlignedChunkGroup> pendingAlignedChunkGroups = new ArrayList<>();
@@ -616,9 +620,11 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   }
 
   /**
-   * Loads the next page of the reader that has a row in the time range, after reserving the memory
-   * of the page. The reservation happens before the page is decompressed and consumes nothing, so a
-   * parser that has to yield its memory can retry the same page.
+   * Loads the next page that has a row in the time range, then reserves the memory of the page that
+   * was actually decoded. {@code loadNextPage()} may skip out-of-range or fully deleted pages and
+   * decompress a later one, so the reservation uses that page. If the reservation runs out of
+   * memory, the page stays loaded and {@code pageMemoryReserved} stays false; the retry of {@code
+   * getNextTablet()} reserves the same page before filling it.
    *
    * @return whether a page with a row in the range was loaded
    */
@@ -987,10 +993,14 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         modsInfos.clear();
         modsInfos.addAll(pendingAlignedChunkGroup.modsInfos);
         reader = nextReader;
+        heldTimeChunkIndex = pendingAlignedChunkGroup.timeChunkIndex;
         currentIsAligned = true;
         if (marker != Byte.MIN_VALUE) {
           lastMarker = marker;
         }
+        // The reader keeps its own view of this time chunk. Earlier time chunks that no pending
+        // value column will ask for can be dropped now.
+        releaseUnreferencedTimeChunks();
         return true;
       }
     } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
@@ -1163,7 +1173,9 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   }
 
   private void validateAlignedValueChunkTimeIndex(final int timeChunkIndex) throws IOException {
-    if (timeChunkIndex < 0 || timeChunkIndex >= timeChunkList.size()) {
+    if (timeChunkIndex < 0
+        || timeChunkIndex >= timeChunkList.size()
+        || timeChunkList.get(timeChunkIndex) == null) {
       throw new IOException(
           String.format(
               DataNodePipeMessages
@@ -1185,12 +1197,57 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     if (cachedAlignedValueChunk != null) {
       cachedAlignedValueChunk.chunk.close();
     }
-    timeChunkList.forEach(Chunk::close);
+    for (final Chunk chunk : timeChunkList) {
+      if (chunk != null) {
+        chunk.close();
+      }
+    }
     pendingAlignedChunkGroups.clear();
     pendingAlignedChunkSize = 0;
     cachedAlignedValueChunk = null;
     timeChunkList.clear();
+    heldTimeChunkIndex = -1;
     measurementIndexMap.clear();
+  }
+
+  /**
+   * Drops time chunks that no remaining value column of this chunk group will read. A value column
+   * is matched to a time chunk by how many chunks of that measurement have already been seen, so
+   * once every measurement has moved past a time chunk the bytes of that chunk are no longer
+   * reachable. The match is only known after the second time chunk starts: until then a measurement
+   * that has not appeared yet still asks for the first time chunk.
+   */
+  private void releaseUnreferencedTimeChunks() {
+    int keepFrom = Integer.MAX_VALUE;
+    if (heldTimeChunkIndex >= 0) {
+      keepFrom = heldTimeChunkIndex;
+    }
+    for (final PendingAlignedChunkGroup group : pendingAlignedChunkGroups) {
+      keepFrom = Math.min(keepFrom, group.timeChunkIndex);
+    }
+    if (cachedAlignedValueChunk != null) {
+      keepFrom = Math.min(keepFrom, cachedAlignedValueChunk.timeChunkIndex);
+    }
+
+    int minSeen = Integer.MAX_VALUE;
+    int maxSeen = -1;
+    for (final int seen : measurementIndexMap.values()) {
+      minSeen = Math.min(minSeen, seen);
+      maxSeen = Math.max(maxSeen, seen);
+    }
+    if (maxSeen >= 1) {
+      keepFrom = Math.min(keepFrom, minSeen + 1);
+    }
+    if (keepFrom == Integer.MAX_VALUE) {
+      return;
+    }
+    for (int i = 0; i < keepFrom && i < timeChunkList.size(); ++i) {
+      final Chunk chunk = timeChunkList.get(i);
+      if (chunk != null) {
+        chunk.close();
+        timeChunkList.set(i, null);
+      }
+    }
   }
 
   private void resizeChunkMemoryBlockIfFirstValueChunkExceedsLimit(
@@ -1262,9 +1319,11 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private void releaseReader() throws IOException {
     final TabletPageReader current = reader;
     reader = null;
+    heldTimeChunkIndex = -1;
     if (current != null) {
       current.close();
     }
+    releaseUnreferencedTimeChunks();
   }
 
   private static Chunk retainChunk(Chunk chunk) {

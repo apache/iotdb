@@ -147,4 +147,65 @@ final class AlignedValuePage {
   static boolean isValuePresent(final byte[] nullBitmap, final int position) {
     return (nullBitmap[position >>> 3] & (PRESENT_BIT_MASK >>> (position & 7))) != 0;
   }
+
+  /** The number of present values in {@code [from, to)}. */
+  int countPresent(final int from, final int to) {
+    int count = 0;
+    int row = from;
+    while (row < to && (row & 7) != 0) {
+      if (isValuePresent(nullBitmap, row)) {
+        ++count;
+      }
+      ++row;
+    }
+    while (row + 8 <= to) {
+      count += Integer.bitCount(nullBitmap[row >>> 3] & 0xFF);
+      row += 8;
+    }
+    while (row < to) {
+      if (isValuePresent(nullBitmap, row)) {
+        ++count;
+      }
+      ++row;
+    }
+    return count;
+  }
+
+  /**
+   * Appends the runs of absent values in {@code [from, to)}. A whole byte that is present or absent
+   * is skipped at once.
+   */
+  void collectAbsentRuns(final int from, final int to, final RowRuns runs) {
+    int row = from;
+    while (row < to) {
+      if ((row & 7) == 0 && row + 8 <= to) {
+        final int bits = nullBitmap[row >>> 3] & 0xFF;
+        if (bits == 0xFF) {
+          row += 8;
+          continue;
+        }
+        if (bits == 0) {
+          final int runStart = row;
+          row += 8;
+          while (row + 8 <= to && (nullBitmap[row >>> 3] & 0xFF) == 0) {
+            row += 8;
+          }
+          while (row < to && !isValuePresent(nullBitmap, row)) {
+            ++row;
+          }
+          runs.add(runStart, row);
+          continue;
+        }
+      }
+      if (isValuePresent(nullBitmap, row)) {
+        ++row;
+        continue;
+      }
+      final int runStart = row++;
+      while (row < to && !isValuePresent(nullBitmap, row)) {
+        ++row;
+      }
+      runs.add(runStart, row);
+    }
+  }
 }

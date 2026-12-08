@@ -36,7 +36,8 @@ import java.util.Arrays;
  *
  * <ul>
  *   <li>how the page is read and split ({@link #loadNextPage()});
- *   <li>what makes a row survive ({@link #rowSurvives(int)}, {@link #mayDropRows()});
+ *   <li>which row runs are dropped ({@link #buildDroppedRows(RowRuns)}) and how a column's points
+ *       are counted ({@link #countField(int, long[], long[])});
  *   <li>how a segment of kept rows is decoded ({@link #fillSegment(Tablet, int, int)}) and how the
  *       values of a dropped segment are consumed ({@link #skipSegment(int)});
  *   <li>how the delete interval and modification cursors are rewound ({@link #resetScanCursors()}).
@@ -56,8 +57,11 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
   protected long currentPageRamBytes;
   protected int pageIndex;
 
-  /** The rows of the current page that are dropped as a whole, or null when every row is kept. */
-  protected boolean[] rowDropped;
+  /** The dropped runs of the current page. Empty when every clipped row is kept. */
+  private final RowRuns droppedRows = new RowRuns();
+
+  /** The first dropped run that can still overlap {@link #cursor}. */
+  private int nextDropRun;
 
   private final boolean trackPointCounts;
   private long[] parsedCounts;
@@ -139,16 +143,15 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
   }
 
   /**
-   * Finishes the load of a page: applies the row retention and computes the point counts of the
-   * page. The delete interval and modification cursors are rewound before and after the pass,
-   * because the retention check and the decode pass both start from the first row of the page.
+   * Finishes the load of a page. The deletion runs and the dropped runs are built from the time
+   * order of the page, so neither pass visits the rows one by one. The delete-interval cursor is
+   * rewound afterwards for the next page.
    */
   protected final void finishPageLoad() {
-    resetScanCursors();
-    rowDropped = mayDropRows() ? computeRowDropped() : null;
-    // The retention pass advanced the cursors to the end of the page, and the counts below must
-    // see the modifications of the page from its first row again.
-    resetScanCursors();
+    prepareDeletionMarks();
+    droppedRows.clear();
+    buildDroppedRows(droppedRows);
+    nextDropRun = 0;
     if (trackPointCounts) {
       countPagePoints();
     } else {
@@ -158,9 +161,21 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
     resetScanCursors();
   }
 
+  /**
+   * Builds the deletion runs of the current page from the modification ranges and the delete
+   * intervals. Called once, before the dropped runs and the point counts.
+   */
+  protected abstract void prepareDeletionMarks();
+
+  /**
+   * Writes the runs of clipped rows that must not be emitted. The runs are normalized by the
+   * caller's {@link RowRuns#normalize()} before this returns.
+   */
+  protected abstract void buildDroppedRows(RowRuns droppedRows);
+
   @Override
   public final void fillTablet(final Tablet tablet, final int maxRows) {
-    if (!hasRowDrops()) {
+    if (droppedRows.isEmpty()) {
       final int count = Math.min(endRow - cursor, maxRows);
       if (count <= 0) {
         return;
@@ -170,37 +185,33 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
       return;
     }
 
-    // The dropped rows break the page into segments of consecutive rows that are kept. Each segment
-    // is still filled with one sequential decode per column, and the decoders are advanced over the
-    // dropped rows, which are not written to the tablet at all.
-    int remainingRows = maxRows;
-    while (cursor < endRow && remainingRows > 0) {
-      final int segmentStart = nextKeptRow(cursor);
-      if (segmentStart > cursor) {
-        skipSegment(segmentStart - cursor);
-        cursor = segmentStart;
+    // Dropped runs are sorted and disjoint, so the cursor jumps from one boundary to the next. A
+    // kept run is decoded in one call and a dropped run is skipped in one call.
+    int written = 0;
+    while (cursor < endRow && written < maxRows) {
+      while (nextDropRun < droppedRows.size() && droppedRows.end(nextDropRun) <= cursor) {
+        ++nextDropRun;
       }
-      if (cursor >= endRow) {
+      final int boundary =
+          nextDropRun < droppedRows.size() ? droppedRows.start(nextDropRun) : endRow;
+      if (cursor < boundary) {
+        final int count = Math.min(Math.min(boundary, endRow) - cursor, maxRows - written);
+        fillSegment(tablet, cursor, count);
+        cursor += count;
+        written += count;
+        continue;
+      }
+      if (nextDropRun >= droppedRows.size()) {
         break;
       }
-      final int segmentEnd = nextDroppedRow(cursor, Math.min(endRow, cursor + remainingRows));
-      fillSegment(tablet, cursor, segmentEnd - cursor);
-      remainingRows -= segmentEnd - cursor;
-      cursor = segmentEnd;
+      final int dropEnd = Math.min(droppedRows.end(nextDropRun), endRow);
+      if (cursor < dropEnd) {
+        skipSegment(dropEnd - cursor);
+        cursor = dropEnd;
+      }
+      ++nextDropRun;
     }
   }
-
-  /** Whether some row of the current page must not be written to the tablet. */
-  protected abstract boolean hasRowDrops();
-
-  /** Whether the model can drop rows of this page at all, so that the bulk path can be kept. */
-  protected abstract boolean mayDropRows();
-
-  /** Whether the whole row does not belong to the tablet. */
-  protected abstract boolean isRowDropped(int row);
-
-  /** Whether the row has at least one cell that survives the modifications and delete intervals. */
-  protected abstract boolean rowSurvives(int row);
 
   /** Decodes the values of the kept rows {@code [from, from + count)} into the tablet. */
   protected abstract void fillSegment(Tablet tablet, int from, int count);
@@ -217,11 +228,11 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
   /** Number of value columns of the current chunk, used by the point counts. */
   protected abstract int fieldCount();
 
-  /** Whether the cell of the current page is present (not null). */
-  protected abstract boolean isCellPresent(int field, int row);
-
-  /** Whether the cell is hidden by a modification or by a delete interval. */
-  protected abstract boolean isCellDeleted(int field, long time);
+  /**
+   * Adds the present and surviving point counts of one column. The count is the length of the
+   * clipped page minus the null runs and the deletion runs, not a test of each row.
+   */
+  protected abstract void countField(int field, long[] parsedCounts, long[] expectedCounts);
 
   /** Releases the decoded value pages of the current page. */
   protected abstract void clearPageValues();
@@ -231,7 +242,8 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
     cursor = 0;
     endRow = 0;
     currentPageRamBytes = 0;
-    rowDropped = null;
+    droppedRows.clear();
+    nextDropRun = 0;
     parsedCounts = null;
     expectedCounts = null;
     clearPageValues();
@@ -246,55 +258,8 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
     parsedCounts = new long[fields];
     expectedCounts = new long[fields];
     for (int field = 0; field < fields; ++field) {
-      for (int row = cursor; row < endRow; ++row) {
-        if (!isCellPresent(field, row)) {
-          continue;
-        }
-        ++parsedCounts[field];
-        if (!isCellDeleted(field, times[row])) {
-          ++expectedCounts[field];
-        }
-      }
+      countField(field, parsedCounts, expectedCounts);
     }
-  }
-
-  /**
-   * The rows of the page without a surviving cell, or null when every row of the page is kept. The
-   * rows are visited in ascending time order so that the forward cursors of the delete intervals
-   * stay valid.
-   */
-  private boolean[] computeRowDropped() {
-    boolean[] dropped = null;
-    for (int row = 0; row < pageRowCount; ++row) {
-      if (!rowSurvives(row)) {
-        if (dropped == null) {
-          dropped = new boolean[pageRowCount];
-        }
-        dropped[row] = true;
-      }
-    }
-    return dropped;
-  }
-
-  /**
-   * The first row in the current page that is not dropped, starting from the given row, or the end
-   * of the page if every one of them is dropped.
-   */
-  private int nextKeptRow(final int from) {
-    int row = from;
-    while (row < endRow && isRowDropped(row)) {
-      ++row;
-    }
-    return row;
-  }
-
-  /** The first dropped row in [from, limit), or limit if every row of the range is kept. */
-  private int nextDroppedRow(final int from, final int limit) {
-    int row = from + 1;
-    while (row < limit && !isRowDropped(row)) {
-      ++row;
-    }
-    return row;
   }
 
   private int firstRowAtOrAfter(final long time) {

@@ -45,6 +45,9 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
+import static org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.ChunkDirectTabletReader.RowRetention.DROP_ROWS_WITHOUT_KEPT_CELL;
+import static org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.ChunkDirectTabletReader.RowRetention.KEEP_ALL_NULL_ROWS;
+
 /**
  * The chunk level delete intervals are attached to the chunks by the chunk loader of the query
  * path, so they are reproduced here by wrapping the chunks read from a TsFile instead of being
@@ -126,6 +129,107 @@ public class ChunkDirectTabletReaderDeleteIntervalTest {
     }
 
     assertTablet(tablet);
+  }
+
+  @Test
+  public void testSingleColumnDeletionDropsTheTreeRowAndKeepsTheTableRow() throws Exception {
+    final File file =
+        new File(
+            Files.createTempDirectory("table-chunk-delete-intervals").toFile(), "delete.tsfile");
+    writeTableModelTsFile(file);
+
+    try (final TsFileSequenceReader sequenceReader =
+        new TsFileSequenceReader(file.getAbsolutePath())) {
+      final IDeviceID deviceID = sequenceReader.getAllDevices().get(0);
+      final AbstractAlignedChunkMetadata alignedChunkMetadata =
+          sequenceReader.getAlignedChunkMetadata(deviceID, false).get(0);
+      final Chunk timeChunk =
+          withDeleteIntervals(
+              sequenceReader.readMemChunk(
+                  (ChunkMetadata) alignedChunkMetadata.getTimeChunkMetadata()),
+              Collections.singletonList(DELETED_ROWS));
+      final Chunk valueChunk =
+          withDeleteIntervals(
+              sequenceReader.readMemChunk(
+                  (ChunkMetadata) alignedChunkMetadata.getValueChunkMetadataList().get(0)),
+              Collections.singletonList(DELETED_CELLS));
+
+      // The only cell of times 60-69 is deleted, so the tree model has no row left to emit.
+      final Tablet treeTablet =
+          readSingleColumn(timeChunk, valueChunk, DROP_ROWS_WITHOUT_KEPT_CELL);
+      Assert.assertEquals(ROW_COUNT - 20, treeTablet.getRowSize());
+      assertTimesSkip(treeTablet, true);
+
+      timeChunk.getData().rewind();
+      valueChunk.getData().rewind();
+      // The table model keeps that row and stores the deleted cell as null.
+      final Tablet tableTablet = readSingleColumn(timeChunk, valueChunk, KEEP_ALL_NULL_ROWS);
+      Assert.assertEquals(ROW_COUNT - 10, tableTablet.getRowSize());
+      assertTimesSkip(tableTablet, false);
+      final BitMap nullMarks = tableTablet.getBitMaps()[0];
+      for (int row = 0; row < tableTablet.getRowSize(); ++row) {
+        final long time = tableTablet.getTimestamp(row);
+        Assert.assertEquals(
+            time >= DELETED_CELLS.getMin() && time <= DELETED_CELLS.getMax(),
+            nullMarks.isMarked(row));
+      }
+    }
+  }
+
+  private static Tablet readSingleColumn(
+      final Chunk timeChunk,
+      final Chunk valueChunk,
+      final ChunkDirectTabletReader.RowRetention retention)
+      throws Exception {
+    final List<IMeasurementSchema> schemas =
+        Collections.singletonList(new MeasurementSchema(FIELD_COLUMN, TSDataType.INT64));
+    final Tablet tablet = new Tablet(TABLE_NAME, schemas, ROW_COUNT);
+    try (final ChunkDirectTabletReader reader =
+        new ChunkDirectTabletReader(
+            timeChunk,
+            Collections.singletonList(valueChunk),
+            Collections.singletonList(TSDataType.INT64),
+            0,
+            Long.MIN_VALUE,
+            Long.MAX_VALUE,
+            false,
+            null,
+            null,
+            retention,
+            true)) {
+      long parsed = 0;
+      long expected = 0;
+      while (reader.loadNextPage()) {
+        parsed += reader.parsedCounts()[0];
+        expected += reader.expectedCounts()[0];
+        while (reader.hasCurrentRow()) {
+          reader.fillTablet(tablet, tablet.getMaxRowNumber() - tablet.getRowSize());
+        }
+      }
+      // Time deletion does not change the column's point counts. The value deletion does.
+      Assert.assertEquals(ROW_COUNT, parsed);
+      Assert.assertEquals(ROW_COUNT - 10, expected);
+    }
+    return tablet;
+  }
+
+  private static void assertTimesSkip(final Tablet tablet, final boolean dropDeletedCells) {
+    int expectedTime = 0;
+    final long[] timestamps = tablet.getTimestamps();
+    for (int row = 0; row < tablet.getRowSize(); ++row) {
+      while (skipped(expectedTime, dropDeletedCells)) {
+        ++expectedTime;
+      }
+      Assert.assertEquals(expectedTime, timestamps[row]);
+      ++expectedTime;
+    }
+    Assert.assertEquals(ROW_COUNT, expectedTime);
+  }
+
+  private static boolean skipped(final int time, final boolean dropDeletedCells) {
+    final boolean timeDeleted = time >= DELETED_ROWS.getMin() && time <= DELETED_ROWS.getMax();
+    final boolean cellDeleted = time >= DELETED_CELLS.getMin() && time <= DELETED_CELLS.getMax();
+    return timeDeleted || (dropDeletedCells && cellDeleted);
   }
 
   private static Chunk withDeleteIntervals(

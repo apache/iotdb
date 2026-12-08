@@ -28,8 +28,8 @@ import java.util.List;
  * The delete intervals of one column of a chunk group.
  *
  * <p>The intervals are sorted and disjoint. The pages of a chunk are read in ascending time order,
- * so the cursor only moves forward and every query starts from it, which makes the lookup of a row
- * and the check whether a whole page is deleted O(1) amortized.
+ * so the cursor only moves forward and the check whether a whole page is deleted is O(1) amortized.
+ * The rows inside a page are marked from these ranges in one pass.
  */
 final class DeleteIntervals {
 
@@ -75,10 +75,7 @@ final class DeleteIntervals {
     return intervals == null || intervals.isEmpty();
   }
 
-  /**
-   * Rewinds the forward cursor, so that another pass over the rows of a page (the retention pass
-   * before the decode, for instance) can start from its first row again.
-   */
+  /** Rewinds the forward cursor so the next page is tested from the first interval. */
   void reset() {
     cursor = 0;
   }
@@ -94,13 +91,14 @@ final class DeleteIntervals {
         && intervals.get(cursor).getMax() >= endTime;
   }
 
-  /** Whether the given time, which is not smaller than the previous one, is deleted. */
-  boolean contains(final long time) {
+  /** Marks every row of the page whose time falls in one of the intervals. */
+  void markRows(final DeletionMarks marks, final long[] times) {
     if (isEmpty()) {
-      return false;
+      return;
     }
-    skipBefore(time);
-    return cursor < intervals.size() && intervals.get(cursor).contains(time);
+    for (final TimeRange range : intervals) {
+      marks.markTimeRange(times, range.getMin(), range.getMax());
+    }
   }
 
   private void skipBefore(final long time) {

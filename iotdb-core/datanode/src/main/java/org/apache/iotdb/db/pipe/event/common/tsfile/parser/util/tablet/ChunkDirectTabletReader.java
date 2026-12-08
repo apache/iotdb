@@ -21,7 +21,6 @@ package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet;
 
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
-import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 
 import org.apache.tsfile.encoding.decoder.Decoder;
 import org.apache.tsfile.encrypt.EncryptParameter;
@@ -91,6 +90,10 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
   private final boolean hasMods;
   private final List<ModsOperationUtil.ModsInfo> modsInfoList;
   private final ModsOperationUtil.ModsInfo timeModsInfo;
+  private final DeletionMarks timeDeletionMarks = new DeletionMarks();
+  private final DeletionMarks[] valueDeletionMarks;
+  private final RowRuns columnAbsent = new RowRuns();
+  private final RowRuns absentIntersection = new RowRuns();
 
   public ChunkDirectTabletReader(
       final Chunk timeChunk,
@@ -124,12 +127,14 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
     this.pageStates = new AlignedValuePage[fieldCount];
     this.valuePageHeaders = new PageHeader[fieldCount];
     this.columnKinds = new ColumnKind[fieldCount];
+    this.valueDeletionMarks = new DeletionMarks[fieldCount];
     for (int i = 0; i < fieldCount; ++i) {
       final Chunk valueChunk = valueChunks.get(i);
       valueChunkHeaders[i] = valueChunk == null ? null : valueChunk.getHeader();
       valueDeleteIntervals[i] =
           new DeleteIntervals(valueChunk == null ? null : valueChunk.getDeleteIntervalList());
       pageStates[i] = new AlignedValuePage();
+      valueDeletionMarks[i] = new DeletionMarks();
       columnKinds[i] = ColumnKind.of(fieldDataTypes.get(i));
     }
   }
@@ -272,59 +277,133 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
   // -------------------------------------------------------------------------
 
   @Override
-  protected boolean hasRowDrops() {
-    return rowDropped != null || hasTimeRowDeletions();
-  }
-
-  @Override
-  protected boolean mayDropRows() {
-    return rowRetention == RowRetention.DROP_ROWS_WITHOUT_KEPT_CELL
-        && (hasMods || hasTimeRowDeletions() || anyValuePageHasNulls() || allValuePagesEmpty());
-  }
-
-  @Override
-  protected boolean isRowDropped(final int row) {
-    if (rowDropped != null) {
-      return rowDropped[row];
-    }
-    return isTimeRowDeleted(times[row]);
-  }
-
-  @Override
-  protected boolean rowSurvives(final int row) {
-    final long time = times[row];
-    if (isTimeRowDeleted(time)) {
-      return false;
-    }
+  protected void prepareDeletionMarks() {
+    timeDeletionMarks.begin(pageRowCount);
+    timeDeletionMarks.markMods(times, timeModsInfo);
+    timeDeleteIntervals.markRows(timeDeletionMarks, times);
+    timeDeletionMarks.normalize();
     for (int i = 0; i < fieldCount; ++i) {
-      if (cellSurvives(i, row, time)) {
-        return true;
+      final DeletionMarks marks = valueDeletionMarks[i];
+      marks.begin(pageRowCount);
+      if (hasMods) {
+        marks.markMods(times, modsInfoList.get(deviceIdSize + i));
+      }
+      valueDeleteIntervals[i].markRows(marks, times);
+      marks.normalize();
+    }
+  }
+
+  @Override
+  protected void buildDroppedRows(final RowRuns droppedRows) {
+    if (rowRetention == RowRetention.KEEP_ALL_NULL_ROWS) {
+      // A table keeps a row whose cells are all null. Only a deletion of the time column removes
+      // the row, and that deletion is already a set of row runs.
+      droppedRows.addClipped(timeDeletionMarks, cursor, endRow);
+      droppedRows.normalize();
+      return;
+    }
+    // A tree row is dropped when the time column deletes it, or when every value column is absent
+    // there. Absence of a column is the union of its null runs, its value-count cutoff and its
+    // deletion runs. One column that is present on every clipped row makes the intersection empty.
+    boolean intersectionReady = false;
+    for (int field = 0; field < fieldCount; ++field) {
+      if (!appendAbsentRuns(field)) {
+        droppedRows.addClipped(timeDeletionMarks, cursor, endRow);
+        droppedRows.normalize();
+        return;
+      }
+      if (!intersectionReady) {
+        absentIntersection.copyFrom(columnAbsent);
+        intersectionReady = true;
+      } else {
+        absentIntersection.intersect(columnAbsent);
+        if (absentIntersection.isEmpty()) {
+          droppedRows.addClipped(timeDeletionMarks, cursor, endRow);
+          droppedRows.normalize();
+          return;
+        }
       }
     }
-    return false;
+    if (!intersectionReady) {
+      droppedRows.add(cursor, endRow);
+    } else {
+      droppedRows.copyFrom(absentIntersection);
+    }
+    droppedRows.addClipped(timeDeletionMarks, cursor, endRow);
+    droppedRows.normalize();
+  }
+
+  /**
+   * Writes the rows of {@code [cursor, endRow)} on which this column has no surviving cell.
+   *
+   * @return {@code false} when the column has a surviving cell on every clipped row
+   */
+  private boolean appendAbsentRuns(final int field) {
+    columnAbsent.clear();
+    final AlignedValuePage state = pageStates[field];
+    if (state.empty || state.valueCount <= cursor) {
+      columnAbsent.add(cursor, endRow);
+      return true;
+    }
+    final int valueEnd = Math.min(endRow, state.valueCount);
+    if (state.hasNulls) {
+      state.collectAbsentRuns(cursor, valueEnd, columnAbsent);
+    }
+    if (valueEnd < endRow) {
+      columnAbsent.add(valueEnd, endRow);
+    }
+    columnAbsent.addClipped(valueDeletionMarks[field], cursor, endRow);
+    columnAbsent.normalize();
+    return !columnAbsent.isEmpty();
+  }
+
+  @Override
+  protected void countField(
+      final int field, final long[] parsedCounts, final long[] expectedCounts) {
+    final AlignedValuePage state = pageStates[field];
+    if (state.empty || state.valueCount <= cursor) {
+      return;
+    }
+    final int from = cursor;
+    final int to = Math.min(endRow, state.valueCount);
+    final int present = state.hasNulls ? state.countPresent(from, to) : to - from;
+    if (present == 0) {
+      return;
+    }
+    parsedCounts[field] = present;
+    final DeletionMarks deletions = valueDeletionMarks[field];
+    if (!deletions.hasAny()) {
+      expectedCounts[field] = present;
+      return;
+    }
+    final int deletedPresent =
+        state.hasNulls
+            ? presentInside(state, deletions, from, to)
+            : deletions.overlapLength(from, to);
+    expectedCounts[field] = present - deletedPresent;
+  }
+
+  /** Present values of {@code [from, to)} that also fall in a deletion run. */
+  private static int presentInside(
+      final AlignedValuePage state, final DeletionMarks deletions, final int from, final int to) {
+    int count = 0;
+    for (int i = 0, ranges = deletions.rangeCount(); i < ranges; ++i) {
+      if (deletions.rangeStart(i) >= to) {
+        break;
+      }
+      if (deletions.rangeEnd(i) <= from) {
+        continue;
+      }
+      final int runStart = Math.max(deletions.rangeStart(i), from);
+      final int runEnd = Math.min(deletions.rangeEnd(i), to);
+      count += state.countPresent(runStart, runEnd);
+    }
+    return count;
   }
 
   @Override
   protected int fieldCount() {
     return fieldCount;
-  }
-
-  @Override
-  protected boolean isCellPresent(final int field, final int row) {
-    final AlignedValuePage state = pageStates[field];
-    // A value page may hold fewer values than the time page: the rows behind its value count have
-    // no cell, and must not index the bitmap of the page.
-    return !state.empty
-        && row < state.valueCount
-        && (!state.hasNulls || AlignedValuePage.isValuePresent(state.nullBitmap, row));
-  }
-
-  @Override
-  protected boolean isCellDeleted(final int field, final long time) {
-    if (hasMods && ModsOperationUtil.isDelete(time, modsInfoList.get(deviceIdSize + field))) {
-      return true;
-    }
-    return !valueDeleteIntervals[field].isEmpty() && valueDeleteIntervals[field].contains(time);
   }
 
   @Override
@@ -356,54 +435,6 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
     }
   }
 
-  private boolean hasTimeRowDeletions() {
-    return !timeDeleteIntervals.isEmpty()
-        || (timeModsInfo != null && !timeModsInfo.getMods().isEmpty());
-  }
-
-  /** Whether the time column deletes the whole row, whatever the model of the file is. */
-  private boolean isTimeRowDeleted(final long time) {
-    return (!timeDeleteIntervals.isEmpty() && timeDeleteIntervals.contains(time))
-        || ModsOperationUtil.isDelete(time, timeModsInfo);
-  }
-
-  private boolean cellSurvives(final int field, final int row, final long time) {
-    final AlignedValuePage state = pageStates[field];
-    if (state.empty || row >= state.valueCount) {
-      return false;
-    }
-    if (state.hasNulls && !AlignedValuePage.isValuePresent(state.nullBitmap, row)) {
-      return false;
-    }
-    if (hasMods && ModsOperationUtil.isDelete(time, modsInfoList.get(deviceIdSize + field))) {
-      return false;
-    }
-    return valueDeleteIntervals[field].isEmpty() || !valueDeleteIntervals[field].contains(time);
-  }
-
-  private boolean anyValuePageHasNulls() {
-    for (final AlignedValuePage state : pageStates) {
-      if (!state.empty && state.hasNulls) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /**
-   * Whether every value page of the current page is empty, which makes every cell of the page null.
-   * A table keeps such rows, but the tree model has no row to keep and must drop them, exactly like
-   * the BatchData path did.
-   */
-  private boolean allValuePagesEmpty() {
-    for (final AlignedValuePage state : pageStates) {
-      if (!state.empty) {
-        return false;
-      }
-    }
-    return true;
-  }
-
   // -------------------------------------------------------------------------
   // Tablet filling
   // -------------------------------------------------------------------------
@@ -418,8 +449,6 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
     System.arraycopy(times, from, tablet.getTimestamps(), destRowIndex, count);
 
     final Object[] tabletValues = tablet.getValues();
-    final long fromTime = times[from];
-    final long toTime = times[from + count - 1];
 
     for (int i = 0; i < fieldCount; ++i) {
       final int columnIndex = deviceIdSize + i;
@@ -447,16 +476,8 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
         }
       }
 
-      if (hasMods) {
-        final ModsOperationUtil.ModsInfo modsInfo = modsInfoList.get(columnIndex);
-        if (hasDeletionsInRange(modsInfo, fromTime, toTime)) {
-          markDeletedCells(tablet, columnValues, columnIndex, from, destRowIndex, count, modsInfo);
-        }
-      }
-      if (!valueDeleteIntervals[i].isEmpty()) {
-        markDeletedCells(
-            tablet, columnValues, columnIndex, from, destRowIndex, count, valueDeleteIntervals[i]);
-      }
+      markDeletedRuns(
+          tablet, columnValues, columnIndex, from, destRowIndex, count, valueDeletionMarks[i]);
     }
 
     tablet.setRowSize(destRowIndex + count);
@@ -472,49 +493,38 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
     }
   }
 
-  /** Marks the cells of the segment that the modifications of the column deleted as null. */
-  private void markDeletedCells(
+  /**
+   * Marks each deleted run of the segment on the tablet bitmap. A run is one {@code markRange}, not
+   * one mark per row.
+   */
+  private static void markDeletedRuns(
       final Tablet tablet,
       final Object columnValues,
       final int columnIndex,
       final int from,
       final int destRowIndex,
       final int count,
-      final ModsOperationUtil.ModsInfo modsInfo) {
-    final long fromTime = times[from];
-    final long toTime = times[from + count - 1];
-    if (!hasDeletionsInRange(modsInfo, fromTime, toTime)) {
+      final DeletionMarks deletionMarks) {
+    if (!deletionMarks.hasAny()) {
       return;
     }
-    final BitMap marks = nullMarks(tablet, columnIndex);
+    final int end = from + count;
+    BitMap marks = null;
     final Binary[] binaries = columnValues instanceof Binary[] ? (Binary[]) columnValues : null;
-    for (int row = 0; row < count; ++row) {
-      if (ModsOperationUtil.isDelete(times[from + row], modsInfo)) {
-        if (binaries != null) {
-          binaries[destRowIndex + row] = Binary.EMPTY_VALUE;
-        }
-        marks.mark(destRowIndex + row);
+    for (int i = 0, ranges = deletionMarks.rangeCount(); i < ranges; ++i) {
+      final int start = Math.max(deletionMarks.rangeStart(i), from);
+      final int stop = Math.min(deletionMarks.rangeEnd(i), end);
+      if (start >= stop) {
+        continue;
       }
-    }
-  }
-
-  /** Marks the cells of the segment that fall in the deleted intervals of the column as null. */
-  private void markDeletedCells(
-      final Tablet tablet,
-      final Object columnValues,
-      final int columnIndex,
-      final int from,
-      final int destRowIndex,
-      final int count,
-      final DeleteIntervals deleteIntervals) {
-    final BitMap marks = nullMarks(tablet, columnIndex);
-    final Binary[] binaries = columnValues instanceof Binary[] ? (Binary[]) columnValues : null;
-    for (int row = 0; row < count; ++row) {
-      if (deleteIntervals.contains(times[from + row])) {
-        if (binaries != null) {
-          binaries[destRowIndex + row] = Binary.EMPTY_VALUE;
-        }
-        marks.mark(destRowIndex + row);
+      if (marks == null) {
+        marks = nullMarks(tablet, columnIndex);
+      }
+      final int dest = destRowIndex + (start - from);
+      final int length = stop - start;
+      marks.markRange(dest, length);
+      if (binaries != null) {
+        Arrays.fill(binaries, dest, dest + length, Binary.EMPTY_VALUE);
       }
     }
   }
@@ -558,27 +568,6 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
         PageIo.skipBody(valuePageHeader, valueChunks.get(i).getData());
       }
     }
-  }
-
-  /** Whether some row of {@code [fromTime, toTime]} is deleted by the mods of the given column. */
-  private static boolean hasDeletionsInRange(
-      final ModsOperationUtil.ModsInfo modsInfo, final long fromTime, final long toTime) {
-    if (modsInfo == null) {
-      return false;
-    }
-    final List<ModEntry> mods = modsInfo.getMods();
-    if (mods == null || mods.isEmpty()) {
-      return false;
-    }
-    // The mods are sorted and disjoint, and the parser always moves forward in time, so the search
-    // can start from the cursor of the mods info
-    for (int i = Math.max(0, modsInfo.getCurrentIndex()); i < mods.size(); ++i) {
-      if (mods.get(i).getTimeRange().getMax() < fromTime) {
-        continue;
-      }
-      return mods.get(i).getTimeRange().getMin() <= toTime;
-    }
-    return false;
   }
 
   // -------------------------------------------------------------------------

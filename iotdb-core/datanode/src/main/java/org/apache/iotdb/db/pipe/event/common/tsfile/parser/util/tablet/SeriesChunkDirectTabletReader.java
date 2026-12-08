@@ -57,6 +57,7 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
   private final boolean hasMods;
   private final ModsOperationUtil.ModsInfo modsInfo;
   private final DeleteIntervals deleteIntervals;
+  private final DeletionMarks deletionMarks = new DeletionMarks();
 
   private final ChunkHeader chunkHeader;
   private final EncryptParameter encryptParam;
@@ -153,39 +154,36 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
   // -------------------------------------------------------------------------
 
   @Override
-  protected boolean hasRowDrops() {
-    return rowDropped != null;
+  protected void prepareDeletionMarks() {
+    deletionMarks.begin(pageRowCount);
+    if (hasMods) {
+      deletionMarks.markMods(times, modsInfo);
+    }
+    deleteIntervals.markRows(deletionMarks, times);
+    deletionMarks.normalize();
   }
 
   @Override
-  protected boolean mayDropRows() {
-    return hasMods || !deleteIntervals.isEmpty();
+  protected void buildDroppedRows(final RowRuns droppedRows) {
+    // A non-aligned series has no nulls, so the dropped rows are exactly the deletion runs.
+    droppedRows.addClipped(deletionMarks, cursor, endRow);
+    droppedRows.normalize();
   }
 
   @Override
-  protected boolean isRowDropped(final int row) {
-    return rowDropped != null && rowDropped[row];
-  }
-
-  @Override
-  protected boolean rowSurvives(final int row) {
-    return !isCellDeleted(0, times[row]);
+  protected void countField(
+      final int field, final long[] parsedCounts, final long[] expectedCounts) {
+    if (valuePage.empty) {
+      return;
+    }
+    final int present = endRow - cursor;
+    parsedCounts[field] = present;
+    expectedCounts[field] = present - deletionMarks.overlapLength(cursor, endRow);
   }
 
   @Override
   protected int fieldCount() {
     return 1;
-  }
-
-  @Override
-  protected boolean isCellPresent(final int field, final int row) {
-    return !valuePage.empty;
-  }
-
-  @Override
-  protected boolean isCellDeleted(final int field, final long time) {
-    return (hasMods && ModsOperationUtil.isDelete(time, modsInfo))
-        || (!deleteIntervals.isEmpty() && deleteIntervals.contains(time));
   }
 
   @Override
