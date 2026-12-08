@@ -111,6 +111,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
   private TabletPageReader reader;
   private boolean pageCountsReported;
+  private boolean pageMemoryReserved;
   private Tablet pendingTabletAfterMemoryPressure;
   private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForBatchData;
   private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForChunk;
@@ -478,6 +479,12 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
       boolean isFirstRow = tablet == null;
       while (true) {
+        // After an out-of-memory error the page is already loaded but its memory was never
+        // reserved, so the retry must reserve it here before filling the tablet.
+        if (reader.hasCurrentRow() && !pageMemoryReserved) {
+          resizePageDataMemoryIfNeeded(reader.currentPageRamBytes());
+          pageMemoryReserved = true;
+        }
         // After an out-of-memory error the pending tablet is restored with the current page already
         // consumed: load the page whose reservation failed before deciding that the chunk is over,
         // otherwise the retry would release the reader and drop the rest of the chunk.
@@ -622,7 +629,9 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         // later, larger one, so the memory must be reserved from the page that was actually
         // decoded instead of a peek of the next header.
         pageCountsReported = false;
+        pageMemoryReserved = false;
         resizePageDataMemoryIfNeeded(pageReader.currentPageRamBytes());
+        pageMemoryReserved = true;
         return true;
       }
     }
