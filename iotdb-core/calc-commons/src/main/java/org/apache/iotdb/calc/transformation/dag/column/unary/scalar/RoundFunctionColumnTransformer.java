@@ -26,6 +26,9 @@ import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+
 public class RoundFunctionColumnTransformer extends UnaryColumnTransformer {
 
   protected int places;
@@ -61,7 +64,33 @@ public class RoundFunctionColumnTransformer extends UnaryColumnTransformer {
   }
 
   private void transform(Column column, ColumnBuilder columnBuilder, Type sourceType, int i) {
-    double scale = Math.pow(10, places);
-    columnBuilder.writeDouble(Math.rint(sourceType.getDouble(column, i) * scale) / scale);
+    columnBuilder.writeDouble(round(sourceType.getDouble(column, i), places));
+  }
+
+  /**
+   * Rounds {@code value} to {@code places} decimal places, half to even.
+   *
+   * <p>{@code rint(value * 10^places) / 10^places} is used while {@code 10^places} is exact and the
+   * scaled value still has a fractional part. Otherwise the product could overflow, {@code
+   * 10^places} could become Infinity or 0, or the multiply/divide round trip could shift digits
+   * that need no rounding, so the exact decimal value is rounded instead.
+   */
+  public static double round(double value, int places) {
+    // A finite double has at most 1074 fractional digits.
+    if (!Double.isFinite(value) || value == 0 || places > 1074) {
+      return value;
+    }
+    // |value| < 10^309, so it always rounds to zero.
+    if (places < -308) {
+      return Math.copySign(0.0, value);
+    }
+    if (places >= -22 && places <= 22) {
+      double scale = Math.pow(10, places);
+      double scaled = value * scale;
+      if (Math.abs(scaled) < 0x1p52) {
+        return Math.rint(scaled) / scale;
+      }
+    }
+    return new BigDecimal(value).setScale(places, RoundingMode.HALF_EVEN).doubleValue();
   }
 }

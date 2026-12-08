@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.queryengine.transformation.dag.transformer.unary.scalar;
 
 import org.apache.iotdb.calc.exception.QueryProcessException;
+import org.apache.iotdb.calc.transformation.dag.column.unary.scalar.RoundFunctionColumnTransformer;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.transformation.api.LayerReader;
 import org.apache.iotdb.db.queryengine.transformation.dag.transformer.unary.UnaryTransformer;
@@ -72,8 +73,7 @@ public class RoundFunctionTransformer extends UnaryTransformer {
     boolean[] isNulls = columns[0].isNull();
     for (int i = 0; i < count; i++) {
       if (!isNulls[i]) {
-        double res = Math.rint(values[i] * Math.pow(10, places)) / Math.pow(10, places);
-        builder.writeDouble(res);
+        builder.writeDouble(RoundFunctionColumnTransformer.round(values[i], places));
       } else {
         builder.appendNull();
       }
@@ -87,8 +87,7 @@ public class RoundFunctionTransformer extends UnaryTransformer {
     boolean[] isNulls = columns[0].isNull();
     for (int i = 0; i < count; i++) {
       if (!isNulls[i]) {
-        double res = Math.rint(values[i] * Math.pow(10, places)) / Math.pow(10, places);
-        builder.writeDouble(res);
+        builder.writeDouble(RoundFunctionColumnTransformer.round(values[i], places));
       } else {
         builder.appendNull();
       }
@@ -102,8 +101,7 @@ public class RoundFunctionTransformer extends UnaryTransformer {
     boolean[] isNulls = columns[0].isNull();
     for (int i = 0; i < count; i++) {
       if (!isNulls[i]) {
-        double res = Math.rint(values[i] * Math.pow(10, places)) / Math.pow(10, places);
-        builder.writeDouble(res);
+        builder.writeDouble(RoundFunctionColumnTransformer.round(values[i], places));
       } else {
         builder.appendNull();
       }
@@ -117,8 +115,7 @@ public class RoundFunctionTransformer extends UnaryTransformer {
     boolean[] isNulls = columns[0].isNull();
     for (int i = 0; i < count; i++) {
       if (!isNulls[i]) {
-        double res = Math.rint(values[i] * Math.pow(10, places)) / Math.pow(10, places);
-        builder.writeDouble(res);
+        builder.writeDouble(RoundFunctionColumnTransformer.round(values[i], places));
       } else {
         builder.appendNull();
       }
