@@ -268,6 +268,7 @@ public class HeartbeatService {
       TDataNodeHeartbeatReq heartbeatReq, List<TDataNodeConfiguration> registeredDataNodes) {
     // Send heartbeat requests
     final DataNodeContactTracker contactTracker = DataNodeContactTracker.getInstance();
+    long heartbeatContext = prepareDataNodeHeartbeat(heartbeatReq);
     for (TDataNodeConfiguration dataNodeInfo : registeredDataNodes) {
       int dataNodeId = dataNodeInfo.getLocation().getDataNodeId();
       if (loadCache.checkAndSetHeartbeatProcessing(dataNodeId)) {
@@ -275,15 +276,7 @@ public class HeartbeatService {
         continue;
       }
       DataNodeHeartbeatHandler handler =
-          new DataNodeHeartbeatHandler(
-              dataNodeId,
-              configManager.getLoadManager(),
-              configManager.getClusterQuotaManager().getDeviceNum(),
-              configManager.getClusterQuotaManager().getTimeSeriesNum(),
-              configManager.getClusterQuotaManager().getRegionDisk(),
-              configManager.getClusterSchemaManager()::updateTimeSeriesUsage,
-              configManager.getClusterSchemaManager()::updateDeviceUsage,
-              configManager.getPipeManager().getPipeRuntimeCoordinator());
+          createDataNodeHeartbeatHandler(dataNodeId, heartbeatContext);
       configManager.getClusterQuotaManager().updateSpaceQuotaUsage();
       addConfigNodeLocationsToReq(dataNodeId, heartbeatReq);
       if (contactTracker.hasDeliveredCurrentFenceThreshold(dataNodeId)) {
@@ -295,6 +288,23 @@ public class HeartbeatService {
           .getDataNodeHeartBeat(
               dataNodeInfo.getLocation().getInternalEndPoint(), heartbeatReq, handler);
     }
+  }
+
+  private long prepareDataNodeHeartbeat(TDataNodeHeartbeatReq heartbeatReq) {
+    return 0;
+  }
+
+  private DataNodeHeartbeatHandler createDataNodeHeartbeatHandler(
+      int nodeId, long heartbeatContext) {
+    return new DataNodeHeartbeatHandler(
+        nodeId,
+        configManager.getLoadManager(),
+        configManager.getClusterQuotaManager().getDeviceNum(),
+        configManager.getClusterQuotaManager().getTimeSeriesNum(),
+        configManager.getClusterQuotaManager().getRegionDisk(),
+        configManager.getClusterSchemaManager()::updateTimeSeriesUsage,
+        configManager.getClusterSchemaManager()::updateDeviceUsage,
+        configManager.getPipeManager().getPipeRuntimeCoordinator());
   }
 
   /**

@@ -1991,10 +1991,13 @@ public class ConfigManager implements IManager {
     return RpcUtils.squashResponseStatusList(statusList);
   }
 
+  private void reloadAdditionalLoadServices() {}
+
   private synchronized void loadHotModifiedProperties(TrimProperties properties)
       throws IOException {
     try {
       ConfigNodeDescriptor.getInstance().loadHotModifiedProps(properties);
+      reloadAdditionalLoadServices();
     } finally {
       // A later setting can fail after the interval was applied. Keep the scheduler consistent
       // with the effective in-memory value, including retries that keep that value unchanged.
