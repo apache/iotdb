@@ -22,6 +22,7 @@ package org.apache.iotdb.db.queryengine.plan.relational.analyzer;
 import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.i18n.QueryMessages;
 import org.apache.iotdb.commons.partition.DataPartition;
 import org.apache.iotdb.commons.partition.SchemaPartition;
 import org.apache.iotdb.commons.queryengine.plan.relational.analyzer.NodeRef;
@@ -89,6 +90,7 @@ import org.apache.tsfile.utils.TimeDuration;
 
 import javax.annotation.Nullable;
 
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -174,6 +176,9 @@ public class Analysis implements IAnalysis {
   private final Map<NodeRef<Fill>, FillAnalysis> fill = new LinkedHashMap<>();
   private final Map<NodeRef<Offset>, Long> offset = new LinkedHashMap<>();
   private final Map<NodeRef<Node>, OptionalLong> limit = new LinkedHashMap<>();
+  private final Map<NodeRef<Node>, Optional<ZoneId>> Node2timeZones = new LinkedHashMap<>();
+  // The effective time zone of the outermost query, returned to the client for timestamp rendering
+  private Optional<ZoneId> rootTimeZone = Optional.empty();
   private final Map<NodeRef<AllColumns>, List<Field>> selectAllResultFields = new LinkedHashMap<>();
   private boolean containsSelectDistinct;
 
@@ -616,6 +621,30 @@ public class Analysis implements IAnalysis {
         DataNodeQueryMessages.EXCEPTION_MISSING_LIMIT_VALUE_FOR_NODE_ARG_DD5FD777,
         node);
     return limit.get(NodeRef.of(node));
+  }
+
+  public void setTz(Node node, Optional<ZoneId> tz) {
+    Node2timeZones.put(NodeRef.of(node), tz);
+  }
+
+  public Optional<ZoneId> getTz(Node node) {
+    return Node2timeZones.getOrDefault(NodeRef.of(node), Optional.empty());
+  }
+
+  public void setRootTimeZone(Optional<ZoneId> rootTimeZone) {
+    this.rootTimeZone = requireNonNull(rootTimeZone, QueryMessages.EXCEPTION_TZ_IS_NULL_EFBAEC33);
+  }
+
+  public Optional<ZoneId> getRootTimeZone() {
+    return rootTimeZone;
+  }
+
+  public void setExpressionTimeZone(Node node, ZoneId timeZone) {
+    Node2timeZones.put(NodeRef.of(node), Optional.of(timeZone));
+  }
+
+  public Optional<ZoneId> getExpressionTimeZone(Node node) {
+    return Node2timeZones.getOrDefault(NodeRef.of(node), Optional.empty());
   }
 
   public void setSelectAllResultFields(AllColumns node, List<Field> expressions) {

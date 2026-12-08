@@ -79,6 +79,9 @@ struct TSExecuteStatementResp {
   18: optional i32 offset
   // Total serialized length of the TsBlock when the response starts its first fragment.
   19: optional i32 totalLength
+  // The effective time zone of the query (TZ() clause), used by the client to render timestamp
+  // columns. Not set if the query has no TZ(); the session time zone applies in that case.
+  20: optional string timeZoneInSql
 }
 
 enum TSProtocolVersion {

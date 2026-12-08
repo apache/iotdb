@@ -83,6 +83,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PatternRecog
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QualifiedName;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QuantifiedComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QueryBody;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QuerySpecification;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Relation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Row;
@@ -107,6 +108,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TableFunctio
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TableSubquery;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TimeDurationLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Trim;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Tz;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Union;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Values;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.VariableDefinition;
@@ -259,6 +261,7 @@ import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.Pair;
 
 import java.io.File;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -827,6 +830,7 @@ public class StatementAnalyzer {
     private final Optional<Scope> outerQueryScope;
     private final WarningCollector warningCollector;
     private final Optional<UpdateKind> updateKind;
+    private final TimeZoneBinderVisitor timeZoneBinderVisitor = new TimeZoneBinderVisitor();
 
     private Visitor(
         final Optional<Scope> outerQueryScope,
@@ -1571,6 +1575,10 @@ public class StatementAnalyzer {
       hasDiffFunctionInParentScope =
           containsDiffFunctionInQuery(node) || hasDiffFunctionInParentScope;
       Scope queryBodyScope = process(node.getQueryBody(), withScope);
+      analyzeQueryTimeZone(node);
+      if (isTopLevel) {
+        analysis.setRootTimeZone(analysis.getTz(node));
+      }
 
       if (node.getFill().isPresent()) {
         analyzeFill(node.getFill().get(), queryBodyScope);
@@ -1628,6 +1636,7 @@ public class StatementAnalyzer {
               .build();
 
       analysis.setScope(node, queryScope);
+      timeZoneBinderVisitor.bindQuery(node, analysis);
       hasFillInParentScope = originalHasFillInParentScope;
       hasDiffFunctionInParentScope = originalHasDiffFunctionInParentScope;
       return queryScope;
@@ -1887,6 +1896,7 @@ public class StatementAnalyzer {
           containsDiffFunctionInQuerySpecification(node) || hasDiffFunctionInParentScope;
 
       Scope sourceScope = analyzeFrom(node, scope);
+      analyzeQuerySpecificationTimeZone(node);
       analyzeWindowDefinitions(node, sourceScope);
       resolveFunctionCallAndMeasureWindows(node);
 
@@ -1989,6 +1999,7 @@ public class StatementAnalyzer {
 
       hasFillInParentScope = originalHasFillInParentScope;
       hasDiffFunctionInParentScope = originalHasDiffFunctionInParentScope;
+      timeZoneBinderVisitor.bindQuerySpecification(node, analysis);
       return outputScope;
     }
 
@@ -5108,6 +5119,69 @@ public class StatementAnalyzer {
       }
 
       return resolveSelectAlias((Identifier) expression, selectAliases);
+    }
+
+    private void analyzeQueryTimeZone(Query query) {
+      Optional<ZoneId> ownTimeZone = query.getTz().map(Tz::getZoneId);
+      List<ZoneId> inheritedTimeZones = new ArrayList<>();
+      if (ownTimeZone.isEmpty()) {
+        collectTimeZones(query.getQueryBody(), inheritedTimeZones);
+      }
+      analysis.setTz(query, resolveTimeZone(ownTimeZone, inheritedTimeZones));
+    }
+
+    private void analyzeQuerySpecificationTimeZone(QuerySpecification querySpecification) {
+      Optional<ZoneId> ownTimeZone = querySpecification.getTz().map(Tz::getZoneId);
+      List<ZoneId> inheritedTimeZones = new ArrayList<>();
+      if (ownTimeZone.isEmpty()) {
+        querySpecification
+            .getFrom()
+            .ifPresent(from -> collectRelationTimeZones(from, inheritedTimeZones));
+      }
+      analysis.setTz(querySpecification, resolveTimeZone(ownTimeZone, inheritedTimeZones));
+    }
+
+    private void collectTimeZones(QueryBody queryBody, List<ZoneId> timeZones) {
+      if (queryBody instanceof QuerySpecification) {
+        // The effective time zone of a query specification already includes the ones inherited
+        // from its FROM clause.
+        analysis.getTz(queryBody).ifPresent(timeZones::add);
+      } else if (queryBody instanceof TableSubquery) {
+        analysis.getTz(((TableSubquery) queryBody).getQuery()).ifPresent(timeZones::add);
+      } else if (queryBody instanceof SetOperation) {
+        for (Relation relation : ((SetOperation) queryBody).getRelations()) {
+          if (relation instanceof QueryBody) {
+            collectTimeZones((QueryBody) relation, timeZones);
+          }
+        }
+      }
+    }
+
+    private void collectRelationTimeZones(Relation relation, List<ZoneId> timeZones) {
+      if (relation instanceof AliasedRelation) {
+        collectRelationTimeZones(((AliasedRelation) relation).getRelation(), timeZones);
+      } else if (relation instanceof Join) {
+        collectRelationTimeZones(((Join) relation).getLeft(), timeZones);
+        collectRelationTimeZones(((Join) relation).getRight(), timeZones);
+      } else if (relation instanceof TableSubquery) {
+        analysis.getTz(((TableSubquery) relation).getQuery()).ifPresent(timeZones::add);
+      }
+    }
+
+    private Optional<ZoneId> resolveTimeZone(
+        Optional<ZoneId> ownTimeZone, List<ZoneId> inheritedTimeZones) {
+      if (ownTimeZone.isPresent() || inheritedTimeZones.isEmpty()) {
+        return ownTimeZone;
+      }
+      Set<ZoneId> distinctTimeZones = new LinkedHashSet<>(inheritedTimeZones);
+      if (distinctTimeZones.size() > 1) {
+        throw new SemanticException(
+            String.format(
+                DataNodeQueryMessages
+                    .EXCEPTION_TZ_CLAUSES_OF_SUBQUERIES_ARE_INCONSISTENT_ARG_11B52902,
+                distinctTimeZones.stream().map(ZoneId::getId).collect(Collectors.joining(", "))));
+      }
+      return Optional.of(distinctTimeZones.iterator().next());
     }
 
     private void analyzeOffset(Offset node, Scope scope) {

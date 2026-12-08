@@ -195,6 +195,9 @@ public class ThriftConnection {
     }
 
     RpcUtils.verifySuccess(execResp.getStatus());
+    // TZ() of the query overrides the session time zone when rendering timestamp columns
+    ZoneId resultTimeZone =
+        execResp.isSetTimeZoneInSql() ? ZoneId.of(execResp.getTimeZoneInSql()) : zoneId;
     return new SessionDataSet(
         sql,
         execResp.getColumns(),
@@ -209,7 +212,7 @@ public class ThriftConnection {
         timeout,
         execResp.moreData,
         fetchSize,
-        zoneId,
+        resultTimeZone,
         timeFactor,
         execResp.isSetTableModel() && execResp.isTableModel(),
         execResp.getColumnIndex2TsBlockColumnIndexList(),

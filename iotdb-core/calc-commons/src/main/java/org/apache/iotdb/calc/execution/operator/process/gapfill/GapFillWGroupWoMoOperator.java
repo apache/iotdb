@@ -27,6 +27,7 @@ import org.apache.iotdb.calc.utils.datastructure.SortKey;
 
 import org.apache.tsfile.enums.TSDataType;
 
+import java.time.ZoneId;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
@@ -38,6 +39,9 @@ public class GapFillWGroupWoMoOperator extends AbstractGapFillWGroupOperator {
   // used when the first parameter(timeInterval) of date_bin_gapfill is like 1ns, 1us, 1ms, 1s, 1m,
   // 1h, 1d, 1w and so on which only containing time interval unit less than month
   private final long nonMonthDuration;
+  // only used when the query carries a TZ() clause
+  private final ZoneId zoneId;
+  private final boolean timeZoneAware;
 
   public GapFillWGroupWoMoOperator(
       CommonOperatorContext operatorContext,
@@ -49,6 +53,32 @@ public class GapFillWGroupWoMoOperator extends AbstractGapFillWGroupOperator {
       List<TSDataType> dataTypes,
       Set<Integer> groupKeyIndexSet,
       long nonMonthDuration) {
+    this(
+        operatorContext,
+        child,
+        timeColumnIndex,
+        startTime,
+        endTime,
+        groupKeyComparator,
+        dataTypes,
+        groupKeyIndexSet,
+        nonMonthDuration,
+        null,
+        false);
+  }
+
+  public GapFillWGroupWoMoOperator(
+      CommonOperatorContext operatorContext,
+      Operator child,
+      int timeColumnIndex,
+      long startTime,
+      long endTime,
+      Comparator<SortKey> groupKeyComparator,
+      List<TSDataType> dataTypes,
+      Set<Integer> groupKeyIndexSet,
+      long nonMonthDuration,
+      ZoneId zoneId,
+      boolean timeZoneAware) {
     super(
         operatorContext,
         child,
@@ -59,10 +89,15 @@ public class GapFillWGroupWoMoOperator extends AbstractGapFillWGroupOperator {
         dataTypes,
         groupKeyIndexSet);
     this.nonMonthDuration = nonMonthDuration;
+    this.zoneId = zoneId;
+    this.timeZoneAware = timeZoneAware;
   }
 
   @Override
   void nextTime() {
-    this.currentTime = nextDateBin(nonMonthDuration, this.currentTime);
+    this.currentTime =
+        timeZoneAware
+            ? nextDateBin(nonMonthDuration, zoneId, this.currentTime)
+            : nextDateBin(nonMonthDuration, this.currentTime);
   }
 }

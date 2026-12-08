@@ -127,6 +127,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TableSubquer
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TimeDurationLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Trim;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TypeParameter;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Tz;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Union;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Values;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.VariableDefinition;
@@ -2184,7 +2185,8 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
         body.getFill(),
         body.getOrderBy(),
         body.getOffset(),
-        body.getLimit());
+        body.getLimit(),
+        body.getTz());
   }
 
   @Override
@@ -2240,6 +2242,8 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
       limit = visitIfPresent(ctx.limitOffsetClause().limit, Node.class);
     }
 
+    Optional<Tz> tz = visitIfPresent(ctx.tzTimeClause(), Tz.class);
+
     if (term instanceof QuerySpecification) {
       // When we have a simple query specification
       // followed by order by, offset, limit or fetch,
@@ -2263,14 +2267,16 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
               query.getWindows(),
               orderBy,
               offset,
-              limit),
+              limit,
+              tz),
+          Optional.empty(),
           Optional.empty(),
           Optional.empty(),
           Optional.empty(),
           Optional.empty());
     }
 
-    return new Query(getLocation(ctx), Optional.empty(), term, fill, orderBy, offset, limit);
+    return new Query(getLocation(ctx), Optional.empty(), term, fill, orderBy, offset, limit, tz);
   }
 
   @Override
@@ -2404,6 +2410,11 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
   }
 
   @Override
+  public Node visitTzTimeClause(RelationalSqlParser.TzTimeClauseContext ctx) {
+    return new Tz(getLocation(ctx), parseStringLiteral(ctx.STRING().getText()));
+  }
+
+  @Override
   public Node visitQuerySpecification(RelationalSqlParser.QuerySpecificationContext ctx) {
     return buildQuerySpecification(
         ctx,
@@ -2478,6 +2489,7 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
         visitIfPresent(having, Expression.class),
         Optional.empty(),
         visit(windowDefinitions, WindowDefinition.class),
+        Optional.empty(),
         Optional.empty(),
         Optional.empty(),
         Optional.empty());

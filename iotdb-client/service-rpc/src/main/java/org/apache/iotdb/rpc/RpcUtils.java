@@ -332,15 +332,17 @@ public class RpcUtils {
   }
 
   public static String formatDatetimeStr(String datetime, StringBuilder digits) {
-    if (datetime.contains("+")) {
-      String timeZoneStr = datetime.substring(datetime.length() - 6);
-      return datetime.substring(0, datetime.length() - 6) + "." + digits + timeZoneStr;
-    } else if (datetime.contains("Z")) {
-      String timeZoneStr = datetime.substring(datetime.length() - 1);
-      return datetime.substring(0, datetime.length() - 1) + "." + digits + timeZoneStr;
+    int length = datetime.length();
+    // A numeric zone offset (e.g. +08:00 or -06:00) is always the last 6 characters, and the
+    // fractional part must be inserted before it rather than appended after the whole string.
+    if (length >= 6
+        && (datetime.charAt(length - 6) == '+' || datetime.charAt(length - 6) == '-')
+        && datetime.charAt(length - 3) == ':') {
+      return datetime.substring(0, length - 6) + "." + digits + datetime.substring(length - 6);
+    } else if (datetime.endsWith("Z")) {
+      return datetime.substring(0, length - 1) + "." + digits + "Z";
     } else {
-      String timeZoneStr = "";
-      return datetime + "." + digits + timeZoneStr;
+      return datetime + "." + digits;
     }
   }
 

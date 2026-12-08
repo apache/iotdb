@@ -91,6 +91,7 @@ import org.apache.tsfile.read.common.type.Type;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -1354,6 +1355,7 @@ public class QueryPlanner {
     int monthDuration = (int) ((LongLiteral) gapFillColumn.getChildren().get(0)).getParsedValue();
     long nonMonthDuration = ((LongLiteral) gapFillColumn.getChildren().get(1)).getParsedValue();
     long origin = ((LongLiteral) gapFillColumn.getChildren().get(3)).getParsedValue();
+    Optional<ZoneId> timeZone = analysis.getExpressionTimeZone(gapFillColumn);
     long[] startAndEndTime =
         getStartTimeAndEndTimeOfGapFill(
             timeColumn,
@@ -1361,7 +1363,8 @@ public class QueryPlanner {
             origin,
             monthDuration,
             nonMonthDuration,
-            subPlan.getTranslations().getPlannerContext());
+            subPlan.getTranslations().getPlannerContext(),
+            timeZone);
     return subPlan.withNewRoot(
         new GapFillNode(
             queryIdAllocator.genPlanNodeId(),
@@ -1371,7 +1374,8 @@ public class QueryPlanner {
             monthDuration,
             nonMonthDuration,
             gapFillColumnSymbol,
-            groupingKeys));
+            groupingKeys,
+            timeZone));
   }
 
   // both gapFillColumnSymbol and wherePredicate have already been translated.
@@ -1381,7 +1385,8 @@ public class QueryPlanner {
       long origin,
       int monthDuration,
       long nonMonthDuration,
-      PlannerContext plannerContext) {
+      PlannerContext plannerContext,
+      Optional<ZoneId> timeZone) {
     GapFillStartAndEndTimeExtractVisitor.Context context =
         new GapFillStartAndEndTimeExtractVisitor.Context();
     GapFillStartAndEndTimeExtractVisitor visitor =
@@ -1390,7 +1395,11 @@ public class QueryPlanner {
       throw new SemanticException(CAN_NOT_INFER_TIME_RANGE);
     } else {
       return context.getTimeRange(
-          origin, monthDuration, nonMonthDuration, queryContext.getZoneId());
+          origin,
+          monthDuration,
+          nonMonthDuration,
+          timeZone.orElse(queryContext.getZoneId()),
+          timeZone.isPresent());
     }
   }
 

@@ -189,6 +189,45 @@ public class DateBinFunctionTest {
     assertEquals(1_500_000L, dateBin(1_500_000L, 1_500_000L, 1, 0, zoneId));
   }
 
+  @Test
+  public void testDayIntervalWithTimeZone() throws ParseException {
+    // 2025-12-31T16:00Z is 2026-01-01T00:00+08:00, the start of the local January day bin
+    long source = getTimestamp("2025-12-31 16:00:00.000");
+    ZoneId shanghai = ZoneId.of("Asia/Shanghai");
+    assertEquals(source, dateBin(source, 0, 0, MILLIS_IN_DAY, shanghai, true));
+    // without TZ() the bin grid stays absolute
+    assertEquals(
+        getTimestamp("2025-12-31 00:00:00.000"), dateBin(source, 0, 0, MILLIS_IN_DAY, shanghai));
+
+    // local day bins of America/Chicago start at local midnight as well
+    ZoneId chicago = ZoneId.of("America/Chicago");
+    long june = getTimestamp("2024-06-15 12:00:00.000");
+    assertEquals(
+        getTimestamp("2024-06-15 05:00:00.000"), dateBin(june, 0, 0, MILLIS_IN_DAY, chicago, true));
+    assertEquals(
+        getTimestamp("2024-06-15 00:00:00.000"), dateBin(june, 0, 0, MILLIS_IN_DAY, chicago));
+  }
+
+  @Test
+  public void testMonthIntervalWithTimeZone() throws ParseException {
+    ZoneId chicago = ZoneId.of("America/Chicago");
+    long june = getTimestamp("2024-06-15 12:00:00.000");
+    // with TZ() the grid is anchored at the local month start (2024-06-01T00:00-05:00)
+    assertEquals(getTimestamp("2024-06-01 05:00:00.000"), dateBin(june, 0, 1, 0, chicago, true));
+    // without TZ() the origin keeps its absolute meaning (2024-05-31T18:00-05:00)
+    assertEquals(getTimestamp("2024-05-31 23:00:00.000"), dateBin(june, 0, 1, 0, chicago));
+  }
+
+  @Test
+  public void testNextDateBinAcrossDst() throws ParseException {
+    // 2024-03-10T00:00-06:00 = 2024-03-10T06:00Z; one local day later Chicago is on DST
+    // (2024-03-11T00:00-05:00 = 2024-03-11T05:00Z), so the wall clock step is not 24 hours.
+    ZoneId chicago = ZoneId.of("America/Chicago");
+    assertEquals(
+        getTimestamp("2024-03-11 05:00:00.000"),
+        nextDateBin(MILLIS_IN_DAY, chicago, getTimestamp("2024-03-10 06:00:00.000")));
+  }
+
   private static void setTimestampPrecision(String precision) {
     CommonDescriptor.getInstance().getConfig().setTimestampPrecision(precision);
   }

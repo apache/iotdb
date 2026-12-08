@@ -452,6 +452,8 @@ public final class QueryMessages {
   public static final String EXCEPTION_FILL_IS_NULL_3548C13D = "fill is null";
   public static final String EXCEPTION_OFFSET_IS_NULL_82BA6093 = "offset is null";
   public static final String EXCEPTION_LIMIT_IS_NULL_2EE9FA0F = "limit is null";
+  public static final String EXCEPTION_TZ_IS_NULL_EFBAEC33 = "tz is null";
+  public static final String EXCEPTION_INVALID_TIME_ZONE_ARG_43D4C03A = "Invalid time zone: %s";
   public static final String EXCEPTION_LIMIT_MUST_BE_OPTIONAL_OF_EITHER_FETCHFIRST_OR_LIMIT_TYPE_0636CAA9 = "limit must be optional of either FetchFirst or Limit type";
   public static final String EXCEPTION_ATLEAST_IS_NULL_2FE8D701 = "atLeast is null";
   public static final String EXCEPTION_ATMOST_IS_NULL_778B3B3A = "atMost is null";

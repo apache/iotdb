@@ -24,6 +24,7 @@ import org.apache.iotdb.calc.execution.operator.Operator;
 
 import org.apache.tsfile.enums.TSDataType;
 
+import java.time.ZoneId;
 import java.util.List;
 
 import static org.apache.iotdb.calc.transformation.dag.column.unary.scalar.DateBinFunctionColumnTransformer.nextDateBin;
@@ -33,6 +34,9 @@ public class GapFillWoGroupWoMoOperator extends AbstractGapFillWoGroupOperator {
   // used when the first parameter(timeInterval) of date_bin_gapfill is like 1ns, 1us, 1ms, 1s, 1m,
   // 1h, 1d, 1w and so on which only containing time interval unit less than month
   private final long nonMonthDuration;
+  // only used when the query carries a TZ() clause
+  private final ZoneId zoneId;
+  private final boolean timeZoneAware;
 
   public GapFillWoGroupWoMoOperator(
       CommonOperatorContext operatorContext,
@@ -42,12 +46,39 @@ public class GapFillWoGroupWoMoOperator extends AbstractGapFillWoGroupOperator {
       long endTime,
       List<TSDataType> dataTypes,
       long nonMonthDuration) {
+    this(
+        operatorContext,
+        child,
+        timeColumnIndex,
+        startTime,
+        endTime,
+        dataTypes,
+        nonMonthDuration,
+        null,
+        false);
+  }
+
+  public GapFillWoGroupWoMoOperator(
+      CommonOperatorContext operatorContext,
+      Operator child,
+      int timeColumnIndex,
+      long startTime,
+      long endTime,
+      List<TSDataType> dataTypes,
+      long nonMonthDuration,
+      ZoneId zoneId,
+      boolean timeZoneAware) {
     super(operatorContext, child, timeColumnIndex, startTime, endTime, dataTypes);
     this.nonMonthDuration = nonMonthDuration;
+    this.zoneId = zoneId;
+    this.timeZoneAware = timeZoneAware;
   }
 
   @Override
   void nextTime() {
-    this.currentTime = nextDateBin(nonMonthDuration, this.currentTime);
+    this.currentTime =
+        timeZoneAware
+            ? nextDateBin(nonMonthDuration, zoneId, this.currentTime)
+            : nextDateBin(nonMonthDuration, this.currentTime);
   }
 }
