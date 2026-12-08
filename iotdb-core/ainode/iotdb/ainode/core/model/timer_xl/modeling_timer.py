@@ -615,8 +615,10 @@ class TimerForPrediction(TimerPreTrainedModel, TSGenerationMixin):
             # 3 - Otherwise (past_length >= (input_ids.shape[1] // self.config.input_token_len)), let's assume input_ids only has unprocessed tokens.
 
         position_ids = kwargs.get("position_ids", None)
-        if attention_mask is not None and position_ids is None:
-            # create position_ids on the fly for batch generation
+        if attention_mask is not None:
+            # Transformers 5 may supply raw-sample positions from cache_position.
+            # TimerXL embeds patches, so derive positions from the patch-level
+            # attention mask instead.
             position_ids = attention_mask.long().cumsum(-1) - 1
             position_ids.masked_fill_(attention_mask == 0, 1)
             if past_key_values:
