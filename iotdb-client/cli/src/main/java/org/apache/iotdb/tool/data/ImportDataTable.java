@@ -381,16 +381,9 @@ public class ImportDataTable extends AbstractImportData {
             type = typeInfer(value);
             if (type != null) {
               headerTypeMap.put(headerName, type);
-              int newIndex = headerNames.indexOf(headerName);
-              if (newIndex >= columnTypes.size()) {
-                headNames.add(headerName);
-                columnTypes.add(type);
-                columnCategorys.add(ColumnCategory.FIELD);
-              } else {
-                headNames.add(headerName);
-                columnTypes.add(newIndex, type);
-                columnCategorys.add(newIndex, ColumnCategory.FIELD);
-              }
+              headNames.add(headerName);
+              columnTypes.add(type);
+              columnCategorys.add(ColumnCategory.FIELD);
               writeAndEmptyDataSet(tablet, 3);
               tablet = new Tablet(table, headNames, columnTypes, columnCategorys, batchPointSize);
               tablet.addTimestamp(rowSize, rowTimeStamp);

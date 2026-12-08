@@ -48,6 +48,7 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.mockito.ArgumentCaptor;
 
 import java.io.File;
 import java.io.IOException;
@@ -91,6 +92,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
@@ -1524,6 +1526,47 @@ public class DataToolRegressionTest extends AbstractDataTool {
     assertEquals(Map.of(1L, -123456789d, 2L, Double.POSITIVE_INFINITY, 3L, 8d), values.get("s3"));
     assertEquals(Map.of(1L, 16777217L, 2L, 3L, 3L, -16777217L), values.get("s4"));
     assertFalse(Files.exists(directory.resolve("numbers.csv.failed_0")));
+  }
+
+  @Test
+  public void testTableCsvKeepsInferredFieldAlignedWithExistingTags() throws Exception {
+    set(
+        ImportDataTable.class,
+        "dataTypes",
+        Map.of("device", TSDataType.STRING, "site", TSDataType.STRING));
+    set(
+        ImportDataTable.class,
+        "columnCategory",
+        Map.of("device", ColumnCategory.TAG, "site", ColumnCategory.TAG));
+    ITableSession session = mock(ITableSession.class);
+    ITableSessionPool pool = mock(ITableSessionPool.class);
+    when(pool.getSession()).thenReturn(session);
+    set(ImportDataTable.class, "sessionPool", pool);
+    Path csv = directory.resolve("inferred-field.csv");
+    Files.writeString(csv, "time,active,device,site\n1,true,,\n2,false,sensor,home\n");
+
+    assertEquals(0, importTableCsv(csv));
+
+    ArgumentCaptor<Tablet> inserts = ArgumentCaptor.forClass(Tablet.class);
+    verify(session, atLeastOnce()).insert(inserts.capture());
+    Tablet tablet = inserts.getValue();
+    assertEquals(2, tablet.getRowSize());
+    assertEquals(2L, tablet.getTimestamp(1));
+    Map<String, List<Object>> columns = new HashMap<>();
+    for (int column = 0; column < tablet.getSchemas().size(); column++) {
+      columns.put(
+          tablet.getSchemas().get(column).getMeasurementName(),
+          List.of(
+              tablet.getSchemas().get(column).getType(),
+              tablet.getColumnTypes().get(column),
+              String.valueOf(tablet.getValue(1, column))));
+    }
+    assertEquals(
+        Map.of(
+            "device", List.of(TSDataType.STRING, ColumnCategory.TAG, "sensor"),
+            "site", List.of(TSDataType.STRING, ColumnCategory.TAG, "home"),
+            "active", List.of(TSDataType.BOOLEAN, ColumnCategory.FIELD, "false")),
+        columns);
   }
 
   @Test
