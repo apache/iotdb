@@ -156,6 +156,52 @@ class DependencySecurityTest(unittest.TestCase):
 
         self.assertEqual((1, 1, 32), tuple(predictions.shape))
 
+    def test_timer_generation_uses_patch_position_ids(self):
+        from iotdb.ainode.core.model.timer_xl.configuration_timer import TimerConfig
+        from iotdb.ainode.core.model.timer_xl.modeling_timer import TimerForPrediction
+
+        config = TimerConfig(
+            input_token_len=4,
+            hidden_size=16,
+            intermediate_size=32,
+            output_token_lens=[4],
+            num_hidden_layers=1,
+            num_attention_heads=2,
+            max_position_embeddings=16,
+        )
+        model = TimerForPrediction(config).eval()
+        input_ids = torch.arange(24, dtype=torch.float).reshape(1, -1)
+        attention_mask = torch.ones((1, 6), dtype=torch.long)
+        raw_sample_position_ids = torch.tensor([[0, 1, 106, 107, 108, 109]])
+
+        model_inputs = model.prepare_inputs_for_generation(
+            input_ids,
+            attention_mask=attention_mask,
+            position_ids=raw_sample_position_ids,
+        )
+
+        self.assertTrue(
+            torch.equal(torch.arange(6).reshape(1, -1), model_inputs["position_ids"])
+        )
+        with torch.no_grad():
+            outputs = model(**model_inputs, max_output_length=4)
+        self.assertEqual((1, 4), tuple(outputs.logits.shape))
+
+        past_key_values = ((torch.zeros((1, 1, 4, 8)), torch.zeros((1, 1, 4, 8))),)
+        cached_model_inputs = model.prepare_inputs_for_generation(
+            input_ids,
+            past_key_values=past_key_values,
+            attention_mask=attention_mask,
+            position_ids=raw_sample_position_ids,
+        )
+
+        self.assertTrue(
+            torch.equal(torch.tensor([[4, 5]]), cached_model_inputs["position_ids"])
+        )
+        self.assertTrue(
+            torch.equal(input_ids[:, -8:], cached_model_inputs["input_ids"])
+        )
+
     def test_empty_packed_sequences_are_rejected(self):
         # CVE-2025-2998 / CVE-2025-2999: reject empty batch_sizes before
         # _pad_packed_sequence reads its first element.
