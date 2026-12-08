@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.auth.AuthException;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.auth.entity.User;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
+import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.path.PathPatternTree;
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
@@ -40,6 +41,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TRoleResp;
 import org.apache.iotdb.confignode.rpc.thrift.TTablePrivilege;
 import org.apache.iotdb.confignode.rpc.thrift.TUserResp;
 import org.apache.iotdb.db.audit.DNAuditLogger;
+import org.apache.iotdb.db.auth.IAuthorityFetcher.UserLookupResult;
 import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.lbac.AllowAllLBACAccessControl;
 import org.apache.iotdb.db.lbac.ILBACAccessControl;
@@ -81,8 +83,8 @@ import static org.apache.iotdb.commons.schema.column.ColumnHeaderConstant.LIST_U
 // It checks permission in local. DCL statement will send to configNode.
 public class AuthorityChecker {
 
-  public static int SUPER_USER_ID = 0;
-  public static String SUPER_USER =
+  public static final int SUPER_USER_ID = IoTDBConstant.SUPER_USER_ID;
+  private static volatile String superUserName =
       CommonDescriptor.getInstance().getConfig().getDefaultAdminName();
   public static String SUPER_USER_ID_IN_STR = "0";
 
@@ -140,7 +142,11 @@ public class AuthorityChecker {
   }
 
   public static void setSuperUser(String superUser) {
-    SUPER_USER = superUser;
+    superUserName = superUser;
+  }
+
+  public static String getSuperUserName() {
+    return superUserName;
   }
 
   public static IAuthorityFetcher getAuthorityFetcher() {
@@ -163,9 +169,22 @@ public class AuthorityChecker {
     return authorityFetcher.get().getUser(username, false);
   }
 
+  public static UserLookupResult lookupUserForLogin(
+      String username, String password, boolean useEncryptedPassword) {
+    return authorityFetcher.get().lookupUserForLogin(username, password, useEncryptedPassword);
+  }
+
   public static Optional<Long> getUserId(String username) {
     User user = authorityFetcher.get().getUser(username, false);
     return Optional.ofNullable(user == null ? null : user.getUserId());
+  }
+
+  public static boolean isSuperUser(long userId) {
+    return userId == SUPER_USER_ID;
+  }
+
+  public static boolean isSuperUser(String username) {
+    return username != null && isSuperUser(getUserId(username).orElse(-1L));
   }
 
   public static TSStatus checkUser(final String userName, final String password) {
@@ -174,8 +193,26 @@ public class AuthorityChecker {
 
   public static TSStatus checkUser(
       final String userName, final String password, final boolean useEncryptedPassword) {
-    final TSStatus status =
-        authorityFetcher.get().checkUser(userName, password, useEncryptedPassword);
+    return checkLoginPolicy(
+        userName, authorityFetcher.get().checkUser(userName, password, useEncryptedPassword));
+  }
+
+  /** Validates the same user record that the caller uses to get the authenticated user ID. */
+  public static TSStatus checkUser(
+      UserLookupResult lookup, String password, boolean useEncryptedPassword) {
+    if (lookup.status().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      return lookup.status();
+    }
+    final User user = lookup.user();
+    if (user == null || user.getUserId() < 0) {
+      return new TSStatus(TSStatusCode.USER_NOT_EXIST.getStatusCode())
+          .setMessage(DataNodeMiscMessages.EXCEPTION_AUTHENTICATION_FAILED_802B207B);
+    }
+    return checkLoginPolicy(
+        user.getName(), authorityFetcher.get().checkUser(user, password, useEncryptedPassword));
+  }
+
+  private static TSStatus checkLoginPolicy(String userName, TSStatus status) {
     if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       return status;
     }
@@ -472,8 +509,8 @@ public class AuthorityChecker {
   }
 
   public static Collection<PrivilegeType> checkUserMissingSystemPermissions(
-      String userName, Collection<PrivilegeType> permissions) {
-    if (SUPER_USER.equals(userName)) {
+      String userName, long userId, Collection<PrivilegeType> permissions) {
+    if (isSuperUser(userId)) {
       return Collections.emptySet();
     }
     return authorityFetcher.get().checkUserSysPrivileges(userName, permissions);

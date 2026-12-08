@@ -351,7 +351,6 @@ public class PathPatternTree {
 
     for (PartialPath fullPathOrPrefix : fullPathPrefixTree.getAllPathPatterns()) {
       PathPatternNode<Void, VoidSerializer> curNode = root;
-      PathPatternNode<Void, VoidSerializer> tarNode = result.root;
       String[] nodes = fullPathOrPrefix.nodes;
       boolean done = false;
       if (fullPathOrPrefix.endWithMultiLevelWildcard()) {
@@ -361,10 +360,6 @@ public class PathPatternTree {
           List<PathPatternNode<Void, VoidSerializer>> tmp = curNode.getMatchChildren(nodes[i]);
           if (tmp.size() == 1 && tmp.get(0).getName().equals(nodes[i])) {
             curNode = tmp.get(0);
-            if (tarNode.getChildren(nodes[i]) == null) {
-              tarNode.addChild(new PathPatternNode<>(nodes[i], VoidSerializer.getInstance()));
-            }
-            tarNode = tarNode.getChildren(nodes[i]);
           } else {
             done = false;
             break;
@@ -372,6 +367,17 @@ public class PathPatternTree {
         }
       }
       if (done) {
+        if (curNode.isLeaf()) {
+          continue;
+        }
+        // A partial prefix must never leave a leaf in the result.
+        PathPatternNode<Void, VoidSerializer> tarNode = result.root;
+        for (int i = 1; i < nodes.length - 1; i++) {
+          if (tarNode.getChildren(nodes[i]) == null) {
+            tarNode.addChild(new PathPatternNode<>(nodes[i], VoidSerializer.getInstance()));
+          }
+          tarNode = tarNode.getChildren(nodes[i]);
+        }
         for (PathPatternNode<Void, VoidSerializer> node : curNode.getChildren().values()) {
           tarNode.addChild(node);
         }

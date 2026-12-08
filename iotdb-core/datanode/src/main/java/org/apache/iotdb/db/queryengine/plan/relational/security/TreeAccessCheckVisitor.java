@@ -220,7 +220,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
     context
         .setAuditLogOperation(AuditLogOperation.QUERY)
         .setPrivilegeType(PrivilegeType.READ_SCHEMA);
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
+    if (AuthorityChecker.isSuperUser(context.getUserId())) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setResult(true),
           () -> statement.getPaths().stream().distinct().collect(Collectors.toList()).toString());
@@ -244,22 +244,21 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
   public static List<MeasurementPath> getIntersectedPaths4Pipe(
       final List<MeasurementPath> paths, final TreeAccessCheckContext context) {
     context.setAuditLogOperation(AuditLogOperation.QUERY).setPrivilegeType(PrivilegeType.READ_DATA);
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
-      AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
-          context.setResult(true),
-          () -> paths.stream().distinct().collect(Collectors.toList()).toString());
-      return paths;
-    }
     try {
       final PathPatternTree originalTree = new PathPatternTree();
       paths.forEach(originalTree::appendPathPattern);
       originalTree.constructTree();
       final PathPatternTree tree =
           AuthorityChecker.getAuthorizedPathTree(context.getUsername(), PrivilegeType.READ_DATA);
+      final PathPatternTree intersection = originalTree.intersectWithFullPathPrefixTree(tree);
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setResult(true),
           () -> paths.stream().distinct().collect(Collectors.toList()).toString());
-      return originalTree.intersectWithFullPathPrefixTree(tree).getAllPathPatterns(true);
+      if (intersection.isEmpty()) {
+        return Collections.emptyList();
+      }
+      // Preserve the input order when all paths are authorized.
+      return originalTree.equals(intersection) ? paths : intersection.getAllPathPatterns(true);
     } catch (AuthException e) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setResult(false),
@@ -332,7 +331,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
 
   private TSStatus checkTemplateShowRelated(
       ShowSchemaTemplateStatement statement, TreeAccessCheckContext context) {
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
+    if (AuthorityChecker.isSuperUser(context.getUserId())) {
       statement.setCanSeeAll(true);
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context
@@ -418,7 +417,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
   }
 
   public TSStatus checkCanAlterTemplate(IAuditEntity entity, Supplier<String> auditObject) {
-    if (AuthorityChecker.SUPER_USER.equals(entity.getUsername())) {
+    if (AuthorityChecker.isSuperUser(entity.getUserId())) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           entity
               .setAuditLogOperation(AuditLogOperation.DDL)
@@ -485,7 +484,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
       }
     }
 
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
+    if (AuthorityChecker.isSuperUser(context.getUserId())) {
       statement.setCanSeeAuditDB(true);
       if (statement.getQueryStatement() != null) {
         statement.getQueryStatement().setCanSeeAuditDB(true);
@@ -572,7 +571,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
         return sourceSystemDatabaseStatus;
       }
     }
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
+    if (AuthorityChecker.isSuperUser(context.getUserId())) {
       statement.setCanSeeAuditDB(true);
       if (statement.getQueryStatement() != null) {
         statement.getQueryStatement().setCanSeeAuditDB(true);
@@ -833,7 +832,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
   }
 
   private TSStatus checkCQManagement(IAuditEntity auditEntity, Supplier<String> auditObject) {
-    if (AuthorityChecker.SUPER_USER.equals(auditEntity.getUsername())) {
+    if (AuthorityChecker.isSuperUser(auditEntity.getUserId())) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           auditEntity.setPrivilegeType(PrivilegeType.USE_CQ).setResult(true), auditObject);
       return SUCCEED;
@@ -1081,7 +1080,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
   }
 
   private TSStatus checkTriggerManagement(IAuditEntity auditEntity, Supplier<String> auditObject) {
-    if (AuthorityChecker.SUPER_USER.equals(auditEntity.getUsername())) {
+    if (AuthorityChecker.isSuperUser(auditEntity.getUserId())) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           auditEntity.setPrivilegeType(PrivilegeType.USE_TRIGGER).setResult(true), auditObject);
       return SUCCEED;
@@ -1181,7 +1180,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
                 .distinct()
                 .collect(Collectors.toList())
                 .toString());
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
+    if (AuthorityChecker.isSuperUser(context.getUserId())) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setPrivilegeType(PrivilegeType.SYSTEM).setResult(true), context::getDatabase);
       return SUCCEED;
@@ -1200,7 +1199,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
                 .distinct()
                 .collect(Collectors.toList())
                 .toString());
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
+    if (AuthorityChecker.isSuperUser(context.getUserId())) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setPrivilegeType(PrivilegeType.SYSTEM).setResult(true), context::getDatabase);
       return SUCCEED;
@@ -1233,7 +1232,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
             .setMessage(getUnsupportedAuditDatabaseOperationMessage(TREE_MODEL_AUDIT_DATABASE));
       }
     }
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
+    if (AuthorityChecker.isSuperUser(context.getUserId())) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setPrivilegeType(PrivilegeType.MANAGE_DATABASE).setResult(true),
           () -> statement.getPrefixPath().toString());
@@ -1260,7 +1259,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
           .setMessage(getUnsupportedAuditDatabaseOperationMessage(TREE_MODEL_AUDIT_DATABASE));
     }
 
-    if (AuthorityChecker.SUPER_USER.equals(auditEntity.getUsername())) {
+    if (AuthorityChecker.isSuperUser(auditEntity.getUserId())) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           auditEntity.setResult(true), databaseName::getFullPath);
       return SUCCEED;
@@ -1335,7 +1334,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
       return unsupportedSystemStatus;
     }
 
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
+    if (AuthorityChecker.isSuperUser(context.getUserId())) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setResult(true), statement::getPathsStringForLog);
       return SUCCEED;
@@ -1385,7 +1384,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
   @Override
   public TSStatus visitQuery(QueryStatement statement, TreeAccessCheckContext context) {
     context.setAuditLogOperation(AuditLogOperation.QUERY).setPrivilegeType(PrivilegeType.READ_DATA);
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
+    if (AuthorityChecker.isSuperUser(context.getUserId())) {
       statement.setCanSeeAuditDB(true);
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setResult(true),
@@ -1443,6 +1442,22 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
       PrivilegeType permission,
       Supplier<? extends Collection<? extends PartialPath>> systemDatabaseCheckPathsSupplier,
       Function<List<? extends PartialPath>, String> auditObjectFormatter) {
+    return checkTimeSeriesPermission(
+        context,
+        checkedPathsSupplier,
+        permission,
+        systemDatabaseCheckPathsSupplier,
+        auditObjectFormatter,
+        true);
+  }
+
+  private static TSStatus checkTimeSeriesPermission(
+      IAuditEntity context,
+      Supplier<List<? extends PartialPath>> checkedPathsSupplier,
+      PrivilegeType permission,
+      Supplier<? extends Collection<? extends PartialPath>> systemDatabaseCheckPathsSupplier,
+      Function<List<? extends PartialPath>, String> auditObjectFormatter,
+      boolean allowSuperUserById) {
     context.setPrivilegeType(permission);
     if (permission == PrivilegeType.WRITE_SCHEMA || permission == PrivilegeType.WRITE_DATA) {
       final TSStatus systemDatabaseStatus =
@@ -1451,7 +1466,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
         return systemDatabaseStatus;
       }
     }
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
+    if (allowSuperUserById && AuthorityChecker.isSuperUser(context.getUserId())) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setResult(true), () -> auditObjectFormatter.apply(checkedPathsSupplier.get()));
       return SUCCEED;
@@ -1472,14 +1487,16 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
     return result;
   }
 
+  public static TSStatus checkTimeSeriesPermissionStatus4Pipe(
+      IAuditEntity context, List<? extends PartialPath> checkedPaths, PrivilegeType permission) {
+    // The Pipe source carries its user ID in task metadata. Use the account's path grants.
+    return checkTimeSeriesPermission(
+        context, () -> checkedPaths, permission, () -> checkedPaths, Object::toString, false);
+  }
+
   public static List<Integer> checkTimeSeriesPermission4Pipe(
       IAuditEntity context, List<? extends PartialPath> checkedPaths, PrivilegeType permission) {
     context.setPrivilegeType(permission);
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
-      AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
-          context.setResult(true), checkedPaths::toString);
-      return Collections.emptyList();
-    }
     final List<Integer> results =
         AuthorityChecker.checkFullPathOrPatternListPermission(
             context.getUsername(), checkedPaths, permission);
@@ -1582,7 +1599,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
     context
         .setAuditLogOperation(AuditLogOperation.QUERY)
         .setPrivilegeTypes(Arrays.asList(PrivilegeType.READ_DATA, PrivilegeType.READ_SCHEMA));
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
+    if (AuthorityChecker.isSuperUser(context.getUserId())) {
       statement.setCanSeeAuditDB(true);
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setResult(true),
@@ -1616,7 +1633,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
     context
         .setAuditLogOperation(AuditLogOperation.QUERY)
         .setPrivilegeType(PrivilegeType.READ_SCHEMA);
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
+    if (AuthorityChecker.isSuperUser(context.getUserId())) {
       statement.setCanSeeSystemDB(true);
       statement.setCanSeeAuditDB(true);
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
@@ -1664,7 +1681,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
     context
         .setAuditLogOperation(AuditLogOperation.QUERY)
         .setPrivilegeType(PrivilegeType.READ_SCHEMA);
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
+    if (AuthorityChecker.isSuperUser(context.getUserId())) {
       countStatement.setCanSeeSystemDB(true);
       countStatement.setCanSeeAuditDB(true);
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
@@ -1761,7 +1778,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
   @Override
   public TSStatus visitCountNodes(
       CountNodesStatement countStatement, TreeAccessCheckContext context) {
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
+    if (AuthorityChecker.isSuperUser(context.getUserId())) {
       countStatement.setCanSeeAuditDB(true);
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setResult(true),
@@ -1779,7 +1796,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
   @Override
   public TSStatus visitShowChildNodes(
       ShowChildNodesStatement showChildNodesStatement, TreeAccessCheckContext context) {
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
+    if (AuthorityChecker.isSuperUser(context.getUserId())) {
       showChildNodesStatement.setCanSeeAuditDB(true);
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setResult(true),
@@ -1797,7 +1814,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
   @Override
   public TSStatus visitShowChildPaths(
       ShowChildPathsStatement showChildPathsStatement, TreeAccessCheckContext context) {
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
+    if (AuthorityChecker.isSuperUser(context.getUserId())) {
       showChildPathsStatement.setCanSeeAuditDB(true);
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setResult(true),
@@ -1992,7 +2009,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
       TSStatus result =
           AuthorityChecker.getTSStatus(
               AuthorityChecker.checkUserMissingSystemPermissions(
-                  context.getUsername(), relatedPrivileges));
+                  context.getUsername(), context.getUserId(), relatedPrivileges));
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context
               .setResult(result.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode())
@@ -2323,7 +2340,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
     context
         .setAuditLogOperation(AuditLogOperation.QUERY)
         .setPrivilegeTypes(Arrays.asList(PrivilegeType.READ_DATA, PrivilegeType.READ_SCHEMA));
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
+    if (AuthorityChecker.isSuperUser(context.getUserId())) {
       statement.setCanSeeAuditDB(true);
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setResult(true),
@@ -2360,7 +2377,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
     context
         .setPrivilegeTypes(Arrays.asList(PrivilegeType.READ_DATA, PrivilegeType.READ_SCHEMA))
         .setAuditLogOperation(AuditLogOperation.QUERY);
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
+    if (AuthorityChecker.isSuperUser(context.getUserId())) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setResult(true),
           () -> statement.getPaths().stream().distinct().collect(Collectors.toList()).toString());
@@ -2431,7 +2448,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
       AuditEventType auditEventType,
       boolean checkGrantOption) {
     boolean result =
-        AuthorityChecker.SUPER_USER.equals(context.getUsername())
+        AuthorityChecker.isSuperUser(context.getUserId())
             || (checkGrantOption
                 ? AuthorityChecker.checkSystemPermissionGrantOption(
                     context.getUsername(), requiredPrivilege)
@@ -2454,7 +2471,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
       PrivilegeType requiredPrivilege,
       Supplier<String> auditObject,
       boolean checkGrantOption) {
-    if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
+    if (AuthorityChecker.isSuperUser(context.getUserId())) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setPrivilegeType(requiredPrivilege).setResult(true), auditObject);
       return true;
@@ -2483,7 +2500,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
           return joiner.toString();
         };
     auditEntity.setPrivilegeTypes(privilegeList);
-    if (AuthorityChecker.SUPER_USER.equals(auditEntity.getUsername())) {
+    if (AuthorityChecker.isSuperUser(auditEntity.getUserId())) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(auditEntity.setResult(true), supplier);
       return SUCCEED;
     }
@@ -2549,7 +2566,7 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
   private TSStatus checkOnlySuperUser(
       IAuditEntity auditEntity, PrivilegeType privilegeType, Supplier<String> auditObject) {
     auditEntity.setPrivilegeType(privilegeType);
-    if (AuthorityChecker.SUPER_USER.equals(auditEntity.getUsername())) {
+    if (AuthorityChecker.isSuperUser(auditEntity.getUserId())) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(auditEntity.setResult(true), auditObject);
       return SUCCEED;
     }

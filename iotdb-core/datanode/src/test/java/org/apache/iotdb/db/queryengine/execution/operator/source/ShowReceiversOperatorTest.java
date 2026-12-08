@@ -284,7 +284,7 @@ public class ShowReceiversOperatorTest {
             null,
             new PlanNodeId("show-receivers"),
             new UserEntity(
-                AuthorityChecker.SUPER_USER_ID, AuthorityChecker.SUPER_USER, "127.0.0.1"));
+                AuthorityChecker.SUPER_USER_ID, AuthorityChecker.getSuperUserName(), "127.0.0.1"));
 
     assertTrue(operator.hasNext());
     final TsBlock tsBlock = operator.next();

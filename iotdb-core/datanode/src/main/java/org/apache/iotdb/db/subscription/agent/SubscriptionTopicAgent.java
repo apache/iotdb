@@ -578,7 +578,7 @@ public class SubscriptionTopicAgent {
   }
 
   private TSStatus checkTableTopicReadPermission(final String username, final TopicMeta topicMeta) {
-    if (AuthorityChecker.SUPER_USER.equals(username)) {
+    if (AuthorityChecker.isSuperUser(username)) {
       return RpcUtils.SUCCESS_STATUS;
     }
     final TopicConfig topicConfig = topicMeta.getConfig();

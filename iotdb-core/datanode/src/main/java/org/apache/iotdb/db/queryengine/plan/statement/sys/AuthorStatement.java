@@ -269,7 +269,7 @@ public class AuthorStatement extends Statement implements IConfigStatement {
   public TSStatus checkStatementIsValid(String currentUser) {
     switch (authorType) {
       case CREATE_USER:
-        if (AuthorityChecker.SUPER_USER.equals(userName)) {
+        if (AuthorityChecker.isSuperUser(userName)) {
           return AuthorityChecker.getTSStatus(
               false,
               DataNodeQueryMessages
@@ -277,12 +277,12 @@ public class AuthorStatement extends Statement implements IConfigStatement {
         }
         break;
       case DROP_USER:
-        if (AuthorityChecker.SUPER_USER.equals(userName) || userName.equals(currentUser)) {
+        if (AuthorityChecker.isSuperUser(userName) || userName.equals(currentUser)) {
           return AuthorityChecker.getTSStatus(
               false, DataNodeQueryMessages.EXCEPTION_CANNOT_DROP_ADMIN_USER_OR_YOURSELF_9D34698F);
         }
       case CREATE_ROLE:
-        if (AuthorityChecker.SUPER_USER.equals(roleName)) {
+        if (AuthorityChecker.isSuperUser(roleName)) {
           return AuthorityChecker.getTSStatus(
               false,
               DataNodeQueryMessages
@@ -293,7 +293,7 @@ public class AuthorStatement extends Statement implements IConfigStatement {
       case GRANT_USER:
       case GRANT_ROLE:
       case REVOKE_ROLE:
-        if (AuthorityChecker.SUPER_USER.equals(userName)) {
+        if (AuthorityChecker.isSuperUser(userName)) {
           return AuthorityChecker.getTSStatus(
               false,
               DataNodeQueryMessages

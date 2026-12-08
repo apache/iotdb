@@ -21,15 +21,21 @@ package org.apache.iotdb.db.queryengine.plan.relational.security;
 
 import org.apache.iotdb.commons.audit.AuditEventType;
 import org.apache.iotdb.commons.audit.AuditLogOperation;
+import org.apache.iotdb.commons.audit.UserEntity;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.auth.entity.User;
 import org.apache.iotdb.commons.exception.auth.AccessDeniedException;
+import org.apache.iotdb.commons.path.MeasurementPath;
+import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.db.auth.AuthorityChecker;
+import org.apache.iotdb.db.queryengine.plan.statement.sys.SetConfigurationStatement;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
 
@@ -43,6 +49,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 public class AccessControlImplTest {
 
@@ -67,13 +74,81 @@ public class AccessControlImplTest {
     AccessControlImpl accessControl =
         new AccessControlImpl(authChecker, new TreeAccessCheckVisitor());
     TreeAccessCheckContext auditContext =
-        new TreeAccessCheckContext(AuthorityChecker.SUPER_USER_ID, AuthorityChecker.SUPER_USER, "");
+        new TreeAccessCheckContext(
+            AuthorityChecker.SUPER_USER_ID, AuthorityChecker.getSuperUserName(), "");
 
     accessControl.checkMissingPrivileges(
-        AuthorityChecker.SUPER_USER, AUDIT_PRIVILEGE, auditContext);
+        AuthorityChecker.getSuperUserName(), AUDIT_PRIVILEGE, auditContext);
 
     assertAuditContext(auditContext, true);
     verify(authChecker, never()).checkGlobalPrivileges(anyString(), anyCollection(), any());
+  }
+
+  @Test
+  public void testTreePipeSourceChecksAccountPathGrants() throws Exception {
+    final MeasurementPath allowedPath = new MeasurementPath("root.pipe.device.allowed");
+    final MeasurementPath deniedPath = new MeasurementPath("root.pipe.device.denied");
+    final User user = new User(USER_NAME, "password", USER_ID);
+    user.grantPathPrivilege(allowedPath, PrivilegeType.READ_DATA, false);
+    AuthorityChecker.getAuthorityFetcher().getAuthorCache().putUserCache(USER_NAME, user);
+
+    final AccessControlImpl accessControl =
+        new AccessControlImpl(new ITableAuthCheckerImpl(), new TreeAccessCheckVisitor());
+    final UserEntity source = new UserEntity(AuthorityChecker.SUPER_USER_ID, USER_NAME, "");
+    final List<PartialPath> paths = List.of(allowedPath, deniedPath);
+
+    assertEquals(
+        TSStatusCode.NO_PERMISSION.getStatusCode(),
+        accessControl.checkSeriesPrivilege4Pipe(source, paths, PrivilegeType.READ_DATA).getCode());
+    assertEquals(
+        List.of(1),
+        accessControl.checkSeriesPrivilegeWithIndexes4Pipe(source, paths, PrivilegeType.READ_DATA));
+    assertEquals(
+        List.of(allowedPath),
+        TreeAccessCheckVisitor.getIntersectedPaths4Pipe(
+            List.of(allowedPath, deniedPath),
+            new TreeAccessCheckContext(source.getUserId(), source.getUsername(), "")));
+  }
+
+  @Test
+  public void testTreePipeDeletionIntersectsPrefixGrants() throws Exception {
+    final User user = new User(USER_NAME, "", USER_ID);
+    user.grantPathPrivilege(
+        new PartialPath("root.pipe.allowed.**"), PrivilegeType.READ_DATA, false);
+    user.grantPathPrivilege(
+        new PartialPath("root.pipe.shared.other.**"), PrivilegeType.READ_DATA, false);
+    AuthorityChecker.getAuthorityFetcher().getAuthorCache().putUserCache(USER_NAME, user);
+
+    final MeasurementPath allowedPath = new MeasurementPath("root.pipe.allowed.device.s1");
+    final MeasurementPath deniedPath = new MeasurementPath("root.pipe.shared.device.s1");
+    final TreeAccessCheckContext source = new TreeAccessCheckContext(USER_ID, USER_NAME, "");
+    assertEquals(
+        List.of(allowedPath),
+        TreeAccessCheckVisitor.getIntersectedPaths4Pipe(List.of(allowedPath, deniedPath), source));
+    assertTrue(
+        TreeAccessCheckVisitor.getIntersectedPaths4Pipe(List.of(deniedPath), source).isEmpty());
+  }
+
+  @Test
+  public void testTreeSetConfigurationUsesSessionUserId() throws IOException {
+    final User user = new User(USER_NAME, "", USER_ID);
+    AuthorityChecker.getAuthorityFetcher().getAuthorCache().putUserCache(USER_NAME, user);
+    final SetConfigurationStatement statement = mock(SetConfigurationStatement.class);
+    when(statement.getNeededPrivileges()).thenReturn(List.of(PrivilegeType.SYSTEM));
+    final TreeAccessCheckVisitor visitor = new TreeAccessCheckVisitor();
+
+    assertEquals(
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+        visitor
+            .visitSetConfiguration(
+                statement,
+                new TreeAccessCheckContext(AuthorityChecker.SUPER_USER_ID, USER_NAME, ""))
+            .getCode());
+    assertEquals(
+        TSStatusCode.NO_PERMISSION.getStatusCode(),
+        visitor
+            .visitSetConfiguration(statement, new TreeAccessCheckContext(USER_ID, USER_NAME, ""))
+            .getCode());
   }
 
   @Test

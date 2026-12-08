@@ -251,9 +251,11 @@ public class TreeAccessTest {
   public void testSystemDatabaseWriteRequiresInternalCaller() throws Exception {
     final TreeAccessCheckVisitor visitor = new TreeAccessCheckVisitor();
     final TreeAccessCheckContext externalCaller =
-        new TreeAccessCheckContext(AuthorityChecker.SUPER_USER_ID, AuthorityChecker.SUPER_USER, "");
+        new TreeAccessCheckContext(
+            AuthorityChecker.SUPER_USER_ID, AuthorityChecker.getSuperUserName(), "");
     final TreeAccessCheckContext internalCaller =
-        new TreeAccessCheckContext(AuthorityChecker.SUPER_USER_ID, AuthorityChecker.SUPER_USER, "")
+        new TreeAccessCheckContext(
+                AuthorityChecker.SUPER_USER_ID, AuthorityChecker.getSuperUserName(), "")
             .setInternalDatabaseSession(true);
 
     final InsertStatement systemInsert = new InsertStatement();

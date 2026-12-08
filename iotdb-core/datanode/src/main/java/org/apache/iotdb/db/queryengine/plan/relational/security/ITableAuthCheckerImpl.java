@@ -439,7 +439,8 @@ public class ITableAuthCheckerImpl implements ITableAuthChecker {
     }
     TSStatus result =
         AuthorityChecker.getTSStatus(
-            AuthorityChecker.checkUserMissingSystemPermissions(username, privileges));
+            AuthorityChecker.checkUserMissingSystemPermissions(
+                username, auditEntity.getUserId(), privileges));
     if (result.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       throw new AccessDeniedException(result.getMessage());
     }
