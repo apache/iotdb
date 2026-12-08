@@ -623,7 +623,7 @@ public final class DataNodePipeMessages {
       "Pipe {}@{}：unpin TsFileResource after dropping pipe, original path: {} 失败";
   public static final String
       EXCEPTION_PIPE_ARG_ARG_TIME_PARTITION_CONTAINS_MISSING_TSFILE_DURING_HISTORICAL_EXTRACTION_99F215A6 =
-          "Pipe {}@{}: 历史抽取期间，时间分区 {} 包含缺失的 TsFile";
+          "Pipe %s@%s: 历史抽取期间，时间分区 %s 包含缺失的 TsFile";
   public static final String PIPE_FINISH_TO_EXTRACT_DELETIONS_EXTRACT_DELETIONS =
       "Pipe {}@{}：finish to extract deletions, extract deletions count {}/{}, took {} ms";
   public static final String PIPE_FINISH_TO_EXTRACT_HISTORICAL_TSFILE_EXTRACTED =
