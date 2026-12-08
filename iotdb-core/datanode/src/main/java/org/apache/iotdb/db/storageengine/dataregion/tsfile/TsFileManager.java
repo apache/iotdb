@@ -439,27 +439,27 @@ public class TsFileManager {
   }
 
   public void lockForHistoricalTsFileExtraction() {
-    tsFileLifecycleLock.readLock().lock();
-  }
-
-  public void unlockForHistoricalTsFileExtraction() {
-    tsFileLifecycleLock.readLock().unlock();
-  }
-
-  public void lockForCompaction() {
     tsFileLifecycleLock.writeLock().lock();
   }
 
-  public void unlockForCompaction() {
+  public void unlockForHistoricalTsFileExtraction() {
     tsFileLifecycleLock.writeLock().unlock();
+  }
+
+  public void lockForCompaction() {
+    tsFileLifecycleLock.readLock().lock();
+  }
+
+  public void unlockForCompaction() {
+    tsFileLifecycleLock.readLock().unlock();
   }
 
   public boolean tryLockForDirectTsFileDeletion() {
-    return tsFileLifecycleLock.writeLock().tryLock();
+    return tsFileLifecycleLock.readLock().tryLock();
   }
 
   public void unlockForDirectTsFileDeletion() {
-    tsFileLifecycleLock.writeLock().unlock();
+    tsFileLifecycleLock.readLock().unlock();
   }
 
   public String getStorageGroupName() {
