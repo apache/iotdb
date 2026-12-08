@@ -35,7 +35,7 @@ import java.util.Arrays;
  * a time. Only the parts that really differ are left to a subclass:
  *
  * <ul>
- *   <li>how the page is read and split ({@link #loadNextPage()}, {@link #peekNextPageBytes()});
+ *   <li>how the page is read and split ({@link #loadNextPage()});
  *   <li>what makes a row survive ({@link #rowSurvives(int)}, {@link #mayDropRows()});
  *   <li>how a segment of kept rows is decoded ({@link #fillSegment(Tablet, int, int)}) and how the
  *       values of a dropped segment are consumed ({@link #skipSegment(int)});

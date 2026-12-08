@@ -93,16 +93,6 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
   }
 
   @Override
-  public long peekNextPageBytes() {
-    final ByteBuffer buffer = chunk.getData().duplicate();
-    if (!buffer.hasRemaining()) {
-      return 0L;
-    }
-    return PageIo.readPageHeader(buffer, chunkHeader, chunk.getChunkStatistic())
-        .getUncompressedSize();
-  }
-
-  @Override
   public boolean loadNextPage() throws IOException {
     final ByteBuffer buffer = chunk.getData();
     while (buffer.hasRemaining()) {

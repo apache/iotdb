@@ -150,31 +150,6 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
     return timeChunk.getData().hasRemaining();
   }
 
-  @Override
-  public long peekNextPageBytes() {
-    final ByteBuffer timeBuffer = timeChunk.getData().duplicate();
-    if (!timeBuffer.hasRemaining()) {
-      return 0L;
-    }
-    long bytes =
-        PageIo.readPageHeader(timeBuffer, timeChunkHeader, timeChunk.getChunkStatistic())
-            .getUncompressedSize();
-    for (int i = 0; i < fieldCount; ++i) {
-      final Chunk valueChunk = valueChunks.get(i);
-      if (valueChunk == null) {
-        continue;
-      }
-      final ByteBuffer valueBuffer = valueChunk.getData().duplicate();
-      if (!valueBuffer.hasRemaining()) {
-        continue;
-      }
-      bytes +=
-          PageIo.readPageHeader(valueBuffer, valueChunkHeaders[i], valueChunk.getChunkStatistic())
-              .getUncompressedSize();
-    }
-    return bytes;
-  }
-
   /**
    * Estimates the memory the pages of a chunk occupy once decompressed, by walking their headers.
    * The pages are not decompressed and the data of the chunk is not consumed.

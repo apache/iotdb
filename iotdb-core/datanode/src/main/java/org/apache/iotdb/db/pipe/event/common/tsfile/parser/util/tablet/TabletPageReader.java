@@ -55,13 +55,6 @@ public interface TabletPageReader extends AutoCloseable {
   boolean hasNextPage();
 
   /**
-   * The uncompressed bytes of the next page, used to reserve its memory before it is decompressed.
-   * The peek costs one header parse per column and consumes nothing, so a retry after an
-   * out-of-memory error can reserve the same page again.
-   */
-  long peekNextPageBytes();
-
-  /**
    * Moves to the next page that has a row in the time range of the parser.
    *
    * @return whether such a page exists

@@ -617,9 +617,12 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
    */
   private boolean loadNextPageWithMemory(final TabletPageReader pageReader) throws IOException {
     while (pageReader.hasNextPage()) {
-      resizePageDataMemoryIfNeeded(pageReader.peekNextPageBytes());
       if (pageReader.loadNextPage()) {
+        // loadNextPage() may skip pages that are out of range or fully deleted and decompress a
+        // later, larger one, so the memory must be reserved from the page that was actually
+        // decoded instead of a peek of the next header.
         pageCountsReported = false;
+        resizePageDataMemoryIfNeeded(pageReader.currentPageRamBytes());
         return true;
       }
     }
