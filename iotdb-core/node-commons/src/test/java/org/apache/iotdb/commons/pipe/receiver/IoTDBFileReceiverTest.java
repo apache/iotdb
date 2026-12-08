@@ -44,6 +44,8 @@ import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -486,6 +488,44 @@ public class IoTDBFileReceiverTest {
 
       Assert.assertTrue(translatedReq.isSetCrc32());
       Assert.assertEquals(wireReq.getCrc32(), translatedReq.getCrc32());
+      Assert.assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(), response.getStatus().getCode());
+      Assert.assertArrayEquals(
+          new byte[] {4, 5},
+          Files.readAllBytes(receiver.getWritingFileInBaseDir("normal.tsfile").toPath()));
+    } finally {
+      receiver.handleExit();
+    }
+  }
+
+  @Test
+  public void testFailedCrcRetryTruncationResetsWritingFileState() throws Exception {
+    final Path baseDir = Files.createTempDirectory("iotdb-file-receiver-test");
+    final DummyFileReceiver receiver = new DummyFileReceiver(baseDir.toFile());
+    try {
+      receiver.createWritingFile("normal.tsfile", true);
+      receiver.writeToCurrentWritingFile(new byte[] {1, 2, 3});
+      receiver
+          .getField("writingFile")
+          .set(receiver, baseDir.resolve("missing/normal.tsfile").toFile());
+
+      final Method truncateMethod =
+          IoTDBFileReceiver.class.getDeclaredMethod("truncateWritingFile", long.class);
+      truncateMethod.setAccessible(true);
+      final InvocationTargetException failure =
+          Assert.assertThrows(
+              InvocationTargetException.class, () -> truncateMethod.invoke(receiver, 0L));
+
+      Assert.assertTrue(failure.getCause() instanceof IOException);
+      Assert.assertNull(receiver.getCurrentWritingFile());
+      Assert.assertNull(receiver.getCurrentWritingFileWriter());
+
+      final DummyFilePieceReq wireReq =
+          DummyFilePieceReq.toTPipeTransferReq("normal.tsfile", 0, new byte[] {4, 5});
+      PipeTransferIntegrityUtils.setCrc32(wireReq);
+      final TPipeTransferResp response =
+          receiver.writeFilePiece(DummyFilePieceReq.fromTPipeTransferReq(wireReq));
+
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(), response.getStatus().getCode());
       Assert.assertArrayEquals(

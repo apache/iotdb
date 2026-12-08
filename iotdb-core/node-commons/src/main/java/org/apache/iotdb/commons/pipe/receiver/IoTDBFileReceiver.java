@@ -570,31 +570,36 @@ public abstract class IoTDBFileReceiver implements IoTDBReceiver {
   }
 
   private void truncateWritingFile(final long size) throws IOException {
-    writingFileWriter.close();
-    writingFileWriter = null;
-
-    Exception truncationFailure = null;
     try {
-      org.apache.iotdb.commons.utils.FileUtils.truncateFile(writingFile, size);
-    } catch (final IOException | RuntimeException e) {
-      truncationFailure = e;
-    }
+      writingFileWriter.close();
+      writingFileWriter = null;
 
-    try {
-      writingFileWriter = new RandomAccessFile(writingFile, "rw");
-      writingFileWriter.seek(size);
-    } catch (final IOException | RuntimeException e) {
-      if (Objects.nonNull(truncationFailure)) {
-        e.addSuppressed(truncationFailure);
+      Exception truncationFailure = null;
+      try {
+        org.apache.iotdb.commons.utils.FileUtils.truncateFile(writingFile, size);
+      } catch (final IOException | RuntimeException e) {
+        truncationFailure = e;
       }
-      throw e;
-    }
 
-    if (truncationFailure instanceof IOException) {
-      throw (IOException) truncationFailure;
-    }
-    if (truncationFailure instanceof RuntimeException) {
-      throw (RuntimeException) truncationFailure;
+      try {
+        writingFileWriter = new RandomAccessFile(writingFile, "rw");
+        writingFileWriter.seek(size);
+      } catch (final IOException | RuntimeException e) {
+        if (Objects.nonNull(truncationFailure)) {
+          e.addSuppressed(truncationFailure);
+        }
+        throw e;
+      }
+
+      if (truncationFailure instanceof IOException) {
+        throw (IOException) truncationFailure;
+      }
+      if (truncationFailure instanceof RuntimeException) {
+        throw (RuntimeException) truncationFailure;
+      }
+    } catch (final IOException | RuntimeException e) {
+      resetCurrentWritingFileState();
+      throw e;
     }
   }
 
@@ -666,6 +671,7 @@ public abstract class IoTDBFileReceiver implements IoTDBReceiver {
     try {
       return writingFile != null
           && writingFile.exists()
+          && writingFileWriter != null
           && receiverFileDirWithIdSuffix.get() != null
           && writingFile
               .toPath()
