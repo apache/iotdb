@@ -222,6 +222,32 @@ public class ModsOperationUtil {
   }
 
   /**
+   * Whether a modification deletes every measurement of the device over the whole time range, so a
+   * chunk group can be skipped without decoding it.
+   */
+  public static boolean isAllDeletedByTimeMods(
+      final IDeviceID deviceID,
+      final long startTime,
+      final long endTime,
+      final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
+      final boolean isTableModel) {
+    if (modifications == null || modifications.isEmpty()) {
+      return false;
+    }
+    final List<ModEntry> mods =
+        getOverlappedMods(deviceID, AlignedPath.VECTOR_PLACEHOLDER, modifications, isTableModel);
+    if (mods == null || mods.isEmpty()) {
+      return false;
+    }
+    for (final ModEntry mod : mods) {
+      if (mod.getTimeRange().contains(startTime, endTime) && mod.affectsAll(deviceID)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Check if data at the specified time point is deleted
    *
    * @param time time point

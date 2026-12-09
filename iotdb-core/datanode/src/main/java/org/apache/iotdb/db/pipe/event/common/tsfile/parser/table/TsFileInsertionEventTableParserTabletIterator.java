@@ -242,6 +242,11 @@ public class TsFileInsertionEventTableParserTabletIterator
                 }
                 offset = 0;
               }
+              if (isTimeDeletedByMods(
+                  currentChunkMetadata.getStartTime(), currentChunkMetadata.getEndTime())) {
+                currentChunkMetadata = null;
+                break;
+              }
               initChunkReader(currentChunkMetadata);
               state = State.INIT_DATA;
               break;
@@ -803,8 +808,13 @@ public class TsFileInsertionEventTableParserTabletIterator
   private void closeDirectReader() {
     final ChunkDirectTabletReader previous = directReader;
     directReader = null;
+    pageMemoryReserved = false;
     if (previous != null) {
       previous.close();
+    }
+    final long limit = PipeConfig.getInstance().getPipeMaxReaderChunkSize();
+    if (limit > 0 && allocatedMemoryBlockForBatchData.getMemoryUsageInBytes() > limit) {
+      allocatedMemoryBlockForBatchData.forceResize(0);
     }
   }
 
@@ -834,6 +844,12 @@ public class TsFileInsertionEventTableParserTabletIterator
     return !modifications.isEmpty()
         && ModsOperationUtil.isAllDeletedByMods(
             deviceID, measurementID, startTime, endTime, modifications, true);
+  }
+
+  private boolean isTimeDeletedByMods(final long startTime, final long endTime) {
+    return hasMods
+        && ModsOperationUtil.isAllDeletedByTimeMods(
+            deviceID, startTime, endTime, modifications, true);
   }
 
   private String internMeasurementName(final IMeasurementSchema schema) {
