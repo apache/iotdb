@@ -4838,9 +4838,17 @@ public class DataRegion implements IDataRegionForQuery {
 
       onTsFileLoaded(newTsFileResource, isFromConsensus, lastValues, lastReader);
       if (isGeneratedByPipe) {
-        logger.debug(StorageEngineMessages.TSFILE_LOADED_IN_UNSEQ_LIST, newFileName);
+        logger.debug(
+            StorageEngineMessages
+                .LOG_TSFILE_IS_SUCCESSFULLY_LOADED_IN_UNSEQUENCE_LIST_SIZE_ARG_ARG_0826EFE4,
+            newTsFileResource.getTsFile().getAbsolutePath(),
+            newTsFileResource.getTsFile().length());
       } else {
-        logger.info(StorageEngineMessages.TSFILE_LOADED_IN_UNSEQ_LIST, newFileName);
+        logger.info(
+            StorageEngineMessages
+                .LOG_TSFILE_IS_SUCCESSFULLY_LOADED_IN_UNSEQUENCE_LIST_SIZE_ARG_ARG_0826EFE4,
+            newTsFileResource.getTsFile().getAbsolutePath(),
+            newTsFileResource.getTsFile().length());
       }
     } catch (final DiskSpaceInsufficientException e) {
       logger.error(
