@@ -3212,6 +3212,8 @@ public final class DataNodePipeMessages {
       "CRC mismatch while transferring TsFile {} (sender SHA-256: {}); network transmission corrupted the payload: {}";
   public static final String LOG_FAILED_TO_ENFORCE_MAXIMUM_SIZE_FOR_ACTIVE_LOAD_FAILURE_DIRECTORY_ARG_D2F9631D =
       "Failed to enforce maximum size for active load failure directory {}.";
+  public static final String LOG_FAILED_TO_ARCHIVE_STRUCTURALLY_CORRUPTED_TSFILE_ARG_IN_ARG_CD62E23A =
+      "Failed to archive structurally corrupted TsFile {} in {}.";
 
   public static final String
       LOG_TABLET_OF_TABLE_ARG_ESTIMATED_ARG_ROWS_ARG_BYTES_FILLED_ARG_ROWS_ARG_BYTES_B6C86C00 =

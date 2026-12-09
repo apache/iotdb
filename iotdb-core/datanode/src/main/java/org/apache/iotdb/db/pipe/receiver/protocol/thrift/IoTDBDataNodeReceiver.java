@@ -1023,14 +1023,13 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
         stagingDirectory = null;
         if (!StorageEngine.getInstance()
             .enforceActiveLoadFailureDirectoryMaxSize(failDirectory, targetDirectory)) {
+          LOGGER.warn(
+              DataNodePipeMessages
+                  .LOG_FAILED_TO_ENFORCE_MAXIMUM_SIZE_FOR_ACTIVE_LOAD_FAILURE_DIRECTORY_ARG_D2F9631D,
+              failDirectory);
           return false;
         }
       } catch (final IOException e) {
-        LOGGER.warn(
-            DataNodePipeMessages
-                .LOG_FAILED_TO_ENFORCE_MAXIMUM_SIZE_FOR_ACTIVE_LOAD_FAILURE_DIRECTORY_ARG_D2F9631D,
-            failDirectory,
-            e);
         if (stagingDirectory != null && stagingDirectory.exists()) {
           try {
             FileUtils.deleteDirectory(stagingDirectory);
@@ -1038,6 +1037,12 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
             e.addSuppressed(cleanupException);
           }
         }
+        LOGGER.warn(
+            DataNodePipeMessages
+                .LOG_FAILED_TO_ARCHIVE_STRUCTURALLY_CORRUPTED_TSFILE_ARG_IN_ARG_CD62E23A,
+            tsFile,
+            failDirectory,
+            e);
         return false;
       }
     }
