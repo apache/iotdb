@@ -28,12 +28,8 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Immutable sorted, disjoint closed time ranges {@code [min, max]} combining the delete intervals
- * and the modification entries of one column.
- *
- * <p>The set is built once per reader, so the page loop never resets a cursor or walks a
- * modification list again: a page asks the set which row runs it deletes with two binary searches
- * over the page times.
+ * Immutable sorted, disjoint closed ranges combining the delete intervals and modifications of one
+ * column. Built once per reader; a page only needs two binary searches to get its deleted runs.
  */
 final class TimeRangeSet {
 
@@ -124,7 +120,7 @@ final class TimeRangeSet {
   }
 
   /**
-   * Collects the sorted, disjoint row runs of {@code [from, to)} that this set deletes.
+   * Collects the row runs of {@code [from, to)} that this set deletes.
    *
    * @param times the decoded, sorted times of the page
    */

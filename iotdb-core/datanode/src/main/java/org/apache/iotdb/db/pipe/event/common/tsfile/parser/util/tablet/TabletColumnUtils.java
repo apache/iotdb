@@ -35,10 +35,7 @@ public final class TabletColumnUtils {
 
   private TabletColumnUtils() {}
 
-  /**
-   * Fills all the rows of the device id columns at once, because the device id is identical for all
-   * the rows of a tablet.
-   */
+  /** Fills the device id columns once, because every row of a tablet has the same device id. */
   public static void fillDeviceIdColumns(
       final IDeviceID deviceID,
       final Tablet tablet,

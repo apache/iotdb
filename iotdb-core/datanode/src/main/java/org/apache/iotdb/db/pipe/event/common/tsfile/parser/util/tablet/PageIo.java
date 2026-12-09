@@ -109,8 +109,8 @@ final class PageIo {
   }
 
   /**
-   * Estimates the peak RAM a chunk costs once decompressed, without decompressing it. A time chunk
-   * is also held as a decoded {@code long[]}, which can be larger than its uncompressed page.
+   * Estimates the peak RAM of a chunk without decompressing it. A time chunk is also held as a
+   * decoded {@code long[]}.
    */
   static long estimatePageBytes(final Chunk chunk, final boolean isTimeChunk) {
     final ByteBuffer buffer = chunk.getData().duplicate();

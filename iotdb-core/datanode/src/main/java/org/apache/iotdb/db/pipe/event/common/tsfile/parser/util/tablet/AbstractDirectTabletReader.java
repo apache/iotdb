@@ -27,12 +27,8 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 
 /**
- * The page loop and the row handling shared by the direct tablet readers.
- *
- * <p>It never exposes a page whose surviving rows are zero: {@link #finishPageLoad()} returns
- * whether the caller can emit a tablet, and the reader skips a page that only holds deleted rows.
- * The point counts of such a page are accumulated and reported with the next page of the same chunk
- * so that the pipe metrics do not lose them.
+ * Shared page loop and row handling of the direct tablet readers. A page with no surviving row is
+ * skipped, and its point counts are reported with the next page.
  */
 abstract class AbstractDirectTabletReader implements TabletPageReader {
 
@@ -143,10 +139,9 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
   }
 
   /**
-   * Computes the deletion runs of a decoded page and accumulates its point counts.
+   * Builds the dropped runs and accumulates the page point counts.
    *
-   * @return whether at least one surviving row remains; when false the caller advances to the next
-   *     page without emitting a tablet
+   * @return whether a row survives; false lets the caller skip to the next page
    */
   protected final boolean finishPageLoad() {
     prepareDeletions();

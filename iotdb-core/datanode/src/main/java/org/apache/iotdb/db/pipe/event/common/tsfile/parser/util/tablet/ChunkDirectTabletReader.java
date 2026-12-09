@@ -38,12 +38,8 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Reads the pages of an aligned chunk group of a TsFile and decodes them straight into the typed
- * arrays of a {@link Tablet}.
- *
- * <p>It serves both models: the table model reads a chunk group whose tag columns are filled once
- * per tablet, while the tree model reads one of the aligned chunk groups of a device and drops a
- * row when every value column is absent there.
+ * Decodes an aligned chunk group straight into a {@link Tablet}. The table model fills the tag
+ * columns once per tablet; the tree model drops a row when every value column is absent.
  */
 public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
 
@@ -148,10 +144,7 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
     return timeChunk.getData().hasRemaining();
   }
 
-  /**
-   * Moves to the next page that holds at least one surviving row. A page that only holds deleted
-   * rows is skipped, and its point counts stay accumulated for the next emitted tablet.
-   */
+  /** Moves to the next page with a surviving row; fully deleted pages are skipped. */
   @Override
   public boolean loadNextPage() throws IOException {
     final ByteBuffer timeBuffer = timeChunk.getData();
@@ -196,9 +189,8 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
           if (valuePageHeader == null
               || valueChunk == null
               || valuePageHeader.getUncompressedSize() == 0) {
-            // The column has no chunk in this group, or an empty page: every cell is null. A page
-            // that still carries a body has to be consumed, otherwise its bytes are read as a
-            // header
+            // No chunk or an empty page: every cell is null. A page body, if any, must be
+            // consumed or its bytes are read as the next header.
             if (valueChunk != null
                 && valuePageHeader != null
                 && valuePageHeader.getCompressedSize() > 0) {

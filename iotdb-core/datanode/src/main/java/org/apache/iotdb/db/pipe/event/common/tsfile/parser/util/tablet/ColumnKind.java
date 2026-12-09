@@ -34,9 +34,8 @@ import java.time.LocalDate;
 import java.util.Objects;
 
 /**
- * A type specialized decoder, which replaces the per-cell dispatch of a boxed value with one loop
- * over the array of the tablet. The kind of a column is derived from its data type once, when the
- * reader is created, so that no check is needed while decoding.
+ * A type-specialized decoder that writes values straight into the tablet array, with no per-cell
+ * dispatch or boxing.
  */
 enum ColumnKind {
   LONG {
@@ -354,8 +353,7 @@ enum ColumnKind {
     }
   }
 
-  // The arch rule forbids switching on TSDataType outside TypeService, so the dispatch on the
-  // column type goes through a TypeService, which is also exhaustive on the type enum.
+  // The arch rule forbids switching on TSDataType outside TypeService.
   private static final TypeService<ColumnKind> SERVICE =
       type ->
           switch (type.getTypeEnum()) {
@@ -366,10 +364,8 @@ enum ColumnKind {
             case BOOLEAN -> BOOLEAN;
             case DATE -> DATE;
             case TEXT, STRING, BLOB, OBJECT -> BINARY;
-            // A tablet has no cell for a vector, a row or an unknown value, and such a column
-            // cannot be read as if it were binary: the receiver would get bytes that it cannot
-            // insert. The column is therefore rejected instead of being decoded into a wrong
-            // type
+            // A tablet has no cell for these types, and decoding them as binary would give
+            // the receiver bytes it cannot insert.
             case VECTOR, ROW, UNKNOWN ->
                 throw new UnsupportedOperationException(
                     String.format(

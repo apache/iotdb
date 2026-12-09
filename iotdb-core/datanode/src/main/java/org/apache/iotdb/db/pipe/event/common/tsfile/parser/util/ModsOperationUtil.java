@@ -222,8 +222,8 @@ public class ModsOperationUtil {
   }
 
   /**
-   * Whether a modification deletes every measurement of the device over the whole time range, so a
-   * chunk group can be skipped without decoding it.
+   * Whether a modification deletes every measurement over the whole range, so the chunk can be
+   * skipped.
    */
   public static boolean isAllDeletedByTimeMods(
       final IDeviceID deviceID,
@@ -350,11 +350,7 @@ public class ModsOperationUtil {
   }
 
   /**
-   * Marks every modification as processed by moving the cursor past the end.
-   *
-   * <p>The list is deliberately kept: the same page is walked several times (the row retention
-   * pass, the point counts and the decode pass), and a later pass must still see the modifications.
-   * The cursor at the end keeps the lookups that follow O(1) without dropping the data.
+   * Moves the cursor past the end. The list is kept because later passes still need it.
    *
    * @param modsInfo mods information to update
    */

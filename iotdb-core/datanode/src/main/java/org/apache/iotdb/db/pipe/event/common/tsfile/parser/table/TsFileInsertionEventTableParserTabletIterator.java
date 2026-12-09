@@ -66,12 +66,8 @@ import java.util.Objects;
 import java.util.function.Predicate;
 
 /**
- * Iterates over the tablets of the tables of a TsFile, one tablet at a time.
- *
- * <p>The iterator only drives the traversal: it walks the table schemas, the devices and the chunk
- * groups, reserves the memory of the chunks and of the decoded pages, and creates a tablet whenever
- * the table, the device or the chunk group changes. Reading the pages and filling the tablets is
- * delegated to {@link ChunkDirectTabletReader}.
+ * Streams the tablets of a table-model TsFile. It drives the table/device/chunk traversal and
+ * delegates page decoding to {@link ChunkDirectTabletReader}.
  */
 public class TsFileInsertionEventTableParserTabletIterator
     implements Iterator<Tablet>, AutoCloseable {

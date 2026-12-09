@@ -24,12 +24,8 @@ import org.apache.tsfile.write.record.Tablet;
 import java.io.IOException;
 
 /**
- * A reader that decodes the pages of one chunk (or of one aligned chunk group) straight into the
- * typed arrays of a {@link Tablet}, with no {@code BatchData} or {@code TsBlock} in between.
- *
- * <p>It is the common contract of the aligned chunk group reader, which serves both models, and of
- * the non-aligned series reader of the tree model, so that the TsFile parser of a pipe only has to
- * drive pages and tablets.
+ * Decodes the pages of a chunk (or an aligned chunk group) straight into a {@link Tablet}, with no
+ * {@code BatchData} or {@code TsBlock} in between.
  */
 public interface TabletPageReader extends AutoCloseable {
 
@@ -42,10 +38,7 @@ public interface TabletPageReader extends AutoCloseable {
   /** The number of rows the current page holds, whatever the time range of the parser is. */
   int pageRowCount();
 
-  /**
-   * The uncompressed size of the variable length values of the current page, used to estimate the
-   * memory cost of the tablet that will be built from it.
-   */
+  /** The size of the variable-length values of the current page, used for the tablet estimate. */
   long binaryValueBytes();
 
   /** The memory the decoded pages of the current page group occupy. */
@@ -54,18 +47,10 @@ public interface TabletPageReader extends AutoCloseable {
   /** Whether the chunk has a page that is not parsed yet. */
   boolean hasNextPage();
 
-  /**
-   * Moves to the next page that has a row in the time range of the parser.
-   *
-   * @return whether such a page exists
-   */
+  /** Moves to the next page with a row in the parser range. */
   boolean loadNextPage() throws IOException;
 
-  /**
-   * Decodes the rows of the current page into the given tablet, starting at its current row.
-   *
-   * @param maxRows the number of rows the tablet can still hold
-   */
+  /** Decodes the current page into the tablet; {@code maxRows} is the remaining capacity. */
   void fillTablet(Tablet tablet, int maxRows);
 
   /** The present values of the current page per column, or null when they are not tracked. */

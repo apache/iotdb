@@ -58,10 +58,7 @@ final class ValuePageState {
     nullBitmap = EMPTY_BYTES;
   }
 
-  /**
-   * Initializes a non-aligned value page. Its body is the raw encoded values only: it has neither a
-   * value count nor a null bitmap, because a non-aligned series stores no null.
-   */
+  /** Initializes a non-aligned value page: raw values only, with no count or null bitmap. */
   void initSeries(final ByteBuffer pageData, final Decoder decoder, final int valueCount) {
     if (pageData == null || valueCount <= 0) {
       setEmpty();

@@ -123,11 +123,8 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private final TabletStringInternPool tabletStringInternPool = new TabletStringInternPool();
   private Exception deferredException;
   private final List<ModsOperationUtil.ModsInfo> modsInfos = new ArrayList<>();
-  // The time chunks of the aligned chunk group that is being parsed. A value chunk is matched to a
-  // time chunk by how many chunks of its measurement have already been seen, but the value chunks
-  // of one time chunk are not necessarily contiguous in the file: compaction writes the value
-  // chunks of all the time chunks in measurement batches, so a time chunk must stay until the whole
-  // chunk group ends. clearCachedAlignedChunkData() closes all of them at that point.
+  // Time chunks of the active aligned chunk group. They are kept until the group ends because
+  // compaction may write the value chunks of a time chunk in later measurement batches.
   private final List<Chunk> timeChunkList = new ArrayList<>();
   private long cachedTimeChunkBytes;
 
@@ -488,15 +485,12 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
       boolean isFirstRow = tablet == null;
       while (true) {
-        // After an out-of-memory error the page is already loaded but its memory was never
-        // reserved, so the retry must reserve it here before filling the tablet.
+        // OOM retry: the page is loaded but not reserved yet.
         if (reader.hasCurrentRow() && !pageMemoryReserved) {
           resizePageDataMemoryIfNeeded(reader.currentPageRamBytes());
           pageMemoryReserved = true;
         }
-        // After an out-of-memory error the pending tablet is restored with the current page already
-        // consumed: load the page whose reservation failed before deciding that the chunk is over,
-        // otherwise the retry would release the reader and drop the rest of the chunk.
+        // OOM retry: load the page whose reservation failed before ending the chunk.
         if (!reader.hasCurrentRow() && !loadNextPageWithMemory(reader)) {
           // The chunk is exhausted. Its measurements cannot continue in the same tablet.
           break;
@@ -533,9 +527,8 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         tablet = new Tablet(currentDeviceString, currentMeasurements, 1);
       }
 
-      // Advance to the next surviving row (next page of the same chunk or next chunk) so that
-      // hasNext() and isLast stay exact and a trailing deleted/out-of-range page never yields an
-      // empty tablet.
+      // Advance to the next surviving row so hasNext/isLast stay exact and no empty tablet is
+      // emitted.
       if (!reader.hasCurrentRow()) {
         try {
           advanceToNextAvailableRow();
@@ -613,19 +606,13 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     }
   }
 
-  /**
-   * Advances to the next chunk that has a page with a row in the time range. The readers are
-   * created by {@link #moveToNextChunkReader()}; a chunk whose pages are all out of range is
-   * released without decoding a value.
-   */
+  /** Advances to the next chunk with a page in the time range. */
   private void prepareNextChunkReader() throws IOException, IllegalPathException {
     while (true) {
       recordPagePointCounts();
       if (Objects.isNull(reader)) {
         moveToNextChunkReader();
-        // The header was consumed for good as soon as the reader exists, so the retry flag only
-        // covers a failure before this point. A failure of the page load below must not re-enter
-        // moveToNextChunkReader and release the chunk that is already open.
+        // The reader owns the chunk now; a page-load OOM must not re-enter moveToNextChunkReader.
         shouldRetryChunkHeaderAfterMemoryPressure = false;
       }
       if (Objects.isNull(reader)) {
@@ -649,20 +636,15 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   }
 
   /**
-   * Loads the next page that has a row in the time range, then reserves the memory of the page that
-   * was actually decoded. {@code loadNextPage()} may skip out-of-range or fully deleted pages and
-   * decompress a later one, so the reservation uses that page. If the reservation runs out of
-   * memory, the page stays loaded and {@code pageMemoryReserved} stays false; the retry of {@code
-   * getNextTablet()} reserves the same page before filling it.
+   * Loads the next page and reserves its memory. On OOM the page stays loaded and {@code
+   * pageMemoryReserved} stays false so the retry can reserve it.
    *
    * @return whether a page with a row in the range was loaded
    */
   private boolean loadNextPageWithMemory(final TabletPageReader pageReader) throws IOException {
     while (pageReader.hasNextPage()) {
       if (pageReader.loadNextPage()) {
-        // loadNextPage() may skip pages that are out of range or fully deleted and decompress a
-        // later, larger one, so the memory must be reserved from the page that was actually
-        // decoded instead of a peek of the next header.
+        // Reserve the page that was actually decoded, not a peek of the next header.
         pageMemoryReserved = false;
         resizePageDataMemoryIfNeeded(pageReader.currentPageRamBytes());
         pageMemoryReserved = true;
@@ -678,10 +660,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     }
   }
 
-  /**
-   * Reports the point counts of the current page, once per page, so that a page that is split
-   * across several tablets is not counted several times.
-   */
+  /** Reports the pending point counts once, so a page split across tablets is counted once. */
   private void recordPagePointCounts() {
     if (!trackPointCounts || Objects.isNull(reader) || !reader.hasPendingPointCounts()) {
       return;
@@ -761,8 +740,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
               }
             } catch (final PipeRuntimeOutOfMemoryCriticalException
                 | LoadRuntimeOutOfMemoryException e) {
-              // The marker has already been consumed. Rewind to the start of the header and retain
-              // the marker so a retry does not interpret header bytes as a marker.
+              // Rewind and keep the marker so a retry parses the same header.
               tsFileSequenceReader.position(currentChunkHeaderOffset + 1);
               lastMarker = marker;
               reader = null;
@@ -1009,8 +987,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
                 !currentModifications.isEmpty(),
                 trackPointCounts);
 
-        // Publish the state transition only after the reader construction succeeds. Otherwise a
-        // retry would lose the already-read aligned chunk group.
+        // Publish only after the reader exists, otherwise a retry loses the group.
         pendingAlignedChunkGroups.remove(0);
         for (final Chunk valueChunk : pendingAlignedChunkGroup.valueChunkList) {
           if (valueChunk != null) {
@@ -1038,8 +1015,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   }
 
   /**
-   * Builds the reader of an aligned chunk group from retained views of its chunks, so that the
-   * reader owns its buffers and a failure leaves the pending group intact for a retry.
+   * Builds the aligned reader from retained chunk views; a failure leaves the pending group intact.
    */
   TabletPageReader createAlignedReader(
       final Chunk timeChunk,
@@ -1355,11 +1331,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     private long chunkSize;
     private long valueChunkBytes;
 
-    /**
-     * The sum of the largest page of the time chunk and of every cached value chunk, kept
-     * incrementally so that testing a candidate value chunk does not walk the headers of the
-     * already cached ones again.
-     */
+    /** Running sum of the largest page of the time chunk and of the cached value chunks. */
     private long pageBytes;
 
     private PendingAlignedChunkGroup(
