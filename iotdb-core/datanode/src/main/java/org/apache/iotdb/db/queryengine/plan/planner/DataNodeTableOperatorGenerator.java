@@ -1970,10 +1970,12 @@ public class DataNodeTableOperatorGenerator
                 }
               }
             } else {
+              // A cache hit serves no region scan, so it must not decrease the count of regions
+              // still to be scanned. Otherwise a query with both hits and misses would put back
+              // the partial merge of the missed regions once the count reached zero.
               hitCachesIndexes.add(i);
               lastRowCacheResults.add(lastByResult.get());
               cachedDeviceEntries.add(deviceEntry);
-              decreaseDeviceCount(node, context, deviceEntry);
             }
           }
         }
@@ -2080,10 +2082,12 @@ public class DataNodeTableOperatorGenerator
                 }
               }
             } else {
+              // A cache hit serves no region scan, so it must not decrease the count of regions
+              // still to be scanned. Otherwise a query with both hits and misses would put back
+              // the partial merge of the missed regions once the count reached zero.
               hitCachesIndexes.add(i);
               lastValuesCacheResults.add(lastResult);
               cachedDeviceEntries.add(deviceEntry);
-              decreaseDeviceCount(node, context, deviceEntry);
             }
           }
         }
@@ -2125,27 +2129,6 @@ public class DataNodeTableOperatorGenerator
     context.dataNodeQueryContext.lock(true);
     try {
       context.dataNodeQueryContext.addUnCachedDeviceIfAbsent(
-          node.getQualifiedObjectName(), deviceEntry, node.getDeviceCountMap().get(deviceEntry));
-    } finally {
-      context.dataNodeQueryContext.unLock(true);
-    }
-  }
-
-  /**
-   * Decrease the device count when its last cache was hit. Notice that the count can also be zero
-   * after decrease, we need to update last cache if needed.
-   */
-  private void decreaseDeviceCount(
-      AggregationTableScanNode node, LocalExecutionPlanContext context, DeviceEntry deviceEntry) {
-    boolean deviceInMultiRegion =
-        node.getDeviceCountMap() != null && node.getDeviceCountMap().containsKey(deviceEntry);
-    if (!deviceInMultiRegion) {
-      return;
-    }
-
-    context.dataNodeQueryContext.lock(true);
-    try {
-      context.dataNodeQueryContext.decreaseDeviceAndMayUpdateLastCache(
           node.getQualifiedObjectName(), deviceEntry, node.getDeviceCountMap().get(deviceEntry));
     } finally {
       context.dataNodeQueryContext.unLock(true);

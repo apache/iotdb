@@ -60,9 +60,13 @@ public class DataNodeQueryContext {
   // Used for TableModel
   // 1. Outer Map: record the info for each Table to make sure DeviceEntry is unique in the value
   // Scope.
-  // 2. Inner Map: record DeviceEntry to last cache for each measurement, left of Pair is the
-  // count of device regions, right is the measurement values wait to be updated for last cache.
-  // Notice: only the device counts more than one will be recorded
+  // 2. Inner Map: record DeviceEntry to last cache for each measurement, left of Pair is the count
+  // of device regions still to be scanned, right is the measurement values merged from the scanned
+  // regions, waiting to be updated for last cache.
+  // Notice: only the device spanning more than one region will be recorded, and the entry is only
+  // created when some region of the device is scanned. A cache hit serves no region scan, thus
+  // never decreases the count, so a query that mixes cache hits and misses never puts back a
+  // partial result (see mergeScannedValuesAndDecreaseScanCount)
   @GuardedBy("lock")
   private final Map<
           QualifiedObjectName, Map<DeviceEntry, Pair<Integer, Map<String, TimeValuePair>>>>
@@ -166,20 +170,43 @@ public class DataNodeQueryContext {
     return databaseTableInfoMap;
   }
 
-  public void decreaseDeviceAndMayUpdateLastCache(
-      QualifiedObjectName tableName, DeviceEntry deviceEntry, Integer initialCount) {
-    checkArgument(
-        initialCount != null,
-        DataNodeQueryMessages.EXCEPTION_INITIALCOUNT_SHOULDN_QUOTE_T_BE_NULL_HERE_8B333953);
+  /**
+   * Merge the last values scanned from one region of the device and decrease the count of the
+   * regions still to be scanned. The last cache is updated only after all the regions of the device
+   * have been scanned, so the partial scan result of a device spanning multiple regions is never
+   * put back into the cache.
+   */
+  public void mergeScannedValuesAndDecreaseScanCount(
+      QualifiedObjectName tableName,
+      DeviceEntry deviceEntry,
+      List<String> measurements,
+      List<TimeValuePair> scannedValues) {
+    lock(true);
+    try {
+      Map<DeviceEntry, Pair<Integer, Map<String, TimeValuePair>>> deviceInfo =
+          deviceCountAndMeasurementValues.get(tableName);
+      Pair<Integer, Map<String, TimeValuePair>> info =
+          deviceInfo == null ? null : deviceInfo.get(deviceEntry);
+      if (info == null) {
+        return;
+      }
 
-    Map<DeviceEntry, Pair<Integer, Map<String, TimeValuePair>>> deviceInfo =
-        deviceCountAndMeasurementValues.computeIfAbsent(tableName, t -> new HashMap<>());
+      Map<String, TimeValuePair> values = info.getRight();
+      for (int i = 0; i < measurements.size(); i++) {
+        String measurement = measurements.get(i);
+        TimeValuePair timeValuePair = scannedValues.get(i);
+        TimeValuePair oldValue = values.get(measurement);
+        if (oldValue == null || timeValuePair.getTimestamp() > oldValue.getTimestamp()) {
+          values.put(measurement, timeValuePair);
+        }
+      }
 
-    Pair<Integer, Map<String, TimeValuePair>> info =
-        deviceInfo.computeIfAbsent(deviceEntry, d -> new Pair<>(initialCount, new HashMap<>()));
-    info.left--;
-    if (info.left == 0) {
-      updateLastCache(tableName, deviceEntry);
+      info.left--;
+      if (info.left == 0) {
+        updateLastCache(tableName, deviceEntry);
+      }
+    } finally {
+      unLock(true);
     }
   }
 
@@ -199,14 +226,16 @@ public class DataNodeQueryContext {
     return deviceCountAndMeasurementValues.get(tableName).get(deviceEntry);
   }
 
-  /** Update the last cache when device count decrease to zero. */
+  /**
+   * Update the last cache when the count of regions still to be scanned reaches zero, i.e. all the
+   * regions of the device on this DataNode have been scanned and merged.
+   */
   public void updateLastCache(QualifiedObjectName tableName, DeviceEntry deviceEntry) {
     if (isLastCacheInvalidationStarted()) {
       return;
     }
     Map<String, TimeValuePair> values =
         deviceCountAndMeasurementValues.get(tableName).get(deviceEntry).getRight();
-    // if a device hits cache each time, the values recorded in context will be null
     if (values != null) {
       TABLE_DEVICE_SCHEMA_CACHE.putBackLastCache(
           tableName.getDatabaseName(),
