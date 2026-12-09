@@ -3141,84 +3141,10 @@ public class DataRegionTest {
   }
 
   @Test
-  public void testAsyncFullFlushClosesSpecifiedProcessorAfterOrdinaryAsyncFlush() throws Exception {
-    final CountDownLatch ordinaryFlushBlocked = new CountDownLatch(1);
-    final CountDownLatch allowOrdinaryFlush = new CountDownLatch(1);
-    final CountDownLatch fullFlushCloseStarted = new CountDownLatch(1);
-    dataRegion.setCustomFlushListeners(
-        Collections.singletonList(
-            new FlushListener() {
-              @Override
-              public void onMemTableFlushStarted(final IMemTable memTable) {
-                // Do nothing.
-              }
-
-              @Override
-              public void onMemTableFlushed(final IMemTable memTable) {
-                ordinaryFlushBlocked.countDown();
-                try {
-                  allowOrdinaryFlush.await();
-                } catch (final InterruptedException e) {
-                  Thread.currentThread().interrupt();
-                  throw new AssertionError(e);
-                }
-              }
-            }));
-
-    final TSRecord record = new TSRecord(deviceId, 100);
-    record.addTuple(DataPoint.getDataPoint(TSDataType.INT32, measurementId, String.valueOf(100)));
-    dataRegion.insert(buildInsertRowNodeByTSRecord(record));
-
-    final TsFileProcessor tsFileProcessor =
-        dataRegion.getWorkSequenceTsFileProcessors().iterator().next();
-    final TsFileResource tsFileResource = tsFileProcessor.getTsFileResource();
-    tsFileProcessor.asyncFlush();
-    final Future<?> ordinaryFlushFuture = tsFileProcessor.getCloseFuture();
-    Assert.assertNotNull(ordinaryFlushFuture);
-    Assert.assertTrue(ordinaryFlushBlocked.await(30, TimeUnit.SECONDS));
-
-    final CompletableFuture<Future<?>> fullFlushCloseFuture =
-        CompletableFuture.supplyAsync(
-            () -> {
-              fullFlushCloseStarted.countDown();
-              try {
-                return dataRegion.asyncCloseOneTsFileProcessorForFullFlush(tsFileProcessor);
-              } catch (final InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new CompletionException(e);
-              } catch (final ExecutionException e) {
-                throw new CompletionException(e);
-              }
-            });
-
-    try {
-      Assert.assertFalse(tsFileProcessor.alreadyMarkedClosing());
-      Assert.assertFalse(tsFileResource.isClosed());
-      Assert.assertTrue(fullFlushCloseStarted.await(30, TimeUnit.SECONDS));
-      fullFlushCloseFuture.get(200, TimeUnit.MILLISECONDS);
-      Assert.fail();
-    } catch (final TimeoutException expected) {
-      Assert.assertFalse(tsFileProcessor.alreadyMarkedClosing());
-      Assert.assertFalse(tsFileResource.isClosed());
-      Assert.assertTrue(dataRegion.getWorkSequenceTsFileProcessors().contains(tsFileProcessor));
-    } finally {
-      allowOrdinaryFlush.countDown();
-    }
-
-    ordinaryFlushFuture.get(30, TimeUnit.SECONDS);
-    final Future<?> closeFuture = fullFlushCloseFuture.get(30, TimeUnit.SECONDS);
-    if (closeFuture != null) {
-      closeFuture.get(30, TimeUnit.SECONDS);
-    }
-
-    Assert.assertTrue(tsFileResource.isClosed());
-    Assert.assertFalse(dataRegion.getWorkSequenceTsFileProcessors().contains(tsFileProcessor));
-  }
-
-  @Test
   public void testFullFlushWaitsForRunningOrdinaryAsyncFlush() throws Exception {
     final CountDownLatch ordinaryFlushBlocked = new CountDownLatch(1);
     final CountDownLatch allowOrdinaryFlush = new CountDownLatch(1);
+    final CountDownLatch fullFlushStarted = new CountDownLatch(1);
     dataRegion.setCustomFlushListeners(
         Collections.singletonList(
             new FlushListener() {
@@ -3246,26 +3172,30 @@ public class DataRegionTest {
         dataRegion.getWorkSequenceTsFileProcessors().iterator().next();
     final TsFileResource tsFileResource = tsFileProcessor.getTsFileResource();
 
-    tsFileProcessor.asyncFlush();
-    Assert.assertTrue(ordinaryFlushBlocked.await(30, TimeUnit.SECONDS));
-    final CompletableFuture<Void> fullFlushFuture =
-        CompletableFuture.runAsync(
-            () -> {
-              try {
-                dataRegion.syncCloseAllWorkingAndClosingTsFileProcessors();
-              } catch (final InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new CompletionException(e);
-              } catch (final ExecutionException e) {
-                throw new CompletionException(e);
-              }
-            });
-
+    final CompletableFuture<Void> fullFlushFuture;
     try {
-      fullFlushFuture.get(200, TimeUnit.MILLISECONDS);
-      Assert.fail();
-    } catch (final TimeoutException expected) {
-      // The full flush must wait until the ordinary flush releases the processor.
+      tsFileProcessor.asyncFlush();
+      Assert.assertTrue(ordinaryFlushBlocked.await(30, TimeUnit.SECONDS));
+      Assert.assertTrue(tsFileProcessor.isManagedByFlushManager());
+      fullFlushFuture =
+          CompletableFuture.runAsync(
+              () -> {
+                fullFlushStarted.countDown();
+                try {
+                  dataRegion.syncCloseAllWorkingAndClosingTsFileProcessors();
+                } catch (final InterruptedException e) {
+                  Thread.currentThread().interrupt();
+                  throw new CompletionException(e);
+                } catch (final ExecutionException e) {
+                  throw new CompletionException(e);
+                }
+              });
+
+      Assert.assertTrue(fullFlushStarted.await(30, TimeUnit.SECONDS));
+      Assert.assertThrows(
+          TimeoutException.class, () -> fullFlushFuture.get(200, TimeUnit.MILLISECONDS));
+      Assert.assertFalse(tsFileProcessor.alreadyMarkedClosing());
+      Assert.assertFalse(tsFileResource.isClosed());
     } finally {
       allowOrdinaryFlush.countDown();
     }

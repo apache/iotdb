@@ -93,6 +93,17 @@ public class TsFileManagerTest {
     tsFileManager.lockForHistoricalTsFileExtraction();
     boolean extractionLockHeld = true;
     try {
+      final Future<Boolean> deletion =
+          executor.submit(
+              () -> {
+                final boolean locked = tsFileManager.tryLockForDirectTsFileDeletion();
+                if (locked) {
+                  tsFileManager.unlockForDirectTsFileDeletion();
+                }
+                return locked;
+              });
+      assertFalse(deletion.get(10, TimeUnit.SECONDS));
+
       final Future<?> compaction =
           executor.submit(
               () -> {
@@ -112,11 +123,6 @@ public class TsFileManagerTest {
       } catch (final TimeoutException expected) {
         // The extraction lock keeps the compaction writer blocked.
       }
-      final Thread deletionThread =
-          new Thread(() -> assertFalse(tsFileManager.tryLockForDirectTsFileDeletion()));
-      deletionThread.start();
-      deletionThread.join();
-
       tsFileManager.unlockForHistoricalTsFileExtraction();
       extractionLockHeld = false;
       compaction.get(10, TimeUnit.SECONDS);
