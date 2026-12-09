@@ -176,6 +176,47 @@ public class ChunkDirectTabletReaderDeleteIntervalTest {
     }
   }
 
+  @Test
+  public void testFullyDeletedPageIsNeverExposed() throws Exception {
+    final File file =
+        new File(
+            Files.createTempDirectory("table-chunk-delete-intervals").toFile(), "delete.tsfile");
+    writeTableModelTsFile(file);
+
+    try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getAbsolutePath())) {
+      final IDeviceID deviceID = reader.getAllDevices().get(0);
+      final AbstractAlignedChunkMetadata alignedChunkMetadata =
+          reader.getAlignedChunkMetadata(deviceID, false).get(0);
+      final Chunk timeChunk =
+          withDeleteIntervals(
+              reader.readMemChunk((ChunkMetadata) alignedChunkMetadata.getTimeChunkMetadata()),
+              Collections.singletonList(new TimeRange(0, ROW_COUNT - 1)));
+      final List<Chunk> valueChunks = new ArrayList<>();
+      for (final IChunkMetadata metadata : alignedChunkMetadata.getValueChunkMetadataList()) {
+        valueChunks.add(withDeleteIntervals(reader.readMemChunk((ChunkMetadata) metadata), null));
+      }
+
+      try (final ChunkDirectTabletReader directReader =
+          new ChunkDirectTabletReader(
+              timeChunk,
+              valueChunks,
+              Arrays.asList(TSDataType.INT64, TSDataType.TEXT),
+              1,
+              Long.MIN_VALUE,
+              Long.MAX_VALUE,
+              false,
+              null,
+              null,
+              KEEP_ALL_NULL_ROWS,
+              true)) {
+        // Every row is deleted, so the reader must skip the page instead of exposing an empty one.
+        Assert.assertFalse(directReader.loadNextPage());
+        Assert.assertFalse(directReader.hasCurrentRow());
+        Assert.assertEquals(0, directReader.remainingRows());
+      }
+    }
+  }
+
   private static Tablet readSingleColumn(
       final Chunk timeChunk,
       final Chunk valueChunk,
