@@ -27,6 +27,7 @@ import org.apache.iotdb.db.pipe.event.common.tsfile.parser.table.TsFileInsertion
 import org.apache.iotdb.db.pipe.source.dataregion.IoTDBDataRegionSource;
 import org.apache.iotdb.metrics.AbstractMetricService;
 import org.apache.iotdb.metrics.type.Counter;
+import org.apache.iotdb.metrics.type.Gauge;
 import org.apache.iotdb.metrics.type.Rate;
 import org.apache.iotdb.metrics.type.Timer;
 import org.apache.iotdb.metrics.utils.MetricLevel;
@@ -83,6 +84,10 @@ public class PipeTsFileToTabletsMetricsTest {
     {MetricType.RATE, Metric.PIPE_TSFILE_TO_TABLETS_TABLET_RATE},
     {MetricType.TIMER, Metric.PIPE_TSFILE_TO_TABLETS_TABLET_TIME},
     {MetricType.COUNTER, Metric.PIPE_TSFILE_TO_TABLETS_EMPTY_COUNT},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_EXCEPTION_COUNT},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_FAILED_BYTES},
+    {MetricType.TIMER, Metric.PIPE_TSFILE_PARSE_FAILED_TIME},
+    {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_FAILED_THROUGHPUT},
   };
 
   /**
@@ -154,6 +159,11 @@ public class PipeTsFileToTabletsMetricsTest {
     final Timer fileTime = Mockito.mock(Timer.class);
     final Rate fileRate = Mockito.mock(Rate.class);
     final Counter emptyTabletCount = Mockito.mock(Counter.class);
+    final Counter exceptionCount = Mockito.mock(Counter.class);
+    final Counter exceptionTypeCount = Mockito.mock(Counter.class);
+    final Counter failedBytes = Mockito.mock(Counter.class);
+    final Timer failedTime = Mockito.mock(Timer.class);
+    final Gauge failedThroughput = Mockito.mock(Gauge.class);
 
     when(source.getPipeName()).thenReturn(pipeName);
     when(source.getCreationTime()).thenReturn(creationTime);
@@ -206,6 +216,34 @@ public class PipeTsFileToTabletsMetricsTest {
         MetricType.COUNTER,
         taskId,
         emptyTabletCount);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_EXCEPTION_COUNT,
+        MetricType.COUNTER,
+        taskId,
+        exceptionCount);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_FAILED_BYTES,
+        MetricType.COUNTER,
+        taskId,
+        failedBytes);
+    mockMetric(
+        metricService, Metric.PIPE_TSFILE_PARSE_FAILED_TIME, MetricType.TIMER, taskId, failedTime);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_FAILED_THROUGHPUT,
+        MetricType.GAUGE,
+        taskId,
+        failedThroughput);
+    when(metricService.getOrCreateCounter(
+            eq(Metric.PIPE_TSFILE_PARSE_EXCEPTION_TYPE_COUNT.toString()),
+            eq(MetricLevel.IMPORTANT),
+            eq(Tag.NAME.toString()),
+            eq(taskId),
+            eq(Tag.TYPE.toString()),
+            eq("IOException")))
+        .thenReturn(exceptionTypeCount);
 
     final PipeTsFileToTabletsMetrics metrics = PipeTsFileToTabletsMetrics.getInstance();
     final Field metricServiceField =
@@ -245,9 +283,26 @@ public class PipeTsFileToTabletsMetricsTest {
       verify(fileTime).updateNanos(500_000_000L);
       verify(fileCount).inc();
 
+      metrics.recordParseException(taskId, "IOException");
+      verify(exceptionCount).inc();
+      verify(exceptionTypeCount).inc();
+
+      metrics.recordParseFailure(taskId, 1_000L, 1_000_000L);
+      verify(failedBytes).inc(1_000L);
+      verify(failedTime).updateNanos(1_000_000L);
+      verify(failedThroughput).set(1_000_000L);
+
       metrics.deregister(taskId);
       deregistered = true;
       verifyAllMetricsRemoved(metricService, taskId);
+      verify(metricService)
+          .remove(
+              MetricType.COUNTER,
+              Metric.PIPE_TSFILE_PARSE_EXCEPTION_TYPE_COUNT.toString(),
+              Tag.NAME.toString(),
+              taskId,
+              Tag.TYPE.toString(),
+              "IOException");
     } finally {
       if (!deregistered) {
         metrics.deregister(taskId);
@@ -439,6 +494,14 @@ public class PipeTsFileToTabletsMetricsTest {
                 eq(taskId)))
             .thenReturn((Timer) value);
         break;
+      case GAUGE:
+        when(metricService.getOrCreateGauge(
+                eq(metric.toString()),
+                eq(MetricLevel.IMPORTANT),
+                eq(Tag.NAME.toString()),
+                eq(taskId)))
+            .thenReturn((Gauge) value);
+        break;
       default:
         throw new IllegalArgumentException(metric.toString());
     }
@@ -461,7 +524,13 @@ public class PipeTsFileToTabletsMetricsTest {
           "pipeTabletRowRateMap",
           "pipeTabletRateMap",
           "pipeTabletTimeMap",
-          "pipeEmptyTabletCountMap"
+          "pipeEmptyTabletCountMap",
+          "pipeParseExceptionCountMap",
+          "pipeParseExceptionTypeCountMap",
+          "pipeParseExceptionTypes",
+          "pipeParseFailedBytesMap",
+          "pipeParseFailedTimeMap",
+          "pipeParseFailedThroughputMap"
         }) {
       final Field field = PipeTsFileToTabletsMetrics.class.getDeclaredField(fieldName);
       field.setAccessible(true);

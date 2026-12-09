@@ -239,6 +239,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         close();
       }
     } catch (final Exception e) {
+      recordParseFailure(e);
       close();
       throw e;
     }
@@ -545,6 +546,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
       // unconsumed data after memory is available again.
       throw e;
     } catch (final Exception e) {
+      recordParseFailure(e);
       close();
       throw new PipeException(DataNodePipeMessages.FAILED_TO_GET_NEXT_TABLET_INSERTION_EVENT, e);
     }
@@ -576,6 +578,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
     final Exception exception = deferredException;
     deferredException = null;
+    recordParseFailure(exception);
     throw new PipeException(
         DataNodePipeMessages.EXCEPTION_FAILED_TO_PREPARE_NEXT_TABLET_INSERTION_EVENT_70A57827,
         exception);
@@ -591,6 +594,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
       throw e;
     } catch (final Exception e) {
+      recordParseFailure(e);
       close();
       throw new PipeException(DataNodePipeMessages.FAILED_TO_GET_NEXT_TABLET_INSERTION_EVENT, e);
     }

@@ -414,6 +414,8 @@ public final class DataNodePipeMessages {
       "Failed to record parse end time for pipe {}";
   public static final String FAILED_TO_RECORD_TABLET_METRICS_FOR_PIPE =
       "Failed to record tablet metrics for pipe {}";
+  public static final String FAILED_TO_RECORD_PARSE_FAILURE_METRICS_FOR_PIPE_ACA61A0B =
+      "Failed to record the parse failure metrics for pipe {}";
   public static final String LOG_FAILED_TO_PRE_ALLOCATE_ARG_BYTES_OF_PARSER_MEMORY_FOR_ARG_FALLING_BACK_TO_GROWING_THE_CHUNK_MEMORY_ON_DEMAND_ARG_4713398A =
       "Failed to pre-allocate {} bytes of parser memory for {}, falling back to growing the chunk "
           + "memory on demand: {}";

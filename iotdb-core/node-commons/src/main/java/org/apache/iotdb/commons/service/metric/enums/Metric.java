@@ -228,6 +228,11 @@ public enum Metric {
   PIPE_TSFILE_TO_TABLETS_TABLET_RATE("pipe_tsfile_to_tablets_tablet_rate"),
   PIPE_TSFILE_TO_TABLETS_TABLET_TIME("pipe_tsfile_to_tablets_tablet_time"),
   PIPE_TSFILE_TO_TABLETS_EMPTY_COUNT("pipe_tsfile_to_tablets_empty_count"),
+  PIPE_TSFILE_PARSE_EXCEPTION_COUNT("pipe_tsfile_parse_exception_count"),
+  PIPE_TSFILE_PARSE_EXCEPTION_TYPE_COUNT("pipe_tsfile_parse_exception_type_count"),
+  PIPE_TSFILE_PARSE_FAILED_BYTES("pipe_tsfile_parse_failed_bytes"),
+  PIPE_TSFILE_PARSE_FAILED_TIME("pipe_tsfile_parse_failed_time"),
+  PIPE_TSFILE_PARSE_FAILED_THROUGHPUT("pipe_tsfile_parse_failed_throughput"),
   // subscription related
   SUBSCRIPTION_UNCOMMITTED_EVENT_COUNT("subscription_uncommitted_event_count"),
   SUBSCRIPTION_CURRENT_COMMIT_ID("subscription_current_commit_id"),

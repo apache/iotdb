@@ -26,6 +26,7 @@ import org.apache.iotdb.db.pipe.source.dataregion.IoTDBDataRegionSource;
 import org.apache.iotdb.metrics.AbstractMetricService;
 import org.apache.iotdb.metrics.metricsets.IMetricSet;
 import org.apache.iotdb.metrics.type.Counter;
+import org.apache.iotdb.metrics.type.Gauge;
 import org.apache.iotdb.metrics.type.Rate;
 import org.apache.iotdb.metrics.type.Timer;
 import org.apache.iotdb.metrics.utils.MetricLevel;
@@ -37,6 +38,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListSet;
 
@@ -60,6 +62,12 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
   private final Map<String, Rate> pipeTabletRateMap = new ConcurrentHashMap<>();
   private final Map<String, Timer> pipeTabletTimeMap = new ConcurrentHashMap<>();
   private final Map<String, Counter> pipeEmptyTabletCountMap = new ConcurrentHashMap<>();
+  private final Map<String, Counter> pipeParseExceptionCountMap = new ConcurrentHashMap<>();
+  private final Map<String, Counter> pipeParseExceptionTypeCountMap = new ConcurrentHashMap<>();
+  private final Map<String, Set<String>> pipeParseExceptionTypes = new ConcurrentHashMap<>();
+  private final Map<String, Counter> pipeParseFailedBytesMap = new ConcurrentHashMap<>();
+  private final Map<String, Timer> pipeParseFailedTimeMap = new ConcurrentHashMap<>();
+  private final Map<String, Gauge> pipeParseFailedThroughputMap = new ConcurrentHashMap<>();
 
   //////////////////////////// bindTo & unbindFrom (metric framework) ////////////////////////////
 
@@ -154,6 +162,40 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
             MetricLevel.IMPORTANT,
             Tag.NAME.toString(),
             pipeID));
+    pipeParseExceptionCountMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateCounter(
+            Metric.PIPE_TSFILE_PARSE_EXCEPTION_COUNT.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
+    pipeParseFailedBytesMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateCounter(
+            Metric.PIPE_TSFILE_PARSE_FAILED_BYTES.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
+    pipeParseFailedTimeMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateTimer(
+            Metric.PIPE_TSFILE_PARSE_FAILED_TIME.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
+    pipeParseFailedThroughputMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateGauge(
+            Metric.PIPE_TSFILE_PARSE_FAILED_THROUGHPUT.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
+    final Set<String> exceptionTypes = pipeParseExceptionTypes.get(pipeID);
+    if (exceptionTypes != null) {
+      for (final String exceptionType : exceptionTypes) {
+        getOrCreateExceptionTypeCounter(pipeID, exceptionType);
+      }
+    }
   }
 
   @Override
@@ -167,7 +209,9 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
   private void removeMetrics(final String pipeID) {
     // The state of the pipe is dropped here, and the metric service is only told about it when it
     // is bound: a pipe can be registered before the service is bound, and its drop must neither
-    // fail nor leave the maps behind
+    // fail nor leave the maps behind. The exception types have to be read before the maps are
+    // dropped, otherwise their tagged counters stay registered.
+    final Set<String> exceptionTypes = pipeParseExceptionTypes.get(pipeID);
     removeMetricMaps(pipeID);
     if (Objects.isNull(metricService)) {
       return;
@@ -229,6 +273,37 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
         Metric.PIPE_TSFILE_TO_TABLETS_EMPTY_COUNT.toString(),
         Tag.NAME.toString(),
         pipeID);
+    metricService.remove(
+        MetricType.COUNTER,
+        Metric.PIPE_TSFILE_PARSE_EXCEPTION_COUNT.toString(),
+        Tag.NAME.toString(),
+        pipeID);
+    metricService.remove(
+        MetricType.COUNTER,
+        Metric.PIPE_TSFILE_PARSE_FAILED_BYTES.toString(),
+        Tag.NAME.toString(),
+        pipeID);
+    metricService.remove(
+        MetricType.TIMER,
+        Metric.PIPE_TSFILE_PARSE_FAILED_TIME.toString(),
+        Tag.NAME.toString(),
+        pipeID);
+    metricService.remove(
+        MetricType.GAUGE,
+        Metric.PIPE_TSFILE_PARSE_FAILED_THROUGHPUT.toString(),
+        Tag.NAME.toString(),
+        pipeID);
+    if (exceptionTypes != null) {
+      for (final String exceptionType : exceptionTypes) {
+        metricService.remove(
+            MetricType.COUNTER,
+            Metric.PIPE_TSFILE_PARSE_EXCEPTION_TYPE_COUNT.toString(),
+            Tag.NAME.toString(),
+            pipeID,
+            Tag.TYPE.toString(),
+            exceptionType);
+      }
+    }
   }
 
   /**
@@ -248,6 +323,16 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
     pipeParseBytesMap.remove(pipeID);
     pipeParseBytesRateMap.remove(pipeID);
     pipeEmptyTabletCountMap.remove(pipeID);
+    pipeParseExceptionCountMap.remove(pipeID);
+    pipeParseFailedBytesMap.remove(pipeID);
+    pipeParseFailedTimeMap.remove(pipeID);
+    pipeParseFailedThroughputMap.remove(pipeID);
+    final Set<String> exceptionTypes = pipeParseExceptionTypes.remove(pipeID);
+    if (exceptionTypes != null) {
+      for (final String exceptionType : exceptionTypes) {
+        pipeParseExceptionTypeCountMap.remove(pipeID + "|" + exceptionType);
+      }
+    }
   }
 
   //////////////////////////// register & deregister ////////////////////////////
@@ -391,6 +476,76 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
     if (bytesRate != null) {
       bytesRate.mark(bytes);
     }
+  }
+
+  /**
+   * Records one parser failure by its exception type, so that the number of failures and the
+   * distribution of their causes are visible per pipe.
+   */
+  public void recordParseException(final String taskID, final String exceptionType) {
+    if (Objects.isNull(metricService)) {
+      return;
+    }
+    final Counter total = pipeParseExceptionCountMap.get(taskID);
+    if (total == null) {
+      LOGGER.info(DataNodePipeMessages.FAILED_TO_RECORD_PIPE_TSFILE_TO_TABLETS, taskID);
+      return;
+    }
+    total.inc();
+
+    pipeParseExceptionTypes
+        .computeIfAbsent(taskID, key -> ConcurrentHashMap.newKeySet())
+        .add(exceptionType);
+    final Counter typeCounter = getOrCreateExceptionTypeCounter(taskID, exceptionType);
+    if (typeCounter != null) {
+      typeCounter.inc();
+    }
+  }
+
+  /**
+   * Records the bytes that a failed parse read and its elapsed time, so that the IO throughput of
+   * the failed parses is separate from the throughput of the parses that completed.
+   *
+   * @param bytesRead bytes of the TsFile that the parser had read when it failed
+   * @param elapsedNanos time from the start of the parse to the failure
+   */
+  public void recordParseFailure(
+      final String taskID, final long bytesRead, final long elapsedNanos) {
+    if (Objects.isNull(metricService)) {
+      return;
+    }
+    final Counter failedBytes = pipeParseFailedBytesMap.get(taskID);
+    if (failedBytes == null) {
+      LOGGER.info(DataNodePipeMessages.FAILED_TO_RECORD_PIPE_TSFILE_TO_TABLETS, taskID);
+      return;
+    }
+    failedBytes.inc(bytesRead);
+
+    final Timer failedTime = pipeParseFailedTimeMap.get(taskID);
+    if (failedTime != null) {
+      failedTime.updateNanos(elapsedNanos);
+    }
+    final Gauge throughput = pipeParseFailedThroughputMap.get(taskID);
+    if (throughput != null) {
+      throughput.set(
+          elapsedNanos > 0 ? (long) (bytesRead / (elapsedNanos / 1_000_000_000.0D)) : 0L);
+    }
+  }
+
+  private Counter getOrCreateExceptionTypeCounter(final String taskID, final String exceptionType) {
+    if (Objects.isNull(metricService)) {
+      return null;
+    }
+    return pipeParseExceptionTypeCountMap.computeIfAbsent(
+        taskID + "|" + exceptionType,
+        key ->
+            metricService.getOrCreateCounter(
+                Metric.PIPE_TSFILE_PARSE_EXCEPTION_TYPE_COUNT.toString(),
+                MetricLevel.IMPORTANT,
+                Tag.NAME.toString(),
+                taskID,
+                Tag.TYPE.toString(),
+                exceptionType));
   }
 
   //////////////////////////// singleton ////////////////////////////

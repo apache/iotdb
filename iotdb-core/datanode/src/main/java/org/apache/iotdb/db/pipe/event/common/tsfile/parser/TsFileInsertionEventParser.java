@@ -73,6 +73,8 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
   protected long parseStartTimeNano = -1;
   protected boolean parseStartTimeRecorded = false;
   protected boolean parseEndTimeRecorded = false;
+  protected final long parserStartTimeNano = System.nanoTime();
+  protected boolean parseFailureRecorded = false;
 
   protected final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForTablet;
 
@@ -267,6 +269,43 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
     } catch (final Exception e) {
       LOGGER.warn(DataNodePipeMessages.FAILED_TO_RECORD_PARSE_END_TIME_FOR, pipeName, e);
     }
+  }
+
+  /**
+   * Records a parser failure: its exception type, the bytes that the parser had read and the time
+   * that it had spent, so that failed parses have their own exception counts and IO throughput.
+   */
+  protected void recordParseFailure(final Throwable failure) {
+    if (pipeName == null || parseFailureRecorded) {
+      return;
+    }
+    parseFailureRecorded = true;
+    try {
+      final String taskID = pipeName + "_" + creationTime;
+      final Throwable rootCause = rootCause(failure);
+      final long bytesRead =
+          tsFileSequenceReader == null ? 0L : Math.max(0L, tsFileSequenceReader.position());
+      final long startNanos = parseStartTimeRecorded ? parseStartTimeNano : parserStartTimeNano;
+      final long elapsedNanos = Math.max(0L, System.nanoTime() - startNanos);
+      PipeTsFileToTabletsMetrics.getInstance()
+          .recordParseException(taskID, rootCause.getClass().getSimpleName());
+      PipeTsFileToTabletsMetrics.getInstance().recordParseFailure(taskID, bytesRead, elapsedNanos);
+    } catch (final Exception e) {
+      LOGGER.warn(
+          DataNodePipeMessages.FAILED_TO_RECORD_PARSE_FAILURE_METRICS_FOR_PIPE_ACA61A0B,
+          pipeName,
+          e);
+    }
+  }
+
+  private static Throwable rootCause(final Throwable failure) {
+    Throwable cause = failure;
+    for (int depth = 0;
+        depth < 16 && cause.getCause() != null && cause.getCause() != cause;
+        ++depth) {
+      cause = cause.getCause();
+    }
+    return cause;
   }
 
   /**

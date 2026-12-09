@@ -259,6 +259,7 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
                     throw e;
                   } catch (Exception e) {
                     if (!isMemoryPressureException(e)) {
+                      recordParseFailure(e);
                       close();
                     }
                     throw new PipeException(
