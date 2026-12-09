@@ -291,7 +291,7 @@ public class WALFileUtilsTest {
     }
   }
 
-  // The recovery bound includes sealed WAL progress metadata and the active WAL metadata snapshot.
+  // The sealed WAL maximum is 40000. Active snapshots on either side must yield the larger time.
   @Test
   public void testGetMaxWriterPhysicalTime() throws Exception {
     final Path dir = Files.createTempDirectory("wal-max-writer-physical-time");
@@ -320,6 +320,10 @@ public class WALFileUtilsTest {
           40000L,
           WALFileUtils.getMaxWriterPhysicalTime(
               dir.toFile(), singleEntryMeta(19, 21L, 1L, 30000L, 4, 21L)));
+      Assert.assertEquals(
+          50000L,
+          WALFileUtils.getMaxWriterPhysicalTime(
+              dir.toFile(), singleEntryMeta(19, 21L, 1L, 50000L, 4, 21L)));
     } finally {
       Files.deleteIfExists(wal0.toPath());
       Files.deleteIfExists(wal1.toPath());

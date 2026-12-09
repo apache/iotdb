@@ -1166,11 +1166,13 @@ public class IoTConsensusServerImpl {
 
   private void initializeWriterMeta() {
     final long recoveredSearchIndex = searchIndex.get();
-    // A clock rollback after an idle safe-time barrier can leave writer.meta and WAL below the
-    // advertised bound if no later write persists it. A remote writer ahead of this node's clock
-    // can also leave its latest bound only in an unsealed WAL whose recovered footer lacks progress
-    // metadata. Persisting every newly observed bound could add substantial fsync overhead, so both
-    // cases are accepted limitations.
+    // With no live queue, writer.meta can lag for the entire closed interval. After a crash,
+    // the repaired footer of an unsealed WAL lacks writer progress. If the clock rolls back,
+    // new local writes can therefore receive times below those assigned in that tail. A remote
+    // writer ahead of the local clock can leave the same gap even without a clock rollback.
+    // An idle safe-time barrier can also advance time without a WAL entry. We accept these
+    // recovery limits to avoid synchronous writer.meta I/O on writes while subscriptions are
+    // closed.
     final long recoveredWalPhysicalTime = consensusReqReader.getMaxWriterPhysicalTime();
     try {
       final Optional<WriterMeta> writerMetaOptional = WriterMeta.load(writerMetaPath);
