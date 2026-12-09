@@ -64,6 +64,21 @@ public class RowRunsTest {
   }
 
   @Test
+  public void testIntersectCanGrowBeyondTheSmallerSide() {
+    final RowRuns left = runs(0, 100);
+    final RowRuns right = runs(0, 10, 20, 30, 40, 50, 60, 70, 80, 90);
+
+    final RowRuns intersection = new RowRuns();
+    intersection.copyFrom(left);
+    intersection.intersect(right);
+    Assert.assertEquals(5, intersection.size());
+    for (int i = 0; i < 5; ++i) {
+      Assert.assertEquals(i * 20, intersection.start(i));
+      Assert.assertEquals(i * 20 + 10, intersection.end(i));
+    }
+  }
+
+  @Test
   public void testAbsentBitmapRuns() {
     final AlignedValuePage page = new AlignedValuePage();
     // Bit 7 of a byte is row 0. 0x7F leaves row 0 absent and rows 1-7 present.

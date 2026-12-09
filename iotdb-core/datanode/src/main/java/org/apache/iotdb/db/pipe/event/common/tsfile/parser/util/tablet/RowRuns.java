@@ -116,7 +116,9 @@ final class RowRuns {
 
   /** Replaces these runs with their intersection with {@code other}. Both sides are normalized. */
   void intersect(final RowRuns other) {
-    ensureScratch(Math.min(count, other.count));
+    // One run of a side can be cut into several runs by the other side, so the intersection can
+    // hold more runs than either side alone.
+    ensureScratch(count + other.count);
     int i = 0;
     int j = 0;
     int write = 0;
