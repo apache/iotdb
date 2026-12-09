@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchem
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.OrderingScheme;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.AggregationNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.GroupNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnionNode;
@@ -148,6 +149,43 @@ public class ParallelizeGroupingTest {
     assertTrue(
         optimizeGroup(new GroupNode(new PlanNodeId("group2"), restored, ordering, 1))
             instanceof GroupNode);
+  }
+
+  @Test
+  public void testPartitioningOverCompositeAggregation() {
+    Symbol key = new Symbol("key");
+    Symbol subkey = new Symbol("subkey");
+    OrderingScheme ordering =
+        new OrderingScheme(
+            ImmutableList.of(key, subkey),
+            ImmutableMap.of(key, ASC_NULLS_LAST, subkey, ASC_NULLS_LAST));
+    AggregationNode aggregation =
+        AggregationNode.singleAggregation(
+            new PlanNodeId("aggregation"),
+            new ValuesNode(new PlanNodeId("input"), ordering.getOrderBy(), ImmutableList.of()),
+            ImmutableMap.of(),
+            AggregationNode.singleGroupingSet(ordering.getOrderBy()));
+    GroupNode byKey = new GroupNode(new PlanNodeId("group"), aggregation, ordering, 1);
+    // Hash aggregation can interleave different values of the first key across output blocks.
+    assertSame(SortNode.class, optimizeGroup(byKey).getClass());
+
+    GroupNode byBothKeys = new GroupNode(new PlanNodeId("groupBoth"), aggregation, ordering, 2);
+    assertTrue(optimizeGroup(byBothKeys) instanceof GroupNode);
+
+    // Hash output can visit (A, 1), (B, 1), (A, 2). Grouping each pair leaves A in two runs.
+    GroupNode byKeyAfterPairs =
+        new GroupNode(new PlanNodeId("groupPrefix"), byBothKeys, ordering, 1);
+    assertSame(SortNode.class, optimizeGroup(byKeyAfterPairs).getClass());
+
+    // A full sort of the same pairs does make all rows for A contiguous.
+    SortNode sortedPairs =
+        new SortNode(new PlanNodeId("sortPairs"), aggregation, ordering, false, false);
+    assertTrue(
+        optimizeGroup(new GroupNode(new PlanNodeId("groupSortedPrefix"), sortedPairs, ordering, 1))
+            instanceof GroupNode);
+
+    aggregation.setPreGroupedSymbols(ImmutableList.of(key));
+    assertTrue(optimizeGroup(byKey) instanceof GroupNode);
   }
 
   private PlanNode optimizeGroup(GroupNode group) {
