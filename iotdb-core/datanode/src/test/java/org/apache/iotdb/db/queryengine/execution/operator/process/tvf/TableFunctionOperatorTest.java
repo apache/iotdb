@@ -26,6 +26,7 @@ import org.apache.iotdb.calc.execution.operator.process.function.partition.Parti
 import org.apache.iotdb.calc.execution.operator.process.function.partition.Slice;
 import org.apache.iotdb.commons.concurrent.IoTDBThreadPoolFactory;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
+import org.apache.iotdb.commons.queryengine.plan.relational.function.tvf.PatternMatchTableFunction;
 import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
 import org.apache.iotdb.db.queryengine.common.PlanFragmentId;
 import org.apache.iotdb.db.queryengine.common.QueryId;
@@ -36,7 +37,11 @@ import org.apache.iotdb.db.queryengine.execution.operator.OperatorContext;
 import org.apache.iotdb.udf.api.IoTDBLocal;
 import org.apache.iotdb.udf.api.relational.access.Record;
 import org.apache.iotdb.udf.api.relational.table.TableFunctionProcessorProvider;
+import org.apache.iotdb.udf.api.relational.table.argument.Argument;
+import org.apache.iotdb.udf.api.relational.table.argument.ScalarArgument;
+import org.apache.iotdb.udf.api.relational.table.argument.TableArgument;
 import org.apache.iotdb.udf.api.relational.table.processor.TableFunctionDataProcessor;
+import org.apache.iotdb.udf.api.type.Type;
 
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.common.conf.TSFileConfig;
@@ -52,8 +57,11 @@ import org.junit.Test;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -542,6 +550,159 @@ public class TableFunctionOperatorTest {
     } finally {
       TSFileDescriptor.getInstance().getConfig().setMaxTsBlockSizeInBytes(originalMaxBlockSize);
     }
+  }
+
+  @Test
+  public void testPatternMatchPassThroughCacheEviction() throws Exception {
+    OperatorContext operatorContext = createOperatorContext("pattern_match_cache_eviction");
+    // 200 blocks x 103 rows = 20,600 rows in a single partition. Block size 103 is coprime with
+    // the 10-row waveform period so matches regularly cross slice boundaries.
+    int blockCount = 200;
+    int rowsPerBlock = 103;
+    int totalRows = blockCount * rowsPerBlock;
+    double[] motif = {1.0, 2.0, 3.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0};
+    long[] totalInputBytes = {0L};
+
+    Operator child =
+        new Operator() {
+          private int blockIdx = 0;
+
+          @Override
+          public OperatorContext getOperatorContext() {
+            return operatorContext;
+          }
+
+          @Override
+          public TsBlock next() {
+            TsBlockBuilder builder =
+                new TsBlockBuilder(
+                    rowsPerBlock,
+                    Arrays.asList(TSDataType.TIMESTAMP, TSDataType.DOUBLE, TSDataType.INT64));
+            int base = blockIdx * rowsPerBlock;
+            for (int i = 0; i < rowsPerBlock; i++) {
+              int globalRow = base + i;
+              builder.getColumnBuilder(0).writeLong(globalRow + 1L);
+              if (globalRow % 500 == 257) {
+                builder.getColumnBuilder(1).appendNull();
+              } else {
+                builder.getColumnBuilder(1).writeDouble(motif[globalRow % motif.length]);
+              }
+              builder.getColumnBuilder(2).writeLong(globalRow * 7L + 13L);
+              builder.declarePosition();
+            }
+            blockIdx++;
+            TsBlock block =
+                builder.build(
+                    new RunLengthEncodedColumn(TIME_COLUMN_TEMPLATE, builder.getPositionCount()));
+            totalInputBytes[0] += block.getRetainedSizeInBytes();
+            return block;
+          }
+
+          @Override
+          public boolean hasNext() {
+            return blockIdx < blockCount;
+          }
+
+          @Override
+          public void close() {}
+
+          @Override
+          public boolean isFinished() {
+            return blockIdx >= blockCount;
+          }
+
+          @Override
+          public long calculateMaxPeekMemory() {
+            return 0;
+          }
+
+          @Override
+          public long calculateMaxReturnSize() {
+            return 0;
+          }
+
+          @Override
+          public long calculateRetainedSizeAfterCallingNext() {
+            return 0;
+          }
+
+          @Override
+          public long ramBytesUsed() {
+            return 0;
+          }
+        };
+
+    PatternMatchTableFunction function = new PatternMatchTableFunction();
+    Map<String, Argument> arguments = new HashMap<>();
+    arguments.put(
+        "DATA",
+        new TableArgument(
+            Arrays.asList(Optional.of("time"), Optional.of("value"), Optional.of("tag_id")),
+            Arrays.asList(Type.TIMESTAMP, Type.DOUBLE, Type.INT64),
+            Collections.emptyList(),
+            Collections.singletonList("time"),
+            false));
+    arguments.put("TIME_COL", new ScalarArgument(Type.STRING, "time"));
+    arguments.put("DATA_COL", new ScalarArgument(Type.STRING, "value"));
+    arguments.put("PATTERN", new ScalarArgument(Type.STRING, "1.0,2.0,3.0,2.0,1.0"));
+    arguments.put("SMOOTH", new ScalarArgument(Type.DOUBLE, 0.0));
+    arguments.put("THRESHOLD", new ScalarArgument(Type.DOUBLE, 1.0));
+    arguments.put("WIDTH", new ScalarArgument(Type.DOUBLE, 100.0));
+    arguments.put("HEIGHT", new ScalarArgument(Type.DOUBLE, 100.0));
+    arguments.put("SMOOTH_ON_PATTERN", new ScalarArgument(Type.BOOLEAN, false));
+    TableFunctionProcessorProvider provider =
+        function.getProcessorProvider(function.analyze(arguments).getTableFunctionHandle());
+
+    long peakRamBytes = 0L;
+    long outputRows = 0L;
+    try (TableFunctionOperator operator =
+        new TableFunctionOperator(
+            operatorContext,
+            provider,
+            child,
+            Arrays.asList(TSDataType.TIMESTAMP, TSDataType.DOUBLE, TSDataType.INT64),
+            Arrays.asList(
+                TSDataType.INT32,
+                TSDataType.DOUBLE,
+                TSDataType.TIMESTAMP,
+                TSDataType.DOUBLE,
+                TSDataType.INT64),
+            2,
+            Arrays.asList(0, 1),
+            Arrays.asList(0, 1, 2),
+            true,
+            Collections.emptyList(),
+            false,
+            mock(IoTDBLocal.class))) {
+      while (!operator.isFinished()) {
+        operator.isBlocked();
+        TsBlock block = operator.next();
+        peakRamBytes = Math.max(peakRamBytes, operator.ramBytesUsed());
+        if (block == null) {
+          continue;
+        }
+        for (int i = 0; i < block.getPositionCount(); i++) {
+          long time = block.getColumn(2).getLong(i);
+          int globalRow = (int) (time - 1L);
+          Assert.assertFalse(block.getColumn(3).isNull(i));
+          assertEquals(motif[globalRow % motif.length], block.getColumn(3).getDouble(i), 1e-9);
+          assertEquals(globalRow * 7L + 13L, block.getColumn(4).getLong(i));
+          assertEquals(0.0, block.getColumn(1).getDouble(i), 1e-9);
+          outputRows++;
+        }
+      }
+    }
+
+    Assert.assertTrue("Expected matches across " + totalRows + " rows", outputRows > 9000);
+    // Without watermark-based eviction, PartitionCache retains all 200 slices (~totalInputBytes).
+    // With eviction, peak retained memory stays a tiny fraction of the partition size.
+    Assert.assertTrue(
+        "Expected peakRamBytes ("
+            + peakRamBytes
+            + ") to be much smaller than totalInputBytes ("
+            + totalInputBytes[0]
+            + ")",
+        peakRamBytes * 10 < totalInputBytes[0]);
   }
 
   private Operator constructLongChildOperator(
