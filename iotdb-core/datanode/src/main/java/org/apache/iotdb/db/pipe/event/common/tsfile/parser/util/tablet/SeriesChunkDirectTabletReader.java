@@ -25,6 +25,7 @@ import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.encoding.decoder.Decoder;
 import org.apache.tsfile.encrypt.EncryptParameter;
+import org.apache.tsfile.encrypt.IDecryptor;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.header.ChunkHeader;
 import org.apache.tsfile.file.header.PageHeader;
@@ -36,33 +37,20 @@ import org.apache.tsfile.write.record.Tablet;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 
-/**
- * Reads the pages of a non-aligned series chunk of a tree-model TsFile and decodes them straight
- * into the single value column of a {@link Tablet}.
- *
- * <p>A page of a non-aligned chunk holds the time values and the value values in one body: an
- * unsigned varint gives the length of the time part, which is followed by the encoded values. There
- * is no null bitmap, because a non-aligned series stores no null: a point either exists or it does
- * not, and the points deleted by the modifications or by the delete intervals of the chunk are
- * dropped from the tablet instead of being marked null.
- */
+/** Reads a non-aligned series chunk of a tree-model TsFile straight into a tablet. */
 public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletReader {
 
   private static final TSFileConfig CONFIG = TSFileDescriptor.getInstance().getConfig();
 
   private final Chunk chunk;
-  private final TSDataType dataType;
   private final ColumnKind columnKind;
-
-  private final boolean hasMods;
-  private final ModsOperationUtil.ModsInfo modsInfo;
-  private final DeleteIntervals deleteIntervals;
-  private final DeletionMarks deletionMarks = new DeletionMarks();
-
   private final ChunkHeader chunkHeader;
   private final EncryptParameter encryptParam;
+  private IDecryptor decryptor;
 
-  private final AlignedValuePage valuePage = new AlignedValuePage();
+  private final TimeRangeSet deletions;
+  private final RowRuns deletionRuns = new RowRuns();
+  private final ValuePageState valuePage = new ValuePageState();
 
   public SeriesChunkDirectTabletReader(
       final Chunk chunk,
@@ -74,18 +62,15 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
       final boolean trackPointCounts) {
     super(startTime, endTime, trackPointCounts);
     this.chunk = chunk;
-    this.dataType = dataType;
     this.columnKind = ColumnKind.of(dataType);
-    this.hasMods = hasMods;
-    this.modsInfo = modsInfo;
-    this.deleteIntervals = new DeleteIntervals(chunk.getDeleteIntervalList());
     this.chunkHeader = chunk.getHeader();
     this.encryptParam = chunk.getEncryptParam();
+    this.deletions = TimeRangeSet.of(chunk.getDeleteIntervalList(), hasMods ? modsInfo : null);
   }
 
   @Override
   public long binaryValueBytes() {
-    return dataType.isBinary() ? valuePage.valueBytes : 0L;
+    return columnKind == ColumnKind.BINARY ? valuePage.valueBytes : 0L;
   }
 
   @Override
@@ -96,78 +81,80 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
   @Override
   public boolean loadNextPage() throws IOException {
     final ByteBuffer buffer = chunk.getData();
-    while (buffer.hasRemaining()) {
-      final int currentPageIndex = pageIndex++;
-      final PageHeader pageHeader =
-          PageIo.readPageHeader(buffer, chunkHeader, chunk.getChunkStatistic());
+    try {
+      while (buffer.hasRemaining()) {
+        final int currentPageIndex = pageIndex++;
+        final PageHeader pageHeader =
+            PageIo.readPageHeader(buffer, chunkHeader, chunk.getChunkStatistic());
 
-      if (!PageIo.isPageInRange(pageHeader, startTime, endTime)) {
-        PageIo.skipBody(pageHeader, buffer);
+        if (!PageIo.isPageInRange(pageHeader, startTime, endTime)
+            || PageIo.isPageDeleted(pageHeader, deletions)) {
+          PageIo.skipBody(pageHeader, buffer);
+          clearPage();
+          continue;
+        }
+
+        final ByteBuffer pageData =
+            PageIo.decompress(
+                pageHeader, buffer, chunkHeader, getDecryptor(), encryptParam, currentPageIndex);
+        final int timeLength = ReadWriteForEncodingUtils.readUnsignedVarInt(pageData);
+        final ByteBuffer timeBuffer = pageData.slice();
+        timeBuffer.limit(timeLength);
+        final ByteBuffer valueBuffer = pageData.slice();
+        valueBuffer.position(timeLength);
+
+        decodeTimes(
+            timeBuffer,
+            Decoder.getDecoderByType(TSEncoding.valueOf(CONFIG.getTimeEncoder()), TSDataType.INT64),
+            PageIo.expectedRows(pageHeader));
+
+        if (!clipPageToRange()) {
+          clearPage();
+          continue;
+        }
+
+        valuePage.initSeries(
+            valueBuffer, chunkHeader.calculateDecoderForNonTimeChunk(), pageRowCount);
+        if (cursor > 0) {
+          columnKind.skip(valuePage, Math.min(cursor, valuePage.valuesLeft()));
+        }
+
+        currentPageRamBytes = (long) pageRowCount * Long.BYTES + pageData.remaining();
+        if (finishPageLoad()) {
+          return true;
+        }
         clearPage();
-        continue;
       }
-
-      final ByteBuffer pageData =
-          PageIo.decompress(pageHeader, buffer, chunkHeader, encryptParam, currentPageIndex);
-
-      // A non-aligned page starts with the length of its time part, then the times, then the
-      // values. The time part is decoded in full so that the rows outside the parser range can be
-      // clipped without touching the values before them.
-      final int timeLength = ReadWriteForEncodingUtils.readUnsignedVarInt(pageData);
-      final ByteBuffer timeBuffer = pageData.slice();
-      timeBuffer.limit(timeLength);
-      final ByteBuffer valueBuffer = pageData.slice();
-      valueBuffer.position(timeLength);
-
-      decodeTimes(
-          timeBuffer,
-          Decoder.getDecoderByType(TSEncoding.valueOf(CONFIG.getTimeEncoder()), TSDataType.INT64),
-          PageIo.expectedRows(pageHeader));
-
-      if (!clipPageToRange()) {
-        clearPage();
-        continue;
-      }
-
-      valuePage.initSeries(
-          valueBuffer, chunkHeader.calculateDecoderForNonTimeChunk(), pageRowCount);
-      if (cursor > 0) {
-        columnKind.skip(valuePage, Math.min(cursor, valuePage.valuesLeft()));
-      }
-
-      currentPageRamBytes = (long) pageRowCount * Long.BYTES + pageData.remaining();
-      finishPageLoad();
-      return true;
+      clearPage();
+      return false;
+    } catch (final IOException | RuntimeException | Error failure) {
+      clearPage();
+      throw failure;
     }
+  }
 
-    clearPage();
-    return false;
+  private IDecryptor getDecryptor() {
+    if (decryptor == null) {
+      decryptor = IDecryptor.getDecryptor(encryptParam);
+    }
+    return decryptor;
   }
 
   @Override
   public void close() {
+    releaseBuffers();
+    valuePage.release();
     chunk.close();
   }
 
-  // -------------------------------------------------------------------------
-  // Row retention and point counts
-  // -------------------------------------------------------------------------
-
   @Override
-  protected void prepareDeletionMarks() {
-    deletionMarks.begin(pageRowCount);
-    if (hasMods) {
-      deletionMarks.markMods(times, modsInfo);
-    }
-    deleteIntervals.markRows(deletionMarks, times);
-    deletionMarks.normalize();
+  protected void prepareDeletions() {
+    deletions.collectDeletedRuns(times, cursor, endRow, deletionRuns);
   }
 
   @Override
   protected void buildDroppedRows(final RowRuns droppedRows) {
-    // A non-aligned series has no nulls, so the dropped rows are exactly the deletion runs.
-    droppedRows.addClipped(deletionMarks, cursor, endRow);
-    droppedRows.normalize();
+    droppedRows.copyFrom(deletionRuns);
   }
 
   @Override
@@ -177,8 +164,8 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
       return;
     }
     final int present = endRow - cursor;
-    parsedCounts[field] = present;
-    expectedCounts[field] = present - deletionMarks.overlapLength(cursor, endRow);
+    parsedCounts[field] += present;
+    expectedCounts[field] += present - deletionRuns.totalLength();
   }
 
   @Override
@@ -192,22 +179,13 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
   }
 
   @Override
-  protected void resetScanCursors() {
-    deleteIntervals.reset();
-    if (modsInfo != null) {
-      modsInfo.setCurrentIndex(0);
-    }
-  }
-
-  // -------------------------------------------------------------------------
-  // Tablet filling
-  // -------------------------------------------------------------------------
-
-  @Override
   protected void fillSegment(final Tablet tablet, final int from, final int count) {
     final int rowIndex = tablet.getRowSize();
     System.arraycopy(times, from, tablet.getTimestamps(), rowIndex, count);
-    columnKind.decode(valuePage, tablet.getValues()[0], rowIndex, count);
+    final int decodable = Math.min(count, valuePage.valuesLeft());
+    if (decodable > 0) {
+      columnKind.decode(valuePage, tablet.getValues()[0], rowIndex, decodable);
+    }
     tablet.setRowSize(rowIndex + count);
   }
 

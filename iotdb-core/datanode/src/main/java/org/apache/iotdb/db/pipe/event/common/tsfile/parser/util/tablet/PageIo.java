@@ -31,13 +31,7 @@ import org.apache.tsfile.read.reader.chunk.ChunkReader;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 
-/**
- * The page header, decompression and page size helpers shared by the direct tablet readers.
- *
- * <p>An aligned chunk and a non-aligned chunk store their pages with the same header, so reading a
- * page, deciding whether it overlaps the parsed range, skipping its body and estimating its memory
- * are the same for the two layouts; only the body of a page differs.
- */
+/** Page header parsing, decompression, skipping and peak memory estimation helpers. */
 final class PageIo {
 
   private PageIo() {}
@@ -46,11 +40,6 @@ final class PageIo {
     return (chunkHeader.getChunkType() & 0x3F) == MetaMarker.ONLY_ONE_PAGE_CHUNK_HEADER;
   }
 
-  /**
-   * Reads the next page header of the chunk. A chunk that holds a single page stores the page
-   * statistics in the chunk statistics instead of the header, so the header has to be read with the
-   * chunk statistics in that case.
-   */
   static PageHeader readPageHeader(
       final ByteBuffer buffer, final ChunkHeader chunkHeader, final Statistics<?> chunkStatistics) {
     return isSinglePageChunk(chunkHeader)
@@ -64,56 +53,66 @@ final class PageIo {
     return statistics == null ? 0 : (int) statistics.getCount();
   }
 
-  /**
-   * Whether the page has at least one row in {@code [startTime, endTime]}. A page without
-   * statistics, or with an empty body, cannot be pruned by its header and is kept so that the
-   * caller decodes it and clips its rows.
-   */
   static boolean isPageInRange(
       final PageHeader pageHeader, final long startTime, final long endTime) {
     if (pageHeader.getUncompressedSize() == 0) {
-      // Empty page, there is no row to read
       return false;
     }
     final Statistics<?> statistics = pageHeader.getStatistics();
     if (statistics == null) {
-      // A page without statistics has no time range to prune with, so it has to be read
       return true;
     }
-    if (statistics.getCount() == 0) {
-      return false;
-    }
-    return statistics.getEndTime() >= startTime && statistics.getStartTime() <= endTime;
+    return statistics.getCount() > 0
+        && statistics.getEndTime() >= startTime
+        && statistics.getStartTime() <= endTime;
   }
 
-  /** Decompresses the body of a page that the caller is about to decode. */
+  static boolean isPageFullyInsideRange(
+      final PageHeader pageHeader, final long startTime, final long endTime) {
+    final Statistics<?> statistics = pageHeader.getStatistics();
+    return statistics != null
+        && statistics.getCount() > 0
+        && statistics.getStartTime() >= startTime
+        && statistics.getEndTime() <= endTime;
+  }
+
+  /** Whether a column's delete intervals or modifications cover the whole page. */
+  static boolean isPageDeleted(final PageHeader pageHeader, final TimeRangeSet deletions) {
+    if (deletions.isEmpty()) {
+      return false;
+    }
+    final Statistics<?> statistics = pageHeader.getStatistics();
+    return statistics != null
+        && statistics.getCount() > 0
+        && deletions.covers(statistics.getStartTime(), statistics.getEndTime());
+  }
+
   static ByteBuffer decompress(
       final PageHeader pageHeader,
       final ByteBuffer buffer,
       final ChunkHeader chunkHeader,
+      final IDecryptor decryptor,
       final EncryptParameter encryptParam,
       final int pageIndex)
       throws IOException {
     return ChunkReader.deserializePageData(
-        pageHeader,
-        buffer,
-        chunkHeader,
-        IDecryptor.getDecryptor(encryptParam),
-        encryptParam,
-        pageIndex);
+        pageHeader, buffer, chunkHeader, decryptor, encryptParam, pageIndex);
   }
 
-  /** Skips the compressed body of a page without decompressing it. */
-  static void skipBody(final PageHeader pageHeader, final ByteBuffer buffer) {
-    buffer.position(buffer.position() + pageHeader.getCompressedSize());
+  static void skipBody(final PageHeader pageHeader, final ByteBuffer buffer) throws IOException {
+    final int compressedSize = pageHeader.getCompressedSize();
+    if (compressedSize < 0 || compressedSize > buffer.remaining()) {
+      throw new IOException(
+          "Invalid compressed page size: " + compressedSize + ", remaining=" + buffer.remaining());
+    }
+    buffer.position(buffer.position() + compressedSize);
   }
 
   /**
-   * The memory the pages of a chunk occupy once decompressed, which is the largest page of the
-   * chunk: the pages are decoded one at a time, so the peak is not their sum. The pages are walked
-   * by their headers only, without decompressing any of them, and the chunk data is not consumed.
+   * Estimates the peak RAM a chunk costs once decompressed, without decompressing it. A time chunk
+   * is also held as a decoded {@code long[]}, which can be larger than its uncompressed page.
    */
-  static long estimatePageBytes(final Chunk chunk) {
+  static long estimatePageBytes(final Chunk chunk, final boolean isTimeChunk) {
     final ByteBuffer buffer = chunk.getData().duplicate();
     buffer.rewind();
     if (!buffer.hasRemaining()) {
@@ -125,20 +124,19 @@ final class PageIo {
       long maxPageBytes = 0;
       while (buffer.hasRemaining()) {
         final PageHeader pageHeader = readPageHeader(buffer, header, chunk.getChunkStatistic());
-        maxPageBytes = Math.max(maxPageBytes, pageHeader.getUncompressedSize());
+        long pageBytes = pageHeader.getUncompressedSize();
+        if (isTimeChunk) {
+          pageBytes = Math.max(pageBytes, (long) expectedRows(pageHeader) * Long.BYTES);
+        }
+        maxPageBytes = Math.max(maxPageBytes, pageBytes);
         final int compressedSize = pageHeader.getCompressedSize();
         if (singlePageChunk || compressedSize < 0 || compressedSize > buffer.remaining()) {
           break;
         }
-        // An all-null page is stored as a header without a body (compressedSize == 0), so the next
-        // header follows immediately and the walk must not stop at it: the largest page may be
-        // stored after an empty one
         buffer.position(buffer.position() + compressedSize);
       }
       return maxPageBytes > 0 ? maxPageBytes : chunk.getData().remaining();
     } catch (final RuntimeException e) {
-      // A chunk whose pages cannot be parsed is not expected here; the compressed size is the best
-      // remaining upper bound of what the chunk costs before it is decompressed
       return chunk.getData().remaining();
     }
   }

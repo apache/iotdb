@@ -74,6 +74,12 @@ public interface TabletPageReader extends AutoCloseable {
   /** The values of the current page that survive per column, or null when they are not tracked. */
   long[] expectedCounts();
 
+  /** Whether the reader holds point counts that were not reported to the caller yet. */
+  boolean hasPendingPointCounts();
+
+  /** Clears the point counts that the caller has already reported. */
+  void resetPendingPointCounts();
+
   @Override
   void close();
 }

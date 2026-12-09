@@ -106,7 +106,7 @@ public class ChunkDirectTabletReaderDeleteIntervalTest {
           withDeleteIntervals(
               reader.readMemChunk((ChunkMetadata) valueChunkMetadataList.get(1)), null));
 
-      ChunkDirectTabletReader.fillDeviceIdColumns(deviceID, tablet, columnDataTypes, 1);
+      TabletColumnUtils.fillDeviceIdColumns(deviceID, tablet, columnDataTypes, 1);
       try (final ChunkDirectTabletReader directReader =
           new ChunkDirectTabletReader(
               timeChunk,

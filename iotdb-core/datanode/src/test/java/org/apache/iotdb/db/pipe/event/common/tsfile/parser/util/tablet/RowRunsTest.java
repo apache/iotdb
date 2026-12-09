@@ -80,7 +80,7 @@ public class RowRunsTest {
 
   @Test
   public void testAbsentBitmapRuns() {
-    final AlignedValuePage page = new AlignedValuePage();
+    final ValuePageState page = new ValuePageState();
     // Bit 7 of a byte is row 0. 0x7F leaves row 0 absent and rows 1-7 present.
     page.nullBitmap = new byte[] {(byte) 0x7F, (byte) 0x00};
     page.hasNulls = true;

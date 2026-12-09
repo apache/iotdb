@@ -29,6 +29,7 @@ import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils.TabletString
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.ChunkDirectTabletReader;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.TabletColumnUtils;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
@@ -438,7 +439,7 @@ public class TsFileInsertionEventTableParserTabletIterator
         pendingTablet = tablet;
         // The device id columns are identical for all the rows of the tablet, so they are filled
         // once instead of row by row
-        ChunkDirectTabletReader.fillDeviceIdColumns(deviceID, tablet, dataTypeList, deviceIdSize);
+        TabletColumnUtils.fillDeviceIdColumns(deviceID, tablet, dataTypeList, deviceIdSize);
       }
 
       final int capacity = tablet.getMaxRowNumber() - tablet.getRowSize();
@@ -576,7 +577,7 @@ public class TsFileInsertionEventTableParserTabletIterator
     final long maxReaderChunkSize =
         Math.max(0L, PipeConfig.getInstance().getPipeMaxReaderChunkSize());
     // The decoded time page is held next to the value pages, so it is part of the page budget
-    long estimatedPageBytes = ChunkDirectTabletReader.estimatePageBytes(timeChunk);
+    long estimatedPageBytes = ChunkDirectTabletReader.estimateTimePageBytes(timeChunk);
     try {
       for (; offset < fieldSchemaList.size(); ++offset) {
         final IMeasurementSchema schema = fieldSchemaList.get(offset);
@@ -692,7 +693,10 @@ public class TsFileInsertionEventTableParserTabletIterator
       if (hasMods) {
         this.modsInfoList =
             ModsOperationUtil.initializeMeasurementMods(
-                deviceID, measurementList, modifications, true);
+                deviceID,
+                measurementList.subList(deviceIdSize, measurementList.size()),
+                modifications,
+                true);
         // The rows deleted as a whole are not emitted, matching the rows a query returns
         this.timeModsInfo = ModsOperationUtil.initializeTimeMods(deviceID, modifications, true);
       } else {

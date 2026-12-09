@@ -21,12 +21,7 @@ package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet;
 
 import java.util.Arrays;
 
-/**
- * Sorted, disjoint half-open row ranges {@code [start, end)} of one page.
- *
- * <p>The times of a page are sorted, so a deletion, a null run or a value-count cutoff is a
- * contiguous span of rows. Filling and counting walk these spans instead of testing every row.
- */
+/** Sorted, disjoint half-open row intervals {@code [start, end)} within one page. */
 final class RowRuns {
 
   private int[] start = new int[4];
@@ -60,47 +55,93 @@ final class RowRuns {
     if (from >= to) {
       return;
     }
-    if (count == start.length) {
-      final int grown = count << 1;
-      start = Arrays.copyOf(start, grown);
-      end = Arrays.copyOf(end, grown);
-    }
+    ensureCapacity(count + 1);
     start[count] = from;
     end[count] = to;
     ++count;
   }
 
-  /** Adds the part of each deletion run that lies inside {@code [clipFrom, clipTo)}. */
-  void addClipped(final DeletionMarks marks, final int clipFrom, final int clipTo) {
-    for (int i = 0, ranges = marks.rangeCount(); i < ranges; ++i) {
-      add(Math.max(marks.rangeStart(i), clipFrom), Math.min(marks.rangeEnd(i), clipTo));
+  /** Appends a run known to start at or after the previous runs, coalescing when it touches. */
+  void addCoalesced(final int from, final int to) {
+    if (from >= to) {
+      return;
+    }
+    if (count > 0 && from <= end[count - 1]) {
+      end[count - 1] = Math.max(end[count - 1], to);
+      return;
+    }
+    add(from, to);
+  }
+
+  /** Appends all runs of {@code source} clipped to {@code [clipFrom, clipTo)}. */
+  void addClipped(final RowRuns source, final int clipFrom, final int clipTo) {
+    for (int i = 0; i < source.count; ++i) {
+      if (source.end[i] <= clipFrom) {
+        continue;
+      }
+      if (source.start[i] >= clipTo) {
+        break;
+      }
+      add(Math.max(source.start[i], clipFrom), Math.min(source.end[i], clipTo));
     }
   }
 
   void copyFrom(final RowRuns other) {
-    clear();
-    for (int i = 0; i < other.count; ++i) {
-      add(other.start[i], other.end[i]);
+    if (other.count == 0) {
+      count = 0;
+      return;
     }
+    ensureCapacity(other.count);
+    System.arraycopy(other.start, 0, start, 0, other.count);
+    System.arraycopy(other.end, 0, end, 0, other.count);
+    count = other.count;
   }
 
-  /** Sorts the runs and merges the ones that overlap or touch. */
+  /** Total number of rows covered by the normalized runs. */
+  int totalLength() {
+    int total = 0;
+    for (int i = 0; i < count; ++i) {
+      total += end[i] - start[i];
+    }
+    return total;
+  }
+
+  /** Rows of {@code [clipFrom, clipTo)} covered by the normalized runs. */
+  int overlapLength(final int clipFrom, final int clipTo) {
+    int length = 0;
+    for (int i = 0; i < count; ++i) {
+      if (end[i] <= clipFrom) {
+        continue;
+      }
+      if (start[i] >= clipTo) {
+        break;
+      }
+      length += Math.min(end[i], clipTo) - Math.max(start[i], clipFrom);
+    }
+    return length;
+  }
+
+  /** Returns whether {@code row} falls in a normalized run (binary search, no bitmap). */
+  boolean contains(final int row) {
+    int low = 0;
+    int high = count;
+    while (low < high) {
+      final int mid = (low + high) >>> 1;
+      if (end[mid] <= row) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    return low < count && start[low] <= row;
+  }
+
+  /** Sorts the runs by start and merges the ones that overlap or touch. */
   void normalize() {
     if (count <= 1) {
       return;
     }
-    for (int i = 1; i < count; ++i) {
-      final int runStart = start[i];
-      final int runEnd = end[i];
-      int j = i;
-      while (j > 0 && start[j - 1] > runStart) {
-        start[j] = start[j - 1];
-        end[j] = end[j - 1];
-        --j;
-      }
-      start[j] = runStart;
-      end[j] = runEnd;
-    }
+    sortByStart(0, count - 1);
     int write = 0;
     for (int i = 0; i < count; ++i) {
       if (write > 0 && start[i] <= end[write - 1]) {
@@ -114,10 +155,12 @@ final class RowRuns {
     count = write;
   }
 
-  /** Replaces these runs with their intersection with {@code other}. Both sides are normalized. */
+  /** Replaces the runs with their intersection with {@code other}. Both sides are normalized. */
   void intersect(final RowRuns other) {
-    // One run of a side can be cut into several runs by the other side, so the intersection can
-    // hold more runs than either side alone.
+    if (count == 0 || other.count == 0) {
+      count = 0;
+      return;
+    }
     ensureScratch(count + other.count);
     int i = 0;
     int j = 0;
@@ -136,11 +179,18 @@ final class RowRuns {
         ++j;
       }
     }
-    adoptScratch(write);
+    swapScratch(write);
   }
 
-  /** Replaces these runs with their union with {@code other}. Both sides are normalized. */
+  /** Replaces the runs with their union with {@code other}. Both sides are normalized. */
   void union(final RowRuns other) {
+    if (other.count == 0) {
+      return;
+    }
+    if (count == 0) {
+      copyFrom(other);
+      return;
+    }
     ensureScratch(count + other.count);
     int i = 0;
     int j = 0;
@@ -162,25 +212,80 @@ final class RowRuns {
         ++write;
       }
     }
-    adoptScratch(write);
+    swapScratch(write);
+  }
+
+  private void ensureCapacity(final int needed) {
+    if (start.length >= needed) {
+      return;
+    }
+    final int grown = Math.max(needed, Math.max(4, start.length << 1));
+    start = Arrays.copyOf(start, grown);
+    end = Arrays.copyOf(end, grown);
   }
 
   private void ensureScratch(final int needed) {
     if (scratchStart.length >= needed) {
       return;
     }
-    final int grown = Math.max(needed, scratchStart.length << 1);
+    final int grown = Math.max(needed, Math.max(4, scratchStart.length << 1));
     scratchStart = new int[grown];
     scratchEnd = new int[grown];
   }
 
-  private void adoptScratch(final int write) {
-    if (start.length < write) {
-      start = new int[write];
-      end = new int[write];
-    }
-    System.arraycopy(scratchStart, 0, start, 0, write);
-    System.arraycopy(scratchEnd, 0, end, 0, write);
+  /** Swaps the primary and scratch arrays instead of copying, then adopts the written count. */
+  private void swapScratch(final int write) {
+    final int[] previousStart = start;
+    final int[] previousEnd = end;
+    start = scratchStart;
+    end = scratchEnd;
+    scratchStart = previousStart;
+    scratchEnd = previousEnd;
     count = write;
+  }
+
+  private void sortByStart(final int left, final int right) {
+    if (right - left <= 16) {
+      for (int i = left + 1; i <= right; ++i) {
+        final int runStart = start[i];
+        final int runEnd = end[i];
+        int j = i;
+        while (j > left && start[j - 1] > runStart) {
+          start[j] = start[j - 1];
+          end[j] = end[j - 1];
+          --j;
+        }
+        start[j] = runStart;
+        end[j] = runEnd;
+      }
+      return;
+    }
+    final int pivot = start[(left + right) >>> 1];
+    int i = left;
+    int j = right;
+    while (i <= j) {
+      while (start[i] < pivot) {
+        ++i;
+      }
+      while (start[j] > pivot) {
+        --j;
+      }
+      if (i <= j) {
+        final int tmpStart = start[i];
+        start[i] = start[j];
+        start[j] = tmpStart;
+        final int tmpEnd = end[i];
+        end[i] = end[j];
+        end[j] = tmpEnd;
+        ++i;
+        --j;
+      }
+    }
+    if (left < j) {
+      sortByStart(left, j);
+    }
+    if (i < right) {
+      sortByStart(i, right);
+    }
   }
 }

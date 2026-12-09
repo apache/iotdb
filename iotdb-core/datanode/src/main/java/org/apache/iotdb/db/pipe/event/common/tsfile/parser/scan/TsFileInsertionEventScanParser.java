@@ -110,7 +110,6 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private final Map<IDeviceID, Map<String, Long>> expectedPointCountsByDevice = new HashMap<>();
 
   private TabletPageReader reader;
-  private boolean pageCountsReported;
   private boolean pageMemoryReserved;
   private Tablet pendingTabletAfterMemoryPressure;
   private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForBatchData;
@@ -130,6 +129,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   // chunks of all the time chunks in measurement batches, so a time chunk must stay until the whole
   // chunk group ends. clearCachedAlignedChunkData() closes all of them at that point.
   private final List<Chunk> timeChunkList = new ArrayList<>();
+  private long cachedTimeChunkBytes;
 
   private final Map<String, Integer> measurementIndexMap = new HashMap<>();
   private final List<PendingAlignedChunkGroup> pendingAlignedChunkGroups = new ArrayList<>();
@@ -425,6 +425,9 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
               throw new NoSuchElementException();
             }
 
+            if (pendingTabletAfterMemoryPressure == null) {
+              releaseTabletMemoryBlock();
+            }
             // currentIsAligned is initialized when TsFileInsertionEventScanParser is constructed.
             // When the getNextTablet function is called, currentIsAligned may be updated, causing
             // the currentIsAligned information to be inconsistent with the current Tablet
@@ -434,6 +437,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
             try {
               return new Pair<>(tablet, isAligned);
             } finally {
+              releaseTabletMemoryBlock();
               if (isLastTabletWithoutDeferredException()) {
                 close();
               }
@@ -575,12 +579,12 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   }
 
   private void retryChunkHeaderAfterMemoryPressureIfNecessary() {
-    if (!shouldRetryChunkHeaderAfterMemoryPressure) {
+    if (!shouldRetryChunkHeaderAfterMemoryPressure
+        && (Objects.isNull(reader) || pageMemoryReserved)) {
       return;
     }
     try {
       prepareNextChunkReader();
-      shouldRetryChunkHeaderAfterMemoryPressure = false;
     } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
       throw e;
     } catch (final Exception e) {
@@ -606,15 +610,30 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
    */
   private void prepareNextChunkReader() throws IOException, IllegalPathException {
     while (true) {
-      moveToNextChunkReader();
+      recordPagePointCounts();
+      if (Objects.isNull(reader)) {
+        moveToNextChunkReader();
+        // The header was consumed for good as soon as the reader exists, so the retry flag only
+        // covers a failure before this point. A failure of the page load below must not re-enter
+        // moveToNextChunkReader and release the chunk that is already open.
+        shouldRetryChunkHeaderAfterMemoryPressure = false;
+      }
       if (Objects.isNull(reader)) {
         // Let the caller release the last tablet's memory before closing the parser.
+        return;
+      }
+      if (reader.hasCurrentRow()) {
+        if (!pageMemoryReserved) {
+          resizePageDataMemoryIfNeeded(reader.currentPageRamBytes());
+          pageMemoryReserved = true;
+        }
         return;
       }
       if (loadNextPageWithMemory(reader)) {
         return;
       }
       // The chunk has no page in the range: move on to the next one.
+      recordPagePointCounts();
       releaseReader();
     }
   }
@@ -634,7 +653,6 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         // loadNextPage() may skip pages that are out of range or fully deleted and decompress a
         // later, larger one, so the memory must be reserved from the page that was actually
         // decoded instead of a peek of the next header.
-        pageCountsReported = false;
         pageMemoryReserved = false;
         resizePageDataMemoryIfNeeded(pageReader.currentPageRamBytes());
         pageMemoryReserved = true;
@@ -655,14 +673,10 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
    * across several tablets is not counted several times.
    */
   private void recordPagePointCounts() {
-    if (pageCountsReported || !trackPointCounts) {
+    if (!trackPointCounts || Objects.isNull(reader) || !reader.hasPendingPointCounts()) {
       return;
     }
-    pageCountsReported = true;
     final long[] parsedCounts = reader.parsedCounts();
-    if (parsedCounts == null) {
-      return;
-    }
     final long[] expectedCounts = reader.expectedCounts();
     for (int i = 0; i < currentMeasurements.size(); ++i) {
       addParsedPointCount(currentMeasurements.get(i).getMeasurementName(), parsedCounts[i]);
@@ -670,6 +684,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         addExpectedPointCount(currentMeasurements.get(i).getMeasurementName(), expectedCounts[i]);
       }
     }
+    reader.resetPendingPointCounts();
   }
 
   private void addParsedPointCount(final String measurement, final long pointCount) {
@@ -886,7 +901,13 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
                 chunkHeader,
                 tsFileSequenceReader.readChunk(-1, chunkHeader.getDataSize()),
                 tsFileSequenceReader.getEncryptParam());
+        final long timeChunkBytes = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(timeChunk);
+        if (cachedTimeChunkBytes + timeChunkBytes
+            > allocatedMemoryBlockForChunk.getMemoryUsageInBytes()) {
+          allocatedMemoryBlockForChunk.forceResize(cachedTimeChunkBytes + timeChunkBytes);
+        }
         timeChunkList.add(timeChunk);
+        cachedTimeChunkBytes += timeChunkBytes;
         return true;
       }
     }
@@ -1085,7 +1106,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
     final long pageBytesBeforeCaching =
         Objects.isNull(pendingAlignedChunkGroup)
-            ? ChunkDirectTabletReader.estimatePageBytes(
+            ? ChunkDirectTabletReader.estimateTimePageBytes(
                 timeChunkList.get(valueChunk.timeChunkIndex))
             : pendingAlignedChunkGroup.pageBytes;
     final long pageMemorySizeAfterCaching =
@@ -1111,14 +1132,32 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private void cacheAlignedValueChunk(final CachedAlignedValueChunk valueChunk) throws IOException {
     validateAlignedValueChunkTimeIndex(valueChunk.timeChunkIndex);
 
+    final PendingAlignedChunkGroup existing =
+        findPendingAlignedChunkGroup(valueChunk.timeChunkIndex);
+    final Chunk timeChunk = timeChunkList.get(valueChunk.timeChunkIndex);
+    final boolean firstValueChunk = Objects.isNull(existing) || existing.valueChunkList.isEmpty();
+    final long groupChunkSize =
+        Objects.isNull(existing)
+            ? PipeMemoryWeightUtil.calculateChunkRamBytesUsed(timeChunk)
+            : existing.chunkSize;
+    final long groupPageBytes =
+        Objects.isNull(existing)
+            ? ChunkDirectTabletReader.estimateTimePageBytes(timeChunk)
+            : existing.pageBytes;
+    final long valuePageBytes = ChunkDirectTabletReader.estimatePageBytes(valueChunk.chunk);
+
+    if (firstValueChunk) {
+      final long requiredChunkBytes = groupChunkSize + valueChunk.valueChunkSize;
+      if (requiredChunkBytes > allocatedMemoryBlockForChunk.getMemoryUsageInBytes()) {
+        allocatedMemoryBlockForChunk.forceResize(requiredChunkBytes);
+      }
+      resizePageDataMemoryIfNeeded(groupPageBytes + valuePageBytes);
+    }
+
     final PendingAlignedChunkGroup pendingAlignedChunkGroup =
         getOrCreatePendingAlignedChunkGroup(valueChunk.timeChunkIndex);
-    resizeChunkMemoryBlockIfFirstValueChunkExceedsLimit(pendingAlignedChunkGroup, valueChunk);
-    resizePageDataMemoryBlockIfFirstValueChunkExceedsLimit(pendingAlignedChunkGroup, valueChunk);
-
     pendingAlignedChunkGroup.valueChunkList.add(valueChunk.chunk);
-    pendingAlignedChunkGroup.pageBytes +=
-        ChunkDirectTabletReader.estimatePageBytes(valueChunk.chunk);
+    pendingAlignedChunkGroup.pageBytes += valuePageBytes;
     pendingAlignedChunkGroup.chunkSize += valueChunk.valueChunkSize;
     pendingAlignedChunkSize += valueChunk.valueChunkSize;
 
@@ -1202,36 +1241,8 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     pendingAlignedChunkSize = 0;
     cachedAlignedValueChunk = null;
     timeChunkList.clear();
+    cachedTimeChunkBytes = 0;
     measurementIndexMap.clear();
-  }
-
-  private void resizeChunkMemoryBlockIfFirstValueChunkExceedsLimit(
-      final PendingAlignedChunkGroup pendingAlignedChunkGroup,
-      final CachedAlignedValueChunk valueChunk) {
-    if (!pendingAlignedChunkGroup.valueChunkList.isEmpty()) {
-      return;
-    }
-
-    final long chunkSize = pendingAlignedChunkGroup.chunkSize + valueChunk.valueChunkSize;
-    if (chunkSize > allocatedMemoryBlockForChunk.getMemoryUsageInBytes()) {
-      allocatedMemoryBlockForChunk.forceResize(chunkSize);
-    }
-  }
-
-  private void resizePageDataMemoryBlockIfFirstValueChunkExceedsLimit(
-      final PendingAlignedChunkGroup pendingAlignedChunkGroup,
-      final CachedAlignedValueChunk valueChunk)
-      throws IOException {
-    if (!pendingAlignedChunkGroup.valueChunkList.isEmpty()) {
-      return;
-    }
-
-    final long pageMemorySize =
-        pendingAlignedChunkGroup.pageBytes
-            + ChunkDirectTabletReader.estimatePageBytes(valueChunk.chunk);
-    if (pageMemorySize > getPageDataMemoryLimitInBytes()) {
-      allocatedMemoryBlockForBatchData.forceResize(pageMemorySize);
-    }
   }
 
   private boolean isSinglePageValueChunk(final ChunkHeader chunkHeader) {
@@ -1294,13 +1305,11 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
       if (!(metadata instanceof AlignedChunkMetadata)) {
         continue;
       }
-      List<IChunkMetadata> list = ((AlignedChunkMetadata) metadata).getValueChunkMetadataList();
-      for (IChunkMetadata m : list) {
-        if (m.getOffsetOfChunkHeader() == currentChunkHeaderOffset) {
+      for (IChunkMetadata m : ((AlignedChunkMetadata) metadata).getValueChunkMetadataList()) {
+        if (m != null && m.getOffsetOfChunkHeader() == currentChunkHeaderOffset) {
           return m.getStatistics();
         }
       }
-      break;
     }
     return null;
   }
@@ -1335,7 +1344,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         final int timeChunkIndex, final long timeChunkSize, final Chunk timeChunk) {
       this.timeChunkIndex = timeChunkIndex;
       this.chunkSize = timeChunkSize;
-      this.pageBytes = ChunkDirectTabletReader.estimatePageBytes(timeChunk);
+      this.pageBytes = ChunkDirectTabletReader.estimateTimePageBytes(timeChunk);
     }
   }
 

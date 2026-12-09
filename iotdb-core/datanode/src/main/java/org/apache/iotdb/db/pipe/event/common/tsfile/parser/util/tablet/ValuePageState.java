@@ -23,33 +23,23 @@ import org.apache.tsfile.encoding.decoder.Decoder;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 
 import java.nio.ByteBuffer;
-import java.util.Arrays;
 
-/**
- * The decoded state of the value page of one column: the page buffer, its decoder, the null bitmap
- * that the page writer stores in front of the values, and the position of the next value to read.
- */
-final class AlignedValuePage {
+/** Decoded value page state shared by the aligned and non-aligned direct tablet readers. */
+final class ValuePageState {
 
-  // The fields are read and advanced by the column kinds of the same package, which decode the
-  // values of the page straight into the arrays of a tablet
+  private static final byte[] EMPTY_BYTES = new byte[0];
 
-  /**
-   * The null bitmap of a value page is written from the most significant bit, 1 meaning present.
-   */
+  /** The null bitmap of an aligned value page is written MSB-first, 1 meaning present. */
   private static final int PRESENT_BIT_MASK = 0x80;
 
-  /** The null bitmap of the page, 1 meaning that the value is present. */
-  byte[] nullBitmap = new byte[0];
+  byte[] nullBitmap = EMPTY_BYTES;
 
   ByteBuffer buffer;
   Decoder decoder;
 
-  /** The number of values the page holds, which may be shorter than the time page. */
   int valueCount;
-
   int valueBytes;
-  boolean empty;
+  boolean empty = true;
   boolean hasNulls;
   int position;
 
@@ -63,25 +53,19 @@ final class AlignedValuePage {
     position = 0;
   }
 
+  void release() {
+    setEmpty();
+    nullBitmap = EMPTY_BYTES;
+  }
+
   /**
-   * Sets the state of a value page of a non-aligned chunk, whose body is the raw encoded values
-   * only: it has neither the value count nor the null bitmap of an aligned value page, because a
-   * non-aligned series stores no null at all.
+   * Initializes a non-aligned value page. Its body is the raw encoded values only: it has neither a
+   * value count nor a null bitmap, because a non-aligned series stores no null.
    */
   void initSeries(final ByteBuffer pageData, final Decoder decoder, final int valueCount) {
     if (pageData == null || valueCount <= 0) {
       setEmpty();
       return;
-    }
-    // The page has no bitmap of its own, but the skip loops of the column kinds look a value up
-    // through the bitmap: a bitmap with every bit present keeps them correct without a branch.
-    final int bitmapBytes = (valueCount + 7) >>> 3;
-    if (nullBitmap.length < bitmapBytes) {
-      nullBitmap = new byte[bitmapBytes];
-    }
-    Arrays.fill(nullBitmap, 0, bitmapBytes, (byte) 0xFF);
-    if ((valueCount & 7) != 0) {
-      nullBitmap[bitmapBytes - 1] = (byte) ((0xFF << (8 - (valueCount & 7))) & 0xFF);
     }
     this.buffer = pageData;
     this.decoder = decoder;
@@ -92,35 +76,37 @@ final class AlignedValuePage {
     this.hasNulls = false;
   }
 
-  /**
-   * Splits a decompressed value page into the null bitmap and the encoded values, which is the
-   * layout the page writer uses.
-   */
-  void init(final ByteBuffer pageData, final Decoder decoder) {
-    if (!pageData.hasRemaining()) {
+  /** Splits a decompressed aligned value page into its value count, null bitmap and values. */
+  void initAligned(final ByteBuffer pageData, final Decoder decoder) {
+    if (pageData == null || pageData.remaining() < Integer.BYTES) {
       setEmpty();
       return;
     }
-
     final int size = ReadWriteIOUtils.readInt(pageData);
     if (size <= 0) {
       setEmpty();
       return;
     }
-
     final int bitmapBytes = (size + 7) >>> 3;
+    if (pageData.remaining() < bitmapBytes) {
+      throw new IllegalStateException(
+          "Truncated aligned value page: bitmap needs "
+              + bitmapBytes
+              + " bytes, remaining "
+              + pageData.remaining());
+    }
     if (nullBitmap.length < bitmapBytes) {
       nullBitmap = new byte[bitmapBytes];
     }
     pageData.get(nullBitmap, 0, bitmapBytes);
 
-    empty = false;
-    valueCount = size;
-    buffer = pageData;
+    this.empty = false;
+    this.valueCount = size;
+    this.buffer = pageData;
     this.decoder = decoder;
-    position = 0;
-    valueBytes = pageData.remaining();
-    hasNulls = containsNull();
+    this.position = 0;
+    this.valueBytes = pageData.remaining();
+    this.hasNulls = containsNull();
   }
 
   /** The number of values the page still holds from its current position. */
@@ -128,28 +114,16 @@ final class AlignedValuePage {
     return Math.max(0, valueCount - position);
   }
 
-  /** Whether the page holds a null value, which is rare enough to be detected only once. */
-  private boolean containsNull() {
-    final int wholeBytes = valueCount >>> 3;
-    for (int i = 0; i < wholeBytes; ++i) {
-      if (nullBitmap[i] != (byte) 0xFF) {
-        return true;
-      }
-    }
-    if ((valueCount & 7) != 0) {
-      final int mask = (0xFF << (8 - (valueCount & 7))) & 0xFF;
-      return (nullBitmap[wholeBytes] & mask) != mask;
-    }
-    return false;
-  }
-
-  /** Whether the value at the given position of the page is present. */
+  /** Whether the value at {@code position} is present in the null bitmap. */
   static boolean isValuePresent(final byte[] nullBitmap, final int position) {
     return (nullBitmap[position >>> 3] & (PRESENT_BIT_MASK >>> (position & 7))) != 0;
   }
 
   /** The number of present values in {@code [from, to)}. */
   int countPresent(final int from, final int to) {
+    if (!hasNulls) {
+      return Math.max(0, to - from);
+    }
     int count = 0;
     int row = from;
     while (row < to && (row & 7) != 0) {
@@ -171,10 +145,7 @@ final class AlignedValuePage {
     return count;
   }
 
-  /**
-   * Appends the runs of absent values in {@code [from, to)}. A whole byte that is present or absent
-   * is skipped at once.
-   */
+  /** Appends the runs of absent values in {@code [from, to)}. */
   void collectAbsentRuns(final int from, final int to, final RowRuns runs) {
     int row = from;
     while (row < to) {
@@ -193,7 +164,7 @@ final class AlignedValuePage {
           while (row < to && !isValuePresent(nullBitmap, row)) {
             ++row;
           }
-          runs.add(runStart, row);
+          runs.addCoalesced(runStart, row);
           continue;
         }
       }
@@ -205,7 +176,21 @@ final class AlignedValuePage {
       while (row < to && !isValuePresent(nullBitmap, row)) {
         ++row;
       }
-      runs.add(runStart, row);
+      runs.addCoalesced(runStart, row);
     }
+  }
+
+  private boolean containsNull() {
+    final int wholeBytes = valueCount >>> 3;
+    for (int i = 0; i < wholeBytes; ++i) {
+      if (nullBitmap[i] != (byte) 0xFF) {
+        return true;
+      }
+    }
+    if ((valueCount & 7) != 0) {
+      final int mask = (0xFF << (8 - (valueCount & 7))) & 0xFF;
+      return (nullBitmap[wholeBytes] & mask) != mask;
+    }
+    return false;
   }
 }
