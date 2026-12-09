@@ -341,6 +341,11 @@ public class ConsensusPrefetchingQueue {
   /** Active runtime state waiting for an explicitly available ConfigNode frontier. */
   private volatile ConsensusRegionRuntimeState pendingActivationRuntimeState;
 
+  private final AtomicBoolean activeRuntimeProgressFetchInFlight = new AtomicBoolean();
+
+  private final AtomicReference<ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult>
+      pendingActiveRuntimeProgress = new AtomicReference<>();
+
   private final DeliveryBatchState lingerBatch = new DeliveryBatchState();
 
   private volatile long observedSeekGeneration;
@@ -6098,6 +6103,7 @@ public class ConsensusPrefetchingQueue {
           runtimeState.isActive() && (!isActive || shouldRefreshAuthoritativeProgress);
       if (requiresAuthoritativeActivation) {
         pendingActivationRuntimeState = runtimeState;
+        pendingActiveRuntimeProgress.set(null);
         // Keep polls dormant until every routing field is installed and the authoritative seek has
         // either completed or remains pending. An active queue stays active so a concurrent user
         // seek is not failed by an active-to-active runtime refresh.
@@ -6120,6 +6126,7 @@ public class ConsensusPrefetchingQueue {
       // signal.
       if (!runtimeState.isActive()) {
         pendingActivationRuntimeState = null;
+        pendingActiveRuntimeProgress.set(null);
       }
       if (requiresAuthoritativeActivation) {
         if (!tryActivatePendingRuntimeState()) {
@@ -6145,7 +6152,6 @@ public class ConsensusPrefetchingQueue {
       return false;
     }
     // A failed progress refresh must not stop an already active queue from serving its local WAL.
-    // Keep the refresh pending so a later poll can retry the ConfigNode lookup.
     return tryActivatePendingRuntimeState() || isActive;
   }
 
@@ -6154,8 +6160,10 @@ public class ConsensusPrefetchingQueue {
       if (Objects.isNull(pendingActivationRuntimeState)) {
         return true;
       }
+      final ConsensusRegionRuntimeState activationRuntimeState = pendingActivationRuntimeState;
       final long activationSeekGeneration;
-      final ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult queryResult;
+      ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult queryResult = null;
+      boolean shouldFetchActiveProgress = false;
       final boolean wasActive = isActive;
       synchronized (this) {
         // Wait for an already submitted user seek to finish before capturing the activation
@@ -6165,42 +6173,48 @@ public class ConsensusPrefetchingQueue {
           if (Objects.nonNull(pendingSeekRequest)
               || commitManager.isExplicitSeekReset(consumerGroupId, topicName, consensusGroupId)) {
             pendingActivationRuntimeState = null;
+            pendingActiveRuntimeProgress.set(null);
             return true;
           }
           final ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult fetchedProgress =
-              commitManager.queryAuthoritativeProgress(
-                  consumerGroupId, topicName, consensusGroupId);
-          if (!fetchedProgress.isAvailable()) {
+              pendingActiveRuntimeProgress.getAndSet(null);
+          if (Objects.isNull(fetchedProgress)) {
+            shouldFetchActiveProgress = true;
+          } else if (!fetchedProgress.isAvailable()) {
             if (fetchedProgress.getAvailability()
                 == ConsensusSubscriptionCommitManager.ConfigNodeProgressAvailability.ABSENT) {
               // No committed frontier exists yet. The active queue's local cursor remains valid.
               pendingActivationRuntimeState = null;
               return true;
             }
-            return false;
-          }
-          final RegionProgress committedProgress =
-              commitManager.getCommittedRegionProgress(
-                  consumerGroupId, topicName, consensusGroupId);
-          if (isProgressAtLeast(committedProgress, fetchedProgress.getRegionProgress())) {
-            pendingActivationRuntimeState = null;
-            return true;
-          }
-          if (prefetchInitialized) {
+            shouldFetchActiveProgress = true;
+          } else {
+            final RegionProgress committedProgress =
+                commitManager.getCommittedRegionProgress(
+                    consumerGroupId, topicName, consensusGroupId);
+            if (isProgressAtLeast(committedProgress, fetchedProgress.getRegionProgress())) {
+              pendingActivationRuntimeState = null;
+              return true;
+            }
             queryResult =
                 ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
                     mergeRecoveryRegionProgress(
                         committedProgress, fetchedProgress.getRegionProgress()));
-          } else {
-            queryResult =
-                commitManager.refreshAuthoritativeProgress(
-                    consumerGroupId, topicName, consensusGroupId);
+            if (!prefetchInitialized) {
+              queryResult =
+                  commitManager.refreshAuthoritativeProgress(
+                      consumerGroupId, topicName, consensusGroupId, queryResult);
+            }
           }
         } else {
           queryResult =
               commitManager.refreshAuthoritativeProgress(
                   consumerGroupId, topicName, consensusGroupId);
         }
+      }
+      if (shouldFetchActiveProgress) {
+        requestActiveRuntimeProgressFetch(activationRuntimeState);
+        return false;
       }
       if (!queryResult.isAvailable()) {
         return false;
@@ -6215,8 +6229,40 @@ public class ConsensusPrefetchingQueue {
         }
       }
       pendingActivationRuntimeState = null;
+      pendingActiveRuntimeProgress.set(null);
       setActive(true);
       return true;
+    }
+  }
+
+  private void requestActiveRuntimeProgressFetch(
+      final ConsensusRegionRuntimeState activationRuntimeState) {
+    if (!activeRuntimeProgressFetchInFlight.compareAndSet(false, true)) {
+      return;
+    }
+    final ConsensusPrefetchSubtask subtask = ensurePrefetchSubtaskBound();
+    final ConsensusSubscriptionPrefetchExecutor executor = prefetchExecutor;
+    if (Objects.isNull(subtask)
+        || Objects.isNull(executor)
+        || !executor.submitProgressQuery(
+            () -> {
+              try {
+                final ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult result =
+                    commitManager.queryAuthoritativeProgress(
+                        consumerGroupId, topicName, consensusGroupId);
+                synchronized (runtimeActivationLock) {
+                  if (pendingActivationRuntimeState == activationRuntimeState
+                      && isActive
+                      && !isClosed
+                      && !closeRequested) {
+                    pendingActiveRuntimeProgress.set(result);
+                  }
+                }
+              } finally {
+                activeRuntimeProgressFetchInFlight.set(false);
+              }
+            })) {
+      activeRuntimeProgressFetchInFlight.set(false);
     }
   }
 

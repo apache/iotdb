@@ -67,6 +67,10 @@ import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -282,6 +286,8 @@ public class ConsensusPrefetchingQueueSeekTest {
               new AtomicReference<>(
                   ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
                       initialProgress));
+      final AtomicReference<Runnable> duringConfigNodeProgressFetch = new AtomicReference<>();
+      final AtomicInteger configNodeProgressFetchCount = new AtomicInteger();
       final RegionProgress broadcastProgress =
           new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(200L, 2L)));
       final AtomicReference<ConsensusPrefetchingQueue> queueReference = new AtomicReference<>();
@@ -290,7 +296,14 @@ public class ConsensusPrefetchingQueueSeekTest {
       final AtomicInteger replayLookupCount = new AtomicInteger();
       final ConsensusSubscriptionCommitManager commitManager =
           new ConsensusSubscriptionCommitManager(
-              (consumerGroupId, topicName, ignored) -> configNodeProgress.get()) {
+              (consumerGroupId, topicName, ignored) -> {
+                configNodeProgressFetchCount.incrementAndGet();
+                final Runnable callback = duringConfigNodeProgressFetch.getAndSet(null);
+                if (callback != null) {
+                  callback.run();
+                }
+                return configNodeProgress.get();
+              }) {
             @Override
             RegionProgress resetState(
                 final String consumerGroupId,
@@ -416,8 +429,86 @@ public class ConsensusPrefetchingQueueSeekTest {
                 assertTrue(activeQueue.isActive());
               });
         }
+        if (activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.PROGRESS_UNAVAILABLE) {
+          configNodeProgress.set(
+              ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.unavailable());
+          final CountDownLatch progressFetchStarted = new CountDownLatch(1);
+          final CountDownLatch allowProgressFetchToComplete = new CountDownLatch(1);
+          duringConfigNodeProgressFetch.set(
+              () -> {
+                progressFetchStarted.countDown();
+                try {
+                  if (!allowProgressFetchToComplete.await(5L, TimeUnit.SECONDS)) {
+                    throw new AssertionError("Timed out waiting to complete the progress fetch");
+                  }
+                } catch (final InterruptedException e) {
+                  Thread.currentThread().interrupt();
+                  throw new AssertionError(e);
+                }
+              });
+          final ExecutorService runtimeUpdateExecutor = Executors.newSingleThreadExecutor();
+          final ConsensusPrefetchingQueue activeQueue = queue;
+          try {
+            final Future<?> runtimeUpdate =
+                runtimeUpdateExecutor.submit(
+                    () ->
+                        activeQueue.applyRuntimeState(
+                            new ConsensusRegionRuntimeState(
+                                2L, 7, true, Collections.singleton(7))));
+            assertTrue(progressFetchStarted.await(5L, TimeUnit.SECONDS));
+            runtimeUpdate.get(1L, TimeUnit.SECONDS);
+
+            enqueueWatermark(activeQueue);
+            final SubscriptionEvent event = activeQueue.poll("consumer");
+            assertTrue(event != null);
+            assertEquals(
+                SubscriptionPollResponseType.WATERMARK.getType(),
+                event.getCurrentResponse().getResponseType());
+            assertTrue(activeQueue.isActive());
+
+            allowProgressFetchToComplete.countDown();
+            await()
+                .pollInterval(1L, TimeUnit.MILLISECONDS)
+                .atMost(5L, TimeUnit.SECONDS)
+                .until(
+                    () ->
+                        getPendingActiveRuntimeProgressAvailability(activeQueue)
+                            == ConsensusSubscriptionCommitManager.ConfigNodeProgressAvailability
+                                .UNAVAILABLE);
+            configNodeProgress.set(
+                ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                    newerConfigNodeProgress));
+            awaitActiveRuntimeRefresh(activeQueue);
+          } finally {
+            allowProgressFetchToComplete.countDown();
+            runtimeUpdateExecutor.shutdownNow();
+          }
+          assertEquals(
+              newerConfigNodeProgress,
+              commitManager.getCommittedRegionProgress("consumerGroup", "topic", regionId));
+          assertEquals(2, replayLookupCount.get());
+          assertEquals(4L, queue.getCurrentReadSearchIndex());
+          assertTrue(configNodeProgressFetchCount.get() >= 3);
+          return;
+        }
         queue.applyRuntimeState(
             new ConsensusRegionRuntimeState(2L, 7, true, Collections.singleton(7)));
+        if (activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.PROGRESS_ABSENT) {
+          final ConsensusPrefetchingQueue activeQueue = queue;
+          await()
+              .pollInterval(1L, TimeUnit.MILLISECONDS)
+              .atMost(5L, TimeUnit.SECONDS)
+              .until(() -> hasPendingActiveRuntimeProgress(activeQueue));
+          awaitActiveRuntimeRefresh(activeQueue);
+          assertEquals(
+              initialProgress,
+              commitManager.getCommittedRegionProgress("consumerGroup", "topic", regionId));
+          assertEquals(1, replayLookupCount.get());
+          assertEquals(2L, queue.getCurrentReadSearchIndex());
+          assertTrue(queue.isActive());
+          return;
+        }
+        awaitActiveRuntimeRefresh(queue);
         final RegionProgress expectedProgress =
             seekDuringActiveRuntimeRefresh
                 ? emptyProgress
@@ -425,47 +516,6 @@ public class ConsensusPrefetchingQueueSeekTest {
         assertEquals(
             expectedProgress,
             commitManager.getCommittedRegionProgress("consumerGroup", "topic", regionId));
-        if (activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.PROGRESS_ABSENT
-            || activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.PROGRESS_UNAVAILABLE) {
-          enqueueWatermark(queue);
-          final SubscriptionEvent event = queue.poll("consumer");
-          assertTrue(event != null);
-          assertEquals(
-              SubscriptionPollResponseType.WATERMARK.getType(),
-              event.getCurrentResponse().getResponseType());
-          assertTrue(queue.isActive());
-          if (activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.PROGRESS_UNAVAILABLE) {
-            configNodeProgress.set(
-                ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
-                    newerConfigNodeProgress));
-            final ConsensusPrefetchingQueue queueToPoll = queue;
-            final AtomicReference<SubscriptionEvent> retriedEventReference =
-                new AtomicReference<>();
-            await()
-                .pollInterval(10L, TimeUnit.MILLISECONDS)
-                .atMost(5L, TimeUnit.SECONDS)
-                .until(
-                    () -> {
-                      enqueueWatermark(queueToPoll);
-                      final SubscriptionEvent retriedEvent = queueToPoll.poll("consumer");
-                      if (retriedEvent == null) {
-                        return false;
-                      }
-                      retriedEventReference.set(retriedEvent);
-                      return true;
-                    });
-            final SubscriptionEvent retriedEvent = retriedEventReference.get();
-            assertEquals(
-                SubscriptionPollResponseType.WATERMARK.getType(),
-                retriedEvent.getCurrentResponse().getResponseType());
-            assertEquals(2, replayLookupCount.get());
-            assertEquals(4L, queue.getCurrentReadSearchIndex());
-          } else {
-            assertEquals(1, replayLookupCount.get());
-            assertEquals(2L, queue.getCurrentReadSearchIndex());
-          }
-          return;
-        }
         queue.poll("consumer");
         assertEquals(
             initializeBeforeRuntimeVersionChange && runtimeVersionProgressAdvances ? 2 : 1,
@@ -702,6 +752,50 @@ public class ConsensusPrefetchingQueueSeekTest {
             SubscriptionPollResponseType.WATERMARK.getType(),
             new WatermarkPayload(1L, 1),
             new SubscriptionCommitContext(-1, -1, "topic", "consumerGroup", -1L)));
+  }
+
+  private static void awaitActiveRuntimeRefresh(final ConsensusPrefetchingQueue queue)
+      throws Exception {
+    await()
+        .pollInterval(1L, TimeUnit.MILLISECONDS)
+        .atMost(5L, TimeUnit.SECONDS)
+        .until(
+            () -> {
+              queue.poll("consumer");
+              return !hasPendingRuntimeActivation(queue);
+            });
+  }
+
+  private static boolean hasPendingRuntimeActivation(final ConsensusPrefetchingQueue queue)
+      throws Exception {
+    final Field field =
+        ConsensusPrefetchingQueue.class.getDeclaredField("pendingActivationRuntimeState");
+    field.setAccessible(true);
+    return field.get(queue) != null;
+  }
+
+  private static boolean hasPendingActiveRuntimeProgress(final ConsensusPrefetchingQueue queue)
+      throws Exception {
+    final Field field =
+        ConsensusPrefetchingQueue.class.getDeclaredField("pendingActiveRuntimeProgress");
+    field.setAccessible(true);
+    final AtomicReference<?> pendingProgress = (AtomicReference<?>) field.get(queue);
+    return pendingProgress.get() != null;
+  }
+
+  private static ConsensusSubscriptionCommitManager.ConfigNodeProgressAvailability
+      getPendingActiveRuntimeProgressAvailability(final ConsensusPrefetchingQueue queue)
+          throws Exception {
+    final Field field =
+        ConsensusPrefetchingQueue.class.getDeclaredField("pendingActiveRuntimeProgress");
+    field.setAccessible(true);
+    final AtomicReference<?> pendingProgress = (AtomicReference<?>) field.get(queue);
+    final Object result = pendingProgress.get();
+    if (result == null) {
+      return null;
+    }
+    return ((ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult) result)
+        .getAvailability();
   }
 
   private static Tablet createTablet(final long timestamp) {
