@@ -706,12 +706,16 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
   }
 
   private void logCrcMismatch(final File tsFile, final TSStatus status) {
+    final String sha256 =
+        LOGGER.isDebugEnabled()
+            ? PipeTransferIntegrityUtils.calculateSha256OrUnavailable(
+                tsFile, DataNodePipeMessages.MESSAGE_UNKNOWN_AD921D60)
+            : DataNodePipeMessages.MESSAGE_UNKNOWN_AD921D60;
     LOGGER.error(
         DataNodePipeMessages
             .LOG_CRC_MISMATCH_WHILE_TRANSFERRING_TSFILE_ARG_SENDER_SHA_256_ARG_NETWORK_TRANSMISSION_CORRUPTED_THE_PAYLOAD_ARG_DE6B6FAD,
         tsFile,
-        PipeTransferIntegrityUtils.calculateSha256OrUnavailable(
-            tsFile, DataNodePipeMessages.MESSAGE_UNKNOWN_AD921D60),
+        sha256,
         status);
   }
 
