@@ -124,12 +124,12 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private final TabletStringInternPool tabletStringInternPool = new TabletStringInternPool();
   private Exception deferredException;
   private final List<ModsOperationUtil.ModsInfo> modsInfos = new ArrayList<>();
-  // Cached time chunk. Slots of chunks that no value column still references are nulled so the
-  // chunk bytes can be collected before the chunk group ends.
+  // The time chunks of the aligned chunk group that is being parsed. A value chunk is matched to a
+  // time chunk by how many chunks of its measurement have already been seen, but the value chunks
+  // of one time chunk are not necessarily contiguous in the file: compaction writes the value
+  // chunks of all the time chunks in measurement batches, so a time chunk must stay until the whole
+  // chunk group ends. clearCachedAlignedChunkData() closes all of them at that point.
   private final List<Chunk> timeChunkList = new ArrayList<>();
-
-  /** Time chunk held by the aligned reader that is currently parsing, or -1. */
-  private int heldTimeChunkIndex = -1;
 
   private final Map<String, Integer> measurementIndexMap = new HashMap<>();
   private final List<PendingAlignedChunkGroup> pendingAlignedChunkGroups = new ArrayList<>();
@@ -993,14 +993,10 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         modsInfos.clear();
         modsInfos.addAll(pendingAlignedChunkGroup.modsInfos);
         reader = nextReader;
-        heldTimeChunkIndex = pendingAlignedChunkGroup.timeChunkIndex;
         currentIsAligned = true;
         if (marker != Byte.MIN_VALUE) {
           lastMarker = marker;
         }
-        // The reader keeps its own view of this time chunk. Earlier time chunks that no pending
-        // value column will ask for can be dropped now.
-        releaseUnreferencedTimeChunks();
         return true;
       }
     } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
@@ -1206,48 +1202,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     pendingAlignedChunkSize = 0;
     cachedAlignedValueChunk = null;
     timeChunkList.clear();
-    heldTimeChunkIndex = -1;
     measurementIndexMap.clear();
-  }
-
-  /**
-   * Drops time chunks that no remaining value column of this chunk group will read. A value column
-   * is matched to a time chunk by how many chunks of that measurement have already been seen, so
-   * once every measurement has moved past a time chunk the bytes of that chunk are no longer
-   * reachable. The match is only known after the second time chunk starts: until then a measurement
-   * that has not appeared yet still asks for the first time chunk.
-   */
-  private void releaseUnreferencedTimeChunks() {
-    int keepFrom = Integer.MAX_VALUE;
-    if (heldTimeChunkIndex >= 0) {
-      keepFrom = heldTimeChunkIndex;
-    }
-    for (final PendingAlignedChunkGroup group : pendingAlignedChunkGroups) {
-      keepFrom = Math.min(keepFrom, group.timeChunkIndex);
-    }
-    if (cachedAlignedValueChunk != null) {
-      keepFrom = Math.min(keepFrom, cachedAlignedValueChunk.timeChunkIndex);
-    }
-
-    int minSeen = Integer.MAX_VALUE;
-    int maxSeen = -1;
-    for (final int seen : measurementIndexMap.values()) {
-      minSeen = Math.min(minSeen, seen);
-      maxSeen = Math.max(maxSeen, seen);
-    }
-    if (maxSeen >= 1) {
-      keepFrom = Math.min(keepFrom, minSeen + 1);
-    }
-    if (keepFrom == Integer.MAX_VALUE) {
-      return;
-    }
-    for (int i = 0; i < keepFrom && i < timeChunkList.size(); ++i) {
-      final Chunk chunk = timeChunkList.get(i);
-      if (chunk != null) {
-        chunk.close();
-        timeChunkList.set(i, null);
-      }
-    }
   }
 
   private void resizeChunkMemoryBlockIfFirstValueChunkExceedsLimit(
@@ -1319,11 +1274,9 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private void releaseReader() throws IOException {
     final TabletPageReader current = reader;
     reader = null;
-    heldTimeChunkIndex = -1;
     if (current != null) {
       current.close();
     }
-    releaseUnreferencedTimeChunks();
   }
 
   private static Chunk retainChunk(Chunk chunk) {
