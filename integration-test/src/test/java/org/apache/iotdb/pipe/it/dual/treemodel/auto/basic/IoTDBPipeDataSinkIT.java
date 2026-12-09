@@ -160,12 +160,9 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
     final String pipeName = "rateLimitedDropPipe" + testId;
     final String database = "root." + pipeName;
     final Map<Path, byte[]> originalConfigFiles = readSenderConfigFiles();
-    boolean configRestored = false;
+    boolean rateLimitSet = false;
 
     try {
-      appendGlobalSinkRateLimit(originalConfigFiles, 1);
-      loadSenderConfiguration();
-
       TestUtils.executeNonQuery(senderEnv, "create database " + database);
       TestUtils.executeNonQueries(
           receiverEnv,
@@ -179,15 +176,25 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
 
       final String query = "select value from " + database + ".device";
       final String header = "Time," + database + ".device.value,";
-      final String firstRow = "0,0,";
-      // The first request can send immediately. Its byte cost delays subsequent requests.
+      // The first write can create the DataRegion and reach the receiver as a TsFile.
+      // Wait for the Pipe to become active before limiting the transfer rate.
       TestUtils.executeNonQuery(
           senderEnv, "insert into " + database + ".device(time, value) values (0, 0)");
       TestUtils.assertDataEventuallyOnEnv(
-          receiverEnv, query, header, Collections.singleton(firstRow), 30);
+          receiverEnv, query, header, Collections.singleton("0,0,"), 60);
+
+      rateLimitSet = true;
+      appendGlobalSinkRateLimit(originalConfigFiles, 1);
+      loadSenderConfiguration();
+
+      // The first tablet request at the new rate can send immediately. It delays later requests.
+      TestUtils.executeNonQuery(
+          senderEnv, "insert into " + database + ".device(time, value) values (1, 1)");
+      final Set<String> rowsBeforeDrop = Set.of("0,0,", "1,1,");
+      TestUtils.assertDataEventuallyOnEnv(receiverEnv, query, header, rowsBeforeDrop, 30);
 
       final List<String> initialInserts = new ArrayList<>();
-      for (int timestamp = 1; timestamp < 100; timestamp++) {
+      for (int timestamp = 2; timestamp < 100; timestamp++) {
         initialInserts.add(
             String.format(
                 "insert into %s.device(time, value) values (%d, %d)",
@@ -207,7 +214,7 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
             .untilAsserted(
                 () ->
                     TestUtils.assertResultSetEqual(
-                        statement.executeQuery(query), header, Collections.singleton(firstRow)));
+                        statement.executeQuery(query), header, rowsBeforeDrop));
       }
 
       CompletableFuture.runAsync(
@@ -216,13 +223,12 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
 
       restoreSenderConfigFiles(originalConfigFiles);
       loadSenderConfiguration();
-      configRestored = true;
+      rateLimitSet = false;
 
       TestUtils.executeNonQuery(senderEnv, createRateLimitedPipeSql(pipeName, database));
 
       final List<String> recoveryInserts = new ArrayList<>();
-      final Set<String> expectedRows = new HashSet<>();
-      expectedRows.add(firstRow);
+      final Set<String> expectedRows = new HashSet<>(rowsBeforeDrop);
       for (int timestamp = 100; timestamp < 110; timestamp++) {
         recoveryInserts.add(
             String.format(
@@ -235,7 +241,7 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
 
       TestUtils.assertDataEventuallyOnEnv(receiverEnv, query, header, expectedRows, 60);
     } finally {
-      if (!configRestored) {
+      if (rateLimitSet) {
         restoreSenderConfigFiles(originalConfigFiles);
         loadSenderConfiguration();
       }
@@ -849,9 +855,9 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
   private String createRateLimitedPipeSql(final String pipeName, final String database) {
     return String.format(
         "create pipe %s with source ('source.history.enable'='false',"
-            + "'source.realtime.enable'='true','source.realtime.mode'='stream',"
+            + "'source.realtime.enable'='true','source.realtime.mode'='forced-log',"
             + "'inclusion'='data','path'='%s.**') with sink ('sink'='iotdb-thrift-sink',"
-            + "'sink.batch.enable'='false','sink.node-urls'='%s')",
+            + "'sink.batch.enable'='false','sink.format'='tablet','sink.node-urls'='%s')",
         pipeName, database, receiverEnv.getDataNodeWrapperList().get(0).getIpAndPortString());
   }
 
