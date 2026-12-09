@@ -92,7 +92,6 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
-import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
@@ -1529,29 +1528,78 @@ public class DataToolRegressionTest extends AbstractDataTool {
   }
 
   @Test
-  public void testTableCsvKeepsInferredFieldAlignedWithExistingTags() throws Exception {
-    set(
-        ImportDataTable.class,
-        "dataTypes",
-        Map.of("device", TSDataType.STRING, "site", TSDataType.STRING));
-    set(
-        ImportDataTable.class,
-        "columnCategory",
-        Map.of("device", ColumnCategory.TAG, "site", ColumnCategory.TAG));
+  public void testTableCsvKeepsRowsIntactWhenInferringFields() throws Exception {
+    ITableSession session =
+        importCsvWithDeviceAndTemperature(
+            "time,status,device_id,Alarm_Active,temperature,note\n"
+                + "1,,sensor1,true,17,\n"
+                + "2,online,sensor2,false,23,warm\n");
+
+    ArgumentCaptor<Tablet> inserts = ArgumentCaptor.forClass(Tablet.class);
+    verify(session, times(2)).insert(inserts.capture());
+    List<Tablet> tablets = inserts.getAllValues();
+    for (int i = 0; i < tablets.size(); i++) {
+      Tablet tablet = tablets.get(i);
+      assertEquals(1, tablet.getRowSize());
+      assertEquals(i + 1L, tablet.getTimestamp(0));
+      assertEquals(tablet.getSchemas().size(), tablet.getColumnTypes().size());
+    }
+    assertEquals(
+        Map.of(
+            "device_id", List.of(TSDataType.STRING, ColumnCategory.TAG, "sensor1"),
+            "temperature", List.of(TSDataType.INT32, ColumnCategory.FIELD, "17"),
+            "alarm_active", List.of(TSDataType.BOOLEAN, ColumnCategory.FIELD, "true")),
+        tableCsvColumns(tablets.get(0)));
+    assertEquals(
+        Map.of(
+            "device_id", List.of(TSDataType.STRING, ColumnCategory.TAG, "sensor2"),
+            "temperature", List.of(TSDataType.INT32, ColumnCategory.FIELD, "23"),
+            "alarm_active", List.of(TSDataType.BOOLEAN, ColumnCategory.FIELD, "false"),
+            "status", List.of(TSDataType.STRING, ColumnCategory.FIELD, "online"),
+            "note", List.of(TSDataType.STRING, ColumnCategory.FIELD, "warm")),
+        tableCsvColumns(tablets.get(1)));
+  }
+
+  @Test
+  public void testTableCsvAddsExplicitlyTypedNewField() throws Exception {
+    ITableSession session =
+        importCsvWithDeviceAndTemperature(
+            "time,device_id,temperature,Alarm_Code(INT32)\n1,sensor,17,7\n");
+
+    ArgumentCaptor<Tablet> insert = ArgumentCaptor.forClass(Tablet.class);
+    verify(session).insert(insert.capture());
+    Tablet tablet = insert.getValue();
+    assertEquals(1, tablet.getRowSize());
+    assertEquals(1L, tablet.getTimestamp(0));
+    assertEquals(tablet.getSchemas().size(), tablet.getColumnTypes().size());
+    assertEquals(
+        Map.of(
+            "device_id", List.of(TSDataType.STRING, ColumnCategory.TAG, "sensor"),
+            "temperature", List.of(TSDataType.INT32, ColumnCategory.FIELD, "17"),
+            "alarm_code", List.of(TSDataType.INT32, ColumnCategory.FIELD, "7")),
+        tableCsvColumns(tablet));
+  }
+
+  private ITableSession importCsvWithDeviceAndTemperature(String contents) throws Exception {
+    Map<String, TSDataType> types = new LinkedHashMap<>();
+    types.put("device_id", TSDataType.STRING);
+    types.put("temperature", TSDataType.INT32);
+    Map<String, ColumnCategory> categories = new LinkedHashMap<>();
+    categories.put("temperature", ColumnCategory.FIELD);
+    categories.put("device_id", ColumnCategory.TAG);
+    set(ImportDataTable.class, "dataTypes", types);
+    set(ImportDataTable.class, "columnCategory", categories);
     ITableSession session = mock(ITableSession.class);
     ITableSessionPool pool = mock(ITableSessionPool.class);
     when(pool.getSession()).thenReturn(session);
     set(ImportDataTable.class, "sessionPool", pool);
     Path csv = directory.resolve("inferred-field.csv");
-    Files.writeString(csv, "time,active,device,site\n1,true,,\n2,false,sensor,home\n");
-
+    Files.writeString(csv, contents);
     assertEquals(0, importTableCsv(csv));
+    return session;
+  }
 
-    ArgumentCaptor<Tablet> inserts = ArgumentCaptor.forClass(Tablet.class);
-    verify(session, atLeastOnce()).insert(inserts.capture());
-    Tablet tablet = inserts.getValue();
-    assertEquals(2, tablet.getRowSize());
-    assertEquals(2L, tablet.getTimestamp(1));
+  private static Map<String, List<Object>> tableCsvColumns(Tablet tablet) {
     Map<String, List<Object>> columns = new HashMap<>();
     for (int column = 0; column < tablet.getSchemas().size(); column++) {
       columns.put(
@@ -1559,14 +1607,9 @@ public class DataToolRegressionTest extends AbstractDataTool {
           List.of(
               tablet.getSchemas().get(column).getType(),
               tablet.getColumnTypes().get(column),
-              String.valueOf(tablet.getValue(1, column))));
+              String.valueOf(tablet.getValue(0, column))));
     }
-    assertEquals(
-        Map.of(
-            "device", List.of(TSDataType.STRING, ColumnCategory.TAG, "sensor"),
-            "site", List.of(TSDataType.STRING, ColumnCategory.TAG, "home"),
-            "active", List.of(TSDataType.BOOLEAN, ColumnCategory.FIELD, "false")),
-        columns);
+    return columns;
   }
 
   @Test
