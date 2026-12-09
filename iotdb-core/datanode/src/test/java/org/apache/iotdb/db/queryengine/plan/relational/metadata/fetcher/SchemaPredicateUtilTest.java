@@ -24,16 +24,28 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonEx
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InListExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InPredicate;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IsNullPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.StringLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
 import org.apache.iotdb.commons.schema.filter.SchemaFilter;
 import org.apache.iotdb.commons.schema.filter.impl.DeviceFilterUtil;
 import org.apache.iotdb.commons.schema.table.TsTable;
+import org.apache.iotdb.commons.schema.table.column.AttributeColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TagColumnSchema;
+import org.apache.iotdb.db.conf.IoTDBDescriptor;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceSchemaCache;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowDevice;
+import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
+import org.apache.iotdb.db.schemaengine.table.ITableCache;
 
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.IDeviceID;
+import org.junit.AfterClass;
 import org.junit.Assert;
+import org.junit.BeforeClass;
 import org.junit.Test;
 
 import java.util.ArrayList;
@@ -43,9 +55,26 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.TableDeviceSchemaFetcher.convertTagValuesToDeviceID;
+import static org.apache.iotdb.db.queryengine.plan.relational.planner.ir.IrUtils.and;
+import static org.apache.iotdb.db.queryengine.plan.relational.planner.ir.IrUtils.or;
+
 public class SchemaPredicateUtilTest {
 
   private static final String[] PREFIX = new String[] {"root", "db", "table"};
+
+  private static int previousDataNodeId;
+
+  @BeforeClass
+  public static void setUpDataNodeId() {
+    previousDataNodeId = IoTDBDescriptor.getInstance().getConfig().getDataNodeId();
+    IoTDBDescriptor.getInstance().getConfig().setDataNodeId(0);
+  }
+
+  @AfterClass
+  public static void restoreDataNodeId() {
+    IoTDBDescriptor.getInstance().getConfig().setDataNodeId(previousDataNodeId);
+  }
 
   @Test
   public void testCompactExpandedNonLeadingInAndOr() {
@@ -90,6 +119,115 @@ public class SchemaPredicateUtilTest {
     Assert.assertEquals(2, patterns.size());
     Assert.assertEquals("root.db.table.meter1.*", patterns.get(0).getFullPath());
     Assert.assertEquals("root.db.table.meter2.*", patterns.get(1).getFullPath());
+  }
+
+  @Test
+  public void testExactTagDisjunctionWithCommonTag() {
+    final TsTable table = createTable();
+    table.addColumnSchema(new TagColumnSchema("tenant", TSDataType.STRING));
+    final Expression first = and(equal("meterinfoid", "m1"), equal("cardno", "c1"));
+    final Expression second = and(equal("cardno", "c2"), equal("meterinfoid", "m2"));
+    final Expression repeated = and(equal("cardno", "c1"), equal("meterinfoid", "m1"));
+    final List<Expression> predicates =
+        Arrays.asList(equal("tenant", "t"), or(first, second, repeated));
+    final String database = "exact_tag_disjunction";
+    final IDeviceID firstId =
+        convertTagValuesToDeviceID(table.getTableName(), new String[] {"m1", "c1", "t"});
+    final IDeviceID secondId =
+        convertTagValuesToDeviceID(table.getTableName(), new String[] {"m2", "c2", "t"});
+    final ITableCache tables = DataNodeTableCache.getInstance();
+    final TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
+    tables.preUpdateTable(database, table, null);
+    tables.commitUpdateTable(database, table.getTableName(), null, null);
+    try {
+      final List<DeviceEntry> hits = new ArrayList<>();
+      ShowDevice statement = new ShowDevice(database, table.getTableName());
+      Assert.assertTrue(parseDeviceFilters(table, predicates, statement, hits));
+      Assert.assertNull(statement.getTagFuzzyPredicate());
+      Assert.assertEquals(Arrays.asList(firstId, secondId), statement.getPartitionKeyList());
+
+      cache.putAttributes(database, firstId, Collections.emptyMap());
+      statement = new ShowDevice(database, table.getTableName());
+      Assert.assertTrue(parseDeviceFilters(table, predicates, statement, hits));
+      Assert.assertEquals(Collections.singletonList(secondId), statement.getPartitionKeyList());
+      Assert.assertEquals(1, hits.size());
+      Assert.assertEquals(firstId, hits.get(0).getDeviceID());
+
+      hits.clear();
+      cache.putAttributes(database, secondId, Collections.emptyMap());
+      Assert.assertFalse(
+          parseDeviceFilters(
+              table, predicates, new ShowDevice(database, table.getTableName()), hits));
+      Assert.assertEquals(2, hits.size());
+    } finally {
+      cache.invalidate(database);
+      tables.invalid(database);
+    }
+  }
+
+  @Test
+  public void testExactTagDisjunctionWithNullTag() {
+    final TsTable table = createTable();
+    final Expression first =
+        and(equal("meterinfoid", "m1"), new IsNullPredicate(new SymbolReference("cardno")));
+    final Expression second =
+        and(
+            equal("cardno", "c2"),
+            new ComparisonExpression(
+                ComparisonExpression.Operator.EQUAL,
+                new StringLiteral("m2"),
+                new SymbolReference("meterinfoid")));
+    final ShowDevice statement = new ShowDevice("nullable_tag_disjunction", table.getTableName());
+    Assert.assertTrue(
+        parseDeviceFilters(
+            table, Collections.singletonList(or(first, second)), statement, new ArrayList<>()));
+    Assert.assertNull(statement.getTagFuzzyPredicate());
+    Assert.assertEquals(
+        Arrays.asList(
+            convertTagValuesToDeviceID(table.getTableName(), new String[] {"m1", null}),
+            convertTagValuesToDeviceID(table.getTableName(), new String[] {"m2", "c2"})),
+        statement.getPartitionKeyList());
+  }
+
+  @Test
+  public void testMixedDisjunctionKeepsFuzzyPredicate() {
+    final TsTable table = createTable();
+    table.addColumnSchema(new AttributeColumnSchema("label", TSDataType.STRING));
+    final Expression exact = and(equal("meterinfoid", "m1"), equal("cardno", "c1"));
+    for (final Expression other :
+        Arrays.asList(
+            equal("meterinfoid", "m2"),
+            and(equal("meterinfoid", "m2"), equal("label", "c2")),
+            and(
+                equal("meterinfoid", "m2"),
+                new ComparisonExpression(
+                    ComparisonExpression.Operator.EQUAL,
+                    new SymbolReference("cardno"),
+                    new NullLiteral())))) {
+      final Expression predicate = or(exact, other);
+      final ShowDevice statement = new ShowDevice("mixed_tag_disjunction", table.getTableName());
+      Assert.assertTrue(
+          parseDeviceFilters(
+              table, Collections.singletonList(predicate), statement, new ArrayList<>()));
+      Assert.assertSame(predicate, statement.getTagFuzzyPredicate());
+      Assert.assertNull(statement.getPartitionKeyList());
+    }
+  }
+
+  private static boolean parseDeviceFilters(
+      final TsTable table,
+      final List<Expression> predicates,
+      final ShowDevice statement,
+      final List<DeviceEntry> hits) {
+    return TableDeviceSchemaFetcher.getInstance()
+        .parseFilter4TraverseDevice(
+            table,
+            predicates,
+            statement,
+            Collections.singletonMap(statement.getDatabase(), hits),
+            Collections.emptyList(),
+            new DeviceEntryFetchContext(null, null),
+            false);
   }
 
   private static List<PartialPath> convertToDevicePatterns(

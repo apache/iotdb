@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.exception.QueryTimeoutException;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
 import org.apache.iotdb.commons.schema.filter.SchemaFilter;
 import org.apache.iotdb.commons.schema.filter.impl.singlechild.TagFilter;
@@ -363,7 +364,7 @@ public class TableDeviceSchemaFetcher {
     final List<Expression> tagDeterminedPredicateList = separatedExpression.left; // and-concat
     final List<Expression> tagFuzzyPredicateList = separatedExpression.right; // and-concat
 
-    final Expression compactedTagFuzzyPredicate =
+    Expression compactedTagFuzzyPredicate =
         SchemaPredicateUtil.compactTagFuzzyPredicate(tagFuzzyPredicateList);
 
     // Each element represents one batch of possible devices
@@ -372,6 +373,14 @@ public class TableDeviceSchemaFetcher {
     final List<Map<Integer, List<SchemaFilter>>> index2FilterMapList =
         SchemaPredicateUtil.convertTagPredicateToOrConcatList(
             tagDeterminedPredicateList, tableInstance, mayContainDuplicateDevice);
+    if (compactedTagFuzzyPredicate instanceof LogicalExpression
+        && !isDirectDeviceQuery
+        && !TreeViewSchema.isTreeViewTable(tableInstance)
+        && SchemaPredicateUtil.tryExpandExactTagDisjunction(
+            (LogicalExpression) compactedTagFuzzyPredicate, index2FilterMapList, tableInstance)) {
+      compactedTagFuzzyPredicate = null;
+      mayContainDuplicateDevice.set(false);
+    }
     fetchContext.setMayContainDuplicateDevice(mayContainDuplicateDevice.get());
 
     if (fetchContext.getPlanNodeId() != null) {

@@ -22,7 +22,10 @@ package org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.BetweenPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IsNullPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.StringLiteral;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
 import org.apache.iotdb.commons.schema.filter.SchemaFilter;
 import org.apache.iotdb.commons.schema.filter.SchemaFilterType;
 import org.apache.iotdb.commons.schema.filter.impl.StringValueFilterVisitor;
@@ -41,9 +44,11 @@ import org.apache.tsfile.utils.Pair;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
@@ -219,27 +224,87 @@ public class SchemaPredicateUtil {
     return true;
   }
 
+  // Merge common TAG filters into each explicit tuple without distributing independent ORs.
+  // Leave the original filters intact unless the entire disjunction resolves to exact devices.
+  static boolean tryExpandExactTagDisjunction(
+      final LogicalExpression disjunction,
+      final List<Map<Integer, List<SchemaFilter>>> filterBranches,
+      final TsTable table) {
+    if (disjunction.getOperator() != LogicalExpression.Operator.OR || filterBranches.size() != 1) {
+      return false;
+    }
+    final int tagCount = table.getTagNum();
+    final Map<Integer, List<SchemaFilter>> commonFilters = filterBranches.get(0);
+    final Set<Map<Integer, List<SchemaFilter>>> exactBranches = new LinkedHashSet<>();
+    for (final Expression disjunct : IrUtils.extractDisjuncts(disjunction)) {
+      final Map<Integer, List<SchemaFilter>> branch = new HashMap<>(commonFilters);
+      for (final Expression conjunct : IrUtils.extractConjuncts(disjunct)) {
+        final TagFilter filter = toExactTagFilter(conjunct, table);
+        if (filter == null || !handleFilter(filter, branch)) {
+          return false;
+        }
+      }
+      if (!isExactDeviceMatch(branch, tagCount)) {
+        return false;
+      }
+      exactBranches.add(branch);
+    }
+    filterBranches.clear();
+    filterBranches.addAll(exactBranches);
+    return true;
+  }
+
+  private static TagFilter toExactTagFilter(final Expression expression, final TsTable table) {
+    final Expression column;
+    final String value;
+    if (expression instanceof IsNullPredicate) {
+      column = ((IsNullPredicate) expression).getValue();
+      value = null;
+    } else if (expression instanceof ComparisonExpression
+        && ((ComparisonExpression) expression).getOperator()
+            == ComparisonExpression.Operator.EQUAL) {
+      final ComparisonExpression equality = (ComparisonExpression) expression;
+      if (equality.getRight() instanceof StringLiteral) {
+        column = equality.getLeft();
+        value = ((StringLiteral) equality.getRight()).getValue();
+      } else if (equality.getLeft() instanceof StringLiteral) {
+        column = equality.getRight();
+        value = ((StringLiteral) equality.getLeft()).getValue();
+      } else {
+        return null;
+      }
+    } else {
+      return null;
+    }
+    if (!(column instanceof SymbolReference)) {
+      return null;
+    }
+    final int index = table.getTagColumnOrdinal(((SymbolReference) column).getName());
+    return index < 0 ? null : new TagFilter(new PreciseFilter(value), index);
+  }
+
   static List<Integer> extractTagSingleMatchExpressionCases(
       final List<Map<Integer, List<SchemaFilter>>> index2FilterMapList,
       final TsTable tableInstance) {
     final List<Integer> selectedExpressionCases = new ArrayList<>();
     final int tagCount = tableInstance.getTagNum();
     for (int i = 0; i < index2FilterMapList.size(); i++) {
-      final Map<Integer, List<SchemaFilter>> filterMap = index2FilterMapList.get(i);
-      if (tagCount > 0
-          && filterMap.size() == tagCount
-          && filterMap.values().stream()
-              .allMatch(
-                  filterList ->
-                      filterList.get(0).getSchemaFilterType().equals(SchemaFilterType.TAG)
-                          && ((TagFilter) filterList.get(0))
-                              .getChild()
-                              .getSchemaFilterType()
-                              .equals(SchemaFilterType.PRECISE))) {
+      if (isExactDeviceMatch(index2FilterMapList.get(i), tagCount)) {
         selectedExpressionCases.add(i);
       }
     }
     return selectedExpressionCases;
+  }
+
+  private static boolean isExactDeviceMatch(
+      final Map<Integer, List<SchemaFilter>> filterMap, final int tagCount) {
+    return tagCount > 0
+        && filterMap.size() == tagCount
+        && filterMap.values().stream()
+            .allMatch(
+                filters ->
+                    filters.get(0) instanceof TagFilter
+                        && ((TagFilter) filters.get(0)).getChild() instanceof PreciseFilter);
   }
 
   // compact and-concat expression list to one expression
