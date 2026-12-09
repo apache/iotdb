@@ -168,6 +168,9 @@ public class PushLimitOffsetIntoTableScan implements PlanOptimizer {
 
     @Override
     public PlanNode visitOffset(OffsetNode node, Context context) {
+      if (node.getCount() == 0) {
+        return node.getChild().accept(this, context);
+      }
       // Limits and sorts above OFFSET apply only after the skipped rows have been discarded.
       node.setChild(node.getChild().accept(this, new Context()));
       context.enablePushDown = false;

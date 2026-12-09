@@ -38,7 +38,9 @@ import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.DistributedQueryPlan;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.LogicalQueryPlan;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.PlanFragment;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.Metadata;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.PlanNodeSearcher;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.PlanTester;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.SymbolAllocator;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.TableLogicalPlanner;
@@ -55,7 +57,9 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.AnalyzerTest.analyzeSQL;
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.MockTableModelDataPartition.DEVICES_REGION_GROUP;
@@ -338,6 +342,27 @@ public class LimitOffsetPushDownTest {
     logicalQueryPlan = planTester.createPlan(sql);
     // the offset node has been push down into TableScanNode
     assertPlan(planTester.getFragmentPlan(0), output(tableScan("testdb.table1")));
+  }
+
+  @Test
+  public void zeroOffsetPreservesPerDeviceLimitPushdown() {
+    PlanTester tester = new PlanTester();
+    tester.createPlan(
+        "SELECT * FROM (SELECT * FROM table1 OFFSET 0) q ORDER BY time, tag1 LIMIT 5");
+
+    List<DeviceTableScanNode> scans = new ArrayList<>();
+    for (PlanFragment fragment : tester.getDistributedPlan().getFragments()) {
+      scans.addAll(
+          PlanNodeSearcher.searchFrom(fragment.getPlanNodeTree())
+              .whereIsInstanceOfAny(DeviceTableScanNode.class)
+              .findAll());
+    }
+    assertEquals(DEVICES_REGION_GROUP.size(), scans.size());
+    for (DeviceTableScanNode scan : scans) {
+      assertEquals(5, scan.getPushDownLimit());
+      assertEquals(0, scan.getPushDownOffset());
+      assertTrue(scan.isPushLimitToEachDevice());
+    }
   }
 
   @Test
