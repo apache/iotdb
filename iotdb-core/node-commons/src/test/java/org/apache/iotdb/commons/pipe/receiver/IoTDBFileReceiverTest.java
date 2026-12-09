@@ -386,6 +386,55 @@ public class IoTDBFileReceiverTest {
   }
 
   @Test
+  public void testSealFileV2DoesNotArchiveAfterSuccessfulCrcRetry() throws Exception {
+    assertArchiveCountAfterCrcRetry(TSStatusCode.SUCCESS_STATUS, 0);
+  }
+
+  @Test
+  public void testSealFileV2ArchivesAfterFailedCrcRetry() throws Exception {
+    assertArchiveCountAfterCrcRetry(TSStatusCode.PIPE_TRANSFER_FILE_STRUCTURE_CORRUPTION, 1);
+  }
+
+  private void assertArchiveCountAfterCrcRetry(
+      final TSStatusCode retryStatus, final int expectedArchiveCount) throws Exception {
+    final Path baseDir = Files.createTempDirectory("iotdb-file-receiver-test");
+    final DummyFileReceiver receiver = new DummyFileReceiver(baseDir.toFile());
+    try {
+      final Map<String, String> params = buildHandshakeV2Params(true);
+      params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_CRC_RETRY, "true");
+      Assert.assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          receiver.handshakeV2(params).getStatus().getCode());
+      final String fileName = "corrupt.tsfile";
+      final byte[] contents = {1, 2, 3};
+      final List<String> fileNames = Collections.singletonList(fileName);
+      final List<Long> fileLengths = Collections.singletonList((long) contents.length);
+
+      receiver.createWritingFile(fileName, false);
+      receiver.writeToCurrentWritingFile(contents);
+      receiver.setLoadFileV2Status(
+          new TSStatus(TSStatusCode.PIPE_TRANSFER_FILE_ERROR.getStatusCode())
+              .setMessage(PipeTransferIntegrityUtils.STRUCTURE_CORRUPTION_MARKER));
+      Assert.assertEquals(
+          TSStatusCode.PIPE_TRANSFER_FILE_STRUCTURE_CORRUPTION.getStatusCode(),
+          receiver.sealFiles(fileNames, fileLengths).getStatus().getCode());
+      Assert.assertEquals(0, receiver.getStructureFailureCount());
+
+      receiver.createWritingFile(fileName, false);
+      receiver.writeToCurrentWritingFile(contents);
+      receiver.setLoadFileV2Status(
+          new TSStatus(retryStatus.getStatusCode())
+              .setMessage(PipeTransferIntegrityUtils.STRUCTURE_CORRUPTION_MARKER));
+      Assert.assertEquals(
+          retryStatus.getStatusCode(),
+          receiver.sealFiles(fileNames, fileLengths, true).getStatus().getCode());
+      Assert.assertEquals(expectedArchiveCount, receiver.getStructureFailureCount());
+    } finally {
+      receiver.handleExit();
+    }
+  }
+
+  @Test
   public void testSealFileV1PreservesStructuralFailureWhenArchivingFails() throws Exception {
     final Path baseDir = Files.createTempDirectory("iotdb-file-receiver-test");
     final DummyFileReceiver receiver = new DummyFileReceiver(baseDir.toFile());
@@ -663,8 +712,19 @@ public class IoTDBFileReceiverTest {
 
     TPipeTransferResp sealFiles(final List<String> fileNames, final List<Long> fileLengths)
         throws IOException {
+      return sealFiles(fileNames, fileLengths, false);
+    }
+
+    TPipeTransferResp sealFiles(
+        final List<String> fileNames, final List<Long> fileLengths, final boolean crcEnabled)
+        throws IOException {
+      final TPipeTransferReq wireReq =
+          DummyFileSealReqV2.toTPipeTransferReq(fileNames, fileLengths, Collections.emptyMap());
+      if (crcEnabled) {
+        PipeTransferIntegrityUtils.setCrc32(wireReq);
+      }
       return handleTransferFileSealV2(
-          DummyFileSealReqV2.toTPipeTransferReq(fileNames, fileLengths, Collections.emptyMap()));
+          new DummyFileSealReqV2().translateFromTPipeTransferReq(wireReq));
     }
 
     File getWritingFileInBaseDir(final String fileName) {
