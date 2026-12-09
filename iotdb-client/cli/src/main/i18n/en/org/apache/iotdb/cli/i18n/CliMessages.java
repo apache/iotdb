@@ -523,6 +523,9 @@ public final class CliMessages {
 
   public static final String LOG_ARG_IMPORT_COMPLETELY_790B9524 = "%s Import completely!";
 
+  public static final String LOG_FAILED_SQL_STATEMENTS_IN_ARG_ARG_872B53D7 =
+      "Failed SQL statements in %s: %d";
+
   public static final String LOG_IMPORT_COMPLETELY_B7451B2C = "Import completely!";
 
   public static final String LOG_NO_RECORDS_05AB97C4 = "No records!";
