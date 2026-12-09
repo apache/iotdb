@@ -63,7 +63,7 @@ public class TableAttributeSchema implements IDeviceSchema {
     if (columns != null) {
       for (String column : columns) {
         if (!values.containsKey(column)) {
-          diff += removeAttribute(column);
+          diff -= removeAttribute(column);
         }
       }
       if (!covers(columns)) {
@@ -123,6 +123,20 @@ public class TableAttributeSchema implements IDeviceSchema {
 
   public Map<String, Binary> getAttributeMap() {
     return attributeMap;
+  }
+
+  // DDL invalidation forgets the projection as well as the value. An ordinary SQL NULL
+  // only releases the value and keeps the column readable from cache.
+  int invalidateColumn(String column) {
+    int released = removeAttribute(column);
+    if (fetchedColumns != null && fetchedColumns.contains(column)) {
+      int previousSize = baseSize();
+      Set<String> remaining = new HashSet<>(fetchedColumns);
+      remaining.remove(column);
+      fetchedColumns = Set.copyOf(remaining);
+      released += previousSize - baseSize();
+    }
+    return released;
   }
 
   int baseSize() {

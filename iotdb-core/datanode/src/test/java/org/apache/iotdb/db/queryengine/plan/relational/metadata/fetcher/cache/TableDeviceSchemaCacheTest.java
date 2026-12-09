@@ -34,6 +34,7 @@ import org.apache.iotdb.db.queryengine.plan.analyze.cache.partition.PartitionCac
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.TableDeviceCacheAttributeGuard;
 import org.apache.iotdb.db.schemaengine.schemaregion.attribute.update.UpdateDetailContainer;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
+import org.apache.iotdb.db.schemaengine.table.ITableCache;
 import org.apache.iotdb.mpp.rpc.thrift.TAttributeUpdateReq;
 import org.apache.iotdb.mpp.rpc.thrift.TSchemaRegionAttributeInfo;
 
@@ -246,6 +247,98 @@ public class TableDeviceSchemaCacheTest {
       Assert.assertNull(cache.getDeviceAttribute(database1, id, List.of()));
     } finally {
       cache.invalidateAttributes(database1, id);
+    }
+  }
+
+  @Test
+  public void testAttributeFillAfterLocalWrite() {
+    TableDeviceSchemaCache cache = TableDeviceSchemaCache.createForTest(100_000L);
+    TsTable table = DataNodeTableCache.getInstance().getTable(database1, table1);
+    IDeviceID changed = convertTagValuesToDeviceID(table1, new String[] {"changed"});
+    IDeviceID untouched = convertTagValuesToDeviceID(table1, new String[] {"untouched"});
+    Map<String, Binary> value =
+        Map.of(attributeName1, new Binary("new", TSFileConfig.STRING_CHARSET));
+    try (TableDeviceSchemaCache.AttributeFetch first =
+            cache.beginAttributeFetch(
+                database1, table, List.of(changed, untouched), Set.of(attributeName1));
+        TableDeviceSchemaCache.AttributeFetch second =
+            cache.beginAttributeFetch(database1, table, List.of(changed), null)) {
+      // The device need not have a cache entry when the update happens.
+      cache.updateAttributes(database1, changed, value);
+      try (TableDeviceSchemaCache.AttributeFetch newer =
+          cache.beginAttributeFetch(database1, table, List.of(changed), null)) {
+        newer.cacheAttributes(changed, value);
+      }
+      first.cacheAttributes(changed, Map.of());
+      second.cacheAttributes(
+          changed, Map.of(attributeName1, new Binary("old", TSFileConfig.STRING_CHARSET)));
+      first.cacheAttributes(untouched, Map.of());
+      Assert.assertEquals(value, cache.getDeviceAttribute(database1, changed));
+      Assert.assertNotNull(cache.getDeviceAttribute(database1, untouched, List.of(attributeName1)));
+    }
+  }
+
+  @Test
+  public void testProjectedNullMemoryDelta() {
+    TableDeviceCacheEntry entry = new TableDeviceCacheEntry();
+    Set<String> columns = Set.of(attributeName1);
+    Map<String, Binary> value =
+        Map.of(attributeName1, new Binary("sample", TSFileConfig.STRING_CHARSET));
+    for (Map<String, Binary> snapshot :
+        List.of(value, Map.<String, Binary>of(), Map.<String, Binary>of(), value)) {
+      int before = entry.estimateSize();
+      int delta = entry.setAttribute(database1, table1, snapshot, columns);
+      Assert.assertEquals(entry.estimateSize() - before, delta);
+      Assert.assertEquals(snapshot, entry.getAttributeMap(columns));
+    }
+    int before = entry.estimateSize();
+    int released = entry.invalidateAttributeColumn(attributeName1);
+    Assert.assertEquals(before - entry.estimateSize(), released);
+    Assert.assertNull(entry.getAttributeMap(columns));
+  }
+
+  @Test
+  public void testDroppedProjectedColumnIsForgotten() {
+    TableDeviceSchemaCache cache = TableDeviceSchemaCache.createForTest(100_000L);
+    String database = "projected_column_ddl";
+    String tableName = "meters";
+    TsTable table = new TsTable(tableName);
+    table.addColumnSchema(new TagColumnSchema("device", TSDataType.STRING));
+    table.addColumnSchema(new AttributeColumnSchema(attributeName1, TSDataType.STRING));
+    table.addColumnSchema(new AttributeColumnSchema(attributeName2, TSDataType.STRING));
+    ITableCache tables = DataNodeTableCache.getInstance();
+    tables.preUpdateTable(database, table, null);
+    tables.commitUpdateTable(database, tableName, null, null);
+    IDeviceID id = convertTagValuesToDeviceID(tableName, new String[] {"ddl"});
+    try (TableDeviceSchemaCache.AttributeFetch old =
+        cache.beginAttributeFetch(database, table, List.of(id), Set.of(attributeName1))) {
+      cache.putAttributes(database, id, Map.of(), Set.of(attributeName1, attributeName2));
+      Assert.assertNotNull(cache.getDeviceAttribute(database, id, List.of(attributeName1)));
+      cache.invalidate(database, tableName, attributeName1, true);
+      Assert.assertNull(tables.getTable(database, tableName).getColumnSchema(attributeName1));
+      Assert.assertNull(cache.getDeviceAttribute(database, id, List.of(attributeName1)));
+      Assert.assertNotNull(cache.getDeviceAttribute(database, id, List.of(attributeName2)));
+      TsTable recreated = new TsTable(tables.getTable(database, tableName));
+      recreated.addColumnSchema(new AttributeColumnSchema(attributeName1, TSDataType.STRING));
+      tables.preUpdateTable(database, recreated, null);
+      tables.commitUpdateTable(database, tableName, null, null);
+      old.cacheAttributes(id, Map.of());
+      Assert.assertNull(cache.getDeviceAttribute(database, id, List.of(attributeName1)));
+      // A query can also be planned before DDL and start its schema read after the replacement.
+      try (TableDeviceSchemaCache.AttributeFetch stalePlan =
+          cache.beginAttributeFetch(database, table, List.of(id), Set.of(attributeName1))) {
+        stalePlan.cacheAttributes(id, Map.of());
+      }
+      Assert.assertNull(cache.getDeviceAttribute(database, id, List.of(attributeName1)));
+      Map<String, Binary> fresh =
+          Map.of(attributeName1, new Binary("recreated", TSFileConfig.STRING_CHARSET));
+      try (TableDeviceSchemaCache.AttributeFetch next =
+          cache.beginAttributeFetch(database, recreated, List.of(id), Set.of(attributeName1))) {
+        next.cacheAttributes(id, fresh);
+      }
+      Assert.assertEquals(fresh, cache.getDeviceAttribute(database, id, List.of(attributeName1)));
+    } finally {
+      tables.invalid(database);
     }
   }
 

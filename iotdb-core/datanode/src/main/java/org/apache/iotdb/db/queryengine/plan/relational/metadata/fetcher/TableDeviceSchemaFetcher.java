@@ -50,6 +50,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.metadata.NonAlignedDevice
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.DeviceSchemaRequestCache;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.IDeviceSchema;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceSchemaCache;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceSchemaCache.AttributeFetch;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TreeDeviceNormalSchema;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.AbstractDeviceEntryMaterializer;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryDataSet;
@@ -137,7 +138,8 @@ public class TableDeviceSchemaFetcher {
 
     // For the correctness of attribute remote update
     final Set<Long> queryIdSet = attributeGuard.addFetchQueryId(queryId);
-    try {
+    try (AttributeFetch fetch =
+        cache.beginAttributeFetch(database, tableInstance, statement.getPartitionKeyList(), null)) {
       final ExecutionResult executionResult =
           coordinator.executeForTableModel(
               statement,
@@ -201,7 +203,7 @@ public class TableDeviceSchemaFetcher {
         }
 
         schema.setResult(fetchedDeviceSchema);
-        fetchedDeviceSchema.forEach((key, value) -> cache.putAttributes(database, key, value));
+        fetchedDeviceSchema.forEach(fetch::cacheAttributes);
 
         return fetchedDeviceSchema;
       } else {
@@ -707,7 +709,11 @@ public class TableDeviceSchemaFetcher {
       queryIdSet = attributeGuard.addFetchQueryId(queryId);
     }
 
-    try {
+    try (AttributeFetch fetch =
+        queryIdSet == null
+            ? null
+            : cache.beginAttributeFetch(
+                database, tableInstance, statement.getPartitionKeyList(), fetchedAttributes)) {
       long start = System.currentTimeMillis();
       long timeoutDuration =
           mppQueryContext == null
@@ -765,10 +771,9 @@ public class TableDeviceSchemaFetcher {
                 tsBlock.get(),
                 columnHeaderList,
                 tableInstance,
-                statement,
                 mppQueryContext,
                 attributeColumns,
-                fetchedAttributes,
+                fetch,
                 deviceEntryMap.get(database),
                 materializer);
           } else {
@@ -802,10 +807,9 @@ public class TableDeviceSchemaFetcher {
       final TsBlock tsBlock,
       final List<ColumnHeader> columnHeaderList,
       final TsTable tableInstance,
-      final ShowDevice statement,
       final MPPQueryContext mppQueryContext,
       final List<String> attributeColumns,
-      final Set<String> fetchedAttributes,
+      final AttributeFetch fetch,
       final List<DeviceEntry> deviceEntryList,
       final AbstractDeviceEntryMaterializer materializer) {
     final Column[] columns = tsBlock.getValueColumns();
@@ -831,8 +835,8 @@ public class TableDeviceSchemaFetcher {
         appendToMaterializer(materializer, deviceEntry, mppQueryContext);
       }
       // Cache rows fetched for known device IDs along with the columns that were actually read.
-      if (Objects.nonNull(statement.getPartitionKeyList())) {
-        cache.putAttributes(statement.getDatabase(), deviceID, attributeMap, fetchedAttributes);
+      if (fetch != null) {
+        fetch.cacheAttributes(deviceID, attributeMap);
       }
     }
   }

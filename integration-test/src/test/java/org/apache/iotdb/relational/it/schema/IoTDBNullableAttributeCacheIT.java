@@ -45,12 +45,74 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 @RunWith(IoTDBTestRunner.class)
 @Category(TableClusterIT.class)
 public class IoTDBNullableAttributeCacheIT extends TableMetadataPropagationTestBase {
+  @Test
+  public void testLocalWriteWhileProjectedReadFillsCache() throws Exception {
+    database = "local_projected_fill";
+    try (Connection c = EnvFactory.getEnv().getTableConnection();
+        Statement s = c.createStatement()) {
+      s.execute("CREATE DATABASE " + database);
+    }
+    update(
+        "CREATE TABLE meters(tenant STRING TAG, site STRING TAG, meter STRING TAG, color STRING ATTRIBUTE, label STRING ATTRIBUTE, v INT32 FIELD)");
+    update("INSERT INTO meters(time,tenant,site,meter,color,v) VALUES(1,'n','a','1','blue',1)");
+    DataNodeWrapper remote = remote();
+    DataNodeWrapper owner =
+        NODES.keySet().stream().filter(node -> node != remote).findFirst().get();
+    String from =
+        " FROM "
+            + database
+            + ".meters WHERE tenant='n' AND ((site='a' AND meter='1') OR (site='b' AND meter='2'))";
+    Node node = NODES.get(owner);
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      for (String oldValue : new String[] {null, "previous"}) {
+        if (oldValue != null) {
+          update("UPDATE meters SET label='previous' WHERE tenant='n'");
+        }
+        update("CLEAR ATTRIBUTE CACHE");
+        assertEquals("blue", readProjectedValue(owner, "color", from));
+        node.arm(FILL, "HOLD_FIRST", database);
+        Future<String> inFlight = executor.submit(() -> readProjectedValue(owner, "label", from));
+        try {
+          node.awaitHeld(FILL);
+          update("UPDATE meters SET label='new' WHERE tenant='n' AND site='a' AND meter='1'");
+        } finally {
+          node.release(FILL);
+        }
+        assertEquals(oldValue, inFlight.get(30, TimeUnit.SECONDS));
+        assertEquals("new", readProjectedValue(owner, "label", from));
+        node.reset();
+      }
+      // Reuse the same name after DDL. The first read must see the new column's stored value.
+      update("ALTER TABLE meters DROP COLUMN label");
+      update("ALTER TABLE meters ADD COLUMN label STRING ATTRIBUTE");
+      update("UPDATE meters SET label='recreated' WHERE tenant='n'");
+      assertEquals("recreated", readProjectedValue(owner, "label", from));
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  private static String readProjectedValue(DataNodeWrapper node, String attribute, String from)
+      throws Exception {
+    try (Connection c = connection(node);
+        Statement s = c.createStatement();
+        ResultSet rows = s.executeQuery("SELECT " + attribute + ",v" + from)) {
+      assertTrue(rows.next());
+      assertEquals(1, rows.getInt(2));
+      String value = rows.getString(1);
+      assertFalse(rows.next());
+      return value;
+    }
+  }
+
   /** an unacked node keeps renewing and cannot be treated as fenced. */
   @Test
   public void testMissingInvalidationWithLiveLease() throws Exception {

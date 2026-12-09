@@ -100,8 +100,8 @@ public class TableDeviceCacheEntry {
 
   int invalidateAttributeColumn(final String attribute) {
     final IDeviceSchema schema = deviceSchema.get();
-    return schema instanceof TableAttributeSchema
-        ? ((TableAttributeSchema) schema).removeAttribute(attribute)
+    return schema instanceof TableAttributeSchema attributes
+        ? attributes.invalidateColumn(attribute)
         : 0;
   }
 
