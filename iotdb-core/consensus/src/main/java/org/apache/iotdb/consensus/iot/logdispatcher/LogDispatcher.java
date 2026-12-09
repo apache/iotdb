@@ -114,11 +114,9 @@ public class LogDispatcher {
             executorService.submit(logDispatcherThread);
           });
     }
-    onDispatcherStarted();
   }
 
   public synchronized void stop() {
-    onDispatcherStopped();
     if (!threads.isEmpty()) {
       threads.forEach(LogDispatcherThread::setStopped);
       executorService.shutdownNow();
@@ -143,7 +141,6 @@ public class LogDispatcher {
     }
     LogDispatcherThread thread = new LogDispatcherThread(peer, impl.getConfig(), initialSyncIndex);
     threads.add(thread);
-    onPeersChanged();
     // If the initial replica is 1, the executorService won't be initialized. And when adding
     // dispatcher thread, the executorService should be initialized manually
     if (this.executorService == null) {
@@ -172,17 +169,7 @@ public class LogDispatcher {
     threads.get(threadIndex).stop();
     threads.get(threadIndex).cleanup();
     threads.remove(threadIndex);
-    onPeersChanged();
   }
-
-  /** Called under the dispatcher monitor after the initial workers are submitted. */
-  private void onDispatcherStarted() {}
-
-  /** Called under the dispatcher monitor before workers are stopped or awaited. */
-  private void onDispatcherStopped() {}
-
-  /** Called under the dispatcher monitor after the peer list changes. */
-  private void onPeersChanged() {}
 
   public synchronized OptionalLong getMinSyncIndex() {
     return threads.stream().mapToLong(LogDispatcherThread::getCurrentSyncIndex).min();

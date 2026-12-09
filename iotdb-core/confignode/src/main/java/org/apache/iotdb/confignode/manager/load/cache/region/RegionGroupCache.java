@@ -84,8 +84,7 @@ public class RegionGroupCache {
    * @param dataNodeId the specified DataNode
    */
   public synchronized void createRegionCache(int dataNodeId, TConsensusGroupId groupId) {
-    onRegionMembershipChanged(
-        regionCacheMap.put(dataNodeId, new RegionCache(dataNodeId, groupId)) == null);
+    regionCacheMap.put(dataNodeId, new RegionCache(dataNodeId, groupId));
   }
 
   /**
@@ -94,7 +93,7 @@ public class RegionGroupCache {
    * @param dataNodeId the specified DataNode
    */
   public synchronized void removeRegionCache(int dataNodeId) {
-    onRegionMembershipChanged(regionCacheMap.remove(dataNodeId) != null);
+    regionCacheMap.remove(dataNodeId);
   }
 
   /**
@@ -109,16 +108,10 @@ public class RegionGroupCache {
                 TreeMap::new,
                 (map, entry) -> map.put(entry.getKey(), entry.getValue().getCurrentStatistics()),
                 TreeMap::putAll);
-    RegionGroupStatistics regionGroupStatistics =
+    currentStatistics.set(
         new RegionGroupStatistics(
-            caculateRegionGroupStatus(regionStatisticsMap), regionStatisticsMap);
-    prepareRegionStatisticsUpdate(regionStatisticsMap);
-    currentStatistics.set(regionGroupStatistics);
+            caculateRegionGroupStatus(regionStatisticsMap), regionStatisticsMap));
   }
-
-  private void onRegionMembershipChanged(boolean changed) {}
-
-  private void prepareRegionStatisticsUpdate(Map<Integer, RegionStatistics> regionStatisticsMap) {}
 
   private RegionGroupStatus caculateRegionGroupStatus(
       Map<Integer, RegionStatistics> regionStatisticsMap) {
