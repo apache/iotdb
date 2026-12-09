@@ -19,7 +19,14 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher;
 
+import org.apache.iotdb.common.rpc.thrift.TConsensusGroupId;
+import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
+import org.apache.iotdb.common.rpc.thrift.TRegionReplicaSet;
+import org.apache.iotdb.common.rpc.thrift.TSeriesPartitionSlot;
+import org.apache.iotdb.commons.partition.SchemaPartition;
 import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.FilterNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InListExpression;
@@ -35,8 +42,18 @@ import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.commons.schema.table.column.AttributeColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TagColumnSchema;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
+import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.common.QueryId;
+import org.apache.iotdb.db.queryengine.execution.warnings.WarningCollector;
+import org.apache.iotdb.db.queryengine.plan.relational.analyzer.Analysis;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.Metadata;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceSchemaCache;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.SymbolAllocator;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.TableLogicalPlanner;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.distribute.TableDistributedPlanGenerator;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceFetchNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceQueryScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowDevice;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 import org.apache.iotdb.db.schemaengine.table.ITableCache;
@@ -54,10 +71,14 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 
+import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.TestUtils.SESSION_INFO;
 import static org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.TableDeviceSchemaFetcher.convertTagValuesToDeviceID;
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.ir.IrUtils.and;
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.ir.IrUtils.or;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 public class SchemaPredicateUtilTest {
 
@@ -211,6 +232,120 @@ public class SchemaPredicateUtilTest {
               table, Collections.singletonList(predicate), statement, new ArrayList<>()));
       Assert.assertSame(predicate, statement.getTagFuzzyPredicate());
       Assert.assertNull(statement.getPartitionKeyList());
+    }
+  }
+
+  @Test
+  public void testCompactMissingTagKeysAcrossRegions() {
+    final String database = "compact_missing_devices";
+    final TsTable table = new TsTable("meters");
+    for (String tag : List.of("tenant", "gateway", "meter")) {
+      table.addColumnSchema(new TagColumnSchema(tag, TSDataType.STRING));
+    }
+    table.addColumnSchema(new AttributeColumnSchema("label", TSDataType.STRING));
+    final ITableCache tables = DataNodeTableCache.getInstance();
+    tables.preUpdateTable(database, table, null);
+    tables.commitUpdateTable(database, table.getTableName(), null, null);
+    final TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
+    try {
+      List<Expression> arms = new ArrayList<>();
+      List<IDeviceID> keys = new ArrayList<>();
+      for (int i = 0; i < 4; i++) {
+        arms.add(and(equal("gateway", "g" + i), equal("meter", "m" + i)));
+        keys.add(convertTagValuesToDeviceID("meters", new String[] {"north", "g" + i, "m" + i}));
+      }
+      List<Expression> predicates = List.of(equal("tenant", "north"), or(arms));
+      cache.putAttributes(database, keys.get(0), Map.of());
+      List<DeviceEntry> hits = new ArrayList<>();
+      ShowDevice statement = new ShowDevice(database, "meters");
+      Assert.assertTrue(parseDeviceFilters(table, predicates, statement, hits));
+      Assert.assertEquals(
+          List.of(keys.get(0)),
+          hits.stream().map(DeviceEntry::getDeviceID).collect(Collectors.toList()));
+      Assert.assertEquals(keys.subList(1, 4), statement.getPartitionKeyList());
+      Assert.assertEquals(or(arms.subList(1, 4)), statement.getTagFuzzyPredicate());
+      Assert.assertEquals(1, statement.getTagDeterminedFilterList().size());
+      statement.setColumnHeaderList();
+      Assert.assertEquals(3, statement.getColumnHeaderList().size());
+
+      TRegionReplicaSet region1 =
+          new TRegionReplicaSet()
+              .setRegionId(new TConsensusGroupId(TConsensusGroupType.SchemaRegion, 10));
+      TRegionReplicaSet region2 =
+          new TRegionReplicaSet()
+              .setRegionId(new TConsensusGroupId(TConsensusGroupType.SchemaRegion, 20));
+      SchemaPartition partition = mock(SchemaPartition.class);
+      when(partition.getSchemaPartitionMap())
+          .thenReturn(
+              Map.of(
+                  database,
+                  Map.of(
+                      new TSeriesPartitionSlot(1), region1, new TSeriesPartitionSlot(2), region2)));
+      when(partition.getSchemaRegionReplicaSet(database, keys.get(1))).thenReturn(region1);
+      when(partition.getSchemaRegionReplicaSet(database, keys.get(2))).thenReturn(region2);
+      when(partition.getSchemaRegionReplicaSet(database, keys.get(3))).thenReturn(region1);
+      Metadata metadata = mock(Metadata.class);
+      when(metadata.getSchemaPartition(database, statement.getPartitionKeyList()))
+          .thenReturn(partition);
+      MPPQueryContext context = new MPPQueryContext(new QueryId("compact_device_test"));
+      SymbolAllocator symbols = new SymbolAllocator();
+      TableLogicalPlanner planner =
+          new TableLogicalPlanner(
+              context, metadata, SESSION_INFO, symbols, WarningCollector.NOOP, List.of());
+      Analysis analysis = new Analysis(statement, Map.of());
+      PlanNode logical = planner.plan(analysis).getRootNode();
+      List<PlanNode> distributed =
+          logical.accept(
+              new TableDistributedPlanGenerator(context, analysis, symbols, null),
+              new TableDistributedPlanGenerator.PlanContext());
+      Assert.assertEquals(2, distributed.size());
+      Map<TRegionReplicaSet, Expression> expected =
+          Map.of(region1, or(arms.get(1), arms.get(3)), region2, arms.get(2));
+      for (PlanNode node : distributed) {
+        FilterNode filter = (FilterNode) node;
+        TableDeviceQueryScanNode scan = (TableDeviceQueryScanNode) filter.getChild();
+        Assert.assertEquals(expected.get(scan.getRegionReplicaSet()), filter.getPredicate());
+        Assert.assertEquals(
+            statement.getTagDeterminedFilterList(), scan.getTagDeterminedFilterList());
+      }
+
+      cache.putAttributes(database, keys.get(1), Map.of());
+      cache.putAttributes(database, keys.get(3), Map.of());
+      statement = new ShowDevice(database, "meters");
+      hits.clear();
+      Assert.assertTrue(parseDeviceFilters(table, predicates, statement, hits));
+      Assert.assertEquals(3, hits.size());
+      Assert.assertEquals(List.of(keys.get(2)), statement.getPartitionKeyList());
+      statement.setColumnHeaderList();
+      when(metadata.getSchemaPartition(database, statement.getPartitionKeyList()))
+          .thenReturn(partition);
+      TableDeviceFetchNode fetch =
+          (TableDeviceFetchNode) planner.plan(new Analysis(statement, Map.of())).getRootNode();
+      Assert.assertEquals(1, fetch.getDeviceIdList().size());
+      Assert.assertArrayEquals(new Object[] {"north", "g2", "m2"}, fetch.getDeviceIdList().get(0));
+    } finally {
+      cache.invalidate(database);
+      tables.invalid(database);
+    }
+  }
+
+  @Test
+  public void testIncompleteKeyAtEitherEndOfLargeDisjunction() {
+    TsTable table = createTable();
+    List<Expression> arms = new ArrayList<>();
+    for (int i = 0; i < 492; i++) {
+      arms.add(and(equal("meterinfoid", "m" + i), equal("cardno", "c" + i)));
+    }
+    for (int index : List.of(0, arms.size() - 1)) {
+      Expression original = arms.set(index, equal("cardno", "only"));
+      Expression predicate = or(arms);
+      ShowDevice statement = new ShowDevice("incomplete_keys", table.getTableName());
+      List<DeviceEntry> hits = new ArrayList<>();
+      Assert.assertTrue(parseDeviceFilters(table, List.of(predicate), statement, hits));
+      Assert.assertSame(predicate, statement.getTagFuzzyPredicate());
+      Assert.assertNull(statement.getPartitionKeyList());
+      Assert.assertTrue(hits.isEmpty());
+      arms.set(index, original);
     }
   }
 

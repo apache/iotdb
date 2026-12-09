@@ -33,12 +33,14 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.ThreadSafe;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.apache.iotdb.commons.schema.SchemaConstant.NON_TEMPLATE;
@@ -63,11 +65,17 @@ public class TableDeviceCacheEntry {
   int setAttribute(
       final String database,
       final String tableName,
-      final @Nonnull Map<String, Binary> attributeSetMap) {
-    return (deviceSchema.compareAndSet(null, new TableAttributeSchema())
-            ? TableAttributeSchema.INSTANCE_SIZE
-            : 0)
-        + updateAttribute(database, tableName, attributeSetMap);
+      final @Nonnull Map<String, Binary> attributeSetMap,
+      final Set<String> fetchedColumns) {
+    final TableAttributeSchema current = (TableAttributeSchema) deviceSchema.get();
+    if (current != null && (fetchedColumns != null || current.covers(null))) {
+      return current.putFetchedAttributes(database, tableName, attributeSetMap, fetchedColumns);
+    }
+    // Publish the projection only after all of its values are visible to concurrent readers.
+    final TableAttributeSchema replacement = new TableAttributeSchema(fetchedColumns);
+    int valueSize = replacement.updateAttribute(database, tableName, attributeSetMap);
+    deviceSchema.set(replacement);
+    return replacement.baseSize() + valueSize - (current == null ? 0 : current.estimateSize());
   }
 
   int updateAttribute(
@@ -97,15 +105,16 @@ public class TableDeviceCacheEntry {
         : 0;
   }
 
-  Map<String, Binary> getAttributeMap() {
+  Map<String, Binary> getAttributeMap(Collection<String> requiredColumns) {
     final IDeviceSchema map = deviceSchema.get();
     // Cache miss
     if (Objects.isNull(map)) {
       return null;
     }
-    return map instanceof TableAttributeSchema
-        ? ((TableAttributeSchema) map).getAttributeMap()
-        : Collections.emptyMap();
+    if (map instanceof TableAttributeSchema attributes) {
+      return attributes.covers(requiredColumns) ? attributes.getAttributeMap() : null;
+    }
+    return Collections.emptyMap();
   }
 
   /////////////////////////////// Tree model ///////////////////////////////

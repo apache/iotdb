@@ -27,8 +27,11 @@ import org.apache.tsfile.utils.RamUsageEstimator;
 
 import javax.annotation.Nonnull;
 
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -39,6 +42,40 @@ public class TableAttributeSchema implements IDeviceSchema {
           + (int) RamUsageEstimator.shallowSizeOfInstance(ConcurrentHashMap.class);
 
   private final Map<String, Binary> attributeMap = new ConcurrentHashMap<>();
+
+  // null denotes a complete row. Absence from the value map denotes SQL NULL only
+  // for attributes covered by this projection.
+  private volatile Set<String> fetchedColumns;
+
+  TableAttributeSchema(Set<String> fetchedColumns) {
+    this.fetchedColumns = fetchedColumns == null ? null : Set.copyOf(fetchedColumns);
+  }
+
+  boolean covers(Collection<String> columns) {
+    return fetchedColumns == null || (columns != null && fetchedColumns.containsAll(columns));
+  }
+
+  // Cache updates for a given device are serialized by the dual-key cache. Publish new
+  // coverage after writing the values so lock-free readers cannot observe unfetched NULLs.
+  int putFetchedAttributes(
+      String database, String tableName, Map<String, Binary> values, Set<String> columns) {
+    int diff = updateAttribute(database, tableName, values);
+    if (columns != null) {
+      for (String column : columns) {
+        if (!values.containsKey(column)) {
+          diff += removeAttribute(column);
+        }
+      }
+      if (!covers(columns)) {
+        int previousSize = baseSize();
+        Set<String> union = new HashSet<>(fetchedColumns);
+        union.addAll(columns);
+        fetchedColumns = Set.copyOf(union);
+        diff += baseSize() - previousSize;
+      }
+    }
+    return diff;
+  }
 
   public int updateAttribute(
       final String database, final String tableName, final @Nonnull Map<String, Binary> updateMap) {
@@ -88,9 +125,19 @@ public class TableAttributeSchema implements IDeviceSchema {
     return attributeMap;
   }
 
+  int baseSize() {
+    // Column names are owned by the table. Conservatively charge the shared projection to each row.
+    return INSTANCE_SIZE
+        + (fetchedColumns == null || fetchedColumns.isEmpty()
+            ? 0
+            : (int)
+                (RamUsageEstimator.shallowSizeOf(fetchedColumns)
+                    + RamUsageEstimator.NUM_BYTES_OBJECT_REF * 2L * fetchedColumns.size()));
+  }
+
   @Override
   public int estimateSize() {
-    return INSTANCE_SIZE
+    return baseSize()
         + (int) RamUsageEstimator.HASHTABLE_RAM_BYTES_PER_ENTRY * attributeMap.size()
         + attributeMap.values().stream()
             .mapToInt(attrValue -> (int) attrValue.ramBytesUsed())

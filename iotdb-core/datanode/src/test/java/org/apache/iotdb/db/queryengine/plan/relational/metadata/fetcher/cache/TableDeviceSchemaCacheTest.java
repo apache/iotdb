@@ -210,6 +210,46 @@ public class TableDeviceSchemaCacheTest {
   }
 
   @Test
+  public void testProjectedDeviceAttributes() {
+    TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
+    IDeviceID id = convertTagValuesToDeviceID(table1, new String[] {"projected"});
+    Binary value = new Binary("actual", TSFileConfig.STRING_CHARSET);
+    try {
+      cache.putAttributes(database1, id, Map.of(), Set.of());
+      Assert.assertNotNull(cache.getDeviceAttribute(database1, id, List.of()));
+      Assert.assertNull(cache.getDeviceAttribute(database1, id, List.of(attributeName1)));
+      Assert.assertNull(cache.getDeviceAttribute(database1, id));
+
+      // A projected NULL can satisfy the same query; an unread attribute still requires a fetch.
+      cache.putAttributes(database1, id, Map.of(), Set.of(attributeName1));
+      Assert.assertNull(
+          cache.getDeviceAttribute(database1, id, List.of(attributeName1)).get(attributeName1));
+      Assert.assertNull(cache.getDeviceAttribute(database1, id, List.of(attributeName2)));
+      cache.updateAttributes(database1, id, Map.of(attributeName1, value));
+      Assert.assertEquals(
+          value,
+          cache.getDeviceAttribute(database1, id, List.of(attributeName1)).get(attributeName1));
+
+      cache.putAttributes(database1, id, Map.of(attributeName2, value), Set.of(attributeName2));
+      Assert.assertEquals(
+          Map.of(attributeName1, value, attributeName2, value),
+          cache.getDeviceAttribute(database1, id, List.of(attributeName1, attributeName2)));
+      cache.putAttributes(database1, id, Map.of(), Set.of(attributeName1));
+      Assert.assertNull(
+          cache.getDeviceAttribute(database1, id, List.of(attributeName1)).get(attributeName1));
+      cache.putAttributes(database1, id, Map.of(attributeName2, value));
+      Assert.assertEquals(value, cache.getDeviceAttribute(database1, id).get(attributeName2));
+      Assert.assertNull(cache.getDeviceAttribute(database1, id).get(attributeName1));
+      cache.putAttributes(database1, id, Map.of(), Set.of());
+      Assert.assertEquals(value, cache.getDeviceAttribute(database1, id).get(attributeName2));
+      cache.invalidateAttributes(database1, id);
+      Assert.assertNull(cache.getDeviceAttribute(database1, id, List.of()));
+    } finally {
+      cache.invalidateAttributes(database1, id);
+    }
+  }
+
+  @Test
   public void testDifferentAttributeBatchesAtTheSameVersion() {
     final TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
     final TableDeviceCacheAttributeGuard guard = new TableDeviceCacheAttributeGuard();

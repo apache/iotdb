@@ -32,13 +32,17 @@ import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.db.queryengine.common.header.DatasetHeader;
 import org.apache.iotdb.db.queryengine.execution.operator.schema.source.TableDeviceQuerySource;
 import org.apache.iotdb.db.queryengine.plan.relational.analyzer.Analysis;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.ir.IrUtils;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
 import org.apache.tsfile.utils.RamUsageEstimator;
 
+import java.util.ArrayList;
+import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
@@ -50,6 +54,18 @@ public class ShowDevice extends AbstractQueryDeviceWithCache {
   private static final String DATABASE_HEADER = "__database";
   private Offset offset;
   private Node limit;
+  private boolean exactDeviceLookup;
+
+  // The distributed planner routes each arm of the prefix scan using the key at the same index.
+  public void setExactDevices(Map<IDeviceID, Expression> predicates, boolean scanPrefix) {
+    setPartitionKeyList(new ArrayList<>(predicates.keySet()));
+    setTagFuzzyPredicate(scanPrefix ? IrUtils.or(predicates.values()) : null);
+    exactDeviceLookup = true;
+  }
+
+  public boolean isExactDeviceLookup() {
+    return exactDeviceLookup;
+  }
 
   public ShowDevice(
       final NodeLocation location,

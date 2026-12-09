@@ -60,6 +60,7 @@ import javax.annotation.concurrent.ThreadSafe;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -169,14 +170,27 @@ public class TableDeviceSchemaCache {
 
   // The input deviceId shall have its tailing nulls trimmed
   public Map<String, Binary> getDeviceAttribute(final String database, final IDeviceID deviceId) {
+    return getDeviceAttribute(database, deviceId, null);
+  }
+
+  public Map<String, Binary> getDeviceAttribute(
+      final String database, final IDeviceID deviceId, final Collection<String> requiredColumns) {
     final TableDeviceCacheEntry entry =
         dualKeyCache.get(new TableId(database, deviceId.getTableName()), deviceId);
-    return entry == null ? null : entry.getAttributeMap();
+    return entry == null ? null : entry.getAttributeMap(requiredColumns);
   }
 
   // The input deviceId shall have its tailing nulls trimmed
   public void putAttributes(
       final String database, final IDeviceID deviceId, final Map<String, Binary> attributeMap) {
+    putAttributes(database, deviceId, attributeMap, null);
+  }
+
+  public void putAttributes(
+      final String database,
+      final IDeviceID deviceId,
+      final Map<String, Binary> attributeMap,
+      final Set<String> fetchedColumns) {
     readWriteLock.readLock().lock();
     try {
       if (isDataNodeFenced()) {
@@ -191,7 +205,8 @@ public class TableDeviceSchemaCache {
           new TableId(database, deviceId.getTableName()),
           deviceId,
           new TableDeviceCacheEntry(),
-          entry -> entry.setAttribute(database, deviceId.getTableName(), attributeMap),
+          entry ->
+              entry.setAttribute(database, deviceId.getTableName(), attributeMap, fetchedColumns),
           true);
     } finally {
       readWriteLock.readLock().unlock();

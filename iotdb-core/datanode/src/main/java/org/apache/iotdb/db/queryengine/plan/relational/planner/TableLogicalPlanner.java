@@ -97,12 +97,14 @@ import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.read.common.type.LongType;
 import org.apache.tsfile.read.common.type.StringType;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.common.type.TypeFactory;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -495,6 +497,32 @@ public class TableLogicalPlanner {
 
     final QueryId queryId = queryContext.getQueryId();
 
+    // put the column type info into symbolAllocator to generate TypeProvider
+    statement
+        .getColumnHeaderList()
+        .forEach(
+            columnHeader ->
+                symbolAllocator.newSymbol(
+                    columnHeader.getColumnName(),
+                    TypeFactory.getType(columnHeader.getColumnType())));
+
+    if (statement.isExactDeviceLookup() && statement.getTagFuzzyPredicate() == null) {
+      // The existing batch fetch partitions point lookups by SchemaRegion and opens one reader per
+      // region.
+      List<Object[]> deviceIds = new ArrayList<>(statement.getPartitionKeyList().size());
+      for (IDeviceID id : statement.getPartitionKeyList()) {
+        deviceIds.add(Arrays.copyOfRange(id.getSegments(), 1, id.segmentNum()));
+      }
+      return new TableDeviceFetchNode(
+          queryId.genPlanNodeId(),
+          statement.getDatabase(),
+          statement.getTableName(),
+          deviceIds,
+          statement.getPartitionKeyList(),
+          statement.getColumnHeaderList(),
+          null);
+    }
+
     long pushDownLimit =
         Objects.nonNull(statement.getLimit())
             ? analysis.getLimit(statement.getLimit()).orElse(-1)
@@ -515,15 +543,6 @@ public class TableLogicalPlanner {
             null,
             Objects.isNull(statement.getTagFuzzyPredicate()) ? pushDownLimit : -1,
             statement.needAligned());
-
-    // put the column type info into symbolAllocator to generate TypeProvider
-    statement
-        .getColumnHeaderList()
-        .forEach(
-            columnHeader ->
-                symbolAllocator.newSymbol(
-                    columnHeader.getColumnName(),
-                    TypeFactory.getType(columnHeader.getColumnType())));
 
     // Filter
     if (Objects.nonNull(statement.getTagFuzzyPredicate())) {

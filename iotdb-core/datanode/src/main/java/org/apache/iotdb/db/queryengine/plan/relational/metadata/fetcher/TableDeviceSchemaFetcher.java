@@ -364,7 +364,7 @@ public class TableDeviceSchemaFetcher {
     final List<Expression> tagDeterminedPredicateList = separatedExpression.left; // and-concat
     final List<Expression> tagFuzzyPredicateList = separatedExpression.right; // and-concat
 
-    Expression compactedTagFuzzyPredicate =
+    final Expression compactedTagFuzzyPredicate =
         SchemaPredicateUtil.compactTagFuzzyPredicate(tagFuzzyPredicateList);
 
     // Each element represents one batch of possible devices
@@ -376,10 +376,20 @@ public class TableDeviceSchemaFetcher {
     if (compactedTagFuzzyPredicate instanceof LogicalExpression disjunction
         && !isDirectDeviceQuery
         && !TreeViewSchema.isTreeViewTable(tableInstance)
-        && SchemaPredicateUtil.tryExpandExactTagDisjunction(
-            disjunction, index2FilterMapList, tableInstance)) {
-      compactedTagFuzzyPredicate = null;
-      mayContainDuplicateDevice.set(false);
+        && deviceEntryMap != null
+        && statement instanceof ShowDevice showDevice) {
+      final Map<IDeviceID, Expression> exactDevices =
+          SchemaPredicateUtil.getExactDevices(disjunction, index2FilterMapList, tableInstance);
+      if (!exactDevices.isEmpty()) {
+        return fetchExactDevices(
+            tableInstance,
+            showDevice,
+            exactDevices,
+            index2FilterMapList.get(0),
+            deviceEntryMap.get(statement.getDatabase()),
+            attributeColumns,
+            fetchContext);
+      }
     }
     fetchContext.setMayContainDuplicateDevice(mayContainDuplicateDevice.get());
 
@@ -493,6 +503,61 @@ public class TableDeviceSchemaFetcher {
     return false;
   }
 
+  private boolean fetchExactDevices(
+      TsTable tableInstance,
+      ShowDevice showDevice,
+      Map<IDeviceID, Expression> exactDevices,
+      Map<Integer, List<SchemaFilter>> commonFilters,
+      List<DeviceEntry> hits,
+      List<String> attributeColumns,
+      DeviceEntryFetchContext fetchContext) {
+    if (fetchContext.getPlanNodeId() != null) {
+      fetchContext.setMaterializer(
+          createDataSetMaterializer(
+              fetchContext.getQueryContext(), fetchContext.getPlanNodeId(), false));
+    }
+    exactDevices
+        .keySet()
+        .removeIf(
+            id ->
+                tryGetTableDeviceInCache(
+                    hits,
+                    showDevice.getDatabase(),
+                    id,
+                    entry -> true,
+                    attributeColumns,
+                    null,
+                    false,
+                    fetchContext));
+    if (exactDevices.isEmpty()) {
+      return false;
+    }
+    final List<SchemaFilter> firstTag = commonFilters.get(0);
+    boolean scanPrefix =
+        exactDevices.size() > 1
+            && firstTag != null
+            && firstTag.get(0) instanceof TagFilter tag
+            && tag.getChild() instanceof PreciseFilter;
+    if (scanPrefix) {
+      // A shared leading TAG can prune all missing keys with a single prefix lookup.
+      showDevice.setTagDeterminedFilterList(
+          Collections.singletonList(
+              commonFilters.values().stream()
+                  .flatMap(Collection::stream)
+                  .collect(Collectors.toList())));
+    }
+    showDevice.setExactDevices(exactDevices, scanPrefix);
+    final Set<String> requested = Set.copyOf(attributeColumns);
+    if (tableInstance.getColumnList().stream()
+        .anyMatch(
+            column ->
+                column.getColumnCategory() == TsTableColumnCategory.ATTRIBUTE
+                    && !requested.contains(column.getColumnName()))) {
+      showDevice.setAttributeColumns(attributeColumns);
+    }
+    return true;
+  }
+
   // Return whether all of required info of current device is in cache
   @SuppressWarnings("squid:S107")
   private boolean tryGetDeviceInCache(
@@ -516,12 +581,11 @@ public class TableDeviceSchemaFetcher {
         ? tryGetTableDeviceInCache(
             Objects.nonNull(deviceEntryMap) ? deviceEntryMap.get(database) : null,
             database,
-            tableInstance,
+            convertTagValuesToDeviceID(tableInstance.getTableName(), tagValues),
             check,
             attributeColumns,
             fetchPaths,
             isDirectDeviceQuery,
-            tagValues,
             fetchContext)
         : tryGetTreeDeviceInCache(
             deviceEntryMap, tableInstance, check, fetchPaths, tagValues, fetchContext);
@@ -530,17 +594,16 @@ public class TableDeviceSchemaFetcher {
   private boolean tryGetTableDeviceInCache(
       final List<DeviceEntry> deviceEntryList,
       final String database,
-      final TsTable tableInstance,
+      final IDeviceID deviceID,
       final Predicate<AlignedDeviceEntry> check,
       final List<String> attributeColumns,
       final List<IDeviceID> fetchPaths,
       final boolean isDirectDeviceQuery,
-      final String[] tagValues,
       final DeviceEntryFetchContext fetchContext) {
     final MPPQueryContext queryContext = fetchContext.getQueryContext();
     final AbstractDeviceEntryMaterializer materializer = fetchContext.getMaterializer();
-    final IDeviceID deviceID = convertTagValuesToDeviceID(tableInstance.getTableName(), tagValues);
-    final Map<String, Binary> attributeMap = cache.getDeviceAttribute(database, deviceID);
+    final Map<String, Binary> attributeMap =
+        cache.getDeviceAttribute(database, deviceID, attributeColumns);
 
     // 1. AttributeMap == null means cache miss
     // 2. DeviceEntryList == null means that this is update statement, shall not get from cache and
@@ -632,6 +695,10 @@ public class TableDeviceSchemaFetcher {
     final AbstractDeviceEntryMaterializer materializer = fetchContext.getMaterializer();
     final MPPQueryContext mppQueryContext = fetchContext.getQueryContext();
 
+    final Set<String> fetchedAttributes =
+        !statement.isIdDetermined() || statement.getAttributeColumns() == null
+            ? null
+            : Set.copyOf(statement.getAttributeColumns());
     final long queryId = SessionManager.getInstance().requestQueryId();
     // For the correctness of attribute remote update
     Set<Long> queryIdSet = null;
@@ -701,6 +768,7 @@ public class TableDeviceSchemaFetcher {
                 statement,
                 mppQueryContext,
                 attributeColumns,
+                fetchedAttributes,
                 deviceEntryMap.get(database),
                 materializer);
           } else {
@@ -737,6 +805,7 @@ public class TableDeviceSchemaFetcher {
       final ShowDevice statement,
       final MPPQueryContext mppQueryContext,
       final List<String> attributeColumns,
+      final Set<String> fetchedAttributes,
       final List<DeviceEntry> deviceEntryList,
       final AbstractDeviceEntryMaterializer materializer) {
     final Column[] columns = tsBlock.getValueColumns();
@@ -761,10 +830,9 @@ public class TableDeviceSchemaFetcher {
       } else {
         appendToMaterializer(materializer, deviceEntry, mppQueryContext);
       }
-      // Only cache those exact device query
-      // Fetch paths is null iff there are fuzzy queries related to id columns
+      // Cache rows fetched for known device IDs along with the columns that were actually read.
       if (Objects.nonNull(statement.getPartitionKeyList())) {
-        cache.putAttributes(statement.getDatabase(), deviceID, attributeMap);
+        cache.putAttributes(statement.getDatabase(), deviceID, attributeMap, fetchedAttributes);
       }
     }
   }
