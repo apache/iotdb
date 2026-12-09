@@ -90,10 +90,7 @@ public class DataNodeHeartbeatHandler implements AsyncMethodCallback<TDataNodeHe
     cachePipeHeartbeat(heartbeatResp);
     cacheConfirmedConfigNodeEndPoints(heartbeatResp);
     cacheRegionSizeSamples(heartbeatResp);
-    cacheAdditionalHeartbeat(heartbeatResp);
   }
-
-  private void cacheAdditionalHeartbeat(TDataNodeHeartbeatResp heartbeatResp) {}
 
   private void cacheNodeHeartbeatSample(TDataNodeHeartbeatResp heartbeatResp) {
     // A successful response confirms ConfigNode->DataNode contact; stamp it on the ConfigNode clock
