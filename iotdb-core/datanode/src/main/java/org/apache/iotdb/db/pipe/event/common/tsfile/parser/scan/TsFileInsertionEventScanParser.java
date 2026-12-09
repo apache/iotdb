@@ -445,6 +445,16 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         };
   }
 
+  @Override
+  protected TsFileInsertionEventParserMemoryBlock getChunkMemoryBlock() {
+    return allocatedMemoryBlockForChunk;
+  }
+
+  @Override
+  protected TsFileInsertionEventParserMemoryBlock getPageMemoryBlock() {
+    return allocatedMemoryBlockForBatchData;
+  }
+
   public IDeviceID getCurrentDevice() {
     return currentDevice;
   }

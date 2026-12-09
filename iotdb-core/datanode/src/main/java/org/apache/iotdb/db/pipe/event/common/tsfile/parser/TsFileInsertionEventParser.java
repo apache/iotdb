@@ -265,10 +265,38 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
       final String taskID = pipeName + "_" + creationTime;
       PipeTsFileToTabletsMetrics.getInstance().recordTsFileToTabletTime(taskID, totalTimeNanos);
       PipeTsFileToTabletsMetrics.getInstance().recordTsFileParseBytes(taskID, tsFileBytes);
+      recordParseMemory(taskID);
       parseEndTimeRecorded = true;
     } catch (final Exception e) {
       LOGGER.warn(DataNodePipeMessages.FAILED_TO_RECORD_PARSE_END_TIME_FOR, pipeName, e);
     }
+  }
+
+  /** The chunk/page/tablet blocks of the parser; subclasses override the blocks they own. */
+  protected TsFileInsertionEventParserMemoryBlock getChunkMemoryBlock() {
+    return null;
+  }
+
+  protected TsFileInsertionEventParserMemoryBlock getPageMemoryBlock() {
+    return null;
+  }
+
+  protected TsFileInsertionEventParserMemoryBlock getTabletMemoryBlock() {
+    return allocatedMemoryBlockForTablet;
+  }
+
+  private void recordParseMemory(final String taskID) {
+    PipeTsFileToTabletsMetrics.getInstance()
+        .recordParseMemory(
+            taskID,
+            peakMemory(getChunkMemoryBlock()),
+            peakMemory(getPageMemoryBlock()),
+            peakMemory(getTabletMemoryBlock()),
+            tsFileParserPreAllocatedMemorySizeInBytes);
+  }
+
+  private static long peakMemory(final TsFileInsertionEventParserMemoryBlock block) {
+    return block == null ? 0L : block.getPeakMemoryUsageInBytes();
   }
 
   /**
@@ -287,6 +315,7 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
           tsFileSequenceReader == null ? 0L : Math.max(0L, tsFileSequenceReader.position());
       final long startNanos = parseStartTimeRecorded ? parseStartTimeNano : parserStartTimeNano;
       final long elapsedNanos = Math.max(0L, System.nanoTime() - startNanos);
+      recordParseMemory(taskID);
       PipeTsFileToTabletsMetrics.getInstance()
           .recordParseException(taskID, rootCause.getClass().getSimpleName());
       PipeTsFileToTabletsMetrics.getInstance().recordParseFailure(taskID, bytesRead, elapsedNanos);

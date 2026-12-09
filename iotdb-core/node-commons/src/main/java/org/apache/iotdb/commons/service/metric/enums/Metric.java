@@ -233,6 +233,10 @@ public enum Metric {
   PIPE_TSFILE_PARSE_FAILED_BYTES("pipe_tsfile_parse_failed_bytes"),
   PIPE_TSFILE_PARSE_FAILED_TIME("pipe_tsfile_parse_failed_time"),
   PIPE_TSFILE_PARSE_FAILED_THROUGHPUT("pipe_tsfile_parse_failed_throughput"),
+  PIPE_TSFILE_PARSE_PEAK_CHUNK_MEMORY("pipe_tsfile_parse_peak_chunk_memory"),
+  PIPE_TSFILE_PARSE_PEAK_PAGE_MEMORY("pipe_tsfile_parse_peak_page_memory"),
+  PIPE_TSFILE_PARSE_PEAK_TABLET_MEMORY("pipe_tsfile_parse_peak_tablet_memory"),
+  PIPE_TSFILE_PARSE_PREALLOCATED_MEMORY("pipe_tsfile_parse_preallocated_memory"),
   // subscription related
   SUBSCRIPTION_UNCOMMITTED_EVENT_COUNT("subscription_uncommitted_event_count"),
   SUBSCRIPTION_CURRENT_COMMIT_ID("subscription_current_commit_id"),

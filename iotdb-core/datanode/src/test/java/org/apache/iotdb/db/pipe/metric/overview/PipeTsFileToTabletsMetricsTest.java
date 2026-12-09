@@ -88,6 +88,10 @@ public class PipeTsFileToTabletsMetricsTest {
     {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_FAILED_BYTES},
     {MetricType.TIMER, Metric.PIPE_TSFILE_PARSE_FAILED_TIME},
     {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_FAILED_THROUGHPUT},
+    {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_PEAK_CHUNK_MEMORY},
+    {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_PEAK_PAGE_MEMORY},
+    {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_PEAK_TABLET_MEMORY},
+    {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_PREALLOCATED_MEMORY},
   };
 
   /**
@@ -164,6 +168,10 @@ public class PipeTsFileToTabletsMetricsTest {
     final Counter failedBytes = Mockito.mock(Counter.class);
     final Timer failedTime = Mockito.mock(Timer.class);
     final Gauge failedThroughput = Mockito.mock(Gauge.class);
+    final Gauge peakChunkMemory = Mockito.mock(Gauge.class);
+    final Gauge peakPageMemory = Mockito.mock(Gauge.class);
+    final Gauge peakTabletMemory = Mockito.mock(Gauge.class);
+    final Gauge preallocatedMemory = Mockito.mock(Gauge.class);
 
     when(source.getPipeName()).thenReturn(pipeName);
     when(source.getCreationTime()).thenReturn(creationTime);
@@ -236,6 +244,30 @@ public class PipeTsFileToTabletsMetricsTest {
         MetricType.GAUGE,
         taskId,
         failedThroughput);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_PEAK_CHUNK_MEMORY,
+        MetricType.GAUGE,
+        taskId,
+        peakChunkMemory);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_PEAK_PAGE_MEMORY,
+        MetricType.GAUGE,
+        taskId,
+        peakPageMemory);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_PEAK_TABLET_MEMORY,
+        MetricType.GAUGE,
+        taskId,
+        peakTabletMemory);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_PREALLOCATED_MEMORY,
+        MetricType.GAUGE,
+        taskId,
+        preallocatedMemory);
     when(metricService.getOrCreateCounter(
             eq(Metric.PIPE_TSFILE_PARSE_EXCEPTION_TYPE_COUNT.toString()),
             eq(MetricLevel.IMPORTANT),
@@ -291,6 +323,12 @@ public class PipeTsFileToTabletsMetricsTest {
       verify(failedBytes).inc(1_000L);
       verify(failedTime).updateNanos(1_000_000L);
       verify(failedThroughput).set(1_000_000L);
+
+      metrics.recordParseMemory(taskId, 100L, 200L, 300L, 400L);
+      verify(peakChunkMemory).set(100L);
+      verify(peakPageMemory).set(200L);
+      verify(peakTabletMemory).set(300L);
+      verify(preallocatedMemory).set(400L);
 
       metrics.deregister(taskId);
       deregistered = true;
@@ -530,7 +568,11 @@ public class PipeTsFileToTabletsMetricsTest {
           "pipeParseExceptionTypes",
           "pipeParseFailedBytesMap",
           "pipeParseFailedTimeMap",
-          "pipeParseFailedThroughputMap"
+          "pipeParseFailedThroughputMap",
+          "pipeParsePeakChunkMemoryMap",
+          "pipeParsePeakPageMemoryMap",
+          "pipeParsePeakTabletMemoryMap",
+          "pipeParsePreallocatedMemoryMap"
         }) {
       final Field field = PipeTsFileToTabletsMetrics.class.getDeclaredField(fieldName);
       field.setAccessible(true);

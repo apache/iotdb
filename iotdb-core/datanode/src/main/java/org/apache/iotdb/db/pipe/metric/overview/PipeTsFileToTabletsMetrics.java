@@ -68,6 +68,10 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
   private final Map<String, Counter> pipeParseFailedBytesMap = new ConcurrentHashMap<>();
   private final Map<String, Timer> pipeParseFailedTimeMap = new ConcurrentHashMap<>();
   private final Map<String, Gauge> pipeParseFailedThroughputMap = new ConcurrentHashMap<>();
+  private final Map<String, Gauge> pipeParsePeakChunkMemoryMap = new ConcurrentHashMap<>();
+  private final Map<String, Gauge> pipeParsePeakPageMemoryMap = new ConcurrentHashMap<>();
+  private final Map<String, Gauge> pipeParsePeakTabletMemoryMap = new ConcurrentHashMap<>();
+  private final Map<String, Gauge> pipeParsePreallocatedMemoryMap = new ConcurrentHashMap<>();
 
   //////////////////////////// bindTo & unbindFrom (metric framework) ////////////////////////////
 
@@ -190,6 +194,34 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
             MetricLevel.IMPORTANT,
             Tag.NAME.toString(),
             pipeID));
+    pipeParsePeakChunkMemoryMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateGauge(
+            Metric.PIPE_TSFILE_PARSE_PEAK_CHUNK_MEMORY.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
+    pipeParsePeakPageMemoryMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateGauge(
+            Metric.PIPE_TSFILE_PARSE_PEAK_PAGE_MEMORY.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
+    pipeParsePeakTabletMemoryMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateGauge(
+            Metric.PIPE_TSFILE_PARSE_PEAK_TABLET_MEMORY.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
+    pipeParsePreallocatedMemoryMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateGauge(
+            Metric.PIPE_TSFILE_PARSE_PREALLOCATED_MEMORY.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
     final Set<String> exceptionTypes = pipeParseExceptionTypes.get(pipeID);
     if (exceptionTypes != null) {
       for (final String exceptionType : exceptionTypes) {
@@ -293,6 +325,26 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
         Metric.PIPE_TSFILE_PARSE_FAILED_THROUGHPUT.toString(),
         Tag.NAME.toString(),
         pipeID);
+    metricService.remove(
+        MetricType.GAUGE,
+        Metric.PIPE_TSFILE_PARSE_PEAK_CHUNK_MEMORY.toString(),
+        Tag.NAME.toString(),
+        pipeID);
+    metricService.remove(
+        MetricType.GAUGE,
+        Metric.PIPE_TSFILE_PARSE_PEAK_PAGE_MEMORY.toString(),
+        Tag.NAME.toString(),
+        pipeID);
+    metricService.remove(
+        MetricType.GAUGE,
+        Metric.PIPE_TSFILE_PARSE_PEAK_TABLET_MEMORY.toString(),
+        Tag.NAME.toString(),
+        pipeID);
+    metricService.remove(
+        MetricType.GAUGE,
+        Metric.PIPE_TSFILE_PARSE_PREALLOCATED_MEMORY.toString(),
+        Tag.NAME.toString(),
+        pipeID);
     if (exceptionTypes != null) {
       for (final String exceptionType : exceptionTypes) {
         metricService.remove(
@@ -327,6 +379,10 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
     pipeParseFailedBytesMap.remove(pipeID);
     pipeParseFailedTimeMap.remove(pipeID);
     pipeParseFailedThroughputMap.remove(pipeID);
+    pipeParsePeakChunkMemoryMap.remove(pipeID);
+    pipeParsePeakPageMemoryMap.remove(pipeID);
+    pipeParsePeakTabletMemoryMap.remove(pipeID);
+    pipeParsePreallocatedMemoryMap.remove(pipeID);
     final Set<String> exceptionTypes = pipeParseExceptionTypes.remove(pipeID);
     if (exceptionTypes != null) {
       for (final String exceptionType : exceptionTypes) {
@@ -546,6 +602,33 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
                 taskID,
                 Tag.TYPE.toString(),
                 exceptionType));
+  }
+
+  /** Records the peak memory that one parse reserved for its chunks, pages and tablets. */
+  public void recordParseMemory(
+      final String taskID,
+      final long peakChunkMemory,
+      final long peakPageMemory,
+      final long peakTabletMemory,
+      final long preallocatedMemory) {
+    if (Objects.isNull(metricService)) {
+      return;
+    }
+    final Gauge chunkGauge = pipeParsePeakChunkMemoryMap.get(taskID);
+    final Gauge pageGauge = pipeParsePeakPageMemoryMap.get(taskID);
+    final Gauge tabletGauge = pipeParsePeakTabletMemoryMap.get(taskID);
+    final Gauge preallocatedGauge = pipeParsePreallocatedMemoryMap.get(taskID);
+    if (chunkGauge == null
+        || pageGauge == null
+        || tabletGauge == null
+        || preallocatedGauge == null) {
+      LOGGER.info(DataNodePipeMessages.FAILED_TO_RECORD_PIPE_TSFILE_TO_TABLETS, taskID);
+      return;
+    }
+    chunkGauge.set(peakChunkMemory);
+    pageGauge.set(peakPageMemory);
+    tabletGauge.set(peakTabletMemory);
+    preallocatedGauge.set(preallocatedMemory);
   }
 
   //////////////////////////// singleton ////////////////////////////
