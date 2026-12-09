@@ -21,7 +21,7 @@ package org.apache.iotdb.db.queryengine.execution.fragment;
 
 import org.apache.iotdb.calc.execution.filter.TopKRuntimeFilter;
 import org.apache.iotdb.commons.client.exception.ClientManagerException;
-import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.confignode.rpc.thrift.TTableInfo;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
@@ -31,6 +31,7 @@ import org.apache.iotdb.db.protocol.client.ConfigNodeInfo;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceSchemaCache;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableId;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TreeDeviceSchemaCacheManager;
 
 import org.apache.thrift.TException;
 import org.apache.tsfile.file.metadata.IDeviceID;
@@ -55,7 +56,8 @@ public class DataNodeQueryContext {
   // Used for TreeModel, left of Pair is DataNodeSeriesScanNum, right of Pair is the last value
   // waiting to be updated
   @GuardedBy("lock")
-  private final Map<PartialPath, Pair<AtomicInteger, TimeValuePair>> uncachedPathToSeriesScanInfo;
+  private final Map<MeasurementPath, Pair<AtomicInteger, TimeValuePair>>
+      uncachedPathToSeriesScanInfo;
 
   // Used for TableModel
   // 1. Outer Map: record the info for each Table to make sure DeviceEntry is unique in the value
@@ -74,6 +76,9 @@ public class DataNodeQueryContext {
 
   private static final TableDeviceSchemaCache TABLE_DEVICE_SCHEMA_CACHE =
       TableDeviceSchemaCache.getInstance();
+
+  private static final TreeDeviceSchemaCacheManager TREE_DEVICE_SCHEMA_CACHE_MANAGER =
+      TreeDeviceSchemaCacheManager.getInstance();
 
   // Devices whose last cache is declared by this query attempt, shared by its fragment instances.
   // database is null for the tree model.
@@ -143,11 +148,11 @@ public class DataNodeQueryContext {
     }
   }
 
-  public boolean unCached(PartialPath path) {
+  public boolean unCached(MeasurementPath path) {
     return uncachedPathToSeriesScanInfo.containsKey(path);
   }
 
-  public void addUnCachePath(PartialPath path, AtomicInteger dataNodeSeriesScanNum) {
+  public void addUnCachePath(MeasurementPath path, AtomicInteger dataNodeSeriesScanNum) {
     uncachedPathToSeriesScanInfo.put(path, new Pair<>(dataNodeSeriesScanNum, null));
   }
 
@@ -183,13 +188,8 @@ public class DataNodeQueryContext {
       List<TimeValuePair> scannedValues) {
     lock(true);
     try {
-      Map<DeviceEntry, Pair<Integer, Map<String, TimeValuePair>>> deviceInfo =
-          deviceCountAndMeasurementValues.get(tableName);
       Pair<Integer, Map<String, TimeValuePair>> info =
-          deviceInfo == null ? null : deviceInfo.get(deviceEntry);
-      if (info == null) {
-        return;
-      }
+          deviceCountAndMeasurementValues.get(tableName).get(deviceEntry);
 
       Map<String, TimeValuePair> values = info.getRight();
       for (int i = 0; i < measurements.size(); i++) {
@@ -247,11 +247,51 @@ public class DataNodeQueryContext {
     }
   }
 
-  public Pair<AtomicInteger, TimeValuePair> getSeriesScanInfo(PartialPath path) {
+  /**
+   * Invalidate the last cache of the table-model devices and tree-model series whose scans were not
+   * completed by this query attempt. Such an entry may have been declared with a placeholder and
+   * then filled only by concurrent writes, so it is not guaranteed to be the device-level last
+   * value.
+   *
+   * <p>Runs once per attempt after all its fragment instances finished, so the scan counts are
+   * stable. The cost is O(devices + scanned series) of this attempt, and nothing happens in the
+   * common cases: a fully hit device or a single-region series never reaches these checks, and a
+   * fully scanned device has a zero count.
+   */
+  void invalidateLastCacheOfIncompleteScans() {
+    if (isLastCacheInvalidationStarted()) {
+      return;
+    }
+    lock.lock();
+    try {
+      deviceCountAndMeasurementValues.forEach(
+          (tableName, deviceMap) ->
+              deviceMap.forEach(
+                  (deviceEntry, info) -> {
+                    if (info.getLeft() > 0) {
+                      TABLE_DEVICE_SCHEMA_CACHE.invalidateLastCache(
+                          tableName.getDatabaseName(), deviceEntry.getDeviceID());
+                    }
+                  }));
+      // A single-region series is written back directly by the update operator, which never sets
+      // the waiting value nor decreases its count, so the null check excludes it.
+      uncachedPathToSeriesScanInfo.forEach(
+          (path, scanInfo) -> {
+            if (scanInfo.getLeft().get() > 0 && scanInfo.getRight() != null) {
+              TREE_DEVICE_SCHEMA_CACHE_MANAGER.invalidateLastCache(path);
+            }
+          });
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  public Pair<AtomicInteger, TimeValuePair> getSeriesScanInfo(MeasurementPath path) {
     return uncachedPathToSeriesScanInfo.get(path);
   }
 
-  public Map<PartialPath, Pair<AtomicInteger, TimeValuePair>> getUncachedPathToSeriesScanInfo() {
+  public Map<MeasurementPath, Pair<AtomicInteger, TimeValuePair>>
+      getUncachedPathToSeriesScanInfo() {
     return uncachedPathToSeriesScanInfo;
   }
 
