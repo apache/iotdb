@@ -20,10 +20,6 @@
 package org.apache.iotdb.db.i18n;
 
 public final class DataNodePipeMessages {
-
-  public static final String
-      LOG_FAILED_TO_COUNT_POINTS_IN_PIPE_TABLET_INSERTION_EVENT_FOR_SINK_TASK_ARG_0A849C35 =
-          "统计 Pipe Tablet 插入事件中的点数失败，Sink 任务 {}。";
   public static final String
       EXCEPTION_CANNOT_DETERMINE_TABLE_NAMES_BECAUSE_THE_NON_EMPTY_TSFILE_RESOURCE_HAS_NO_DEVICE_METADATA_6A0CBC2B =
           "非空 TsFile 资源缺少设备元数据，无法确定表名。";
@@ -1414,6 +1410,9 @@ public final class DataNodePipeMessages {
       "注销 pipe data region extractor metrics, IoTDBDataRegionExtractor({}) does not exist 失败";
   public static final String FAILED_TO_DEREGISTER_PIPE_DATA_REGION_SINK =
       "注销 pipe data region sink metrics, PipeSinkSubtask({}) does not exist 失败";
+  public static final String
+      LOG_FAILED_TO_COUNT_POINTS_IN_PIPE_TABLET_INSERTION_EVENT_FOR_SINK_TASK_ARG_0A849C35 =
+          "统计 Pipe Tablet 插入事件中的点数失败，Sink 任务 {}。";
   public static final String FAILED_TO_DEREGISTER_PIPE_REMAINING_EVENT_AND =
       "注销 pipe remaining event and time metrics, RemainingEventAndTimeOperator({}) does not "
           + "exist 失败";

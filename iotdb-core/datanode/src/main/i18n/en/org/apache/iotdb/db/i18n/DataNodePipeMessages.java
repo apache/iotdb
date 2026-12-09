@@ -20,10 +20,6 @@
 package org.apache.iotdb.db.i18n;
 
 public final class DataNodePipeMessages {
-
-  public static final String
-      LOG_FAILED_TO_COUNT_POINTS_IN_PIPE_TABLET_INSERTION_EVENT_FOR_SINK_TASK_ARG_0A849C35 =
-          "Failed to count points in Pipe tablet insertion event for sink task {}.";
   public static final String
       EXCEPTION_CANNOT_DETERMINE_TABLE_NAMES_BECAUSE_THE_NON_EMPTY_TSFILE_RESOURCE_HAS_NO_DEVICE_METADATA_6A0CBC2B =
           "Cannot determine table names because the non-empty TsFile resource has no device metadata.";
@@ -1509,6 +1505,9 @@ public final class DataNodePipeMessages {
           + "does not exist";
   public static final String FAILED_TO_DEREGISTER_PIPE_DATA_REGION_SINK =
       "Failed to deregister pipe data region sink metrics, PipeSinkSubtask({}) does not exist";
+  public static final String
+      LOG_FAILED_TO_COUNT_POINTS_IN_PIPE_TABLET_INSERTION_EVENT_FOR_SINK_TASK_ARG_0A849C35 =
+          "Failed to count points in Pipe tablet insertion event for sink task {}.";
   public static final String FAILED_TO_DEREGISTER_PIPE_REMAINING_EVENT_AND =
       "Failed to deregister pipe remaining event and time metrics, "
           + "RemainingEventAndTimeOperator({}) does not exist";
