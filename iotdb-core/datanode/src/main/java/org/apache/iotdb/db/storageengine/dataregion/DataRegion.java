@@ -4420,10 +4420,12 @@ public class DataRegion implements IDataRegionForQuery {
   // TODO please consider concurrency with read and insert method.
   private void closeUnsealedTsFileProcessorCallBack(TsFileProcessor tsFileProcessor)
       throws TsFileProcessorException {
+    boolean keepTsFileForWalRecovery = tsFileProcessor.shouldKeepTsFileForWalRecovery();
     boolean isEmptyFile =
-        tsFileProcessor.isEmpty() || tsFileProcessor.getTsFileResource().isEmpty();
+        !keepTsFileForWalRecovery
+            && (tsFileProcessor.isEmpty() || tsFileProcessor.getTsFileResource().isEmpty());
     boolean isValidateTsFileFailed = false;
-    if (!isEmptyFile) {
+    if (!isEmptyFile && !keepTsFileForWalRecovery) {
       isValidateTsFileFailed =
           !TsFileValidator.getInstance().validateTsFile(tsFileProcessor.getTsFileResource());
     }
@@ -4432,6 +4434,9 @@ public class DataRegion implements IDataRegionForQuery {
       tsFileProcessor.closeWithoutSettingResourceStatus();
       if (isEmptyFile) {
         tsFileProcessor.getTsFileResource().remove();
+      } else if (keepTsFileForWalRecovery) {
+        // WAL recovery needs the original .tsfile path and an absent resource file to reopen it.
+        tsFileManager.remove(tsFileProcessor.getTsFileResource(), tsFileProcessor.isSequence());
       } else if (isValidateTsFileFailed) {
         String tsFilePath = tsFileProcessor.getTsFileResource().getTsFile().getAbsolutePath();
         renameAndHandleError(tsFilePath, tsFilePath + BROKEN_SUFFIX);
