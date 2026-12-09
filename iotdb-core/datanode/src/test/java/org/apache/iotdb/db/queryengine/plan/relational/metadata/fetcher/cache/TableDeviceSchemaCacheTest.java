@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache;
 
+import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
 import org.apache.iotdb.commons.schema.filter.impl.DeviceFilterUtil;
 import org.apache.iotdb.commons.schema.filter.impl.singlechild.TagFilter;
@@ -461,6 +462,46 @@ public class TableDeviceSchemaCacheTest {
 
     cache.invalidateAll();
     Assert.assertEquals(0, cache.getMemoryUsage());
+  }
+
+  @Test
+  public void testDeleteRevokesColdAttributeFetches() {
+    String[] prefix = {"root", database1, table1};
+    List<PartialPath> exact =
+        List.of(new PartialPath(new String[] {"root", database1, table1, "a", "rack-1", "z"}));
+    List<PartialPath> wildcard =
+        DeviceFilterUtil.convertToDevicePattern(
+            prefix,
+            3,
+            List.of(List.of(new TagFilter(new LikeFilter("rack-%", Optional.empty()), 1))),
+            true);
+    List<PartialPath> allTags =
+        DeviceFilterUtil.convertToDevicePattern(prefix, 3, List.of(List.of()), true);
+    assertDeleteRevokesColdAttributeFetches(exact, false);
+    assertDeleteRevokesColdAttributeFetches(wildcard, false);
+    assertDeleteRevokesColdAttributeFetches(allTags, true);
+    assertDeleteRevokesColdAttributeFetches(List.of(), true);
+  }
+
+  private static void assertDeleteRevokesColdAttributeFetches(
+      List<PartialPath> patterns, boolean deletesAll) {
+    IDeviceID deleted = convertTagValuesToDeviceID(table1, new String[] {"a", "rack-1", "z"});
+    IDeviceID kept = convertTagValuesToDeviceID(table1, new String[] {"b", "plain", "z"});
+    TableDeviceSchemaCache cache = TableDeviceSchemaCache.createForTest(100_000L);
+    TsTable table = DataNodeTableCache.getInstance().getTable(database1, table1);
+    TsTable otherTable = DataNodeTableCache.getInstance().getTable(database2, table1);
+    try (TableDeviceSchemaCache.AttributeFetch old =
+            cache.beginAttributeFetch(database1, table, List.of(deleted, kept), null);
+        TableDeviceSchemaCache.AttributeFetch other =
+            cache.beginAttributeFetch(database2, otherTable, List.of(deleted), null)) {
+      cache.invalidate(database1, table1, patterns);
+      old.cacheAttributes(deleted, Map.of());
+      old.cacheAttributes(kept, Map.of());
+      other.cacheAttributes(deleted, Map.of());
+      Assert.assertNull(cache.getDeviceAttribute(database1, deleted));
+      Assert.assertEquals(deletesAll, cache.getDeviceAttribute(database1, kept) == null);
+      Assert.assertNotNull(cache.getDeviceAttribute(database2, deleted));
+    }
   }
 
   @Test

@@ -230,7 +230,14 @@ public class TableDeviceSchemaCache {
 
   public AttributeFetch beginAttributeFetch(
       String database, TsTable table, List<IDeviceID> devices, Set<String> columns) {
-    return new AttributeFetch(database, table, devices, columns);
+    // Register before reading the devices, ordered with pattern-based deletion under the write
+    // lock.
+    readWriteLock.readLock().lock();
+    try {
+      return new AttributeFetch(database, table, devices, columns);
+    } finally {
+      readWriteLock.readLock().unlock();
+    }
   }
 
   // The input deviceId shall have its tailing nulls trimmed
@@ -896,7 +903,7 @@ public class TableDeviceSchemaCache {
     try {
       final TableId firstKey = new TableId(database, tableName);
       if (patterns.isEmpty() || patterns.get(0).getNodeLength() == FIRST_TAG_NODE_INDEX) {
-        dualKeyCache.invalidate(firstKey);
+        invalidateAllTableDevices(firstKey);
         return;
       }
 
@@ -906,6 +913,7 @@ public class TableDeviceSchemaCache {
           final IDeviceID deviceId =
               IDeviceID.Factory.DEFAULT_FACTORY.create(
                   Arrays.copyOfRange(pattern.getNodes(), 2, pattern.getNodeLength()));
+          pendingFetches.remove(new AttributeKey(database, deviceId));
           dualKeyCache.invalidate(firstKey, deviceId);
           continue;
         }
@@ -916,15 +924,14 @@ public class TableDeviceSchemaCache {
                 .filter(i -> !path.isUnconstrainedWildcard(i))
                 .toArray();
         if (constrainedNodes.length == 0) {
-          dualKeyCache.invalidate(firstKey);
+          invalidateAllTableDevices(firstKey);
           return;
         }
         matchers.add(deviceId -> matchesDeviceTags(path, constrainedNodes, deviceId));
       }
 
       if (!matchers.isEmpty()) {
-        dualKeyCache.invalidate(
-            firstKey,
+        final Predicate<IDeviceID> matches =
             deviceId -> {
               for (final Predicate<IDeviceID> matcher : matchers) {
                 if (matcher.test(deviceId)) {
@@ -932,11 +939,29 @@ public class TableDeviceSchemaCache {
                 }
               }
               return false;
-            });
+            };
+        invalidatePendingFetches(firstKey, matches);
+        dualKeyCache.invalidate(firstKey, matches);
       }
     } finally {
       readWriteLock.writeLock().unlock();
     }
+  }
+
+  private void invalidateAllTableDevices(TableId table) {
+    invalidatePendingFetches(table, device -> true);
+    dualKeyCache.invalidate(table);
+  }
+
+  private void invalidatePendingFetches(TableId table, Predicate<IDeviceID> matches) {
+    // A device can have an in-flight read before its first cache entry exists.
+    pendingFetches
+        .keySet()
+        .removeIf(
+            key ->
+                table.belongTo(key.database())
+                    && table.getTableName().equals(key.deviceId().getTableName())
+                    && matches.test(key.deviceId()));
   }
 
   private static boolean matchesDeviceTags(
