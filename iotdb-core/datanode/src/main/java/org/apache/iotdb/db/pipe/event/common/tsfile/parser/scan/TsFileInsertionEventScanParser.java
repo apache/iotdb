@@ -795,9 +795,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
             ++parseSubsetCount;
             parseMaxSubsetColumns = Math.max(parseMaxSubsetColumns, 1);
             parseMaxSubsetChunkMemory =
-                Math.max(
-                    parseMaxSubsetChunkMemory,
-                    PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk));
+                Math.max(parseMaxSubsetChunkMemory, chunk.getData().remaining());
             return;
           }
         case MetaMarker.VALUE_CHUNK_HEADER:
