@@ -22,6 +22,7 @@ package org.apache.iotdb.db.pipe.sink.protocol.thrift.async.handler;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
+import org.apache.iotdb.commons.pipe.sink.limiter.PipeEndPointRateLimiter;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.PipeInsertionEvent;
 import org.apache.iotdb.db.pipe.sink.protocol.thrift.async.IoTDBDataRegionAsyncSink;
@@ -55,6 +56,10 @@ public abstract class PipeTransferTabletInsertionEventHandler extends PipeTransf
   public void transfer(final AsyncPipeDataTransferServiceClient client) throws TException {
     sink.rateLimitIfNeeded(
         event.getPipeName(), event.getCreationTime(), client.getEndPoint(), req.getBody().length);
+    if (!PipeEndPointRateLimiter.isPipeAlive(event.getPipeName(), event.getCreationTime())) {
+      discardBeforeTransfer(client);
+      return;
+    }
 
     tryTransfer(client, req);
   }

@@ -205,6 +205,22 @@ public abstract class PipeTransferTrackableHandler
     this.client = null;
   }
 
+  public synchronized void discardBeforeTransfer(final AsyncPipeDataTransferServiceClient client) {
+    if (!terminal.compareAndSet(false, true)) {
+      return;
+    }
+
+    try {
+      clearEventsReferenceCount();
+    } finally {
+      try {
+        returnClientToPool(client);
+      } finally {
+        sink.eliminateHandler(this, false);
+      }
+    }
+  }
+
   /**
    * @return {@code true} if all transmissions corresponding to the handler have been completed,
    *     {@code false} otherwise

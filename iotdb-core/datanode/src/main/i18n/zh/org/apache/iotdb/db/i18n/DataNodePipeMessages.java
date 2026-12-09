@@ -20,6 +20,10 @@
 package org.apache.iotdb.db.i18n;
 
 public final class DataNodePipeMessages {
+
+  public static final String
+      LOG_FAILED_TO_DISCARD_RECEIVER_RUNTIME_SESSIONS_OF_PIPE_ARG_IN_CONNECTOR_SUBTASK_ARG_7C172003 =
+          "清理 Pipe {} 在 Connector 子任务 {} 中的接收端运行时会话失败。";
   public static final String
       EXCEPTION_CANNOT_DETERMINE_TABLE_NAMES_BECAUSE_THE_NON_EMPTY_TSFILE_RESOURCE_HAS_NO_DEVICE_METADATA_6A0CBC2B =
           "非空 TsFile 资源缺少设备元数据，无法确定表名。";
@@ -304,7 +308,7 @@ public final class DataNodePipeMessages {
   public static final String PIPE_SINK_SUBTASK_CLOSE_OPERATION_STILL_RUNNING = "仍在运行";
   public static final String
       PIPE_SINK_SUBTASK_CLOSE_OPERATION_WILL_RUN_AFTER_CURRENT_CONNECTOR_OPERATION =
-          "将在当前 connector 操作完成后运行";
+          "将在当前 connector 操作完成后运行，或等到清理线程可用时运行";
   public static final String PIPE_SINK_SUBTASK_CLOSE_TIMED_OUT =
       "关闭 pipe connector 子任务超时 {} ms：{}。继续丢弃该子任务。关闭操作{}。";
   public static final String PIPE_SINK_SUBTASK_DELAYED_TO_AVOID_FREQUENT_HANDSHAKES =

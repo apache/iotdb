@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.pipe.sink.protocol.thrift.async.handler;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.receiver.PipeReceiverStatusHandler;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
@@ -69,6 +70,30 @@ public class PipeTransferTsFileHandlerCleanupTest {
 
     Mockito.verify(reader, Mockito.atLeastOnce()).close();
     Assert.assertFalse(file.exists());
+  }
+
+  @Test
+  public void testDiscardBeforeTransferCleansGeneratedFileAndReturnsClient() throws Exception {
+    final File file = Files.createTempFile("pipe-transfer-discard", ".tsfile").toFile();
+    final EnrichedEvent event = Mockito.mock(EnrichedEvent.class);
+    final IoTDBDataRegionAsyncSink sink = new IoTDBDataRegionAsyncSink();
+    final AsyncPipeDataTransferServiceClient client =
+        Mockito.mock(AsyncPipeDataTransferServiceClient.class);
+    final PipeTransferTsFileHandler handler = createHandler(file, event, sink);
+
+    try {
+      handler.discardBeforeTransfer(client);
+
+      Assert.assertFalse(file.exists());
+      Assert.assertFalse(sink.hasPendingHandlers());
+      Mockito.verify(event).clearReferenceCount(PipeTransferTsFileHandler.class.getName());
+      Mockito.verify(client).setShouldReturnSelf(true);
+      Mockito.verify(client).returnSelf(org.mockito.ArgumentMatchers.any());
+    } finally {
+      if (file.exists()) {
+        Assert.assertTrue(file.delete());
+      }
+    }
   }
 
   @Test
@@ -191,8 +216,14 @@ public class PipeTransferTsFileHandlerCleanupTest {
 
   private PipeTransferTsFileHandler createHandler(final File file, final EnrichedEvent event)
       throws Exception {
+    return createHandler(file, event, Mockito.mock(IoTDBDataRegionAsyncSink.class));
+  }
+
+  private PipeTransferTsFileHandler createHandler(
+      final File file, final EnrichedEvent event, final IoTDBDataRegionAsyncSink sink)
+      throws Exception {
     return new PipeTransferTsFileHandler(
-        Mockito.mock(IoTDBDataRegionAsyncSink.class),
+        sink,
         Collections.emptyMap(),
         Collections.singletonList(event),
         new AtomicInteger(1),

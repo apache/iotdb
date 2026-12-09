@@ -20,6 +20,10 @@
 package org.apache.iotdb.db.i18n;
 
 public final class DataNodePipeMessages {
+
+  public static final String
+      LOG_FAILED_TO_DISCARD_RECEIVER_RUNTIME_SESSIONS_OF_PIPE_ARG_IN_CONNECTOR_SUBTASK_ARG_7C172003 =
+          "Failed to discard receiver runtime sessions of pipe {} in connector subtask {}.";
   public static final String
       EXCEPTION_CANNOT_DETERMINE_TABLE_NAMES_BECAUSE_THE_NON_EMPTY_TSFILE_RESOURCE_HAS_NO_DEVICE_METADATA_6A0CBC2B =
           "Cannot determine table names because the non-empty TsFile resource has no device metadata.";
@@ -320,7 +324,7 @@ public final class DataNodePipeMessages {
       "is still running";
   public static final String
       PIPE_SINK_SUBTASK_CLOSE_OPERATION_WILL_RUN_AFTER_CURRENT_CONNECTOR_OPERATION =
-          "will run after the current connector operation finishes";
+          "will run after the current connector operation finishes or when a cleanup thread becomes available";
   public static final String PIPE_SINK_SUBTASK_CLOSE_TIMED_OUT =
       "Timed out after {} ms when closing pipe connector subtask {}. Continue dropping it. "
           + "The close operation {}.";
