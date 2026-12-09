@@ -217,6 +217,53 @@ public class ChunkDirectTabletReaderDeleteIntervalTest {
     }
   }
 
+  @Test
+  public void testFullyDeletedValuePageIsCountedAsParsedAndNotExpected() throws Exception {
+    final File file =
+        new File(
+            Files.createTempDirectory("table-chunk-delete-intervals").toFile(), "delete.tsfile");
+    writeTableModelTsFile(file);
+
+    try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getAbsolutePath())) {
+      final IDeviceID deviceID = reader.getAllDevices().get(0);
+      final AbstractAlignedChunkMetadata alignedChunkMetadata =
+          reader.getAlignedChunkMetadata(deviceID, false).get(0);
+      final Chunk timeChunk =
+          withDeleteIntervals(
+              reader.readMemChunk((ChunkMetadata) alignedChunkMetadata.getTimeChunkMetadata()),
+              null);
+      final IChunkMetadata valueMetadata = alignedChunkMetadata.getValueChunkMetadataList().get(0);
+      final Chunk valueChunk =
+          withDeleteIntervals(
+              reader.readMemChunk((ChunkMetadata) valueMetadata),
+              Collections.singletonList(new TimeRange(0, ROW_COUNT - 1)));
+
+      try (final ChunkDirectTabletReader directReader =
+          new ChunkDirectTabletReader(
+              timeChunk,
+              Collections.singletonList(valueChunk),
+              Collections.singletonList(TSDataType.INT64),
+              0,
+              Long.MIN_VALUE,
+              Long.MAX_VALUE,
+              false,
+              null,
+              null,
+              KEEP_ALL_NULL_ROWS,
+              true)) {
+        long parsed = 0;
+        long expected = 0;
+        while (directReader.loadNextPage()) {
+          parsed += directReader.parsedCounts()[0];
+          expected += directReader.expectedCounts()[0];
+        }
+        // The skipped page is still parsed work, but none of its cells is expected to be inserted.
+        Assert.assertEquals(ROW_COUNT, parsed);
+        Assert.assertEquals(0, expected);
+      }
+    }
+  }
+
   private static Tablet readSingleColumn(
       final Chunk timeChunk,
       final Chunk valueChunk,

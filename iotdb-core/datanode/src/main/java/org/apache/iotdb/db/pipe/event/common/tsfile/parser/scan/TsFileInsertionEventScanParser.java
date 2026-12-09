@@ -45,6 +45,7 @@ import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.ChunkDire
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.SeriesChunkDirectTabletReader;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.TabletPageReader;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
+import org.apache.iotdb.db.storageengine.load.converter.LoadTsFileDataTypeConverter;
 import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 import org.apache.iotdb.pipe.api.exception.PipeException;
@@ -112,8 +113,8 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private TabletPageReader reader;
   private boolean pageMemoryReserved;
   private Tablet pendingTabletAfterMemoryPressure;
-  private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForBatchData;
-  private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForChunk;
+  private TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForBatchData;
+  private TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForChunk;
   private TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForTsFileInput;
 
   private IDeviceID currentDevice;
@@ -212,15 +213,14 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     this.trackPointCounts = scanOptions.trackPointCounts();
     this.startTime = scanOptions.startTime();
     this.endTime = scanOptions.endTime();
-    this.allocatedMemoryBlockForBatchData =
-        allocateTabletMemory(
-            TsFileInsertionEventScanParser.class.getSimpleName() + "#batchData", 0);
-    this.allocatedMemoryBlockForChunk =
-        allocateWithPreAllocationFallback(
-            TsFileInsertionEventScanParser.class.getSimpleName() + "#chunk",
-            tsFileParserPreAllocatedMemorySizeInBytes);
-
     try {
+      this.allocatedMemoryBlockForBatchData =
+          allocateTabletMemory(
+              TsFileInsertionEventScanParser.class.getSimpleName() + "#batchData", 0);
+      this.allocatedMemoryBlockForChunk =
+          allocateWithPreAllocationFallback(
+              TsFileInsertionEventScanParser.class.getSimpleName() + "#chunk",
+              tsFileParserPreAllocatedMemorySizeInBytes);
       currentModifications =
           parserOptions.isWithMod()
               ? ModsOperationUtil.loadModificationsFromTsFile(parserContext.tsFile())
@@ -588,7 +588,9 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
     final Exception exception = deferredException;
     deferredException = null;
-    recordParseFailure(exception);
+    if (!LoadTsFileDataTypeConverter.isMemoryPressureException(exception)) {
+      recordParseFailure(exception);
+    }
     throw new PipeException(
         DataNodePipeMessages.EXCEPTION_FAILED_TO_PREPARE_NEXT_TABLET_INSERTION_EVENT_70A57827,
         exception);
@@ -743,11 +745,10 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
             final long currentChunkHeaderOffset = tsFileSequenceReader.position() - 1;
             chunkHeader = tsFileSequenceReader.readChunkHeader(marker);
 
-            if (filterChunk(currentChunkHeaderOffset, chunkHeader, false, marker)) {
-              break;
-            }
-
             try {
+              if (filterChunk(currentChunkHeaderOffset, chunkHeader, false, marker)) {
+                break;
+              }
               if (chunkHeader.getDataSize()
                   > allocatedMemoryBlockForChunk.getMemoryUsageInBytes()) {
                 allocatedMemoryBlockForChunk.forceResize(chunkHeader.getDataSize());

@@ -271,6 +271,10 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
                       return false;
                     }
 
+                    // Charge the current tablet while the lookahead builds the next one, so the
+                    // two tablets that are live during the lookahead are both accounted.
+                    tabletIterator.setBufferedTabletMemorySize(
+                        PipeMemoryWeightUtil.calculateTabletSizeInBytes(currentTablet));
                     nextEvent =
                         buildTabletInsertionEvent(currentTablet, !prepareNextNonEmptyTablet());
                     currentTablet = null;

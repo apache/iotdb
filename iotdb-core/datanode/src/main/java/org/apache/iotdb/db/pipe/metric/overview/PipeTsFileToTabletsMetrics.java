@@ -636,8 +636,10 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
    * Records one parser failure by its exception type, so that the number of failures and the
    * distribution of their causes are visible per pipe.
    */
-  public void recordParseException(final String taskID, final String exceptionType) {
-    if (Objects.isNull(metricService)) {
+  public synchronized void recordParseException(final String taskID, final String exceptionType) {
+    // The type counter is created lazily, so it must not race with deregister/unbind. Holding the
+    // lock and checking the registration keeps a counter from being created after the pipe is gone.
+    if (Objects.isNull(metricService) || !pipe.contains(taskID)) {
       return;
     }
     final Counter total = pipeParseExceptionCountMap.get(taskID);

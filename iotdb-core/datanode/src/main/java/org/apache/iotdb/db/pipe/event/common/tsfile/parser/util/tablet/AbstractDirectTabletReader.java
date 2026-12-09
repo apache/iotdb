@@ -128,6 +128,14 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
 
   /** Intersects the page with {@code [startTime, endTime]}; its times are sorted. */
   protected final boolean clipPageToRange() {
+    if (pageRowCount <= 0) {
+      return false;
+    }
+    if (times[0] >= startTime && times[pageRowCount - 1] <= endTime) {
+      cursor = 0;
+      endRow = pageRowCount;
+      return true;
+    }
     final int from = TimeRangeSet.lowerBound(times, 0, pageRowCount, startTime);
     final int to = TimeRangeSet.upperBound(times, from, pageRowCount, endTime);
     if (from >= to) {

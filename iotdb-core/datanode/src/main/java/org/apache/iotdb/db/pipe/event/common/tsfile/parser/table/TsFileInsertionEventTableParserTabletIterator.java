@@ -713,9 +713,9 @@ public class TsFileInsertionEventTableParserTabletIterator
       currentChunkMetadata = null;
     }
 
-    if (!hasSelectedField && offset < fieldSchemaList.size()) {
-      // The subset was left before every field was visited, so the rest of the chunk group is
-      // parsed by the next attempt instead of building a reader without fields
+    if (!hasSelectedField && (initialOffset > 0 || offset < fieldSchemaList.size())) {
+      // The subset has no surviving field. A later subset must not emit the tag-only rows again;
+      // only the first subset of a chunk group that has no field at all does that.
       this.directReader = null;
       return;
     }

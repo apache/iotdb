@@ -89,6 +89,11 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
 
         if (!PageIo.isPageInRange(pageHeader, startTime, endTime)
             || PageIo.isPageDeleted(pageHeader, deletions)) {
+          if (trackPointCounts
+              && PageIo.isPageDeleted(pageHeader, deletions)
+              && PageIo.isPageFullyInsideRange(pageHeader, startTime, endTime)) {
+            recordSkippedDeletedFieldCount(0, PageIo.expectedRows(pageHeader));
+          }
           PageIo.skipBody(pageHeader, buffer);
           clearPage();
           continue;

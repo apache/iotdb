@@ -156,6 +156,11 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
         readValuePageHeaders();
 
         if (!isTimePageNeeded(timePageHeader)) {
+          if (trackPointCounts
+              && PageIo.isPageFullyInsideRange(timePageHeader, startTime, endTime)
+              && PageIo.isPageDeleted(timePageHeader, timeDeletions)) {
+            recordSkippedTimeDeletedPageCounts();
+          }
           skipPageData(timePageHeader);
           clearPage();
           continue;
@@ -200,6 +205,10 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
             continue;
           }
           if (PageIo.isPageDeleted(valuePageHeader, valueDeletions[i])) {
+            if (trackPointCounts
+                && PageIo.isPageFullyInsideRange(valuePageHeader, startTime, endTime)) {
+              recordSkippedDeletedFieldCount(i, PageIo.expectedRows(valuePageHeader));
+            }
             PageIo.skipBody(valuePageHeader, valueChunk.getData());
             state.setEmpty();
             continue;
@@ -462,6 +471,15 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
       marks.markRange(dest, length);
       if (binaries != null) {
         Arrays.fill(binaries, dest, dest + length, Binary.EMPTY_VALUE);
+      }
+    }
+  }
+
+  private void recordSkippedTimeDeletedPageCounts() {
+    for (int i = 0; i < fieldCount; ++i) {
+      final PageHeader valuePageHeader = valuePageHeaders[i];
+      if (valuePageHeader != null && valuePageHeader.getUncompressedSize() > 0) {
+        recordSkippedDeletedFieldCount(i, PageIo.expectedRows(valuePageHeader));
       }
     }
   }
