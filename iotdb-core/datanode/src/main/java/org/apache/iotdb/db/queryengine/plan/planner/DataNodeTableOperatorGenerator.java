@@ -667,9 +667,11 @@ public class DataNodeTableOperatorGenerator
                 builder.withPushLimitToEachDevice(node.isPushLimitToEachDevice());
               }
 
-              // In the case of single column, both offset and limit are pushed down to the
-              // SeriesScanOperator
-              if (!isSingleColumn && canPushDownLimitToAllSeriesScanOptions) {
+              // OFFSET is applied after the full outer time join. With no LIMIT, each
+              // series must remain unbounded.
+              if (!isSingleColumn
+                  && canPushDownLimitToAllSeriesScanOptions
+                  && node.getPushDownLimit() > 0) {
                 builder.withPushDownLimit(node.getPushDownLimit() + node.getPushDownOffset());
               }
               if (isSingleColumn
