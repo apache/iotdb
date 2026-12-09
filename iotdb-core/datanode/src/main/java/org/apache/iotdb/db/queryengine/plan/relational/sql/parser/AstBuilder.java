@@ -227,6 +227,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowConfiguration
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateDatabase;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateFunction;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipe;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipePlugin;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTopic;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentDatabase;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentSqlDialect;
@@ -1152,13 +1153,19 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
   }
 
   @Override
+  public Node visitShowCreatePipePluginStatement(
+      RelationalSqlParser.ShowCreatePipePluginStatementContext ctx) {
+    return new ShowCreatePipePlugin(((Identifier) visit(ctx.pluginName)).getValue());
+  }
+
+  @Override
   public Node visitCreatePipePluginStatement(
       RelationalSqlParser.CreatePipePluginStatementContext ctx) {
     final String pluginName = ((Identifier) visit(ctx.identifier())).getValue();
     final boolean hasIfNotExistsCondition =
         ctx.IF() != null && ctx.NOT() != null && ctx.EXISTS() != null;
     final String className = ((StringLiteral) visit(ctx.className)).getValue();
-    final String uriString = parseAndValidateURI(ctx.uriClause());
+    final String uriString = ctx.uriClause() == null ? null : parseAndValidateURI(ctx.uriClause());
     return new CreatePipePlugin(pluginName, hasIfNotExistsCondition, className, uriString);
   }
 

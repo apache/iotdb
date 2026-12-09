@@ -155,6 +155,8 @@ public interface IConfigTaskExecutor {
   SettableFuture<ConfigTaskResult> showPipePlugins(
       ShowPipePluginsStatement showPipePluginsStatement);
 
+  SettableFuture<ConfigTaskResult> showCreatePipePlugin(String pluginName, Model model);
+
   SettableFuture<ConfigTaskResult> setTTL(SetTTLStatement setTTLStatement, String taskName);
 
   SettableFuture<ConfigTaskResult> merge(boolean onCluster);

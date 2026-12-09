@@ -22,6 +22,13 @@ package org.apache.iotdb.db.i18n;
 public final class DataNodeQueryMessages {
 
   public static final String
+      EXCEPTION_NO_EXTERNAL_PIPE_PLUGIN_NAMED_ARG_IS_VISIBLE_IN_THE_CURRENT_SQL_DIALECT_18B83801 =
+          "No external pipe plugin named %s is visible in the current SQL dialect";
+  public static final String
+      EXCEPTION_FAILED_TO_READ_THE_PIPE_PLUGIN_JAR_AT_ARG_AC8E571A =
+          "Failed to read the pipe plugin JAR at %s";
+
+  public static final String
       EXCEPTION_FAILED_TO_SHOW_CREATE_FUNCTION_ARG_THE_FUNCTION_DOES_NOT_EXIST_6E9A8A0B =
           "Failed to show create function %s, the function does not exist.";
   public static final String

@@ -107,6 +107,7 @@ statement
     | showPipesStatement
     | showReceiversStatement
     | showCreatePipeStatement
+    | showCreatePipePluginStatement
     | createPipePluginStatement
     | dropPipePluginStatement
     | showPipePluginsStatement
@@ -546,8 +547,12 @@ showCreatePipeStatement
     : SHOW CREATE PIPE pipeName=identifier
     ;
 
+showCreatePipePluginStatement
+    : SHOW CREATE PIPEPLUGIN pluginName=identifier
+    ;
+
 createPipePluginStatement
-    : CREATE PIPEPLUGIN (IF NOT EXISTS)? pluginName=identifier AS className=string uriClause
+    : CREATE PIPEPLUGIN (IF NOT EXISTS)? pluginName=identifier AS className=string uriClause?
     ;
 
 dropPipePluginStatement

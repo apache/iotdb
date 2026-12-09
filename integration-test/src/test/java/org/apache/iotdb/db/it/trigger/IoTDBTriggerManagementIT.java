@@ -615,4 +615,35 @@ public class IoTDBTriggerManagementIT {
       assertTrue(e.getMessage().contains("has not been created"));
     }
   }
+
+  @Test
+  public void testShowCreateTrigger() {
+    final String triggerName = "showCreateTriggerManagement";
+    try (Connection connection =
+            EnvFactory.getEnv().getConnection(EnvFactory.getEnv().getDataNodeWrapper(0));
+        Statement statement = connection.createStatement()) {
+      try {
+        statement.execute(
+            String.format(
+                "CREATE STATELESS TRIGGER %s BEFORE INSERT ON root.test.stateless.a AS '%s' USING URI '%s'",
+                triggerName,
+                TRIGGER_FILE_TIMES_COUNTER,
+                TRIGGER_JAR_PREFIX + "TriggerFireTimesCounter.jar"));
+
+        try (ResultSet resultSet = statement.executeQuery("SHOW CREATE TRIGGER " + triggerName)) {
+          assertTrue(resultSet.next());
+          assertEquals(triggerName, resultSet.getString(1));
+          final String createSQL = resultSet.getString(2);
+          assertTrue(createSQL, createSQL.startsWith("CREATE STATELESS TRIGGER"));
+          assertTrue(createSQL, createSQL.contains(TRIGGER_FILE_TIMES_COUNTER));
+          assertTrue(createSQL, createSQL.contains("USING URI"));
+          assertFalse(resultSet.next());
+        }
+      } finally {
+        dropTriggerQuietly(statement, triggerName);
+      }
+    } catch (Exception e) {
+      fail(e.getMessage());
+    }
+  }
 }

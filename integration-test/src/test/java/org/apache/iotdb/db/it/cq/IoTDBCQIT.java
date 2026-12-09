@@ -524,6 +524,15 @@ public class IoTDBCQIT {
         assertEquals(cqIds.length, cnt);
       }
 
+      for (int i = 0; i < cqIds.length; i++) {
+        try (ResultSet resultSet = statement.executeQuery("SHOW CREATE CQ " + cqIds[i])) {
+          assertTrue(resultSet.next());
+          assertEquals(cqIds[i], resultSet.getString(1));
+          assertEquals(cqSQLs[i], resultSet.getString(2));
+          assertFalse(resultSet.next());
+        }
+      }
+
       for (String cqId : cqIds) {
         statement.execute(String.format("DROP CQ %s;", cqId));
       }

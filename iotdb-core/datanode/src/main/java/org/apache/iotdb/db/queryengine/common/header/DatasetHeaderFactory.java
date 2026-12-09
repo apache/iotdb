@@ -288,6 +288,10 @@ public class DatasetHeaderFactory {
     return new DatasetHeader(ColumnHeaderConstant.showCreateTriggerColumnHeaders, true);
   }
 
+  public static DatasetHeader getShowCreatePipePluginColumnHeader() {
+    return new DatasetHeader(ColumnHeaderConstant.showCreatePipePluginColumnHeaders, true);
+  }
+
   public static DatasetHeader getShowCreateContinuousQueryColumnHeader() {
     return new DatasetHeader(ColumnHeaderConstant.showCreateContinuousQueryColumnHeaders, true);
   }

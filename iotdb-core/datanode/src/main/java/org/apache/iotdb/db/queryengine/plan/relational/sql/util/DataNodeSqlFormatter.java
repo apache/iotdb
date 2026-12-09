@@ -67,6 +67,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowClusterId;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateDatabase;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateFunction;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipe;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipePlugin;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTopic;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentDatabase;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentSqlDialect;
@@ -760,6 +761,14 @@ public final class DataNodeSqlFormatter extends CommonQuerySqlFormatter
   }
 
   @Override
+  public Void visitShowCreatePipePlugin(ShowCreatePipePlugin node, Integer context) {
+    builder
+        .append("SHOW CREATE PIPEPLUGIN ")
+        .append(ShowCreateTableTask.getIdentifier(node.getPluginName()));
+    return null;
+  }
+
+  @Override
   public Void visitCreatePipePlugin(CreatePipePlugin node, Integer context) {
     builder.append("CREATE PIPEPLUGIN ");
     if (node.hasIfNotExistsCondition()) {
@@ -772,9 +781,11 @@ public final class DataNodeSqlFormatter extends CommonQuerySqlFormatter
     builder.append(node.getClassName());
     builder.append("\"\n");
 
-    builder.append("USING URI \"");
-    builder.append(node.getUriString());
-    builder.append("\"");
+    if (node.getUriString() != null) {
+      builder.append("USING URI \"");
+      builder.append(node.getUriString());
+      builder.append("\"");
+    }
 
     return null;
   }

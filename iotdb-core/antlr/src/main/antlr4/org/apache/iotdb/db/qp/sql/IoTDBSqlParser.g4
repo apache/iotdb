@@ -57,7 +57,7 @@ ddlStatement
     // Pipe Task
     | createPipe | alterPipe | dropPipe | startPipe | stopPipe | showPipeMemory | showPipes | showReceivers
     // Pipe Plugin
-    | createPipePlugin | dropPipePlugin | showPipePlugins
+    | createPipePlugin | dropPipePlugin | showPipePlugins | showCreatePipePlugin
     // Subscription
     | createTopic | alterTopic | dropTopic | showTopics | showSubscriptions | dropSubscription
     // CQ
@@ -725,7 +725,7 @@ showReceivers
 
 // Pipe Plugin =========================================================================================
 createPipePlugin
-    : CREATE PIPEPLUGIN (IF NOT EXISTS)? pluginName=identifier AS className=STRING_LITERAL uriClause
+    : CREATE PIPEPLUGIN (IF NOT EXISTS)? pluginName=identifier AS className=STRING_LITERAL uriClause?
     ;
 
 dropPipePlugin
@@ -734,6 +734,10 @@ dropPipePlugin
 
 showPipePlugins
     : SHOW PIPEPLUGINS
+    ;
+
+showCreatePipePlugin
+    : SHOW CREATE PIPEPLUGIN pluginName=identifier
     ;
 
 

@@ -209,6 +209,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipePl
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.DropPipePluginStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.DropPipeStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePipePluginStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipeMemoryStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipePluginsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipesStatement;
@@ -1202,7 +1203,7 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
         parseIdentifier(ctx.pluginName.getText()),
         ctx.IF() != null && ctx.NOT() != null && ctx.EXISTS() != null,
         parseStringLiteral(ctx.className.getText()),
-        parseAndValidateURI(ctx.uriClause()));
+        ctx.uriClause() == null ? null : parseAndValidateURI(ctx.uriClause()));
   }
 
   // Drop PipePlugin =====================================================================
@@ -1218,6 +1219,11 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
   @Override
   public Statement visitShowPipePlugins(IoTDBSqlParser.ShowPipePluginsContext ctx) {
     return new ShowPipePluginsStatement();
+  }
+
+  @Override
+  public Statement visitShowCreatePipePlugin(IoTDBSqlParser.ShowCreatePipePluginContext ctx) {
+    return new ShowCreatePipePluginStatement(parseIdentifier(ctx.pluginName.getText()));
   }
 
   // Show Child Paths =====================================================================

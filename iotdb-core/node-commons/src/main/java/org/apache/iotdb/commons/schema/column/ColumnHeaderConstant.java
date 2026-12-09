@@ -140,6 +140,7 @@ public class ColumnHeaderConstant {
   public static final String CREATE_TOPIC = "Create Topic";
   public static final String CREATE_FUNCTION = "Create Function";
   public static final String CREATE_TRIGGER = "Create Trigger";
+  public static final String CREATE_PIPE_PLUGIN = "Create PipePlugin";
   public static final String CQ_ID = "CQId";
   public static final String CREATE_CONTINUOUS_QUERY = "Create Continuous Query";
 
@@ -918,6 +919,11 @@ public class ColumnHeaderConstant {
       ImmutableList.of(
           new ColumnHeader(TRIGGER_NAME, TSDataType.TEXT),
           new ColumnHeader(CREATE_TRIGGER, TSDataType.TEXT));
+
+  public static final List<ColumnHeader> showCreatePipePluginColumnHeaders =
+      ImmutableList.of(
+          new ColumnHeader(PLUGIN_NAME, TSDataType.TEXT),
+          new ColumnHeader(CREATE_PIPE_PLUGIN, TSDataType.TEXT));
 
   public static final List<ColumnHeader> showCreateContinuousQueryColumnHeaders =
       ImmutableList.of(

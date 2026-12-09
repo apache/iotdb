@@ -66,6 +66,7 @@ import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.path.PathPatternTree;
 import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
+import org.apache.iotdb.commons.pipe.agent.plugin.meta.PipePluginMeta;
 import org.apache.iotdb.commons.pipe.agent.plugin.service.PipePluginClassLoader;
 import org.apache.iotdb.commons.pipe.agent.plugin.service.PipePluginExecutableManager;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
@@ -236,6 +237,7 @@ import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowConfig
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowContinuousQueriesTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateContinuousQueryTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateFunctionTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreatePipePluginTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateTriggerTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowDataNodesTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowFunctionsTask;
@@ -397,6 +399,7 @@ import javax.annotation.Nullable;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.net.SocketTimeoutException;
@@ -1143,7 +1146,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       return future;
     }
 
-    if (uriString == null || uriString.isEmpty()) {
+    if (uriString != null && uriString.isEmpty()) {
       future.setException(
           new IoTDBException(
               DataNodeQueryMessages
@@ -1154,65 +1157,79 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
 
     try (final ConfigNodeClient client =
         CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
-      final String libRoot;
+      final PipePluginExecutableManager executableManager =
+          PipePluginExecutableManager.getInstance();
+      final File jarSource =
+          uriString == null
+              ? executableManager.getFileUnderLibRootByName(
+                  pluginName.toUpperCase(Locale.ROOT) + ".jar")
+              : new File(uriString);
+      final String jarFileName = jarSource.getName();
+      final String jarPath;
       final ByteBuffer jarFile;
       final String jarMd5;
-
-      final String jarFileName = new File(uriString).getName();
       try {
-        final URI uri = new URI(uriString);
-        if (uri.getScheme() == null) {
-          future.setException(
-              new IoTDBException(
-                  DataNodeQueryMessages
-                      .QUERY_EXCEPTION_THE_SCHEME_OF_URI_IS_NOT_SET_PLEASE_SPECIFY_THE_SCHEME_OF_225DFB9E,
-                  TSStatusCode.SEMANTIC_ERROR.getStatusCode()));
-          return future;
-        }
-        if (!uri.getScheme().equals("file")) {
-          // Download executable
-          final ExecutableResource resource =
-              PipePluginExecutableManager.getInstance()
-                  .request(Collections.singletonList(uriString));
-          final String jarFilePathUnderTempDir =
-              PipePluginExecutableManager.getInstance()
-                      .getDirStringUnderTempRootByRequestId(resource.getRequestId())
-                  + jarFileName;
-          // libRoot should be the path of the specified jar
-          libRoot = jarFilePathUnderTempDir;
-          jarFile = ExecutableManager.transferToBytebuffer(jarFilePathUnderTempDir);
-          jarMd5 = DigestUtils.md5Hex(Files.newInputStream(Paths.get(jarFilePathUnderTempDir)));
+        if (uriString == null) {
+          jarPath = jarSource.getAbsolutePath();
+          if (!jarSource.isFile()) {
+            throw new FileNotFoundException(jarPath);
+          }
         } else {
-          // libRoot should be the path of the specified jar
-          libRoot = new File(new URI(uriString)).getAbsolutePath();
-          // If jarPath is a file path on datanode, we transfer it to ByteBuffer and send it to
-          // ConfigNode.
-          jarFile = ExecutableManager.transferToBytebuffer(libRoot);
-          // Set md5 of the jar file
-          jarMd5 = DigestUtils.md5Hex(Files.newInputStream(Paths.get(libRoot)));
+          final URI uri = new URI(uriString);
+          if (uri.getScheme() == null) {
+            future.setException(
+                new IoTDBException(
+                    DataNodeQueryMessages
+                        .QUERY_EXCEPTION_THE_SCHEME_OF_URI_IS_NOT_SET_PLEASE_SPECIFY_THE_SCHEME_OF_225DFB9E,
+                    TSStatusCode.SEMANTIC_ERROR.getStatusCode()));
+            return future;
+          }
+          if (!uri.getScheme().equals("file")) {
+            // Download executable
+            final ExecutableResource resource =
+                executableManager.request(Collections.singletonList(uriString));
+            jarPath =
+                executableManager.getDirStringUnderTempRootByRequestId(resource.getRequestId())
+                    + jarFileName;
+          } else {
+            jarPath = new File(uri).getAbsolutePath();
+          }
         }
+        jarFile = ExecutableManager.transferToBytebuffer(jarPath);
+        jarMd5 = DigestUtils.md5Hex(jarFile.array());
       } catch (final URISyntaxException | IllegalArgumentException e) {
         future.setException(
             new IoTDBException(e.getMessage(), TSStatusCode.SEMANTIC_ERROR.getStatusCode()));
         return future;
       } catch (final IOException e) {
-        LOGGER.warn(
-            DataNodeQueryMessages.FAILED_TO_GET_EXECUTABLE_FOR_PIPEPLUGIN_ARG_USING_URI_ARG,
-            createPipePluginStatement.getPluginName(),
-            createPipePluginStatement.getUriString(),
-            e);
-        future.setException(
-            new IoTDBException(
-                String.format(
-                    DataNodeQueryMessages
-                        .QUERY_EXCEPTION_FAILED_TO_GET_EXECUTABLE_FOR_PIPEPLUGIN_S_PLEASE_CHECK_THE_FAC5DCB7,
-                    createPipePluginStatement.getPluginName()),
-                TSStatusCode.SEMANTIC_ERROR.getStatusCode()));
+        if (uriString == null) {
+          future.setException(
+              new IoTDBException(
+                  String.format(
+                      DataNodeQueryMessages
+                          .EXCEPTION_FAILED_TO_READ_THE_PIPE_PLUGIN_JAR_AT_ARG_AC8E571A,
+                      jarSource.getAbsolutePath()),
+                  e,
+                  TSStatusCode.SEMANTIC_ERROR.getStatusCode()));
+        } else {
+          LOGGER.warn(
+              DataNodeQueryMessages.FAILED_TO_GET_EXECUTABLE_FOR_PIPEPLUGIN_ARG_USING_URI_ARG,
+              createPipePluginStatement.getPluginName(),
+              createPipePluginStatement.getUriString(),
+              e);
+          future.setException(
+              new IoTDBException(
+                  String.format(
+                      DataNodeQueryMessages
+                          .QUERY_EXCEPTION_FAILED_TO_GET_EXECUTABLE_FOR_PIPEPLUGIN_S_PLEASE_CHECK_THE_FAC5DCB7,
+                      createPipePluginStatement.getPluginName()),
+                  TSStatusCode.SEMANTIC_ERROR.getStatusCode()));
+        }
         return future;
       }
 
       // try to create instance, this request will fail if creation is not successful
-      try (final PipePluginClassLoader classLoader = new PipePluginClassLoader(libRoot)) {
+      try (final PipePluginClassLoader classLoader = new PipePluginClassLoader(jarPath)) {
         final Class<?> clazz =
             Class.forName(createPipePluginStatement.getClassName(), true, classLoader);
 
@@ -1256,7 +1273,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
                     DataNodeQueryMessages
                         .QUERY_EXCEPTION_FAILED_TO_LOAD_CLASS_S_BECAUSE_IT_S_NOT_FOUND_IN_JAR_FILE_E467D08D,
                     createPipePluginStatement.getClassName(),
-                    createPipePluginStatement.getUriString()),
+                    uriString == null ? jarPath : uriString),
                 TSStatusCode.PIPE_PLUGIN_LOAD_CLASS_ERROR.getStatusCode()));
         return future;
       }
@@ -1339,6 +1356,40 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       }
       // convert PipePluginTable and buildTsBlock
       ShowPipePluginsTask.buildTsBlock(getPipePluginTableResp.getAllPipePluginMeta(), future);
+    } catch (ClientManagerException | TException e) {
+      future.setException(e);
+    }
+    return future;
+  }
+
+  @Override
+  public SettableFuture<ConfigTaskResult> showCreatePipePlugin(String pluginName, Model model) {
+    final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
+    try (final ConfigNodeClient client =
+        CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+      final TGetPipePluginTableResp response =
+          client.getPipePluginTableExtended(
+              new TShowPipePluginReq().setIsTableModel(Model.TABLE.equals(model)));
+      if (response.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+        future.setException(new IoTDBException(response.getStatus()));
+        return future;
+      }
+
+      final String normalizedPluginName = pluginName.toUpperCase(Locale.ROOT);
+      for (ByteBuffer information : response.getAllPipePluginMeta()) {
+        final PipePluginMeta current = PipePluginMeta.deserializeForShowPipePlugin(information);
+        if (!current.isBuiltin() && current.getPluginName().equals(normalizedPluginName)) {
+          ShowCreatePipePluginTask.buildTsBlock(current, model, future);
+          return future;
+        }
+      }
+      future.setException(
+          new IoTDBException(
+              String.format(
+                  DataNodeQueryMessages
+                      .EXCEPTION_NO_EXTERNAL_PIPE_PLUGIN_NAMED_ARG_IS_VISIBLE_IN_THE_CURRENT_SQL_DIALECT_18B83801,
+                  pluginName),
+              TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode()));
     } catch (ClientManagerException | TException e) {
       future.setException(e);
     }

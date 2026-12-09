@@ -22,6 +22,13 @@ package org.apache.iotdb.db.i18n;
 public final class DataNodeQueryMessages {
 
   public static final String
+      EXCEPTION_NO_EXTERNAL_PIPE_PLUGIN_NAMED_ARG_IS_VISIBLE_IN_THE_CURRENT_SQL_DIALECT_18B83801 =
+          "当前 SQL 方言中没有可见的名为 %s 的外部 PipePlugin";
+  public static final String
+      EXCEPTION_FAILED_TO_READ_THE_PIPE_PLUGIN_JAR_AT_ARG_AC8E571A =
+          "无法读取位于 %s 的 PipePlugin JAR 文件";
+
+  public static final String
       EXCEPTION_FAILED_TO_SHOW_CREATE_FUNCTION_ARG_THE_FUNCTION_DOES_NOT_EXIST_6E9A8A0B =
           "SHOW CREATE FUNCTION 失败，函数 %s 不存在。";
   public static final String

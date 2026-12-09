@@ -20,12 +20,14 @@ package org.apache.iotdb.db.queryengine.plan.execution.config.metadata;
 
 import org.apache.iotdb.common.rpc.thrift.Model;
 import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.pipe.agent.plugin.meta.PipePluginMeta;
 import org.apache.iotdb.commons.trigger.TriggerInformation;
 import org.apache.iotdb.commons.udf.UDFInformation;
 import org.apache.iotdb.db.queryengine.plan.parser.StatementGenerator;
 import org.apache.iotdb.db.queryengine.plan.statement.Statement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.CreateFunctionStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.CreateTriggerStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipePluginStatement;
 import org.apache.iotdb.trigger.api.enums.FailureStrategy;
 import org.apache.iotdb.trigger.api.enums.TriggerEvent;
 
@@ -37,6 +39,7 @@ import java.util.Map;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class ShowCreateMetadataTaskTest {
@@ -86,6 +89,24 @@ public class ShowCreateMetadataTaskTest {
             + "(`a`='first''value', `z`='last')",
         ShowCreateTriggerTask.getShowCreateTriggerSQL(
             triggerInformation, "file:///opt/iotdb/trigger/install/my-trigger.jar"));
+  }
+
+  @Test
+  public void testShowCreatePipePluginOmitsURIAndCanBeParsed() throws Exception {
+    PipePluginMeta pipePluginMeta =
+        new PipePluginMeta("my-plugin", "org.example.MyPlugin", false, "my-plugin.jar", "md5");
+
+    String treeSQL =
+        ShowCreatePipePluginTask.getShowCreatePipePluginSQL(pipePluginMeta, Model.TREE);
+    String tableSQL =
+        ShowCreatePipePluginTask.getShowCreatePipePluginSQL(pipePluginMeta, Model.TABLE);
+
+    assertEquals("CREATE PIPEPLUGIN `MY-PLUGIN` AS 'org.example.MyPlugin'", treeSQL);
+    assertEquals("CREATE PIPEPLUGIN \"MY-PLUGIN\" AS 'org.example.MyPlugin'", tableSQL);
+
+    Statement statement = StatementGenerator.createStatement(treeSQL, ZoneId.of("UTC"));
+    assertTrue(statement instanceof CreatePipePluginStatement);
+    assertNull(((CreatePipePluginStatement) statement).getUriString());
   }
 
   @Test
