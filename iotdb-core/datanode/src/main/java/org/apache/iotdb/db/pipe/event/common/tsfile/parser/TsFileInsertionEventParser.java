@@ -75,6 +75,13 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
   protected boolean parseEndTimeRecorded = false;
   protected final long parserStartTimeNano = System.nanoTime();
   protected boolean parseFailureRecorded = false;
+  protected long parseChunkCount = 0L;
+  protected long parsePageCount = 0L;
+  protected long parseSubsetCount = 0L;
+  protected int parseMaxSubsetColumns = 0;
+  protected long parseMaxSubsetChunkMemory = 0L;
+  protected long parseMaxSubsetPageMemory = 0L;
+  protected int parseMaxSubsetTablets = 0;
 
   protected final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForTablet;
 
@@ -266,6 +273,7 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
       PipeTsFileToTabletsMetrics.getInstance().recordTsFileToTabletTime(taskID, totalTimeNanos);
       PipeTsFileToTabletsMetrics.getInstance().recordTsFileParseBytes(taskID, tsFileBytes);
       recordParseMemory(taskID);
+      recordParseStructure(taskID);
       parseEndTimeRecorded = true;
     } catch (final Exception e) {
       LOGGER.warn(DataNodePipeMessages.FAILED_TO_RECORD_PARSE_END_TIME_FOR, pipeName, e);
@@ -283,6 +291,20 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
 
   protected TsFileInsertionEventParserMemoryBlock getTabletMemoryBlock() {
     return allocatedMemoryBlockForTablet;
+  }
+
+  /** Records the chunk/page/subset decomposition of the parse; the table parser overrides it. */
+  protected void recordParseStructure(final String taskID) {
+    PipeTsFileToTabletsMetrics.getInstance()
+        .recordParseStructure(
+            taskID,
+            parseChunkCount,
+            parsePageCount,
+            parseSubsetCount,
+            parseMaxSubsetColumns,
+            parseMaxSubsetChunkMemory,
+            parseMaxSubsetPageMemory,
+            parseMaxSubsetTablets);
   }
 
   private void recordParseMemory(final String taskID) {
@@ -316,6 +338,7 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
       final long startNanos = parseStartTimeRecorded ? parseStartTimeNano : parserStartTimeNano;
       final long elapsedNanos = Math.max(0L, System.nanoTime() - startNanos);
       recordParseMemory(taskID);
+      recordParseStructure(taskID);
       PipeTsFileToTabletsMetrics.getInstance()
           .recordParseException(taskID, rootCause.getClass().getSimpleName());
       PipeTsFileToTabletsMetrics.getInstance().recordParseFailure(taskID, bytesRead, elapsedNanos);

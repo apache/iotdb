@@ -72,6 +72,13 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
   private final Map<String, Gauge> pipeParsePeakPageMemoryMap = new ConcurrentHashMap<>();
   private final Map<String, Gauge> pipeParsePeakTabletMemoryMap = new ConcurrentHashMap<>();
   private final Map<String, Gauge> pipeParsePreallocatedMemoryMap = new ConcurrentHashMap<>();
+  private final Map<String, Counter> pipeParseSubsetCountMap = new ConcurrentHashMap<>();
+  private final Map<String, Gauge> pipeParseMaxSubsetColumnsMap = new ConcurrentHashMap<>();
+  private final Map<String, Gauge> pipeParseMaxSubsetChunkMemoryMap = new ConcurrentHashMap<>();
+  private final Map<String, Gauge> pipeParseMaxSubsetPageMemoryMap = new ConcurrentHashMap<>();
+  private final Map<String, Gauge> pipeParseMaxSubsetTabletsMap = new ConcurrentHashMap<>();
+  private final Map<String, Counter> pipeParsePageCountMap = new ConcurrentHashMap<>();
+  private final Map<String, Counter> pipeParseChunkCountMap = new ConcurrentHashMap<>();
 
   //////////////////////////// bindTo & unbindFrom (metric framework) ////////////////////////////
 
@@ -222,6 +229,55 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
             MetricLevel.IMPORTANT,
             Tag.NAME.toString(),
             pipeID));
+    pipeParseSubsetCountMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateCounter(
+            Metric.PIPE_TSFILE_PARSE_SUBSET_COUNT.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
+    pipeParseMaxSubsetColumnsMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateGauge(
+            Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_COLUMNS.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
+    pipeParseMaxSubsetChunkMemoryMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateGauge(
+            Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_CHUNK_MEMORY.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
+    pipeParseMaxSubsetPageMemoryMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateGauge(
+            Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_PAGE_MEMORY.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
+    pipeParseMaxSubsetTabletsMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateGauge(
+            Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_TABLETS.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
+    pipeParsePageCountMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateCounter(
+            Metric.PIPE_TSFILE_PARSE_PAGE_COUNT.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
+    pipeParseChunkCountMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateCounter(
+            Metric.PIPE_TSFILE_PARSE_CHUNK_COUNT.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
     final Set<String> exceptionTypes = pipeParseExceptionTypes.get(pipeID);
     if (exceptionTypes != null) {
       for (final String exceptionType : exceptionTypes) {
@@ -345,6 +401,41 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
         Metric.PIPE_TSFILE_PARSE_PREALLOCATED_MEMORY.toString(),
         Tag.NAME.toString(),
         pipeID);
+    metricService.remove(
+        MetricType.COUNTER,
+        Metric.PIPE_TSFILE_PARSE_SUBSET_COUNT.toString(),
+        Tag.NAME.toString(),
+        pipeID);
+    metricService.remove(
+        MetricType.GAUGE,
+        Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_COLUMNS.toString(),
+        Tag.NAME.toString(),
+        pipeID);
+    metricService.remove(
+        MetricType.GAUGE,
+        Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_CHUNK_MEMORY.toString(),
+        Tag.NAME.toString(),
+        pipeID);
+    metricService.remove(
+        MetricType.GAUGE,
+        Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_PAGE_MEMORY.toString(),
+        Tag.NAME.toString(),
+        pipeID);
+    metricService.remove(
+        MetricType.GAUGE,
+        Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_TABLETS.toString(),
+        Tag.NAME.toString(),
+        pipeID);
+    metricService.remove(
+        MetricType.COUNTER,
+        Metric.PIPE_TSFILE_PARSE_PAGE_COUNT.toString(),
+        Tag.NAME.toString(),
+        pipeID);
+    metricService.remove(
+        MetricType.COUNTER,
+        Metric.PIPE_TSFILE_PARSE_CHUNK_COUNT.toString(),
+        Tag.NAME.toString(),
+        pipeID);
     if (exceptionTypes != null) {
       for (final String exceptionType : exceptionTypes) {
         metricService.remove(
@@ -383,6 +474,13 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
     pipeParsePeakPageMemoryMap.remove(pipeID);
     pipeParsePeakTabletMemoryMap.remove(pipeID);
     pipeParsePreallocatedMemoryMap.remove(pipeID);
+    pipeParseSubsetCountMap.remove(pipeID);
+    pipeParseMaxSubsetColumnsMap.remove(pipeID);
+    pipeParseMaxSubsetChunkMemoryMap.remove(pipeID);
+    pipeParseMaxSubsetPageMemoryMap.remove(pipeID);
+    pipeParseMaxSubsetTabletsMap.remove(pipeID);
+    pipeParsePageCountMap.remove(pipeID);
+    pipeParseChunkCountMap.remove(pipeID);
     final Set<String> exceptionTypes = pipeParseExceptionTypes.remove(pipeID);
     if (exceptionTypes != null) {
       for (final String exceptionType : exceptionTypes) {
@@ -629,6 +727,50 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
     pageGauge.set(peakPageMemory);
     tabletGauge.set(peakTabletMemory);
     preallocatedGauge.set(preallocatedMemory);
+  }
+
+  /**
+   * Records how a TsFile was decomposed: the chunks and pages that were read, the number of column
+   * subsets that a wide chunk group was split into, and the largest subset by columns, chunk RAM,
+   * page RAM and tablets. These are the numbers that decide how to tune the reader chunk budget and
+   * the tablet row size.
+   */
+  public void recordParseStructure(
+      final String taskID,
+      final long chunkCount,
+      final long pageCount,
+      final long subsetCount,
+      final int maxSubsetColumns,
+      final long maxSubsetChunkMemory,
+      final long maxSubsetPageMemory,
+      final int maxSubsetTablets) {
+    if (Objects.isNull(metricService)) {
+      return;
+    }
+    final Counter chunkCounter = pipeParseChunkCountMap.get(taskID);
+    final Counter pageCounter = pipeParsePageCountMap.get(taskID);
+    final Counter subsetCounter = pipeParseSubsetCountMap.get(taskID);
+    final Gauge columnsGauge = pipeParseMaxSubsetColumnsMap.get(taskID);
+    final Gauge chunkGauge = pipeParseMaxSubsetChunkMemoryMap.get(taskID);
+    final Gauge pageGauge = pipeParseMaxSubsetPageMemoryMap.get(taskID);
+    final Gauge tabletGauge = pipeParseMaxSubsetTabletsMap.get(taskID);
+    if (chunkCounter == null
+        || pageCounter == null
+        || subsetCounter == null
+        || columnsGauge == null
+        || chunkGauge == null
+        || pageGauge == null
+        || tabletGauge == null) {
+      LOGGER.info(DataNodePipeMessages.FAILED_TO_RECORD_PIPE_TSFILE_TO_TABLETS, taskID);
+      return;
+    }
+    chunkCounter.inc(chunkCount);
+    pageCounter.inc(pageCount);
+    subsetCounter.inc(subsetCount);
+    columnsGauge.set(maxSubsetColumns);
+    chunkGauge.set(maxSubsetChunkMemory);
+    pageGauge.set(maxSubsetPageMemory);
+    tabletGauge.set(maxSubsetTablets);
   }
 
   //////////////////////////// singleton ////////////////////////////

@@ -791,6 +791,13 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
                     !currentModifications.isEmpty(),
                     modsInfos.isEmpty() ? null : modsInfos.get(0),
                     trackPointCounts);
+            ++parseChunkCount;
+            ++parseSubsetCount;
+            parseMaxSubsetColumns = Math.max(parseMaxSubsetColumns, 1);
+            parseMaxSubsetChunkMemory =
+                Math.max(
+                    parseMaxSubsetChunkMemory,
+                    PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk));
             return;
           }
         case MetaMarker.VALUE_CHUNK_HEADER:
@@ -1016,6 +1023,14 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         modsInfos.addAll(pendingAlignedChunkGroup.modsInfos);
         reader = nextReader;
         currentIsAligned = true;
+        ++parseChunkCount;
+        ++parseSubsetCount;
+        parseMaxSubsetColumns =
+            Math.max(parseMaxSubsetColumns, pendingAlignedChunkGroup.measurements.size());
+        parseMaxSubsetChunkMemory =
+            Math.max(parseMaxSubsetChunkMemory, pendingAlignedChunkGroup.chunkSize);
+        parseMaxSubsetPageMemory =
+            Math.max(parseMaxSubsetPageMemory, pendingAlignedChunkGroup.pageBytes);
         if (marker != Byte.MIN_VALUE) {
           lastMarker = marker;
         }

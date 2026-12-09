@@ -34,6 +34,7 @@ import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventP
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryManager;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
+import org.apache.iotdb.db.pipe.metric.overview.PipeTsFileToTabletsMetrics;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
 import org.apache.iotdb.db.storageengine.load.converter.LoadTsFileDataTypeConverter;
 import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
@@ -213,6 +214,24 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
         sourceEvent,
         isWithMod,
         memoryManager);
+  }
+
+  @Override
+  protected void recordParseStructure(final String taskID) {
+    if (activeTabletIterator == null) {
+      super.recordParseStructure(taskID);
+      return;
+    }
+    PipeTsFileToTabletsMetrics.getInstance()
+        .recordParseStructure(
+            taskID,
+            activeTabletIterator.getChunkCount(),
+            activeTabletIterator.getPageCount(),
+            activeTabletIterator.getSubsetCount(),
+            activeTabletIterator.getMaxSubsetColumns(),
+            activeTabletIterator.getMaxSubsetChunkMemory(),
+            activeTabletIterator.getMaxSubsetPageMemory(),
+            activeTabletIterator.getMaxSubsetTablets());
   }
 
   @Override

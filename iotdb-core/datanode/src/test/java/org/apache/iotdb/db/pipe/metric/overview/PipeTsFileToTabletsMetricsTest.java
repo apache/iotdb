@@ -92,6 +92,13 @@ public class PipeTsFileToTabletsMetricsTest {
     {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_PEAK_PAGE_MEMORY},
     {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_PEAK_TABLET_MEMORY},
     {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_PREALLOCATED_MEMORY},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_SUBSET_COUNT},
+    {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_COLUMNS},
+    {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_CHUNK_MEMORY},
+    {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_PAGE_MEMORY},
+    {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_TABLETS},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_PAGE_COUNT},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_CHUNK_COUNT},
   };
 
   /**
@@ -172,6 +179,13 @@ public class PipeTsFileToTabletsMetricsTest {
     final Gauge peakPageMemory = Mockito.mock(Gauge.class);
     final Gauge peakTabletMemory = Mockito.mock(Gauge.class);
     final Gauge preallocatedMemory = Mockito.mock(Gauge.class);
+    final Counter subsetCount = Mockito.mock(Counter.class);
+    final Gauge maxSubsetColumns = Mockito.mock(Gauge.class);
+    final Gauge maxSubsetChunkMemory = Mockito.mock(Gauge.class);
+    final Gauge maxSubsetPageMemory = Mockito.mock(Gauge.class);
+    final Gauge maxSubsetTablets = Mockito.mock(Gauge.class);
+    final Counter pageCount = Mockito.mock(Counter.class);
+    final Counter chunkCount = Mockito.mock(Counter.class);
 
     when(source.getPipeName()).thenReturn(pipeName);
     when(source.getCreationTime()).thenReturn(creationTime);
@@ -268,6 +282,44 @@ public class PipeTsFileToTabletsMetricsTest {
         MetricType.GAUGE,
         taskId,
         preallocatedMemory);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_SUBSET_COUNT,
+        MetricType.COUNTER,
+        taskId,
+        subsetCount);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_COLUMNS,
+        MetricType.GAUGE,
+        taskId,
+        maxSubsetColumns);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_CHUNK_MEMORY,
+        MetricType.GAUGE,
+        taskId,
+        maxSubsetChunkMemory);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_PAGE_MEMORY,
+        MetricType.GAUGE,
+        taskId,
+        maxSubsetPageMemory);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_TABLETS,
+        MetricType.GAUGE,
+        taskId,
+        maxSubsetTablets);
+    mockMetric(
+        metricService, Metric.PIPE_TSFILE_PARSE_PAGE_COUNT, MetricType.COUNTER, taskId, pageCount);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_CHUNK_COUNT,
+        MetricType.COUNTER,
+        taskId,
+        chunkCount);
     when(metricService.getOrCreateCounter(
             eq(Metric.PIPE_TSFILE_PARSE_EXCEPTION_TYPE_COUNT.toString()),
             eq(MetricLevel.IMPORTANT),
@@ -329,6 +381,15 @@ public class PipeTsFileToTabletsMetricsTest {
       verify(peakPageMemory).set(200L);
       verify(peakTabletMemory).set(300L);
       verify(preallocatedMemory).set(400L);
+
+      metrics.recordParseStructure(taskId, 10L, 20L, 3L, 7, 800L, 900L, 4);
+      verify(chunkCount).inc(10L);
+      verify(pageCount).inc(20L);
+      verify(subsetCount).inc(3L);
+      verify(maxSubsetColumns).set(7);
+      verify(maxSubsetChunkMemory).set(800L);
+      verify(maxSubsetPageMemory).set(900L);
+      verify(maxSubsetTablets).set(4);
 
       metrics.deregister(taskId);
       deregistered = true;
@@ -572,7 +633,14 @@ public class PipeTsFileToTabletsMetricsTest {
           "pipeParsePeakChunkMemoryMap",
           "pipeParsePeakPageMemoryMap",
           "pipeParsePeakTabletMemoryMap",
-          "pipeParsePreallocatedMemoryMap"
+          "pipeParsePreallocatedMemoryMap",
+          "pipeParseSubsetCountMap",
+          "pipeParseMaxSubsetColumnsMap",
+          "pipeParseMaxSubsetChunkMemoryMap",
+          "pipeParseMaxSubsetPageMemoryMap",
+          "pipeParseMaxSubsetTabletsMap",
+          "pipeParsePageCountMap",
+          "pipeParseChunkCountMap"
         }) {
       final Field field = PipeTsFileToTabletsMetrics.class.getDeclaredField(fieldName);
       field.setAccessible(true);

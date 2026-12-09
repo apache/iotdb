@@ -131,6 +131,15 @@ public class TsFileInsertionEventTableParserTabletIterator
   // decoded before the block is resized, so a retry can find rows whose reservation is still due
   private boolean pageMemoryReserved;
 
+  private long subsetCount;
+  private long pageCount;
+  private long chunkCount;
+  private int maxSubsetColumns;
+  private long maxSubsetChunkMemory;
+  private long maxSubsetPageMemory;
+  private int maxSubsetTablets;
+  private int currentSubsetTablets;
+
   // The chunk of the column that did not fit into the current subset: the next subset of the same
   // chunk group starts with that column, so the chunk is kept instead of being read from the file
   // again, and is closed when the chunk group advances, on an error or when the parser is closed
@@ -382,6 +391,34 @@ public class TsFileInsertionEventTableParserTabletIterator
     }
   }
 
+  public long getSubsetCount() {
+    return subsetCount;
+  }
+
+  public long getPageCount() {
+    return pageCount;
+  }
+
+  public long getChunkCount() {
+    return chunkCount;
+  }
+
+  public int getMaxSubsetColumns() {
+    return maxSubsetColumns;
+  }
+
+  public long getMaxSubsetChunkMemory() {
+    return maxSubsetChunkMemory;
+  }
+
+  public long getMaxSubsetPageMemory() {
+    return maxSubsetPageMemory;
+  }
+
+  public int getMaxSubsetTablets() {
+    return maxSubsetTablets;
+  }
+
   /**
    * @return the time that the last tablet of {@link #next()} took to be produced, in nanoseconds
    */
@@ -496,6 +533,7 @@ public class TsFileInsertionEventTableParserTabletIterator
     if (!directReader.loadNextPage()) {
       return false;
     }
+    ++pageCount;
     reserveCurrentPageMemory();
     return true;
   }
