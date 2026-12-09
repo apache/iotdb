@@ -105,6 +105,11 @@ public class RpcUtilsTest {
         "2026-12-05T19:29:46.374-06:00",
         RpcUtils.parseLongToDateWithPrecision(
             formatter, Instant.parse("2026-12-06T01:29:46.374Z").toEpochMilli(), zoneId, "ms"));
+
+    // a whole-minute timestamp keeps its zero seconds in the rendered value
+    Assert.assertEquals(
+        "2026-12-04T00:00:00.000Z",
+        RpcUtils.parseLongToDateWithPrecision(formatter, 1796342400000L, ZoneId.of("UTC"), "ms"));
   }
 
   @Test
