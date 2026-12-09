@@ -35,8 +35,11 @@ import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.read.common.block.column.DoubleColumnBuilder;
 import org.apache.tsfile.read.common.block.column.IntColumnBuilder;
 import org.apache.tsfile.read.common.block.column.LongColumnBuilder;
+import org.apache.tsfile.utils.Binary;
 import org.junit.Test;
 
+import java.io.File;
+import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -48,8 +51,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 public class PatternMatchTableFunctionTest {
 
@@ -763,16 +764,122 @@ public class PatternMatchTableFunctionTest {
   }
 
   private Record record(long time, double value) {
-    Record record = mock(Record.class);
-    when(record.getLong(0)).thenReturn(time);
-    when(record.getDouble(1)).thenReturn(value);
-    return record;
+    return new SimpleRecord(time, value, false, false);
   }
 
   private Record nullRecord(boolean timeNull, boolean valueNull) {
-    Record record = mock(Record.class);
-    when(record.isNull(0)).thenReturn(timeNull);
-    when(record.isNull(1)).thenReturn(valueNull);
-    return record;
+    return new SimpleRecord(0L, 0.0, timeNull, valueNull);
+  }
+
+  private static final class SimpleRecord implements Record {
+    private final long time;
+    private final double value;
+    private final boolean timeNull;
+    private final boolean valueNull;
+
+    private SimpleRecord(long time, double value, boolean timeNull, boolean valueNull) {
+      this.time = time;
+      this.value = value;
+      this.timeNull = timeNull;
+      this.valueNull = valueNull;
+    }
+
+    @Override
+    public int getInt(int columnIndex) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public long getLong(int columnIndex) {
+      if (columnIndex == 0 && !timeNull) {
+        return time;
+      }
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public float getFloat(int columnIndex) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public double getDouble(int columnIndex) {
+      if (columnIndex == 1 && !valueNull) {
+        return value;
+      }
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public boolean getBoolean(int columnIndex) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public Binary getBinary(int columnIndex) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public String getString(int columnIndex) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public LocalDate getLocalDate(int columnIndex) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public Object getObject(int columnIndex) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public Optional<File> getObjectFile(int columnIndex) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public long objectLength(int columnIndex) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public Binary readObject(int columnIndex) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public Binary readObject(int columnIndex, long offset, int length) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public Type getDataType(int columnIndex) {
+      if (columnIndex == 0) {
+        return Type.TIMESTAMP;
+      }
+      if (columnIndex == 1) {
+        return Type.DOUBLE;
+      }
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public boolean isNull(int columnIndex) {
+      if (columnIndex == 0) {
+        return timeNull;
+      }
+      if (columnIndex == 1) {
+        return valueNull;
+      }
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public int size() {
+      return 2;
+    }
   }
 }
