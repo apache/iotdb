@@ -20,6 +20,7 @@
 package org.apache.iotdb.confignode.manager.pipe.coordinator.runtime;
 
 import org.apache.iotdb.common.rpc.thrift.TPipeCompletedDataRegion;
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.concurrent.IoTDBThreadPoolFactory;
 import org.apache.iotdb.commons.concurrent.ThreadName;
 import org.apache.iotdb.confignode.manager.ConfigManager;
@@ -113,7 +114,7 @@ public class PipeRuntimeCoordinator implements IClusterStatusSubscriber {
             pipeCompletedDataRegionListFromAgent));
   }
 
-  public boolean parseShutdownHeartbeat(
+  public TSStatus parseShutdownHeartbeat(
       final int dataNodeId,
       final List<ByteBuffer> pipeMetaByteBufferListFromDataNode,
       /* @Nullable */ final List<Boolean> pipeCompletedListFromAgent,
@@ -124,13 +125,14 @@ public class PipeRuntimeCoordinator implements IClusterStatusSubscriber {
       /* @Nullable */ final List<TPipeCompletedDataRegion> pipeCompletedDataRegionListFromAgent) {
     return pipeHeartbeatScheduler.parseShutdownHeartbeat(
         dataNodeId,
-        new PipeHeartbeat(
-            pipeMetaByteBufferListFromDataNode,
-            pipeCompletedListFromAgent,
-            pipeRemainingEventCountListFromAgent,
-            pipeRemainingTimeListFromAgent,
-            pipeDegradedStatusListFromAgent,
-            pipeRecentFailureListFromAgent,
-            pipeCompletedDataRegionListFromAgent));
+        () ->
+            new PipeHeartbeat(
+                pipeMetaByteBufferListFromDataNode,
+                pipeCompletedListFromAgent,
+                pipeRemainingEventCountListFromAgent,
+                pipeRemainingTimeListFromAgent,
+                pipeDegradedStatusListFromAgent,
+                pipeRecentFailureListFromAgent,
+                pipeCompletedDataRegionListFromAgent));
   }
 }

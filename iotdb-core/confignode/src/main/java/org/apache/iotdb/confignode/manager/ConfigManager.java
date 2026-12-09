@@ -3597,18 +3597,16 @@ public class ConfigManager implements IManager {
       return status;
     }
     return pipeManager
-            .getPipeRuntimeCoordinator()
-            .parseShutdownHeartbeat(
-                dataNodeId,
-                resp.getPipeMetaList(),
-                resp.getPipeCompletedList(),
-                resp.getPipeRemainingEventCountList(),
-                resp.getPipeRemainingTimeList(),
-                resp.getPipeDegradedStatusList(),
-                resp.getPipeRecentFailureList(),
-                resp.getPipeCompletedDataRegionList())
-        ? StatusUtils.OK
-        : RpcUtils.getStatus(TSStatusCode.PIPE_ERROR);
+        .getPipeRuntimeCoordinator()
+        .parseShutdownHeartbeat(
+            dataNodeId,
+            resp.getPipeMetaList(),
+            resp.getPipeCompletedList(),
+            resp.getPipeRemainingEventCountList(),
+            resp.getPipeRemainingTimeList(),
+            resp.getPipeDegradedStatusList(),
+            resp.getPipeRecentFailureList(),
+            resp.getPipeCompletedDataRegionList());
   }
 
   @Override

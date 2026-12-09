@@ -183,14 +183,11 @@ public class DataNodeShutdownHook extends Thread {
       }
     }
     // Persist progress index before shutdown to accurate recovery after restart
-    final long shutdownProgressPersistTimeoutInMs =
-        Math.min(
-            PipeDataNodeAgent.task().getShutdownProgressPersistTimeoutInMs(),
-            SHUTDOWN_PROGRESS_PERSIST_WAIT_TIMEOUT_IN_MS);
     logger.info(
         DataNodePipeMessages.PERSISTING_PIPE_PROGRESS_INDEXES_BEFORE_SHUTDOWN,
-        shutdownProgressPersistTimeoutInMs);
-    if (!PipeDataNodeAgent.task().persistAllProgressIndex(shutdownProgressPersistTimeoutInMs)) {
+        SHUTDOWN_PROGRESS_PERSIST_WAIT_TIMEOUT_IN_MS);
+    if (!PipeDataNodeAgent.task()
+        .persistAllProgressIndex(SHUTDOWN_PROGRESS_PERSIST_WAIT_TIMEOUT_IN_MS)) {
       logger.warn(DataNodePipeMessages.PIPE_PROGRESS_INDEXES_WERE_NOT_CONFIRMED_DURING_SHUTDOWN);
     }
     // Shutdown all consensus pipe's receiver

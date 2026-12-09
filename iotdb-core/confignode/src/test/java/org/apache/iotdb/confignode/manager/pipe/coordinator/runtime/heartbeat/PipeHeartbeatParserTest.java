@@ -21,6 +21,7 @@ package org.apache.iotdb.confignode.manager.pipe.coordinator.runtime.heartbeat;
 
 import org.apache.iotdb.common.rpc.thrift.TConsensusGroupId;
 import org.apache.iotdb.common.rpc.thrift.TPipeCompletedDataRegion;
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.RecoverProgressIndex;
@@ -48,23 +49,31 @@ import org.apache.iotdb.confignode.manager.subscription.SubscriptionCoordinator;
 import org.apache.iotdb.confignode.manager.subscription.SubscriptionManager;
 import org.apache.iotdb.confignode.persistence.pipe.PipeTaskInfo;
 import org.apache.iotdb.confignode.persistence.subscription.SubscriptionInfo;
+import org.apache.iotdb.confignode.procedure.impl.pipe.runtime.PipeHandleMetaChangeProcedure;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 
 import java.lang.reflect.Field;
+import java.nio.BufferUnderflowException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -72,6 +81,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -202,6 +213,122 @@ public class PipeHeartbeatParserTest {
 
     context.parser.parseHeartbeat(4, emptyHeartbeat());
     verify(context.procedureManager, times(2)).pipeHandleMetaChange(true, false);
+  }
+
+  @Test
+  public void testShutdownHeartbeatPersistsProgressAlreadyReportedByOrdinaryHeartbeat()
+      throws Exception {
+    CommonDescriptor.getInstance().getConfig().setSeperatedPipeHeartbeatEnabled(false);
+
+    final PipeTaskInfo pipeTaskInfo = new PipeTaskInfo();
+    final PipeMeta coordinatorPipeMeta = createPipeMeta();
+    pipeTaskInfo.createPipe(
+        new CreatePipePlanV2(
+            coordinatorPipeMeta.getStaticMeta(), coordinatorPipeMeta.getRuntimeMeta()));
+    final PipeMeta agentPipeMeta = createPipeMeta();
+    agentPipeMeta
+        .getRuntimeMeta()
+        .getConsensusGroupId2TaskMetaMap()
+        .get(DATA_NODE_ID)
+        .updateProgressIndex(createRecoverProgressIndex(10, 11));
+    final PipeHeartbeat heartbeat = createPipeHeartbeat(agentPipeMeta, false);
+    final ParserTestContext context = createParserTestContext(1, pipeTaskInfo);
+    final PipeHandleMetaChangeProcedure procedure = new PipeHandleMetaChangeProcedure(true, false);
+    when(context.procedureManager.submitPipeHandleMetaChange(true, false)).thenReturn(procedure);
+    when(context.procedureManager.waitForPipeHandleMetaChange(eq(procedure), anyLong()))
+        .thenReturn(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()));
+
+    context.parser.parseHeartbeat(DATA_NODE_ID, heartbeat);
+    verify(context.procedureManager).pipeHandleMetaChange(true, false);
+
+    final TSStatus status = context.parser.parseShutdownHeartbeat(DATA_NODE_ID, () -> heartbeat);
+
+    assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), status.getCode());
+    verify(context.pipeTaskCoordinator).lock();
+    verify(context.procedureManager).submitPipeHandleMetaChange(true, false);
+    verify(context.procedureManager).waitForPipeHandleMetaChange(eq(procedure), anyLong());
+  }
+
+  @Test
+  public void testShutdownHeartbeatReturnsDeserializationFailure() {
+    final ParserTestContext context = createParserTestContext(1);
+
+    final TSStatus status =
+        context.parser.parseShutdownHeartbeat(
+            DATA_NODE_ID,
+            () ->
+                new PipeHeartbeat(
+                    Collections.singletonList(ByteBuffer.allocate(0)), null, null, null, null));
+
+    assertEquals(TSStatusCode.PIPE_ERROR.getStatusCode(), status.getCode());
+    assertEquals(BufferUnderflowException.class.getName(), status.getMessage());
+    verify(context.procedureManager, never())
+        .submitPipeHandleMetaChange(anyBoolean(), anyBoolean());
+  }
+
+  @Test
+  public void testShutdownHeartbeatWaitsOnRpcThread() throws Exception {
+    final ParserTestContext context = createParserTestContext(1);
+    setMetaChangeFlags(context.parser, true, false);
+    final PipeHandleMetaChangeProcedure procedure = new PipeHandleMetaChangeProcedure(true, false);
+    final Thread rpcThread = Thread.currentThread();
+    final TSStatus writeFailure = new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode());
+    final ExecutorService submitter = Executors.newSingleThreadExecutor();
+    try {
+      Mockito.doAnswer(
+              invocation ->
+                  submitter.submit(
+                      invocation.<Callable<PipeHandleMetaChangeProcedure>>getArgument(0)))
+          .when(context.procedureSubmitter)
+          .submit(ArgumentMatchers.<Callable<PipeHandleMetaChangeProcedure>>any());
+      when(context.procedureManager.submitPipeHandleMetaChange(true, false))
+          .thenAnswer(
+              invocation -> {
+                Assert.assertNotSame(rpcThread, Thread.currentThread());
+                return procedure;
+              });
+      when(context.procedureManager.waitForPipeHandleMetaChange(eq(procedure), anyLong()))
+          .thenAnswer(
+              invocation -> {
+                Assert.assertSame(rpcThread, Thread.currentThread());
+                return writeFailure;
+              });
+
+      final TSStatus status =
+          context.parser.parseShutdownHeartbeat(DATA_NODE_ID, this::emptyHeartbeat);
+
+      Assert.assertSame(writeFailure, status);
+    } finally {
+      submitter.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testShutdownHeartbeatSubmitsProcedureAfterRpcTimeout() throws Exception {
+    final ParserTestContext context = createParserTestContext(1);
+    setMetaChangeFlags(context.parser, true, false);
+    final List<FutureTask<PipeHandleMetaChangeProcedure>> queuedHeartbeats = new ArrayList<>();
+    final PipeHandleMetaChangeProcedure procedure = new PipeHandleMetaChangeProcedure(true, false);
+    Mockito.doAnswer(
+            invocation -> {
+              final FutureTask<PipeHandleMetaChangeProcedure> task =
+                  new FutureTask<>(invocation.getArgument(0));
+              queuedHeartbeats.add(task);
+              return task;
+            })
+        .when(context.procedureSubmitter)
+        .submit(ArgumentMatchers.<Callable<PipeHandleMetaChangeProcedure>>any());
+    when(context.procedureManager.submitPipeHandleMetaChange(true, false)).thenReturn(procedure);
+
+    final TSStatus status =
+        context.parser.parseShutdownHeartbeat(DATA_NODE_ID, this::emptyHeartbeat);
+
+    assertEquals(TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode(), status.getCode());
+    assertEquals(1, queuedHeartbeats.size());
+    queuedHeartbeats.get(0).run();
+    Assert.assertSame(procedure, queuedHeartbeats.get(0).get());
+    verify(context.procedureManager).submitPipeHandleMetaChange(true, false);
+    verify(context.procedureManager, never()).waitForPipeHandleMetaChange(any(), anyLong());
   }
 
   @Test
@@ -860,6 +987,7 @@ public class PipeHeartbeatParserTest {
         .thenReturn(false);
     when(partitionManager.isRegionGroupExists(any(TConsensusGroupId.class))).thenReturn(true);
     when(pipeTaskCoordinator.tryLock()).thenReturn(new AtomicReference<>(pipeTaskInfo));
+    when(pipeTaskCoordinator.lock()).thenReturn(new AtomicReference<>(pipeTaskInfo));
     when(procedureManager.pipeHandleMetaChange(anyBoolean(), anyBoolean())).thenReturn(true);
     Mockito.doAnswer(
             invocation -> {
@@ -868,12 +996,21 @@ public class PipeHeartbeatParserTest {
             })
         .when(procedureSubmitter)
         .submit(any(Runnable.class));
+    when(procedureSubmitter.submit(ArgumentMatchers.<Callable<PipeHandleMetaChangeProcedure>>any()))
+        .thenAnswer(
+            invocation -> {
+              final FutureTask<PipeHandleMetaChangeProcedure> task =
+                  new FutureTask<>(invocation.getArgument(0));
+              task.run();
+              return task;
+            });
 
     return new ParserTestContext(
         new PipeHeartbeatParser(configManager),
         procedureManager,
         subscriptionInfo,
-        procedureSubmitter);
+        procedureSubmitter,
+        pipeTaskCoordinator);
   }
 
   private void createPipe(
@@ -1008,16 +1145,19 @@ public class PipeHeartbeatParserTest {
     private final ProcedureManager procedureManager;
     private final SubscriptionInfo subscriptionInfo;
     private final ExecutorService procedureSubmitter;
+    private final PipeTaskCoordinator pipeTaskCoordinator;
 
     private ParserTestContext(
         final PipeHeartbeatParser parser,
         final ProcedureManager procedureManager,
         final SubscriptionInfo subscriptionInfo,
-        final ExecutorService procedureSubmitter) {
+        final ExecutorService procedureSubmitter,
+        final PipeTaskCoordinator pipeTaskCoordinator) {
       this.parser = parser;
       this.procedureManager = procedureManager;
       this.subscriptionInfo = subscriptionInfo;
       this.procedureSubmitter = procedureSubmitter;
+      this.pipeTaskCoordinator = pipeTaskCoordinator;
     }
   }
 }

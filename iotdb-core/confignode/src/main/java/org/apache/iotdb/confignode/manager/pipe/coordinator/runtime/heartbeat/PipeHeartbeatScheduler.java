@@ -21,6 +21,7 @@ package org.apache.iotdb.confignode.manager.pipe.coordinator.runtime.heartbeat;
 
 import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TPipeHeartbeatResp;
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.concurrent.IoTDBThreadPoolFactory;
 import org.apache.iotdb.commons.concurrent.ThreadName;
 import org.apache.iotdb.commons.concurrent.threadpool.ScheduledExecutorUtil;
@@ -43,6 +44,7 @@ import java.util.Map;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 public class PipeHeartbeatScheduler {
 
@@ -155,7 +157,8 @@ public class PipeHeartbeatScheduler {
     pipeHeartbeatParser.parseHeartbeat(dataNodeId, pipeHeartbeat);
   }
 
-  public boolean parseShutdownHeartbeat(final int dataNodeId, final PipeHeartbeat pipeHeartbeat) {
-    return pipeHeartbeatParser.parseShutdownHeartbeat(dataNodeId, pipeHeartbeat);
+  public TSStatus parseShutdownHeartbeat(
+      final int dataNodeId, final Supplier<PipeHeartbeat> heartbeatSupplier) {
+    return pipeHeartbeatParser.parseShutdownHeartbeat(dataNodeId, heartbeatSupplier);
   }
 }
