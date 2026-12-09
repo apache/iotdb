@@ -173,6 +173,11 @@ public final class QueryMessages {
       "Invalid pattern: '%s'. Unmatched '{' or '}'.";
   public static final String EXCEPTION_INVALID_PATTERN_ARG_INVALID_NUMERIC_DATA_POINT_ARG_12165323 =
       "Invalid pattern: '%s'. Invalid numeric data point: '%s'.";
+  public static final String
+      EXCEPTION_PATTERN_MATCH_EXCEEDED_MAXIMUM_ACTIVE_REGEX_STATES_ARG_CONSIDER_SPECIFYING_A_SMALLER_WIDTH_HEIGHT_BOUND_OR_SIMPLIFYING_NESTED_REPETITION_GROUPS_1E5488A6 =
+          "Pattern match exceeded maximum active regex states (%d). Consider specifying a smaller WIDTH/HEIGHT bound or simplifying nested repetition groups.";
+  public static final String EXCEPTION_PATTERN_MATCH_EXECUTION_WAS_INTERRUPTED_F2C6068F =
+      "Pattern match execution was interrupted.";
 
   // ======================== Forecast / Classify TVF ========================
 

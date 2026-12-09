@@ -85,6 +85,19 @@ public class PatternSegment {
     return (p2.y - p1.y) / (p2.x - p1.x);
   }
 
+  public static double tangent(double x1, double y1, double x2, double y2) {
+    return (y2 - y1) / (x2 - x1);
+  }
+
+  private static void addUnique(List<Section> list, Section section) {
+    for (int i = 0; i < list.size(); i++) {
+      if (list.get(i) == section) {
+        return;
+      }
+    }
+    list.add(section);
+  }
+
   private void closeLastSection(double smoothValue) {
     if (sections.get(sections.size() - 1).getHeightBound() <= smoothValue) {
       sections.get(sections.size() - 1).setSign(0);
@@ -101,7 +114,7 @@ public class PatternSegment {
         sections.remove(sections.size() - 1);
         if (concatResult.size() == 3) {
           if (!sections.isEmpty()
-              && concatResult.get(0).getPoints().size() <= LINE_SECTION_TOLERANCE) {
+              && concatResult.get(0).getPointCount() <= LINE_SECTION_TOLERANCE) {
             sections.get(sections.size() - 1).combine(concatResult.get(0));
             if (sections.get(sections.size() - 1).getSign() == concatResult.get(1).getSign()) {
               sections.get(sections.size() - 1).combine(concatResult.get(1));
@@ -120,7 +133,7 @@ public class PatternSegment {
             sections.add(concatResult.get(1));
           } else {
             if (concatResult.get(0).getSign() == 0) {
-              if (concatResult.get(0).getPoints().size() <= LINE_SECTION_TOLERANCE) {
+              if (concatResult.get(0).getPointCount() <= LINE_SECTION_TOLERANCE) {
                 sections.get(sections.size() - 1).combine(concatResult.get(0));
                 if (sections.get(sections.size() - 1).getSign() == concatResult.get(1).getSign()) {
                   sections.get(sections.size() - 1).combine(concatResult.get(1));
@@ -145,7 +158,7 @@ public class PatternSegment {
         }
       } else {
         if (sections.size() >= 3
-            && sections.get(sections.size() - 2).getPoints().size() <= LINE_SECTION_TOLERANCE) {
+            && sections.get(sections.size() - 2).getPointCount() <= LINE_SECTION_TOLERANCE) {
           sections.get(sections.size() - 3).combine(sections.get(sections.size() - 2));
           sections.remove(sections.size() - 2);
           if (sections.get(sections.size() - 2).getSign()
@@ -159,7 +172,7 @@ public class PatternSegment {
   }
 
   public void trans2SectionList(boolean isPatternFromOrigin, double smoothValue) {
-    // check whether the points.size() > 2
+    // check whether the points.size() >= 2
     if (points.size() < 2) {
       return;
     }
@@ -200,8 +213,8 @@ public class PatternSegment {
     Section prev = null;
     for (Section s : sections) {
       if (prev != null) {
-        prev.getNextSectionList().add(s);
-        s.getPrevSectionList().add(prev);
+        prev.addNextSectionUnique(s, false);
+        s.addPrevSectionUnique(prev);
       }
       prev = s;
     }
@@ -218,40 +231,39 @@ public class PatternSegment {
     for (Section lastSection : patternSegment.getEndSectionList()) {
       for (Section firstSection : startSectionList) {
         if (lastSection.getSign() != firstSection.getSign()) {
-          lastSection.getNextSectionList().add(0, firstSection);
-          firstSection.getPrevSectionList().add(lastSection);
+          lastSection.addNextSectionUnique(firstSection, true);
+          firstSection.addPrevSectionUnique(lastSection);
         } else {
-          Point lastPoint = lastSection.getPoints().get(lastSection.getPoints().size() - 1);
-          Point firstPoint = firstSection.getPoints().get(0);
+          int lastIdx = lastSection.getPointCount() - 1;
+          double lastX = lastSection.getX(lastIdx);
+          double lastY = lastSection.getY(lastIdx);
+          double firstY = firstSection.getY(0);
 
           // connect the two point at the same x-axis and calc the upHeight
-          double upHeight = lastPoint.y - firstPoint.y;
+          double upHeight = lastY - firstY;
 
           Section section = lastSection.copy();
 
-          for (int k = 1; k < firstSection.getPoints().size(); k++) {
-            section.addPoint(
-                new Point(lastPoint.x + k, firstSection.getPoints().get(k).y + upHeight));
+          for (int k = 1; k < firstSection.getPointCount(); k++) {
+            section.addPoint(lastX + k, firstSection.getY(k) + upHeight, 0);
           }
 
-          if (lastSection.getPrevSectionList() != null
-              && !lastSection.getPrevSectionList().isEmpty()) {
+          if (!lastSection.getPrevSectionList().isEmpty()) {
             for (Section prevSection : lastSection.getPrevSectionList()) {
-              prevSection.getNextSectionList().add(0, section);
-              section.getPrevSectionList().add(prevSection);
+              prevSection.addNextSectionUnique(section, true);
+              section.addPrevSectionUnique(prevSection);
             }
           } else {
-            newStartSection.add(section);
+            addUnique(newStartSection, section);
           }
 
-          if (firstSection.getNextSectionList() != null
-              && !firstSection.getNextSectionList().isEmpty()) {
+          if (!firstSection.getNextSectionList().isEmpty()) {
             for (Section nextSection : firstSection.getNextSectionList()) {
-              section.getNextSectionList().add(nextSection);
-              nextSection.getPrevSectionList().add(section);
+              section.addNextSectionUnique(nextSection, false);
+              nextSection.addPrevSectionUnique(section);
             }
           } else {
-            newEndSection.add(section);
+            addUnique(newEndSection, section);
           }
           sections.add(section);
         }
@@ -260,10 +272,14 @@ public class PatternSegment {
 
     if (isUpdateZeroRepeat) {
       if (patternSegment.isZeroRepeat) {
-        newStartSection.addAll(startSectionList);
+        for (Section s : startSectionList) {
+          addUnique(newStartSection, s);
+        }
       }
       if (isZeroRepeat) {
-        newEndSection.addAll(patternSegment.getEndSectionList());
+        for (Section s : patternSegment.getEndSectionList()) {
+          addUnique(newEndSection, s);
+        }
       }
       isZeroRepeat = patternSegment.isZeroRepeat && isZeroRepeat;
     }

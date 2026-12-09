@@ -22,7 +22,6 @@ package org.apache.iotdb.commons.queryengine.plan.relational.function.tvf;
 import org.apache.iotdb.commons.i18n.QueryMessages;
 import org.apache.iotdb.commons.queryengine.plan.relational.function.tvf.match.QetchAlgorithm;
 import org.apache.iotdb.commons.queryengine.plan.relational.function.tvf.match.model.MatchState;
-import org.apache.iotdb.commons.queryengine.plan.relational.function.tvf.match.model.Point;
 import org.apache.iotdb.commons.queryengine.plan.relational.function.tvf.match.model.RegexMatchState;
 import org.apache.iotdb.commons.queryengine.plan.relational.function.tvf.match.model.Section;
 import org.apache.iotdb.udf.api.exception.UDFException;
@@ -171,34 +170,38 @@ public class PatternMatchTableFunction implements TableFunction {
       TableFunctionHandle tableFunctionHandle) {
     String pattern =
         (String) ((MapTableFunctionHandle) tableFunctionHandle).getProperty(PATTERN_PARAM);
-    Double smoothValue =
+    double smoothValue =
         (Double) ((MapTableFunctionHandle) tableFunctionHandle).getProperty(SMOOTH_PARAM);
-    Double threshold =
+    double threshold =
         (Double) ((MapTableFunctionHandle) tableFunctionHandle).getProperty(THRESHOLD_PARAM);
-    Double widthLimit =
+    double widthLimit =
         (Double) ((MapTableFunctionHandle) tableFunctionHandle).getProperty(WIDTH_PARAM);
-    Double heightLimit =
+    double heightLimit =
         (Double) ((MapTableFunctionHandle) tableFunctionHandle).getProperty(HEIGHT_PARAM);
     boolean isPatternFromOrigin =
         (Boolean) ((MapTableFunctionHandle) tableFunctionHandle).getProperty(SMOOTH_ON_PATTERN);
+
+    // Compile the immutable pattern automaton once per query and share it across all partitions.
+    QetchAlgorithm.CompiledPattern compiledPattern =
+        QetchAlgorithm.compilePattern(pattern, isPatternFromOrigin, smoothValue);
 
     return new TableFunctionProcessorProvider() {
       @Override
       public TableFunctionDataProcessor getDataProcessor() {
         // Matching state and pass-through row indexes belong to one input partition.
-        QetchAlgorithm qetchAlgorithm = new QetchAlgorithm();
+        QetchAlgorithm qetchAlgorithm = new QetchAlgorithm(compiledPattern);
         qetchAlgorithm.setThreshold(threshold);
         qetchAlgorithm.setSmoothValue(smoothValue);
         qetchAlgorithm.setHeightLimit(heightLimit);
         qetchAlgorithm.setWidthLimit(widthLimit);
         qetchAlgorithm.setIsPatternFromOrigin(isPatternFromOrigin);
-        qetchAlgorithm.parsePattern2Automaton(pattern);
         return new ShapeMatchDataProcessor(qetchAlgorithm);
       }
     };
   }
 
-  private static class ShapeMatchDataProcessor implements TableFunctionDataProcessor {
+  private static class ShapeMatchDataProcessor
+      implements TableFunctionDataProcessor, PassThroughWatermarkProvider {
 
     private final QetchAlgorithm qetchAlgorithm;
 
@@ -207,22 +210,31 @@ public class PatternMatchTableFunction implements TableFunction {
     }
 
     @Override
+    public long getMinRetainedPassThroughIndex() {
+      return qetchAlgorithm.getMinRetainedPointIndex();
+    }
+
+    @Override
     public void process(
         Record input,
         List<ColumnBuilder> properColumnBuilders,
         ColumnBuilder passThroughIndexBuilder) {
+      // Advance the partition-relative row index even for NULL rows so pass-through indices stay
+      // aligned with PartitionCache.
+      long rowIndex = qetchAlgorithm.nextPointIndex();
+      if (input.isNull(0) || input.isNull(1)) {
+        return;
+      }
 
       double time = input.getLong(0);
       double value = input.getDouble(1);
 
-      qetchAlgorithm.addPoint(new Point(time, value, qetchAlgorithm.getPointNum()));
+      qetchAlgorithm.addPoint(time, value, rowIndex);
       if (qetchAlgorithm.hasMatchResult()) {
-        outputWindow(
-            properColumnBuilders, passThroughIndexBuilder, qetchAlgorithm.getMatchResult());
+        outputWindow(properColumnBuilders, passThroughIndexBuilder);
       }
       if (qetchAlgorithm.hasRegexMatchResult()) {
-        outputWindowRegex(
-            properColumnBuilders, passThroughIndexBuilder, qetchAlgorithm.getRegexMatchResult());
+        outputWindowRegex(properColumnBuilders, passThroughIndexBuilder);
       }
     }
 
@@ -231,62 +243,58 @@ public class PatternMatchTableFunction implements TableFunction {
         List<ColumnBuilder> properColumnBuilders, ColumnBuilder passThroughIndexBuilder) {
       qetchAlgorithm.closeNowDataSegment();
       if (qetchAlgorithm.hasMatchResult()) {
-        outputWindow(
-            properColumnBuilders, passThroughIndexBuilder, qetchAlgorithm.getMatchResult());
+        outputWindow(properColumnBuilders, passThroughIndexBuilder);
       }
       if (qetchAlgorithm.hasRegexMatchResult()) {
-        outputWindowRegex(
-            properColumnBuilders, passThroughIndexBuilder, qetchAlgorithm.getRegexMatchResult());
+        outputWindowRegex(properColumnBuilders, passThroughIndexBuilder);
       }
     }
 
     private void outputWindow(
-        List<ColumnBuilder> properColumnBuilders,
-        ColumnBuilder passThroughIndexBuilder,
-        MatchState matchResult) {
-      int matchResultID = qetchAlgorithm.getMatchResultID();
-      for (int i = 0; i < matchResult.getDataSectionList().size(); i++) {
-        for (int j = i == 0 ? 0 : 1;
-            j < matchResult.getDataSectionList().get(i).getPoints().size();
-            j++) {
-          passThroughIndexBuilder.writeLong(
-              matchResult.getDataSectionList().get(i).getPoints().get(j).index);
-          properColumnBuilders.get(0).writeInt(matchResultID);
-          properColumnBuilders.get(1).writeDouble(matchResult.getMatchValue());
+        List<ColumnBuilder> properColumnBuilders, ColumnBuilder passThroughIndexBuilder) {
+      ColumnBuilder matchIndexBuilder = properColumnBuilders.get(0);
+      ColumnBuilder similarityBuilder = properColumnBuilders.get(1);
+      do {
+        MatchState matchResult = qetchAlgorithm.getMatchResult();
+        int matchResultID = qetchAlgorithm.getMatchResultID();
+        double matchValue = matchResult.getMatchValue();
+        List<Section> dataSectionList = matchResult.getDataSectionList();
+        for (int i = 0; i < dataSectionList.size(); i++) {
+          Section section = dataSectionList.get(i);
+          int count = section.getPointCount();
+          for (int j = i == 0 ? 0 : 1; j < count; j++) {
+            passThroughIndexBuilder.writeLong(section.getPointIndex(j));
+            matchIndexBuilder.writeInt(matchResultID);
+            similarityBuilder.writeDouble(matchValue);
+          }
         }
-      }
-
-      // after the process, the result of qetchAlgorthm will be empty
-      qetchAlgorithm.matchResultClear();
-      if (qetchAlgorithm.checkNextMatchResult()) {
-        outputWindow(
-            properColumnBuilders, passThroughIndexBuilder, qetchAlgorithm.getMatchResult());
-      }
+        qetchAlgorithm.matchResultClear();
+      } while (qetchAlgorithm.checkNextMatchResult());
     }
 
     private void outputWindowRegex(
-        List<ColumnBuilder> properColumnBuilders,
-        ColumnBuilder passThroughIndexBuilder,
-        RegexMatchState matchResult) {
-      for (RegexMatchState.PathState pathState : matchResult.getMatchResult()) {
-        int matchResultID = qetchAlgorithm.getMatchResultID();
-        int dataSectionIndex = pathState.getDataSectionIndex();
+        List<ColumnBuilder> properColumnBuilders, ColumnBuilder passThroughIndexBuilder) {
+      ColumnBuilder matchIndexBuilder = properColumnBuilders.get(0);
+      ColumnBuilder similarityBuilder = properColumnBuilders.get(1);
+      do {
+        RegexMatchState matchResult = qetchAlgorithm.getRegexMatchResult();
         List<Section> dataSectionList = matchResult.getDataSectionList();
-        for (int i = 0; i <= dataSectionIndex; i++) {
-          for (int j = i == 0 ? 0 : 1; j < dataSectionList.get(i).getPoints().size(); j++) {
-            passThroughIndexBuilder.writeLong(dataSectionList.get(i).getPoints().get(j).index);
-            properColumnBuilders.get(0).writeInt(matchResultID);
-            properColumnBuilders.get(1).writeDouble(pathState.getMatchValue());
+        for (RegexMatchState.MatchRecord record : matchResult.getMatchResult()) {
+          int matchResultID = qetchAlgorithm.getMatchResultID();
+          int dataSectionIndex = record.getDataSectionIndex();
+          double matchValue = record.getMatchValue();
+          for (int i = 0; i <= dataSectionIndex; i++) {
+            Section section = dataSectionList.get(i);
+            int count = section.getPointCount();
+            for (int j = i == 0 ? 0 : 1; j < count; j++) {
+              passThroughIndexBuilder.writeLong(section.getPointIndex(j));
+              matchIndexBuilder.writeInt(matchResultID);
+              similarityBuilder.writeDouble(matchValue);
+            }
           }
         }
-      }
-
-      // after the process, the result of qetchAlgorthm will be empty
-      qetchAlgorithm.matchResultClear();
-      if (qetchAlgorithm.checkNextRegexMatchResult()) {
-        outputWindowRegex(
-            properColumnBuilders, passThroughIndexBuilder, qetchAlgorithm.getRegexMatchResult());
-      }
+        qetchAlgorithm.matchResultClear();
+      } while (qetchAlgorithm.checkNextRegexMatchResult());
     }
   }
 }

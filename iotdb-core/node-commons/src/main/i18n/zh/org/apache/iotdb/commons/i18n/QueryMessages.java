@@ -173,6 +173,11 @@ public final class QueryMessages {
       "无效的模式：'%s'。'{' 或 '}' 不匹配。";
   public static final String EXCEPTION_INVALID_PATTERN_ARG_INVALID_NUMERIC_DATA_POINT_ARG_12165323 =
       "无效的模式：'%s'。无效的数值数据点：'%s'。";
+  public static final String
+      EXCEPTION_PATTERN_MATCH_EXCEEDED_MAXIMUM_ACTIVE_REGEX_STATES_ARG_CONSIDER_SPECIFYING_A_SMALLER_WIDTH_HEIGHT_BOUND_OR_SIMPLIFYING_NESTED_REPETITION_GROUPS_1E5488A6 =
+          "模式匹配超过了最大活跃正则状态数（%d）。请尝试指定更小的 WIDTH/HEIGHT 边界或简化嵌套重复组。";
+  public static final String EXCEPTION_PATTERN_MATCH_EXECUTION_WAS_INTERRUPTED_F2C6068F =
+      "模式匹配执行被中断。";
 
   // ======================== Forecast / Classify TVF ========================
 
