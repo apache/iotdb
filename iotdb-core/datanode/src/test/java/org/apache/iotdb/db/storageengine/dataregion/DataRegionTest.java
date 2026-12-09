@@ -2586,21 +2586,30 @@ public class DataRegionTest {
             new PlanNodeId("historical-extraction"), Collections.singletonList(path), 100, 109);
     deleteDataNode.setSearchIndex(0);
 
+    final ExecutorService executor =
+        Executors.newSingleThreadExecutor(
+            task -> {
+              final Thread thread = new Thread(task, "historical-extraction-delete-test");
+              thread.setDaemon(true);
+              return thread;
+            });
     dataRegion.getTsFileManager().lockForHistoricalTsFileExtraction();
     try {
-      final Thread deletionThread =
-          new Thread(
+      final Future<?> deletion =
+          executor.submit(
               () -> {
                 try {
                   dataRegion.deleteDataDirectly(path, deleteDataNode);
                 } catch (final IOException | WriteProcessRejectException e) {
                   throw new RuntimeException(e);
                 }
+                return null;
               });
-      deletionThread.start();
-      deletionThread.join();
+      deletion.get(1, TimeUnit.MINUTES);
     } finally {
       dataRegion.getTsFileManager().unlockForHistoricalTsFileExtraction();
+      executor.shutdown();
+      Assert.assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
     }
 
     assertTrue(resource.getTsFile().exists());
