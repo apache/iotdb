@@ -2177,7 +2177,7 @@ public class TsFileProcessor {
         try {
           writer.reset();
         } catch (ClosedChannelException e1) {
-          // the file is closed
+          recordCloseFailure(e);
           break;
         } catch (IOException e1) {
           logger.error(
@@ -2198,6 +2198,7 @@ public class TsFileProcessor {
           retryCnt++;
           continue;
         } else {
+          recordCloseFailure(e);
           logger.error(
               StorageEngineMessages
                   .STORAGE_LOG_MEET_ERROR_WHEN_FLUSH_FILEMETADATA_TO_CHANGE_SYSTEM_MODE_0BC79DA5,
@@ -2876,6 +2877,17 @@ public class TsFileProcessor {
 
   public boolean alreadyMarkedClosing() {
     return shouldClose;
+  }
+
+  public void recordCloseFailure(final Throwable failure) {
+    flushQueryLock.writeLock().lock();
+    try {
+      if (shouldClose && !tsFileResource.isClosed()) {
+        tsFileResource.markCloseFailed(failure);
+      }
+    } finally {
+      flushQueryLock.writeLock().unlock();
+    }
   }
 
   public boolean isEmpty() {

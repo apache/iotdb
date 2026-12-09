@@ -3204,6 +3204,15 @@ public final class DataNodePipeMessages {
       "Deletion resource manager for DataRegion %s is closed or deleted.";
   public static final String LOG_DELETION_PERSIST_ARG_TIMED_OUT_WAITING_FOR_ARG_DELETIONS_TO_FLUSH_BEFORE_SHUTDOWN_52469B0D =
       "Deletion persist-{}: timed out waiting for {} deletions to flush before shutdown.";
+  public static final String
+      LOG_TSFILE_CLOSE_FAILED_RETAINING_PIPE_HARDLINK_FOR_MANUAL_INTERVENTION_ARG_3196C2CC =
+          "TsFile close failed; retaining pipe hardlink for manual intervention: {}";
+  public static final String
+      LOG_FAILED_TO_CREATE_THE_MANUAL_INTERVENTION_MARKER_FOR_PIPE_TSFILE_HARDLINK_ARG_636392CC =
+          "Failed to create the manual-intervention marker for pipe TsFile hardlink: {}";
+  public static final String
+      EXCEPTION_FAILED_TO_SYNC_DIRECTORY_METADATA_FOR_ARG_WINDOWS_ERROR_ARG_9BBEA82F =
+          "Failed to sync directory metadata for %s (Windows error %d).";
 
   public static final String
       LOG_TABLET_OF_TABLE_ARG_ESTIMATED_ARG_ROWS_ARG_BYTES_FILLED_ARG_ROWS_ARG_BYTES_B6C86C00 =

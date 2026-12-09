@@ -32,11 +32,15 @@ public class PipeTsFileResource implements AutoCloseable {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeTsFileResource.class);
 
+  public static final String MANUAL_INTERVENTION_MARKER_DIR = ".manual-intervention-required";
+
   private final File hardlinkOrCopiedFile;
 
   private volatile long fileSize = -1L;
 
   private final AtomicInteger referenceCount;
+
+  private volatile boolean retainedForManualIntervention;
 
   public PipeTsFileResource(final File hardlinkOrCopiedFile) {
     this.hardlinkOrCopiedFile = hardlinkOrCopiedFile;
@@ -69,6 +73,10 @@ public class PipeTsFileResource implements AutoCloseable {
     referenceCount.addAndGet(1);
   }
 
+  public void retainForManualIntervention() {
+    retainedForManualIntervention = true;
+  }
+
   public boolean decreaseReferenceCount() {
     return decreaseReferenceCount(true);
   }
@@ -76,7 +84,7 @@ public class PipeTsFileResource implements AutoCloseable {
   public boolean decreaseReferenceCount(final boolean deleteFileWhenNoReference) {
     final int finalReferenceCount = referenceCount.addAndGet(-1);
     if (finalReferenceCount == 0) {
-      if (deleteFileWhenNoReference) {
+      if (deleteFileWhenNoReference && !retainedForManualIntervention) {
         close();
       }
       return true;

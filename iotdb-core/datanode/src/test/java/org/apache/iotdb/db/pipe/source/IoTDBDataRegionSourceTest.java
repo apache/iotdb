@@ -234,6 +234,28 @@ public class IoTDBDataRegionSourceTest {
   }
 
   @Test
+  public void testSkipOnFailedCloseParameter() throws Exception {
+    for (final String value : new String[] {Boolean.TRUE.toString(), Boolean.FALSE.toString()}) {
+      try (final IoTDBDataRegionSource extractor = new IoTDBDataRegionSource()) {
+        extractor.validate(
+            new PipeParameterValidator(
+                new PipeParameters(
+                    Map.of(PipeSourceConstant.SOURCE_SKIP_ON_FAILED_CLOSE_KEY, value))));
+      }
+    }
+
+    try (final IoTDBDataRegionSource extractor = new IoTDBDataRegionSource()) {
+      Assert.assertThrows(
+          PipeParameterNotValidException.class,
+          () ->
+              extractor.validate(
+                  new PipeParameterValidator(
+                      new PipeParameters(
+                          Map.of(PipeSourceConstant.SOURCE_SKIP_ON_FAILED_CLOSE_KEY, "invalid")))));
+    }
+  }
+
+  @Test
   public void testIoTDBDataRegionExtractorWithPattern() {
     Assert.assertEquals(
         IllegalArgumentException.class,

@@ -662,6 +662,76 @@ public class IoTDBPipeSourceIT extends AbstractPipeTreeModelSharedClusterIT {
   }
 
   @Test
+  public void testSkipOnFailedCloseParameterForTsFileEvents() throws Exception {
+    final DataNodeWrapper receiverDataNode = receiverEnv.getDataNodeWrapper(0);
+    final String database = "root.pipe_skip_on_failed_close";
+    final String pipeName = "pipe_skip_on_failed_close";
+    final String selectSql = "select s1 as s1 from " + database + ".d1";
+
+    TestUtils.executeNonQueries(
+        senderEnv,
+        Arrays.asList(
+            "create database " + database,
+            "create timeseries " + database + ".d1.s1 with datatype=INT64,encoding=PLAIN",
+            "insert into " + database + ".d1 (time, s1) values (1, 10)",
+            "flush"),
+        null);
+
+    final Map<String, String> sourceAttributes = new HashMap<>();
+    final Map<String, String> processorAttributes = new HashMap<>();
+    final Map<String, String> sinkAttributes = new HashMap<>();
+
+    sourceAttributes.put("source.inclusion", "data.insert");
+    sourceAttributes.put("source.pattern", database);
+    sourceAttributes.put("source.history.enable", "true");
+    sourceAttributes.put("source.realtime.enable", "true");
+    sourceAttributes.put("source.realtime.mode", "batch");
+    sourceAttributes.put("source.skip-on-failed-close", "true");
+    sourceAttributes.put("user", "root");
+
+    sinkAttributes.put("sink", "iotdb-thrift-sink");
+    sinkAttributes.put("sink.batch.enable", "false");
+    sinkAttributes.put("sink.ip", receiverDataNode.getIp());
+    sinkAttributes.put("sink.port", Integer.toString(receiverDataNode.getPort()));
+
+    try (final SyncConfigNodeIServiceClient client =
+        (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
+      final TSStatus status =
+          client.createPipe(
+              new TCreatePipeReq(pipeName, sinkAttributes)
+                  .setExtractorAttributes(sourceAttributes)
+                  .setProcessorAttributes(processorAttributes));
+      Assert.assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), status.getCode());
+      Assert.assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(), client.startPipe(pipeName).getCode());
+
+      // Pipe startup can leave the previous leader's historical TsFile open until a flush.
+      TestUtils.executeNonQuery(senderEnv, "flush", null);
+
+      final TShowPipeInfo pipeInfo =
+          client
+              .showPipe(new TShowPipeReq().setUserName(SessionConfig.DEFAULT_USER))
+              .pipeInfoList
+              .stream()
+              .filter(info -> pipeName.equals(info.getId()))
+              .findFirst()
+              .orElseThrow();
+      Assert.assertTrue(pipeInfo.getPipeExtractor().contains("source.skip-on-failed-close=true"));
+
+      TestUtils.assertDataEventuallyOnEnv(
+          receiverEnv, selectSql, "Time,s1,", Collections.singleton("1,10,"));
+
+      TestUtils.executeNonQueries(
+          senderEnv,
+          Arrays.asList("insert into " + database + ".d1 (time, s1) values (2, 20)", "flush"),
+          null);
+
+      TestUtils.assertDataEventuallyOnEnv(
+          receiverEnv, selectSql, "Time,s1,", new HashSet<>(Arrays.asList("1,10,", "2,20,")));
+    }
+  }
+
+  @Test
   public void testHistoryStartTimeAndEndTimeWorkingWithOrWithoutPattern() throws Exception {
     final DataNodeWrapper receiverDataNode = receiverEnv.getDataNodeWrapper(0);
 

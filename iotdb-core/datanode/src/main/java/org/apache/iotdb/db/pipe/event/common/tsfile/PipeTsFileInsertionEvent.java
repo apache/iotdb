@@ -84,6 +84,9 @@ import java.util.stream.Collectors;
 public class PipeTsFileInsertionEvent extends PipeInsertionEvent
     implements TsFileInsertionEvent, ReferenceTrackableEvent {
 
+  private static final long INITIAL_MANUAL_INTERVENTION_MARKER_RETRY_INTERVAL_MILLIS = 1_000;
+  private static final long MAX_MANUAL_INTERVENTION_MARKER_RETRY_INTERVAL_MILLIS = 60_000;
+
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeTsFileInsertionEvent.class);
 
   private final TsFileResource resource;
@@ -142,6 +145,11 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
   private final AtomicBoolean isTsFileEventCommitted = new AtomicBoolean(false);
   private final AtomicBoolean isTransferred = new AtomicBoolean(false);
   private final AtomicBoolean isDiscarded = new AtomicBoolean(false);
+  private final AtomicBoolean hasLoggedManualInterventionMarkerCreationFailure =
+      new AtomicBoolean(false);
+  private final AtomicLong nextManualInterventionMarkerCreationAttemptTime = new AtomicLong();
+  private final AtomicLong manualInterventionMarkerCreationRetryIntervalMillis =
+      new AtomicLong(INITIAL_MANUAL_INTERVENTION_MARKER_RETRY_INTERVAL_MILLIS);
   private final List<Runnable> onTransferredHooks = new ArrayList<>();
   private final List<Runnable> onDiscardedHooks = new ArrayList<>();
 
@@ -153,6 +161,7 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
   private Set<String> tableNames;
   private String tsFileDedupScopeID;
   private String tsFileParser;
+  private volatile boolean skipOnFailedClose;
   // The memory that the parser of this pipe pre-allocates for the chunks of a chunk group, carried
   // by the event so that the parse, which may start long after the source customized the pipe,
   // still reserves what the pipe asked for
@@ -379,33 +388,43 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
       return true;
     }
 
-    if (isTsFileSealed && !resource.isEmpty()) {
+    if (isTsFileSealed && !resource.isEmpty() && (!skipOnFailedClose || resource.isClosed())) {
       return true;
     }
 
     if (!isClosed.get()) {
       isClosed.set(resource.isClosed());
 
-      synchronized (isClosed) {
-        while (!isClosed.get()) {
-          processorExecutionGuard.check();
-          isClosed.wait(100);
-          processorExecutionGuard.check();
+      while (!isClosed.get()) {
+        processorExecutionGuard.check();
+        if (resource.isClosed()) {
+          synchronized (isClosed) {
+            if (!isClosed.get()) {
+              isClosed.set(true);
+              isClosed.notifyAll();
 
-          final boolean isClosedNow = resource.isClosed();
-          if (isClosedNow) {
-            isClosed.set(true);
-            isClosed.notifyAll();
-
-            // Update flushPointCount after TsFile is closed
-            final TsFileProcessor processor = resource.getProcessor();
-            if (processor != null) {
-              flushPointCount = processor.getMemTableFlushPointCount();
+              // Update flushPointCount after TsFile is closed
+              final TsFileProcessor processor = resource.getProcessor();
+              if (processor != null) {
+                flushPointCount = processor.getMemTableFlushPointCount();
+              }
             }
+          }
+          continue;
+        }
 
-            break;
+        if (skipOnFailedClose
+            && shouldAttemptManualInterventionMarkerCreation()
+            && retainTsFileAfterCloseFailure()) {
+          return false;
+        }
+
+        synchronized (isClosed) {
+          if (!isClosed.get()) {
+            isClosed.wait(100);
           }
         }
+        processorExecutionGuard.check();
       }
     }
 
@@ -413,6 +432,61 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
     // And here we guarantee that the isEmpty() is set before flushing if tsFile is empty
     // Then we know: "isClosed" --> tsFile flushed --> (isEmpty() <--> tsFile is empty)
     return !resource.isEmpty();
+  }
+
+  private boolean shouldAttemptManualInterventionMarkerCreation() {
+    if (resource.getCloseFailure() == null || resource.isClosed()) {
+      return false;
+    }
+
+    final long now = System.currentTimeMillis();
+    final long nextAttemptTime = nextManualInterventionMarkerCreationAttemptTime.get();
+    if (now < nextAttemptTime) {
+      return false;
+    }
+
+    final long retryInterval = manualInterventionMarkerCreationRetryIntervalMillis.get();
+    if (!nextManualInterventionMarkerCreationAttemptTime.compareAndSet(
+        nextAttemptTime, now + retryInterval)) {
+      return false;
+    }
+    manualInterventionMarkerCreationRetryIntervalMillis.updateAndGet(
+        currentInterval ->
+            Math.min(currentInterval * 2, MAX_MANUAL_INTERVENTION_MARKER_RETRY_INTERVAL_MILLIS));
+    return true;
+  }
+
+  private boolean retainTsFileAfterCloseFailure() {
+    final Throwable closeFailure = resource.getCloseFailure();
+    if (closeFailure == null || resource.isClosed()) {
+      return false;
+    }
+
+    final String pipeTsFileResourcePipeName =
+        PipeTsFileResourceManager.getPipeTsFileResourcePipeName(pipeName, creationTime);
+    final File pipeTsFile = tsFile;
+    try {
+      if (!PipeDataNodeResourceManager.tsfile()
+          .retainTsFileForManualIntervention(pipeTsFile, pipeTsFileResourcePipeName)) {
+        return false;
+      }
+    } catch (final IOException | SecurityException | UnsupportedOperationException e) {
+      if (hasLoggedManualInterventionMarkerCreationFailure.compareAndSet(false, true)) {
+        LOGGER.error(
+            DataNodePipeMessages
+                .LOG_FAILED_TO_CREATE_THE_MANUAL_INTERVENTION_MARKER_FOR_PIPE_TSFILE_HARDLINK_ARG_636392CC,
+            pipeTsFile,
+            e);
+      }
+      return false;
+    }
+
+    LOGGER.error(
+        DataNodePipeMessages
+            .LOG_TSFILE_CLOSE_FAILED_RETAINING_PIPE_HARDLINK_FOR_MANUAL_INTERVENTION_ARG_3196C2CC,
+        pipeTsFile,
+        closeFailure);
+    return true;
   }
 
   @Override
@@ -816,6 +890,15 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
     this.tsFileParser = tsFileParser;
   }
 
+  public PipeTsFileInsertionEvent setSkipOnFailedClose(final boolean skipOnFailedClose) {
+    this.skipOnFailedClose = skipOnFailedClose;
+    return this;
+  }
+
+  public boolean isSkipOnFailedClose() {
+    return skipOnFailedClose;
+  }
+
   public long getTsFileParserPreAllocatedMemorySizeInBytes() {
     return tsFileParserPreAllocatedMemorySizeInBytes;
   }
@@ -861,7 +944,8 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
                 endTime,
                 isTsFileSealed)
             .bindTsFileDedupScopeID(tsFileDedupScopeID)
-            .setShouldReportGeneratedEventsOnCommit(shouldReportGeneratedEventsOnCommit);
+            .setShouldReportGeneratedEventsOnCommit(shouldReportGeneratedEventsOnCommit)
+            .setSkipOnFailedClose(skipOnFailedClose);
     copiedEvent.setTsFileParser(tsFileParser);
     copiedEvent.setTsFileParserPreAllocatedMemorySizeInBytes(
         tsFileParserPreAllocatedMemorySizeInBytes);

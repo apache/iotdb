@@ -1343,6 +1343,29 @@ public class PipeRealtimeExtractTest {
   }
 
   @Test
+  public void testSkipOnFailedCloseSourceParameterIsAppliedToRealtimeTsFileEvents()
+      throws Exception {
+    for (final Boolean skipOnFailedClose : Arrays.asList(null, false, true)) {
+      final PipeTaskMeta pipeTaskMeta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1);
+      try (final PipeRealtimeDataRegionTsFileSource extractor =
+          createTsFileSourceForTest(null, pipeTaskMeta, skipOnFailedClose)) {
+        final PipeRealtimeEvent realtimeEvent =
+            extractTsFileForTest(
+                extractor,
+                pipeTaskMeta,
+                createTsFileResource(
+                    dataRegion1, "skip-on-failed-close-" + System.nanoTime() + "-1-0-0.tsfile"),
+                false);
+        final PipeTsFileInsertionEvent tsFileEvent =
+            (PipeTsFileInsertionEvent) realtimeEvent.getEvent();
+        Assert.assertEquals(
+            Boolean.TRUE.equals(skipOnFailedClose), tsFileEvent.isSkipOnFailedClose());
+        realtimeEvent.clearReferenceCount(TEST_REFERENCE_HOLDER);
+      }
+    }
+  }
+
+  @Test
   public void testTsFileSourceRegionLevelDowngradingSuppliesHeartbeatWhileTsFileIsInFlight()
       throws Exception {
     final PipeEventCommitManager commitManager = PipeEventCommitManager.getInstance();
@@ -1889,10 +1912,22 @@ public class PipeRealtimeExtractTest {
 
   private PipeRealtimeDataRegionTsFileSource createTsFileSourceForTest(
       final String regionLevelDowngradingKey, final PipeTaskMeta pipeTaskMeta) throws Exception {
+    return createTsFileSourceForTest(regionLevelDowngradingKey, pipeTaskMeta, null);
+  }
+
+  private PipeRealtimeDataRegionTsFileSource createTsFileSourceForTest(
+      final String regionLevelDowngradingKey,
+      final PipeTaskMeta pipeTaskMeta,
+      final Boolean skipOnFailedClose)
+      throws Exception {
     final HashMap<String, String> attributes = new HashMap<>();
     attributes.put(PipeSourceConstant.EXTRACTOR_PATTERN_KEY, pattern1);
     if (regionLevelDowngradingKey != null) {
       attributes.put(regionLevelDowngradingKey, Boolean.TRUE.toString());
+    }
+    if (skipOnFailedClose != null) {
+      attributes.put(
+          PipeSourceConstant.SOURCE_SKIP_ON_FAILED_CLOSE_KEY, skipOnFailedClose.toString());
     }
     final PipeParameters parameters = new PipeParameters(attributes);
     final PipeRealtimeDataRegionTsFileSource extractor = new PipeRealtimeDataRegionTsFileSource();
