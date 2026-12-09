@@ -35,6 +35,7 @@ public class PatternSegment {
   private boolean isConstantChar = false;
   private String repeatSign = null;
   private boolean isZeroRepeat = false; // deal with + repeat
+  private boolean isRepeated = false;
 
   // constant area
   public PatternSegment() {}
@@ -290,12 +291,17 @@ public class PatternSegment {
 
   public void concatNear(PatternSegment patternSegment) {
     concat(patternSegment, true);
+    this.isRepeated = false;
     // combine the two sections of dataSegment and this
     patternSegment.getSections().addAll(this.getSections());
     this.sections = patternSegment.getSections();
   }
 
   public void concatHeadAndTail() {
+    if (isRepeated) {
+      return;
+    }
     concat(this, false);
+    this.isRepeated = true;
   }
 }

@@ -94,7 +94,19 @@ public class IoTDBWindowTVFIT {
             + "(7, 'with_null', null, 7), "
             + "(1, 'nested', 1, 1), (2, 'nested', 2, 2), (3, 'nested', 3, 3), "
             + "(4, 'nested', 2, 4), (5, 'nested', 1, 5), (6, 'nested', 2, 6), "
-            + "(7, 'nested', 3, 7), (8, 'nested', 2, 8), (9, 'nested', 1, 9)",
+            + "(7, 'nested', 3, 7), (8, 'nested', 2, 8), (9, 'nested', 1, 9), "
+            + "(1, 'same_sign_nested', 3, 1), (2, 'same_sign_nested', 1, 2), "
+            + "(3, 'same_sign_nested', 2, 3), (4, 'same_sign_nested', 1, 4), "
+            + "(5, 'same_sign_nested', 2, 5), (6, 'same_sign_nested', 1, 6), "
+            + "(7, 'same_sign_nested', 2, 7), "
+            + "(1, 'se_cache_smooth', 0, 1), (2, 'se_cache_smooth', 16, 2), "
+            + "(3, 'se_cache_smooth', 80, 3), (4, 'se_cache_smooth', 0, 4), "
+            + "(5, 'se_cache_smooth', 1, 5), (6, 'se_cache_smooth', 2, 6), "
+            + "(7, 'se_cache_smooth', 0, 7), (8, 'se_cache_smooth', 2, 8), "
+            + "(9, 'se_cache_smooth', 0, 9), "
+            + "(4, 'se_cache_suffix', 0, 4), (5, 'se_cache_suffix', 1, 5), "
+            + "(6, 'se_cache_suffix', 2, 6), (7, 'se_cache_suffix', 0, 7), "
+            + "(8, 'se_cache_suffix', 2, 8), (9, 'se_cache_suffix', 0, 9)",
         // M4 table function test data
         "CREATE TABLE table1(device_id STRING TAG, s1 DOUBLE FIELD, s2 DOUBLE FIELD, s3 STRING FIELD)",
         "INSERT INTO table1(time, device_id, s1, s2, s3) VALUES (1970-01-01T08:00:00.001+08:00, 'device_1', 15.0, 12.0, 'OK')",
@@ -1395,6 +1407,34 @@ public class IoTDBWindowTVFIT {
         countHeader,
         new String[] {"18,"},
         DATABASE_NAME);
+
+    // 5. Same-sign nested repetition '3,{{1,2,1}+}+,2' matches '3,{1,2,1}+,2' without duplicate
+    // matches (3 matches = 17 rows, not 4 matches = 24 rows).
+    for (String sameSignPattern : new String[] {"3,{1,2,1}+,2", "3,{{1,2,1}+}+,2"}) {
+      tableResultSetEqualTest(
+          "SELECT count(*) FROM pattern_match("
+              + "DATA => (SELECT time, value FROM pattern_regression WHERE device_id = 'same_sign_nested') "
+              + "ORDER BY time, DATA_COL => 'value', PATTERN => '"
+              + sameSignPattern
+              + "', SMOOTH => 0.0, THRESHOLD => 100.0)",
+          countHeader,
+          new String[] {"17,"},
+          DATABASE_NAME);
+    }
+
+    // 6. Section shape-error cache does not reuse unclamped SE when smoothValue clamps
+    // localHeightDown on a subsequent candidate window.
+    for (String deviceId : new String[] {"se_cache_suffix", "se_cache_smooth"}) {
+      tableResultSetEqualTest(
+          "SELECT count(*) FROM pattern_match("
+              + "DATA => (SELECT time, value FROM pattern_regression WHERE device_id = '"
+              + deviceId
+              + "') ORDER BY time, DATA_COL => 'value', PATTERN => '{0,1.6,8,0}+,10,0', "
+              + "SMOOTH => 5.0, THRESHOLD => 0.2)",
+          countHeader,
+          new String[] {"0,"},
+          DATABASE_NAME);
+    }
   }
 
   @Test

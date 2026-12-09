@@ -121,10 +121,12 @@ public class RegexMatchState {
       double led = logWidth * logWidth + logHeight * logHeight;
 
       double shapeError = 0.0;
-      double cachedSe =
+      boolean canCacheSe =
           CALC_SE_USING_MORE_MEMORY
-              ? dataSection.getCachedShapeError(patternSection.getId())
-              : Double.NaN;
+              && (patternSection.getHeightBound() == 0
+                  || patternSection.getHeightBound() * globalHeightRatio >= smoothValue);
+      double cachedSe =
+          canCacheSe ? dataSection.getCachedShapeError(patternSection.getId()) : Double.NaN;
       if (!Double.isNaN(cachedSe)) {
         shapeError = heightNorm == 0 ? 0.0 : cachedSe / heightNorm;
       } else {
@@ -151,7 +153,7 @@ public class RegexMatchState {
         double seDenominator = heightNorm * dataPointNum;
         shapeError = seDenominator == 0 ? 0.0 : shapeError / seDenominator;
 
-        if (CALC_SE_USING_MORE_MEMORY) {
+        if (canCacheSe) {
           dataSection.cacheShapeError(patternSection.getId(), shapeError * heightNorm);
         }
       }
@@ -163,6 +165,16 @@ public class RegexMatchState {
     }
 
     matchResult.add(new MatchRecord(stepIdx, matchValue));
+  }
+
+  private static void checkActiveStateLimit(int nextSize) {
+    if (nextSize > MAX_REGEX_ACTIVE_STATES) {
+      throw new UDFException(
+          String.format(
+              QueryMessages
+                  .EXCEPTION_PATTERN_MATCH_EXCEEDED_MAXIMUM_ACTIVE_REGEX_STATES_ARG_CONSIDER_SPECIFYING_A_SMALLER_WIDTH_HEIGHT_BOUND_OR_SIMPLIFYING_NESTED_REPETITION_GROUPS_1E5488A6,
+              MAX_REGEX_ACTIVE_STATES));
+    }
   }
 
   /**
@@ -193,11 +205,13 @@ public class RegexMatchState {
         for (int i = starts.size() - 1; i >= 0; i--) {
           Section s = starts.get(i);
           if (s.getSign() == section.getSign() || SHAPE_TOLERANCE > 0) {
+            checkActiveStateLimit(activeStates.size() + 1);
             activeStates.add(new PathState(s));
           }
         }
       } else {
         if (patternStartSection.getSign() == section.getSign() || SHAPE_TOLERANCE > 0) {
+          checkActiveStateLimit(activeStates.size() + 1);
           activeStates.add(new PathState(patternStartSection));
         }
       }
@@ -230,21 +244,16 @@ public class RegexMatchState {
         continue;
       }
 
+      int nextCount = nextList.size();
+      checkActiveStateLimit(nextStates.size() + nextCount);
+
       PathBuffer buf = state.ensureWritablePath(stepIdx);
       buf.set(stepIdx, curPattern);
 
-      if (nextList.size() == 1) {
+      if (nextCount == 1) {
         state.advance(nextList.get(0));
         nextStates.add(state);
       } else {
-        int nextCount = nextList.size();
-        if (nextStates.size() + nextCount > MAX_REGEX_ACTIVE_STATES) {
-          throw new UDFException(
-              String.format(
-                  QueryMessages
-                      .EXCEPTION_PATTERN_MATCH_EXCEEDED_MAXIMUM_ACTIVE_REGEX_STATES_ARG_CONSIDER_SPECIFYING_A_SMALLER_WIDTH_HEIGHT_BOUND_OR_SIMPLIFYING_NESTED_REPETITION_GROUPS_1E5488A6,
-                  MAX_REGEX_ACTIVE_STATES));
-        }
         // Spawn copies for all but the last branch; reuse current state for the last branch.
         // All siblings share buf via ref-counting so dying exit branches release before continuing
         // loop branches write at stepIdx + 1.

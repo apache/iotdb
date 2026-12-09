@@ -293,6 +293,157 @@ public class PatternMatchTableFunctionTest {
   }
 
   @Test
+  public void testSameSignNestedRepetitionDeduplication() {
+    // When a repeated group starts and ends with the same slope sign (e.g., '3,{{1,2,1}+}+,2' or
+    // '{{1,2,1,2}+}+'), outer concatHeadAndTail() must not allocate duplicate merged sections or
+    // parallel loop edges.
+    double[] shortWave = {3, 1, 2, 1, 2, 1, 2};
+    Column[] expectedPlus =
+        processPartition(
+            createProvider("3,{1,2,1}+,2", 0.0, 100.0, 1000.0, 1000.0).getDataProcessor(),
+            shortWave);
+    // Exactly 3 matches: [0..4] (5 pts), [0..6] (7 pts), [2..6] (5 pts) = 17 rows.
+    assertEquals(17, expectedPlus[0].getPositionCount());
+    for (String nestedPlus : new String[] {"3,{{1,2,1}+}+,2", "3,{{{1,2,1}+}+}+,2"}) {
+      Column[] actual =
+          processPartition(
+              createProvider(nestedPlus, 0.0, 100.0, 1000.0, 1000.0).getDataProcessor(), shortWave);
+      assertMatchColumnsEqual(expectedPlus, actual);
+    }
+
+    Column[] expectedStar =
+        processPartition(
+            createProvider("3,{1,2,1}*,2", 0.0, 100.0, 1000.0, 1000.0).getDataProcessor(),
+            shortWave);
+    for (String nestedStar :
+        new String[] {"3,{{1,2,1}+}*,2", "3,{{1,2,1}*}+,2", "3,{{1,2,1}*}*,2"}) {
+      Column[] actual =
+          processPartition(
+              createProvider(nestedStar, 0.0, 100.0, 1000.0, 1000.0).getDataProcessor(), shortWave);
+      assertMatchColumnsEqual(expectedStar, actual);
+    }
+
+    double[] oddGroupWave = {1, 2, 1, 2, 1, 2};
+    Column[] expectedStandalone =
+        processPartition(
+            createProvider("{1,2,1,2}+", 0.0, 100.0, 1000.0, 1000.0).getDataProcessor(),
+            oddGroupWave);
+    Column[] actualStandalone =
+        processPartition(
+            createProvider("{{1,2,1,2}+}+", 0.0, 100.0, 1000.0, 1000.0).getDataProcessor(),
+            oddGroupWave);
+    assertMatchColumnsEqual(expectedStandalone, actualStandalone);
+
+    // 100-point alternating wave [3, 1, 2, 1, 2, ...] with unbounded width/height must complete
+    // cleanly without O(2^k) state blowup and match '3,{1,2,1}+,2' identically.
+    double[] longWave = new double[100];
+    longWave[0] = 3.0;
+    for (int i = 1; i < longWave.length; i++) {
+      longWave[i] = (i % 2 == 1) ? 1.0 : 2.0;
+    }
+    Column[] expectedLong =
+        processPartition(
+            createProvider("3,{1,2,1}+,2", 0.0, 1000.0, Double.MAX_VALUE, Double.MAX_VALUE)
+                .getDataProcessor(),
+            longWave);
+    Column[] actualLong =
+        processPartition(
+            createProvider("3,{{1,2,1}+}+,2", 0.0, 1000.0, Double.MAX_VALUE, Double.MAX_VALUE)
+                .getDataProcessor(),
+            longWave);
+    assertMatchColumnsEqual(expectedLong, actualLong);
+  }
+
+  @Test
+  public void testRegexShapeErrorCacheWhenClampedBySmoothValue() {
+    // When smoothValue > 0 and 0 < patternSection.getHeightBound() * globalHeightRatio <
+    // smoothValue, localHeightDown clamps to smoothValue so heightScale depends on the candidate
+    // window's globalHeightRatio. Section SE cache must not leak unclamped SE into clamped windows
+    // or vice versa.
+    String pattern = "{0,0.2,1.0,0}+,10,0";
+    double smooth = 5.0;
+
+    // 1. Reviewer reproducer (THRESHOLD = 100.0 so [0..8] reaches i=2 and caches unclamped SE on
+    // section (0, 3, 6) before suffix [3..8] is evaluated).
+    double[] standaloneSuffix = {0, 3, 6, 0, 6, 0};
+    Column[] standalone =
+        processPartition(
+            createProvider(pattern, smooth, 100.0, 1000.0, 1000.0).getDataProcessor(),
+            standaloneSuffix);
+    assertEquals(6, standalone[0].getPositionCount());
+    double expectedSuffixSim = standalone[1].getDouble(0);
+    assertEquals(1.624482300144, expectedSuffixSim, 1e-9);
+
+    double[] prefixedWithTallPeak = {0, 50, 100, 0, 3, 6, 0, 6, 0};
+    Column[] prefixed =
+        processPartition(
+            createProvider(pattern, smooth, 100.0, 1000.0, 1000.0).getDataProcessor(),
+            prefixedWithTallPeak);
+    boolean foundSuffixMatch = false;
+    for (int i = 0; i < prefixed[0].getPositionCount(); i++) {
+      if (prefixed[2].getLong(i) == 3L
+          && (i == 0 || prefixed[0].getInt(i) != prefixed[0].getInt(i - 1))) {
+        assertEquals(expectedSuffixSim, prefixed[1].getDouble(i), 1e-12);
+        foundSuffixMatch = true;
+      }
+    }
+    assertTrue("Expected suffix match starting at index 3", foundSuffixMatch);
+
+    // 2. Tight-threshold false-match reproducer: '{0,1.6,8,0}+,10,0' with SMOOTH = 5.0,
+    // THRESHOLD = 0.2 on [0, 16, 80, 0, 1, 2, 0, 2, 0].
+    // Prefix [0..3] has led_0 + led_1 ~= 0.0996 < 0.2 so [0..8] reaches i=2 ((0, 1, 2)) and caches
+    // unclamped SE = 0.0. Suffix [3..8] ([0, 1, 2, 0, 2, 0]) has true similarity 0.27 > 0.2 (stale
+    // cache would yield 0.0 and emit a false match).
+    String tightPattern = "{0,1.6,8,0}+,10,0";
+    double[] tightSuffix = {0, 1, 2, 0, 2, 0};
+    Column[] tightStandalone =
+        processPartition(
+            createProvider(tightPattern, smooth, 0.2, 1000.0, 1000.0).getDataProcessor(),
+            tightSuffix);
+    assertEquals(0, tightStandalone[0].getPositionCount());
+
+    double[] tightPrefixed = {0, 16, 80, 0, 1, 2, 0, 2, 0};
+    Column[] tightPrefixedResult =
+        processPartition(
+            createProvider(tightPattern, smooth, 0.2, 1000.0, 1000.0).getDataProcessor(),
+            tightPrefixed);
+    for (int i = 0; i < tightPrefixedResult[0].getPositionCount(); i++) {
+      int matchId = tightPrefixedResult[0].getInt(i);
+      if (i == 0 || tightPrefixedResult[0].getInt(i - 1) != matchId) {
+        assertTrue(
+            "Unexpected false suffix match starting at index " + tightPrefixedResult[2].getLong(i),
+            tightPrefixedResult[2].getLong(i) < 3L);
+      }
+    }
+
+    // 3. Reverse direction: evaluating a clamped prefix [0..5] ({0, 3, 6, 0, 3, 6, 0},
+    // dataHeight=6) before an unclamped window [0..8] ({..., 100, 0}, dataHeight=100) and suffix
+    // [3..8] must not pollute section (0, 3, 6)'s cache for unclamped evaluation.
+    double[] standaloneUnclampedSuffix = {0, 3, 6, 0, 100, 0};
+    Column[] expectedUnclamped =
+        processPartition(
+            createProvider(pattern, smooth, 100.0, 1000.0, 1000.0).getDataProcessor(),
+            standaloneUnclampedSuffix);
+    assertEquals(6, expectedUnclamped[0].getPositionCount());
+    double expectedUnclampedSim = expectedUnclamped[1].getDouble(0);
+
+    double[] clampedThenUnclamped = {0, 3, 6, 0, 3, 6, 0, 100, 0};
+    Column[] reverseResult =
+        processPartition(
+            createProvider(pattern, smooth, 100.0, 1000.0, 1000.0).getDataProcessor(),
+            clampedThenUnclamped);
+    boolean foundUnclampedSuffix = false;
+    for (int i = 0; i < reverseResult[0].getPositionCount(); i++) {
+      if (reverseResult[2].getLong(i) == 3L
+          && (i == 0 || reverseResult[0].getInt(i) != reverseResult[0].getInt(i - 1))) {
+        assertEquals(expectedUnclampedSim, reverseResult[1].getDouble(i), 1e-12);
+        foundUnclampedSuffix = true;
+      }
+    }
+    assertTrue("Expected unclamped suffix match starting at index 3", foundUnclampedSuffix);
+  }
+
+  @Test
   public void testAmbiguousRegexExceedsActiveStateLimit() {
     // Adjacent star groups inside an outer plus loop create distinct automaton sections with
     // identical (+1, -1) signs, causing 2^k frontier growth on alternating peaks; verify the
@@ -309,6 +460,59 @@ public class PatternMatchTableFunctionTest {
             .getDataProcessor();
     UDFException ex = assertThrows(UDFException.class, () -> processPartition(processor, values));
     assertTrue(ex.getMessage().contains("10000"));
+  }
+
+  @Test
+  public void testActiveStateLimitEnforcedAcrossSingleTransitionAdvances() {
+    // Fibonacci-branching pattern "1,{{2,3,1,2,3,1}+,{2,3,1}+}+,2":
+    // - After 19 peaks + trailing 2.0, activeStates reaches F_20 = 6,765 <= 10,000 (succeeds).
+    // - On peak 20's falling edge (before final section 1->2), 4,181 branching states produce
+    //   8,362 <= 10,000 states, and 2,584 single-transition states (nextList.size() == 1) push
+    //   nextStates to 10,946 > 10,000 right before dataIsFinal=true on the trailing 2.0.
+    String fibPattern = "1,{{2,3,1,2,3,1}+,{2,3,1}+}+,2";
+    double[] belowLimit = buildAlternatingPeaksWithTrailingRise(19);
+    Column[] okResult =
+        processPartition(
+            createProvider(fibPattern, 0.0, 1000.0, Double.MAX_VALUE, Double.MAX_VALUE)
+                .getDataProcessor(),
+            belowLimit);
+    assertTrue(okResult[0].getPositionCount() > 0);
+
+    double[] crossesViaSingleAdvance = buildAlternatingPeaksWithTrailingRise(20);
+    TableFunctionDataProcessor processor =
+        createProvider(fibPattern, 0.0, 1000.0, Double.MAX_VALUE, Double.MAX_VALUE)
+            .getDataProcessor();
+    UDFException ex =
+        assertThrows(
+            UDFException.class, () -> processPartition(processor, crossesViaSingleAdvance));
+    assertTrue(ex.getMessage().contains("10000"));
+  }
+
+  private static double[] buildAlternatingPeaksWithTrailingRise(int peaks) {
+    double[] values = new double[1 + peaks * 3 + 1];
+    values[0] = 1.0;
+    int idx = 1;
+    for (int p = 0; p < peaks; p++) {
+      values[idx++] = 2.0;
+      values[idx++] = 3.0;
+      values[idx++] = 1.0;
+    }
+    values[idx] = 2.0;
+    return values;
+  }
+
+  private static void assertMatchColumnsEqual(Column[] expected, Column[] actual) {
+    assertEquals(expected[0].getPositionCount(), actual[0].getPositionCount());
+    for (int i = 0; i < expected[0].getPositionCount(); i++) {
+      assertEquals("Mismatch at match_index row " + i, expected[0].getInt(i), actual[0].getInt(i));
+      assertEquals(
+          "Mismatch at similarity row " + i,
+          expected[1].getDouble(i),
+          actual[1].getDouble(i),
+          1e-12);
+      assertEquals(
+          "Mismatch at passThroughIndex row " + i, expected[2].getLong(i), actual[2].getLong(i));
+    }
   }
 
   @Test
