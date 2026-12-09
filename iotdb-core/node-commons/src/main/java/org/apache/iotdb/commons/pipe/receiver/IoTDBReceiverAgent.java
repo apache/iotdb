@@ -44,6 +44,10 @@ public abstract class IoTDBReceiverAgent {
 
   protected abstract void initConstructors();
 
+  protected byte getReceiverVersion(final byte requestVersion) {
+    return requestVersion;
+  }
+
   protected IoTDBReceiverAgent() {
     initConstructors();
   }
@@ -54,8 +58,9 @@ public abstract class IoTDBReceiverAgent {
 
   public final TPipeTransferResp receive(final String key, final TPipeTransferReq req) {
     final byte reqVersion = req.getVersion();
-    if (RECEIVER_CONSTRUCTORS.containsKey(reqVersion)) {
-      return getReceiver(key, reqVersion).receive(req);
+    final byte receiverVersion = getReceiverVersion(reqVersion);
+    if (RECEIVER_CONSTRUCTORS.containsKey(receiverVersion)) {
+      return getReceiver(key, receiverVersion).receive(req);
     } else {
       return new TPipeTransferResp(
           RpcUtils.getStatus(
