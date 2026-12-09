@@ -257,29 +257,27 @@ public class SchemaPredicateUtil {
   private static TagFilter toExactTagFilter(final Expression expression, final TsTable table) {
     final Expression column;
     final String value;
-    if (expression instanceof IsNullPredicate) {
-      column = ((IsNullPredicate) expression).getValue();
+    if (expression instanceof IsNullPredicate isNull) {
+      column = isNull.getValue();
       value = null;
-    } else if (expression instanceof ComparisonExpression
-        && ((ComparisonExpression) expression).getOperator()
-            == ComparisonExpression.Operator.EQUAL) {
-      final ComparisonExpression equality = (ComparisonExpression) expression;
-      if (equality.getRight() instanceof StringLiteral) {
+    } else if (expression instanceof ComparisonExpression equality
+        && equality.getOperator() == ComparisonExpression.Operator.EQUAL) {
+      if (equality.getRight() instanceof StringLiteral literal) {
         column = equality.getLeft();
-        value = ((StringLiteral) equality.getRight()).getValue();
-      } else if (equality.getLeft() instanceof StringLiteral) {
+        value = literal.getValue();
+      } else if (equality.getLeft() instanceof StringLiteral literal) {
         column = equality.getRight();
-        value = ((StringLiteral) equality.getLeft()).getValue();
+        value = literal.getValue();
       } else {
         return null;
       }
     } else {
       return null;
     }
-    if (!(column instanceof SymbolReference)) {
+    if (!(column instanceof SymbolReference symbol)) {
       return null;
     }
-    final int index = table.getTagColumnOrdinal(((SymbolReference) column).getName());
+    final int index = table.getTagColumnOrdinal(symbol.getName());
     return index < 0 ? null : new TagFilter(new PreciseFilter(value), index);
   }
 
@@ -303,8 +301,8 @@ public class SchemaPredicateUtil {
         && filterMap.values().stream()
             .allMatch(
                 filters ->
-                    filters.get(0) instanceof TagFilter
-                        && ((TagFilter) filters.get(0)).getChild() instanceof PreciseFilter);
+                    filters.get(0) instanceof TagFilter tagFilter
+                        && tagFilter.getChild() instanceof PreciseFilter);
   }
 
   // compact and-concat expression list to one expression

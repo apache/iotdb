@@ -373,11 +373,11 @@ public class TableDeviceSchemaFetcher {
     final List<Map<Integer, List<SchemaFilter>>> index2FilterMapList =
         SchemaPredicateUtil.convertTagPredicateToOrConcatList(
             tagDeterminedPredicateList, tableInstance, mayContainDuplicateDevice);
-    if (compactedTagFuzzyPredicate instanceof LogicalExpression
+    if (compactedTagFuzzyPredicate instanceof LogicalExpression disjunction
         && !isDirectDeviceQuery
         && !TreeViewSchema.isTreeViewTable(tableInstance)
         && SchemaPredicateUtil.tryExpandExactTagDisjunction(
-            (LogicalExpression) compactedTagFuzzyPredicate, index2FilterMapList, tableInstance)) {
+            disjunction, index2FilterMapList, tableInstance)) {
       compactedTagFuzzyPredicate = null;
       mayContainDuplicateDevice.set(false);
     }
