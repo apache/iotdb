@@ -580,6 +580,7 @@ public class TsFileInsertionEventTableParserTabletIterator
       }
       timeChunk = loadedTimeChunk;
       timeChunkSize = loadedTimeChunkSize;
+      ++chunkCount;
     }
     timeChunk.getData().rewind();
     long size = timeChunkSize;
@@ -768,6 +769,11 @@ public class TsFileInsertionEventTableParserTabletIterator
               timeModsInfo,
               ChunkDirectTabletReader.RowRetention.KEEP_ALL_NULL_ROWS,
               false);
+      ++subsetCount;
+      currentSubsetTablets = 0;
+      maxSubsetColumns = Math.max(maxSubsetColumns, valueChunkList.size());
+      maxSubsetChunkMemory = Math.max(maxSubsetChunkMemory, size);
+      maxSubsetPageMemory = Math.max(maxSubsetPageMemory, estimatedPageBytes);
     } catch (final RuntimeException | Error failure) {
       // The subset is not owned by a reader yet: a column type that a tablet cannot hold, or a
       // failure while the modifications are prepared, must not abandon the chunk buffers that the

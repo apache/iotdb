@@ -137,6 +137,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private long pendingAlignedValueChunkBytes;
   private CachedAlignedValueChunk cachedAlignedValueChunk;
 
+  private int currentSubsetTablets;
   private byte lastMarker = Byte.MIN_VALUE;
   private boolean shouldRetryChunkHeaderAfterMemoryPressure;
 
@@ -544,6 +545,9 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
       if (tablet == null) {
         tablet = new Tablet(currentDeviceString, currentMeasurements, 1);
+      } else if (tablet.getRowSize() > 0) {
+        ++currentSubsetTablets;
+        parseMaxSubsetTablets = Math.max(parseMaxSubsetTablets, currentSubsetTablets);
       }
 
       // Advance to the next surviving row so hasNext/isLast stay exact and no empty tablet is
@@ -668,6 +672,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private boolean loadNextPageWithMemory(final TabletPageReader pageReader) throws IOException {
     while (pageReader.hasNextPage()) {
       if (pageReader.loadNextPage()) {
+        ++parsePageCount;
         // Reserve the page that was actually decoded, not a peek of the next header.
         pageMemoryReserved = false;
         resizePageDataMemoryIfNeeded(pageReader.currentPageRamBytes());
@@ -802,6 +807,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
                     trackPointCounts);
             ++parseChunkCount;
             ++parseSubsetCount;
+            currentSubsetTablets = 0;
             parseMaxSubsetColumns = Math.max(parseMaxSubsetColumns, 1);
             parseMaxSubsetChunkMemory =
                 Math.max(parseMaxSubsetChunkMemory, chunk.getData().remaining());
@@ -987,6 +993,8 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
           pendingAlignedChunkGroups.remove(0);
           pendingAlignedChunkSize =
               Math.max(0, pendingAlignedChunkSize - pendingAlignedChunkGroup.chunkSize);
+          pendingAlignedValueChunkBytes =
+              Math.max(0, pendingAlignedValueChunkBytes - pendingAlignedChunkGroup.valueChunkBytes);
           continue;
         }
 
@@ -1024,6 +1032,8 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         }
         pendingAlignedChunkSize =
             Math.max(0, pendingAlignedChunkSize - pendingAlignedChunkGroup.chunkSize);
+        pendingAlignedValueChunkBytes =
+            Math.max(0, pendingAlignedValueChunkBytes - pendingAlignedChunkGroup.valueChunkBytes);
         currentMeasurements.clear();
         currentMeasurements.addAll(pendingAlignedChunkGroup.measurements);
         modsInfos.clear();
@@ -1032,6 +1042,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         currentIsAligned = true;
         ++parseChunkCount;
         ++parseSubsetCount;
+        currentSubsetTablets = 0;
         parseMaxSubsetColumns =
             Math.max(parseMaxSubsetColumns, pendingAlignedChunkGroup.measurements.size());
         parseMaxSubsetChunkMemory =
@@ -1168,15 +1179,18 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
             : existing.pageBytes;
     final long valuePageBytes = ChunkDirectTabletReader.estimatePageBytes(valueChunk.chunk);
 
-    if (firstValueChunk) {
-      final long requiredChunkBytes =
-          Math.max(
-              cachedTimeChunkBytes + pendingAlignedValueChunkBytes + valueChunk.valueChunkSize,
-              groupChunkSize + valueChunk.valueChunkSize);
-      if (requiredChunkBytes > allocatedMemoryBlockForChunk.getMemoryUsageInBytes()) {
-        allocatedMemoryBlockForChunk.forceResize(requiredChunkBytes);
-      }
-      resizePageDataMemoryIfNeeded(groupPageBytes + valuePageBytes);
+    // Reserve for every value chunk, not only the first one of the group: a wide aligned group
+    // caches one value chunk per column, and the pending bytes must cover all of them.
+    final long requiredChunkBytes =
+        Math.max(
+            cachedTimeChunkBytes + pendingAlignedValueChunkBytes + valueChunk.valueChunkSize,
+            groupChunkSize + valueChunk.valueChunkSize);
+    if (requiredChunkBytes > allocatedMemoryBlockForChunk.getMemoryUsageInBytes()) {
+      allocatedMemoryBlockForChunk.forceResize(requiredChunkBytes);
+    }
+    final long requiredPageBytes = groupPageBytes + valuePageBytes;
+    if (requiredPageBytes > allocatedMemoryBlockForBatchData.getMemoryUsageInBytes()) {
+      allocatedMemoryBlockForBatchData.forceResize(requiredPageBytes);
     }
 
     final PendingAlignedChunkGroup pendingAlignedChunkGroup =
@@ -1184,7 +1198,9 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     pendingAlignedChunkGroup.valueChunkList.add(valueChunk.chunk);
     pendingAlignedChunkGroup.pageBytes += valuePageBytes;
     pendingAlignedChunkGroup.chunkSize += valueChunk.valueChunkSize;
+    pendingAlignedChunkGroup.valueChunkBytes += valueChunk.valueChunkSize;
     pendingAlignedChunkSize += valueChunk.valueChunkSize;
+    pendingAlignedValueChunkBytes += valueChunk.valueChunkSize;
 
     final ChunkHeader chunkHeader = valueChunk.chunk.getHeader();
     final String measurementID = tabletStringInternPool.intern(chunkHeader.getMeasurementID());
