@@ -484,6 +484,8 @@ public class TsFileInsertionEventTableParserTabletIterator
         // survive an out of memory of the page or chunk group that the next iteration loads
         pendingTablet = tablet;
         pendingTabletDeviceTags = tabletDeviceTags;
+        ++currentSubsetTablets;
+        maxSubsetTablets = Math.max(maxSubsetTablets, currentSubsetTablets);
       }
 
       final int capacity = tablet.getMaxRowNumber() - tablet.getRowSize();
