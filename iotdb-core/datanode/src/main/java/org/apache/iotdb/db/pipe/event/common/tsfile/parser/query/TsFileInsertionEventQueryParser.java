@@ -52,7 +52,6 @@ import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.TimeseriesMetadata;
 import org.apache.tsfile.read.TsFileDeviceIterator;
-import org.apache.tsfile.read.TsFileReader;
 import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.reader.BufferedTsFileInput;
 import org.apache.tsfile.utils.Pair;
@@ -79,14 +78,13 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
       LoggerFactory.getLogger(TsFileInsertionEventQueryParser.class);
 
   private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlock;
-  private final TsFileReader tsFileReader;
 
   private final Iterator<Map.Entry<IDeviceID, List<String>>> deviceMeasurementsMapIterator;
   private final Map<IDeviceID, Boolean> deviceIsAlignedMap;
   private final Map<String, TSDataType> measurementDataTypeMap;
   private final TabletStringInternPool tabletStringInternPool = new TabletStringInternPool();
   private RuntimeException deferredException;
-  private DirectAlignedQueryTabletIterator activeDirectIterator;
+  private AutoCloseable activeDirectIterator;
 
   @TestOnly
   public TsFileInsertionEventQueryParser(
@@ -232,7 +230,6 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
       final PipeTsFileResourceManager tsFileResourceManager = PipeDataNodeResourceManager.tsfile();
       final Map<IDeviceID, List<String>> deviceMeasurementsMap;
 
-      // TsFileReader is not thread-safe, so we need to create it here and close it later.
       long memoryRequiredInBytes =
           PipeConfig.getInstance().getPipeMemoryAllocateForTsFileSequenceReaderInBytes();
       final int fileInputBufferSize =
@@ -242,7 +239,6 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
       tsFileInput =
           new CountingTsFileInput(new BufferedTsFileInput(tsFile.toPath(), fileInputBufferSize));
       tsFileSequenceReader = new TsFileSequenceReader(tsFileInput, true, true, null);
-      tsFileReader = new TsFileReader(tsFileSequenceReader);
 
       if (Objects.nonNull(deviceMeasurementsMapOverride)) {
         this.deviceIsAlignedMap =
@@ -577,15 +573,17 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                         activeDirectIterator = (DirectAlignedQueryTabletIterator) tabletIterator;
                       } else {
                         tabletIterator =
-                            new TsFileInsertionEventQueryParserTabletIterator(
-                                tsFileReader,
+                            new DirectNonalignedQueryTabletIterator(
+                                tsFileSequenceReader,
                                 measurementDataTypeMap,
                                 entry.getKey(),
                                 entry.getValue(),
-                                timeFilterExpression,
+                                startTime,
+                                endTime,
                                 allocatedMemoryBlockForTablet,
                                 currentModifications,
                                 tabletStringInternPool);
+                        activeDirectIterator = (DirectNonalignedQueryTabletIterator) tabletIterator;
                       }
                     } catch (final Exception e) {
                       close();
@@ -711,14 +709,6 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
     } catch (final Exception e) {
       LOGGER.warn(DataNodePipeMessages.FAILED_TO_CLOSE_TSFILEREADER, e);
     }
-    try {
-      if (tsFileReader != null) {
-        tsFileReader.close();
-      }
-    } catch (final IOException e) {
-      LOGGER.warn(DataNodePipeMessages.FAILED_TO_CLOSE_TSFILEREADER, e);
-    }
-
     super.close();
 
     if (allocatedMemoryBlock != null) {

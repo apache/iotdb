@@ -38,6 +38,7 @@ import java.io.File;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -58,10 +59,12 @@ public class DirectAlignedQueryTabletIteratorTest {
         new File(Files.createTempDirectory("direct-query").toFile(), "aligned.tsfile");
     writeAlignedFile(file);
 
-    final Map<String, List<TabularRow>> results = new LinkedHashMap<>();
-    results.put("old", read(file, false));
-    results.put("direct", read(file, true));
-    assertRowsEqual(results.get("old"), results.get("direct"));
+    final List<TabularRow> rows = read(file, true);
+    Assert.assertEquals(80, rows.size());
+    for (final TabularRow row : rows) {
+      Assert.assertEquals(row.time, row.s0);
+      Assert.assertEquals(row.time >= 30 && row.time < 40 ? null : "v" + (row.time % 4), row.s2);
+    }
   }
 
   private static List<TabularRow> read(final File file, final boolean direct) throws Exception {
@@ -130,6 +133,88 @@ public class DirectAlignedQueryTabletIteratorTest {
         }
       }
       writer.writeAligned(tablet);
+    }
+  }
+
+  @Test
+  public void testDirectNonalignedMergesSeries() throws Exception {
+    final File file =
+        new File(
+            Files.createTempDirectory("direct-nonaligned-query").toFile(), "nonaligned.tsfile");
+    writeNonalignedFile(file);
+
+    final Map<Long, Map<String, String>> rows = readNonaligned(file);
+    Assert.assertEquals(41, rows.size());
+    for (int timestamp = 10; timestamp <= 50; ++timestamp) {
+      final Map<String, String> values = rows.get((long) timestamp);
+      Assert.assertNotNull("missing timestamp " + timestamp, values);
+      Assert.assertEquals(String.valueOf(timestamp), values.get("s0"));
+      Assert.assertEquals(
+          timestamp % 2 == 0 ? String.valueOf(timestamp * 0.5D) : null, values.get("s1"));
+      Assert.assertEquals(timestamp % 3 == 0 ? "v" + (timestamp % 4) : null, values.get("s2"));
+    }
+  }
+
+  private static Map<Long, Map<String, String>> readNonaligned(final File file) throws Exception {
+    final Map<IDeviceID, Boolean> aligned = new LinkedHashMap<>();
+    aligned.put(DEVICE, false);
+    final Map<IDeviceID, List<String>> measurements = new LinkedHashMap<>();
+    measurements.put(DEVICE, Arrays.asList("s0", "s1", "s2"));
+    final Map<Long, Map<String, String>> rows = new LinkedHashMap<>();
+    try (final TsFileInsertionEventQueryParser parser =
+        new TsFileInsertionEventQueryParser(
+            null,
+            0,
+            file,
+            new PrefixTreePattern("root"),
+            10,
+            50,
+            null,
+            null,
+            null,
+            false,
+            aligned,
+            measurements,
+            false)) {
+      for (final TabletInsertionEvent event : parser.toTabletInsertionEvents()) {
+        final Tablet tablet = ((PipeRawTabletInsertionEvent) event).convertToTablet();
+        for (int row = 0; row < tablet.getRowSize(); ++row) {
+          final Map<String, String> values = new LinkedHashMap<>();
+          for (int field = 0; field < 3; ++field) {
+            values.put(
+                "s" + field,
+                tablet.isNull(row, field) ? null : String.valueOf(tablet.getValue(row, field)));
+          }
+          rows.put(tablet.getTimestamp(row), values);
+        }
+      }
+    }
+    return rows;
+  }
+
+  private static void writeNonalignedFile(final File file) throws Exception {
+    try (final TsFileWriter writer = new TsFileWriter(file)) {
+      writer.registerTimeseries(new PartialPath("root.sg.d0"), SCHEMAS);
+      final Tablet s0 = new Tablet("root.sg.d0", Collections.singletonList(SCHEMAS.get(0)), 100);
+      final Tablet s1 = new Tablet("root.sg.d0", Collections.singletonList(SCHEMAS.get(1)), 50);
+      final Tablet s2 = new Tablet("root.sg.d0", Collections.singletonList(SCHEMAS.get(2)), 34);
+      for (int row = 0, r1 = 0, r2 = 0; row < 100; ++row) {
+        s0.addTimestamp(row, row);
+        s0.addValue(row, 0, (long) row);
+        if (row % 2 == 0) {
+          s1.addTimestamp(r1, row);
+          s1.addValue(r1, 0, row * 0.5D);
+          ++r1;
+        }
+        if (row % 3 == 0) {
+          s2.addTimestamp(r2, row);
+          s2.addValue(r2, 0, "v" + (row % 4));
+          ++r2;
+        }
+      }
+      writer.writeTree(s0);
+      writer.writeTree(s1);
+      writer.writeTree(s2);
     }
   }
 
