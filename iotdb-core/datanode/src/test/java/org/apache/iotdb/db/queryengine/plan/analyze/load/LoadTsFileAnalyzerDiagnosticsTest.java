@@ -27,11 +27,13 @@ import org.apache.iotdb.commons.consensus.ConfigRegionId;
 import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferIntegrityUtils;
 import org.apache.iotdb.confignode.rpc.thrift.TShowDatabaseResp;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.LoadAnalyzeException;
 import org.apache.iotdb.db.exception.LoadAnalyzeMissingDatabaseException;
 import org.apache.iotdb.db.exception.LoadAnalyzeTypeMismatchException;
+import org.apache.iotdb.db.exception.load.LoadFileException;
 import org.apache.iotdb.db.exception.sql.SemanticException;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.protocol.client.ConfigNodeClient;
@@ -43,6 +45,7 @@ import org.apache.iotdb.db.queryengine.plan.analyze.IPartitionFetcher;
 import org.apache.iotdb.db.queryengine.plan.analyze.schema.ISchemaFetcher;
 import org.apache.iotdb.db.queryengine.plan.analyze.schema.SchemaValidator;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.LoadTsFileStatement;
+import org.apache.iotdb.db.storageengine.load.TsFileStructureCorruptionUtils;
 import org.apache.iotdb.db.storageengine.load.active.ActiveLoadPathHelper;
 import org.apache.iotdb.db.storageengine.load.active.ActiveLoadUtil;
 import org.apache.iotdb.db.storageengine.load.converter.LoadTsFileDataTypeConverter;
@@ -67,6 +70,7 @@ import org.powermock.core.classloader.annotations.PrepareForTest;
 import org.powermock.modules.junit4.PowerMockRunner;
 import org.powermock.reflect.Whitebox;
 
+import java.io.EOFException;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.lang.reflect.Field;
@@ -223,6 +227,33 @@ public class LoadTsFileAnalyzerDiagnosticsTest {
     // Successful conversion leaves the analysis failure status unset in 1.3.
     Assert.assertNull(status);
     Mockito.verify(converter).convertForTreeModel(any());
+  }
+
+  @Test
+  public void testStructureCorruptionReportsDiagnosticWhenReaderCreationFails() throws Exception {
+    final File file = temporaryFolder.newFile("corrupted-reader-header.tsfile");
+    final EOFException corruption = new EOFException("truncated TsFile header");
+    PowerMockito.whenNew(TsFileSequenceReader.class)
+        .withArguments(file.getAbsolutePath())
+        .thenThrow(corruption);
+
+    try (final LoadTsFileAnalyzer analyzer =
+        new LoadTsFileAnalyzer(
+            LoadTsFileStatement.createUnchecked(file.getPath()),
+            new MPPQueryContext(new QueryId("load_corrupted_reader_header")),
+            Mockito.mock(IPartitionFetcher.class),
+            Mockito.mock(ISchemaFetcher.class))) {
+      try {
+        Whitebox.invokeMethod(analyzer, "analyzeSingleTsFile", file, 0);
+        Assert.fail("Expected malformed TsFile header to fail analysis");
+      } catch (final LoadFileException e) {
+        Assert.assertTrue(TsFileStructureCorruptionUtils.hasDiagnosticMessage(e));
+        Assert.assertTrue(e.getMessage().contains("offset -1"));
+        Assert.assertTrue(
+            e.getMessage().contains(PipeTransferIntegrityUtils.calculateSha256(file)));
+        Assert.assertSame(corruption, e.getCause().getCause());
+      }
+    }
   }
 
   @Test

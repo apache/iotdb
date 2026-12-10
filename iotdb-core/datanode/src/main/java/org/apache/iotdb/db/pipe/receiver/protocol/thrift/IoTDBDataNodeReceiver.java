@@ -35,6 +35,7 @@ import org.apache.iotdb.commons.pipe.receiver.IoTDBFileReceiver;
 import org.apache.iotdb.commons.pipe.receiver.PipeReceiverStatusHandler;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
 import org.apache.iotdb.commons.pipe.sink.payload.airgap.AirGapPseudoTPipeTransferRequest;
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferIntegrityUtils;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferSliceReqHandler;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeRequestType;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferCompressedReq;
@@ -90,7 +91,11 @@ import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertTabletStatement
 import org.apache.iotdb.db.queryengine.plan.statement.crud.LoadTsFileStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.DatabaseSchemaStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.pipe.PipeEnrichedStatement;
+import org.apache.iotdb.db.storageengine.StorageEngine;
+import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
+import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.storageengine.load.active.ActiveLoadPathHelper;
+import org.apache.iotdb.db.storageengine.load.active.ActiveLoadTsFileLoader;
 import org.apache.iotdb.db.storageengine.load.active.ActiveLoadUtil;
 import org.apache.iotdb.db.storageengine.load.converter.PipeTsFileConversionTaskManager;
 import org.apache.iotdb.db.storageengine.rescon.disk.FolderManager;
@@ -104,13 +109,20 @@ import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferResp;
 
 import com.google.common.util.concurrent.ListenableFuture;
+import org.apache.commons.io.FileUtils;
+import org.apache.tsfile.common.constant.TsFileConstant;
 import org.apache.tsfile.utils.Pair;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -120,6 +132,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
@@ -204,6 +217,22 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
         }
         if (PipeDataNodeAgent.isRatisConsensus() && isDataInsertionRequest(requestType)) {
           return pipeDataInsertionDisabledResponse();
+        }
+        if (req.isSetCrc32()) {
+          final long actualCrc32 = PipeTransferIntegrityUtils.calculateCrc32(req);
+          if (actualCrc32 != req.getCrc32()) {
+            if (requestType == PipeRequestType.TRANSFER_SLICE) {
+              clearSliceReqHandler();
+            }
+            return new TPipeTransferResp(
+                RpcUtils.getStatus(
+                    TSStatusCode.PIPE_TRANSFER_FILE_ERROR,
+                    String.format(
+                        DataNodePipeMessages
+                            .MESSAGE_PIPE_TRANSFER_CRC_MISMATCH_CRC_MISMATCH_EXPECTED_ARG_BUT_RECEIVED_ARG_AD3D3CBD,
+                        req.getCrc32(),
+                        actualCrc32)));
+          }
         }
         switch (requestType) {
           case HANDSHAKE_DATANODE_V1:
@@ -561,7 +590,7 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
   @Override
   protected TSStatus loadFileV1(final PipeTransferFileSealReqV1 req, final String fileAbsolutePath)
       throws IOException {
-    return isUsingAsyncLoadTsFileStrategy.get()
+    return shouldLoadTsFileAsynchronously(isUsingAsyncLoadTsFileStrategy.get())
         ? loadTsFileAsync(null, Collections.singletonList(fileAbsolutePath), false, null)
         : loadTsFileSync(null, fileAbsolutePath, false);
   }
@@ -588,7 +617,7 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
     PipeTsFileConversionTaskManager.enter(taskId);
     try {
       final TSStatus status;
-      if (isUsingAsyncLoadTsFileStrategy.get()) {
+      if (shouldLoadTsFileAsynchronously(isUsingAsyncLoadTsFileStrategy.get())) {
         status =
             loadTsFileAsync(dataBaseName, fileAbsolutePaths, shouldWaitForSchemaBeforeLoad, taskId);
       } else {
@@ -601,7 +630,7 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
       }
 
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-        if (!isUsingAsyncLoadTsFileStrategy.get()) {
+        if (!shouldLoadTsFileAsynchronously(isUsingAsyncLoadTsFileStrategy.get())) {
           PipeTsFileConversionTaskManager.markSuccess(taskId);
         }
         return status;
@@ -609,7 +638,7 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
 
       if (shouldTakeOverToAsyncLoad(
           status,
-          isUsingAsyncLoadTsFileStrategy.get(),
+          shouldLoadTsFileAsynchronously(isUsingAsyncLoadTsFileStrategy.get()),
           shouldConvertDataTypeOnTypeMismatch,
           asyncLoadOnTypeMismatch,
           PipeTsFileConversionTaskManager.isTypeMismatchDetected(taskId))) {
@@ -650,8 +679,13 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
     return !usingAsyncLoadStrategy
         && shouldConvertOnTypeMismatch
         && asyncLoadOnTypeMismatch
+        && (status == null || !PipeTransferIntegrityUtils.isStructureCorruption(status))
         && !isLoadTemporarilyUnavailable(status)
         && typeMismatchDetected;
+  }
+
+  static boolean shouldLoadTsFileAsynchronously(final boolean usingAsyncLoadStrategy) {
+    return usingAsyncLoadStrategy;
   }
 
   private static boolean isLoadTemporarilyUnavailable(final TSStatus status) {
@@ -695,6 +729,84 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
         || (task.getState() != PipeTsFileConversionTaskManager.State.PENDING
             && task.getState() != PipeTsFileConversionTaskManager.State.RUNNING
             && task.getState() != PipeTsFileConversionTaskManager.State.PAUSED);
+  }
+
+  @Override
+  protected boolean onFileStructureLoadFailure(
+      final List<String> fileAbsolutePaths, final TSStatus status) {
+    synchronized (ActiveLoadTsFileLoader.class) {
+      return archiveStructureCorruptedFiles(fileAbsolutePaths, status);
+    }
+  }
+
+  private boolean archiveStructureCorruptedFiles(
+      final List<String> fileAbsolutePaths, final TSStatus status) {
+    final File failDirectory = new File(IOTDB_CONFIG.getLoadActiveListeningFailDir());
+    for (final String filePath : fileAbsolutePaths) {
+      if (filePath == null || !filePath.endsWith(TsFileConstant.TSFILE_SUFFIX)) {
+        continue;
+      }
+      final File tsFile = new File(filePath);
+      if (!tsFile.isFile()) {
+        continue;
+      }
+
+      File stagingDirectory = null;
+      final File targetDirectory = new File(failDirectory, "pipe-structure-" + UUID.randomUUID());
+      try {
+        Files.createDirectories(failDirectory.toPath());
+        stagingDirectory =
+            Files.createTempDirectory(failDirectory.toPath(), ".pipe-structure-staging-").toFile();
+        final List<File> files =
+            List.of(
+                tsFile,
+                new File(filePath + TsFileResource.RESOURCE_SUFFIX),
+                new File(filePath + ModificationFile.FILE_SUFFIX));
+        for (final File file : files) {
+          if (file.isFile()) {
+            Files.copy(
+                file.toPath(),
+                stagingDirectory.toPath().resolve(file.getName()),
+                StandardCopyOption.COPY_ATTRIBUTES);
+          }
+        }
+        Files.writeString(
+            stagingDirectory.toPath().resolve(tsFile.getName() + ".load-failure"),
+            status.getMessage(),
+            StandardCharsets.UTF_8);
+        try {
+          Files.move(
+              stagingDirectory.toPath(), targetDirectory.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        } catch (final AtomicMoveNotSupportedException e) {
+          Files.move(stagingDirectory.toPath(), targetDirectory.toPath());
+        }
+        stagingDirectory = null;
+        if (!StorageEngine.getInstance()
+            .enforceActiveLoadFailureDirectoryMaxSize(failDirectory, targetDirectory)) {
+          LOGGER.warn(
+              DataNodePipeMessages
+                  .LOG_FAILED_TO_ENFORCE_MAXIMUM_SIZE_FOR_ACTIVE_LOAD_FAILURE_DIRECTORY_ARG_D2F9631D,
+              failDirectory);
+          return false;
+        }
+      } catch (final IOException e) {
+        if (stagingDirectory != null && stagingDirectory.exists()) {
+          try {
+            FileUtils.deleteDirectory(stagingDirectory);
+          } catch (final IOException cleanupException) {
+            e.addSuppressed(cleanupException);
+          }
+        }
+        LOGGER.warn(
+            DataNodePipeMessages
+                .LOG_FAILED_TO_ARCHIVE_STRUCTURALLY_CORRUPTED_TSFILE_ARG_IN_ARG_CD62E23A,
+            tsFile,
+            failDirectory,
+            e);
+        return false;
+      }
+    }
+    return true;
   }
 
   static Map<String, String> buildLoadTsFileAttributesForAsync(

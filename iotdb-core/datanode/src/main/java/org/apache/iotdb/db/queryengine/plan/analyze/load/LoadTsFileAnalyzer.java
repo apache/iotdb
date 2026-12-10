@@ -31,6 +31,7 @@ import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.path.PatternTreeMap;
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferIntegrityUtils;
 import org.apache.iotdb.commons.schema.SchemaConstant;
 import org.apache.iotdb.commons.service.metric.PerformanceOverviewMetrics;
 import org.apache.iotdb.confignode.rpc.thrift.TGetDatabaseReq;
@@ -71,6 +72,7 @@ import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResourceStatus;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.FileTimeIndex;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.ITimeIndex;
 import org.apache.iotdb.db.storageengine.dataregion.utils.TsFileResourceUtils;
+import org.apache.iotdb.db.storageengine.load.TsFileStructureCorruptionUtils;
 import org.apache.iotdb.db.storageengine.load.active.ActiveLoadPathHelper;
 import org.apache.iotdb.db.storageengine.load.active.ActiveLoadUtil;
 import org.apache.iotdb.db.storageengine.load.converter.LoadTsFileDataTypeConverter;
@@ -382,28 +384,59 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
   }
 
   private void analyzeSingleTsFile(final File tsFile, int index) throws Exception {
-    try (final TsFileSequenceReader reader = new TsFileSequenceReader(tsFile.getAbsolutePath())) {
-      // can be reused when constructing tsfile resource
-      final TsFileSequenceReaderTimeseriesMetadataIterator timeseriesMetadataIterator =
-          new TsFileSequenceReaderTimeseriesMetadataIterator(
-              reader,
-              true,
-              IoTDBDescriptor.getInstance()
-                  .getConfig()
-                  .getLoadTsFileAnalyzeSchemaBatchReadTimeSeriesMetadataCount());
-
-      // check if the tsfile is empty
-      if (!timeseriesMetadataIterator.hasNext()) {
-        throw new LoadEmptyFileException(tsFile.getAbsolutePath());
+    try {
+      final TsFileSequenceReader reader;
+      try {
+        reader = new TsFileSequenceReader(tsFile.getAbsolutePath());
+      } catch (final Exception e) {
+        if (TsFileStructureCorruptionUtils.isStructureCorruption(e)) {
+          throw new LoadFileException(
+              new IOException(
+                  TsFileStructureCorruptionUtils.createDiagnosticMessage(tsFile, -1, e), e));
+        }
+        throw e;
       }
+      try (reader) {
+        try {
+          // can be reused when constructing tsfile resource
+          final TsFileSequenceReaderTimeseriesMetadataIterator timeseriesMetadataIterator =
+              new TsFileSequenceReaderTimeseriesMetadataIterator(
+                  reader,
+                  true,
+                  IoTDBDescriptor.getInstance()
+                      .getConfig()
+                      .getLoadTsFileAnalyzeSchemaBatchReadTimeSeriesMetadataCount());
 
-      if (0 <= tabletConversionThresholdBytes
-          && tsFile.length() <= tabletConversionThresholdBytes
-          && handleSingleMiniFile(index)) {
-        return;
+          // check if the tsfile is empty
+          if (!timeseriesMetadataIterator.hasNext()) {
+            throw new LoadEmptyFileException(tsFile.getAbsolutePath());
+          }
+
+          if (0 <= tabletConversionThresholdBytes
+              && tsFile.length() <= tabletConversionThresholdBytes
+              && handleSingleMiniFile(index)) {
+            return;
+          }
+
+          doAnalyzeSingleFile(tsFile, reader, timeseriesMetadataIterator);
+        } catch (final Exception e) {
+          if (TsFileStructureCorruptionUtils.isStructureCorruption(e)
+              && !TsFileStructureCorruptionUtils.hasDiagnosticMessage(e)) {
+            long corruptionOffset = -1;
+            try {
+              corruptionOffset = reader.position();
+            } catch (final IOException ignored) {
+              // Preserve the unknown offset when the reader can no longer report its position.
+            }
+            throw new LoadFileException(
+                new IOException(
+                    TsFileStructureCorruptionUtils.createDiagnosticMessage(
+                        tsFile, corruptionOffset, e),
+                    e));
+          }
+          throw e;
+        }
       }
-
-      doAnalyzeSingleFile(tsFile, reader, timeseriesMetadataIterator);
     } catch (final LoadEmptyFileException loadEmptyFileException) {
       LOGGER.warn("Empty file detected, will skip loading this file: {}", tsFile.getAbsolutePath());
       if (isDeleteAfterLoad) {
@@ -412,7 +445,8 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
     }
   }
 
-  private boolean handleSingleMiniFile(final int i) throws FileNotFoundException {
+  private boolean handleSingleMiniFile(final int i)
+      throws FileNotFoundException, LoadFileException {
     final long startTime = System.nanoTime();
     try {
       final LoadTsFileDataTypeConverter loadTsFileDataTypeConverter =
@@ -429,6 +463,10 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
             tsFiles.get(i).getPath(),
             loadTsFileStatement,
             status);
+        if (status != null
+            && PipeTransferIntegrityUtils.isStructureCorruption(status.getMessage())) {
+          throw new LoadFileException(status.getMessage());
+        }
         return false;
       }
 

@@ -147,6 +147,13 @@ public class LoadTsFileManager {
     uuid2PieceNodeAssembler.clear();
   }
 
+  public boolean enforceActiveLoadFailureDirectoryMaxSize(
+      final File failDirectory, final File newestGroup) {
+    return activeLoadAgent
+        .loader()
+        .enforceFailureDirectoryMaxSizeWithIndexInvalidation(failDirectory, newestGroup);
+  }
+
   private long getCleanupTaskDelayInMs() {
     return CONFIG.getLoadCleanupTaskExecutionDelayTimeSeconds() * 1000L;
   }

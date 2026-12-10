@@ -67,6 +67,7 @@ public abstract class TsFileInsertionDataContainer implements AutoCloseable {
   protected final TsFileInsertionEventParserMemoryManager memoryManager;
 
   protected TsFileSequenceReader tsFileSequenceReader;
+  private long lastKnownOffset = -1;
 
   protected Iterable<TabletInsertionEvent> tabletInsertionIterable;
 
@@ -205,6 +206,11 @@ public abstract class TsFileInsertionDataContainer implements AutoCloseable {
 
     try {
       if (tsFileSequenceReader != null) {
+        try {
+          lastKnownOffset = tsFileSequenceReader.position();
+        } catch (final IOException ignored) {
+          lastKnownOffset = -1;
+        }
         tsFileSequenceReader.close();
       }
     } catch (final IOException e) {
@@ -223,5 +229,16 @@ public abstract class TsFileInsertionDataContainer implements AutoCloseable {
     if (allocatedMemoryBlockForModifications != null) {
       allocatedMemoryBlockForModifications.close();
     }
+  }
+
+  public long getCurrentOffset() {
+    if (tsFileSequenceReader != null) {
+      try {
+        return tsFileSequenceReader.position();
+      } catch (final IOException ignored) {
+        return lastKnownOffset;
+      }
+    }
+    return lastKnownOffset;
   }
 }
