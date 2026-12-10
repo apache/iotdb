@@ -154,6 +154,7 @@ public class TopicMeta {
       topicMeta.subscribedConsumerGroupIds.add(ReadWriteIOUtils.readString(inputStream));
     }
 
+    topicMeta.config = new TopicConfig(topicMeta.config.getAttribute());
     return topicMeta;
   }
 
@@ -175,6 +176,7 @@ public class TopicMeta {
       topicMeta.subscribedConsumerGroupIds.add(ReadWriteIOUtils.readString(byteBuffer));
     }
 
+    topicMeta.config = new TopicConfig(topicMeta.config.getAttribute());
     return topicMeta;
   }
 

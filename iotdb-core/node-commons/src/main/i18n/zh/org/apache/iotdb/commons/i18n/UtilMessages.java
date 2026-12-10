@@ -22,6 +22,10 @@ public final class UtilMessages {
 
   private UtilMessages() {}
 
+  public static final String
+      EXCEPTION_DUPLICATE_PIPE_ATTRIBUTE_KEY_AFTER_TRIMMING_AND_CASE_NORMALIZATION_ARG_2D62A336 =
+          "去除首尾空格并统一大小写后，Pipe 属性键重复：%s";
+
   public static final String EXCEPTION_FILE_CHANNEL_WRITE_MADE_NO_PROGRESS_B0F24ACD =
       "文件通道写入未取得进展";
 }

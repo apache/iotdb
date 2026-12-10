@@ -20,6 +20,7 @@
 package org.apache.iotdb.confignode.manager.pipe.agent.task;
 
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeException;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.agent.task.progress.PipeEventCommitManager;
@@ -115,7 +116,8 @@ public class PipeConfigNodeSubtask extends PipeAbstractSinkSubtask {
   }
 
   private void initProcessor(final Map<String, String> processorAttributes) {
-    final PipeParameters processorParameters = new PipeParameters(processorAttributes);
+    final PipeParameters processorParameters =
+        PipePluginAgent.normalizeProcessorParameters(new PipeParameters(processorAttributes));
 
     final PipeTaskRuntimeConfiguration runtimeConfiguration =
         new PipeTaskRuntimeConfiguration(

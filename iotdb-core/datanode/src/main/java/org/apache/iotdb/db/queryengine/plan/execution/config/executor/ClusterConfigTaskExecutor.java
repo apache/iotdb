@@ -46,6 +46,7 @@ import org.apache.iotdb.commons.executable.ExecutableResource;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.path.PathPatternTree;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.plugin.service.PipePluginClassLoader;
 import org.apache.iotdb.commons.pipe.agent.plugin.service.PipePluginExecutableManager;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
@@ -259,10 +260,11 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.Compacti
 import org.apache.iotdb.db.trigger.service.TriggerClassLoader;
 import org.apache.iotdb.pipe.api.PipePlugin;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
+import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.StatementExecutionException;
 import org.apache.iotdb.rpc.TSStatusCode;
-import org.apache.iotdb.rpc.subscription.config.TopicConstant;
+import org.apache.iotdb.rpc.subscription.config.TopicProperty;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferResp;
 import org.apache.iotdb.trigger.api.Trigger;
@@ -1845,11 +1847,20 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   @Override
   public SettableFuture<ConfigTaskResult> createPipe(
       final CreatePipeStatement createPipeStatement) {
-    if (!PipeDataNodeAgent.isPipeDataInsertionEnabled(createPipeStatement.getSourceAttributes())) {
+    final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
+    final PipeParameters sourcePipeParameters;
+    try {
+      sourcePipeParameters =
+          PipePluginAgent.normalizeSourceParameters(
+              new PipeParameters(createPipeStatement.getSourceAttributes()));
+    } catch (final PipeException e) {
+      future.setException(
+          new IoTDBException(e.getMessage(), TSStatusCode.PIPE_ERROR.getStatusCode()));
+      return future;
+    }
+    if (!PipeDataNodeAgent.isPipeDataInsertionEnabled(sourcePipeParameters)) {
       return PIPE_DATA_INSERTION_DISABLED_BY_RATIS_ERROR_FUTURE;
     }
-
-    final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
 
     // Verify that Pipe is disabled if TSFile encryption is enabled
     final String pipeName = createPipeStatement.getPipeName();
@@ -1889,8 +1900,6 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
 
     // Syntactic sugar: if full-sync mode is detected (i.e. not snapshot mode, or both realtime
     // and history are true), the pipe is split into history-only and realtime–only modes.
-    final PipeParameters sourcePipeParameters =
-        new PipeParameters(createPipeStatement.getSourceAttributes());
     final PipeParameters sinkPipeParameters =
         new PipeParameters(createPipeStatement.getSinkAttributes());
     try (final ConfigNodeClient configNodeClient =
@@ -2067,65 +2076,57 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
 
     // Construct temporary pipe static meta for validation
     final String pipeName = alterPipeStatement.getPipeName();
-    final PipeParameters sourceParameters =
-        alterPipeStatement.isReplaceAllExtractorAttributes()
-            ? new PipeParameters(alterPipeStatement.getExtractorAttributes())
-            : new PipeParameters(
-                    new HashMap<>(
-                        pipeMetaFromCoordinator
-                            .getStaticMeta()
-                            .getExtractorParameters()
-                            .getAttribute()))
-                .addOrReplaceEquivalentAttributes(
-                    new PipeParameters(alterPipeStatement.getExtractorAttributes()));
-    if (!PipeDataNodeAgent.isPipeDataInsertionEnabled(sourceParameters)) {
-      return PIPE_DATA_INSERTION_DISABLED_BY_RATIS_ERROR_FUTURE;
-    }
     try {
+      final PipeParameters existingSourceParameters =
+          pipeMetaFromCoordinator.getStaticMeta().getExtractorParameters();
+      final PipeParameters updatedSourceParameters =
+          PipePluginAgent.normalizeSourceParametersForUpdate(
+              new PipeParameters(alterPipeStatement.getExtractorAttributes()),
+              existingSourceParameters,
+              alterPipeStatement.isReplaceAllExtractorAttributes());
+      final PipeParameters sourceParameters =
+          alterPipeStatement.isReplaceAllExtractorAttributes()
+              ? updatedSourceParameters
+              : new PipeParameters(new HashMap<>(existingSourceParameters.getAttribute()))
+                  .addOrReplaceEquivalentAttributes(updatedSourceParameters);
+      if (!PipeDataNodeAgent.isPipeDataInsertionEnabled(sourceParameters)) {
+        return PIPE_DATA_INSERTION_DISABLED_BY_RATIS_ERROR_FUTURE;
+      }
       if (!alterPipeStatement.getExtractorAttributes().isEmpty()) {
-        if (alterPipeStatement.isReplaceAllExtractorAttributes()) {
-          PipeDataNodeAgent.plugin().validateSource(alterPipeStatement.getExtractorAttributes());
-        } else {
-          pipeMetaFromCoordinator
-              .getStaticMeta()
-              .getExtractorParameters()
-              .addOrReplaceEquivalentAttributes(
-                  new PipeParameters(alterPipeStatement.getExtractorAttributes()));
-          PipeDataNodeAgent.plugin()
-              .validateSource(
-                  pipeMetaFromCoordinator.getStaticMeta().getExtractorParameters().getAttribute());
-        }
+        PipeDataNodeAgent.plugin().validateSource(sourceParameters.getAttribute());
       }
 
       if (!alterPipeStatement.getProcessorAttributes().isEmpty()) {
-        if (alterPipeStatement.isReplaceAllProcessorAttributes()) {
-          PipeDataNodeAgent.plugin().validateProcessor(alterPipeStatement.getProcessorAttributes());
-        } else {
-          pipeMetaFromCoordinator
-              .getStaticMeta()
-              .getProcessorParameters()
-              .addOrReplaceEquivalentAttributes(
-                  new PipeParameters(alterPipeStatement.getProcessorAttributes()));
-          PipeDataNodeAgent.plugin()
-              .validateProcessor(
-                  pipeMetaFromCoordinator.getStaticMeta().getProcessorParameters().getAttribute());
-        }
+        final PipeParameters existingProcessorParameters =
+            pipeMetaFromCoordinator.getStaticMeta().getProcessorParameters();
+        final PipeParameters updatedProcessorParameters =
+            PipePluginAgent.normalizeProcessorParametersForUpdate(
+                new PipeParameters(alterPipeStatement.getProcessorAttributes()),
+                existingProcessorParameters);
+        final PipeParameters processorParameters =
+            alterPipeStatement.isReplaceAllProcessorAttributes()
+                ? updatedProcessorParameters
+                : new PipeParameters(new HashMap<>(existingProcessorParameters.getAttribute()))
+                    .addOrReplaceEquivalentAttributes(updatedProcessorParameters);
+        PipeDataNodeAgent.plugin().validateProcessor(processorParameters.getAttribute());
       }
 
       if (!alterPipeStatement.getConnectorAttributes().isEmpty()) {
+        final PipeParameters existingConnectorParameters =
+            pipeMetaFromCoordinator.getStaticMeta().getConnectorParameters();
+        final PipeParameters updatedConnectorParameters =
+            PipePluginAgent.normalizeSinkParametersForUpdate(
+                new PipeParameters(alterPipeStatement.getConnectorAttributes()),
+                existingConnectorParameters);
+        final PipeParameters connectorParameters =
+            alterPipeStatement.isReplaceAllConnectorAttributes()
+                ? updatedConnectorParameters
+                : new PipeParameters(new HashMap<>(existingConnectorParameters.getAttribute()))
+                    .addOrReplaceEquivalentAttributes(updatedConnectorParameters);
         if (alterPipeStatement.isReplaceAllConnectorAttributes()) {
-          PipeDataNodeAgent.plugin()
-              .validateSource(pipeName, alterPipeStatement.getConnectorAttributes());
+          PipeDataNodeAgent.plugin().validateSource(pipeName, connectorParameters.getAttribute());
         } else {
-          pipeMetaFromCoordinator
-              .getStaticMeta()
-              .getConnectorParameters()
-              .addOrReplaceEquivalentAttributes(
-                  new PipeParameters(alterPipeStatement.getConnectorAttributes()));
-          PipeDataNodeAgent.plugin()
-              .validateSource(
-                  pipeName,
-                  pipeMetaFromCoordinator.getStaticMeta().getConnectorParameters().getAttribute());
+          PipeDataNodeAgent.plugin().validateSource(pipeName, connectorParameters.getAttribute());
         }
       }
     } catch (final Exception e) {
@@ -2363,22 +2364,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         CommonDateTimeUtils.convertMilliTimeWithPrecision(
             System.currentTimeMillis(),
             CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
-    topicAttributes.computeIfPresent(
-        TopicConstant.START_TIME_KEY,
-        (k, v) -> {
-          if (TopicConstant.NOW_TIME_VALUE.equals(v)) {
-            return String.valueOf(currentTime);
-          }
-          return v;
-        });
-    topicAttributes.computeIfPresent(
-        TopicConstant.END_TIME_KEY,
-        (k, v) -> {
-          if (TopicConstant.NOW_TIME_VALUE.equals(v)) {
-            return String.valueOf(currentTime);
-          }
-          return v;
-        });
+    TopicProperty.replaceNowTimeValues(topicAttributes, String.valueOf(currentTime));
 
     // Validate topic config
     final TopicMeta temporaryTopicMeta =

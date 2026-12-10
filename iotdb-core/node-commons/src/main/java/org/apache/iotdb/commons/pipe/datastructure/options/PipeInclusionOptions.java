@@ -31,6 +31,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
@@ -195,17 +196,53 @@ public class PipeInclusionOptions {
   }
 
   public static String getInclusionString(final PipeParameters parameters) {
-    return parameters.getStringOrDefault(
+    return getStringIgnoreCase(
+        parameters,
         Arrays.asList(
             PipeSourceConstant.EXTRACTOR_INCLUSION_KEY, PipeSourceConstant.SOURCE_INCLUSION_KEY),
         PipeSourceConstant.EXTRACTOR_INCLUSION_DEFAULT_VALUE);
   }
 
   public static String getExclusionString(final PipeParameters parameters) {
-    return parameters.getStringOrDefault(
+    return getStringIgnoreCase(
+        parameters,
         Arrays.asList(
             PipeSourceConstant.EXTRACTOR_EXCLUSION_KEY, PipeSourceConstant.SOURCE_EXCLUSION_KEY),
         PipeSourceConstant.EXTRACTOR_EXCLUSION_DEFAULT_VALUE);
+  }
+
+  private static String getStringIgnoreCase(
+      final PipeParameters parameters, final List<String> keys, final String defaultValue) {
+    for (final String key : keys) {
+      for (final Map.Entry<String, String> entry : parameters.getAttribute().entrySet()) {
+        if (entry.getKey() != null
+            && key.equalsIgnoreCase(entry.getKey().trim())
+            && entry.getValue() != null
+            && !entry.getValue().trim().isEmpty()) {
+          return entry.getValue().trim();
+        }
+      }
+      final String reducedKey = reduceParameterKey(key);
+      for (final Map.Entry<String, String> entry : parameters.getAttribute().entrySet()) {
+        if (entry.getKey() != null
+            && reducedKey.equalsIgnoreCase(entry.getKey().trim())
+            && entry.getValue() != null
+            && !entry.getValue().trim().isEmpty()) {
+          return entry.getValue().trim();
+        }
+      }
+    }
+    return defaultValue;
+  }
+
+  private static String reduceParameterKey(final String key) {
+    for (final String prefix :
+        Arrays.asList("extractor.", "source.", "processor.", "connector.", "sink.")) {
+      if (key.regionMatches(true, 0, prefix, 0, prefix.length())) {
+        return key.substring(prefix.length());
+      }
+    }
+    return key;
   }
 
   public static boolean isDataInsertionIncluded(final PipeParameters parameters)

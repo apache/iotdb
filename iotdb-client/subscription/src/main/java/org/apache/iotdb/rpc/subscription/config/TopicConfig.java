@@ -29,6 +29,7 @@ import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -43,7 +44,7 @@ public class TopicConfig extends PipeParameters {
   }
 
   public TopicConfig(final Map<String, String> attributes) {
-    super(attributes);
+    super(TopicProperty.normalizeAttributes(attributes));
   }
 
   private static final Map<String, String> REALTIME_BATCH_MODE_CONFIG =
@@ -136,7 +137,7 @@ public class TopicConfig extends PipeParameters {
     final Map<String, String> attributesWithProcessorPrefix = new HashMap<>();
     attributes.forEach(
         (key, value) -> {
-          if (key.toLowerCase().startsWith("source")) {
+          if (key != null && key.trim().toLowerCase(Locale.ROOT).startsWith("source")) {
             attributesWithProcessorPrefix.put(key, value);
           }
         });
@@ -149,7 +150,7 @@ public class TopicConfig extends PipeParameters {
     final Map<String, String> attributesWithProcessorPrefix = new HashMap<>();
     attributes.forEach(
         (key, value) -> {
-          if (key.toLowerCase().startsWith("processor")) {
+          if (key != null && key.trim().toLowerCase(Locale.ROOT).startsWith("processor")) {
             attributesWithProcessorPrefix.put(key, value);
           }
         });
@@ -175,7 +176,7 @@ public class TopicConfig extends PipeParameters {
     final Map<String, String> attributesWithProcessorPrefix = new HashMap<>();
     attributes.forEach(
         (key, value) -> {
-          if (key.toLowerCase().startsWith("sink")) {
+          if (key != null && key.trim().toLowerCase(Locale.ROOT).startsWith("sink")) {
             attributesWithProcessorPrefix.put(key, value);
           }
         });

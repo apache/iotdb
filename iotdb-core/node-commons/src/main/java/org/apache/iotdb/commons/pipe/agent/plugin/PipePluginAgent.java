@@ -19,11 +19,15 @@
 
 package org.apache.iotdb.commons.pipe.agent.plugin;
 
+import org.apache.iotdb.commons.i18n.UtilMessages;
+import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.agent.plugin.constructor.PipeProcessorConstructor;
 import org.apache.iotdb.commons.pipe.agent.plugin.constructor.PipeSinkConstructor;
 import org.apache.iotdb.commons.pipe.agent.plugin.constructor.PipeSourceConstructor;
 import org.apache.iotdb.commons.pipe.agent.plugin.meta.PipePluginMetaKeeper;
 import org.apache.iotdb.commons.pipe.config.constant.PipeProcessorConstant;
+import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
+import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.plugin.configuraion.PipeTaskRuntimeConfiguration;
 import org.apache.iotdb.commons.pipe.config.plugin.env.PipeTaskTemporaryRuntimeEnvironment;
 import org.apache.iotdb.pipe.api.PipeConnector;
@@ -38,10 +42,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 public abstract class PipePluginAgent {
@@ -52,6 +59,46 @@ public abstract class PipePluginAgent {
   private final PipeSourceConstructor pipeSourceConstructor;
   private final PipeProcessorConstructor pipeProcessorConstructor;
   private final PipeSinkConstructor pipeSinkConstructor;
+
+  private static final Set<String> PARAMETER_VALUE_PRESERVATION_KEYS =
+      Set.of(
+          "path",
+          "path.inclusion",
+          "path.exclusion",
+          "database",
+          "operators",
+          "skipif",
+          "pattern",
+          "pattern.inclusion",
+          "pattern.exclusion",
+          "user",
+          "topic",
+          "consumer-group",
+          "username",
+          "password",
+          "scp.password",
+          "cli-hostname",
+          "ip",
+          "host",
+          "node-urls",
+          "ssl.trust-store-path",
+          "ssl.trust-store-pwd",
+          "ssl.key-store-path",
+          "ssl.key-store-pwd",
+          "output.database",
+          "output.measurements",
+          "output.series",
+          "output-series",
+          "new-db-name",
+          "opcda.clsid",
+          "opcda.progid",
+          "start-time",
+          "end-time",
+          "history.start-time",
+          "history.end-time",
+          "sliding.boundary-time",
+          "consensus.group-id",
+          "consensus.pipe-name");
 
   protected PipePluginAgent(final PipePluginMetaKeeper pipePluginMetaKeeper) {
     this.pipePluginMetaKeeper = pipePluginMetaKeeper;
@@ -81,6 +128,241 @@ public abstract class PipePluginAgent {
     return pipeSinkConstructor.reflectPlugin(sinkParameters);
   }
 
+  public static PipeParameters normalizeSourceParameters(final PipeParameters parameters) {
+    return normalizeSourceParameters(parameters, null);
+  }
+
+  public static PipeParameters normalizeSourceParametersForDeserialization(
+      final PipeParameters parameters) {
+    return normalizeSourceParameters(parameters, null, false);
+  }
+
+  public static PipeParameters normalizeSourceParametersForUpdate(
+      final PipeParameters parameters, final PipeParameters existingParameters) {
+    return normalizeSourceParametersForUpdate(parameters, existingParameters, false);
+  }
+
+  public static PipeParameters normalizeSourceParametersForUpdate(
+      final PipeParameters parameters,
+      final PipeParameters existingParameters,
+      final boolean replaceAll) {
+    return normalizeSourceParameters(parameters, replaceAll ? null : existingParameters);
+  }
+
+  private static PipeParameters normalizeSourceParameters(
+      final PipeParameters parameters, final PipeParameters existingParameters) {
+    return normalizeSourceParameters(parameters, existingParameters, true);
+  }
+
+  private static PipeParameters normalizeSourceParameters(
+      final PipeParameters parameters,
+      final PipeParameters existingParameters,
+      final boolean rejectDuplicateKeys) {
+    return normalizePluginParameters(
+        parameters,
+        existingParameters,
+        Arrays.asList(PipeSourceConstant.EXTRACTOR_KEY, PipeSourceConstant.SOURCE_KEY),
+        null,
+        BuiltinPipePlugin.IOTDB_EXTRACTOR.getPipePluginName(),
+        PipeExtractor.class,
+        rejectDuplicateKeys);
+  }
+
+  public static PipeParameters normalizeProcessorParameters(final PipeParameters parameters) {
+    return normalizeProcessorParameters(parameters, null, null);
+  }
+
+  public static PipeParameters normalizeProcessorParametersForDeserialization(
+      final PipeParameters parameters) {
+    return normalizeProcessorParameters(parameters, null, null, false);
+  }
+
+  public static PipeParameters normalizeProcessorParametersForUpdate(
+      final PipeParameters parameters, final PipeParameters existingParameters) {
+    return normalizeProcessorParameters(parameters, existingParameters, null);
+  }
+
+  private static PipeParameters normalizeProcessorParameters(
+      final PipeParameters parameters,
+      final PipeParameters existingParameters,
+      final String selectedPluginName) {
+    return normalizeProcessorParameters(parameters, existingParameters, selectedPluginName, true);
+  }
+
+  private static PipeParameters normalizeProcessorParameters(
+      final PipeParameters parameters,
+      final PipeParameters existingParameters,
+      final String selectedPluginName,
+      final boolean rejectDuplicateKeys) {
+    return normalizePluginParameters(
+        parameters,
+        existingParameters,
+        Collections.singletonList(PipeProcessorConstant.PROCESSOR_KEY),
+        selectedPluginName,
+        BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName(),
+        PipeProcessor.class,
+        rejectDuplicateKeys);
+  }
+
+  public static PipeParameters normalizeSinkParameters(final PipeParameters parameters) {
+    return normalizeSinkParameters(parameters, null);
+  }
+
+  public static PipeParameters normalizeSinkParametersForDeserialization(
+      final PipeParameters parameters) {
+    return normalizeSinkParameters(parameters, null, false);
+  }
+
+  public static PipeParameters normalizeSinkParametersForUpdate(
+      final PipeParameters parameters, final PipeParameters existingParameters) {
+    return normalizeSinkParameters(parameters, existingParameters);
+  }
+
+  private static PipeParameters normalizeSinkParameters(
+      final PipeParameters parameters, final PipeParameters existingParameters) {
+    return normalizeSinkParameters(parameters, existingParameters, true);
+  }
+
+  private static PipeParameters normalizeSinkParameters(
+      final PipeParameters parameters,
+      final PipeParameters existingParameters,
+      final boolean rejectDuplicateKeys) {
+    final PipeParameters defaultParameters =
+        existingParameters == null ? parameters : existingParameters;
+    return normalizePluginParameters(
+        parameters,
+        existingParameters,
+        Arrays.asList(PipeSinkConstant.CONNECTOR_KEY, PipeSinkConstant.SINK_KEY),
+        null,
+        PipeSinkConstant.getConnectorOrSinkNameWithDefault(defaultParameters),
+        PipeConnector.class,
+        rejectDuplicateKeys);
+  }
+
+  private static PipeParameters normalizePluginParameters(
+      final PipeParameters parameters,
+      final PipeParameters existingParameters,
+      final List<String> pluginNameKeys,
+      final String selectedPluginName,
+      final String defaultPluginName,
+      final Class<?> pluginClass,
+      final boolean rejectDuplicateKeys) {
+    String pluginName = selectedPluginName;
+    if (pluginName == null) {
+      pluginName = getPluginName(parameters, pluginNameKeys);
+    }
+    if (pluginName == null && existingParameters != null) {
+      pluginName = getPluginName(existingParameters, pluginNameKeys);
+    }
+    if (pluginName == null) {
+      pluginName = defaultPluginName;
+    }
+    final boolean builtinPlugin = isBuiltinPlugin(pluginName, pluginClass);
+    final Map<String, String> normalizedAttributes = new HashMap<>();
+    parameters
+        .getAttribute()
+        .forEach(
+            (key, value) -> {
+              if (key == null) {
+                normalizedAttributes.put(null, value);
+                return;
+              }
+
+              final String trimmedKey = key.trim();
+              final String normalizedKey = trimmedKey.toLowerCase(Locale.ROOT);
+              if (isPluginNameKey(trimmedKey, pluginNameKeys)) {
+                putNormalizedAttribute(
+                    normalizedAttributes,
+                    normalizedKey,
+                    value == null || !builtinPlugin ? value : value.trim().toLowerCase(Locale.ROOT),
+                    rejectDuplicateKeys);
+              } else if (builtinPlugin) {
+                putNormalizedAttribute(
+                    normalizedAttributes,
+                    normalizedKey,
+                    value == null || shouldPreserveParameterValue(normalizedKey)
+                        ? value
+                        : value.trim().toLowerCase(Locale.ROOT),
+                    rejectDuplicateKeys);
+              } else {
+                normalizedAttributes.put(key, value);
+              }
+            });
+    return new PipeParameters(normalizedAttributes);
+  }
+
+  private static void putNormalizedAttribute(
+      final Map<String, String> normalizedAttributes,
+      final String normalizedKey,
+      final String value,
+      final boolean rejectDuplicateKeys) {
+    if (normalizedAttributes.containsKey(normalizedKey)) {
+      if (rejectDuplicateKeys) {
+        throw new PipeException(
+            String.format(
+                UtilMessages
+                    .EXCEPTION_DUPLICATE_PIPE_ATTRIBUTE_KEY_AFTER_TRIMMING_AND_CASE_NORMALIZATION_ARG_2D62A336,
+                normalizedKey));
+      }
+      return;
+    }
+    normalizedAttributes.put(normalizedKey, value);
+  }
+
+  private static String getPluginName(
+      final PipeParameters parameters, final List<String> pluginNameKeys) {
+    if (parameters == null) {
+      return null;
+    }
+    for (final String pluginNameKey : pluginNameKeys) {
+      for (final Map.Entry<String, String> entry : parameters.getAttribute().entrySet()) {
+        if (entry.getKey() != null
+            && pluginNameKey.equalsIgnoreCase(entry.getKey().trim())
+            && entry.getValue() != null
+            && !entry.getValue().trim().isEmpty()) {
+          return entry.getValue();
+        }
+      }
+    }
+    return null;
+  }
+
+  private static boolean isPluginNameKey(final String key, final List<String> pluginNameKeys) {
+    for (final String pluginNameKey : pluginNameKeys) {
+      if (pluginNameKey.equalsIgnoreCase(key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean isBuiltinPlugin(final String pluginName, final Class<?> pluginClass) {
+    if (pluginName == null) {
+      return false;
+    }
+    final String normalizedPluginName = pluginName.trim().toLowerCase(Locale.ROOT);
+    return Arrays.stream(BuiltinPipePlugin.values())
+        .anyMatch(
+            builtinPipePlugin ->
+                pluginClass.isAssignableFrom(builtinPipePlugin.getPipePluginClass())
+                    && normalizedPluginName.equals(builtinPipePlugin.getPipePluginName()));
+  }
+
+  private static boolean shouldPreserveParameterValue(final String normalizedKey) {
+    return PARAMETER_VALUE_PRESERVATION_KEYS.contains(
+        reduceParameterKey(normalizedKey).toLowerCase(Locale.ROOT));
+  }
+
+  private static String reduceParameterKey(final String key) {
+    for (final String prefix :
+        Arrays.asList("extractor.", "source.", "processor.", "connector.", "sink.")) {
+      if (key.regionMatches(true, 0, prefix, 0, prefix.length())) {
+        return key.substring(prefix.length());
+      }
+    }
+    return key;
+  }
+
   public void validate(
       final String pipeName,
       final Map<String, String> sourceAttributes,
@@ -93,7 +375,8 @@ public abstract class PipePluginAgent {
   }
 
   public PipeExtractor validateSource(final Map<String, String> sourceAttributes) throws Exception {
-    final PipeParameters sourceParameters = new PipeParameters(sourceAttributes);
+    final PipeParameters sourceParameters =
+        normalizeSourceParameters(new PipeParameters(sourceAttributes));
     final PipeExtractor temporaryExtractor = reflectSource(sourceParameters);
     try {
       temporaryExtractor.validate(new PipeParameterValidator(sourceParameters));
@@ -108,7 +391,8 @@ public abstract class PipePluginAgent {
   }
 
   public void validateProcessor(Map<String, String> processorAttributes) throws Exception {
-    final PipeParameters processorParameters = new PipeParameters(processorAttributes);
+    final PipeParameters processorParameters =
+        normalizeProcessorParameters(new PipeParameters(processorAttributes));
     final PipeProcessor temporaryProcessor = reflectProcessor(processorParameters);
     try {
       temporaryProcessor.validate(new PipeParameterValidator(processorParameters));
@@ -123,7 +407,8 @@ public abstract class PipePluginAgent {
 
   public PipeConnector validateSink(String pipeName, Map<String, String> sinkAttributes)
       throws Exception {
-    final PipeParameters sinkParameters = new PipeParameters(sinkAttributes);
+    final PipeParameters sinkParameters =
+        normalizeSinkParameters(new PipeParameters(sinkAttributes));
     final PipeConnector temporarySink = reflectSink(sinkParameters);
     try {
       temporarySink.validate(new PipeParameterValidator(sinkParameters));
@@ -182,13 +467,16 @@ public abstract class PipePluginAgent {
       String pipeProcessorName,
       PipeParameters processorParameters,
       PipeProcessorRuntimeConfiguration runtimeConfigurations) {
+    final PipeParameters normalizedParameters =
+        normalizeProcessorParameters(processorParameters, null, pipeProcessorName);
     final HashMap<String, String> processorKeyMap = new HashMap<>();
     if (Objects.nonNull(pipeProcessorName)) {
       processorKeyMap.put(PipeProcessorConstant.PROCESSOR_KEY, pipeProcessorName);
     }
-    final PipeParameters replacedParameters =
-        processorParameters.addOrReplaceEquivalentAttributesWithClone(
+    final PipeParameters mergedParameters =
+        normalizedParameters.addOrReplaceEquivalentAttributesWithClone(
             new PipeParameters(processorKeyMap));
+    final PipeParameters replacedParameters = normalizeProcessorParameters(mergedParameters);
     final PipeProcessor processor = reflectProcessor(replacedParameters);
     // Validate and customize should be called to expose exceptions in advance
     // and configure the processor.

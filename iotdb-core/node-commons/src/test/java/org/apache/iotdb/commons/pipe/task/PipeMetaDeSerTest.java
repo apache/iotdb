@@ -253,6 +253,90 @@ public class PipeMetaDeSerTest {
   }
 
   @Test
+  public void testBuiltinParametersAreNormalizedAfterLegacyDeserialization() throws IOException {
+    final PipeStaticMeta legacyStaticMeta =
+        new PipeStaticMeta("pipe", 1L, new HashMap<>(), new HashMap<>(), new HashMap<>());
+    legacyStaticMeta
+        .getExtractorParameters()
+        .getAttribute()
+        .put(" EXTRACTOR ", " IOTDB-EXTRACTOR ");
+    legacyStaticMeta
+        .getExtractorParameters()
+        .getAttribute()
+        .put(" Extractor.Path ", " Root.SG.** ");
+    legacyStaticMeta
+        .getProcessorParameters()
+        .getAttribute()
+        .put(
+            " PROCESSOR ",
+            BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName().toUpperCase());
+    legacyStaticMeta.getProcessorParameters().getAttribute().put(" Processor.Mode ", " ON ");
+    legacyStaticMeta
+        .getConnectorParameters()
+        .getAttribute()
+        .put(
+            " CONNECTOR ",
+            BuiltinPipePlugin.IOTDB_THRIFT_CONNECTOR.getPipePluginName().toUpperCase());
+    legacyStaticMeta.getConnectorParameters().getAttribute().put(" Connector.User ", " ROOT ");
+    legacyStaticMeta
+        .getConnectorParameters()
+        .getAttribute()
+        .put(" Connector.Host ", " NODE.EXAMPLE ");
+    legacyStaticMeta
+        .getConnectorParameters()
+        .getAttribute()
+        .put(" Connector.Custom.Option ", " Mixed Value ");
+
+    final ByteBuffer serialized = legacyStaticMeta.serialize();
+    final PipeStaticMeta fromByteBuffer = PipeStaticMeta.deserialize(serialized.duplicate());
+    final byte[] bytes = new byte[serialized.remaining()];
+    serialized.get(bytes);
+    final PipeStaticMeta fromInputStream =
+        PipeStaticMeta.deserialize(new ByteArrayInputStream(bytes));
+
+    for (final PipeStaticMeta deserialized :
+        new PipeStaticMeta[] {fromByteBuffer, fromInputStream}) {
+      Assert.assertEquals(
+          "iotdb-extractor", deserialized.getExtractorParameters().getString("extractor"));
+      Assert.assertEquals(
+          " Root.SG.** ", deserialized.getExtractorParameters().getString("extractor.path"));
+      Assert.assertEquals("on", deserialized.getProcessorParameters().getString("processor.mode"));
+      Assert.assertEquals(
+          " ROOT ", deserialized.getConnectorParameters().getString("connector.user"));
+      Assert.assertEquals(
+          " NODE.EXAMPLE ", deserialized.getConnectorParameters().getString("connector.host"));
+      Assert.assertEquals(
+          "mixed value",
+          deserialized.getConnectorParameters().getString("connector.custom.option"));
+    }
+  }
+
+  @Test
+  public void testDuplicateBuiltinParametersDoNotBreakLegacyDeserialization() throws IOException {
+    final PipeStaticMeta legacyStaticMeta =
+        new PipeStaticMeta("pipe", 123L, Map.of(), Map.of(), Map.of());
+    final Map<String, String> extractorAttributes =
+        legacyStaticMeta.getExtractorParameters().getAttribute();
+    extractorAttributes.put("source.path", "root.canonical.**");
+    extractorAttributes.put(" SOURCE.PATH ", "root.variant.**");
+    final String expectedPath = extractorAttributes.entrySet().iterator().next().getValue();
+
+    final ByteBuffer serialized = legacyStaticMeta.serialize();
+    final PipeStaticMeta fromByteBuffer = PipeStaticMeta.deserialize(serialized.duplicate());
+    final byte[] bytes = new byte[serialized.remaining()];
+    serialized.get(bytes);
+    final PipeStaticMeta fromInputStream =
+        PipeStaticMeta.deserialize(new ByteArrayInputStream(bytes));
+
+    for (final PipeStaticMeta deserialized :
+        new PipeStaticMeta[] {fromByteBuffer, fromInputStream}) {
+      Assert.assertEquals(1, deserialized.getExtractorParameters().getAttribute().size());
+      Assert.assertEquals(
+          expectedPath, deserialized.getExtractorParameters().getString("source.path"));
+    }
+  }
+
+  @Test
   public void testClearExceptionMessagesBeforeClearTime() {
     final PipeTaskMeta staleTaskMeta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1);
     staleTaskMeta.trackExceptionMessage(new PipeRuntimeCriticalException("stale", 100L));
