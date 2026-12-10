@@ -62,7 +62,10 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
    * a chunk group that a memtable flush left with a few hundred rows, so that such a group costs a
    * read per group instead of a read per chunk header and chunk body.
    */
-  private static final int FILE_INPUT_BUFFER_SIZE = 64 * 1024;
+  // The table iterator alternates between the chunk groups of several devices. A 64 KiB buffer
+  // refills on almost every chunk group and re-reads the interleaved spans; 256 KiB lets one
+  // refill cover a whole aligned chunk group and cuts the read syscall time.
+  private static final int FILE_INPUT_BUFFER_SIZE = 256 * 1024;
 
   private final TablePattern tablePattern;
   private final boolean isWithMod;
