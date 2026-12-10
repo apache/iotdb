@@ -24,10 +24,15 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DoubleLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InListExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LongLiteral;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
 import org.apache.iotdb.db.queryengine.plan.analyze.PredicateUtils;
+import org.apache.iotdb.db.queryengine.plan.relational.analyzer.predicate.PredicateCombineIntoTableScanChecker;
 
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.tsfile.read.common.type.IntType;
 import org.apache.tsfile.read.common.type.LongType;
 import org.apache.tsfile.read.filter.basic.Filter;
@@ -55,6 +60,33 @@ public class TablePredicateConversionTest {
   Map<Symbol, ColumnSchema> int32SchemaMap =
       Collections.singletonMap(
           new Symbol("int32Column"), new ColumnSchema("int32Column", IntType.INT32, false, FIELD));
+
+  @Test
+  public void testInListWithNullLiteralIsNotPushedDown() {
+    // `int32Column IN (20, NULL)` is UNKNOWN, not FALSE, for the rows whose int32Column is not
+    // 20, which a set-membership value filter cannot express, so the predicate must stay in the
+    // in-memory evaluation that follows SQL three-valued logic.
+    InPredicate inWithNull =
+        new InPredicate(
+            int32Column,
+            new InListExpression(
+                ImmutableList.<Expression>of(new LongLiteral("20"), new NullLiteral())));
+    Assert.assertFalse(PredicateCombineIntoTableScanChecker.isInListAllLiteral(inWithNull));
+    Assert.assertFalse(
+        PredicateCombineIntoTableScanChecker.check(
+            Collections.singleton("int32Column"), inWithNull));
+
+    // The same predicate without the NULL member is still pushed down.
+    InPredicate inWithoutNull =
+        new InPredicate(
+            int32Column,
+            new InListExpression(
+                ImmutableList.<Expression>of(new LongLiteral("20"), new LongLiteral("30"))));
+    Assert.assertTrue(PredicateCombineIntoTableScanChecker.isInListAllLiteral(inWithoutNull));
+    Assert.assertTrue(
+        PredicateCombineIntoTableScanChecker.check(
+            Collections.singleton("int32Column"), inWithoutNull));
+  }
 
   @Test
   public void testDoubleLiteralAndInt64Column() {
