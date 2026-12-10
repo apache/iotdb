@@ -64,6 +64,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static org.apache.iotdb.db.it.IoTDBRestServiceIT.getHttpPost;
@@ -183,15 +184,18 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
       TestUtils.assertDataEventuallyOnEnv(
           receiverEnv, query, header, Collections.singleton("0,0,"), 60);
 
-      final Set<String> rowsBeforeDrop = Set.of("0,0,", "1,1,");
+      final Set<String> rowsBeforeLimit = Set.of("0,0,", "1,1,");
       TestUtils.executeNonQuery(
           senderEnv, "insert into " + database + ".device(time, value) values (1, 1)");
-      TestUtils.assertDataEventuallyOnEnv(receiverEnv, query, header, rowsBeforeDrop, 60);
+      TestUtils.assertDataEventuallyOnEnv(receiverEnv, query, header, rowsBeforeLimit, 60);
 
       rateLimitSet = true;
       appendGlobalSinkRateLimit(originalConfigFiles, 1);
       loadSenderConfiguration();
 
+      // Each sending DataNode has its own rate limiter and can send its first request immediately.
+      // Allow those initial bursts while verifying that only a bounded subset reaches the receiver.
+      final AtomicReference<Set<String>> previousRows = new AtomicReference<>();
       final List<String> initialInserts = new ArrayList<>();
       for (int timestamp = 2; timestamp < 100; timestamp++) {
         initialInserts.add(
@@ -211,10 +215,24 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
             .during(2, TimeUnit.SECONDS)
             .atMost(5, TimeUnit.SECONDS)
             .untilAsserted(
-                () ->
-                    TestUtils.assertResultSetEqual(
-                        statement.executeQuery(query), header, rowsBeforeDrop));
+                () -> {
+                  final Set<String> currentRows = new HashSet<>();
+                  try (final ResultSet resultSet = statement.executeQuery(query)) {
+                    while (resultSet.next()) {
+                      currentRows.add(resultSet.getString(1) + "," + resultSet.getString(2) + ",");
+                    }
+                  }
+                  Assert.assertTrue(currentRows.containsAll(rowsBeforeLimit));
+                  Assert.assertTrue(
+                      currentRows.size()
+                          <= rowsBeforeLimit.size() + senderEnv.getDataNodeWrapperList().size());
+                  final Set<String> previous = previousRows.getAndSet(currentRows);
+                  if (previous != null) {
+                    Assert.assertEquals(previous, currentRows);
+                  }
+                });
       }
+      final Set<String> rowsBeforeDrop = new HashSet<>(previousRows.get());
 
       CompletableFuture.runAsync(
               () -> TestUtils.executeNonQuery(senderEnv, "drop pipe " + pipeName))
