@@ -147,6 +147,9 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
     try {
       final Tablet tablet = new Tablet(deviceIdString, schemas, MAX_TABLET_ROWS);
       while (tablet.getRowSize() < tablet.getMaxRowNumber()) {
+        if (copyEqualTimestamps(tablet)) {
+          continue;
+        }
         long timestamp = Long.MAX_VALUE;
         for (final RowCursor cursor : cursors) {
           if (cursor.active && cursor.timestamp < timestamp) {
@@ -164,7 +167,7 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
           }
           if (!cursor.isNull()) {
             present[cursor.fieldIndex] = true;
-            cursor.copyValue(tablet, tablet.getRowSize());
+            cursor.copyValue(tablet, tablet.getRowSize(), cursor.batchIndex - 1);
           }
           if (!cursor.advance()) {
             cursor.active = false;
@@ -201,6 +204,60 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
       close();
       throw new PipeException(DataNodePipeMessages.FAILED_TO_BUILD_TABLET, e);
     }
+  }
+
+  /**
+   * Fast path for the common case where every selected series has the same timestamps in the
+   * current decoded batch. It copies whole batches column by column instead of running the per-row
+   * merge, which is the dominant cost when only one or two columns are selected.
+   */
+  private boolean copyEqualTimestamps(final Tablet tablet) {
+    final int capacity = tablet.getMaxRowNumber() - tablet.getRowSize();
+    if (capacity <= 0 || cursors.length == 0) {
+      return false;
+    }
+    int count = capacity;
+    for (final RowCursor cursor : cursors) {
+      if (!cursor.active) {
+        return false;
+      }
+      count = Math.min(count, cursor.batchTablet.getRowSize() - cursor.batchIndex);
+    }
+    if (count <= 0) {
+      return false;
+    }
+
+    final long[] firstTimes = cursors[0].batchTablet.getTimestamps();
+    final int firstIndex = cursors[0].batchIndex;
+    for (int row = 0; row < count; ++row) {
+      final long timestamp = firstTimes[firstIndex + row];
+      for (final RowCursor cursor : cursors) {
+        if (cursor.batchTablet.getTimestamp(cursor.batchIndex + row) != timestamp) {
+          return false;
+        }
+      }
+    }
+
+    final int outputIndex = tablet.getRowSize();
+    System.arraycopy(firstTimes, firstIndex, tablet.getTimestamps(), outputIndex, count);
+    for (final RowCursor cursor : cursors) {
+      if (cursor.hasNullsInRange(count)) {
+        // A null run must be marked row by row; the common dense batch takes the array copy below.
+        for (int row = 0; row < count; ++row) {
+          final int batchRow = cursor.batchIndex + row;
+          if (cursor.batchTablet.isNull(batchRow, 0)) {
+            PipeTabletUtils.markNullValue(tablet, outputIndex + row, cursor.fieldIndex);
+          } else {
+            cursor.copyValue(tablet, outputIndex + row, batchRow);
+          }
+        }
+      } else {
+        cursor.copyValues(tablet, outputIndex, count);
+      }
+      cursor.batchIndex += count;
+    }
+    tablet.setRowSize(outputIndex + count);
+    return true;
   }
 
   private void initialize() throws IOException {
@@ -316,9 +373,61 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
       }
     }
 
-    private void copyValue(final Tablet tablet, final int rowIndex) {
+    private boolean hasNullsInRange(final int count) {
+      final org.apache.tsfile.utils.BitMap[] bitMaps = batchTablet.getBitMaps();
+      return bitMaps != null
+          && bitMaps[0] != null
+          && !bitMaps[0].isRangeNoneMarked(batchIndex, batchIndex + count);
+    }
+
+    private void copyValues(final Tablet tablet, final int outputIndex, final int count) {
+      final Object destination = tablet.getValues()[fieldIndex];
+      final int sourceIndex = batchIndex;
+      switch (dataType) {
+        case INT64:
+        case TIMESTAMP:
+          System.arraycopy(
+              (long[]) batchValues, sourceIndex, (long[]) destination, outputIndex, count);
+          break;
+        case INT32:
+          System.arraycopy(
+              (int[]) batchValues, sourceIndex, (int[]) destination, outputIndex, count);
+          break;
+        case FLOAT:
+          System.arraycopy(
+              (float[]) batchValues, sourceIndex, (float[]) destination, outputIndex, count);
+          break;
+        case DOUBLE:
+          System.arraycopy(
+              (double[]) batchValues, sourceIndex, (double[]) destination, outputIndex, count);
+          break;
+        case BOOLEAN:
+          System.arraycopy(
+              (boolean[]) batchValues, sourceIndex, (boolean[]) destination, outputIndex, count);
+          break;
+        case TEXT:
+        case STRING:
+        case BLOB:
+        case OBJECT:
+          System.arraycopy(
+              (Binary[]) batchValues, sourceIndex, (Binary[]) destination, outputIndex, count);
+          break;
+        case DATE:
+          System.arraycopy(
+              (LocalDate[]) batchValues,
+              sourceIndex,
+              (LocalDate[]) destination,
+              outputIndex,
+              count);
+          break;
+        default:
+          throw new UnsupportedOperationException(
+              "Unsupported non-aligned query data type: " + dataType);
+      }
+    }
+
+    private void copyValue(final Tablet tablet, final int rowIndex, final int batchRow) {
       final Object[] outValues = tablet.getValues();
-      final int batchRow = batchIndex - 1;
       switch (dataType) {
         case INT64:
         case TIMESTAMP:
