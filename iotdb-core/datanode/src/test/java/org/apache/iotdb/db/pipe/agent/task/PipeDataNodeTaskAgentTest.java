@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.SimpleProgressIndex;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeCriticalException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeSinkCriticalException;
+import org.apache.iotdb.commons.pipe.agent.task.PipeTask;
 import org.apache.iotdb.commons.pipe.agent.task.PipeTaskAgent;
 import org.apache.iotdb.commons.pipe.agent.task.PipeTaskManager;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
@@ -52,7 +53,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class PipeDataNodeTaskAgentTest {
 
@@ -135,6 +138,53 @@ public class PipeDataNodeTaskAgentTest {
           .getConfig()
           .setPipeTotalFloatingMemoryProportion(originalPipeTotalFloatingMemoryProportion);
     }
+  }
+
+  @Test
+  public void testRunPipeTasksWaitsForAllTasksAfterOneFails() throws Exception {
+    final PipeDataNodeTaskAgent taskAgent = new PipeDataNodeTaskAgent();
+    final PipeTask failedTask = org.mockito.Mockito.mock(PipeTask.class);
+    final PipeTask blockedTask = org.mockito.Mockito.mock(PipeTask.class);
+    final CountDownLatch blockedTaskStarted = new CountDownLatch(1);
+    final CountDownLatch allowBlockedTaskToFinish = new CountDownLatch(1);
+    final AtomicReference<Throwable> failure = new AtomicReference<>();
+
+    final Thread runTasksThread =
+        new Thread(
+            () -> {
+              try {
+                taskAgent.runPipeTasks(
+                    List.of(failedTask, blockedTask),
+                    pipeTask -> {
+                      if (pipeTask == failedTask) {
+                        throw new PipeException("expected task failure");
+                      }
+                      blockedTaskStarted.countDown();
+                      try {
+                        if (!allowBlockedTaskToFinish.await(10, TimeUnit.SECONDS)) {
+                          throw new PipeException("timed out waiting for test release");
+                        }
+                      } catch (final InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new PipeException(e.toString());
+                      }
+                    });
+              } catch (final Throwable e) {
+                failure.set(e);
+              }
+            });
+    runTasksThread.start();
+
+    try {
+      Assert.assertTrue(blockedTaskStarted.await(10, TimeUnit.SECONDS));
+      Assert.assertTrue(runTasksThread.isAlive());
+    } finally {
+      allowBlockedTaskToFinish.countDown();
+      runTasksThread.join(TimeUnit.SECONDS.toMillis(10));
+    }
+
+    Assert.assertFalse(runTasksThread.isAlive());
+    Assert.assertTrue(failure.get() instanceof PipeException);
   }
 
   @Test

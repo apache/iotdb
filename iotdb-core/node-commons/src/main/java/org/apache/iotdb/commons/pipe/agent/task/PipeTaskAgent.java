@@ -806,23 +806,25 @@ public abstract class PipeTaskAgent {
 
     // Trigger start() method for each pipe task by parallel stream
     final long startTime = System.currentTimeMillis();
-    runPipeTasks(
-        tasksToStart,
-        pipeTask -> {
-          try {
+    try {
+      runPipeTasks(
+          tasksToStart,
+          pipeTask -> {
             pipeTask.start();
             final Integer regionId = taskToRegionId.get(pipeTask);
             if (regionId != null) {
               awaitFirstExecutionOrDefer(regionId, existedPipeMeta.getStaticMeta(), pipeTask);
             }
-          } catch (final RuntimeException | Error e) {
-            final Integer regionId = taskToRegionId.get(pipeTask);
-            if (regionId != null) {
-              rollbackPipeTask(regionId, existedPipeMeta.getStaticMeta(), e);
-            }
-            throw e;
-          }
-        });
+          });
+    } catch (final RuntimeException | Error e) {
+      for (final PipeTask pipeTask : tasksToStart) {
+        final Integer regionId = taskToRegionId.get(pipeTask);
+        if (regionId != null) {
+          rollbackPipeTask(regionId, existedPipeMeta.getStaticMeta(), e);
+        }
+      }
+      throw e;
+    }
     LOGGER.info(
         "Start all pipe tasks on Pipe {} successfully within {} ms",
         pipeName,
