@@ -436,6 +436,7 @@ public class PipeTransferTrackableHandlerTest {
     final AsyncPipeDataTransferServiceClient client =
         mock(AsyncPipeDataTransferServiceClient.class);
     when(client.getEndPoint()).thenReturn(new TEndPoint("127.0.0.1", 6667));
+    when(client.getBorrowId()).thenReturn(17L);
     final PipeTaskAgent taskAgent = mock(PipeTaskAgent.class);
     when(taskAgent.isPipeAlive(pipeName, creationTime)).thenReturn(false);
     final Field taskAgentField = PipeEndPointRateLimiter.class.getDeclaredField("taskAgent");
@@ -453,7 +454,7 @@ public class PipeTransferTrackableHandlerTest {
       Assert.assertFalse(sink.hasPendingHandlers());
       Assert.assertTrue(event.isReleased());
       verify(client).setShouldReturnSelf(true);
-      verify(client).returnSelf(Mockito.anyLong(), any());
+      verify(client).returnSelf(Mockito.eq(17L), any());
       Mockito.verify(client, Mockito.never())
           .pipeTransfer(Mockito.any(TPipeTransferReq.class), Mockito.any());
     } finally {

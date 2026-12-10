@@ -213,6 +213,7 @@ public abstract class PipeTransferTrackableHandler
       return;
     }
 
+    bindClient(client);
     try {
       clearEventsReferenceCount();
     } finally {
