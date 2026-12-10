@@ -285,15 +285,8 @@ public class IoTDBCustomizedClusterIT {
       Thread.sleep(1000);
 
       // stop the leader
-      leader.getInstance().destroy();
       System.out.println(new Date() + ":Stopping data node " + leader.getIpAndPortString());
-      // confirm the death of the leader
-      long startTime = System.currentTimeMillis();
-      while (leader.isAlive()) {
-        if (System.currentTimeMillis() - startTime > 30000) {
-          fail("Leader does not exit after 30s");
-        }
-      }
+      assertTrue("Leader does not exit after 30s", leader.stopGracefully(30, TimeUnit.SECONDS));
     } finally {
       simpleEnv.cleanClusterEnvironment();
     }

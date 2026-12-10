@@ -131,16 +131,86 @@ function Assert-LaunchResult {
     Write-Host "PASS: $Name"
 }
 
+function Test-StopLauncher($Role, $Mode) {
+    $nodeHome = Join-Path $testRoot "$Role installation"
+    $sbin = Join-Path $nodeHome 'sbin/windows'
+    $conf = Join-Path $nodeHome 'conf'
+    $confWindows = Join-Path $conf 'windows'
+    New-Item -ItemType Directory -Path $sbin, $confWindows -Force | Out-Null
+    $scriptName = "stop-$Role.bat"
+    Copy-Item -LiteralPath (Join-Path $repositoryRoot "scripts/sbin/windows/$scriptName") -Destination $sbin
+    $helper = Join-Path $confWindows 'iotdb-common.bat'
+    Copy-Item -LiteralPath (Join-Path $repositoryRoot 'scripts/conf/windows/iotdb-common.bat') -Destination $helper
+    $ready = Join-Path $nodeHome "$Mode.port"
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.FileName = $javaStub
+    $start.Arguments = 'stop-fixture "' + $ready + '" ' + $Mode + ' -DIOTDB_HOME="' + $nodeHome + '" org.apache.iotdb.edge.EdgeNode'
+    $child = [Diagnostics.Process]::Start($start)
+    try {
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while (-not (Test-Path -LiteralPath $ready)) {
+            if ($child.HasExited -or $timer.Elapsed.TotalSeconds -gt 10) { throw 'Fixture failed to start' }
+            Start-Sleep -Milliseconds 50
+        }
+        if ($Mode -eq 'timeout') {
+            # Shorten only the helper's wait in this isolated copy of the launcher.
+            Copy-Item -LiteralPath $helper -Destination (Join-Path $confWindows 'stop-under-test.bat')
+            Set-Content -LiteralPath $helper -Encoding Ascii -Value '@"%~dp0stop-under-test.bat" %* 1'
+        }
+        $port = Get-Content -LiteralPath $ready
+        Set-Content -LiteralPath (Join-Path $conf 'iotdb-system.properties') -Value @("cn_internal_port=$port", "dn_rpc_port=$port")
+        $stop = [Diagnostics.ProcessStartInfo]::new()
+        $stop.UseShellExecute = $false
+        $stop.CreateNoWindow = $true
+        $stop.FileName = $env:ComSpec
+        $stop.Arguments = '/d /c call "' + (Join-Path $sbin $scriptName) + '" -f'
+        $stop.EnvironmentVariables['CONFIGNODE_HOME'] = $nodeHome
+        $stop.EnvironmentVariables['IOTDB_HOME'] = $nodeHome
+        $stop.EnvironmentVariables['PSExecutionPolicyPreference'] = 'AllSigned'
+        $command = [Diagnostics.Process]::Start($stop)
+        try {
+            if (-not $command.WaitForExit(20000) -or $command.ExitCode -ne 0 -or
+                -not $child.WaitForExit(2000) -or (($child.ExitCode -eq 0) -ne ($Mode -eq 'graceful'))) {
+                throw "$Role $Mode stop failed"
+            }
+        } finally { $command.Dispose() }
+        Write-Host "PASS: $Role $Mode stop"
+    } finally {
+        if (-not $child.HasExited) { $child.Kill(); $child.WaitForExit() }
+        $child.Dispose()
+    }
+}
+
 try {
     # Use an executable stub so batch control flow and argument quoting match a real JVM.
     Add-Type -OutputAssembly $javaStub -OutputType ConsoleApplication -TypeDefinition @'
 using System;
 using System.IO;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
 
 internal static class EdgeJavaStub
 {
     private static int Main(string[] args)
     {
+        if (args.Length >= 3 && args[0] == "stop-fixture")
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            string name = @"Global\ApacheIoTDB-Shutdown-" + Process.GetCurrentProcess().Id;
+            using (var stop = args[2] == "no-event" ? null : new EventWaitHandle(false, EventResetMode.AutoReset, name))
+            {
+                File.WriteAllText(args[1] + ".tmp", ((IPEndPoint)listener.LocalEndpoint).Port.ToString());
+                File.Move(args[1] + ".tmp", args[1]);
+                if (stop != null && stop.WaitOne(60000) && args[2] == "graceful") return 0;
+                Thread.Sleep(60000);
+                return 1;
+            }
+        }
         if (args.Length == 1 && args[0] == "-fullversion")
         {
             Console.Error.WriteLine("openjdk full version \"17.0.5+8\"");
@@ -151,6 +221,12 @@ internal static class EdgeJavaStub
     }
 }
 '@
+
+    foreach ($role in @('confignode', 'datanode', 'edge')) {
+        Test-StopLauncher $role 'graceful'
+        Test-StopLauncher $role 'no-event'
+    }
+    Test-StopLauncher 'datanode' 'timeout'
 
     $freePorts = Get-FreePorts
     foreach ($locale in @('', '-Dtsfile.locale=zh')) {

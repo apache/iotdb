@@ -18,6 +18,7 @@
 @REM
 
 @echo off
+setlocal
 
 pushd %~dp0..\..
 if NOT DEFINED IOTDB_HOME set IOTDB_HOME=%cd%
@@ -27,7 +28,7 @@ IF EXIST "%IOTDB_HOME%\conf\iotdb-system.properties" (
   set config_file="%IOTDB_HOME%\conf\iotdb-system.properties"
 ) ELSE (
   IF EXIST "%IOTDB_HOME%\conf\iotdb-datanode.properties" (
-    set config_file=%IOTDB_HOME%\conf\iotdb-datanode.properties
+    set config_file="%IOTDB_HOME%\conf\iotdb-datanode.properties"
   ) ELSE (
     echo No configuration file found. Exiting.
     exit /b 1
@@ -39,8 +40,7 @@ if not defined config_file (
   exit /b 1
 )
 
-for /f  "eol=# tokens=2 delims==" %%i in ('findstr /i "^dn_rpc_port"
-"%config_file%"') do (
+for /f  "eol=# tokens=2 delims==" %%i in ('findstr /i "^dn_rpc_port" %config_file%') do (
   set dn_rpc_port=%%i
 )
 @REM trim the port
@@ -66,7 +66,12 @@ echo Check whether the rpc_port is used..., port is %dn_rpc_port%
 @REM connected to it (CLI, Session applications, ...) or to TIME_WAIT sockets (PID 0).
 @REM Listening sockets are matched by their foreign port 0 because the State column is localized.
 for /f "tokens=5" %%a in ('netstat /ano ^| findstr /c:":%dn_rpc_port% " ^| findstr /c:":0 "') do (
-  taskkill /f /pid %%a
+  call "%~dp0..\..\conf\windows\iotdb-common.bat" stop-node %%a
+  if errorlevel 1 (
+    taskkill /f /pid %%a
+    if errorlevel 1 exit /b 1
+  )
   echo Close DataNode, PID: %%a
 )
 rem ps ax | grep -i 'iotdb.DataNode' | grep -v grep | awk '{print $1}' | xargs kill -SIGTERM
+exit /b 0

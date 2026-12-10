@@ -37,6 +37,7 @@ import org.apache.iotdb.commons.exception.StartupException;
 import org.apache.iotdb.commons.service.JMXService;
 import org.apache.iotdb.commons.service.RegisterManager;
 import org.apache.iotdb.commons.service.ServiceType;
+import org.apache.iotdb.commons.service.WindowsShutdownEvent;
 import org.apache.iotdb.commons.service.metric.JvmGcMonitorMetrics;
 import org.apache.iotdb.commons.service.metric.MetricService;
 import org.apache.iotdb.commons.service.metric.ProcessMetrics;
@@ -532,6 +533,7 @@ public class ConfigNode extends ServerCommandLine implements ConfigNodeMBean {
 
   private void addShutDownHook() {
     Runtime.getRuntime().addShutdownHook(new ConfigNodeShutdownHook());
+    WindowsShutdownEvent.install();
   }
 
   @TestOnly
