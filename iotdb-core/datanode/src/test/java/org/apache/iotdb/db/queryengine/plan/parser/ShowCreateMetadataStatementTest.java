@@ -20,14 +20,19 @@ package org.apache.iotdb.db.queryengine.plan.parser;
 
 import org.apache.iotdb.db.queryengine.plan.statement.Statement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateContinuousQueryStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateDatabaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateFunctionStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateTriggerStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePipeStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowCreateTopicStatement;
 
+import org.antlr.v4.runtime.misc.ParseCancellationException;
 import org.junit.Test;
 
 import java.time.ZoneId;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class ShowCreateMetadataStatementTest {
@@ -61,5 +66,33 @@ public class ShowCreateMetadataStatementTest {
     assertEquals("cq1", ((ShowCreateContinuousQueryStatement) cqStatement).getCqId());
     assertTrue(continuousQueryStatement instanceof ShowCreateContinuousQueryStatement);
     assertEquals("cq2", ((ShowCreateContinuousQueryStatement) continuousQueryStatement).getCqId());
+  }
+
+  @Test
+  public void testParseShowCreateDatabase() {
+    Statement statement =
+        StatementGenerator.createStatement("SHOW CREATE DATABASE root.`site.eu`", ZoneId.of("UTC"));
+
+    assertTrue(statement instanceof ShowCreateDatabaseStatement);
+    assertEquals(
+        "root.`site.eu`",
+        ((ShowCreateDatabaseStatement) statement).getDatabasePath().getFullPath());
+    assertThrows(
+        ParseCancellationException.class,
+        () ->
+            StatementGenerator.createStatement("SHOW CREATE DATABASE root.sg*", ZoneId.of("UTC")));
+  }
+
+  @Test
+  public void testParseShowCreatePipeAndTopic() {
+    Statement pipe =
+        StatementGenerator.createStatement("SHOW CREATE PIPE `my-pipe`", ZoneId.of("UTC"));
+    Statement topic =
+        StatementGenerator.createStatement("SHOW CREATE TOPIC `my-topic`", ZoneId.of("UTC"));
+
+    assertTrue(pipe instanceof ShowCreatePipeStatement);
+    assertEquals("my-pipe", ((ShowCreatePipeStatement) pipe).getPipeName());
+    assertTrue(topic instanceof ShowCreateTopicStatement);
+    assertEquals("my-topic", ((ShowCreateTopicStatement) topic).getTopicName());
   }
 }

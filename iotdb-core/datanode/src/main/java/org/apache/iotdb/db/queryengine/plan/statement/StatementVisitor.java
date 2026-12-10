@@ -70,6 +70,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowClusterStatem
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowConfigNodesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowContinuousQueriesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateContinuousQueryStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateDatabaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateFunctionStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateTriggerStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCurrentTimestampStatement;
@@ -103,6 +104,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipeSt
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.DropPipePluginStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.DropPipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePipePluginStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipeMemoryStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipePluginsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipesStatement;
@@ -116,6 +118,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.Alte
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.CreateTopicStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.DropSubscriptionStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.DropTopicStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowCreateTopicStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowSubscriptionsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowTopicsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ActivateTemplateStatement;
@@ -347,6 +350,10 @@ public abstract class StatementVisitor<R, C> {
     return visitStatement(statement, context);
   }
 
+  public R visitShowCreatePipe(ShowCreatePipeStatement statement, C context) {
+    return visitStatement(statement, context);
+  }
+
   // Create Logical View
   public R visitCreateLogicalView(
       CreateLogicalViewStatement createLogicalViewStatement, C context) {
@@ -453,6 +460,10 @@ public abstract class StatementVisitor<R, C> {
 
   public R visitShowDatabase(ShowDatabaseStatement showDatabaseStatement, C context) {
     return visitStatement(showDatabaseStatement, context);
+  }
+
+  public R visitShowCreateDatabase(ShowCreateDatabaseStatement statement, C context) {
+    return visitStatement(statement, context);
   }
 
   public R visitShowTimeSeries(ShowTimeSeriesStatement showTimeSeriesStatement, C context) {
@@ -694,6 +705,10 @@ public abstract class StatementVisitor<R, C> {
 
   public R visitShowTopics(ShowTopicsStatement showTopicsStatement, C context) {
     return visitStatement(showTopicsStatement, context);
+  }
+
+  public R visitShowCreateTopic(ShowCreateTopicStatement statement, C context) {
+    return visitStatement(statement, context);
   }
 
   public R visitShowSubscriptions(

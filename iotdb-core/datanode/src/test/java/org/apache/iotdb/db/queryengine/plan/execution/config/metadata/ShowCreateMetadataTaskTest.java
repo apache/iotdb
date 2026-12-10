@@ -67,6 +67,10 @@ public class ShowCreateMetadataTaskTest {
     Map<String, String> attributes = new HashMap<>();
     attributes.put("z", "last");
     attributes.put("a", "first'value");
+    attributes.put("UserName", "sample-user");
+    attributes.put("Password", "sample-password");
+    attributes.put("encrypted_password", "sample-encrypted-password");
+    attributes.put("ssl.key-store-pwd", "sample-keystore-password");
     TriggerInformation triggerInformation =
         new TriggerInformation(
             new PartialPath("root.sg.d1.s1"),
@@ -86,7 +90,8 @@ public class ShowCreateMetadataTaskTest {
         "CREATE STATELESS TRIGGER `my-trigger` AFTER INSERT ON root.`sg`.`d1`.`s1` AS "
             + "'org.example.MyTrigger' USING URI "
             + "'file:///opt/iotdb/trigger/install/my-trigger.jar' WITH "
-            + "(`a`='first''value', `z`='last')",
+            + "(`Password`='******', `UserName`='******', `a`='first''value', "
+            + "`encrypted_password`='******', `ssl.key-store-pwd`='******', `z`='last')",
         ShowCreateTriggerTask.getShowCreateTriggerSQL(
             triggerInformation, "file:///opt/iotdb/trigger/install/my-trigger.jar"));
   }

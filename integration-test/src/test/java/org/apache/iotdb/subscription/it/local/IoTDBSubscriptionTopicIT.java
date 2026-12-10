@@ -22,6 +22,7 @@ package org.apache.iotdb.subscription.it.local;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
+import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.session.subscription.SubscriptionTreeSession;
 import org.apache.iotdb.session.subscription.model.Topic;
 
@@ -32,6 +33,10 @@ import org.junit.Test;
 import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.Optional;
 import java.util.Properties;
 
@@ -45,6 +50,35 @@ public class IoTDBSubscriptionTopicIT extends AbstractSubscriptionLocalIT {
   @Before
   public void setUp() throws Exception {
     super.setUp();
+  }
+
+  @Test
+  public void testShowCreateTopic() throws SQLException {
+    final String topic = "show_create_topic";
+    final String showSql = "SHOW CREATE TOPIC " + topic;
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("CREATE TOPIC " + topic + " WITH ('path'='root.site.**')");
+      final String createSql;
+      try (ResultSet resultSet = statement.executeQuery(showSql)) {
+        Assert.assertTrue(resultSet.next());
+        Assert.assertEquals(topic, resultSet.getString("Topic"));
+        createSql = resultSet.getString("Create Topic");
+        Assert.assertEquals(
+            "CREATE TOPIC `show_create_topic` WITH ('path'='root.site.**')", createSql);
+        Assert.assertFalse(resultSet.next());
+      }
+
+      statement.execute("DROP TOPIC " + topic);
+      final SQLException missing =
+          Assert.assertThrows(SQLException.class, () -> statement.executeQuery(showSql));
+      Assert.assertTrue(
+          missing.getMessage(),
+          missing
+              .getMessage()
+              .startsWith(TSStatusCode.TOPIC_NOT_EXIST_ERROR.getStatusCode() + ":"));
+      statement.execute(createSql);
+    }
   }
 
   @Ignore

@@ -87,6 +87,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowClusterStatem
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowConfigNodesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowContinuousQueriesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateContinuousQueryStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateDatabaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateFunctionStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateTriggerStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCurrentTimestampStatement;
@@ -120,6 +121,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipeSt
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.DropPipePluginStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.DropPipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePipePluginStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipeMemoryStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipePluginsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipesStatement;
@@ -133,6 +135,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.Alte
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.CreateTopicStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.DropSubscriptionStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.DropTopicStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowCreateTopicStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowSubscriptionsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowTopicsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ActivateTemplateStatement;
@@ -990,6 +993,13 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
   }
 
   @Override
+  public TSStatus visitShowCreatePipe(
+      ShowCreatePipeStatement statement, TreeAccessCheckContext context) {
+    // ConfigNode filters pipe metadata by user.
+    return StatusUtils.OK;
+  }
+
+  @Override
   public TSStatus visitShowPipeMemory(
       ShowPipeMemoryStatement statement, TreeAccessCheckContext context) {
     return checkGlobalAuth(
@@ -1054,6 +1064,13 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
   public TSStatus visitShowTopics(ShowTopicsStatement statement, TreeAccessCheckContext context) {
     return checkPipeManagement(
         context.setAuditLogOperation(AuditLogOperation.DDL), statement::getTopicName);
+  }
+
+  @Override
+  public TSStatus visitShowCreateTopic(
+      ShowCreateTopicStatement statement, TreeAccessCheckContext context) {
+    return checkPipeManagement(
+        context.setAuditLogOperation(AuditLogOperation.QUERY), statement::getTopicName);
   }
 
   @Override
@@ -1208,20 +1225,28 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
   @Override
   public TSStatus visitShowDatabase(
       ShowDatabaseStatement showDatabaseStatement, TreeAccessCheckContext context) {
+    return checkShowDatabasePermission(showDatabaseStatement, context);
+  }
+
+  @Override
+  public TSStatus visitShowCreateDatabase(
+      ShowCreateDatabaseStatement statement, TreeAccessCheckContext context) {
+    return checkShowDatabasePermission(statement, context);
+  }
+
+  private TSStatus checkShowDatabasePermission(
+      AuthorityInformationStatement statement, TreeAccessCheckContext context) {
     context
         .setAuditLogOperation(AuditLogOperation.QUERY)
         .setDatabase(
-            showDatabaseStatement.getPaths().stream()
-                .distinct()
-                .collect(Collectors.toList())
-                .toString());
+            statement.getPaths().stream().distinct().collect(Collectors.toList()).toString());
     if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setPrivilegeType(PrivilegeType.SYSTEM).setResult(true), context::getDatabase);
       return SUCCEED;
     }
-    setCanSeeAuditDB(showDatabaseStatement, context);
-    return checkShowOrCountDatabasePermission(showDatabaseStatement, context);
+    setCanSeeAuditDB(statement, context);
+    return checkShowOrCountDatabasePermission(statement, context);
   }
 
   @Override

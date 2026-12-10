@@ -29,6 +29,7 @@ import org.apache.iotdb.db.queryengine.common.header.DatasetHeaderFactory;
 import org.apache.iotdb.db.queryengine.plan.execution.config.ConfigTaskResult;
 import org.apache.iotdb.db.queryengine.plan.execution.config.IConfigTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.executor.IConfigTaskExecutor;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
@@ -121,12 +122,21 @@ public class ShowCreateTriggerTask implements IConfigTask {
         builder
             .append(ShowCreateFunctionTask.quoteTreeIdentifier(entry.getKey()))
             .append("=")
-            .append(getString(entry.getValue()));
+            .append(getString(isSensitiveAttribute(entry.getKey()) ? "******" : entry.getValue()));
         first = false;
       }
       builder.append(")");
     }
     return builder.toString();
+  }
+
+  private static boolean isSensitiveAttribute(String key) {
+    String reducedKey = PipeParameters.KeyReducer.reduce(key);
+    return PipeParameters.ValueHider.isHiddenKey(key)
+        || "username".equalsIgnoreCase(reducedKey)
+        || "encrypted_password".equalsIgnoreCase(reducedKey)
+        || "encrypted-password".equalsIgnoreCase(reducedKey)
+        || "encryptedPassword".equalsIgnoreCase(reducedKey);
   }
 
   private static String quotePathPattern(PartialPath pathPattern) {

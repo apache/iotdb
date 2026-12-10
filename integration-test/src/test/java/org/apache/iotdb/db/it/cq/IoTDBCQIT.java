@@ -33,10 +33,12 @@ import org.junit.runner.RunWith;
 import java.io.File;
 import java.sql.Connection;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -532,6 +534,19 @@ public class IoTDBCQIT {
           assertFalse(resultSet.next());
         }
       }
+
+      final SQLException missing =
+          assertThrows(
+              SQLException.class,
+              () -> statement.executeQuery("SHOW CREATE CONTINUOUS QUERY absent_show_create_cq"));
+      assertTrue(
+          missing.getMessage(),
+          missing.getMessage().startsWith(TSStatusCode.NO_SUCH_CQ.getStatusCode() + ":"));
+      assertTrue(
+          missing.getMessage(),
+          missing
+              .getMessage()
+              .contains("absent_show_create_cq, the continuous query does not exist"));
 
       for (String cqId : cqIds) {
         statement.execute(String.format("DROP CQ %s;", cqId));

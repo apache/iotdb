@@ -81,6 +81,7 @@ import org.apache.iotdb.commons.pipe.sink.payload.airgap.AirGapPseudoTPipeTransf
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.commons.queryengine.plan.udf.UDFManagementService;
+import org.apache.iotdb.commons.schema.InternalDatabaseUtils;
 import org.apache.iotdb.commons.schema.cache.CacheClearOptions;
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
 import org.apache.iotdb.commons.schema.column.ColumnHeaderConstant;
@@ -309,6 +310,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.RemoveConfigNodeS
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.RemoveDataNodeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.SetTTLStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowClusterStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateDatabaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowDatabaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowRegionStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowTTLStatement;
@@ -3342,12 +3344,13 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
 
   @Override
   public SettableFuture<ConfigTaskResult> showCreatePipe(
-      final String pipeName, final String userName) {
+      final String pipeName, final String userName, final Model model) {
     final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
+    final boolean isTableModel = Model.TABLE.equals(model);
     try (final ConfigNodeClient configNodeClient =
         CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
       final TShowPipeReq tShowPipeReq =
-          new TShowPipeReq().setPipeName(pipeName).setIsTableModel(true);
+          new TShowPipeReq().setPipeName(pipeName).setIsTableModel(isTableModel);
       if (Objects.nonNull(userName)) {
         tShowPipeReq.setUserName(userName);
       }
@@ -3376,12 +3379,15 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         return future;
       }
 
+      // Match the pipe version authorized by showPipe in case it was replaced between the reads.
+      final long creationTime = visiblePipeResp.getPipeInfoList().get(0).getCreationTime();
       final PipeMeta pipeMeta =
           getAllPipeInfoResp.getAllPipeInfo().stream()
               .map(PipeMeta::deserialize4Coordinator)
               .filter(
                   meta ->
-                      meta.getStaticMeta().visibleUnder(true)
+                      meta.getStaticMeta().getCreationTime() == creationTime
+                          && meta.getStaticMeta().visibleUnder(isTableModel)
                           && meta.getStaticMeta().getPipeName().equals(pipeName))
               .findFirst()
               .orElse(null);
@@ -3393,7 +3399,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         return future;
       }
 
-      ShowCreatePipeTask.buildTsBlock(pipeMeta, future);
+      ShowCreatePipeTask.buildTsBlock(pipeMeta, model, future);
     } catch (final Exception e) {
       future.setException(e);
     }
@@ -3631,7 +3637,8 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   }
 
   @Override
-  public SettableFuture<ConfigTaskResult> showCreateTopic(final String topicName) {
+  public SettableFuture<ConfigTaskResult> showCreateTopic(
+      final String topicName, final Model model) {
     if (!SubscriptionConfig.getInstance().getSubscriptionEnabled()) {
       return SUBSCRIPTION_NOT_ENABLED_ERROR_FUTURE;
     }
@@ -3649,7 +3656,10 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       final TopicMeta topicMeta =
           getAllTopicInfoResp.getAllTopicInfo().stream()
               .map(TopicMeta::deserialize)
-              .filter(meta -> meta.visibleUnder(true) && meta.getTopicName().equals(topicName))
+              .filter(
+                  meta ->
+                      meta.visibleUnder(Model.TABLE.equals(model))
+                          && meta.getTopicName().equals(topicName))
               .findFirst()
               .orElse(null);
       if (topicMeta == null) {
@@ -3661,7 +3671,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         return future;
       }
 
-      ShowCreateTopicTask.buildTsBlock(topicMeta, future);
+      ShowCreateTopicTask.buildTsBlock(topicMeta, model, future);
     } catch (final Exception e) {
       future.setException(e);
     }
@@ -4950,9 +4960,32 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
 
   @Override
   public SettableFuture<ConfigTaskResult> showCreateDatabase(final String database) {
+    return showCreateDatabase(database, Arrays.asList(ROOT, database), ALL_MATCH_SCOPE, true, true);
+  }
+
+  @Override
+  public SettableFuture<ConfigTaskResult> showCreateDatabase(
+      final ShowCreateDatabaseStatement statement) {
+    final PartialPath databasePath = statement.getDatabasePath();
+    return showCreateDatabase(
+        databasePath.getFullPath(),
+        Arrays.asList(databasePath.getNodes()),
+        statement.getAuthorityScope(),
+        statement.isCanSeeAuditDB(),
+        false);
+  }
+
+  private SettableFuture<ConfigTaskResult> showCreateDatabase(
+      final String database,
+      final List<String> databasePathNodes,
+      final PathPatternTree authorityScope,
+      final boolean canSeeAuditDB,
+      final boolean isTableModel) {
     final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
-    if (InformationSchema.INFORMATION_DATABASE.equals(database)
-        || Audit.TABLE_MODEL_AUDIT_DATABASE.equalsIgnoreCase(database)) {
+    if (isTableModel
+        ? InformationSchema.INFORMATION_DATABASE.equals(database)
+            || Audit.TABLE_MODEL_AUDIT_DATABASE.equalsIgnoreCase(database)
+        : InternalDatabaseUtils.isInternalDatabase(database)) {
       future.setException(
           new IoTDBException(
               DataNodeSchemaMessages.SYSTEM_DATABASE_NOT_SUPPORT_SHOW_CREATE,
@@ -4960,12 +4993,12 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       return future;
     }
 
-    final List<String> databasePathPattern = Arrays.asList(ROOT, database);
     try (final ConfigNodeClient client =
         CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
       final TGetDatabaseReq req =
-          new TGetDatabaseReq(databasePathPattern, ALL_MATCH_SCOPE.serialize())
-              .setIsTableModel(true);
+          new TGetDatabaseReq(databasePathNodes, authorityScope.serialize())
+              .setIsTableModel(isTableModel)
+              .setCanSeeAuditDB(canSeeAuditDB);
       final TShowDatabaseResp resp = client.showDatabase(req);
       if (resp.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
         future.setException(new IoTDBException(resp.getStatus()));
@@ -4982,7 +5015,16 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         return future;
       }
 
-      ShowCreateDatabaseTask.buildTsBlock(databaseInfo, future);
+      final String createSql =
+          isTableModel
+              ? ShowCreateDatabaseTask.getShowCreateDatabaseSQL(databaseInfo)
+              : ShowCreateDatabaseTask.getShowCreateTreeDatabaseSQL(
+                  databaseInfo,
+                  databasePathNodes,
+                  resp.isSetCanSetMaxSchemaRegionGroupNum()
+                      && resp.isCanSetMaxSchemaRegionGroupNum(),
+                  resp.isSetCanSetMaxDataRegionGroupNum() && resp.isCanSetMaxDataRegionGroupNum());
+      ShowCreateDatabaseTask.buildTsBlock(databaseInfo, createSql, future);
     } catch (final IOException | ClientManagerException | TException e) {
       future.setException(e);
     }

@@ -24,6 +24,7 @@ import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
@@ -41,6 +42,7 @@ import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -625,7 +627,8 @@ public class IoTDBTriggerManagementIT {
       try {
         statement.execute(
             String.format(
-                "CREATE STATELESS TRIGGER %s BEFORE INSERT ON root.test.stateless.a AS '%s' USING URI '%s'",
+                "CREATE STATELESS TRIGGER %s BEFORE INSERT ON root.test.stateless.a AS '%s' USING URI '%s'"
+                    + " WITH (name='show-create-counter', UserName='sample-user', encrypted_password='sample-encrypted-password')",
                 triggerName,
                 TRIGGER_FILE_TIMES_COUNTER,
                 TRIGGER_JAR_PREFIX + "TriggerFireTimesCounter.jar"));
@@ -637,8 +640,26 @@ public class IoTDBTriggerManagementIT {
           assertTrue(createSQL, createSQL.startsWith("CREATE STATELESS TRIGGER"));
           assertTrue(createSQL, createSQL.contains(TRIGGER_FILE_TIMES_COUNTER));
           assertTrue(createSQL, createSQL.contains("USING URI"));
+          assertTrue(
+              createSQL,
+              createSQL.endsWith(
+                  " WITH (`UserName`='******', `encrypted_password`='******', `name`='show-create-counter')"));
           assertFalse(resultSet.next());
         }
+        final SQLException missing =
+            assertThrows(
+                SQLException.class,
+                () -> statement.executeQuery("SHOW CREATE TRIGGER absent_show_create_trigger"));
+        assertTrue(
+            missing.getMessage(),
+            missing
+                .getMessage()
+                .startsWith(TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode() + ":"));
+        assertTrue(
+            missing.getMessage(),
+            missing
+                .getMessage()
+                .contains("absent_show_create_trigger, the trigger does not exist"));
       } finally {
         dropTriggerQuietly(statement, triggerName);
       }

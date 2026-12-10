@@ -37,7 +37,7 @@ statement
 
 ddlStatement
     // Database
-    : createDatabase | dropDatabase | dropPartition | alterDatabase | showDatabases | countDatabases
+    : createDatabase | dropDatabase | dropPartition | alterDatabase | showDatabases | showCreateDatabase | countDatabases
     // Timeseries & Path
     | createTimeseries | dropTimeseries | alterTimeseries | alterEncodingCompressor
     | showDevices | showTimeseries | showChildPaths | showChildNodes | countDevices | countTimeseries | countNodes
@@ -55,11 +55,11 @@ ddlStatement
     // ExternalService
     | createService | startService | stopService | dropService | showService
     // Pipe Task
-    | createPipe | alterPipe | dropPipe | startPipe | stopPipe | showPipeMemory | showPipes | showReceivers
+    | createPipe | alterPipe | dropPipe | startPipe | stopPipe | showPipeMemory | showPipes | showCreatePipe | showReceivers
     // Pipe Plugin
     | createPipePlugin | dropPipePlugin | showPipePlugins | showCreatePipePlugin
     // Subscription
-    | createTopic | alterTopic | dropTopic | showTopics | showSubscriptions | dropSubscription
+    | createTopic | alterTopic | dropTopic | showTopics | showCreateTopic | showSubscriptions | dropSubscription
     // CQ
     | createContinuousQuery | dropContinuousQuery | showContinuousQueries | showCreateContinuousQuery
     // Cluster
@@ -145,6 +145,10 @@ alterDatabase
 // ---- Show Databases
 showDatabases
     : SHOW (STORAGE GROUP | DATABASES) DETAILS? prefixPath?
+    ;
+
+showCreateDatabase
+    : SHOW CREATE DATABASE fullPath
     ;
 
 // ---- Count Databases
@@ -715,6 +719,10 @@ showPipes
     : SHOW ((PIPE pipeName=identifier) | PIPES (WHERE (CONNECTOR | SINK) USED BY pipeName=identifier)?)
     ;
 
+showCreatePipe
+    : SHOW CREATE PIPE pipeName=identifier
+    ;
+
 showPipeMemory
     : SHOW PIPE MEMORY
     ;
@@ -764,6 +772,10 @@ dropTopic
 
 showTopics
     : SHOW ((TOPIC topicName=identifier) | TOPICS )
+    ;
+
+showCreateTopic
+    : SHOW CREATE TOPIC topicName=identifier
     ;
 
 showSubscriptions
