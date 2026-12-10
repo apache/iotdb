@@ -464,10 +464,17 @@ public class LoadTsFileScheduler implements IScheduler {
       }
       lockAcquired = true;
 
-      LOGGER.info(
-          StorageEngineMessages.LOG_LOADING_ORIGINAL_TSFILE_WITH_SIZE_ARG_ARG_62F1F677,
-          filePath,
-          node.getTsFileResource().getTsFileSize());
+      if (isGeneratedByPipe) {
+        LOGGER.debug(
+            StorageEngineMessages.LOG_LOADING_ORIGINAL_TSFILE_WITH_SIZE_ARG_ARG_62F1F677,
+            filePath,
+            node.getTsFileResource().getTsFileSize());
+      } else {
+        LOGGER.info(
+            StorageEngineMessages.LOG_LOADING_ORIGINAL_TSFILE_WITH_SIZE_ARG_ARG_62F1F677,
+            filePath,
+            node.getTsFileResource().getTsFileSize());
+      }
 
       if (node.isTsFileEmpty()) {
         LOGGER.info(DataNodeQueryMessages.LOAD_SKIP_TSFILE_BECAUSE_IT_HAS_NO_DATA, filePath);

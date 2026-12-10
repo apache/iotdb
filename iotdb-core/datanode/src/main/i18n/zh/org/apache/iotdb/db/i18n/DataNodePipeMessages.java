@@ -1413,6 +1413,9 @@ public final class DataNodePipeMessages {
   public static final String
       LOG_FAILED_TO_COUNT_POINTS_IN_PIPE_TABLET_INSERTION_EVENT_FOR_SINK_TASK_ARG_0A849C35 =
           "统计 Pipe Tablet 插入事件中的点数失败，Sink 任务 {}。";
+  public static final String
+      LOG_FAILED_TO_REFRESH_THE_PENDING_PIPE_TSFILE_SIZE_METRIC_ASYNCHRONOUSLY_DD521070 =
+          "异步刷新待处理 Pipe TsFile 大小指标失败。";
   public static final String FAILED_TO_DEREGISTER_PIPE_REMAINING_EVENT_AND =
       "注销 pipe remaining event and time metrics, RemainingEventAndTimeOperator({}) does not "
           + "exist 失败";

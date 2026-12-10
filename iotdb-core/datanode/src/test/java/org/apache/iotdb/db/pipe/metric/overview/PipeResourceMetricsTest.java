@@ -19,8 +19,11 @@
 
 package org.apache.iotdb.db.pipe.metric.overview;
 
+import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.service.metric.enums.Metric;
 import org.apache.iotdb.commons.service.metric.enums.Tag;
+import org.apache.iotdb.db.conf.IoTDBConfig;
+import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.pipe.metric.overview.PipeResourceMetrics.TsFileParserAdmissionRejectReason;
 import org.apache.iotdb.metrics.AbstractMetricService;
 import org.apache.iotdb.metrics.type.Counter;
@@ -28,14 +31,17 @@ import org.apache.iotdb.metrics.utils.MetricLevel;
 import org.apache.iotdb.metrics.utils.MetricType;
 
 import org.apache.tsfile.common.constant.TsFileConstant;
+import org.awaitility.Awaitility;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import java.io.File;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
 import static org.mockito.Mockito.mock;
@@ -85,6 +91,38 @@ public class PipeResourceMetricsTest {
         11L,
         PipeResourceMetrics.calculatePendingTsFileSize(
             new String[] {dataDir.getAbsolutePath(), aliasedDataDir}, "pipe", "tsfile"));
+  }
+
+  @Test
+  public void testPendingTsFileSizeRefreshRunsAsynchronously() throws Exception {
+    final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
+    final String[][] originalTierDataDirs = config.getTierDataDirs();
+    final File dataDir = temporaryFolder.newFolder("async-data");
+    final Path pendingTsFileDir =
+        dataDir
+            .toPath()
+            .resolve(PipeConfig.getInstance().getPipeHardlinkBaseDirName())
+            .resolve(PipeConfig.getInstance().getPipeHardlinkTsFileDirName());
+    Files.createDirectories(pendingTsFileDir);
+    Files.write(pendingTsFileDir.resolve("pending" + TsFileConstant.TSFILE_SUFFIX), new byte[11]);
+
+    try {
+      config.setTierDataDirs(new String[][] {{dataDir.getAbsolutePath()}});
+      final Constructor<PipeResourceMetrics> constructor =
+          PipeResourceMetrics.class.getDeclaredConstructor();
+      constructor.setAccessible(true);
+      final PipeResourceMetrics metrics = constructor.newInstance();
+      final Method getPendingTsFileSize =
+          PipeResourceMetrics.class.getDeclaredMethod("getPendingTsFileSize");
+      getPendingTsFileSize.setAccessible(true);
+
+      assertEquals(0L, (long) getPendingTsFileSize.invoke(metrics));
+      Awaitility.await()
+          .atMost(10, TimeUnit.SECONDS)
+          .untilAsserted(() -> assertEquals(11L, (long) getPendingTsFileSize.invoke(metrics)));
+    } finally {
+      config.setTierDataDirs(originalTierDataDirs);
+    }
   }
 
   @Test

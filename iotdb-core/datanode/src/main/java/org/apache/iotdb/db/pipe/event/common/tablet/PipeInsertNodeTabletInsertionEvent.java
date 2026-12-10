@@ -63,11 +63,13 @@ import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.utils.Accountable;
 import org.apache.tsfile.utils.RamUsageEstimator;
 import org.apache.tsfile.write.UnSupportedDataTypeException;
 import org.apache.tsfile.write.record.Tablet;
+import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -600,9 +602,64 @@ public class PipeInsertNodeTabletInsertionEvent extends PipeInsertionEvent
   }
 
   public long count() {
+    final InsertNode node = insertNode;
+    if (Objects.nonNull(node)
+        && eventParsers == null
+        && tablets == null
+        && !shouldParseTimeOrPattern()
+        && !shouldParse4Privilege) {
+      final long pointCount = countPointCountFromInsertNode(node);
+      if (pointCount >= 0) {
+        return pointCount;
+      }
+    }
+
     long count = 0;
     for (final Tablet covertedTablet : convertToTablets()) {
       count += (long) covertedTablet.getRowSize() * covertedTablet.getSchemas().size();
+    }
+    return count;
+  }
+
+  private static long countPointCountFromInsertNode(final InsertNode node) {
+    if (node instanceof InsertTabletNode) {
+      final InsertTabletNode insertTabletNode = (InsertTabletNode) node;
+      return (long) insertTabletNode.getRowCount()
+          * countValidMeasurements(node, insertTabletNode.getColumns(), true);
+    }
+    if (node instanceof InsertRowNode) {
+      return countValidMeasurements(node, null, false);
+    }
+    if (node instanceof InsertRowsNode) {
+      long pointCount = 0;
+      for (final InsertRowNode insertRowNode : ((InsertRowsNode) node).getInsertRowNodeList()) {
+        pointCount += countValidMeasurements(insertRowNode, null, false);
+      }
+      return pointCount;
+    }
+    return -1;
+  }
+
+  private static int countValidMeasurements(
+      final InsertNode node, final Object[] columns, final boolean checkColumns) {
+    final String[] measurements = node.getMeasurements();
+    final MeasurementSchema[] measurementSchemas = node.getMeasurementSchemas();
+    final TSDataType[] dataTypes = node.getDataTypes();
+    if (measurements == null || measurementSchemas == null || dataTypes == null) {
+      return 0;
+    }
+
+    int count = 0;
+    for (int i = 0; i < measurements.length; i++) {
+      if (measurements[i] != null
+          && i < measurementSchemas.length
+          && measurementSchemas[i] != null
+          && measurementSchemas[i].getType() != null
+          && i < dataTypes.length
+          && dataTypes[i] != null
+          && (!checkColumns || columns != null && i < columns.length && columns[i] != null)) {
+        count++;
+      }
     }
     return count;
   }

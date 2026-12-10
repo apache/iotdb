@@ -281,7 +281,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
         final TabletInsertionEvent tabletEvent = (TabletInsertionEvent) event;
         if (executeOutputPipeSinkOperation(() -> outputPipeSink.transfer(tabletEvent))) {
           PipeDataRegionSinkMetrics.getInstance()
-              .markTabletEvent(taskID, getTabletPointCount(tabletEvent));
+              .markTabletEvent(taskID, () -> getTabletPointCount(tabletEvent));
         }
       } else if (event instanceof TsFileInsertionEvent) {
         final TsFileInsertionEvent tsFileEvent = (TsFileInsertionEvent) event;

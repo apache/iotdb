@@ -1508,6 +1508,9 @@ public final class DataNodePipeMessages {
   public static final String
       LOG_FAILED_TO_COUNT_POINTS_IN_PIPE_TABLET_INSERTION_EVENT_FOR_SINK_TASK_ARG_0A849C35 =
           "Failed to count points in Pipe tablet insertion event for sink task {}.";
+  public static final String
+      LOG_FAILED_TO_REFRESH_THE_PENDING_PIPE_TSFILE_SIZE_METRIC_ASYNCHRONOUSLY_DD521070 =
+          "Failed to refresh the pending Pipe TsFile size metric asynchronously.";
   public static final String FAILED_TO_DEREGISTER_PIPE_REMAINING_EVENT_AND =
       "Failed to deregister pipe remaining event and time metrics, "
           + "RemainingEventAndTimeOperator({}) does not exist";

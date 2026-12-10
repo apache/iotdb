@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.pipe.resource.ref.PipePhantomReferenceManager;
 import org.apache.iotdb.commons.service.metric.enums.Metric;
 import org.apache.iotdb.commons.service.metric.enums.Tag;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.resource.PipeDataNodeResourceManager;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryManager;
@@ -36,6 +37,8 @@ import org.apache.iotdb.metrics.utils.MetricLevel;
 import org.apache.iotdb.metrics.utils.MetricType;
 
 import org.apache.tsfile.common.constant.TsFileConstant;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
@@ -48,10 +51,14 @@ import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class PipeResourceMetrics implements IMetricSet {
+
+  private static final Logger LOGGER = LoggerFactory.getLogger(PipeResourceMetrics.class);
 
   private static final String PIPE_USED_MEMORY = "PipeUsedMemory";
   private static final String PIPE_USED_FLOATING_MEMORY = "PipeUsedFloatingMemory";
@@ -65,9 +72,9 @@ public class PipeResourceMetrics implements IMetricSet {
   private static final long PENDING_TSFILE_SIZE_REFRESH_INTERVAL_NANOS =
       TimeUnit.MINUTES.toNanos(1);
 
-  private long pendingTsFileSizeCache;
-  private long pendingTsFileSizeCacheUpdatedAtNanos;
-  private boolean pendingTsFileSizeCacheInitialized;
+  private final AtomicReference<PendingTsFileSizeCache> pendingTsFileSizeCache =
+      new AtomicReference<>(new PendingTsFileSizeCache(0, 0, false));
+  private final AtomicBoolean pendingTsFileSizeRefreshInProgress = new AtomicBoolean();
 
   private Counter diskIOCounter = DoNothingMetricManager.DO_NOTHING_COUNTER;
   private volatile Counter tsFileParserAdmissionRejectCounter =
@@ -264,26 +271,56 @@ public class PipeResourceMetrics implements IMetricSet {
     tsFileParserAdmissionWaitTimer.update(waitTimeInNanos, TimeUnit.NANOSECONDS);
   }
 
-  private synchronized long getPendingTsFileSize() {
+  private long getPendingTsFileSize() {
     final long currentTimeNanos = System.nanoTime();
-    if (pendingTsFileSizeCacheInitialized
-        && currentTimeNanos - pendingTsFileSizeCacheUpdatedAtNanos
-            < PENDING_TSFILE_SIZE_REFRESH_INTERVAL_NANOS) {
-      return pendingTsFileSizeCache;
+    final PendingTsFileSizeCache cache = pendingTsFileSizeCache.get();
+    if (!cache.initialized()
+        || currentTimeNanos - cache.updatedAtNanos()
+            >= PENDING_TSFILE_SIZE_REFRESH_INTERVAL_NANOS) {
+      refreshPendingTsFileSizeCache(cache);
     }
-
-    pendingTsFileSizeCache =
-        calculatePendingTsFileSize(
-            IoTDBDescriptor.getInstance().getConfig().getLocalDataDirs(),
-            PipeConfig.getInstance().getPipeHardlinkBaseDirName(),
-            PipeConfig.getInstance().getPipeHardlinkTsFileDirName());
-    pendingTsFileSizeCacheUpdatedAtNanos = System.nanoTime();
-    pendingTsFileSizeCacheInitialized = true;
-    return pendingTsFileSizeCache;
+    return cache.size();
   }
 
-  private synchronized void resetPendingTsFileSizeCache() {
-    pendingTsFileSizeCacheInitialized = false;
+  private void refreshPendingTsFileSizeCache(final PendingTsFileSizeCache cache) {
+    if (!pendingTsFileSizeRefreshInProgress.compareAndSet(false, true)) {
+      return;
+    }
+
+    try {
+      final String[] localDataDirs = IoTDBDescriptor.getInstance().getConfig().getLocalDataDirs();
+      final String pipeHardlinkBaseDirName = PipeConfig.getInstance().getPipeHardlinkBaseDirName();
+      final String pipeHardlinkTsFileDirName =
+          PipeConfig.getInstance().getPipeHardlinkTsFileDirName();
+      CompletableFuture.runAsync(
+              () -> {
+                final long pendingTsFileSize =
+                    calculatePendingTsFileSize(
+                        localDataDirs, pipeHardlinkBaseDirName, pipeHardlinkTsFileDirName);
+                pendingTsFileSizeCache.compareAndSet(
+                    cache, new PendingTsFileSizeCache(pendingTsFileSize, System.nanoTime(), true));
+              })
+          .whenComplete(
+              (ignored, failure) -> {
+                pendingTsFileSizeRefreshInProgress.set(false);
+                if (failure != null) {
+                  LOGGER.warn(
+                      DataNodePipeMessages
+                          .LOG_FAILED_TO_REFRESH_THE_PENDING_PIPE_TSFILE_SIZE_METRIC_ASYNCHRONOUSLY_DD521070,
+                      failure);
+                }
+              });
+    } catch (final RuntimeException e) {
+      pendingTsFileSizeRefreshInProgress.set(false);
+      LOGGER.warn(
+          DataNodePipeMessages
+              .LOG_FAILED_TO_REFRESH_THE_PENDING_PIPE_TSFILE_SIZE_METRIC_ASYNCHRONOUSLY_DD521070,
+          e);
+    }
+  }
+
+  private void resetPendingTsFileSizeCache() {
+    pendingTsFileSizeCache.set(new PendingTsFileSizeCache(0, 0, false));
   }
 
   static long calculatePendingTsFileSize(
@@ -326,6 +363,8 @@ public class PipeResourceMetrics implements IMetricSet {
     }
     return pendingTsFileSize[0];
   }
+
+  private record PendingTsFileSizeCache(long size, long updatedAtNanos, boolean initialized) {}
 
   //////////////////////////// singleton ////////////////////////////
 

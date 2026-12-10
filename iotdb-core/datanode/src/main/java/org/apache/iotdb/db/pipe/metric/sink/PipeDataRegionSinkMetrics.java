@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.service.metric.enums.Tag;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.task.subtask.sink.PipeSinkSubtask;
 import org.apache.iotdb.metrics.AbstractMetricService;
+import org.apache.iotdb.metrics.impl.DoNothingMetric;
 import org.apache.iotdb.metrics.metricsets.IMetricSet;
 import org.apache.iotdb.metrics.type.Histogram;
 import org.apache.iotdb.metrics.type.Rate;
@@ -41,6 +42,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 public class PipeDataRegionSinkMetrics implements IMetricSet {
 
@@ -373,6 +375,11 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   }
 
   public void markTabletEvent(final String taskID, final OptionalLong pointCount) {
+    markTabletEvent(taskID, () -> pointCount);
+  }
+
+  public void markTabletEvent(
+      final String taskID, final Supplier<OptionalLong> pointCountSupplier) {
     if (Objects.isNull(metricService)) {
       return;
     }
@@ -383,9 +390,10 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
       return;
     }
     rate.mark();
-    if (pointCount.isPresent()) {
-      final Rate pointCountRate = tabletPointCountRateMap.get(taskID);
-      if (pointCountRate != null) {
+    final Rate pointCountRate = tabletPointCountRateMap.get(taskID);
+    if (pointCountRate != null && !(pointCountRate instanceof DoNothingMetric)) {
+      final OptionalLong pointCount = pointCountSupplier.get();
+      if (pointCount.isPresent()) {
         pointCountRate.mark(pointCount.getAsLong());
       }
     }

@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.service.metric.enums.Metric;
 import org.apache.iotdb.commons.service.metric.enums.Tag;
 import org.apache.iotdb.db.pipe.agent.task.subtask.sink.PipeSinkSubtask;
 import org.apache.iotdb.metrics.AbstractMetricService;
+import org.apache.iotdb.metrics.impl.DoNothingMetricManager;
 import org.apache.iotdb.metrics.type.Rate;
 import org.apache.iotdb.metrics.utils.MetricLevel;
 import org.apache.iotdb.metrics.utils.MetricType;
@@ -72,7 +73,7 @@ public class PipeDataRegionSinkMetricsTest {
     final Rate tabletPointCountRate = getRate(metrics, "tabletPointCountRateMap", taskId);
     final Rate tsFileTransferSizeRate = getRate(metrics, "tsFileTransferSizeRateMap", taskId);
     final Rate tabletRate = getRate(metrics, "tabletRateMap", taskId);
-    metrics.markTabletEvent(taskId, OptionalLong.of(42));
+    metrics.markTabletEvent(taskId, () -> OptionalLong.of(42));
     metrics.markTabletEvent(taskId, OptionalLong.empty());
     metrics.markTsFileEvent(taskId, 1024);
 
@@ -147,6 +148,56 @@ public class PipeDataRegionSinkMetricsTest {
     final Field rateMapField = PipeDataRegionSinkMetrics.class.getDeclaredField(fieldName);
     rateMapField.setAccessible(true);
     return (Rate) ((Map<?, ?>) rateMapField.get(metrics)).get(taskId);
+  }
+
+  @SuppressWarnings("unchecked")
+  private void setRate(
+      final PipeDataRegionSinkMetrics metrics,
+      final String fieldName,
+      final String taskId,
+      final Rate rate)
+      throws Exception {
+    final Field rateMapField = PipeDataRegionSinkMetrics.class.getDeclaredField(fieldName);
+    rateMapField.setAccessible(true);
+    ((Map<String, Rate>) rateMapField.get(metrics)).put(taskId, rate);
+  }
+
+  @Test
+  public void testTabletPointCountSupplierIsSkippedWhenMetricsAreUnavailable() throws Exception {
+    final Constructor<PipeDataRegionSinkMetrics> constructor =
+        PipeDataRegionSinkMetrics.class.getDeclaredConstructor();
+    constructor.setAccessible(true);
+    final PipeDataRegionSinkMetrics metrics = constructor.newInstance();
+    final AtomicBoolean pointCountRequested = new AtomicBoolean();
+
+    metrics.markTabletEvent(
+        "task",
+        () -> {
+          pointCountRequested.set(true);
+          return OptionalLong.of(42);
+        });
+    Assert.assertFalse(pointCountRequested.get());
+
+    metrics.bindTo(Mockito.mock(AbstractMetricService.class, Mockito.RETURNS_MOCKS));
+    metrics.markTabletEvent(
+        "unregistered-task",
+        () -> {
+          pointCountRequested.set(true);
+          return OptionalLong.of(42);
+        });
+    Assert.assertFalse(pointCountRequested.get());
+
+    final Rate tabletRate = Mockito.mock(Rate.class);
+    setRate(metrics, "tabletRateMap", "task", tabletRate);
+    setRate(metrics, "tabletPointCountRateMap", "task", DoNothingMetricManager.DO_NOTHING_RATE);
+    metrics.markTabletEvent(
+        "task",
+        () -> {
+          pointCountRequested.set(true);
+          return OptionalLong.of(42);
+        });
+    Assert.assertFalse(pointCountRequested.get());
+    Mockito.verify(tabletRate).mark();
   }
 
   @Test
