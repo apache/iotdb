@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.consensus.DataRegionId;
 import org.apache.iotdb.commons.service.metric.MetricService;
 import org.apache.iotdb.commons.service.metric.enums.Metric;
 import org.apache.iotdb.commons.service.metric.enums.Tag;
+import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.iotdb.db.storageengine.dataregion.flush.FlushManager;
@@ -48,6 +49,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.DoubleAdder;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.stream.Collectors;
@@ -480,9 +483,14 @@ public class WritingMetrics implements IMetricSet {
   private Counter manualFlushMemtableCounter = DoNothingMetricManager.DO_NOTHING_COUNTER;
   private Counter memControlFlushMemtableCounter = DoNothingMetricManager.DO_NOTHING_COUNTER;
 
-  // TVList preallocation needs a process-lifetime, node-wide mean independent of metric lifecycle.
+  // Node-wide mean for observability; the pre-allocation hint uses the decaying mean below.
   private final DoubleAdder avgSeriesPointNumSum = new DoubleAdder();
   private final LongAdder flushedMemTableCount = new LongAdder();
+  // NaN is the "no sample yet" sentinel; 0.0 is a valid mean and must not look uninitialized.
+  private static final long UNSET_MEAN_BITS = Double.doubleToRawLongBits(Double.NaN);
+  private final AtomicLong recentAvgSeriesPointNumBits = new AtomicLong(UNSET_MEAN_BITS);
+  private final ConcurrentHashMap<Integer, AtomicLong> regionRecentAvgSeriesPointNumBits =
+      new ConcurrentHashMap<>();
 
   private AutoGauge tableDiskUsageCacheBlockedRequestNumGauge =
       DoNothingMetricManager.DO_NOTHING_AUTO_GAUGE;
@@ -745,6 +753,7 @@ public class WritingMetrics implements IMetricSet {
   }
 
   public void removeFlushingMemTableStatusMetrics(DataRegionId dataRegionId) {
+    regionRecentAvgSeriesPointNumBits.remove(dataRegionId.getId());
     Arrays.asList(
             MEM_TABLE_SIZE,
             SERIES_NUM,
@@ -833,6 +842,19 @@ public class WritingMetrics implements IMetricSet {
     if (dataRegionId == null) {
       return;
     }
+    recordFlushingMemTableStatus(dataRegionId, memSize, seriesNum, totalPointsNum, avgSeriesNum);
+  }
+
+  /** Records a flushed memtable in its DataRegion metrics. */
+  public void recordFlushingMemTableStatus(
+      DataRegionId dataRegionId,
+      long memSize,
+      long seriesNum,
+      long totalPointsNum,
+      long avgSeriesNum) {
+    if (dataRegionId == null) {
+      return;
+    }
 
     MetricService.getInstance()
         .histogram(
@@ -870,12 +892,58 @@ public class WritingMetrics implements IMetricSet {
             AVG_SERIES_POINT_NUM,
             Tag.REGION.toString(),
             dataRegionId.toString());
+
     avgSeriesPointNumSum.add(avgSeriesNum);
     flushedMemTableCount.increment();
+    updateRecentMean(recentAvgSeriesPointNumBits, avgSeriesNum);
+    updateRecentMean(
+        regionRecentAvgSeriesPointNumBits.computeIfAbsent(
+            dataRegionId.getId(), id -> new AtomicLong(UNSET_MEAN_BITS)),
+        avgSeriesNum);
   }
 
-  public void recordFlushTsFileSize(String storageGroup, long size) {
-    DataRegionId dataRegionId = getDataRegionIdFromStorageGroupStr(storageGroup);
+  /** Number of flushed memtables sampled so far, used to ignore a cold-start sample. */
+  public long getFlushedMemTableCount() {
+    return flushedMemTableCount.sum();
+  }
+
+  /** Decaying mean points per series of one DataRegion, falling back to the node-wide one. */
+  public double getRecentAvgSeriesPointNum(int dataRegionId) {
+    AtomicLong bits = regionRecentAvgSeriesPointNumBits.get(dataRegionId);
+    return bits == null ? getRecentAvgSeriesPointNum() : decodeMean(bits.get());
+  }
+
+  /** Lock-free exponential moving average update. */
+  private static void updateRecentMean(AtomicLong targetBits, double sample) {
+    // Read the weight once per update, so a hot reload cannot mix two weights in one step.
+    double alpha = IoTDBDescriptor.getInstance().getConfig().getTvListPreallocationEwmaWeight();
+    double beta = 1.0d - alpha;
+    while (true) {
+      long previousBits = targetBits.get();
+      double previous = Double.longBitsToDouble(previousBits);
+      double next = previousBits == UNSET_MEAN_BITS ? sample : alpha * sample + beta * previous;
+      if (targetBits.compareAndSet(previousBits, Double.doubleToRawLongBits(next))) {
+        return;
+      }
+    }
+  }
+
+  /** Decaying node-wide mean points per series, used as the bounded pre-allocation hint. */
+  public double getRecentAvgSeriesPointNum() {
+    return decodeMean(recentAvgSeriesPointNumBits.get());
+  }
+
+  private static double decodeMean(long bits) {
+    return bits == UNSET_MEAN_BITS ? 0.0d : Double.longBitsToDouble(bits);
+  }
+
+  /** Process-lifetime node-wide mean points per series of flushed memtables, for observability. */
+  public double getGlobalAvgSeriesPointNum() {
+    long count = flushedMemTableCount.sum();
+    return count == 0 ? 0.0d : avgSeriesPointNumSum.sum() / count;
+  }
+
+  public void recordFlushTsFileSize(DataRegionId dataRegionId, long size) {
     if (dataRegionId == null) {
       return;
     }
@@ -1107,10 +1175,5 @@ public class WritingMetrics implements IMetricSet {
 
   public static WritingMetrics getInstance() {
     return INSTANCE;
-  }
-
-  public double getGlobalAvgSeriesPointNum() {
-    long count = flushedMemTableCount.sum();
-    return count == 0 ? 0 : avgSeriesPointNumSum.sum() / count;
   }
 }

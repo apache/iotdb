@@ -84,6 +84,12 @@ public abstract class AlignedTVList extends TVList {
   // Data types of this aligned tvList
   protected List<TSDataType> dataTypes;
 
+  /** Slots reserved on the first materialization; 0 disables it. */
+  private int preallocatedBlockNum;
+
+  // Type per column; kept in sync by the constructor and extendColumns.
+  private Type[] columnTypes;
+
   // Record total memory size of binary column
   protected long[] memoryBinaryChunkSize;
 
@@ -93,11 +99,19 @@ public abstract class AlignedTVList extends TVList {
   private long materializedBitmapMemoryCost;
   private long arrayMemCostWithoutPrimitiveArraysAndIndex;
 
-  /**
-   * A fully prepared partial clone. All allocations and validations are completed before this plan
-   * is returned, so {@link #commit()} only moves already captured references and updates primitive
-   * accounting fields.
-   */
+  // Cached calculateContainerRamCost(null); invalidated on structural changes.
+  private long structureRamCost;
+  private boolean structureRamCostDirty = true;
+
+  // Last row written per column in the open block; rows before it are implicit nulls.
+  private int[] blockLastRow;
+  // Columns with a value array in the open block; one bit per column.
+  private BitMap touchedColumns;
+  private int touchedColumnCount;
+  // Whether this list may contain a null value at all. When false, readers skip all null handling.
+  private boolean hasNull;
+
+  /** A prepared partial clone; commit() only moves captured references. */
   public static final class PartialClonePlan {
     private final AlignedTVList sourceList;
     private final AlignedTVList cloneList;
@@ -159,37 +173,61 @@ public abstract class AlignedTVList extends TVList {
   private final AlignedTVList outer = this;
 
   AlignedTVList(List<TSDataType> types) {
-    this(types, true);
+    this(types, true, 0);
   }
 
   AlignedTVList(List<TSDataType> types, boolean initializeValueColumns) {
+    this(types, initializeValueColumns, 0);
+  }
+
+  AlignedTVList(List<TSDataType> types, boolean initializeValueColumns, int preallocatedBlockNum) {
     super();
+    this.preallocatedBlockNum = Math.max(0, preallocatedBlockNum);
     dataTypes = types;
+    columnTypes = resolveColumnTypes(types);
     memoryBinaryChunkSize = new long[dataTypes.size()];
     materializedValueArrayCounts = new int[dataTypes.size()];
+    blockLastRow = new int[dataTypes.size()];
+    touchedColumns = new BitMap(dataTypes.size());
 
     values = new ArrayList<>(types.size());
     for (int i = 0; i < types.size(); i++) {
-      values.add(initializeValueColumns ? new ArrayList<>(getDefaultArrayNum()) : null);
+      // The container allocates no slot array until the column's first non-null block.
+      values.add(initializeValueColumns ? new LazyBlockList<>(0, preallocatedBlockNum) : null);
     }
     // arrayMemCostWithoutPrimitiveArrays depends on per-column value arrays, so values must be
     // initialized before computing it
     refreshArrayMemCostWithoutPrimitiveArrays();
   }
 
+  /** Resolve the Type interface of every column, leaving a null slot for a non-existent column. */
+  private static Type[] resolveColumnTypes(List<TSDataType> types) {
+    Type[] resolved = new Type[types.size()];
+    for (int i = 0; i < resolved.length; i++) {
+      TSDataType dataType = types.get(i);
+      resolved[i] = dataType == null ? null : Type.fromTsDataType(dataType);
+    }
+    return resolved;
+  }
+
   public static AlignedTVList newAlignedList(List<TSDataType> dataTypes) {
-    return newAlignedList(dataTypes, true);
+    return newAlignedList(dataTypes, true, 0);
   }
 
   public static AlignedTVList newAlignedList(
       List<TSDataType> dataTypes, boolean initializeValueColumns) {
+    return newAlignedList(dataTypes, initializeValueColumns, 0);
+  }
+
+  public static AlignedTVList newAlignedList(
+      List<TSDataType> dataTypes, boolean initializeValueColumns, int preallocatedBlockNum) {
     switch (TVLIST_SORT_ALGORITHM) {
       case QUICK:
-        return new QuickAlignedTVList(dataTypes, initializeValueColumns);
+        return new QuickAlignedTVList(dataTypes, initializeValueColumns, preallocatedBlockNum);
       case BACKWARD:
-        return new BackAlignedTVList(dataTypes, initializeValueColumns);
+        return new BackAlignedTVList(dataTypes, initializeValueColumns, preallocatedBlockNum);
       default:
-        return new TimAlignedTVList(dataTypes, initializeValueColumns);
+        return new TimAlignedTVList(dataTypes, initializeValueColumns, preallocatedBlockNum);
     }
   }
 
@@ -244,6 +282,17 @@ public abstract class AlignedTVList extends TVList {
     alignedTvList.timeColDeletedMap = this.timeColDeletedMap;
     alignedTvList.timeDeletedCnt = this.timeDeletedCnt;
     alignedTvList.materializedBitmapMemoryCost = calculateBitmapRamCost(bitMaps, null);
+    // Keep the open-block progress so the projection reports the same nulls.
+    alignedTvList.hasNull = hasNull;
+    alignedTvList.blockLastRow = new int[columnIndexList.size()];
+    alignedTvList.touchedColumns = new BitMap(columnIndexList.size());
+    for (int i = 0; i < columnIndexList.size(); i++) {
+      int sourceColumnIndex = columnIndexList.get(i);
+      if (sourceColumnIndex != -1 && isTouched(sourceColumnIndex)) {
+        alignedTvList.blockLastRow[i] = blockLastRow[sourceColumnIndex];
+        alignedTvList.markTouched(i);
+      }
+    }
     for (int i = 0; i < columnIndexList.size(); i++) {
       int columnIndex = columnIndexList.get(i);
       if (columnIndex != -1 && values.get(i) != null) {
@@ -270,6 +319,10 @@ public abstract class AlignedTVList extends TVList {
         Arrays.copyOf(materializedValueArrayCounts, materializedValueArrayCounts.length);
     cloneList.materializedValueArrayMemCost = materializedValueArrayMemCost;
     cloneList.materializedBitmapMemoryCost = materializedBitmapMemoryCost;
+    cloneList.hasNull = hasNull;
+    cloneList.blockLastRow = Arrays.copyOf(blockLastRow, blockLastRow.length);
+    cloneList.touchedColumns = touchedColumns.clone();
+    cloneList.touchedColumnCount = touchedColumnCount;
     return cloneList;
   }
 
@@ -282,6 +335,10 @@ public abstract class AlignedTVList extends TVList {
     cloneList.materializedValueArrayCounts =
         Arrays.copyOf(materializedValueArrayCounts, materializedValueArrayCounts.length);
     cloneList.materializedValueArrayMemCost = materializedValueArrayMemCost;
+    cloneList.hasNull = hasNull;
+    cloneList.blockLastRow = Arrays.copyOf(blockLastRow, blockLastRow.length);
+    cloneList.touchedColumns = touchedColumns.clone();
+    cloneList.touchedColumnCount = touchedColumnCount;
     return cloneList;
   }
 
@@ -406,9 +463,22 @@ public abstract class AlignedTVList extends TVList {
 
     materializedBitmapMemoryCost = plan.sourceBitmapMemoryCost;
     plan.cloneList.materializedBitmapMemoryCost = plan.cloneBitmapMemoryCost;
+    // Both lists share the open-block progress until a column moves.
+    plan.cloneList.hasNull = hasNull;
+    plan.cloneList.blockLastRow = Arrays.copyOf(blockLastRow, blockLastRow.length);
+    plan.cloneList.touchedColumns = touchedColumns.clone();
+    plan.cloneList.touchedColumnCount = touchedColumnCount;
+    for (int i = 0; i < dataTypes.size(); i++) {
+      if (!plan.retainedColumns.contains(i)) {
+        clearTouched(i);
+        blockLastRow[i] = 0;
+      }
+    }
     // Refresh the cached per-block cost after the retained columns changed on both lists.
     refreshArrayMemCostWithoutPrimitiveArrays();
     plan.cloneList.refreshArrayMemCostWithoutPrimitiveArrays();
+    invalidateStructureRamCost();
+    plan.cloneList.invalidateStructureRamCost();
   }
 
   /**
@@ -445,6 +515,8 @@ public abstract class AlignedTVList extends TVList {
       }
       values.set(i, null);
       memoryBinaryChunkSize[i] = 0;
+      clearTouched(i);
+      blockLastRow[i] = 0;
 
       // Release bitmap memory for non-query columns
       if (bitMaps != null && bitMaps.get(i) != null) {
@@ -463,6 +535,7 @@ public abstract class AlignedTVList extends TVList {
     materializedBitmapMemoryCost = calculateBitmapRamCost(bitMaps, columnsToKeep);
     // Refresh the cached per-block cost after releasing columns
     refreshArrayMemCostWithoutPrimitiveArrays();
+    invalidateStructureRamCost();
   }
 
   @SuppressWarnings("squid:S3776") // Suppress high Cognitive Complexity warning
@@ -480,12 +553,7 @@ public abstract class AlignedTVList extends TVList {
         markNullValue(i, arrayIndex, elementIndex);
         continue;
       }
-      TSDataType dataType = dataTypes.get(i);
-      Object valueArray = getOrCreateValueArray(i, arrayIndex, elementIndex);
-      Type.fromTsDataType(dataType).addValue(elementIndex, columnValue, valueArray);
-      if (dataType.isBinary()) {
-        memoryBinaryChunkSize[i] += getBinarySize((Binary) columnValue);
-      }
+      writeCell(i, arrayIndex, elementIndex, columnValue);
     }
     if (indices != null) {
       indices.get(arrayIndex)[elementIndex] = rowCount;
@@ -495,6 +563,43 @@ public abstract class AlignedTVList extends TVList {
       if (rowCount > 1 && timestamp < getTime(rowCount - 2)) {
         sorted = false;
         segmentMovedMap = null;
+        invalidateStructureRamCost();
+      } else {
+        seqRowCount++;
+      }
+    }
+  }
+
+  /** Writes one row whose arrays only contain the written columns. */
+  public synchronized void putAlignedValue(long timestamp, Object[] value, int[] destColumns) {
+    checkExpansion();
+    int arrayIndex = rowCount / ARRAY_SIZE;
+    int elementIndex = rowCount % ARRAY_SIZE;
+    maxTime = Math.max(maxTime, timestamp);
+    minTime = Math.min(minTime, timestamp);
+    timestamps.get(arrayIndex)[elementIndex] = timestamp;
+    for (int i = 0; i < destColumns.length; i++) {
+      int columnIndex = destColumns[i];
+      Object columnValue = value[i];
+      if (columnValue == null) {
+        markNullValue(columnIndex, arrayIndex, elementIndex);
+        continue;
+      }
+      writeCell(columnIndex, arrayIndex, elementIndex, columnValue);
+    }
+    if (destColumns.length < dataTypes.size()) {
+      // Unwritten columns make the row null without a bitmap update.
+      hasNull = true;
+    }
+    if (indices != null) {
+      indices.get(arrayIndex)[elementIndex] = rowCount;
+    }
+    rowCount++;
+    if (sorted) {
+      if (rowCount > 1 && timestamp < getTime(rowCount - 2)) {
+        sorted = false;
+        segmentMovedMap = null;
+        invalidateStructureRamCost();
       } else {
         seqRowCount++;
       }
@@ -615,22 +720,31 @@ public abstract class AlignedTVList extends TVList {
     if (newDataTypes.isEmpty()) {
       return;
     }
+    int existingBlockCount = timestamps.size();
+    int firstNewColumn = dataTypes.size();
     for (TSDataType dataType : newDataTypes) {
-      List<Object> columnValue = new ArrayList<>(timestamps.size());
-      for (int i = 0; i < timestamps.size(); i++) {
-        // New columns contain only implicit nulls until their first non-null write.
-        columnValue.add(null);
-      }
+      // The new column is null for every open block and stays lazy until its first non-null value.
       if (bitMaps != null) {
         bitMaps.add(null);
       }
-      values.add(columnValue);
+      values.add(new LazyBlockList<>(existingBlockCount, preallocatedBlockNum));
       dataTypes.add(dataType);
     }
     // Recompute the full-width memory estimate only once for the entire batch.
     refreshArrayMemCostWithoutPrimitiveArrays();
+    columnTypes = Arrays.copyOf(columnTypes, dataTypes.size());
+    for (int i = firstNewColumn; i < columnTypes.length; i++) {
+      columnTypes[i] = Type.fromTsDataType(dataTypes.get(i));
+    }
     memoryBinaryChunkSize = Arrays.copyOf(memoryBinaryChunkSize, dataTypes.size());
     materializedValueArrayCounts = Arrays.copyOf(materializedValueArrayCounts, dataTypes.size());
+    blockLastRow = Arrays.copyOf(blockLastRow, dataTypes.size());
+    if (touchedColumns.getSize() < dataTypes.size()) {
+      BitMap grownTouched = new BitMap(dataTypes.size());
+      BitMap.copyOfRange(touchedColumns, 0, grownTouched, 0, touchedColumns.getSize());
+      touchedColumns = grownTouched;
+    }
+    invalidateStructureRamCost();
   }
 
   private Object getObjectByValueIndex(int rowIndex, int columnIndex) {
@@ -789,18 +903,122 @@ public abstract class AlignedTVList extends TVList {
     if (values.get(columnIndex).get(arrayIndex) == null) {
       return true;
     }
+    if (!hasNull) {
+      return false;
+    }
+    int elementIndex = unsortedRowIndex % ARRAY_SIZE;
+    if (arrayIndex == timestamps.size() - 1 && elementIndex >= blockLastRow[columnIndex]) {
+      // The open block's unwritten tail is not materialized until the block closes or is read.
+      return true;
+    }
     if (bitMaps == null
         || bitMaps.get(columnIndex) == null
         || bitMaps.get(columnIndex).get(arrayIndex) == null) {
       return false;
     }
-    int elementIndex = unsortedRowIndex % ARRAY_SIZE;
     List<BitMap> columnBitMaps = bitMaps.get(columnIndex);
     return columnBitMaps.get(arrayIndex).isMarked(elementIndex);
   }
 
+  private boolean isTouched(int columnIndex) {
+    return touchedColumns.isMarked(columnIndex);
+  }
+
+  private void markTouched(int columnIndex) {
+    if (!touchedColumns.isMarked(columnIndex)) {
+      touchedColumns.mark(columnIndex);
+      touchedColumnCount++;
+    }
+  }
+
+  private void clearTouched(int columnIndex) {
+    if (touchedColumns.isMarked(columnIndex)) {
+      touchedColumns.unmark(columnIndex);
+      touchedColumnCount--;
+    }
+  }
+
+  /** Mark the rows [from, toExclusive) of the open block as null for one column. */
+  private void markNullRange(int columnIndex, int arrayIndex, int from, int toExclusive) {
+    if (from >= toExclusive) {
+      return;
+    }
+    getBitMap(columnIndex, arrayIndex).markRange(from, toExclusive - from);
+    hasNull = true;
+  }
+
+  /** Materializes the open block null tails; not safe on the query thread. */
+  private void materializeOpenBlockTails(int upToExclusive) {
+    int arrayIndex = timestamps.size() - 1;
+    if (arrayIndex < 0) {
+      return;
+    }
+    // Only rows already in the open block may be marked.
+    int openBlockRows = Math.min(rowCount - arrayIndex * ARRAY_SIZE, ARRAY_SIZE);
+    int limit = Math.min(upToExclusive, openBlockRows);
+    for (int columnIndex = 0; columnIndex < dataTypes.size(); columnIndex++) {
+      if (!isTouched(columnIndex) || values.get(columnIndex) == null) {
+        // A released or moved column has no container left to materialize.
+        continue;
+      }
+      int lastRow = blockLastRow[columnIndex];
+      if (lastRow < limit) {
+        markNullRange(columnIndex, arrayIndex, lastRow, limit);
+      }
+    }
+  }
+
+  private void resetOpenBlockState() {
+    if (touchedColumnCount > 0) {
+      Arrays.fill(blockLastRow, 0);
+      touchedColumns.reset();
+      touchedColumnCount = 0;
+    }
+  }
+
+  /** Writes one non-null cell and materializes the null rows it skipped. */
+  private void writeCell(int columnIndex, int arrayIndex, int elementIndex, Object columnValue) {
+    TSDataType dataType = dataTypes.get(columnIndex);
+    Object valueArray = getOrCreateValueArray(columnIndex, arrayIndex, elementIndex);
+    columnTypes[columnIndex].addValue(elementIndex, columnValue, valueArray);
+    if (dataType.isBinary()) {
+      memoryBinaryChunkSize[columnIndex] += getBinarySize((Binary) columnValue);
+    }
+    int lastRow = blockLastRow[columnIndex];
+    if (lastRow != 0 && lastRow < elementIndex) {
+      markNullRange(columnIndex, arrayIndex, lastRow, elementIndex);
+    }
+    blockLastRow[columnIndex] = elementIndex + 1;
+    markTouched(columnIndex);
+  }
+
+  /** Records the column progress of a batch write. */
+  private void recordWrittenSegment(int[] destColumns, int arrayIndex, int elementIdx, int len) {
+    int columnCount = getColumnCount(destColumns);
+    if (columnCount < dataTypes.size()) {
+      // Rows that do not write every column have null cells even if no bitmap was updated.
+      hasNull = true;
+    }
+    for (int j = 0; j < columnCount; j++) {
+      int columnIndex = getColumnIndex(destColumns, j);
+      if (values.get(columnIndex).get(arrayIndex) == null) {
+        continue;
+      }
+      int lastRow = blockLastRow[columnIndex];
+      if (lastRow != 0 && lastRow < elementIdx) {
+        markNullRange(columnIndex, arrayIndex, lastRow, elementIdx);
+      }
+      blockLastRow[columnIndex] = elementIdx + len;
+    }
+  }
+
   public List<List<Object>> getValues() {
     return values;
+  }
+
+  /** Materializes the open block null tails for raw-container readers. */
+  public synchronized void materializeOpenBlockForRead() {
+    materializeOpenBlockTails(rowCount);
   }
 
   public BitMap getSegmentMovedMap() {
@@ -809,6 +1027,8 @@ public abstract class AlignedTVList extends TVList {
 
   protected void updateSegmentMovedMap() {
     segmentMovedMap = null;
+    // Sorting may materialize indices and the moved-segment bitmap.
+    invalidateStructureRamCost();
     if (indices == null) {
       return;
     }
@@ -946,6 +1166,10 @@ public abstract class AlignedTVList extends TVList {
         int originRowIndex = getValueIndex(i);
         int arrayIndex = originRowIndex / ARRAY_SIZE;
         int elementIndex = originRowIndex % ARRAY_SIZE;
+        if (arrayIndex == timestamps.size() - 1 && elementIndex >= blockLastRow[columnIndex]) {
+          // The open-block tail is already implicitly null, so the delete is a no-op.
+          continue;
+        }
         if (markNullValue(columnIndex, arrayIndex, elementIndex)) {
           deletedNumber++;
         }
@@ -963,8 +1187,13 @@ public abstract class AlignedTVList extends TVList {
    * or delete wrong rows.
    */
   public synchronized void deleteColumn(int columnIndex) {
+    hasNull = true;
+    // The removed column is null in every row; drop its open-block progress.
+    clearTouched(columnIndex);
+    blockLastRow[columnIndex] = 0;
     List<Object> columnValues = values.get(columnIndex);
     if (columnValues == null) {
+      invalidateStructureRamCost();
       return;
     }
     for (int arrayIndex = 0; arrayIndex < columnValues.size(); arrayIndex++) {
@@ -972,6 +1201,7 @@ public abstract class AlignedTVList extends TVList {
         getBitMap(columnIndex, arrayIndex).markAll();
       }
     }
+    invalidateStructureRamCost();
   }
 
   protected Object cloneValue(TSDataType type, Object value) {
@@ -1020,8 +1250,21 @@ public abstract class AlignedTVList extends TVList {
         continue;
       }
 
-      for (Object valueArray : columnValues) {
-        cloneList.values.get(i).add(cloneValue(dataTypes.get(i), valueArray));
+      if (columnValues instanceof LazyBlockList) {
+        // Copy the stored range and its prefix without materializing null slots.
+        LazyBlockList<Object> source = (LazyBlockList<Object>) columnValues;
+        LazyBlockList<Object> copy = source.copyStructure();
+        int first = source.firstStoredBlock();
+        int end = Math.min(source.size(), first + source.materializedLength());
+        for (int block = first; block < end; block++) {
+          copy.set(block, cloneValue(dataTypes.get(i), source.get(block)));
+        }
+        cloneList.values.set(i, copy);
+      } else {
+        for (Object valueArray : columnValues) {
+          Object clonedValueArray = cloneValue(dataTypes.get(i), valueArray);
+          cloneList.values.get(i).add(clonedValueArray);
+        }
       }
       // Clone bitmap in columnIndex
       if (bitMaps != null && bitMaps.get(i) != null) {
@@ -1033,9 +1276,22 @@ public abstract class AlignedTVList extends TVList {
           }
         }
         if (cloneList.bitMaps.get(i) == null) {
-          List<BitMap> cloneColumnBitMaps = new ArrayList<>();
-          for (BitMap bitMap : columnBitMaps) {
-            cloneColumnBitMaps.add(bitMap == null ? null : bitMap.clone());
+          LazyBlockList<BitMap> cloneColumnBitMaps;
+          int first;
+          int end;
+          if (columnBitMaps instanceof LazyBlockList) {
+            LazyBlockList<BitMap> source = (LazyBlockList<BitMap>) columnBitMaps;
+            cloneColumnBitMaps = source.copyStructure();
+            first = source.firstStoredBlock();
+            end = Math.min(source.size(), first + source.materializedLength());
+          } else {
+            cloneColumnBitMaps = new LazyBlockList<>(columnBitMaps.size(), 0);
+            first = 0;
+            end = columnBitMaps.size();
+          }
+          for (int block = first; block < end; block++) {
+            BitMap bitMap = columnBitMaps.get(block);
+            cloneColumnBitMaps.set(block, bitMap == null ? null : bitMap.clone());
           }
           cloneList.bitMaps.set(i, cloneColumnBitMaps);
         }
@@ -1048,6 +1304,22 @@ public abstract class AlignedTVList extends TVList {
       for (int i = 0; i < dataTypes.size(); i++) {
         cloneList.bitMaps.add(null);
       }
+    }
+    cloneList.invalidateStructureRamCost();
+  }
+
+  @Override
+  protected void checkExpansion() {
+    if ((rowCount % ARRAY_SIZE) == 0) {
+      // Close the previous block before it becomes read-only. The new timestamps block must be
+      // registered before blockLastRow is reset: a concurrent scan uses timestamps.size() - 1 as
+      // the open block, and pairing the old index with a zeroed blockLastRow would read the whole
+      // closed block as null.
+      materializeOpenBlockTails(ARRAY_SIZE);
+      super.checkExpansion();
+      resetOpenBlockState();
+    } else {
+      super.checkExpansion();
     }
   }
 
@@ -1067,10 +1339,18 @@ public abstract class AlignedTVList extends TVList {
     }
     Arrays.fill(materializedValueArrayCounts, 0);
     materializedValueArrayMemCost = 0;
+    Arrays.fill(blockLastRow, 0);
+    touchedColumns.reset();
+    touchedColumnCount = 0;
+    hasNull = false;
+    invalidateStructureRamCost();
   }
 
   @Override
   protected void clearBitMap() {
+    timeColDeletedMap = null;
+    allValueColDeletedMap = null;
+    timeDeletedCnt = 0;
     for (int i = 0; i < dataTypes.size(); i++) {
       if (bitMaps != null) {
         List<BitMap> columnBitMaps = bitMaps.get(i);
@@ -1081,6 +1361,7 @@ public abstract class AlignedTVList extends TVList {
     }
     materializedBitmapMemoryCost = 0;
     segmentMovedMap = null;
+    invalidateStructureRamCost();
   }
 
   @Override
@@ -1103,9 +1384,9 @@ public abstract class AlignedTVList extends TVList {
       columnValues.add(null);
       if (bitMaps != null && bitMaps.get(i) != null) {
         bitMaps.get(i).add(null);
-        materializedBitmapMemoryCost += bitmapReferenceRamCost();
       }
     }
+    invalidateStructureRamCost();
   }
 
   /**
@@ -1114,8 +1395,11 @@ public abstract class AlignedTVList extends TVList {
   private boolean markRowNull(int i) {
     if (timeColDeletedMap == null) {
       timeColDeletedMap = BitMap.createBitMapDynamically(rowCount);
+      // The map is charged by the container cost.
+      invalidateStructureRamCost();
     } else if (timeColDeletedMap.getSize() < rowCount) {
       timeColDeletedMap.extend(rowCount);
+      invalidateStructureRamCost();
     }
     // use value index so that sorts will not change the nullability
     if (timeColDeletedMap.isMarked(getValueIndex(i))) {
@@ -1158,12 +1442,31 @@ public abstract class AlignedTVList extends TVList {
   @Override
   public synchronized void putAlignedValues(
       long[] time, Object[] value, BitMap[] bitMaps, int start, int end, TSStatus[] results) {
+    putAlignedValues(time, value, bitMaps, null, start, end, results);
+  }
+
+  /** Writes rows whose arrays only contain the written columns. */
+  @SuppressWarnings("squid:S3776") // Suppress high Cognitive Complexity warning
+  public synchronized void putAlignedValues(
+      long[] time,
+      Object[] value,
+      BitMap[] bitMaps,
+      int[] destColumns,
+      int start,
+      int end,
+      TSStatus[] results) {
+    if (start >= end) {
+      // An empty batch (e.g. a recovered memtable) must not append a row-less block: the next
+      // write would land in the previous block and the open-block tail would never be nulled.
+      return;
+    }
     checkExpansion();
     int idx = start;
 
     updateMinMaxTimeAndSorted(time, start, end);
     if (!sorted) {
       segmentMovedMap = null;
+      invalidateStructureRamCost();
     }
 
     while (idx < end) {
@@ -1174,37 +1477,51 @@ public abstract class AlignedTVList extends TVList {
       if (internalRemaining >= inputRemaining) {
         // the remaining inputs can fit the last array, copy all remaining inputs into last array
         System.arraycopy(time, idx, timestamps.get(arrayIdx), elementIdx, inputRemaining);
-        arrayCopy(value, bitMaps, results, idx, arrayIdx, elementIdx, inputRemaining);
+        arrayCopy(value, bitMaps, results, destColumns, idx, arrayIdx, elementIdx, inputRemaining);
         for (int i = 0; i < inputRemaining; i++) {
           if (indices != null) {
             indices.get(arrayIdx)[elementIdx + i] = rowCount;
           }
           rowCount++;
         }
-        markNullBitmapRange(value, bitMaps, results, idx, elementIdx, inputRemaining, arrayIdx);
+        markNullBitmapRange(
+            value, bitMaps, results, destColumns, idx, elementIdx, inputRemaining, arrayIdx);
+        recordWrittenSegment(destColumns, arrayIdx, elementIdx, inputRemaining);
         break;
       } else {
         // the remaining inputs cannot fit the last array, fill the last array and create a new
         // one and enter the next loop
         System.arraycopy(time, idx, timestamps.get(arrayIdx), elementIdx, internalRemaining);
-        arrayCopy(value, bitMaps, results, idx, arrayIdx, elementIdx, internalRemaining);
+        arrayCopy(
+            value, bitMaps, results, destColumns, idx, arrayIdx, elementIdx, internalRemaining);
         for (int i = 0; i < internalRemaining; i++) {
           if (indices != null) {
             indices.get(arrayIdx)[elementIdx + i] = rowCount;
           }
           rowCount++;
         }
-        markNullBitmapRange(value, bitMaps, results, idx, elementIdx, internalRemaining, arrayIdx);
+        markNullBitmapRange(
+            value, bitMaps, results, destColumns, idx, elementIdx, internalRemaining, arrayIdx);
+        recordWrittenSegment(destColumns, arrayIdx, elementIdx, internalRemaining);
         idx += internalRemaining;
         checkExpansion();
       }
     }
   }
 
+  private int getColumnCount(int[] destColumns) {
+    return destColumns == null ? values.size() : destColumns.length;
+  }
+
+  private static int getColumnIndex(int[] destColumns, int position) {
+    return destColumns == null ? position : destColumns[position];
+  }
+
   private void markNullBitmapRange(
       Object[] inputValues,
       BitMap[] bitMaps,
       TSStatus[] results,
+      int[] destColumns,
       int idx,
       int elementIdx,
       int len,
@@ -1216,27 +1533,32 @@ public abstract class AlignedTVList extends TVList {
             ? buildResultBitMap(results, idx, elementIdx, len)
             : null;
 
-    for (int j = 0; j < inputValues.length; j++) {
+    int columnCount = getColumnCount(destColumns);
+    for (int j = 0; j < columnCount; j++) {
+      int columnIndex = getColumnIndex(destColumns, j);
       // A null value array represents an entirely null block, so no bitmap is needed until the
       // block receives its first non-null value.
-      if (values.get(j).get(arrayIndex) == null) {
+      if (values.get(columnIndex).get(arrayIndex) == null) {
         continue;
       }
 
       /* Fast-path: column is entirely null */
       if (inputValues[j] == null) {
-        getBitMap(j, arrayIndex).markRange(elementIdx, len);
+        getBitMap(columnIndex, arrayIndex).markRange(elementIdx, len);
+        hasNull = true;
         continue;
       }
 
       /* 2.mask the column bitmap */
       if (bitMaps != null && bitMaps[j] != null && bitMaps[j].isRangeAnyMarked(idx, len)) {
-        getBitMap(j, arrayIndex).merge(bitMaps[j], idx, elementIdx, len);
+        getBitMap(columnIndex, arrayIndex).merge(bitMaps[j], idx, elementIdx, len);
+        hasNull = true;
       }
 
       /* 3. Overlay result bitmap (failure rows) */
       if (resultBitMap != null) {
-        getBitMap(j, arrayIndex).merge(resultBitMap, elementIdx & 7, elementIdx, len);
+        getBitMap(columnIndex, arrayIndex).merge(resultBitMap, elementIdx & 7, elementIdx, len);
+        hasNull = true;
       }
     }
   }
@@ -1279,22 +1601,25 @@ public abstract class AlignedTVList extends TVList {
       Object[] value,
       BitMap[] bitMaps,
       TSStatus[] results,
+      int[] destColumns,
       int idx,
       int arrayIndex,
       int elementIndex,
       int remaining) {
-    for (int i = 0; i < values.size(); i++) {
+    int columnCount = getColumnCount(destColumns);
+    for (int i = 0; i < columnCount; i++) {
       if (value[i] == null || !containsNonNullValue(bitMaps, results, i, idx, remaining)) {
         continue;
       }
-      Object targetArray = getOrCreateValueArray(i, arrayIndex, elementIndex);
+      int columnIndex = getColumnIndex(destColumns, i);
+      Object targetArray = getOrCreateValueArray(columnIndex, arrayIndex, elementIndex);
       System.arraycopy(value[i], idx, targetArray, elementIndex, remaining);
 
-      if (dataTypes.get(i).isBinary()) {
+      if (dataTypes.get(columnIndex).isBinary()) {
         Binary[] binaryValues = (Binary[]) targetArray;
         // update raw size of Text chunk
         for (int valueIndex = 0; valueIndex < remaining; valueIndex++) {
-          memoryBinaryChunkSize[i] +=
+          memoryBinaryChunkSize[columnIndex] +=
               binaryValues[elementIndex + valueIndex] != null
                   ? getBinarySize(binaryValues[elementIndex + valueIndex])
                   : 0;
@@ -1328,12 +1653,18 @@ public abstract class AlignedTVList extends TVList {
     List<Object> columnValues = values.get(columnIndex);
     Object valueArray = columnValues.get(arrayIndex);
     if (valueArray == null) {
+      // The slot is about to be backed by the container array, so the container grows.
+      long previousContainerCost = containerRamCost(columnValues);
       valueArray = getPrimitiveArraysByType(dataTypes.get(columnIndex));
       columnValues.set(arrayIndex, valueArray);
+      updateStructureRamCost(previousContainerCost, columnValues);
+      markTouched(columnIndex);
       materializedValueArrayCounts[columnIndex]++;
       materializedValueArrayMemCost += primitiveArrayMemCost(dataTypes.get(columnIndex));
       if (elementIndex > 0) {
+        // The column skipped the rows before its first value in this block.
         getBitMap(columnIndex, arrayIndex).markRange(0, elementIndex);
+        hasNull = true;
       }
     }
     return valueArray;
@@ -1356,21 +1687,21 @@ public abstract class AlignedTVList extends TVList {
         localBitMaps.add(null);
       }
       bitMaps = localBitMaps;
+      invalidateStructureRamCost();
     }
 
     // if the bitmap in columnIndex is null, init the bitmap of this column from the beginning
     if (bitMaps.get(columnIndex) == null) {
-      List<BitMap> columnBitMaps = new ArrayList<>(columnValues.size());
-      for (int i = 0; i < columnValues.size(); i++) {
-        columnBitMaps.add(null);
-      }
-      bitMaps.set(columnIndex, columnBitMaps);
-      materializedBitmapMemoryCost += (long) columnBitMaps.size() * bitmapReferenceRamCost();
+      // A bitmap column is mostly null, so its slots stay implicit like the value slots do.
+      bitMaps.set(columnIndex, new LazyBlockList<>(columnValues.size(), 0));
+      invalidateStructureRamCost();
     }
 
     // if the bitmap in arrayIndex is null, init the bitmap
     if (bitMaps.get(columnIndex).get(arrayIndex) == null) {
+      long previousContainerCost = containerRamCost(bitMaps.get(columnIndex));
       bitMaps.get(columnIndex).set(arrayIndex, BitMap.createBitMapDynamically(ARRAY_SIZE));
+      updateStructureRamCost(previousContainerCost, bitMaps.get(columnIndex));
       materializedBitmapMemoryCost += bitmapRamCost();
     }
 
@@ -1378,6 +1709,7 @@ public abstract class AlignedTVList extends TVList {
   }
 
   private boolean markNullValue(int columnIndex, int arrayIndex, int elementIndex) {
+    hasNull = true;
     List<Object> columnValues = values.get(columnIndex);
     if (columnValues == null || columnValues.get(arrayIndex) == null) {
       return false;
@@ -1428,7 +1760,16 @@ public abstract class AlignedTVList extends TVList {
   }
 
   public synchronized long getStructureRamSize() {
-    return calculateContainerRamCost(null);
+    if (structureRamCostDirty) {
+      structureRamCost = calculateContainerRamCost(null);
+      structureRamCostDirty = false;
+    }
+    return structureRamCost;
+  }
+
+  /** Mark the cached container cost stale after a structural change. */
+  private void invalidateStructureRamCost() {
+    structureRamCostDirty = true;
   }
 
   public synchronized long getRamSize(Set<Integer> columnsToClone) {
@@ -1448,27 +1789,16 @@ public abstract class AlignedTVList extends TVList {
         + calculateContainerRamCost(columnsToClone);
   }
 
-  /**
-   * Calculate the one-time container memory retained by this list.
-   *
-   * <p>The outer N-wide containers (the {@code values}/{@code bitMaps} ArrayLists, the {@code
-   * dataTypes} list and the accounting arrays kept after a partial clone) are not charged anywhere
-   * else and are counted in full, including all their slot references.
-   *
-   * <p>For a retained column, the inner value list is charged with the references of all its slots
-   * (including null placeholders for blocks that were never materialized), so each slot reference
-   * is counted exactly once; the materialized primitive array payload and header are charged once
-   * per materialized block by {@code materializedValueArrayMemCost}. The timestamps/indices inner
-   * lists only contribute their list object and backing-array header here, since their primitive
-   * arrays are already charged per block by {@code
-   * alignedTvListArrayMemCostWithoutPrimitiveArrays}.
-   */
+  /** One-time container cost; materialized arrays are charged separately. */
   long calculateContainerRamCost(Set<Integer> retainedColumns) {
     long size = 0;
 
     size += listRamCostWithReferences(dataTypes);
+    size += RamUsageEstimator.sizeOfObjectArray(columnTypes.length);
     size += RamUsageEstimator.sizeOfLongArray(memoryBinaryChunkSize.length);
     size += RamUsageEstimator.sizeOfIntArray(materializedValueArrayCounts.length);
+    size += RamUsageEstimator.sizeOfIntArray(blockLastRow.length);
+    size += touchedColumns.ramBytesUsed();
     size += listRamCostWithoutReferences(timestamps);
     if (indices != null) {
       size += listRamCostWithoutReferences(indices);
@@ -1481,7 +1811,7 @@ public abstract class AlignedTVList extends TVList {
       }
       List<Object> columnValues = values.get(i);
       if (columnValues != null) {
-        size += listRamCostWithReferences(columnValues);
+        size += containerRamCost(columnValues);
       }
     }
 
@@ -1493,14 +1823,35 @@ public abstract class AlignedTVList extends TVList {
         }
         List<BitMap> columnBitMaps = bitMaps.get(i);
         if (columnBitMaps != null) {
-          size += listRamCostWithoutReferences(columnBitMaps);
+          size += containerRamCost(columnBitMaps);
         }
       }
     }
     if (segmentMovedMap != null) {
       size += segmentMovedMap.ramBytesUsed();
     }
+    if (timeColDeletedMap != null) {
+      size += timeColDeletedMap.ramBytesUsed();
+    }
+    if (allValueColDeletedMap != null) {
+      size += allValueColDeletedMap.ramBytesUsed();
+    }
     return size;
+  }
+
+  /** Retained memory of one column container. */
+  private long containerRamCost(List<?> container) {
+    if (container instanceof LazyBlockList) {
+      return ((LazyBlockList<?>) container).ramCost();
+    }
+    return listRamCostWithReferences(container);
+  }
+
+  /** Adjusts a valid cached container cost after one slot materialized. */
+  private void updateStructureRamCost(long previousContainerCost, List<?> container) {
+    if (!structureRamCostDirty) {
+      structureRamCost += containerRamCost(container) - previousContainerCost;
+    }
   }
 
   static long listRamCostWithReferences(List<?> list) {
@@ -1527,7 +1878,7 @@ public abstract class AlignedTVList extends TVList {
       if (columnBitMaps == null) {
         continue;
       }
-      size += columnBitMaps.size() * bitmapReferenceRamCost();
+      // The reference array of the bitmap column is charged by calculateContainerRamCost.
       for (BitMap bitMap : columnBitMaps) {
         if (bitMap != null) {
           size += bitMap.ramBytesUsed();
@@ -1984,8 +2335,14 @@ public abstract class AlignedTVList extends TVList {
     }
 
     int blockCount = (rowCount + ARRAY_SIZE - 1) / ARRAY_SIZE;
-    // Preserve the dense fast path: one column without null blocks or bitmaps proves that every row
-    // has at least one value.
+    // Never materialize implicit tails here: the query thread races with flush and release.
+    int openBlockIndex = timestamps.size() - 1;
+    int openBlockRows =
+        openBlockIndex < 0 || openBlockIndex >= blockCount
+            ? 0
+            : Math.min(rowCount - openBlockIndex * ARRAY_SIZE, ARRAY_SIZE);
+
+    // One dense column proves every row has a value.
     for (int columnIndex = 0; columnIndex < values.size(); columnIndex++) {
       List<Object> columnValues = values.get(columnIndex);
       if (columnValues == null) {
@@ -2000,6 +2357,13 @@ public abstract class AlignedTVList extends TVList {
           break;
         }
       }
+      if (columnHasNoNull
+          && openBlockRows > 0
+          && isTouched(columnIndex)
+          && blockLastRow[columnIndex] < openBlockRows) {
+        // The open block still has an implicit null tail for this column.
+        columnHasNoNull = false;
+      }
       if (columnHasNoNull) {
         return null;
       }
@@ -2010,7 +2374,9 @@ public abstract class AlignedTVList extends TVList {
     for (int blockIndex = 0; blockIndex < blockCount; blockIndex++) {
       int row = blockIndex * ARRAY_SIZE;
       int byteIndex = row / Byte.SIZE;
-      int byteCount = (Math.min(rowCount - row, ARRAY_SIZE) + Byte.SIZE - 1) / Byte.SIZE;
+      int rowsInBlock = Math.min(rowCount - row, ARRAY_SIZE);
+      int byteCount = (rowsInBlock + Byte.SIZE - 1) / Byte.SIZE;
+      boolean openBlock = blockIndex == openBlockIndex;
       for (int columnIndex = 0; columnIndex < values.size(); columnIndex++) {
         List<Object> columnValues = values.get(columnIndex);
         if (columnValues == null || columnValues.get(blockIndex) == null) {
@@ -2019,14 +2385,33 @@ public abstract class AlignedTVList extends TVList {
 
         List<BitMap> columnBitMaps = bitMaps == null ? null : bitMaps.get(columnIndex);
         BitMap bitMap = columnBitMaps == null ? null : columnBitMaps.get(blockIndex);
-        if (bitMap == null) {
+        // Closed blocks are fully materialized; the open block only up to blockLastRow.
+        int materializedRows =
+            openBlock && isTouched(columnIndex)
+                ? Math.min(blockLastRow[columnIndex], rowsInBlock)
+                : rowsInBlock;
+        if (bitMap == null && materializedRows == rowsInBlock) {
+          // No row of this block is null in this column.
           Arrays.fill(rowBitsArr, byteIndex, byteIndex + byteCount, (byte) 0x00);
           break;
         }
 
-        byte[] bitMapBytes = bitMap.getByteArray();
+        byte[] bitMapBytes = bitMap == null ? null : bitMap.getByteArray();
+        int fullBytes = materializedRows / Byte.SIZE;
+        int partialBits = materializedRows - fullBytes * Byte.SIZE;
         for (int i = 0; i < byteCount; i++) {
-          rowBitsArr[byteIndex + i] &= bitMapBytes[i];
+          int nullBits;
+          if (i < fullBytes) {
+            nullBits = bitMapBytes == null ? 0 : bitMapBytes[i] & 0xFF;
+          } else if (i == fullBytes) {
+            // Rows from materializedRows on are implicit nulls, so their bits stay set.
+            int materializedMask = partialBits == 0 ? 0 : (1 << partialBits) - 1;
+            int bitmapBits = bitMapBytes == null ? 0 : bitMapBytes[i] & 0xFF;
+            nullBits = (bitmapBits & materializedMask) | (~materializedMask & 0xFF);
+          } else {
+            nullBits = 0xFF;
+          }
+          rowBitsArr[byteIndex + i] &= (byte) nullBits;
         }
       }
     }
@@ -2050,8 +2435,8 @@ public abstract class AlignedTVList extends TVList {
     if (columnValueCnt == 0) {
       return largestPrimitivePointSize;
     }
-    int avgPointSizeOfLargestBinaryColumn = (int) largestBinaryChunkSize / columnValueCnt;
-    return Math.max(avgPointSizeOfLargestBinaryColumn, largestPrimitivePointSize);
+    long avgPointSizeOfLargestBinaryColumn = largestBinaryChunkSize / columnValueCnt;
+    return (int) Math.max(avgPointSizeOfLargestBinaryColumn, largestPrimitivePointSize);
   }
 
   private int getColumnValueCnt(int columnIndex) {

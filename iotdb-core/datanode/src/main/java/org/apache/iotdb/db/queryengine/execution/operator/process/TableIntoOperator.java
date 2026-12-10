@@ -69,7 +69,8 @@ public class TableIntoOperator extends AbstractIntoOperator {
       boolean isAligned,
       ExecutorService intoOperationExecutor,
       long statementSizePerLine,
-      ColumnSchema timeColumnOfTargetTable) {
+      ColumnSchema timeColumnOfTargetTable,
+      TSDataType timeSourceDataType) {
     super(operatorContext, child, inputColumnTypes, intoOperationExecutor, statementSizePerLine);
     this.maxReturnSize = MAX_RETURN_SIZE;
     insertTabletStatementGenerator =
@@ -82,7 +83,8 @@ public class TableIntoOperator extends AbstractIntoOperator {
             inputColumnCategories,
             isAligned,
             maxRowNumberInStatement,
-            timeColumnOfTargetTable.getName());
+            timeColumnOfTargetTable.getName(),
+            timeSourceDataType);
   }
 
   @Override

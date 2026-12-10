@@ -247,6 +247,7 @@ import org.apache.ratis.thirdparty.com.google.common.collect.Iterables;
 import org.apache.ratis.thirdparty.com.google.common.collect.ListMultimap;
 import org.apache.ratis.thirdparty.com.google.common.collect.Streams;
 import org.apache.tsfile.common.conf.TSFileConfig;
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.BinaryType;
 import org.apache.tsfile.read.common.type.ObjectType;
 import org.apache.tsfile.read.common.type.RowType;
@@ -296,6 +297,7 @@ import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Join.
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Join.Type.LEFT;
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Join.Type.RIGHT;
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PatternRecognitionRelation.RowsPerMatch.ONE;
+import static org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager.getTSDataType;
 import static org.apache.iotdb.commons.schema.table.TsTable.TABLE_ALLOWED_PROPERTIES;
 import static org.apache.iotdb.commons.udf.builtin.relational.TableBuiltinScalarFunction.DATE_BIN;
 import static org.apache.iotdb.db.queryengine.execution.warnings.StandardWarningCode.REDUNDANT_ORDER_BY;
@@ -1251,19 +1253,48 @@ public class StatementAnalyzer {
       return false;
     }
 
-    // Do not consider type coercion at the moment
-    private boolean typesMatchForInsert(List<Type> tableTypes, List<Type> queryTypes) {
-      if (tableTypes.size() != queryTypes.size()) {
+    private boolean typesMatchForInsert(List<ColumnSchema> targetColumns, List<Type> queryTypes) {
+      if (targetColumns.size() != queryTypes.size()) {
         return false;
       }
 
-      for (int i = 0; i < tableTypes.size(); i++) {
-        if (!tableTypes.get(i).equals(queryTypes.get(i))) {
+      for (int i = 0; i < targetColumns.size(); i++) {
+        ColumnSchema targetColumn = targetColumns.get(i);
+        Type tableType = targetColumn.getType();
+        Type queryType = queryTypes.get(i);
+        if (tableType.equals(queryType)) {
+          continue;
+        }
+        if (!isCompatibleSinkType(targetColumn, queryType)) {
           return false;
         }
       }
 
       return true;
+    }
+
+    private static boolean isCompatibleSinkType(ColumnSchema targetColumn, Type queryType) {
+      TSDataType sink = toScalarTsDataType(targetColumn.getType());
+      TSDataType source = toScalarTsDataType(queryType);
+      if (sink == null || source == null || !sink.isCompatible(source)) {
+        return false;
+      }
+      // TAG segments are converted to UTF-8 strings via Binary.toString() for IDeviceID; raw BLOB
+      // bytes containing invalid UTF-8 would decode to '\uFFFD' and collide distinct devices.
+      return !(targetColumn.getColumnCategory() == TsTableColumnCategory.TAG
+          && source == TSDataType.BLOB);
+    }
+
+    private static TSDataType toScalarTsDataType(Type type) {
+      switch (type.getTypeEnum()) {
+        case ROW:
+        case VECTOR:
+        case OBJECT:
+        case UNKNOWN:
+          return null;
+        default:
+          return getTSDataType(type);
+      }
     }
 
     @Override
@@ -1272,40 +1303,65 @@ public class StatementAnalyzer {
       // analyze the query that creates the data
       Scope queryScope = analyze(insert.getQuery(), Optional.empty(), false);
 
-      // verify the insert table exists
-      QualifiedObjectName targetTable =
-          createQualifiedObjectName(sessionContext, insert.getTarget());
-      if (!metadata.tableExists(targetTable)) {
+      List<ColumnSchema> insertColumnSchemas =
+          analyzeTableForInsert(insert.getTable(), insert.getColumns().orElse(null), queryScope);
+
+      // set Insert in analysis
+      analysis.setInsert(new Analysis.Insert(insert.getTable(), insertColumnSchemas));
+
+      return createAndAssignScope(
+          insert, scope, Field.newUnqualified(Insert.ROWS, Insert.ROWS_TYPE, Insert.ROWS_CATEGORY));
+    }
+
+    /**
+     * Validates the table for INSERT operations. This includes: 1. Verifying the table exists 2.
+     * Verifying INSERT access privileges 3. Validating target columns if specified 4. Checking type
+     * compatibility between query outputs and target columns
+     *
+     * @param targetTable the table object to validate
+     * @param targetColumns the target column identifiers (null means all columns)
+     * @param queryScope the scope containing query outputs for type checking
+     * @return List of ColumnSchema representing the validated target columns
+     */
+    private List<ColumnSchema> analyzeTableForInsert(
+        Table targetTable, List<Identifier> targetColumns, Scope queryScope) {
+      QualifiedObjectName tableName =
+          createQualifiedObjectName(sessionContext, targetTable.getName());
+
+      // verify the table exists
+      if (!metadata.tableExists(tableName)) {
         CommonMetadataUtils.throwTableNotExistsException(
-            targetTable.getDatabaseName(), targetTable.getObjectName());
+            tableName.getDatabaseName(), tableName.getObjectName());
       }
-      // verify access privileges
-      accessControl.checkCanInsertIntoTable(
-          sessionContext.getUserName(), targetTable, queryContext);
+      // check INSERT access privileges
+      accessControl.checkCanInsertIntoTable(sessionContext.getUserName(), tableName, queryContext);
+
+      analysis.setRelationName(
+          targetTable, QualifiedName.of(tableName.getDatabaseName(), tableName.getObjectName()));
 
       // verify the insert destination columns match the query
-      Optional<TableSchema> tableSchema = metadata.getTableSchema(sessionContext, targetTable);
-      if (!tableSchema.isPresent()) {
+      Optional<TableSchema> tableSchema = metadata.getTableSchema(sessionContext, tableName);
+      if (tableSchema.isEmpty()) {
         CommonMetadataUtils.throwTableNotExistsException(
-            targetTable.getDatabaseName(), targetTable.getObjectName());
+            tableName.getDatabaseName(), tableName.getObjectName());
       }
-      List<ColumnSchema> columns =
+      List<ColumnSchema> tableColumnSchemas =
           tableSchema.get().getColumns().stream()
               .filter(column -> !column.isHidden())
               .collect(toImmutableList());
-      analysis.registerTable(insert.getTable(), tableSchema, targetTable);
+      analysis.registerTable(targetTable, tableSchema, tableName);
 
       LinkedHashSet<String> tableColumns = new LinkedHashSet<>();
       String actualTimeColumnName = null;
-      for (ColumnSchema column : columns) {
-        tableColumns.add(column.getName().toLowerCase(ENGLISH));
+      for (ColumnSchema columnSchema : tableColumnSchemas) {
+        tableColumns.add(columnSchema.getName().toLowerCase(ENGLISH));
 
-        if (column.getColumnCategory() == TsTableColumnCategory.TIME) {
+        if (columnSchema.getColumnCategory() == TsTableColumnCategory.TIME) {
           if (actualTimeColumnName != null) {
             throw new SemanticException(
                 DataNodeQueryMessages.MULTIPLE_COLUMNS_FOUND_WITH_TIME_CATEGORY_IN_TABLE_SCHEMA);
           }
-          actualTimeColumnName = column.getName();
+          actualTimeColumnName = columnSchema.getName();
         }
       }
       if (actualTimeColumnName == null) {
@@ -1314,24 +1370,27 @@ public class StatementAnalyzer {
       }
 
       LinkedHashSet<String> insertColumns;
-      if (insert.getColumns().isPresent()) {
-        insertColumns =
-            insert.getColumns().get().stream()
-                .map(Identifier::getValue)
-                .map(column -> column.toLowerCase(ENGLISH))
-                .collect(Collectors.toCollection(LinkedHashSet::new));
-        Set<String> columnNames = new HashSet<>();
+      if (targetColumns != null) {
+        // Check for duplicate columns and collect to LinkedHashSet in one pass
+        insertColumns = new LinkedHashSet<>();
+        int index = 0;
+        for (Identifier c : targetColumns) {
+          String columnName = c.getValue().toLowerCase(ENGLISH);
+          index++;
+          insertColumns.add(columnName);
+          if (insertColumns.size() != index) {
+            throw new SemanticException(
+                String.format(
+                    DataNodeQueryMessages.INSERT_COLUMN_NAME_IS_SPECIFIED_MORE_THAN_ONCE_S,
+                    columnName));
+          }
+        }
+        // Validate all columns exist in the target table
         for (String insertColumn : insertColumns) {
           if (!tableColumns.contains(insertColumn)) {
             throw new SemanticException(
                 String.format(
                     DataNodeQueryMessages.INSERT_COLUMN_NAME_DOES_NOT_EXIST_IN_TARGET_TABLE_S,
-                    insertColumn));
-          }
-          if (!columnNames.add(insertColumn)) {
-            throw new SemanticException(
-                String.format(
-                    DataNodeQueryMessages.INSERT_COLUMN_NAME_IS_SPECIFIED_MORE_THAN_ONCE_S,
                     insertColumn));
           }
         }
@@ -1349,21 +1408,16 @@ public class StatementAnalyzer {
         throw new SemanticException(DataNodeQueryMessages.NO_FIELD_COLUMN_PRESENT);
       }
 
-      // set Insert in analysis
-      analysis.setInsert(
-          new Analysis.Insert(
-              insert.getTable(),
-              insertColumns.stream().map(columnSchemaMap::get).collect(toImmutableList())));
+      List<ColumnSchema> targetColumnSchemas =
+          insertColumns.stream().map(columnSchemaMap::get).collect(toImmutableList());
 
-      List<Type> tableTypes =
-          insertColumns.stream()
-              .map(insertColumn -> tableSchema.get().getColumn(insertColumn).getType())
-              .collect(toImmutableList());
       List<Type> queryTypes =
           queryScope.getRelationType().getVisibleFields().stream()
               .map(Field::getType)
               .collect(toImmutableList());
-      if (!typesMatchForInsert(tableTypes, queryTypes)) {
+      if (!typesMatchForInsert(targetColumnSchemas, queryTypes)) {
+        List<Type> tableTypes =
+            targetColumnSchemas.stream().map(ColumnSchema::getType).collect(toImmutableList());
         throw new SemanticException(
             String.format(
                 DataNodeQueryMessages.INSERT_QUERY_HAS_MISMATCHED_COLUMN_TYPES_TABLE_S_QUERY_S,
@@ -1371,8 +1425,7 @@ public class StatementAnalyzer {
                 Joiner.on(QueryMessages.EXCEPTION_COMMA_50AD1C01).join(queryTypes)));
       }
 
-      return createAndAssignScope(
-          insert, scope, Field.newUnqualified(Insert.ROWS, Insert.ROWS_TYPE, Insert.ROWS_CATEGORY));
+      return targetColumnSchemas;
     }
 
     @Override

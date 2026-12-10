@@ -45,18 +45,24 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.File;
 import java.lang.reflect.Field;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.Spliterator;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -76,7 +82,9 @@ public class IoTConsensusServerImplTest {
   private static final int READER_COUNT = 4;
   private static final int PEERS_PER_WRITER = 1_000;
 
-  @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
+  @Rule
+  public final TemporaryFolder temporaryFolder =
+      new TemporaryFolder(new File(System.getProperty("user.dir")));
 
   @Test
   public void testNewPeerImmediatelyProtectsWALAndCatchupTimesOut() throws Exception {
@@ -136,6 +144,259 @@ public class IoTConsensusServerImplTest {
           ConsensusGroupModifyPeerException.class,
           () -> server.getLogDispatcher().waitUntilSyncLogCompleted(peer, 4, 100));
     } finally {
+      server.stop();
+      background.shutdownNow();
+    }
+  }
+
+  // A successful write without an active subscription queue must not synchronously persist writer
+  // metadata.
+  @Test
+  public void testWriteSkipsWriterMetaPersistenceWithoutSubscriptionConsumers() throws Exception {
+    FakeConsensusReqReader reader = mock(FakeConsensusReqReader.class);
+    ScheduledExecutorService background = Executors.newSingleThreadScheduledExecutor();
+    Peer self = new Peer(new DataRegionId(1), 0, new TEndPoint("127.0.0.1", 6667));
+    IoTConsensusServerImpl server = newRetentionTestServer(self, reader, background);
+    try {
+      assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          server.write(new TestEntry(1, self)).getCode());
+      assertFalse(Files.exists(temporaryFolder.getRoot().toPath().resolve("writer.meta")));
+    } finally {
+      server.stop();
+      background.shutdownNow();
+    }
+  }
+
+  // A successful write with an active subscription queue must continue persisting writer metadata.
+  @Test
+  public void testWritePersistsWriterMetaWithSubscriptionConsumers() throws Exception {
+    FakeConsensusReqReader reader = mock(FakeConsensusReqReader.class);
+    ScheduledExecutorService background = Executors.newSingleThreadScheduledExecutor();
+    Peer self = new Peer(new DataRegionId(1), 0, new TEndPoint("127.0.0.1", 6667));
+    IoTConsensusServerImpl server = newRetentionTestServer(self, reader, background);
+    BlockingQueue<IndexedConsensusRequest> queue = new LinkedBlockingQueue<>();
+    try {
+      server.registerSubscriptionQueue(
+          queue, new SubscriptionWalRetentionPolicy("topic", -1, -1), () -> Long.MAX_VALUE);
+      assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          server.write(new TestEntry(1, self)).getCode());
+      assertTrue(Files.exists(temporaryFolder.getRoot().toPath().resolve("writer.meta")));
+    } finally {
+      server.deregisterSubscriptionQueue(queue);
+      server.stop();
+      background.shutdownNow();
+    }
+  }
+
+  // Writes made while subscriptions are closed must be persisted when a queue reopens, even inside
+  // the normal metadata persistence throttle window.
+  @Test
+  public void testOpeningSubscriptionPersistsLatestWriterMeta() throws Exception {
+    FakeConsensusReqReader reader = mock(FakeConsensusReqReader.class);
+    ScheduledExecutorService background = Executors.newSingleThreadScheduledExecutor();
+    Peer self = new Peer(new DataRegionId(1), 0, new TEndPoint("127.0.0.1", 6667));
+    IoTConsensusServerImpl server = newRetentionTestServer(self, reader, background);
+    BlockingQueue<IndexedConsensusRequest> queue = new LinkedBlockingQueue<>();
+    try {
+      assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          server.write(new TestEntry(1, self)).getCode());
+      final Path writerMetaPath = temporaryFolder.getRoot().toPath().resolve("writer.meta");
+      assertFalse(Files.exists(writerMetaPath));
+
+      server.registerSubscriptionQueue(
+          queue, new SubscriptionWalRetentionPolicy("topic", -1, -1), () -> Long.MAX_VALUE);
+      assertEquals(1L, WriterMeta.load(writerMetaPath).orElseThrow().getLastAllocatedLocalSeq());
+
+      server.deregisterSubscriptionQueue(queue);
+      final Field persistAttemptTimeField =
+          IoTConsensusServerImpl.class.getDeclaredField("lastWriterMetaPersistAttemptTimeMs");
+      persistAttemptTimeField.setAccessible(true);
+      persistAttemptTimeField.setLong(server, System.currentTimeMillis());
+      assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          server.write(new TestEntry(2, self)).getCode());
+      assertEquals(1L, WriterMeta.load(writerMetaPath).orElseThrow().getLastAllocatedLocalSeq());
+
+      server.registerSubscriptionQueue(
+          queue, new SubscriptionWalRetentionPolicy("topic", -1, -1), () -> Long.MAX_VALUE);
+      assertEquals(2L, WriterMeta.load(writerMetaPath).orElseThrow().getLastAllocatedLocalSeq());
+    } finally {
+      server.deregisterSubscriptionQueue(queue);
+      server.stop();
+      background.shutdownNow();
+    }
+  }
+
+  // When writer.meta is absent, startup must recover the latest physical-time bound from WAL
+  // metadata and persist it before activating a subscription queue.
+  @Test
+  public void testStartupRecoversWriterPhysicalTimeFromWAL() throws Exception {
+    FakeConsensusReqReader reader = mock(FakeConsensusReqReader.class);
+    final long walPhysicalTime = System.currentTimeMillis() + TimeUnit.DAYS.toMillis(1);
+    when(reader.getMaxWriterPhysicalTime()).thenReturn(walPhysicalTime);
+    ScheduledExecutorService background = Executors.newSingleThreadScheduledExecutor();
+    Peer self = new Peer(new DataRegionId(1), 0, new TEndPoint("127.0.0.1", 6667));
+    IoTConsensusServerImpl server = newRetentionTestServer(self, reader, background);
+    BlockingQueue<IndexedConsensusRequest> queue = new LinkedBlockingQueue<>();
+    try {
+      final Path writerMetaPath = temporaryFolder.getRoot().toPath().resolve("writer.meta");
+      assertTrue(Files.exists(writerMetaPath));
+      assertEquals(
+          walPhysicalTime,
+          WriterMeta.load(writerMetaPath).orElseThrow().getLastAssignedPhysicalTimeMs());
+      server.registerSubscriptionQueue(
+          queue, new SubscriptionWalRetentionPolicy("topic", -1, -1), () -> Long.MAX_VALUE);
+
+      assertEquals(
+          walPhysicalTime,
+          WriterMeta.load(writerMetaPath).orElseThrow().getLastAssignedPhysicalTimeMs());
+      assertEquals(
+          walPhysicalTime,
+          server
+              .buildIndexedConsensusRequestForLocalRequest(new TestEntry(1, self))
+              .getPhysicalTime());
+    } finally {
+      server.deregisterSubscriptionQueue(queue);
+      server.stop();
+      background.shutdownNow();
+    }
+  }
+
+  // WAL metadata newer than a stale writer.meta must advance the persisted bound before startup
+  // enables WAL cleanup.
+  @Test
+  public void testStartupAdvancesStaleWriterMetaFromWAL() throws Exception {
+    FakeConsensusReqReader reader = mock(FakeConsensusReqReader.class);
+    final long walPhysicalTime = System.currentTimeMillis() + TimeUnit.DAYS.toMillis(1);
+    when(reader.getCurrentSearchIndex()).thenReturn(12L);
+    when(reader.getMaxWriterPhysicalTime()).thenReturn(walPhysicalTime);
+    ScheduledExecutorService background = Executors.newSingleThreadScheduledExecutor();
+    Peer self = new Peer(new DataRegionId(1), 0, new TEndPoint("127.0.0.1", 6667));
+    final Path writerMetaPath = temporaryFolder.getRoot().toPath().resolve("writer.meta");
+    new WriterMeta(7L, walPhysicalTime - 1L).persist(writerMetaPath);
+    IoTConsensusServerImpl server = newRetentionTestServer(self, reader, background);
+    try {
+      final WriterMeta recoveredWriterMeta = WriterMeta.load(writerMetaPath).orElseThrow();
+      assertEquals(12L, recoveredWriterMeta.getLastAllocatedLocalSeq());
+      assertEquals(walPhysicalTime, recoveredWriterMeta.getLastAssignedPhysicalTimeMs());
+    } finally {
+      server.stop();
+      background.shutdownNow();
+    }
+  }
+
+  // Promoting detached subscription retention to a live queue must persist prior writes before
+  // realtime delivery resumes.
+  @Test
+  public void testReplacingDetachedRetentionPersistsLatestWriterMeta() throws Exception {
+    FakeConsensusReqReader reader = mock(FakeConsensusReqReader.class);
+    ScheduledExecutorService background = Executors.newSingleThreadScheduledExecutor();
+    Peer self = new Peer(new DataRegionId(1), 0, new TEndPoint("127.0.0.1", 6667));
+    IoTConsensusServerImpl server = newRetentionTestServer(self, reader, background);
+    BlockingQueue<IndexedConsensusRequest> queue = new LinkedBlockingQueue<>();
+    SubscriptionWalRetentionPolicy retentionPolicy =
+        new SubscriptionWalRetentionPolicy("topic", -1, -1);
+    try {
+      assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          server.write(new TestEntry(1, self)).getCode());
+      final Path writerMetaPath = temporaryFolder.getRoot().toPath().resolve("writer.meta");
+      assertFalse(Files.exists(writerMetaPath));
+      server.registerDetachedSubscriptionRetention(
+          "retention", retentionPolicy, () -> Long.MAX_VALUE);
+
+      server.replaceDetachedSubscriptionRetentionWithQueue(
+          "retention", queue, retentionPolicy, () -> Long.MAX_VALUE);
+
+      assertEquals(1L, WriterMeta.load(writerMetaPath).orElseThrow().getLastAllocatedLocalSeq());
+    } finally {
+      server.deregisterSubscriptionQueue(queue);
+      server.stop();
+      background.shutdownNow();
+    }
+  }
+
+  // Closing the last queue while a write is applying must wait until that write captures the active
+  // queue state and persists its writer metadata.
+  @Test
+  public void testDeregisterLastSubscriptionQueueWaitsForWrite() throws Exception {
+    FakeConsensusReqReader reader = mock(FakeConsensusReqReader.class);
+    CountDownLatch writeEntered = new CountDownLatch(1);
+    CountDownLatch allowWriteToFinish = new CountDownLatch(1);
+    ScheduledExecutorService background = Executors.newSingleThreadScheduledExecutor();
+    Peer self = new Peer(new DataRegionId(1), 0, new TEndPoint("127.0.0.1", 6667));
+    TestStateMachine stateMachine =
+        new TestStateMachine() {
+          @Override
+          public TSStatus write(IConsensusRequest request) {
+            writeEntered.countDown();
+            try {
+              assertTrue(allowWriteToFinish.await(5, TimeUnit.SECONDS));
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+              throw new AssertionError(e);
+            }
+            return super.write(request);
+          }
+
+          @Override
+          public synchronized DataSet read(IConsensusRequest request) {
+            return reader;
+          }
+        };
+    IoTConsensusServerImpl server =
+        new IoTConsensusServerImpl(
+            temporaryFolder.getRoot().getAbsolutePath(),
+            null,
+            DirectoryStrategyType.SEQUENCE_STRATEGY,
+            self,
+            Collections.singletonList(self),
+            stateMachine,
+            background,
+            null,
+            null,
+            IoTConsensusConfig.newBuilder().build());
+    BlockingQueue<IndexedConsensusRequest> queue = new LinkedBlockingQueue<>();
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      server.registerSubscriptionQueue(
+          queue, new SubscriptionWalRetentionPolicy("topic", -1, -1), () -> Long.MAX_VALUE);
+      Future<TSStatus> writeFuture = executor.submit(() -> server.write(new TestEntry(1, self)));
+      assertTrue(writeEntered.await(5, TimeUnit.SECONDS));
+
+      CountDownLatch deregistrationStarted = new CountDownLatch(1);
+      AtomicReference<Thread> deregistrationThread = new AtomicReference<>();
+      Future<?> deregistrationFuture =
+          executor.submit(
+              () -> {
+                deregistrationThread.set(Thread.currentThread());
+                deregistrationStarted.countDown();
+                server.deregisterSubscriptionQueue(queue);
+              });
+      assertTrue(deregistrationStarted.await(5, TimeUnit.SECONDS));
+      final long lockWaitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      while (deregistrationThread.get().getState() != Thread.State.WAITING
+          && !deregistrationFuture.isDone()
+          && System.nanoTime() < lockWaitDeadline) {
+        Thread.yield();
+      }
+      assertEquals(Thread.State.WAITING, deregistrationThread.get().getState());
+      assertThrows(
+          TimeoutException.class, () -> deregistrationFuture.get(100, TimeUnit.MILLISECONDS));
+
+      allowWriteToFinish.countDown();
+      assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          writeFuture.get(5, TimeUnit.SECONDS).getCode());
+      deregistrationFuture.get(5, TimeUnit.SECONDS);
+      assertTrue(Files.exists(temporaryFolder.getRoot().toPath().resolve("writer.meta")));
+    } finally {
+      allowWriteToFinish.countDown();
+      executor.shutdownNow();
+      server.deregisterSubscriptionQueue(queue);
       server.stop();
       background.shutdownNow();
     }

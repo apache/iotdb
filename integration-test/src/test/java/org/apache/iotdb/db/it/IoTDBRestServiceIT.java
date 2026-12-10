@@ -101,9 +101,13 @@ public class IoTDBRestServiceIT {
   private static void cleanupAllData() {
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {
-      executeQuietly(statement, "DELETE DATABASE root.**");
-    } catch (SQLException ignored) {
-      // ignore
+      final List<String> databases = TestUtils.showUserDatabasesWithRetry(statement, false);
+      for (final String database : databases) {
+        TestUtils.deleteDatabaseWithRetry(statement, database);
+      }
+      TestUtils.waitForDatabasesAbsent(statement, databases);
+    } catch (SQLException e) {
+      throw new AssertionError("Failed to clean up REST test databases", e);
     }
   }
 
@@ -485,6 +489,17 @@ public class IoTDBRestServiceIT {
 
     nonQuery(httpClient, "{\"sql\":\"CREATE USER `root1` 'rooT@11234567'\"}", httpPost2);
     nonQuery(httpClient, "{\"sql\":\"GRANT WRITE ON  root.** to user root1\"}", httpPostV2);
+  }
+
+  @Test
+  public void showDeleteTimeSeriesProgressIsQueryableThroughRestV1() throws IOException {
+    try (CloseableHttpClient httpClient = HttpClientBuilder.create().build()) {
+      Map result = queryMetaData(httpClient, "{\"sql\":\"SHOW DELETE TIMESERIES PROGRESS\"}");
+      List<String> columnNames = (List<String>) result.get("columnNames");
+      Assert.assertNotNull(columnNames);
+      Assert.assertEquals(8, columnNames.size());
+      Assert.assertTrue(columnNames.contains("ProcedureId"));
+    }
   }
 
   @Test

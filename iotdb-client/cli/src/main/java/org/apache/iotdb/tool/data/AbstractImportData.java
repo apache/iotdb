@@ -151,6 +151,10 @@ public abstract class AbstractImportData extends AbstractDataTool implements Run
 
   public static boolean init(AbstractImportData instance) {
     importFailed.set(false);
+    loadFileFailedNum.reset();
+    loadFileSuccessfulNum.reset();
+    processingLoadFailedFileSuccessfulNum.reset();
+    processingLoadSuccessfulFileSuccessfulNum.reset();
     return instance.new ThreadManager().asyncImportDataFiles();
   }
 

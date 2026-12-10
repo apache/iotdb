@@ -323,6 +323,21 @@ public class WALMetaData implements SerializedSize {
     return localSeqs;
   }
 
+  public long getMaxWriterPhysicalTime() {
+    final int progressEntries =
+        Math.min(
+            buffersSize.size(),
+            Math.min(physicalTimes.size(), Math.min(nodeIds.size(), localSeqs.size())));
+    long maxPhysicalTime = 0L;
+    for (int entryIndex = 0; entryIndex < progressEntries; entryIndex++) {
+      final long physicalTime = physicalTimes.get(entryIndex);
+      if (physicalTime > 0L && nodeIds.get(entryIndex) >= 0 && localSeqs.get(entryIndex) >= 0L) {
+        maxPhysicalTime = Math.max(maxPhysicalTime, physicalTime);
+      }
+    }
+    return maxPhysicalTime;
+  }
+
   /** Diagnostic summary for an abnormal footer recovery, never for the normal write path. */
   public Map<String, Object> getWriterProgressDiagnostics() {
     final Map<String, Object> result = new LinkedHashMap<>();
