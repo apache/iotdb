@@ -554,6 +554,7 @@ public class QueryExecution implements IQueryExecution {
    * @param isRetry whether cleanup is for retry; the UDF query scope remains reusable in this case
    */
   private void releaseResource(Throwable t, boolean isRetry) {
+    context.releasePivotInputStores();
     context.recordDeviceEntryDiskIOMetricsOnRelease();
     // release the pending fragment, so that a retried execution does not continue a stale one
     pendingResultFragment.clear();
