@@ -3638,7 +3638,7 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
             req.getUserId(),
             req.getUsername(),
             req.getCliHostname(),
-            AuditEventType.valueOf(req.getAuditEventType()),
+            AuditEventType.resolve(req.getAuditEventType()),
             AuditLogOperation.valueOf(req.getOperationType()),
             PrivilegeType.valueOf(req.getPrivilegeType()),
             req.isResult(),

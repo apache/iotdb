@@ -23,9 +23,9 @@ import org.apache.iotdb.calc.exception.MemoryNotEnoughException;
 import org.apache.iotdb.calc.plan.planner.memory.MemoryReservationManager;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TRegionReplicaSet;
-import org.apache.iotdb.commons.audit.AuditEventType;
 import org.apache.iotdb.commons.audit.AuditLogOperation;
 import org.apache.iotdb.commons.audit.IAuditEntity;
+import org.apache.iotdb.commons.audit.IAuditEventType;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
@@ -1132,7 +1132,7 @@ public class MPPQueryContext implements IAuditEntity {
 
   // ================= Authentication Interfaces =========================
 
-  private AuditEventType auditEventType;
+  private IAuditEventType auditEventType;
 
   private AuditLogOperation auditLogOperation;
 
@@ -1170,12 +1170,12 @@ public class MPPQueryContext implements IAuditEntity {
   }
 
   @Override
-  public AuditEventType getAuditEventType() {
+  public IAuditEventType getAuditEventType() {
     return auditEventType;
   }
 
   @Override
-  public IAuditEntity setAuditEventType(AuditEventType auditEventType) {
+  public IAuditEntity setAuditEventType(IAuditEventType auditEventType) {
     this.auditEventType = auditEventType;
     return this;
   }

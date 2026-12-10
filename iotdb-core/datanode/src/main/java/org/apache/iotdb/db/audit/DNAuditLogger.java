@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.audit.AuditEventType;
 import org.apache.iotdb.commons.audit.AuditLogFields;
 import org.apache.iotdb.commons.audit.AuditLogOperation;
 import org.apache.iotdb.commons.audit.IAuditEntity;
+import org.apache.iotdb.commons.audit.IAuditEventType;
 import org.apache.iotdb.commons.audit.PrivilegeLevel;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.exception.IllegalPathException;
@@ -91,7 +92,7 @@ public class DNAuditLogger extends AbstractAuditLogger {
       IAuditEntity auditLogFields, String log, PartialPath logDevice, long logTimestamp) {
     String username = auditLogFields.getUsername();
     String address = auditLogFields.getCliHostname();
-    AuditEventType type = auditLogFields.getAuditEventType();
+    IAuditEventType type = auditLogFields.getAuditEventType();
     AuditLogOperation operation = auditLogFields.getAuditLogOperation();
     PrivilegeLevel privilegeLevel = PrivilegeLevel.GLOBAL;
     if (auditLogFields.getPrivilegeTypes() != null) {
@@ -125,7 +126,7 @@ public class DNAuditLogger extends AbstractAuditLogger {
         new Object[] {
           new Binary(username == null ? "null" : username, TSFileConfig.STRING_CHARSET),
           new Binary(address == null ? "null" : address, TSFileConfig.STRING_CHARSET),
-          new Binary(type == null ? "null" : type.toString(), TSFileConfig.STRING_CHARSET),
+          new Binary(type == null ? "null" : type.getName(), TSFileConfig.STRING_CHARSET),
           new Binary(
               operation == null ? "null" : operation.toString(), TSFileConfig.STRING_CHARSET),
           new Binary(

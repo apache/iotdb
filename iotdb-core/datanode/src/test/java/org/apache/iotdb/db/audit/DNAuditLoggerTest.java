@@ -21,8 +21,10 @@ package org.apache.iotdb.db.audit;
 
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.commons.audit.AuditEventType;
+import org.apache.iotdb.commons.audit.AuditLogFields;
 import org.apache.iotdb.commons.audit.AuditLogOperation;
 import org.apache.iotdb.commons.audit.IAuditEntity;
+import org.apache.iotdb.commons.audit.IAuditEventType;
 import org.apache.iotdb.commons.audit.UserEntity;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.path.PartialPath;
@@ -177,5 +179,78 @@ public class DNAuditLoggerTest {
             auditEntity, "alice", new PartialPath("root.__audit.log.node_0.u_7"), 1L);
 
     return ((Binary) statement.getValues()[8]).getStringValue(TSFileConfig.STRING_CHARSET);
+  }
+
+  @Test
+  public void testPersistedEventTypeIsUnchangedForBuiltInEventTypes() throws Exception {
+    assertEquals(
+        "MODIFY_PASSWD",
+        getPersistedEventType(
+            new AuditLogFields(
+                7L,
+                "alice",
+                "127.0.0.1",
+                AuditEventType.MODIFY_PASSWD,
+                AuditLogOperation.CONTROL,
+                PrivilegeType.SECURITY,
+                true,
+                "database",
+                "ALTER USER alice SET PASSWORD ...")));
+    assertEquals(
+        "REVOKE_FAILED",
+        getPersistedEventType(
+            new AuditLogFields(
+                7L,
+                "alice",
+                "127.0.0.1",
+                AuditEventType.REVOKE_FAILED,
+                AuditLogOperation.CONTROL,
+                PrivilegeType.SECURITY,
+                false,
+                "database",
+                "REVOKE ROLE r FROM USER u")));
+  }
+
+  @Test
+  public void testPersistedEventTypeSupportsExtensionDefinedEventTypes() throws Exception {
+    final IAuditEventType extensionEventType = () -> "CUSTOM_EXTENSION_EVENT";
+    assertEquals(
+        "CUSTOM_EXTENSION_EVENT",
+        getPersistedEventType(
+            new AuditLogFields(
+                7L,
+                "alice",
+                "127.0.0.1",
+                extensionEventType,
+                AuditLogOperation.CONTROL,
+                PrivilegeType.WRITE_DATA,
+                true,
+                "database",
+                "sql")));
+  }
+
+  @Test
+  public void testResolvedExtensionEventTypeIsPersistedWithOriginalName() throws Exception {
+    assertEquals(
+        "CUSTOM_EXTENSION_EVENT",
+        getPersistedEventType(
+            new AuditLogFields(
+                7L,
+                "alice",
+                "127.0.0.1",
+                AuditEventType.resolve("CUSTOM_EXTENSION_EVENT"),
+                AuditLogOperation.CONTROL,
+                PrivilegeType.WRITE_DATA,
+                true,
+                "database",
+                "sql")));
+  }
+
+  private static String getPersistedEventType(IAuditEntity auditEntity) throws Exception {
+    InsertRowStatement statement =
+        DNAuditLogger.generateInsertStatement(
+            auditEntity, "alice", new PartialPath("root.__audit.log.node_0.u_7"), 1L);
+
+    return ((Binary) statement.getValues()[2]).getStringValue(TSFileConfig.STRING_CHARSET);
   }
 }
