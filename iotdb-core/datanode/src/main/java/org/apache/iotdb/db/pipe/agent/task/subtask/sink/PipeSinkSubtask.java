@@ -38,6 +38,8 @@ import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.event.UserDefinedEnrichedEvent;
 import org.apache.iotdb.db.pipe.event.common.heartbeat.PipeHeartbeatEvent;
 import org.apache.iotdb.db.pipe.event.common.schema.PipeSchemaRegionWritePlanEvent;
+import org.apache.iotdb.db.pipe.event.common.tablet.PipeInsertNodeTabletInsertionEvent;
+import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.metric.schema.PipeSchemaRegionSinkMetrics;
 import org.apache.iotdb.db.pipe.metric.sink.PipeDataRegionSinkMetrics;
 import org.apache.iotdb.db.pipe.sink.protocol.airgap.IoTDBDataRegionAirGapSink;
@@ -54,6 +56,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Objects;
+import java.util.OptionalLong;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -275,14 +278,16 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
       }
 
       if (event instanceof TabletInsertionEvent) {
-        if (executeOutputPipeSinkOperation(
-            () -> outputPipeSink.transfer((TabletInsertionEvent) event))) {
-          PipeDataRegionSinkMetrics.getInstance().markTabletEvent(taskID);
+        final TabletInsertionEvent tabletEvent = (TabletInsertionEvent) event;
+        if (executeOutputPipeSinkOperation(() -> outputPipeSink.transfer(tabletEvent))) {
+          PipeDataRegionSinkMetrics.getInstance()
+              .markTabletEvent(taskID, () -> getTabletPointCount(tabletEvent));
         }
       } else if (event instanceof TsFileInsertionEvent) {
-        if (executeOutputPipeSinkOperation(
-            () -> outputPipeSink.transfer((TsFileInsertionEvent) event))) {
-          PipeDataRegionSinkMetrics.getInstance().markTsFileEvent(taskID);
+        final TsFileInsertionEvent tsFileEvent = (TsFileInsertionEvent) event;
+        if (executeOutputPipeSinkOperation(() -> outputPipeSink.transfer(tsFileEvent))) {
+          PipeDataRegionSinkMetrics.getInstance()
+              .markTsFileEvent(taskID, tsFileEvent.getTsFile().length());
         }
       } else if (event instanceof PipeSchemaRegionWritePlanEvent) {
         if (executeOutputPipeSinkOperation(() -> outputPipeSink.transfer(event))
@@ -310,6 +315,24 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
     }
 
     return true;
+  }
+
+  private OptionalLong getTabletPointCount(final TabletInsertionEvent event) {
+    try {
+      if (event instanceof PipeRawTabletInsertionEvent) {
+        return OptionalLong.of(((PipeRawTabletInsertionEvent) event).count());
+      }
+      if (event instanceof PipeInsertNodeTabletInsertionEvent) {
+        return OptionalLong.of(((PipeInsertNodeTabletInsertionEvent) event).count());
+      }
+    } catch (final Exception e) {
+      LOGGER.warn(
+          DataNodePipeMessages
+              .LOG_FAILED_TO_COUNT_POINTS_IN_PIPE_TABLET_INSERTION_EVENT_FOR_SINK_TASK_ARG_0A849C35,
+          taskID,
+          e);
+    }
+    return OptionalLong.empty();
   }
 
   @Override

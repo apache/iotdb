@@ -56,6 +56,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.mockito.Mockito;
 
+import java.lang.reflect.Field;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -319,6 +320,29 @@ public class PipeTabletInsertionEventTest {
             true);
 
     Assert.assertFalse(constructorSkippedTabletEvent.isShouldReportOnCommit());
+  }
+
+  @Test
+  public void countUsesInsertNodeMetadataWithoutConvertingTablet() throws Exception {
+    final Field tabletsField = PipeInsertNodeTabletInsertionEvent.class.getDeclaredField("tablets");
+    tabletsField.setAccessible(true);
+
+    try (final PipeInsertNodeTabletInsertionEvent tabletEvent =
+            new PipeInsertNodeTabletInsertionEvent(false, "root.sg", insertTabletNode);
+        final PipeInsertNodeTabletInsertionEvent rowEvent =
+            new PipeInsertNodeTabletInsertionEvent(false, "root.sg", insertRowNode)) {
+      Assert.assertEquals((long) times.length * schemas.length, tabletEvent.count());
+      Assert.assertNull(tabletsField.get(tabletEvent));
+      Assert.assertEquals(schemas.length, rowEvent.count());
+      Assert.assertNull(tabletsField.get(rowEvent));
+
+      insertTabletNode.markFailedMeasurement(1);
+      insertRowNode.markFailedMeasurement(1);
+      Assert.assertEquals((long) times.length * (schemas.length - 1), tabletEvent.count());
+      Assert.assertEquals(schemas.length - 1, rowEvent.count());
+      Assert.assertNull(tabletsField.get(tabletEvent));
+      Assert.assertNull(tabletsField.get(rowEvent));
+    }
   }
 
   @Test
