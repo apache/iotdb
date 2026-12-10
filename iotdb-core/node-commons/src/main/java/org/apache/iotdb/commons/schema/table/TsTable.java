@@ -102,6 +102,8 @@ public class TsTable {
   private transient Boolean needLastCache = null;
   private transient int tagNums = 0;
   private transient int fieldNum = 0;
+  // Column mutations invalidate this cache so callers can avoid rescanning the schema on each use.
+  private transient volatile Boolean hasAttributeColumns = null;
 
   // Initiated during creation and never changed the reference
   private transient TsTableColumnSchema timeColumnSchema;
@@ -181,6 +183,36 @@ public class TsTable {
     }
   }
 
+  /**
+   * Checks whether this table contains an ATTRIBUTE column, caching the result until its schema
+   * changes.
+   *
+   * @return true if the table contains an ATTRIBUTE column
+   */
+  public boolean hasAttributeColumns() {
+    final long versionBefore = instanceVersion.get();
+    final Boolean cachedResult = hasAttributeColumns;
+    if (cachedResult != null && isNotWrite.get() && instanceVersion.get() == versionBefore) {
+      return cachedResult;
+    }
+
+    readWriteLock.readLock().lock();
+    try {
+      Boolean result = hasAttributeColumns;
+      if (result == null) {
+        result =
+            columnSchemaMap.values().stream()
+                .anyMatch(
+                    columnSchema ->
+                        TsTableColumnCategory.ATTRIBUTE.equals(columnSchema.getColumnCategory()));
+        hasAttributeColumns = result;
+      }
+      return result;
+    } finally {
+      readWriteLock.readLock().unlock();
+    }
+  }
+
   // No need to acquire lock, because the time column is fixed after table creation
   // And the inner name is protected by the volatile keyword
   public TsTableColumnSchema getTimeColumnSchema() {
@@ -254,6 +286,7 @@ public class TsTable {
     executeWrite(
         () -> {
           columnSchemaMap.put(columnSchema.getColumnName(), columnSchema);
+          hasAttributeColumns = null;
           if (columnSchema.getColumnCategory().equals(TsTableColumnCategory.TAG)) {
             tagNums++;
             tagColumnIndexMap.put(columnSchema.getColumnName(), tagNums - 1);
@@ -282,6 +315,7 @@ public class TsTable {
     oldProps.computeIfAbsent(TreeViewSchema.ORIGINAL_NAME, k -> schema.getColumnName());
     schema.setColumnName(newName);
     columnSchemaMap.put(newName, schema);
+    hasAttributeColumns = null;
 
     if (TsTableColumnCategory.TAG.equals(schema.getColumnCategory())) {
       final Integer ordinal = tagColumnIndexMap.remove(oldName);
@@ -301,6 +335,7 @@ public class TsTable {
                 SchemaMessages.CANNOT_REMOVE_TAG_COLUMN + columnName);
           } else if (columnSchema != null) {
             columnSchemaMap.remove(columnName);
+            hasAttributeColumns = null;
             if (columnSchema.getColumnCategory().equals(TsTableColumnCategory.FIELD)) {
               fieldNum--;
             }

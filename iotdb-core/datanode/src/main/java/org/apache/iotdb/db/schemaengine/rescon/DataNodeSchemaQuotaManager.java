@@ -53,7 +53,8 @@ public class DataNodeSchemaQuotaManager {
   }
 
   private void checkMeasurementLevel(long acquireNumber) throws SchemaQuotaExceededException {
-    if (measurementLimit) {
+    // Writes to existing devices can acquire zero measurements even when the quota is exhausted.
+    if (measurementLimit && acquireNumber > 0) {
       if (measurementRemain.get() <= 0) {
         throw new SchemaQuotaExceededException(ClusterSchemaQuotaLevel.TIMESERIES);
       } else {

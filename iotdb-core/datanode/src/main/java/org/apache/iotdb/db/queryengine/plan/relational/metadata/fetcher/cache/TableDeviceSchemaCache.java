@@ -169,9 +169,25 @@ public class TableDeviceSchemaCache {
 
   // The input deviceId shall have its tailing nulls trimmed
   public Map<String, Binary> getDeviceAttribute(final String database, final IDeviceID deviceId) {
+    return getDeviceAttribute(
+        database, deviceId, hasAttributeColumns(database, deviceId.getTableName()));
+  }
+
+  // The input deviceId shall have its tailing nulls trimmed
+  public Map<String, Binary> getDeviceAttribute(
+      final String database, final IDeviceID deviceId, final boolean tableHasAttributeColumns) {
     final TableDeviceCacheEntry entry =
         dualKeyCache.get(new TableId(database, deviceId.getTableName()), deviceId);
-    return entry == null ? null : entry.getAttributeMap();
+    return entry == null ? null : entry.getAttributeMap(tableHasAttributeColumns);
+  }
+
+  public boolean hasAttributeColumns(final String database, final String tableName) {
+    final TsTable table = DataNodeTableCache.getInstance().getTable(database, tableName, false);
+    return Objects.isNull(table) || hasAttributeColumns(table);
+  }
+
+  private boolean hasAttributeColumns(final TsTable table) {
+    return table.hasAttributeColumns();
   }
 
   // The input deviceId shall have its tailing nulls trimmed
@@ -183,15 +199,21 @@ public class TableDeviceSchemaCache {
         return;
       }
       // Avoid stale table
-      if (Objects.isNull(
-          DataNodeTableCache.getInstance().getTable(database, deviceId.getTableName(), false))) {
+      final TsTable table =
+          DataNodeTableCache.getInstance().getTable(database, deviceId.getTableName(), false);
+      if (Objects.isNull(table)) {
         return;
       }
+      final boolean tableHasAttributeColumns = hasAttributeColumns(table);
       dualKeyCache.update(
           new TableId(database, deviceId.getTableName()),
           deviceId,
           new TableDeviceCacheEntry(),
-          entry -> entry.setAttribute(database, deviceId.getTableName(), attributeMap),
+          // Query fetches can return empty maps for tables that have no ATTRIBUTE columns.
+          entry ->
+              tableHasAttributeColumns
+                  ? entry.setAttribute(database, deviceId.getTableName(), attributeMap)
+                  : -entry.setNoAttributeSchema(),
           true);
     } finally {
       readWriteLock.readLock().unlock();
@@ -209,6 +231,28 @@ public class TableDeviceSchemaCache {
         null,
         entry -> entry.updateAttribute(database, deviceId.getTableName(), attributeMap),
         false);
+  }
+
+  public void putNoAttributeSchema(final String database, final IDeviceID deviceId) {
+    readWriteLock.readLock().lock();
+    try {
+      if (isDataNodeFenced()) {
+        return;
+      }
+      final TsTable table =
+          DataNodeTableCache.getInstance().getTable(database, deviceId.getTableName(), false);
+      if (Objects.isNull(table) || hasAttributeColumns(table)) {
+        return;
+      }
+      dualKeyCache.update(
+          new TableId(database, deviceId.getTableName()),
+          deviceId,
+          new TableDeviceCacheEntry(),
+          entry -> -entry.setNoAttributeSchema(),
+          true);
+    } finally {
+      readWriteLock.readLock().unlock();
+    }
   }
 
   public void invalidateAttributes(final String database, final String tableName) {
@@ -848,9 +892,15 @@ public class TableDeviceSchemaCache {
     try {
       // Table cache's invalidate must be guarded by this lock
       DataNodeTableCache.getInstance().invalid(database, tableName, columnName);
+      final TsTable table =
+          isAttributeColumn
+              ? DataNodeTableCache.getInstance().getTable(database, tableName, false)
+              : null;
       final ToIntFunction<TableDeviceCacheEntry> updateFunction =
           isAttributeColumn
-              ? entry -> -entry.invalidateAttributeColumn(columnName)
+              ? Objects.nonNull(table) && !hasAttributeColumns(table)
+                  ? entry -> -entry.setNoAttributeSchemaIfAttributeSchemaExists()
+                  : entry -> -entry.invalidateAttributeColumn(columnName)
               : entry -> -entry.invalidateLastCache(columnName);
       dualKeyCache.update(new TableId(database, tableName), deviceID -> true, updateFunction);
     } finally {
