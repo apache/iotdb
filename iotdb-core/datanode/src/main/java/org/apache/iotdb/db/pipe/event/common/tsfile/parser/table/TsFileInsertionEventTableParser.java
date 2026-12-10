@@ -61,7 +61,7 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
   private static final int MIN_FILE_INPUT_BUFFER_SIZE = 8 * 1024;
   private static final int MAX_FILE_INPUT_BUFFER_SIZE = 16 * 1024 * 1024;
 
-  // Read once per parser creation. A hot reload of pipe_table_parser_input_buffer_size applies to
+  // Read once per parser creation. A hot reload of pipe_parser_input_buffer_size applies to
   // the next parser, not to the one that is already reading.
   private final int fileInputBufferSize;
 
@@ -130,7 +130,7 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
 
     this.isWithMod = isWithMod;
     this.fileInputBufferSize =
-        resolveFileInputBufferSize(PipeConfig.getInstance().getPipeTableParserInputBufferSize());
+        resolveFileInputBufferSize(PipeConfig.getInstance().getPipeParserInputBufferSize());
     try {
       currentModifications =
           isWithMod

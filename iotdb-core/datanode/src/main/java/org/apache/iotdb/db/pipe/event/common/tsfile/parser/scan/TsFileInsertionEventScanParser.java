@@ -84,7 +84,8 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private static final Logger LOGGER =
       LoggerFactory.getLogger(TsFileInsertionEventScanParser.class);
 
-  private static final int TS_FILE_INPUT_BUFFER_SIZE_IN_BYTES = 8 * 1024;
+  private static final int MIN_FILE_INPUT_BUFFER_SIZE = 8 * 1024;
+  private static final int MAX_FILE_INPUT_BUFFER_SIZE = 16 * 1024 * 1024;
 
   private record ParserContext(
       String pipeName,
@@ -117,6 +118,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForChunk;
   private TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForTsFileInput;
 
+  private final int fileInputBufferSize;
   private IDeviceID currentDevice;
   private String currentDeviceString;
   private boolean currentIsAligned;
@@ -213,6 +215,8 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     this.trackPointCounts = scanOptions.trackPointCounts();
     this.startTime = scanOptions.startTime();
     this.endTime = scanOptions.endTime();
+    this.fileInputBufferSize =
+        resolveFileInputBufferSize(PipeConfig.getInstance().getPipeParserInputBufferSize());
     try {
       this.allocatedMemoryBlockForBatchData =
           allocateTabletMemory(
@@ -303,6 +307,13 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         new ScanOptions(pattern, startTime, endTime, false));
   }
 
+  private static int resolveFileInputBufferSize(final int configured) {
+    if (configured <= 0) {
+      return 256 * 1024;
+    }
+    return Math.max(MIN_FILE_INPUT_BUFFER_SIZE, Math.min(MAX_FILE_INPUT_BUFFER_SIZE, configured));
+  }
+
   private TsFileSequenceReader createTsFileSequenceReader(
       final File tsFile, final boolean hasModifications) throws IOException {
     if (hasModifications) {
@@ -312,12 +323,9 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     allocatedMemoryBlockForTsFileInput =
         allocateTabletMemory(
             TsFileInsertionEventScanParser.class.getSimpleName() + "#tsFileInput",
-            TS_FILE_INPUT_BUFFER_SIZE_IN_BYTES);
+            fileInputBufferSize);
     return new TsFileSequenceReader(
-        new BufferedTsFileInput(tsFile.toPath(), TS_FILE_INPUT_BUFFER_SIZE_IN_BYTES),
-        false,
-        false,
-        null);
+        new BufferedTsFileInput(tsFile.toPath(), fileInputBufferSize), false, false, null);
   }
 
   @Override

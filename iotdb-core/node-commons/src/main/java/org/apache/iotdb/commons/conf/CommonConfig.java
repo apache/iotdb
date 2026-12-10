@@ -379,7 +379,7 @@ public class CommonConfig {
   private volatile long pipeCheckMemoryEnoughIntervalMs = 10L;
   private volatile float pipeLeaderCacheMemoryUsagePercentage = 0.1F;
   private volatile long pipeMaxReaderChunkSize = 16 * MB; // 16MB;
-  private volatile int pipeTableParserInputBufferSize = 256 * 1024; // 256KB
+  private volatile int pipeParserInputBufferSize = 256 * 1024; // 256KB
   private volatile long pipeListeningQueueTransferSnapshotThreshold = 1000;
   private volatile int pipeSnapshotExecutionMaxBatchSize = 1000;
   private volatile long pipeRemainingTimeCommitRateAutoSwitchSeconds = 30;
@@ -2258,19 +2258,17 @@ public class CommonConfig {
     return pipeMaxReaderChunkSize;
   }
 
-  public int getPipeTableParserInputBufferSize() {
-    return pipeTableParserInputBufferSize;
+  public int getPipeParserInputBufferSize() {
+    return pipeParserInputBufferSize;
   }
 
-  public void setPipeTableParserInputBufferSize(final int pipeTableParserInputBufferSize) {
-    if (this.pipeTableParserInputBufferSize == pipeTableParserInputBufferSize) {
+  public void setPipeParserInputBufferSize(final int pipeParserInputBufferSize) {
+    if (this.pipeParserInputBufferSize == pipeParserInputBufferSize) {
       return;
     }
-    this.pipeTableParserInputBufferSize = pipeTableParserInputBufferSize;
+    this.pipeParserInputBufferSize = pipeParserInputBufferSize;
     logger.info(
-        ConfigMessages.CONFIG_SET_TO,
-        "pipeTableParserInputBufferSize",
-        pipeTableParserInputBufferSize);
+        ConfigMessages.CONFIG_SET_TO, "pipeParserInputBufferSize", pipeParserInputBufferSize);
   }
 
   public void setPipeMaxReaderChunkSize(long pipeMaxReaderChunkSize) {
