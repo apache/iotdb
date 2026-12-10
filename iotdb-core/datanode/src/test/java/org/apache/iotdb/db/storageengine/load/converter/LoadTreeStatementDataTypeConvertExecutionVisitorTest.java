@@ -501,7 +501,7 @@ public class LoadTreeStatementDataTypeConvertExecutionVisitorTest {
     final Map<IDeviceID, Map<String, Long>> parsedPointCounts =
         Collections.singletonMap(new PlainDeviceID(ALIGNED_DEVICE), Map.of("s0", 4L, "s1", 4L));
     final Map<IDeviceID, Map<String, Long>> scannedExpectedPointCounts =
-        Collections.singletonMap(new PlainDeviceID(ALIGNED_DEVICE), Map.of("s0", 4L, "s1", 4L));
+        Collections.singletonMap(new PlainDeviceID(ALIGNED_DEVICE), Map.of("s0", 3L, "s1", 4L));
     final Map<String, Integer> pointCountByTimeseries = new HashMap<>();
     final LoadTreeStatementDataTypeConvertExecutionVisitor visitor =
         new LoadTreeStatementDataTypeConvertExecutionVisitor(
@@ -597,12 +597,12 @@ public class LoadTreeStatementDataTypeConvertExecutionVisitorTest {
             new MeasurementSchema("s0", TSDataType.BOOLEAN, TSEncoding.PLAIN),
             new MeasurementSchema("s1", TSDataType.BOOLEAN, TSEncoding.PLAIN));
     final Tablet partialTablet =
-        new Tablet(ALIGNED_DEVICE, Collections.singletonList(schemas.get(0)), 3);
-    for (int row = 0; row < 3; row++) {
+        new Tablet(ALIGNED_DEVICE, Collections.singletonList(schemas.get(0)), 5);
+    for (int row = 0; row < 5; row++) {
       partialTablet.addTimestamp(row, row);
       partialTablet.addValue("s0", row, row % 2 == 0);
     }
-    partialTablet.rowSize = 3;
+    partialTablet.rowSize = 5;
 
     final Map<IDeviceID, Map<String, Long>> parsedPointCounts =
         Collections.singletonMap(new PlainDeviceID(ALIGNED_DEVICE), Map.of("s0", 4L, "s1", 4L));
@@ -649,7 +649,7 @@ public class LoadTreeStatementDataTypeConvertExecutionVisitorTest {
     Assert.assertEquals(TSStatusCode.LOAD_FILE_ERROR.getStatusCode(), status.get().getCode());
     Assert.assertTrue(status.get().getMessage().contains(ALIGNED_DEVICE));
     Assert.assertTrue(status.get().getMessage().contains("s0"));
-    Assert.assertTrue(status.get().getMessage().contains("expected 0, actual 3"));
+    Assert.assertTrue(status.get().getMessage().contains("expected 4, actual 5"));
   }
 
   @Test
