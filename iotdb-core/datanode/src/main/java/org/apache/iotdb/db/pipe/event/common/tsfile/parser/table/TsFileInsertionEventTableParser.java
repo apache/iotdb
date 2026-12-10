@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.audit.IAuditEntity;
 import org.apache.iotdb.commons.exception.auth.AccessDeniedException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
+import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.db.auth.AuthorityChecker;
@@ -57,15 +58,12 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
   private final long startTime;
   private final long endTime;
 
-  /**
-   * The size of the window with which the reads of the TsFile are buffered: it holds the chunks of
-   * a chunk group that a memtable flush left with a few hundred rows, so that such a group costs a
-   * read per group instead of a read per chunk header and chunk body.
-   */
-  // The table iterator alternates between the chunk groups of several devices. A 64 KiB buffer
-  // refills on almost every chunk group and re-reads the interleaved spans; 256 KiB lets one
-  // refill cover a whole aligned chunk group and cuts the read syscall time.
-  private static final int FILE_INPUT_BUFFER_SIZE = 256 * 1024;
+  private static final int MIN_FILE_INPUT_BUFFER_SIZE = 8 * 1024;
+  private static final int MAX_FILE_INPUT_BUFFER_SIZE = 16 * 1024 * 1024;
+
+  // Read once per parser creation. A hot reload of pipe_table_parser_input_buffer_size applies to
+  // the next parser, not to the one that is already reading.
+  private final int fileInputBufferSize;
 
   private final TablePattern tablePattern;
   private final boolean isWithMod;
@@ -131,6 +129,8 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
         memoryManager);
 
     this.isWithMod = isWithMod;
+    this.fileInputBufferSize =
+        resolveFileInputBufferSize(PipeConfig.getInstance().getPipeTableParserInputBufferSize());
     try {
       currentModifications =
           isWithMod
@@ -156,7 +156,7 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
       this.allocatedMemoryBlockForFileInput =
           allocateTabletMemory(
               TsFileInsertionEventTableParser.class.getSimpleName() + "#fileInput",
-              FILE_INPUT_BUFFER_SIZE);
+              fileInputBufferSize);
 
       this.startTime = startTime;
       this.endTime = endTime;
@@ -165,7 +165,7 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
       this.entity = entity;
       tsFileSequenceReader =
           new TsFileSequenceReader(
-              new BufferedTsFileInput(tsFile.toPath(), FILE_INPUT_BUFFER_SIZE), true, true, null);
+              new BufferedTsFileInput(tsFile.toPath(), fileInputBufferSize), true, true, null);
     } catch (final Exception e) {
       close();
       throw e;
@@ -245,6 +245,13 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
   @Override
   protected TsFileInsertionEventParserMemoryBlock getPageMemoryBlock() {
     return allocatedMemoryBlockForBatchData;
+  }
+
+  private static int resolveFileInputBufferSize(final int configured) {
+    if (configured <= 0) {
+      return 256 * 1024;
+    }
+    return Math.max(MIN_FILE_INPUT_BUFFER_SIZE, Math.min(MAX_FILE_INPUT_BUFFER_SIZE, configured));
   }
 
   @Override

@@ -269,6 +269,10 @@ public class PipeConfig {
     return COMMON_CONFIG.getPipeMaxReaderChunkSize();
   }
 
+  public int getPipeTableParserInputBufferSize() {
+    return COMMON_CONFIG.getPipeTableParserInputBufferSize();
+  }
+
   public long getPipeRemainingTimeCommitAutoSwitchSeconds() {
     return COMMON_CONFIG.getPipeRemainingTimeCommitRateAutoSwitchSeconds();
   }

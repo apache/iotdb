@@ -574,6 +574,11 @@ public class PipeDescriptor {
             properties.getProperty(
                 "pipe_max_reader_chunk_size",
                 String.valueOf(defaultConfig.getPipeMaxReaderChunkSize()))));
+    config.setPipeTableParserInputBufferSize(
+        Integer.parseInt(
+            properties.getProperty(
+                "pipe_table_parser_input_buffer_size",
+                String.valueOf(defaultConfig.getPipeTableParserInputBufferSize()))));
 
     config.setPipeTransferTsFileSync(
         Boolean.parseBoolean(
