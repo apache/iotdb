@@ -218,6 +218,8 @@ public class SchemaPredicateUtilTest {
     for (final Expression other :
         Arrays.asList(
             equal("meterinfoid", "m2"),
+            and(equal("meterinfoid", "m2"), equal("cardno", "c2"), equal("cardno", "conflict")),
+            and(equal("meterinfoid", "m2"), new IsNullPredicate(new StringLiteral("c2"))),
             and(equal("meterinfoid", "m2"), equal("label", "c2")),
             and(
                 equal("meterinfoid", "m2"),

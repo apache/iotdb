@@ -34,6 +34,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class TableAttributeSchema implements IDeviceSchema {
 
@@ -41,18 +42,22 @@ public class TableAttributeSchema implements IDeviceSchema {
       (int) RamUsageEstimator.shallowSizeOfInstance(TableAttributeSchema.class)
           + (int) RamUsageEstimator.shallowSizeOfInstance(ConcurrentHashMap.class);
 
+  private static final int PROJECTION_REFERENCE_SIZE =
+      (int) RamUsageEstimator.shallowSizeOfInstance(AtomicReference.class);
+
   private final Map<String, Binary> attributeMap = new ConcurrentHashMap<>();
 
   // null denotes a complete row. Absence from the value map denotes SQL NULL only
   // for attributes covered by this projection.
-  private volatile Set<String> fetchedColumns;
+  private final AtomicReference<Set<String>> fetchedColumns;
 
   TableAttributeSchema(Set<String> fetchedColumns) {
-    this.fetchedColumns = fetchedColumns == null ? null : Set.copyOf(fetchedColumns);
+    this.fetchedColumns =
+        fetchedColumns == null ? null : new AtomicReference<>(Set.copyOf(fetchedColumns));
   }
 
   boolean covers(Collection<String> columns) {
-    return fetchedColumns == null || (columns != null && fetchedColumns.containsAll(columns));
+    return fetchedColumns == null || (columns != null && fetchedColumns.get().containsAll(columns));
   }
 
   // Cache updates for a given device are serialized by the dual-key cache. Publish new
@@ -66,11 +71,11 @@ public class TableAttributeSchema implements IDeviceSchema {
           diff -= removeAttribute(column);
         }
       }
-      if (!covers(columns)) {
+      if (fetchedColumns != null && !fetchedColumns.get().containsAll(columns)) {
         int previousSize = baseSize();
-        Set<String> union = new HashSet<>(fetchedColumns);
+        Set<String> union = new HashSet<>(fetchedColumns.get());
         union.addAll(columns);
-        fetchedColumns = Set.copyOf(union);
+        fetchedColumns.set(Set.copyOf(union));
         diff += baseSize() - previousSize;
       }
     }
@@ -129,11 +134,11 @@ public class TableAttributeSchema implements IDeviceSchema {
   // only releases the value and keeps the column readable from cache.
   int invalidateColumn(String column) {
     int released = removeAttribute(column);
-    if (fetchedColumns != null && fetchedColumns.contains(column)) {
+    if (fetchedColumns != null && fetchedColumns.get().contains(column)) {
       int previousSize = baseSize();
-      Set<String> remaining = new HashSet<>(fetchedColumns);
+      Set<String> remaining = new HashSet<>(fetchedColumns.get());
       remaining.remove(column);
-      fetchedColumns = Set.copyOf(remaining);
+      fetchedColumns.set(Set.copyOf(remaining));
       released += previousSize - baseSize();
     }
     return released;
@@ -141,12 +146,17 @@ public class TableAttributeSchema implements IDeviceSchema {
 
   int baseSize() {
     // Column names are owned by the table. Conservatively charge the shared projection to each row.
+    if (fetchedColumns == null) {
+      return INSTANCE_SIZE;
+    }
+    Set<String> columns = fetchedColumns.get();
     return INSTANCE_SIZE
-        + (fetchedColumns == null || fetchedColumns.isEmpty()
+        + PROJECTION_REFERENCE_SIZE
+        + (columns.isEmpty()
             ? 0
             : (int)
-                (RamUsageEstimator.shallowSizeOf(fetchedColumns)
-                    + RamUsageEstimator.NUM_BYTES_OBJECT_REF * 2L * fetchedColumns.size()));
+                (RamUsageEstimator.shallowSizeOf(columns)
+                    + RamUsageEstimator.NUM_BYTES_OBJECT_REF * 2L * columns.size()));
   }
 
   @Override

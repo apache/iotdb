@@ -296,6 +296,13 @@ public class TableDeviceSchemaCacheTest {
     int released = entry.invalidateAttributeColumn(attributeName1);
     Assert.assertEquals(before - entry.estimateSize(), released);
     Assert.assertNull(entry.getAttributeMap(columns));
+
+    // A full fetch replaces the empty projection and releases its snapshot reference.
+    before = entry.estimateSize();
+    int delta = entry.setAttribute(database1, table1, Map.of(), null);
+    Assert.assertTrue(delta < 0);
+    Assert.assertEquals(entry.estimateSize() - before, delta);
+    Assert.assertEquals(Map.of(), entry.getAttributeMap(null));
   }
 
   @Test

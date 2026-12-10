@@ -544,9 +544,7 @@ public class TableDeviceSchemaFetcher {
       // A shared leading TAG can prune all missing keys with a single prefix lookup.
       showDevice.setTagDeterminedFilterList(
           Collections.singletonList(
-              commonFilters.values().stream()
-                  .flatMap(Collection::stream)
-                  .collect(Collectors.toList())));
+              commonFilters.values().stream().flatMap(Collection::stream).toList()));
     }
     showDevice.setExactDevices(exactDevices, scanPrefix);
     final Set<String> requested = Set.copyOf(attributeColumns);

@@ -312,8 +312,6 @@ public class SchemaPredicateUtil {
     }
 
     private boolean bind(Expression expression) {
-      final Expression column;
-      final String value;
       if (expression instanceof LogicalExpression logical
           && logical.getOperator() == LogicalExpression.Operator.AND) {
         for (int i = 0; i < logical.getTerms().size(); i++) {
@@ -322,23 +320,22 @@ public class SchemaPredicateUtil {
           }
         }
         return true;
-      } else if (expression instanceof IsNullPredicate isNull) {
-        column = isNull.getValue();
-        value = null;
-      } else if (expression instanceof ComparisonExpression equality
-          && equality.getOperator() == ComparisonExpression.Operator.EQUAL) {
-        if (equality.getRight() instanceof StringLiteral literal) {
-          column = equality.getLeft();
-          value = literal.getValue();
-        } else if (equality.getLeft() instanceof StringLiteral literal) {
-          column = equality.getRight();
-          value = literal.getValue();
-        } else {
-          return false;
-        }
-      } else {
+      }
+      if (expression instanceof IsNullPredicate isNull) {
+        return bindTag(isNull.getValue(), null);
+      }
+      if (!(expression instanceof ComparisonExpression equality)
+          || equality.getOperator() != ComparisonExpression.Operator.EQUAL) {
         return false;
       }
+      if (equality.getRight() instanceof StringLiteral literal) {
+        return bindTag(equality.getLeft(), literal.getValue());
+      }
+      return equality.getLeft() instanceof StringLiteral literal
+          && bindTag(equality.getRight(), literal.getValue());
+    }
+
+    private boolean bindTag(Expression column, String value) {
       if (!(column instanceof SymbolReference symbol)) {
         return false;
       }

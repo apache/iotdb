@@ -44,6 +44,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.LimitNo
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OffsetNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OutputNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ProjectNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QualifiedName;
@@ -1134,6 +1135,26 @@ public class AnalyzerTest {
   @Test
   public void testShowDeviceWithWhereCanBeAnalyzedAgain() {
     assertDeviceQueryCanBeAnalyzedAgain("SHOW DEVICES FROM table1 WHERE tag1 = 'shanghai'");
+  }
+
+  @Test
+  public void testShowDeviceAnalysisCopyResetsExactLookup() {
+    final Expression where =
+        new ComparisonExpression(
+            ComparisonExpression.Operator.EQUAL,
+            new SymbolReference("tag1"),
+            new StringLiteral("shanghai"));
+    final ShowDevice source =
+        new ShowDevice(null, new Table(QualifiedName.of("meters")), where, null, null);
+    final IDeviceID key = Factory.DEFAULT_FACTORY.create(new String[] {"meters", "shanghai"});
+    source.setExactDevices(Map.of(key, where), true);
+
+    final ShowDevice copy = source.copyForAnalysis();
+    assertTrue(source.isExactDeviceLookup());
+    assertFalse(copy.isExactDeviceLookup());
+    assertNull(copy.getPartitionKeyList());
+    assertNull(copy.getTagFuzzyPredicate());
+    assertSame(where, copy.getWhere().orElseThrow());
   }
 
   @Test

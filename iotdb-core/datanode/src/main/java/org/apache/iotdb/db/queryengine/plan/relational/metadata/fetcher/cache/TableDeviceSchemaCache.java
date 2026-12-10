@@ -192,18 +192,24 @@ public class TableDeviceSchemaCache {
       this.database = database;
       this.table = table;
       this.columns = columns;
-      for (IDeviceID device : devices) {
-        AttributeKey key = new AttributeKey(database, device);
-        generations.computeIfAbsent(
-            key,
-            k ->
-                pendingFetches.compute(
-                    k,
-                    (ignored, current) -> {
-                      PendingFetch generation = current != null ? current : new PendingFetch();
-                      generation.readers++;
-                      return generation;
-                    }));
+      // Order the entire registration with pattern-based deletion before starting the remote read.
+      readWriteLock.readLock().lock();
+      try {
+        for (IDeviceID device : devices) {
+          AttributeKey key = new AttributeKey(database, device);
+          generations.computeIfAbsent(
+              key,
+              k ->
+                  pendingFetches.compute(
+                      k,
+                      (ignored, current) -> {
+                        PendingFetch generation = current != null ? current : new PendingFetch();
+                        generation.readers++;
+                        return generation;
+                      }));
+        }
+      } finally {
+        readWriteLock.readLock().unlock();
       }
     }
 
@@ -230,14 +236,7 @@ public class TableDeviceSchemaCache {
 
   public AttributeFetch beginAttributeFetch(
       String database, TsTable table, List<IDeviceID> devices, Set<String> columns) {
-    // Register before reading the devices, ordered with pattern-based deletion under the write
-    // lock.
-    readWriteLock.readLock().lock();
-    try {
-      return new AttributeFetch(database, table, devices, columns);
-    } finally {
-      readWriteLock.readLock().unlock();
-    }
+    return new AttributeFetch(database, table, devices, columns);
   }
 
   // The input deviceId shall have its tailing nulls trimmed

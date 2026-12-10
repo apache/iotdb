@@ -86,6 +86,8 @@ public class ShowDevice extends AbstractQueryDeviceWithCache {
     super(source);
     this.offset = source.offset;
     this.limit = source.limit;
+    // The analysis copy starts without the partition keys and predicate of the previous lookup.
+    this.exactDeviceLookup = false;
   }
 
   @Override
