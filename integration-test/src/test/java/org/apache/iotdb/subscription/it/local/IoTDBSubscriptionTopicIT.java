@@ -52,6 +52,7 @@ public class IoTDBSubscriptionTopicIT extends AbstractSubscriptionLocalIT {
     super.setUp();
   }
 
+  @Ignore("Subscription is disabled by default in the open-source build")
   @Test
   public void testShowCreateTopic() throws SQLException {
     final String topic = "show_create_topic";

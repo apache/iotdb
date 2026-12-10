@@ -1163,8 +1163,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
           PipePluginExecutableManager.getInstance();
       final File jarSource =
           uriString == null
-              ? executableManager.getFileUnderLibRootByName(
-                  pluginName.toUpperCase(Locale.ROOT) + ".jar")
+              ? resolvePipePluginJarSource(executableManager, pluginName)
               : new File(uriString);
       final String jarFileName = jarSource.getName();
       final String jarPath;
@@ -1308,6 +1307,25 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       future.setException(e);
     }
     return future;
+  }
+
+  private static File resolvePipePluginJarSource(
+      PipePluginExecutableManager executableManager, String pluginName) {
+    final File jarInLibRoot =
+        executableManager.getFileUnderLibRootByName(pluginName.toUpperCase(Locale.ROOT) + ".jar");
+    if (jarInLibRoot.isFile()) {
+      return jarInLibRoot;
+    }
+
+    // A URI may give the installed JAR a different basename. Reuse it when the match is
+    // unambiguous.
+    final File[] installedJarFiles =
+        new File(executableManager.getPluginsDirPath(pluginName))
+            .listFiles(
+                file -> file.isFile() && file.getName().toLowerCase(Locale.ROOT).endsWith(".jar"));
+    return installedJarFiles != null && installedJarFiles.length == 1
+        ? installedJarFiles[0]
+        : jarInLibRoot;
   }
 
   @Override
