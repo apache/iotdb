@@ -51,8 +51,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -174,15 +176,28 @@ public class PipeTaskCoordinator {
 
     final TSStatus secondStatus = configManager.getProcedureManager().createPipe(secondReq);
     if (TSStatusCode.SUCCESS_STATUS.getStatusCode() == secondStatus.getCode()) {
-      return secondStatus;
+      return combinePipeOperationSuccessStatuses(firstStatus, secondStatus);
     }
-    if (shouldCreateFirstPipe) {
+    if (shouldCreateFirstPipe
+        && secondStatus.getCode() != TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode()) {
       configManager
           .getProcedureManager()
           .dropPipe(
               firstReq.getPipeName(), SystemConstant.SQL_DIALECT_TABLE_VALUE.equals(firstDialect));
     }
     return secondStatus;
+  }
+
+  private TSStatus combinePipeOperationSuccessStatuses(final TSStatus... statuses) {
+    final List<String> messages = new ArrayList<>(statuses.length);
+    for (final TSStatus status : statuses) {
+      if (status.getMessage() != null && !status.getMessage().isEmpty()) {
+        messages.add(status.getMessage());
+      }
+    }
+    return messages.isEmpty()
+        ? RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS)
+        : RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS, String.join(" ", messages));
   }
 
   private TSStatus validateDoubleLivingPipeParameters(final PipeParameters sourceParameters) {

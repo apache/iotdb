@@ -164,6 +164,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TShowDataNodesResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowDatabaseResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowDropTableProceduresResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipePluginReq;
+import org.apache.iotdb.confignode.rpc.thrift.TShowPipeProceduresResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowRegionReq;
@@ -1108,6 +1109,11 @@ public abstract class AbstractConfigNodeClient<C extends AbstractConfigNodeClien
 
   @Override
   public TShowPipeResp showPipe(TShowPipeReq req) throws TException {
+    return null;
+  }
+
+  @Override
+  public TShowPipeProceduresResp showPipeProcedures() throws TException {
     return null;
   }
 

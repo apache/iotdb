@@ -25,7 +25,9 @@ import java.util.ArrayDeque;
 
 /** Lock Queue for procedure of the same type */
 public class LockQueue {
-  private final ArrayDeque<Procedure<?>> deque = new ArrayDeque<>();
+  private final ArrayDeque<WaitingProcedure> deque = new ArrayDeque<>();
+
+  private record WaitingProcedure(Procedure<?> procedure, ProcedureScheduler scheduler) {}
 
   private volatile Procedure<?> lockOwnerProcedure = null;
 
@@ -55,16 +57,17 @@ public class LockQueue {
       return;
     }
     if (deque.stream()
-        .anyMatch(waitingProcedure -> waitingProcedure.getProcId() == procedure.getProcId())) {
+        .anyMatch(waiting -> waiting.procedure().getProcId() == procedure.getProcId())) {
       return;
     }
-    deque.addLast(procedure);
+    deque.addLast(new WaitingProcedure(procedure, procedureScheduler));
   }
 
-  public int wakeWaitingProcedures(ProcedureScheduler procedureScheduler) {
+  public int wakeWaitingProcedures() {
     int count = deque.size();
     while (!deque.isEmpty()) {
-      procedureScheduler.addFront(deque.pollFirst());
+      final WaitingProcedure waiting = deque.removeFirst();
+      waiting.scheduler().addFront(waiting.procedure());
     }
     return count;
   }

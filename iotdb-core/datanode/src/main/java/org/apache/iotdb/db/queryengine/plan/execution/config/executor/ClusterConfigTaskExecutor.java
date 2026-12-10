@@ -2387,7 +2387,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         future.setException(new IoTDBException(tsStatus));
       } else {
-        future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));
+        future.set(new ConfigTaskResult(tsStatus));
       }
     } catch (final Exception e) {
       future.setException(e);
@@ -2519,7 +2519,9 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       final TSStatus historyTsStatus = configNodeClient.createPipe(historyReq);
       // If creation fails, immediately return with exception
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != historyTsStatus.getCode()) {
-        if (TSStatusCode.SUCCESS_STATUS.getStatusCode() == realtimeTsStatus.getCode()) {
+        if (TSStatusCode.SUCCESS_STATUS.getStatusCode() == realtimeTsStatus.getCode()
+            && TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode()
+                != historyTsStatus.getCode()) {
           dropPipeIfCreated(
               configNodeClient,
               realtimePipeName,
@@ -2535,7 +2537,16 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       }
 
       // 3. Set success status only if both pipelines are created successfully
-      return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
+      final List<String> progressMessages = new ArrayList<>();
+      if (realtimeTsStatus.getMessage() != null && !realtimeTsStatus.getMessage().isEmpty()) {
+        progressMessages.add(realtimeTsStatus.getMessage());
+      }
+      if (historyTsStatus.getMessage() != null && !historyTsStatus.getMessage().isEmpty()) {
+        progressMessages.add(historyTsStatus.getMessage());
+      }
+      return progressMessages.isEmpty()
+          ? RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS)
+          : RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS, String.join(" ", progressMessages));
     }
 
     final TCreatePipeReq req =
@@ -2955,7 +2966,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         future.setException(new IoTDBException(tsStatus));
       } else {
-        future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));
+        future.set(new ConfigTaskResult(tsStatus));
       }
     } catch (final Exception e) {
       future.setException(e);
@@ -3103,7 +3114,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         future.setException(new IoTDBException(tsStatus));
       } else {
-        future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));
+        future.set(new ConfigTaskResult(tsStatus));
       }
     } catch (final Exception e) {
       future.setException(e);
@@ -3139,7 +3150,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         future.setException(new IoTDBException(tsStatus));
       } else {
-        future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));
+        future.set(new ConfigTaskResult(tsStatus));
       }
     } catch (final Exception e) {
       future.setException(e);
@@ -3175,7 +3186,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         future.setException(new IoTDBException(tsStatus));
       } else {
-        future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));
+        future.set(new ConfigTaskResult(tsStatus));
       }
     } catch (final Exception e) {
       future.setException(e);

@@ -91,6 +91,7 @@ public class DropPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     this.pipeTaskInfo = pipeTaskInfo;
   }
 
+  @Override
   public String getPipeName() {
     return pipeName;
   }
@@ -160,6 +161,7 @@ public class DropPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     if (response.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       throw new PipeException(response.getMessage());
     }
+    markPipeMetaPersisted();
   }
 
   boolean restorePipeMetaToDropIfNecessary() {
@@ -265,6 +267,7 @@ public class DropPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
         pipeMetaToDrop.serialize(stream);
       }
     }
+    serializeClientOperation(stream);
   }
 
   @Override
@@ -287,6 +290,7 @@ public class DropPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
             pipeMetaToDrop = PipeMeta.deserialize4Coordinator(byteBuffer);
           }
         }
+        deserializeClientOperation(byteBuffer);
         return;
       }
       byteBuffer.position(position);
@@ -296,6 +300,7 @@ public class DropPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     if (byteBuffer.hasRemaining() && ReadWriteIOUtils.readBool(byteBuffer)) {
       pipeMetaToDrop = PipeMeta.deserialize4Coordinator(byteBuffer);
     }
+    deserializeClientOperation(byteBuffer);
   }
 
   @Override

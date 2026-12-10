@@ -28,6 +28,7 @@ import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TExternalServiceEntry;
 import org.apache.iotdb.common.rpc.thrift.TExternalServiceListResp;
 import org.apache.iotdb.commons.audit.UserEntity;
+import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
@@ -63,10 +64,12 @@ import org.apache.iotdb.confignode.rpc.thrift.TDropTableProcedureInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TGetDatabaseReq;
 import org.apache.iotdb.confignode.rpc.thrift.TGetUdfTableReq;
 import org.apache.iotdb.confignode.rpc.thrift.TNodeVersionInfo;
+import org.apache.iotdb.confignode.rpc.thrift.TPipeProcedureInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TRegionInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TShowClusterResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowDropTableProceduresResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeInfo;
+import org.apache.iotdb.confignode.rpc.thrift.TShowPipeProceduresResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowRegionReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowSubscriptionInfo;
@@ -201,6 +204,8 @@ public class InformationSchemaContentSupplierFactory {
           return new DropTableProceduresSupplier(dataTypes, userEntity, false);
         case InformationSchema.DROP_TABLE_COLUMN_PROCEDURES:
           return new DropTableProceduresSupplier(dataTypes, userEntity, true);
+        case InformationSchema.PIPE_PROCEDURES:
+          return new PipeProceduresSupplier(dataTypes, userEntity);
         case InformationSchema.COLUMNS:
           return new ColumnSupplier(dataTypes, userEntity);
         case InformationSchema.REGIONS:
@@ -578,6 +583,55 @@ public class InformationSchemaContentSupplierFactory {
         }
       }
       return false;
+    }
+  }
+
+  private static class PipeProceduresSupplier extends TsBlockSupplier {
+    private final Iterator<TPipeProcedureInfo> procedures;
+
+    private PipeProceduresSupplier(final List<TSDataType> dataTypes, final UserEntity userEntity)
+        throws Exception {
+      super(dataTypes);
+      if (!accessControl.hasGlobalPrivilege(userEntity, PrivilegeType.USE_PIPE)
+          && !accessControl.hasGlobalPrivilege(userEntity, PrivilegeType.SYSTEM)) {
+        procedures = Collections.emptyIterator();
+        return;
+      }
+      try (final ConfigNodeClient client =
+          ConfigNodeClientManager.getInstance().borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+        final TShowPipeProceduresResp response = client.showPipeProcedures();
+        if (response.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+          throw new IoTDBRuntimeException(response.getStatus());
+        }
+        final List<TPipeProcedureInfo> result = response.getPipeProcedureInfoList();
+        procedures =
+            (result == null ? Collections.<TPipeProcedureInfo>emptyList() : result).iterator();
+      }
+    }
+
+    @Override
+    protected void constructLine() {
+      final TPipeProcedureInfo procedure = procedures.next();
+      if (procedure.isSetPipeName()) {
+        columnBuilders[0].writeBinary(BytesUtils.valueOf(procedure.getPipeName()));
+      } else {
+        columnBuilders[0].appendNull();
+      }
+      columnBuilders[1].writeLong(procedure.getProcedureId());
+      columnBuilders[2].writeBinary(BytesUtils.valueOf(procedure.getOperation()));
+      columnBuilders[3].writeBinary(BytesUtils.valueOf(procedure.getState()));
+      columnBuilders[4].writeBinary(BytesUtils.valueOf(procedure.getProgress()));
+      if (procedure.isSetErrorMessage()) {
+        columnBuilders[5].writeBinary(BytesUtils.valueOf(procedure.getErrorMessage()));
+      } else {
+        columnBuilders[5].appendNull();
+      }
+      resultBuilder.declarePosition();
+    }
+
+    @Override
+    public boolean hasNext() {
+      return procedures.hasNext();
     }
   }
 

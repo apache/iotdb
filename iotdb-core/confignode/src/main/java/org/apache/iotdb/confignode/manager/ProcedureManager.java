@@ -177,6 +177,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TDropPipePluginReq;
 import org.apache.iotdb.confignode.rpc.thrift.TDropTableProcedureInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TExtendRegionReq;
 import org.apache.iotdb.confignode.rpc.thrift.TMigrateRegionReq;
+import org.apache.iotdb.confignode.rpc.thrift.TPipeProcedureInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TReconstructRegionReq;
 import org.apache.iotdb.confignode.rpc.thrift.TRemoveRegionReq;
 import org.apache.iotdb.confignode.rpc.thrift.TSubscribeReq;
@@ -214,6 +215,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -256,6 +258,7 @@ public class ProcedureManager {
   private final PartitionTableAutoCleaner partitionTableCleaner;
 
   private final ReentrantLock tableLock = new ReentrantLock();
+  private final ReentrantLock pipeSubmissionLock = new ReentrantLock(true);
 
   public ProcedureManager(ConfigManager configManager, ProcedureInfo procedureInfo) {
     this.configManager = configManager;
@@ -1807,14 +1810,7 @@ public class ProcedureManager {
   public TSStatus createPipe(TCreatePipeReq req) {
     try {
       final CreatePipeProcedureV2 procedure = new CreatePipeProcedureV2(req);
-      executor.submitProcedure(procedure);
-      final TSStatus status = waitingProcedureFinished(procedure, PIPE_PROCEDURE_WAIT_TIME_OUT);
-      if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-        return status;
-      } else {
-        return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode())
-            .setMessage(wrapTimeoutMessageForPipeProcedure(status, procedure));
-      }
+      return submitPipeOperationAndWait(procedure);
     } catch (final Exception e) {
       return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode()).setMessage(e.getMessage());
     }
@@ -1823,14 +1819,7 @@ public class ProcedureManager {
   public TSStatus alterPipe(final TAlterPipeReq req) {
     try {
       final AlterPipeProcedureV2 procedure = new AlterPipeProcedureV2(req);
-      executor.submitProcedure(procedure);
-      final TSStatus status = waitingProcedureFinished(procedure, PIPE_PROCEDURE_WAIT_TIME_OUT);
-      if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-        return status;
-      } else {
-        return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode())
-            .setMessage(wrapTimeoutMessageForPipeProcedure(status, procedure));
-      }
+      return submitPipeOperationAndWait(procedure);
     } catch (final Exception e) {
       return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode()).setMessage(e.getMessage());
     }
@@ -1853,15 +1842,8 @@ public class ProcedureManager {
 
   public TSStatus startPipe(String pipeName, boolean isTableModel) {
     try {
-      StartPipeProcedureV2 procedure = new StartPipeProcedureV2(pipeName, isTableModel);
-      executor.submitProcedure(procedure);
-      TSStatus status = waitingProcedureFinished(procedure, PIPE_PROCEDURE_WAIT_TIME_OUT);
-      if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-        return status;
-      } else {
-        return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode())
-            .setMessage(wrapTimeoutMessageForPipeProcedure(status, procedure));
-      }
+      final StartPipeProcedureV2 procedure = new StartPipeProcedureV2(pipeName, isTableModel);
+      return submitPipeOperationAndWait(procedure);
     } catch (Exception e) {
       return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode()).setMessage(e.getMessage());
     }
@@ -1884,15 +1866,8 @@ public class ProcedureManager {
 
   public TSStatus stopPipe(String pipeName, boolean isTableModel) {
     try {
-      StopPipeProcedureV2 procedure = new StopPipeProcedureV2(pipeName, isTableModel);
-      executor.submitProcedure(procedure);
-      TSStatus status = waitingProcedureFinished(procedure, PIPE_PROCEDURE_WAIT_TIME_OUT);
-      if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-        return status;
-      } else {
-        return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode())
-            .setMessage(wrapTimeoutMessageForPipeProcedure(status, procedure));
-      }
+      final StopPipeProcedureV2 procedure = new StopPipeProcedureV2(pipeName, isTableModel);
+      return submitPipeOperationAndWait(procedure);
     } catch (Exception e) {
       return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode()).setMessage(e.getMessage());
     }
@@ -1932,17 +1907,124 @@ public class ProcedureManager {
   public TSStatus dropPipe(String pipeName, boolean isTableModel) {
     try {
       final DropPipeProcedureV2 procedure = new DropPipeProcedureV2(pipeName, isTableModel);
-      executor.submitProcedure(procedure);
-      final TSStatus status = waitingProcedureFinished(procedure, PIPE_PROCEDURE_WAIT_TIME_OUT);
-      if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-        return status;
-      } else {
-        return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode())
-            .setMessage(wrapTimeoutMessageForPipeProcedure(status, procedure));
-      }
+      return submitPipeOperationAndWait(procedure);
     } catch (Exception e) {
       return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode()).setMessage(e.getMessage());
     }
+  }
+
+  private TSStatus submitPipeOperationAndWait(final AbstractOperatePipeProcedureV2 procedure)
+      throws InterruptedException {
+    final long deadline =
+        System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(PIPE_PROCEDURE_WAIT_TIME_OUT);
+    final long remainingUntilDeadline = deadline - System.nanoTime();
+    if (remainingUntilDeadline <= 0
+        || !pipeSubmissionLock.tryLock(remainingUntilDeadline, TimeUnit.NANOSECONDS)) {
+      return RpcUtils.getStatus(
+          TSStatusCode.INTERNAL_REQUEST_TIME_OUT,
+          String.format(
+              ManagerMessages
+                  .MESSAGE_THE_PIPE_OPERATION_ARG_FOR_PIPE_ARG_TIMED_OUT_BEFORE_SUBMISSION_QUERY_INFORMATION_SCHEMA_PIPE_PROCEDURES_TO_CHECK_PROGRESS_6AC02BBF,
+              procedure.getOperationName(),
+              procedure.getPipeName()));
+    }
+    try {
+      if (!executor.isRunning()) {
+        return RpcUtils.getStatus(TSStatusCode.CONFIG_NODE_LEADER_WARMING_UP);
+      }
+      final int waitingTaskCount = executor.getPipeOperationScheduler().getWaitingTaskCount();
+      if (waitingTaskCount >= CONFIG_NODE_CONFIG.getTimeseriesDeletionQueueCapacity()) {
+        return RpcUtils.getStatus(
+            TSStatusCode.WRITE_PROCESS_REJECT,
+            String.format(
+                ManagerMessages
+                    .MESSAGE_THE_ASYNCHRONOUS_PIPE_OPERATION_QUEUE_IS_FULL_ARG_WAITING_PROCEDURES_RETRY_LATER_BAB7D2CD,
+                waitingTaskCount));
+      }
+      procedure.markAsClientOperation();
+      try {
+        executor.submitProcedureAndPersist(procedure);
+      } catch (final Exception e) {
+        return RpcUtils.getStatus(TSStatusCode.INTERNAL_SERVER_ERROR, e.getMessage());
+      }
+    } finally {
+      pipeSubmissionLock.unlock();
+    }
+
+    long remaining;
+    while (executor.isRunning()
+        && !procedure.isFailed()
+        && !procedure.isFinished()
+        && (remaining = deadline - System.nanoTime()) > 0) {
+      TimeUnit.NANOSECONDS.sleep(
+          Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(PROCEDURE_WAIT_RETRY_TIMEOUT)));
+    }
+
+    if (procedure.isFailed()) {
+      return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode())
+          .setMessage(procedure.getException().getMessage());
+    }
+    if (procedure.isSuccess()) {
+      return procedure.getResult() == null
+          ? StatusUtils.OK
+          : RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS, Arrays.toString(procedure.getResult()));
+    }
+    if (procedure.isPipeMetaPersisted()) {
+      return RpcUtils.getStatus(
+          TSStatusCode.SUCCESS_STATUS,
+          String.format(
+              ManagerMessages
+                  .MESSAGE_PIPE_OPERATION_ARG_FOR_PIPE_ARG_HAS_BEEN_PERSISTED_BY_CONFIGNODE_DATANODES_ARE_APPLYING_IT_QUERY_INFORMATION_SCHEMA_PIPE_PROCEDURES_FOR_PROGRESS_PROCEDUREID_ARG_CE60F370,
+              procedure.getOperationName(),
+              procedure.getPipeName(),
+              procedure.getProcId()));
+    }
+
+    return RpcUtils.getStatus(
+        TSStatusCode.INTERNAL_REQUEST_TIME_OUT,
+        executor.getPipeOperationScheduler().isQueued(procedure.getProcId())
+            ? String.format(
+                ManagerMessages
+                    .MESSAGE_PIPE_OPERATION_ARG_TIMED_OUT_PROCEDUREID_ARG_IT_IS_WAITING_IN_THE_PIPE_OPERATION_QUEUE_QUERY_INFORMATION_SCHEMA_PIPE_PROCEDURES_TO_CHECK_ITS_PROGRESS_22134E66,
+                procedure.getOperationName(),
+                procedure.getProcId())
+            : procedure.getTimeoutDiagnosticMessage());
+  }
+
+  public List<TPipeProcedureInfo> getPipeProcedures() {
+    final Map<Long, AbstractOperatePipeProcedureV2> procedures = new HashMap<>();
+    snapshotProcedures().stream()
+        .filter(AbstractOperatePipeProcedureV2.class::isInstance)
+        .map(AbstractOperatePipeProcedureV2.class::cast)
+        .forEach(procedure -> procedures.put(procedure.getProcId(), procedure));
+    final Set<Long> active = executor.getActivePipeOperationIds();
+    return procedures.values().stream()
+        .sorted(Comparator.comparingLong(Procedure::getProcId))
+        .map(
+            procedure -> {
+              final boolean finished = executor.isCompleted(procedure.getProcId());
+              final String progress = procedure.getExecutionStageName();
+              final String state;
+              if (finished) {
+                state = procedure.getState().name();
+              } else if (procedure.isClientOperation() && !active.contains(procedure.getProcId())) {
+                state = "QUEUED";
+              } else {
+                state = progress.startsWith("WAITING_") ? "WAITING" : "RUNNING";
+              }
+              final TPipeProcedureInfo info =
+                  new TPipeProcedureInfo(
+                          procedure.getProcId(),
+                          procedure.getOperationName(),
+                          state,
+                          finished ? state : progress)
+                      .setPipeName(procedure.getPipeName());
+              if (procedure.hasException()) {
+                info.setErrorMessage(procedure.getException().getMessage());
+              }
+              return info;
+            })
+        .collect(Collectors.toList());
   }
 
   private boolean resolveIsTableModel(String pipeName) {
@@ -2466,13 +2548,6 @@ public class ProcedureManager {
           status.getMessage());
     }
     return status.getMessage();
-  }
-
-  private static String wrapTimeoutMessageForPipeProcedure(
-      final TSStatus status, final AbstractOperatePipeProcedureV2 procedure) {
-    return isProcedureTimeout(status)
-        ? procedure.getTimeoutDiagnosticMessage()
-        : status.getMessage();
   }
 
   public static void sleepWithoutInterrupt(final long timeToSleep) {

@@ -123,10 +123,7 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     return createPipeRequest;
   }
 
-  /**
-   * This should be called after {@link #executeFromValidateTask} and {@link
-   * #executeFromCalculateInfoForTask}.
-   */
+  @Override
   public String getPipeName() {
     return createPipeRequest.getPipeName();
   }
@@ -405,6 +402,7 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     if (response.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       throw new PipeException(response.getMessage());
     }
+    markPipeMetaPersisted();
   }
 
   @Override
@@ -514,6 +512,15 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     } else {
       ReadWriteIOUtils.write(false, stream);
     }
+    serializeClientOperation(stream);
+    if (isClientOperation()) {
+      ReadWriteIOUtils.write(createPipeRequest.isIfNotExistsCondition(), stream);
+      ReadWriteIOUtils.write(createPipeRequest.isNeedManuallyStart(), stream);
+      ReadWriteIOUtils.write(pipeRuntimeMeta != null, stream);
+      if (pipeRuntimeMeta != null) {
+        pipeRuntimeMeta.serialize(stream);
+      }
+    }
   }
 
   @Override
@@ -545,6 +552,13 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     }
     if (ReadWriteIOUtils.readBool(byteBuffer)) {
       pipeStaticMeta = PipeStaticMeta.deserialize(byteBuffer);
+    }
+    if (deserializeClientOperation(byteBuffer)) {
+      createPipeRequest.setIfNotExistsCondition(ReadWriteIOUtils.readBool(byteBuffer));
+      createPipeRequest.setNeedManuallyStart(ReadWriteIOUtils.readBool(byteBuffer));
+      if (ReadWriteIOUtils.readBool(byteBuffer)) {
+        pipeRuntimeMeta = PipeRuntimeMeta.deserialize(byteBuffer);
+      }
     }
   }
 

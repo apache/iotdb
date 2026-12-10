@@ -35,6 +35,7 @@ import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
 import org.apache.iotdb.confignode.procedure.exception.ProcedureException;
 import org.apache.iotdb.confignode.procedure.impl.node.AbstractNodeProcedure;
 import org.apache.iotdb.confignode.procedure.impl.pipe.runtime.PipeMetaSyncProcedure;
+import org.apache.iotdb.confignode.procedure.scheduler.ProcedureScheduler;
 import org.apache.iotdb.confignode.procedure.state.ProcedureLockState;
 import org.apache.iotdb.confignode.procedure.state.pipe.task.OperatePipeTaskState;
 import org.apache.iotdb.confignode.rpc.thrift.TDatabaseSchema;
@@ -93,6 +94,7 @@ public abstract class AbstractOperatePipeProcedureV2
       LoggerFactory.getLogger(AbstractOperatePipeProcedureV2.class);
 
   private static final int RETRY_THRESHOLD = 1;
+  private static final int CLIENT_OPERATION_SERIALIZATION_MAGIC = 0x504F5031;
 
   // Only used in rollback to reduce the number of network calls
   protected boolean isRollbackFromOperateOnDataNodesSuccessful = false;
@@ -110,8 +112,10 @@ public abstract class AbstractOperatePipeProcedureV2
   // recovered procedure is already re-scheduled by the procedure framework.
   private transient boolean shouldYieldAfterExecution;
 
-  // These fields are only used to report where a running Pipe procedure is blocked when the caller
-  // times out. They do not affect procedure execution and do not need to be persisted.
+  private boolean clientOperation;
+  private volatile boolean pipeMetaPersisted;
+
+  // Execution diagnostics are reconstructed as the procedure runs, including after recovery.
   private volatile PipeProcedureExecutionStage executionStage =
       PipeProcedureExecutionStage.WAITING_FOR_PROCEDURE_WORKER;
   private volatile String lastExecutionExceptionMessage;
@@ -226,6 +230,60 @@ public abstract class AbstractOperatePipeProcedureV2
   }
 
   protected abstract PipeTaskOperation getOperation();
+
+  @Override
+  protected ProcedureScheduler getProcedureScheduler(final ConfigNodeProcedureEnv env) {
+    return isClientOperation()
+        ? env.getConfigManager().getProcedureManager().getExecutor().getScheduler(this)
+        : super.getProcedureScheduler(env);
+  }
+
+  public final void markAsClientOperation() {
+    clientOperation = true;
+  }
+
+  public final boolean isClientOperation() {
+    return clientOperation;
+  }
+
+  public final boolean isPipeMetaPersisted() {
+    return pipeMetaPersisted;
+  }
+
+  public final String getOperationName() {
+    return getOperation().name();
+  }
+
+  public String getPipeName() {
+    return null;
+  }
+
+  public final String getExecutionStageName() {
+    return executionStage.name();
+  }
+
+  protected final void markPipeMetaPersisted() {
+    pipeMetaPersisted = true;
+  }
+
+  protected final void serializeClientOperation(final DataOutputStream stream) throws IOException {
+    if (clientOperation) {
+      ReadWriteIOUtils.write(CLIENT_OPERATION_SERIALIZATION_MAGIC, stream);
+    }
+  }
+
+  protected final boolean hasClientOperationMarker(final ByteBuffer byteBuffer) {
+    return byteBuffer.remaining() >= Integer.BYTES
+        && byteBuffer.getInt(byteBuffer.position()) == CLIENT_OPERATION_SERIALIZATION_MAGIC;
+  }
+
+  protected final boolean deserializeClientOperation(final ByteBuffer byteBuffer) {
+    if (hasClientOperationMarker(byteBuffer)) {
+      byteBuffer.getInt();
+      clientOperation = true;
+    }
+    return clientOperation;
+  }
 
   /**
    * Execute at state {@link OperatePipeTaskState#VALIDATE_TASK}.
@@ -446,7 +504,7 @@ public abstract class AbstractOperatePipeProcedureV2
     final PipeProcedureExecutionStage currentExecutionStage = executionStage;
     return String.format(
         ProcedureMessages
-            .MESSAGE_PIPE_OPERATION_ARG_TIMED_OUT_PROCEDUREID_ARG_STUCK_AT_ARG_REASON_ARG_THE_PROCEDURE_IS_STILL_RUNNING_7EEAC50E,
+            .MESSAGE_PIPE_OPERATION_ARG_TIMED_OUT_PROCEDUREID_ARG_STUCK_AT_ARG_REASON_ARG_THE_PROCEDURE_IS_STILL_RUNNING_QUERY_INFORMATION_SCHEMA_PIPE_PROCEDURES_TO_CHECK_ITS_PROGRESS_393D6815,
         getOperation().name(),
         getProcId(),
         currentExecutionStage.name(),
