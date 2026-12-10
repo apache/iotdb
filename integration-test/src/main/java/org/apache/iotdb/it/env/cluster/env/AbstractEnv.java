@@ -364,7 +364,7 @@ public abstract class AbstractEnv implements BaseEnv {
   public void checkClusterStatusWithoutUnknown() {
     checkClusterStatus(
         nodeStatusMap -> nodeStatusMap.values().stream().noneMatch("Unknown"::equals),
-        processStatus -> processStatus.values().stream().noneMatch(i -> i != 0));
+        processStatus -> processStatus.keySet().stream().allMatch(AbstractNodeWrapper::isAlive));
     testJDBCConnection();
   }
 
@@ -375,10 +375,8 @@ public abstract class AbstractEnv implements BaseEnv {
           return count.getOrDefault("Unknown", 0) == 1
               && count.getOrDefault("Running", 0) == nodeStatus.size() - 1;
         },
-        processStatus -> {
-          long aliveProcessCount = processStatus.values().stream().filter(i -> i == 0).count();
-          return aliveProcessCount == processStatus.size() - 1;
-        });
+        processStatus ->
+            processStatus.keySet().stream().filter(node -> !node.isAlive()).count() == 1);
     testJDBCConnection();
   }
 

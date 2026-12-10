@@ -33,7 +33,6 @@ import org.apache.iotdb.confignode.rpc.thrift.TShowPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeResp;
 import org.apache.iotdb.db.pipe.sink.payload.evolvable.request.PipeTransferDataNodeHandshakeV1Req;
 import org.apache.iotdb.isession.SessionConfig;
-import org.apache.iotdb.it.env.cluster.EnvUtils;
 import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.MultiClusterIT1;
@@ -232,8 +231,7 @@ public class IoTDBShowReceiversIT extends AbstractPipeSingleIT {
 
     env.shutdownDataNode(stoppedDataNodeIndex);
     env.ensureNodeStatus(
-        Collections.singletonList(stoppedDataNode),
-        Collections.singletonList(EnvUtils.getNodeStatusAfterLocalStop()));
+        Collections.singletonList(stoppedDataNode), Collections.singletonList(NodeStatus.Stopped));
 
     assertShowReceiversWithoutDataNode(
         "show receivers", BaseEnv.TREE_SQL_DIALECT, queryDataNode, stoppedDataNodeId);
@@ -363,7 +361,7 @@ public class IoTDBShowReceiversIT extends AbstractPipeSingleIT {
 
     env.ensureNodeStatus(
         Collections.singletonList(restartedDataNode),
-        Collections.singletonList(EnvUtils.getNodeStatusAfterLocalStop()));
+        Collections.singletonList(NodeStatus.Stopped));
     assertNoThriftReceiverRuntimeOnDataNode(
         "show receivers", BaseEnv.TREE_SQL_DIALECT, restartedDataNodeId);
 
