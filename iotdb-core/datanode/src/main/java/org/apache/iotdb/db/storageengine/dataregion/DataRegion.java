@@ -2986,6 +2986,24 @@ public class DataRegion implements IDataRegionForQuery {
       long startTime,
       long endTime)
       throws IOException {
+    final boolean directDeletionAllowed = tsFileManager.tryLockForDirectTsFileDeletion();
+    try {
+      deleteDataDirectlyInFileWithDirectDeletionPermission(
+          tsfileResourceList, pathToDelete, startTime, endTime, directDeletionAllowed);
+    } finally {
+      if (directDeletionAllowed) {
+        tsFileManager.unlockForDirectTsFileDeletion();
+      }
+    }
+  }
+
+  private void deleteDataDirectlyInFileWithDirectDeletionPermission(
+      List<TsFileResource> tsfileResourceList,
+      PartialPath pathToDelete,
+      long startTime,
+      long endTime,
+      boolean directDeletionAllowed)
+      throws IOException {
     List<TsFileResource> deletedByMods = new ArrayList<>();
     List<TsFileResource> deletedByFiles = new ArrayList<>();
     separateTsFileToDelete(
@@ -2994,7 +3012,8 @@ public class DataRegion implements IDataRegionForQuery {
         deletedByMods,
         deletedByFiles,
         startTime,
-        endTime);
+        endTime,
+        directDeletionAllowed);
     Deletion deletion = new Deletion(pathToDelete, MERGE_MOD_START_VERSION_NUM, startTime, endTime);
     // can be deleted by mods.
     for (TsFileResource tsFileResource : deletedByMods) {
@@ -3082,7 +3101,8 @@ public class DataRegion implements IDataRegionForQuery {
       List<TsFileResource> deletedByMods,
       List<TsFileResource> deletedByFiles,
       long startTime,
-      long endTime) {
+      long endTime,
+      boolean directDeletionAllowed) {
     Set<String> deviceMatchInfo = new HashSet<>();
     for (TsFileResource file : tsFileResourceList) {
       long fileStartTime = file.getTimeIndex().getMinStartTime();
@@ -3092,6 +3112,7 @@ public class DataRegion implements IDataRegionForQuery {
         if (startTime <= fileStartTime
             && endTime >= fileEndTime
             && file.isClosed()
+            && directDeletionAllowed
             && file.setStatus(TsFileResourceStatus.DELETED)) {
           deletedByFiles.add(file);
         } else {

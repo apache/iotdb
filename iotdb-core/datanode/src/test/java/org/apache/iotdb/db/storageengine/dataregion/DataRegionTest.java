@@ -57,6 +57,7 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.Compacti
 import org.apache.iotdb.db.storageengine.dataregion.compaction.selector.constant.InnerSequenceCompactionSelector;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.selector.constant.InnerUnsequenceCompactionSelector;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.utils.CompactionConfigRestorer;
+import org.apache.iotdb.db.storageengine.dataregion.flush.FlushListener;
 import org.apache.iotdb.db.storageengine.dataregion.flush.FlushManager;
 import org.apache.iotdb.db.storageengine.dataregion.flush.TsFileFlushPolicy;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.IMemTable;
@@ -118,8 +119,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -2119,6 +2123,47 @@ public class DataRegionTest {
   // of the given time range.
 
   @Test
+  public void testDeleteDataDirectlyWritesModsDuringHistoricalExtraction() throws Exception {
+    for (int timestamp = 100; timestamp < 110; timestamp++) {
+      TSRecord record = new TSRecord(timestamp, deviceId);
+      record.addTuple(
+          DataPoint.getDataPoint(TSDataType.INT32, measurementId, String.valueOf(timestamp)));
+      dataRegion.insert(buildInsertRowNodeByTSRecord(record));
+    }
+    dataRegion.syncCloseAllWorkingTsFileProcessors();
+
+    final TsFileResource resource = dataRegion.getTsFileManager().getTsFileList(true).get(0);
+    final PartialPath path = new PartialPath("root.vehicle.d0.**");
+    final ExecutorService executor =
+        Executors.newSingleThreadExecutor(
+            task -> {
+              final Thread thread = new Thread(task, "historical-extraction-delete-test");
+              thread.setDaemon(true);
+              return thread;
+            });
+    dataRegion.getTsFileManager().lockForHistoricalTsFileExtraction();
+    try {
+      final Future<?> deletion =
+          executor.submit(
+              () -> {
+                try {
+                  dataRegion.deleteDataDirectly(path, 100, 109, 0);
+                } catch (final IOException | WriteProcessRejectException e) {
+                  throw new RuntimeException(e);
+                }
+              });
+      deletion.get(1, TimeUnit.MINUTES);
+    } finally {
+      dataRegion.getTsFileManager().unlockForHistoricalTsFileExtraction();
+      executor.shutdown();
+      Assert.assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+    }
+
+    Assert.assertTrue(resource.getTsFile().exists());
+    Assert.assertTrue(resource.getModFile().exists());
+  }
+
+  @Test
   public void testDeleteDataDirectlySeqWriteModsOrDeleteFiles()
       throws IllegalPathException, WriteProcessException, IOException {
     for (int j = 100; j < 200; j++) {
@@ -2225,6 +2270,71 @@ public class DataRegionTest {
     Assert.assertEquals(
         dataRegion.getTsFileManager().getTsFileList(true).size() + modFileNumWhenTestStart,
         FileMetrics.getInstance().getModFileNum());
+  }
+
+  @Test
+  public void testFullFlushWaitsForRunningOrdinaryAsyncFlush() throws Exception {
+    final CountDownLatch ordinaryFlushBlocked = new CountDownLatch(1);
+    final CountDownLatch allowOrdinaryFlush = new CountDownLatch(1);
+    final CountDownLatch fullFlushStarted = new CountDownLatch(1);
+    dataRegion.setCustomFlushListeners(
+        Collections.singletonList(
+            new FlushListener() {
+              @Override
+              public void onMemTableFlushStarted(final IMemTable memTable) {
+                // Do nothing.
+              }
+
+              @Override
+              public void onMemTableFlushed(final IMemTable memTable) {
+                ordinaryFlushBlocked.countDown();
+                try {
+                  allowOrdinaryFlush.await();
+                } catch (final InterruptedException e) {
+                  Thread.currentThread().interrupt();
+                  throw new AssertionError(e);
+                }
+              }
+            }));
+
+    final TSRecord record = new TSRecord(100, deviceId);
+    record.addTuple(DataPoint.getDataPoint(TSDataType.INT32, measurementId, String.valueOf(100)));
+    dataRegion.insert(buildInsertRowNodeByTSRecord(record));
+    final TsFileProcessor tsFileProcessor =
+        dataRegion.getWorkSequenceTsFileProcessors().iterator().next();
+    final TsFileResource tsFileResource = tsFileProcessor.getTsFileResource();
+
+    final CompletableFuture<Void> fullFlushFuture;
+    try {
+      tsFileProcessor.asyncFlush();
+      Assert.assertTrue(ordinaryFlushBlocked.await(30, TimeUnit.SECONDS));
+      Assert.assertTrue(tsFileProcessor.isManagedByFlushManager());
+      fullFlushFuture =
+          CompletableFuture.runAsync(
+              () -> {
+                fullFlushStarted.countDown();
+                try {
+                  dataRegion.syncCloseAllWorkingAndClosingTsFileProcessors();
+                } catch (final InterruptedException e) {
+                  Thread.currentThread().interrupt();
+                  throw new CompletionException(e);
+                } catch (final ExecutionException e) {
+                  throw new CompletionException(e);
+                }
+              });
+
+      Assert.assertTrue(fullFlushStarted.await(30, TimeUnit.SECONDS));
+      Assert.assertThrows(
+          TimeoutException.class, () -> fullFlushFuture.get(200, TimeUnit.MILLISECONDS));
+      Assert.assertFalse(tsFileProcessor.alreadyMarkedClosing());
+      Assert.assertFalse(tsFileResource.isClosed());
+    } finally {
+      allowOrdinaryFlush.countDown();
+    }
+
+    fullFlushFuture.get(30, TimeUnit.SECONDS);
+    Assert.assertTrue(tsFileResource.isClosed());
+    Assert.assertFalse(dataRegion.getWorkSequenceTsFileProcessors().contains(tsFileProcessor));
   }
 
   @Test
