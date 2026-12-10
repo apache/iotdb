@@ -662,8 +662,8 @@ public final class DataNodePipeMessages {
   public static final String PIPE_FAILED_TO_UNPIN_TSFILERESOURCE_AFTER_DROPPING =
       "Pipe {}@{}: failed to unpin TsFileResource after dropping pipe, original path: {}";
   public static final String
-      EXCEPTION_PIPE_ARG_ARG_TIME_PARTITION_ARG_CHANGED_DURING_HISTORICAL_TSFILE_EXTRACTION_AFTER_ONE_REFRESH_AF060BD3 =
-          "Pipe {}@{}: time partition {} changed during historical TsFile extraction after one refresh";
+      EXCEPTION_PIPE_ARG_ARG_TIME_PARTITION_CONTAINS_MISSING_TSFILE_DURING_HISTORICAL_EXTRACTION_99F215A6 =
+          "Pipe %s@%s: time partition %s contains a missing TsFile during historical extraction";
   public static final String PIPE_FINISH_TO_EXTRACT_DELETIONS_EXTRACT_DELETIONS =
       "Pipe {}@{}: finish to extract deletions, extract deletions count {}/{}, took {} ms";
   public static final String PIPE_FINISH_TO_EXTRACT_HISTORICAL_TSFILE_EXTRACTED =

@@ -2644,6 +2644,53 @@ public class DataRegionTest {
   // of the given time range.
 
   @Test
+  public void testDeleteDataDirectlyWritesModsDuringHistoricalExtraction() throws Exception {
+    for (int timestamp = 100; timestamp < 110; timestamp++) {
+      TSRecord record = new TSRecord(deviceId, timestamp);
+      record.addTuple(
+          DataPoint.getDataPoint(TSDataType.INT32, measurementId, String.valueOf(timestamp)));
+      dataRegion.insert(buildInsertRowNodeByTSRecord(record));
+    }
+    dataRegion.syncCloseAllWorkingTsFileProcessors();
+
+    final TsFileResource resource = dataRegion.getTsFileManager().getTsFileList(true).get(0);
+    final MeasurementPath path = new MeasurementPath("root.vehicle.d0.**");
+    final DeleteDataNode deleteDataNode =
+        new DeleteDataNode(
+            new PlanNodeId("historical-extraction"), Collections.singletonList(path), 100, 109);
+    deleteDataNode.setSearchIndex(0);
+
+    final ExecutorService executor =
+        Executors.newSingleThreadExecutor(
+            task -> {
+              final Thread thread = new Thread(task, "historical-extraction-delete-test");
+              thread.setDaemon(true);
+              return thread;
+            });
+    dataRegion.getTsFileManager().lockForHistoricalTsFileExtraction();
+    try {
+      final Future<?> deletion =
+          executor.submit(
+              () -> {
+                try {
+                  dataRegion.deleteDataDirectly(path, deleteDataNode);
+                } catch (final IOException | WriteProcessRejectException e) {
+                  throw new RuntimeException(e);
+                }
+                return null;
+              });
+      deletion.get(1, TimeUnit.MINUTES);
+    } finally {
+      dataRegion.getTsFileManager().unlockForHistoricalTsFileExtraction();
+      executor.shutdown();
+      Assert.assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+    }
+
+    assertTrue(resource.getTsFile().exists());
+    assertTrue(resource.anyModFileExists());
+  }
+
+  @Test
   public void testDeleteDataDirectlySeqWriteModsOrDeleteFiles()
       throws IllegalPathException, WriteProcessException, IOException {
     for (int j = 100; j < 200; j++) {
@@ -3180,6 +3227,7 @@ public class DataRegionTest {
   public void testFullFlushWaitsForRunningOrdinaryAsyncFlush() throws Exception {
     final CountDownLatch ordinaryFlushBlocked = new CountDownLatch(1);
     final CountDownLatch allowOrdinaryFlush = new CountDownLatch(1);
+    final CountDownLatch fullFlushStarted = new CountDownLatch(1);
     dataRegion.setCustomFlushListeners(
         Collections.singletonList(
             new FlushListener() {
@@ -3207,26 +3255,30 @@ public class DataRegionTest {
         dataRegion.getWorkSequenceTsFileProcessors().iterator().next();
     final TsFileResource tsFileResource = tsFileProcessor.getTsFileResource();
 
-    tsFileProcessor.asyncFlush();
-    Assert.assertTrue(ordinaryFlushBlocked.await(30, TimeUnit.SECONDS));
-    final CompletableFuture<Void> fullFlushFuture =
-        CompletableFuture.runAsync(
-            () -> {
-              try {
-                dataRegion.syncCloseAllWorkingAndClosingTsFileProcessors();
-              } catch (final InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new CompletionException(e);
-              } catch (final ExecutionException e) {
-                throw new CompletionException(e);
-              }
-            });
-
+    final CompletableFuture<Void> fullFlushFuture;
     try {
-      fullFlushFuture.get(200, TimeUnit.MILLISECONDS);
-      Assert.fail();
-    } catch (final TimeoutException expected) {
-      // The full flush must wait until the ordinary flush releases the processor.
+      tsFileProcessor.asyncFlush();
+      Assert.assertTrue(ordinaryFlushBlocked.await(30, TimeUnit.SECONDS));
+      Assert.assertTrue(tsFileProcessor.isManagedByFlushManager());
+      fullFlushFuture =
+          CompletableFuture.runAsync(
+              () -> {
+                fullFlushStarted.countDown();
+                try {
+                  dataRegion.syncCloseAllWorkingAndClosingTsFileProcessors();
+                } catch (final InterruptedException e) {
+                  Thread.currentThread().interrupt();
+                  throw new CompletionException(e);
+                } catch (final ExecutionException e) {
+                  throw new CompletionException(e);
+                }
+              });
+
+      Assert.assertTrue(fullFlushStarted.await(30, TimeUnit.SECONDS));
+      Assert.assertThrows(
+          TimeoutException.class, () -> fullFlushFuture.get(200, TimeUnit.MILLISECONDS));
+      Assert.assertFalse(tsFileProcessor.alreadyMarkedClosing());
+      Assert.assertFalse(tsFileResource.isClosed());
     } finally {
       allowOrdinaryFlush.countDown();
     }
