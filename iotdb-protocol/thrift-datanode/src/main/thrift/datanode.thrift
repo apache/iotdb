@@ -384,6 +384,7 @@ struct TUpdateTree2TableView{
 struct TInvalidateTableCacheReq {
   1: required string database
   2: required string tableName
+  3: optional bool cleanDataNodeTableCache
 }
 
 struct TInvalidateColumnCacheReq {
@@ -977,6 +978,9 @@ service IDataNodeRPCService {
   * dispatch PlanNodes in batches to remote node for write request in order to save resource
   */
   TSendBatchPlanNodeResp sendBatchPlanNode(TSendBatchPlanNodeReq req);
+
+  // Deserialize and validate insertion plans without executing them.
+  TSendBatchPlanNodeResp testInsertPlanNodes(TSendBatchPlanNodeReq req);
 
   TFragmentInstanceInfoResp fetchFragmentInstanceInfo(TFetchFragmentInstanceInfoReq req);
 

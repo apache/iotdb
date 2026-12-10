@@ -217,7 +217,6 @@ Apache License 2.0
 ------------------
 at.yawk.lz4:lz4-java:1.11.4
 cglib:cglib:3.3.0
-ch.qos.reload4j:reload4j:1.2.22
 com.fasterxml.jackson.core:jackson-annotations:2.18.12
 com.fasterxml.jackson.core:jackson-core:2.18.12 (bundles FastDoubleParser, MIT License, with portions of fast_double_parser, Boost Software License 1.0, fast_float, MIT License, and bigint, BSD 2-Clause; and Schubfach, MIT License)
 com.fasterxml.jackson.core:jackson-databind:2.18.12
@@ -227,15 +226,11 @@ com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-base:2.18.12
 com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-json-provider:2.18.12
 com.fasterxml.jackson.module:jackson-module-jakarta-xmlbind-annotations:2.18.12
 com.github.moquette-io.moquette:moquette-broker:0.18.0
-com.google.code.findbugs:jsr305:3.0.2
-com.google.errorprone:error_prone_annotations:2.18.0
-com.zaxxer:HikariCP:2.4.7
 commons-cli:commons-cli:1.5.0
-commons-codec:commons-codec:1.16.1
 io.airlift:units:1.7
-io.micrometer:micrometer-commons:1.11.4
-io.micrometer:micrometer-core:1.11.4
-io.micrometer:micrometer-observation:1.11.4
+io.micrometer:micrometer-commons:1.17.3
+io.micrometer:micrometer-core:1.17.3
+io.micrometer:micrometer-observation:1.17.3
 io.netty:netty-buffer:4.1.137.Final
 io.netty:netty-codec:4.1.137.Final
 io.netty:netty-codec-http:4.1.137.Final
@@ -302,7 +297,6 @@ MIT License
 io.github.classgraph:classgraph:4.8.184
 org.java-websocket:Java-WebSocket:1.5.4
 org.slf4j:slf4j-api:2.0.9
-org.slf4j:slf4j-reload4j:1.7.36
 
 
 MIT No Attribution (MIT-0)
@@ -339,6 +333,5 @@ org.jvnet.mimepull:mimepull:1.9.15
 
 Public Domain
 -------------
-org.hdrhistogram:HdrHistogram:2.1.12 (CC0 1.0, alternatively BSD 2-Clause)
-org.latencyutils:LatencyUtils:2.0.3 (CC0 1.0)
+org.hdrhistogram:HdrHistogram:2.2.2 (CC0 1.0, alternatively BSD 2-Clause)
 org.tukaani:xz:1.9

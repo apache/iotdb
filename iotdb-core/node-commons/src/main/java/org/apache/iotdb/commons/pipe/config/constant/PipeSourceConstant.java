@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 public class PipeSourceConstant {
 
@@ -125,6 +126,15 @@ public class PipeSourceConstant {
   public static final String SOURCE_TSFILE_PARSER_KEY = "source.tsfile.parser";
   public static final String EXTRACTOR_TSFILE_PARSER_QUERY_VALUE = "query";
   public static final String EXTRACTOR_TSFILE_PARSER_SCAN_VALUE = "scan";
+
+  // The memory that the parser of the source pre-allocates for the chunks of a chunk group, per
+  // pipe. A wide table needs a batch of many columns, and a parser that starts from zero grows the
+  // block column by column, so the amount can be reserved up front instead.
+  public static final String EXTRACTOR_TSFILE_PARSER_PRE_ALLOCATED_MEMORY_KEY =
+      "extractor.tsfile.parser.pre-allocated-memory";
+  public static final String SOURCE_TSFILE_PARSER_PRE_ALLOCATED_MEMORY_KEY =
+      "source.tsfile.parser.pre-allocated-memory";
+  public static final long TSFILE_PARSER_PRE_ALLOCATED_MEMORY_DEFAULT_VALUE = 2L * 1024 * 1024;
 
   public static final String EXTRACTOR_REALTIME_ENABLE_KEY = "extractor.realtime.enable";
   public static final String SOURCE_REALTIME_ENABLE_KEY = "source.realtime.enable";
@@ -287,7 +297,7 @@ public class PipeSourceConstant {
     final Set<String> reducedKeys =
         equivalentKeys.stream()
             .map(key -> PipeParameters.KeyReducer.reduce(key.toLowerCase(Locale.ROOT).trim()))
-            .collect(java.util.stream.Collectors.toSet());
+            .collect(Collectors.toSet());
     sourceAttributes
         .keySet()
         .removeIf(

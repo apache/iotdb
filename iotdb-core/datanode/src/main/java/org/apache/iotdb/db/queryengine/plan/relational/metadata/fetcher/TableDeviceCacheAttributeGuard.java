@@ -25,8 +25,7 @@ import org.apache.iotdb.db.schemaengine.schemaregion.attribute.update.UpdateClea
 import org.apache.iotdb.db.schemaengine.schemaregion.attribute.update.UpdateContainer;
 import org.apache.iotdb.db.schemaengine.schemaregion.attribute.update.UpdateDetailContainer;
 import org.apache.iotdb.mpp.rpc.thrift.TAttributeUpdateReq;
-
-import org.apache.tsfile.utils.Pair;
+import org.apache.iotdb.mpp.rpc.thrift.TSchemaRegionAttributeInfo;
 
 import javax.annotation.Nonnull;
 
@@ -37,7 +36,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingDeque;
-import java.util.stream.Collectors;
 
 import static org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.TableDeviceSchemaFetcher.convertTagValuesToDeviceID;
 
@@ -45,29 +43,28 @@ public class TableDeviceCacheAttributeGuard {
 
   // Unbounded queue
   private final LinkedBlockingDeque<Set<?>> applyQueue = new LinkedBlockingDeque<>();
-  private final Map<Integer, Pair<Long, String>>
-      fetchedSchemaRegionIds2LargestVersionAndDatabaseMap = new ConcurrentHashMap<>();
+  private final Map<Integer, Long> acceptedRegionVersions = new ConcurrentHashMap<>();
   private final TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
 
   public boolean isRegionFetched(final Integer schemaRegionId) {
-    return fetchedSchemaRegionIds2LargestVersionAndDatabaseMap.containsKey(schemaRegionId);
+    return acceptedRegionVersions.containsKey(schemaRegionId);
   }
 
   public void addFetchedRegion(final Integer schemaRegionId) {
     // Later schema reads must not let delayed updates bypass the accepted version.
-    fetchedSchemaRegionIds2LargestVersionAndDatabaseMap.putIfAbsent(
-        schemaRegionId, new Pair<>(Long.MIN_VALUE, null));
+    acceptedRegionVersions.putIfAbsent(schemaRegionId, Long.MIN_VALUE);
   }
 
   @SuppressWarnings("unchecked")
-  public @Nonnull Set<Long> addFetchQueryId(final long queryId) {
+  public synchronized @Nonnull Set<Long> addFetchQueryId(final long queryId) {
+    // Register the ID before tryUpdateCache can remove an empty fetch group.
     final Set<?> lastSet = applyQueue.peekLast();
     final Set<Long> longSet;
     if (Objects.isNull(lastSet) || lastSet instanceof HashSet) {
       longSet = Collections.newSetFromMap(new ConcurrentHashMap<>());
       applyQueue.add(longSet);
     } else {
-      // The elements must be SetFromMap<Long> or HashSet<byte[]>
+      // Fetch IDs use a concurrent set. Queued cache updates use a HashSet.
       longSet = (Set<Long>) lastSet;
     }
     longSet.add(queryId);
@@ -75,30 +72,50 @@ public class TableDeviceCacheAttributeGuard {
   }
 
   public synchronized void handleAttributeUpdate(final TAttributeUpdateReq updateReq) {
-    // Trim the schema regions with lower or equal version
-    // or with this node restarted before fetching
+    final Set<Runnable> updates = new HashSet<>();
     updateReq
         .getAttributeUpdateMap()
         .entrySet()
         .removeIf(
             entry -> {
-              if (!fetchedSchemaRegionIds2LargestVersionAndDatabaseMap.containsKey(entry.getKey())
-                  || entry.getValue().getVersion()
-                      <= fetchedSchemaRegionIds2LargestVersionAndDatabaseMap
-                          .get(entry.getKey())
-                          .getLeft()) {
+              final Long acceptedVersion = acceptedRegionVersions.get(entry.getKey());
+              final TSchemaRegionAttributeInfo info = entry.getValue();
+              if (acceptedVersion == null || info.getVersion() < acceptedVersion) {
                 return true;
               }
-              fetchedSchemaRegionIds2LargestVersionAndDatabaseMap.put(
-                  entry.getKey(),
-                  new Pair<>(entry.getValue().getVersion(), entry.getValue().getDatabase()));
-              return false;
+              final boolean sameVersion = info.getVersion() == acceptedVersion;
+              if (!sameVersion) {
+                acceptedRegionVersions.put(entry.getKey(), info.getVersion());
+              }
+              final String database = info.getDatabase();
+              final byte[] body = info.getBody();
+              updates.add(() -> applyBatch(database, body, sameVersion));
+              return sameVersion;
             });
-    applyQueue.add(
-        updateReq.getAttributeUpdateMap().entrySet().stream()
-            .map(entry -> new Pair<>(entry.getKey(), entry.getValue().getBody()))
-            .collect(Collectors.toSet()));
+    applyQueue.add(updates);
     tryUpdateCache();
+  }
+
+  private void applyBatch(final String database, final byte[] body, final boolean sameVersion) {
+    final UpdateContainer container = DeviceAttributeCacheUpdater.getContainer(body);
+    if (sameVersion && container instanceof UpdateDetailContainer detail) {
+      // Several size-limited batches can share one write version. Invalidate the affected
+      // devices after older fetches finish. This also makes a delayed retry safe when a newer
+      // value has already been fetched.
+      detail
+          .getUpdateMap()
+          .forEach(
+              (table, devices) ->
+                  devices
+                      .keySet()
+                      .forEach(
+                          tags ->
+                              cache.invalidateAttributes(
+                                  database,
+                                  convertTagValuesToDeviceID(table, tags.toArray(new String[0])))));
+    } else {
+      handleContainer(database, container);
+    }
   }
 
   @SuppressWarnings("unchecked")
@@ -106,16 +123,7 @@ public class TableDeviceCacheAttributeGuard {
     while (!applyQueue.isEmpty()) {
       final Set<?> firstElement = applyQueue.peek();
       if (firstElement instanceof HashSet) {
-        for (final Object element : firstElement) {
-          final Pair<Integer, byte[]> schemaRegionIdContainerBytesPair =
-              (Pair<Integer, byte[]>) element;
-          handleContainer(
-              fetchedSchemaRegionIds2LargestVersionAndDatabaseMap
-                  .get(schemaRegionIdContainerBytesPair.getLeft())
-                  .getRight(),
-              DeviceAttributeCacheUpdater.getContainer(
-                  schemaRegionIdContainerBytesPair.getRight()));
-        }
+        ((Set<Runnable>) firstElement).forEach(Runnable::run);
         applyQueue.removeFirst();
       } else if (firstElement.isEmpty()) {
         applyQueue.removeFirst();
@@ -128,14 +136,8 @@ public class TableDeviceCacheAttributeGuard {
   // This must be synchronized with "handleUpdate" to avoid unordered execution
   // with region migration's "handleContainer" and stale "handleUpdate" logic
   public synchronized void setVersion(final int schemaRegionId, final long newVersion) {
-    fetchedSchemaRegionIds2LargestVersionAndDatabaseMap.computeIfPresent(
-        schemaRegionId,
-        (id, pair) -> {
-          if (newVersion > pair.getLeft()) {
-            pair.setLeft(newVersion);
-          }
-          return pair;
-        });
+    acceptedRegionVersions.computeIfPresent(
+        schemaRegionId, (id, version) -> Math.max(version, newVersion));
   }
 
   public void handleContainer(final String database, final UpdateContainer container) {

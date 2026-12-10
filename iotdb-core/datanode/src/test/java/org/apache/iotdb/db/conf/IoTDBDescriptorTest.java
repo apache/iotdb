@@ -101,15 +101,19 @@ public class IoTDBDescriptorTest {
     long originalSyncMlogPeriodInMs = config.getSyncMlogPeriodInMs();
     boolean originalEnablePartialInsert = config.isEnablePartialInsert();
     long originalCacheLastValuesMemoryBudgetInByte = config.getCacheLastValuesMemoryBudgetInByte();
+    long originalLoadActiveListeningFailDirMaxSizeInBytes =
+        config.getLoadActiveListeningFailDirMaxSizeInBytes();
 
     config.setSyncMlogPeriodInMs(101);
     config.setEnablePartialInsert(true);
     config.setCacheLastValuesMemoryBudgetInByte(103);
+    config.setLoadActiveListeningFailDirMaxSizeInBytes(104);
 
     TrimProperties properties = new TrimProperties();
     properties.setProperty("sync_mlog_period_in_ms", "invalid");
     properties.setProperty("enable_partial_insert", "invalid");
     properties.setProperty("cache_last_values_memory_budget_in_byte", "-1");
+    properties.setProperty("load_active_listening_fail_dir_max_size_in_bytes", "-1");
 
     try {
       descriptor.loadProperties(properties);
@@ -117,10 +121,13 @@ public class IoTDBDescriptorTest {
       Assert.assertEquals(101, config.getSyncMlogPeriodInMs());
       Assert.assertTrue(config.isEnablePartialInsert());
       Assert.assertEquals(103, config.getCacheLastValuesMemoryBudgetInByte());
+      Assert.assertEquals(104, config.getLoadActiveListeningFailDirMaxSizeInBytes());
     } finally {
       config.setSyncMlogPeriodInMs(originalSyncMlogPeriodInMs);
       config.setEnablePartialInsert(originalEnablePartialInsert);
       config.setCacheLastValuesMemoryBudgetInByte(originalCacheLastValuesMemoryBudgetInByte);
+      config.setLoadActiveListeningFailDirMaxSizeInBytes(
+          originalLoadActiveListeningFailDirMaxSizeInBytes);
     }
   }
 

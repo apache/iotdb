@@ -129,6 +129,7 @@ import org.apache.iotdb.db.storageengine.dataregion.flush.FlushListener;
 import org.apache.iotdb.db.storageengine.dataregion.flush.FlushStatus;
 import org.apache.iotdb.db.storageengine.dataregion.flush.TsFileFlushPolicy;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.IMemTable;
+import org.apache.iotdb.db.storageengine.dataregion.memtable.ResidentSeriesCounter;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.TsFileProcessor;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.TsFileProcessorInfo;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
@@ -390,7 +391,7 @@ public class DataRegion implements IDataRegionForQuery {
   /** flush listeners. */
   private List<FlushListener> customFlushListeners = Collections.emptyList();
 
-  private ILastFlushTimeMap lastFlushTimeMap;
+  private final ILastFlushTimeMap lastFlushTimeMap;
 
   /**
    * Record the insertWriteLock in SG is being hold by which method, it will be empty string if no
@@ -408,6 +409,9 @@ public class DataRegion implements IDataRegionForQuery {
   private static final PerformanceOverviewMetrics PERFORMANCE_OVERVIEW_METRICS =
       PerformanceOverviewMetrics.getInstance();
   private final ExecutorService upgradeModFileThreadPool;
+
+  private final ResidentSeriesCounter residentSeriesCounter =
+      new ResidentSeriesCounter(insertLock.readLock());
 
   private final DataRegionMetrics metrics;
 
@@ -461,6 +465,11 @@ public class DataRegion implements IDataRegionForQuery {
       logger.error(StorageEngineMessages.CREATE_DB_SYSTEM_DIR_FAILED, dataRegionSysDir.getPath());
     }
 
+    // Must be initialized before recover(): during recovery, `this` is published to
+    // TimePartitionManager through TimePartitionInfo (before this region is registered in
+    // StorageEngine), and other threads may call degradeFlushTimeMap() on it. TimePartitionManager
+    // synchronizes registration and degradation on the same monitor, and lastFlushTimeMap is final,
+    // so those threads always see a fully initialized map.
     lastFlushTimeMap = new HashLastFlushTimeMap();
     upgradeModFileThreadPool =
         IoTDBThreadPoolFactory.newSingleThreadExecutor(
@@ -520,6 +529,7 @@ public class DataRegion implements IDataRegionForQuery {
     this.dataRegionId = new DataRegionId(Integer.parseInt(this.dataRegionIdString));
     this.dataRegionInfo = new DataRegionInfo(this);
     this.tsFileManager = new TsFileManager(databaseName, dataRegionIdString, "");
+    this.lastFlushTimeMap = new HashLastFlushTimeMap();
     this.partitionMaxFileVersions = new HashMap<>();
     partitionMaxFileVersions.put(0L, 0L);
     upgradeModFileThreadPool = null;
@@ -660,8 +670,16 @@ public class DataRegion implements IDataRegionForQuery {
     /** last recovery log time. */
     private long lastLogTime;
 
-    /** recover performers of unsealed TsFiles. */
-    private final List<UnsealedTsFileRecoverPerformer> recoverPerformers = new ArrayList<>();
+    /**
+     * If the node stops after recording MemTable flushes in the WAL checkpoint but before writing
+     * the {@code .resource} files, two time partitions of this region can both have unsealed
+     * TsFiles with no WAL to replay. {@code WALRecoverManager.asyncRecoverLeftTsFiles()} submits
+     * one task per such file, so their completion callbacks can append here concurrently. A lost
+     * append would leave a recovered file out of {@link TsFileManager} even if its listener reports
+     * success.
+     */
+    private final List<UnsealedTsFileRecoverPerformer> recoverPerformers =
+        Collections.synchronizedList(new ArrayList<>());
 
     public DataRegionRecoveryContext(long numOfFilesToRecover) {
       this.numOfFilesToRecover = numOfFilesToRecover;
@@ -770,17 +788,6 @@ public class DataRegion implements IDataRegionForQuery {
       WALRecoverManager.getInstance().getAllDataRegionScannedLatch().countDown();
       // recover sealed TsFiles
       if (!partitionTmpSeqTsFiles.isEmpty() || !partitionTmpUnseqTsFiles.isEmpty()) {
-        long latestPartitionId = Long.MIN_VALUE;
-        if (!partitionTmpSeqTsFiles.isEmpty()) {
-          latestPartitionId =
-              ((TreeMap<Long, List<TsFileResource>>) partitionTmpSeqTsFiles).lastKey();
-        }
-        if (!partitionTmpUnseqTsFiles.isEmpty()) {
-          latestPartitionId =
-              Math.max(
-                  latestPartitionId,
-                  ((TreeMap<Long, List<TsFileResource>>) partitionTmpUnseqTsFiles).lastKey());
-        }
         File logFile = SystemFileFactory.INSTANCE.getFile(dataRegionSysDir, "FileTimeIndexCache_0");
         Map<TsFileID, FileTimeIndex> fileTimeIndexMap = new HashMap<>();
         if (logFile.exists()) {
@@ -817,16 +824,6 @@ public class DataRegion implements IDataRegionForQuery {
             asyncTsFileResourceRecoverTaskList.add(asyncRecoverTask);
           }
         }
-        if (config.isEnableSeparateData()) {
-          TimePartitionManager.getInstance()
-              .registerTimePartitionInfo(
-                  new TimePartitionInfo(
-                      new DataRegionId(Integer.parseInt(dataRegionIdString)),
-                      latestPartitionId,
-                      false,
-                      Long.MAX_VALUE,
-                      lastFlushTimeMap.getMemSize(latestPartitionId)));
-        }
       }
       // wait until all unsealed TsFiles have been recovered
       for (WALRecoverListener recoverListener : recoverListeners) {
@@ -839,13 +836,17 @@ public class DataRegion implements IDataRegionForQuery {
         // update VSGRecoveryContext
         dataRegionRecoveryContext.incrementRecoveredFilesNum();
       }
-      // recover unsealed TsFiles, sort make sure last flush time not be replaced by early files
-      dataRegionRecoveryContext.recoverPerformers.sort(
+      // toArray() holds the list lock only while copying references. Sort the snapshot so older
+      // files update flush times first, and run file validation and registration outside the lock.
+      UnsealedTsFileRecoverPerformer[] recoveredPerformers =
+          dataRegionRecoveryContext.recoverPerformers.toArray(
+              new UnsealedTsFileRecoverPerformer[0]);
+      Arrays.sort(
+          recoveredPerformers,
           (p1, p2) ->
               compareFileName(
                   p1.getTsFileResource().getTsFile(), p2.getTsFileResource().getTsFile()));
-      for (UnsealedTsFileRecoverPerformer recoverPerformer :
-          dataRegionRecoveryContext.recoverPerformers) {
+      for (UnsealedTsFileRecoverPerformer recoverPerformer : recoveredPerformers) {
         recoverUnsealedTsFileCallBack(recoverPerformer);
       }
       for (TsFileResource resource : tsFileManager.getTsFileList(true)) {
@@ -900,10 +901,40 @@ public class DataRegion implements IDataRegionForQuery {
     }
   }
 
+  private void updateAndRegisterDeviceLastFlushTime(TsFileResource resource) {
+    if (!config.isEnableSeparateData()) {
+      return;
+    }
+    long timePartitionId = resource.getTimePartition();
+    if (!lastFlushTimeMap.checkAndCreateFlushedTimePartition(timePartitionId, true)) {
+      TimePartitionManager.getInstance()
+          .registerTimePartitionInfo(
+              new TimePartitionInfo(dataRegionId, timePartitionId, false, Long.MAX_VALUE, 0, this));
+    }
+    updateDeviceLastFlushTime(resource);
+    TimePartitionManager.getInstance()
+        .updateAfterFlushing(
+            dataRegionId,
+            timePartitionId,
+            System.currentTimeMillis(),
+            lastFlushTimeMap.getMemSize(timePartitionId),
+            false);
+  }
+
   protected void upgradeAndUpdateDeviceLastFlushTime(
       long timePartitionId, List<TsFileResource> resources) {
+    if (!config.isEnableSeparateData()) {
+      return;
+    }
+    if (lastFlushTimeMap.isPartitionLastFlushTime(timePartitionId)) {
+      updatePartitionMaxEndTime(timePartitionId, resources);
+      return;
+    }
     Map<IDeviceID, Long> endTimeMap = new HashMap<>();
     for (TsFileResource resource : resources) {
+      if (resource.isDeleted()) {
+        continue;
+      }
       for (IDeviceID deviceId : resource.getDevices()) {
         // checked above
         //noinspection OptionalGetWithoutIsPresent
@@ -911,8 +942,33 @@ public class DataRegion implements IDataRegionForQuery {
         endTimeMap.merge(deviceId, endTime, Math::max);
       }
     }
-    if (config.isEnableSeparateData()) {
+    if (endTimeMap.isEmpty()) {
+      return;
+    }
+    writeLock("upgradeAndUpdateDeviceLastFlushTime");
+    try {
       lastFlushTimeMap.upgradeAndUpdateMultiDeviceFlushedTime(timePartitionId, endTimeMap);
+      TimePartitionManager.getInstance()
+          .updateAfterFlushing(
+              dataRegionId,
+              timePartitionId,
+              System.currentTimeMillis(),
+              lastFlushTimeMap.getMemSize(timePartitionId),
+              workSequenceTsFileProcessors.get(timePartitionId) != null);
+    } finally {
+      writeUnlock();
+    }
+  }
+
+  private void updatePartitionMaxEndTime(long timePartitionId, List<TsFileResource> resources) {
+    long maxEndTime = Long.MIN_VALUE;
+    for (TsFileResource resource : resources) {
+      if (!resource.isDeleted() && resource.getTimeIndex() != null) {
+        maxEndTime = Math.max(maxEndTime, resource.getTimeIndex().getMaxEndTime());
+      }
+    }
+    if (maxEndTime != Long.MIN_VALUE) {
+      lastFlushTimeMap.updatePartitionFlushedTime(timePartitionId, maxEndTime);
     }
   }
 
@@ -1072,16 +1128,16 @@ public class DataRegion implements IDataRegionForQuery {
           tsFileResource.remove();
           return;
         }
-        updateDeviceLastFlushTime(tsFileResource);
+        updateAndRegisterDeviceLastFlushTime(tsFileResource);
         tsFileResourceManager.registerSealedTsFileResource(tsFileResource);
         FileMetrics.getInstance().addTsFile(tsFileResource);
       } else {
         // the last file is not closed, continue writing to it
         RestorableTsFileIOWriter writer = recoverPerformer.getWriter();
         long timePartitionId = tsFileResource.getTimePartition();
+        initFlushTimeMap(timePartitionId);
         TimePartitionManager.getInstance()
-            .updateAfterOpeningTsFileProcessor(
-                new DataRegionId(Integer.parseInt(dataRegionIdString)), timePartitionId);
+            .updateAfterOpeningTsFileProcessor(dataRegionId, timePartitionId);
         TsFileProcessor tsFileProcessor =
             new TsFileProcessor(
                 dataRegionIdString,
@@ -1189,19 +1245,14 @@ public class DataRegion implements IDataRegionForQuery {
       if (!lastFlushTimeMap.checkAndCreateFlushedTimePartition(partitionId, false)) {
         TimePartitionManager.getInstance()
             .registerTimePartitionInfo(
-                new TimePartitionInfo(
-                    new DataRegionId(Integer.parseInt(dataRegionIdString)),
-                    partitionId,
-                    false,
-                    Long.MAX_VALUE,
-                    lastFlushTimeMap.getMemSize(partitionId)));
+                new TimePartitionInfo(dataRegionId, partitionId, false, Long.MAX_VALUE, 0, this));
       }
       for (TsFileResource tsFileResource : resourceList) {
         updatePartitionLastFlushTime(tsFileResource);
       }
       TimePartitionManager.getInstance()
           .updateAfterFlushing(
-              new DataRegionId(Integer.parseInt(dataRegionIdString)),
+              dataRegionId,
               partitionId,
               System.currentTimeMillis(),
               lastFlushTimeMap.getMemSize(partitionId),
@@ -1249,12 +1300,7 @@ public class DataRegion implements IDataRegionForQuery {
       if (!lastFlushTimeMap.checkAndCreateFlushedTimePartition(partitionId, true)) {
         TimePartitionManager.getInstance()
             .registerTimePartitionInfo(
-                new TimePartitionInfo(
-                    new DataRegionId(Integer.parseInt(dataRegionIdString)),
-                    partitionId,
-                    false,
-                    Long.MAX_VALUE,
-                    lastFlushTimeMap.getMemSize(partitionId)));
+                new TimePartitionInfo(dataRegionId, partitionId, false, Long.MAX_VALUE, 0, this));
       }
       for (TsFileResource tsFileResource : resourceList) {
         if (!tsFileResource.isDeleted()) {
@@ -1263,7 +1309,7 @@ public class DataRegion implements IDataRegionForQuery {
       }
       TimePartitionManager.getInstance()
           .updateAfterFlushing(
-              new DataRegionId(Integer.parseInt(dataRegionIdString)),
+              dataRegionId,
               partitionId,
               System.currentTimeMillis(),
               lastFlushTimeMap.getMemSize(partitionId),
@@ -1690,7 +1736,8 @@ public class DataRegion implements IDataRegionForQuery {
                   timePartitionId,
                   true,
                   Long.MAX_VALUE,
-                  0));
+                  0,
+                  this));
     }
   }
 
@@ -4073,6 +4120,23 @@ public class DataRegion implements IDataRegionForQuery {
       ModEntry deletion,
       SchemaDeletionModProgress progress)
       throws IOException {
+    final boolean directDeletionAllowed = tsFileManager.tryLockForDirectTsFileDeletion();
+    try {
+      deleteDataInSealedFilesWithDirectDeletionPermission(
+          sealedTsFiles, deletion, progress, directDeletionAllowed);
+    } finally {
+      if (directDeletionAllowed) {
+        tsFileManager.unlockForDirectTsFileDeletion();
+      }
+    }
+  }
+
+  private void deleteDataInSealedFilesWithDirectDeletionPermission(
+      Collection<TsFileResource> sealedTsFiles,
+      ModEntry deletion,
+      SchemaDeletionModProgress progress,
+      boolean directDeletionAllowed)
+      throws IOException {
     Set<ModificationFile> involvedModificationFiles = new HashSet<>();
     List<TsFileResource> deletedByMods = new ArrayList<>();
     List<TsFileResource> deletedByFiles = new ArrayList<>();
@@ -4167,7 +4231,8 @@ public class DataRegion implements IDataRegionForQuery {
             }
           }
           if (matchSize == devicesInFile.size()) {
-            if (sealedTsFile.transformStatus(TsFileResourceStatus.DELETED)) {
+            if (directDeletionAllowed
+                && sealedTsFile.transformStatus(TsFileResourceStatus.DELETED)) {
               deletedByFiles.add(sealedTsFile);
             } else {
               deletedByMods.add(sealedTsFile);
@@ -4278,9 +4343,27 @@ public class DataRegion implements IDataRegionForQuery {
       ModEntry modEntry,
       SchemaDeletionModProgress progress)
       throws IOException {
+    final boolean directDeletionAllowed = tsFileManager.tryLockForDirectTsFileDeletion();
+    try {
+      deleteDataDirectlyInFileWithDirectDeletionPermission(
+          tsfileResourceList, modEntry, progress, directDeletionAllowed);
+    } finally {
+      if (directDeletionAllowed) {
+        tsFileManager.unlockForDirectTsFileDeletion();
+      }
+    }
+  }
+
+  private void deleteDataDirectlyInFileWithDirectDeletionPermission(
+      List<TsFileResource> tsfileResourceList,
+      ModEntry modEntry,
+      SchemaDeletionModProgress progress,
+      boolean directDeletionAllowed)
+      throws IOException {
     List<TsFileResource> deletedByMods = new ArrayList<>();
     List<TsFileResource> deletedByFiles = new ArrayList<>();
-    separateTsFileToDelete(modEntry, tsfileResourceList, deletedByMods, deletedByFiles);
+    separateTsFileToDelete(
+        modEntry, tsfileResourceList, deletedByMods, deletedByFiles, directDeletionAllowed);
 
     // can be deleted by mods.
     Set<ModificationFile> involvedModificationFiles = new HashSet<>();
@@ -4326,7 +4409,8 @@ public class DataRegion implements IDataRegionForQuery {
       ModEntry modEntry,
       List<TsFileResource> tsFileResourceList,
       List<TsFileResource> deletedByMods,
-      List<TsFileResource> deletedByFiles) {
+      List<TsFileResource> deletedByFiles,
+      boolean directDeletionAllowed) {
     long startTime = modEntry.getStartTime();
     long endTime = modEntry.getEndTime();
     for (TsFileResource file : tsFileResourceList) {
@@ -4337,6 +4421,7 @@ public class DataRegion implements IDataRegionForQuery {
         if (startTime <= fileStartTime
             && endTime >= fileEndTime
             && file.isClosed()
+            && directDeletionAllowed
             && file.transformStatus(TsFileResourceStatus.DELETED)) {
           deletedByFiles.add(file);
         } else {
@@ -4373,10 +4458,12 @@ public class DataRegion implements IDataRegionForQuery {
   // TODO please consider concurrency with read and insert method.
   private void closeUnsealedTsFileProcessorCallBack(TsFileProcessor tsFileProcessor)
       throws TsFileProcessorException {
+    boolean keepTsFileForWalRecovery = tsFileProcessor.shouldKeepTsFileForWalRecovery();
     boolean isEmptyFile =
-        tsFileProcessor.isEmpty() || tsFileProcessor.getTsFileResource().isEmpty();
+        !keepTsFileForWalRecovery
+            && (tsFileProcessor.isEmpty() || tsFileProcessor.getTsFileResource().isEmpty());
     boolean isValidateTsFileFailed = false;
-    if (!isEmptyFile) {
+    if (!isEmptyFile && !keepTsFileForWalRecovery) {
       isValidateTsFileFailed =
           !TsFileValidator.getInstance().validateTsFile(tsFileProcessor.getTsFileResource());
     }
@@ -4385,6 +4472,9 @@ public class DataRegion implements IDataRegionForQuery {
       tsFileProcessor.closeWithoutSettingResourceStatus();
       if (isEmptyFile) {
         tsFileProcessor.getTsFileResource().remove();
+      } else if (keepTsFileForWalRecovery) {
+        // WAL recovery needs the original .tsfile path and an absent resource file to reopen it.
+        tsFileManager.remove(tsFileProcessor.getTsFileResource(), tsFileProcessor.isSequence());
       } else if (isValidateTsFileFailed) {
         String tsFilePath = tsFileProcessor.getTsFileResource().getTsFile().getAbsolutePath();
         renameAndHandleError(tsFilePath, tsFilePath + BROKEN_SUFFIX);
@@ -4782,29 +4872,7 @@ public class DataRegion implements IDataRegionForQuery {
 
       FileMetrics.getInstance().addTsFile(newTsFileResource);
 
-      if (config.isEnableSeparateData()) {
-        final DataRegionId dataRegionId =
-            new DataRegionId(Integer.parseInt(this.dataRegionIdString));
-        final long timePartitionId = newTsFileResource.getTimePartition();
-        if (!lastFlushTimeMap.checkAndCreateFlushedTimePartition(timePartitionId, true)) {
-          TimePartitionManager.getInstance()
-              .registerTimePartitionInfo(
-                  new TimePartitionInfo(
-                      dataRegionId,
-                      timePartitionId,
-                      false,
-                      Long.MAX_VALUE,
-                      lastFlushTimeMap.getMemSize(timePartitionId)));
-        }
-        updateDeviceLastFlushTime(newTsFileResource);
-        TimePartitionManager.getInstance()
-            .updateAfterFlushing(
-                dataRegionId,
-                timePartitionId,
-                System.currentTimeMillis(),
-                lastFlushTimeMap.getMemSize(timePartitionId),
-                false);
-      }
+      updateAndRegisterDeviceLastFlushTime(newTsFileResource);
 
       onTsFileLoaded(newTsFileResource, isFromConsensus, lastValues, lastReader);
       if (isGeneratedByPipe) {
@@ -4892,10 +4960,8 @@ public class DataRegion implements IDataRegionForQuery {
           TableDeviceSchemaCache.getInstance()
               .updateLastCacheIfExists(databaseName, deviceID, measurements, timeValuePairs);
         } else {
-          // we do not update schema here, so aligned is not relevant
           TreeDeviceSchemaCacheManager.getInstance()
-              .updateLastCacheIfExists(
-                  databaseName, deviceID, measurements, timeValuePairs, false, null);
+              .updateLastCacheIfExists(databaseName, deviceID, measurements, timeValuePairs, null);
         }
       }
       return;
@@ -4912,10 +4978,8 @@ public class DataRegion implements IDataRegionForQuery {
           TableDeviceSchemaCache.getInstance()
               .updateLastCacheIfExists(databaseName, deviceID, measurements, timeValuePairs);
         } else {
-          // we do not update schema here, so aligned is not relevant
           TreeDeviceSchemaCacheManager.getInstance()
-              .updateLastCacheIfExists(
-                  databaseName, deviceID, measurements, timeValuePairs, false, null);
+              .updateLastCacheIfExists(databaseName, deviceID, measurements, timeValuePairs, null);
         }
       }
     } else {
@@ -5364,7 +5428,8 @@ public class DataRegion implements IDataRegionForQuery {
                       timePartitionId,
                       true,
                       Long.MAX_VALUE,
-                      0));
+                      0,
+                      this));
         }
 
         boolean isSequence =
@@ -5489,7 +5554,8 @@ public class DataRegion implements IDataRegionForQuery {
                       timePartitionIds[i],
                       true,
                       Long.MAX_VALUE,
-                      0));
+                      0,
+                      this));
         }
         areSequence[i] =
             config.isEnableSeparateData()
@@ -5836,8 +5902,12 @@ public class DataRegion implements IDataRegionForQuery {
   }
 
   /* Be careful, the thread that calls this method may not hold the write lock!!*/
-  public void degradeFlushTimeMap(long timePartitionId) {
-    lastFlushTimeMap.degradeLastFlushTime(timePartitionId);
+  public boolean degradeFlushTimeMap(long timePartitionId) {
+    return lastFlushTimeMap.degradeLastFlushTime(timePartitionId);
+  }
+
+  public ResidentSeriesCounter getResidentSeriesCounter() {
+    return residentSeriesCounter;
   }
 
   public long getMemCost() {

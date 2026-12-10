@@ -25,11 +25,17 @@ import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.relational.it.schema.fault.MetadataFaultController.Node;
 
+import org.awaitility.Awaitility;
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
+import java.sql.Connection;
+import java.sql.Statement;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
@@ -37,6 +43,51 @@ import static org.junit.Assert.assertTrue;
 @RunWith(IoTDBTestRunner.class)
 @Category(TableClusterIT.class)
 public class IoTDBAttributeUpdateOrderingIT extends TableMetadataPropagationTestBase {
+  @Test
+  public void testBroadcastPastIdleSchemaRegion() throws Exception {
+    // Three single-replica SchemaRegions on two DataNodes put at least two leaders on one node.
+    final List<String> databases =
+        Arrays.asList("metadata_broadcast_a", "metadata_broadcast_b", "metadata_broadcast_c");
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      try {
+        for (String db : databases) {
+          statement.execute("CREATE DATABASE " + db);
+          statement.execute(
+              "CREATE TABLE "
+                  + db
+                  + ".sensor (device STRING TAG, model STRING ATTRIBUTE, reading INT32 FIELD)");
+          statement.execute(
+              "INSERT INTO "
+                  + db
+                  + ".sensor(time, device, model, reading) VALUES (1, 'd0', 'old', 10)");
+        }
+        for (String db : databases) {
+          assertCachedModel(db, "old");
+        }
+        // Update one region at a time so that the other leaders are idle in any iteration order.
+        for (String db : databases) {
+          statement.execute("UPDATE " + db + ".sensor SET model='new' WHERE device='d0'");
+          Awaitility.await("attribute broadcast for " + db)
+              .atMost(20, TimeUnit.SECONDS)
+              .untilAsserted(() -> assertCachedModel(db, "new"));
+        }
+      } finally {
+        for (String db : databases) {
+          statement.execute("DROP DATABASE IF EXISTS " + db);
+        }
+      }
+    }
+  }
+
+  private static void assertCachedModel(String database, String model) {
+    TestUtils.tableResultSetEqualTestUnordered(
+        "SELECT model, reading FROM sensor WHERE device='d0'",
+        new String[] {"model", "reading"},
+        new String[] {model + ",10,"},
+        database);
+  }
+
   /** a delayed batch belongs to the dropped column's earlier lifetime. */
   @Test
   public void testOldAttributeBatchAfterDropAndReadd() throws Exception {

@@ -82,6 +82,9 @@ public abstract class PipeTransferFilePieceReq extends TPipeTransferReq {
 
     version = transferReq.version;
     type = transferReq.type;
+    if (transferReq.isSetCrc32()) {
+      setCrc32(transferReq.getCrc32());
+    }
 
     return this;
   }

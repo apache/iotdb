@@ -135,7 +135,7 @@ public class CostFlowSelectionLeaderBalancer extends AbstractLeaderBalancer {
               .get(regionGroupId)
               .forEach(
                   dataNodeId -> {
-                    if (isDataNodeAvailable(dataNodeId)) {
+                    if (isDataNodeAvailableForRegionGroup(regionGroupId, dataNodeId)) {
                       // Map DataNode to DataNode vertices
                       if (!sDVertexMap.get(database).containsKey(dataNodeId)) {
                         sDVertexMap.get(database).put(dataNodeId, maxVertex);
@@ -172,25 +172,7 @@ public class CostFlowSelectionLeaderBalancer extends AbstractLeaderBalancer {
       for (TConsensusGroupId regionGroupId : databaseEntry.getValue()) {
         if (regionGroupIntersection.contains(regionGroupId)) {
           int rVertex = rVertexMap.get(regionGroupId);
-          regionLocationMap
-              .get(regionGroupId)
-              .forEach(
-                  dataNodeId -> {
-                    if (isDataNodeAvailable(dataNodeId)
-                        && isRegionAvailable(regionGroupId, dataNodeId)) {
-                      int sDVertex = sDVertexMap.get(database).get(dataNodeId);
-                      // Capacity: 1, Cost: 1 if the DataNode is the current leader of the
-                      // RegionGroup;
-                      // 0 otherwise. Thus, the RegionGroup will keep the leader as constant as
-                      // possible.
-                      int cost =
-                          Objects.equals(
-                                  regionLeaderMap.getOrDefault(regionGroupId, -1), dataNodeId)
-                              ? 0
-                              : 1;
-                      addAdjacentEdges(rVertex, sDVertex, 1, cost);
-                    }
-                  });
+          constructLeaderEdges(database, regionGroupId, rVertex);
         }
       }
     }
@@ -207,7 +189,7 @@ public class CostFlowSelectionLeaderBalancer extends AbstractLeaderBalancer {
               .get(regionGroupId)
               .forEach(
                   dataNodeId -> {
-                    if (isDataNodeAvailable(dataNodeId)) {
+                    if (isDataNodeAvailableForRegionGroup(regionGroupId, dataNodeId)) {
                       int sDVertex = sDVertexMap.get(database).get(dataNodeId);
                       int tDVertex = tDVertexMap.get(dataNodeId);
                       int leaderCount = leaderCounter.merge(dataNodeId, 1, Integer::sum);
@@ -229,7 +211,8 @@ public class CostFlowSelectionLeaderBalancer extends AbstractLeaderBalancer {
         (regionGroupId, dataNodeIds) ->
             dataNodeIds.forEach(
                 dataNodeId -> {
-                  if (isDataNodeAvailable(dataNodeId) && tDVertexMap.containsKey(dataNodeId)) {
+                  if (isDataNodeAvailableForRegionGroup(regionGroupId, dataNodeId)
+                      && tDVertexMap.containsKey(dataNodeId)) {
                     int tDVertex = tDVertexMap.get(dataNodeId);
                     int leaderCount = maxLeaderCounter.merge(dataNodeId, 1, Integer::sum);
                     // Capacity: 1, Cost: 2*x-1 for the x-th edge at the current tDVertex.
@@ -238,6 +221,25 @@ public class CostFlowSelectionLeaderBalancer extends AbstractLeaderBalancer {
                     addAdjacentEdges(tDVertex, T_VERTEX, 1, 2 * leaderCount - 1);
                   }
                 }));
+  }
+
+  /** Add candidate edges in member order, preserving equal-cost tie breaking. */
+  private void constructLeaderEdges(String database, TConsensusGroupId regionGroupId, int rVertex) {
+    regionLocationMap
+        .get(regionGroupId)
+        .forEach(
+            dataNodeId -> {
+              if (isDataNodeAvailableForRegionGroup(regionGroupId, dataNodeId)
+                  && isRegionAvailable(regionGroupId, dataNodeId)) {
+                int sDVertex = sDVertexMap.get(database).get(dataNodeId);
+                // Keeping the current leader costs 0; moving it costs 1.
+                int cost =
+                    Objects.equals(regionLeaderMap.getOrDefault(regionGroupId, -1), dataNodeId)
+                        ? 0
+                        : 1;
+                addAdjacentEdges(rVertex, sDVertex, 1, cost);
+              }
+            });
   }
 
   private void addAdjacentEdges(int fromVertex, int destVertex, int capacity, int cost) {

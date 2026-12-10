@@ -36,9 +36,11 @@ import org.apache.tsfile.external.commons.lang3.StringUtils;
 import org.apache.tsfile.read.common.Field;
 import org.apache.tsfile.read.common.RowRecord;
 
-import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -192,10 +194,11 @@ public class ExportSchemaTable extends AbstractExportSchema {
   }
 
   @Override
-  protected void exportSchemaToSqlFile() {
-    File file = new File(targetDirectory);
-    if (!file.isDirectory()) {
-      file.mkdir();
+  protected void exportSchemaToSqlFile() throws IOException {
+    Path target = Path.of(targetDirectory);
+    // Older JDK 17 releases reject an existing directory symlink in createDirectories.
+    if (!Files.isDirectory(target)) {
+      Files.createDirectories(target);
     }
     String fileName = targetDirectory + targetFile + "_" + database + ".sql";
     final Iterator<String> iterator = tableCommentList.keySet().iterator();
@@ -211,7 +214,7 @@ public class ExportSchemaTable extends AbstractExportSchema {
                     escapeSqlIdentifer(database),
                     escapeSqlIdentifer(tableName)));
         exportSchemaByShowCreate(sessionDataSet, fileName, tableName);
-      } catch (IoTDBConnectionException | StatementExecutionException | IOException e) {
+      } catch (IoTDBConnectionException | StatementExecutionException e) {
         ioTPrinter.println(Constants.COLUMN_SQL_MEET_ERROR_MSG + e.getMessage());
       } finally {
         if (ObjectUtils.isNotEmpty(sessionDataSet)) {
@@ -231,7 +234,7 @@ public class ExportSchemaTable extends AbstractExportSchema {
     String dropSql =
         String.format(Constants.DROP_TABLE_IF_EXIST, escapeSqlIdentifer(tableName)) + ";\n";
     StringBuilder sb = new StringBuilder(dropSql);
-    try (FileWriter writer = new FileWriter(fileName, true)) {
+    try (FileWriter writer = new FileWriter(fileName, StandardCharsets.UTF_8, true)) {
       while (sessionDataSet.hasNext()) {
         RowRecord rowRecord = sessionDataSet.next();
         String res = rowRecord.getField(1).getStringValue();
@@ -249,7 +252,7 @@ public class ExportSchemaTable extends AbstractExportSchema {
     String dropSql = "DROP TABLE IF EXISTS " + tableName + ";\n";
     StringBuilder sb = new StringBuilder(dropSql);
     sb.append("CREATE TABLE " + tableName + "(\n");
-    try (FileWriter writer = new FileWriter(fileName, true)) {
+    try (FileWriter writer = new FileWriter(fileName, StandardCharsets.UTF_8, true)) {
       boolean hasNext = sessionDataSet.hasNext();
       while (hasNext) {
         RowRecord rowRecord = sessionDataSet.next();
@@ -285,7 +288,7 @@ public class ExportSchemaTable extends AbstractExportSchema {
     String dropSql = "DROP TABLE IF EXISTS " + tableName + ";\n";
     StringBuilder sb = new StringBuilder(dropSql);
     sb.append("CREATE TABLE " + tableName + "(\n");
-    try (FileWriter writer = new FileWriter(fileName, true)) {
+    try (FileWriter writer = new FileWriter(fileName, StandardCharsets.UTF_8, true)) {
       boolean hasNext = sessionDataSet.hasNext();
       while (hasNext) {
         RowRecord rowRecord = sessionDataSet.next();

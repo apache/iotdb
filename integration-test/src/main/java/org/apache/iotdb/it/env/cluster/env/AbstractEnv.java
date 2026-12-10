@@ -96,7 +96,7 @@ import static org.apache.iotdb.jdbc.Config.VERSION;
 
 public abstract class AbstractEnv implements BaseEnv {
   private static final Logger logger = IoTDBTestLogger.logger;
-  private static final int DEFAULT_CLUSTER_READY_RETRY_COUNT = 30;
+  private static final int DEFAULT_CLUSTER_READY_RETRY_COUNT = 60;
   // Shutdown hooks may wait for Pipe events, progress persistence, and Ratis snapshots.
   private static final int DATA_NODE_SHUTDOWN_TIMEOUT_SECONDS = 60;
   private static final long READINESS_RETRY_INTERVAL_NANOS = TimeUnit.MILLISECONDS.toNanos(100);

@@ -52,8 +52,13 @@ public class AlignedWritableMemChunkGroup implements IWritableMemChunkGroup {
 
   public AlignedWritableMemChunkGroup(
       List<IMeasurementSchema> schemaList, EncryptParameter encryptParameter) {
+    this(schemaList, encryptParameter, null);
+  }
+
+  public AlignedWritableMemChunkGroup(
+      List<IMeasurementSchema> schemaList, EncryptParameter encryptParameter, String dataRegionId) {
     this.encryptParameter = encryptParameter;
-    memChunk = new AlignedWritableMemChunk(schemaList, encryptParameter);
+    memChunk = new AlignedWritableMemChunk(schemaList, encryptParameter, dataRegionId);
   }
 
   @TestOnly
@@ -81,6 +86,11 @@ public class AlignedWritableMemChunkGroup implements IWritableMemChunkGroup {
   @Override
   public void release() {
     memChunk.release();
+  }
+
+  @Override
+  public Set<String> getMeasurements() {
+    return memChunk.getAllMeasurements();
   }
 
   @Override

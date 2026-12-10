@@ -85,9 +85,9 @@ torch = [
     { version = "==2.14.1+cu126", markers = "platform_system == 'Linux'", source = "pytorch-cu126" },
 ]
 torchmetrics = "^1.8.0"
-transformers = "==4.56.2"
+transformers = "==5.10.1"
 tokenizers = ">=0.22.0,<=0.23.0"
-huggingface_hub = "^0.34.4"
+huggingface_hub = "^1.5.0"
 safetensors = "^0.6.2"
 einops = "^0.8.1"
 
@@ -112,14 +112,15 @@ tzlocal = "^5.3.1"
 
 # ---- HF acceleration ----
 hf_xet = ">=1.1.9"
+filelock = ">=4.3.0,<5.0.0"
 
 # ---- Tooling ----
 pyinstaller = "==6.22.3"
 black = ">=26.3.1"
 isort = "6.0.1"
 setuptools = "==84.2.1"
-joblib = ">=1.4.2"
-urllib3 = "2.6.3"
+joblib = ">=1.5.0"
+urllib3 = "2.8.0"
 jaxtyping = ">=0.2.24"
 rotary-embedding-torch = ">=0.8.0"
 
