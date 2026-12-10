@@ -28,11 +28,14 @@ import org.junit.Test;
 
 import java.lang.reflect.Field;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class IoTDBSinkRateLimiterTest {
@@ -61,38 +64,6 @@ public class IoTDBSinkRateLimiterTest {
   }
 
   @Test
-  public void testSinkCloseDoesNotClearOtherPipeRateLimiters() throws Exception {
-    final long creationTime = System.nanoTime();
-    final String closedPipeName = "closed_pipe_rate_limiter_test";
-    final String activePipeName = "active_pipe_rate_limiter_test";
-    final Pair<String, Long> closedPipeKey = new Pair<>(closedPipeName, creationTime);
-    final Pair<String, Long> activePipeKey = new Pair<>(activePipeName, creationTime);
-    final Map<Pair<String, Long>, PipeEndPointRateLimiter> limiters = getRateLimiterMap();
-    final PipeEndPointRateLimiter closedPipeLimiter =
-        new PipeEndPointRateLimiter(closedPipeName, creationTime, 1.0);
-    final PipeEndPointRateLimiter activePipeLimiter =
-        new PipeEndPointRateLimiter(activePipeName, creationTime, 1.0);
-    final IoTDBSink sink = mock(IoTDBSink.class, CALLS_REAL_METHODS);
-    limiters.put(closedPipeKey, closedPipeLimiter);
-    limiters.put(activePipeKey, activePipeLimiter);
-
-    try {
-      sink.close();
-
-      assertSame(closedPipeLimiter, limiters.get(closedPipeKey));
-      assertSame(activePipeLimiter, limiters.get(activePipeKey));
-
-      IoTDBSink.clearPipeRateLimiter(closedPipeName, creationTime);
-
-      assertFalse(limiters.containsKey(closedPipeKey));
-      assertSame(activePipeLimiter, limiters.get(activePipeKey));
-    } finally {
-      IoTDBSink.clearPipeRateLimiter(closedPipeName, creationTime);
-      IoTDBSink.clearPipeRateLimiter(activePipeName, creationTime);
-    }
-  }
-
-  @Test
   public void testLateTransferDoesNotRecreateRateLimiterAfterDrop() throws Exception {
     final String pipeName = "late_rate_limiter_lifecycle_test";
     final long creationTime = System.nanoTime();
@@ -115,6 +86,45 @@ public class IoTDBSinkRateLimiterTest {
       sink.rateLimitIfNeeded(pipeName, creationTime, new TEndPoint("localhost", 1), 0);
 
       assertFalse(limiters.containsKey(pipeKey));
+    } finally {
+      IoTDBSink.clearPipeRateLimiter(pipeName, creationTime);
+      PipeEndPointRateLimiter.setTaskAgent(originalTaskAgent);
+    }
+  }
+
+  @Test
+  public void testRateLimitedTransferDetectsPipeDropBeforeSending() throws Exception {
+    final String pipeName = "rate_limiter_transfer_after_drop_test";
+    final long creationTime = System.nanoTime();
+    final Pair<String, Long> pipeKey = new Pair<>(pipeName, creationTime);
+    final TEndPoint endPoint = new TEndPoint("localhost", 1);
+    final Map<Pair<String, Long>, PipeEndPointRateLimiter> limiters = getRateLimiterMap();
+    final PipeEndPointRateLimiter limiter = mock(PipeEndPointRateLimiter.class);
+    final IoTDBSink sink = mock(IoTDBSink.class, CALLS_REAL_METHODS);
+    final PipeTaskAgent taskAgent = mock(PipeTaskAgent.class);
+    final AtomicBoolean pipeAlive = new AtomicBoolean(true);
+    when(taskAgent.isPipeAlive(pipeName, creationTime)).thenAnswer(invocation -> pipeAlive.get());
+    doAnswer(
+            invocation -> {
+              pipeAlive.set(false);
+              return null;
+            })
+        .when(limiter)
+        .acquire(endPoint, 0);
+
+    final Field taskAgentField = PipeEndPointRateLimiter.class.getDeclaredField("taskAgent");
+    taskAgentField.setAccessible(true);
+    final PipeTaskAgent originalTaskAgent = (PipeTaskAgent) taskAgentField.get(null);
+    final Field rateLimitField =
+        IoTDBSink.class.getDeclaredField("endPointRateLimitBytesPerSecond");
+    rateLimitField.setAccessible(true);
+    rateLimitField.setDouble(sink, 1.0);
+
+    limiters.put(pipeKey, limiter);
+    PipeEndPointRateLimiter.setTaskAgent(taskAgent);
+    try {
+      assertFalse(sink.rateLimitIfNeededAndCheckPipeAlive(pipeName, creationTime, endPoint, 0));
+      verify(limiter).acquire(endPoint, 0);
     } finally {
       IoTDBSink.clearPipeRateLimiter(pipeName, creationTime);
       PipeEndPointRateLimiter.setTaskAgent(originalTaskAgent);

@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.pipe.agent.task.progress.CommitterKey;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient;
+import org.apache.iotdb.commons.pipe.sink.limiter.PipeEndPointRateLimiter;
 import org.apache.iotdb.commons.pipe.sink.limiter.TsFileSendRateLimiter;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferFilePieceReq;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.response.PipeTransferFilePieceResp;
@@ -252,11 +253,13 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
           compressIfNeeded(
               PipeTransferPlanNodeReq.toTPipeTransferReq(
                   pipeDeleteDataNodeEvent.getDeleteDataNode()));
-      rateLimitIfNeeded(
+      if (!rateLimitIfNeededAndCheckPipeAlive(
           pipeDeleteDataNodeEvent.getPipeName(),
           pipeDeleteDataNodeEvent.getCreationTime(),
           clientAndStatus.getLeft().getEndPoint(),
-          req.getBody().length);
+          req.getBody().length)) {
+        return;
+      }
       resp = clientAndStatus.getLeft().pipeTransfer(req);
     } catch (final Exception e) {
       clientAndStatus.setRight(false);
@@ -326,11 +329,13 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
 
       for (final Map.Entry<Pair<String, Long>, Long> entry :
           batchToTransfer.getPipe2BytesAccumulated().entrySet()) {
-        rateLimitIfNeeded(
+        if (!rateLimitIfNeededAndCheckPipeAlive(
             entry.getKey().getLeft(),
             entry.getKey().getRight(),
             clientAndStatus.getLeft().getEndPoint(),
-            (long) (entry.getValue() * compressionRatio));
+            (long) (entry.getValue() * compressionRatio))) {
+          return;
+        }
       }
 
       resp = clientAndStatus.getLeft().pipeTransfer(req);
@@ -425,11 +430,13 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
                   pipeInsertNodeTabletInsertionEvent.isTableModelEvent()
                       ? pipeInsertNodeTabletInsertionEvent.getTableModelDatabaseName()
                       : pipeInsertNodeTabletInsertionEvent.getTreeModelDatabaseName()));
-      rateLimitIfNeeded(
+      if (!rateLimitIfNeededAndCheckPipeAlive(
           pipeInsertNodeTabletInsertionEvent.getPipeName(),
           pipeInsertNodeTabletInsertionEvent.getCreationTime(),
           clientAndStatus.getLeft().getEndPoint(),
-          req.getBody().length);
+          req.getBody().length)) {
+        return;
+      }
       resp = clientAndStatus.getLeft().pipeTransfer(req);
     } catch (final Exception e) {
       if (clientAndStatus != null) {
@@ -497,11 +504,13 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
                   pipeRawTabletInsertionEvent.isTableModelEvent()
                       ? pipeRawTabletInsertionEvent.getTableModelDatabaseName()
                       : pipeRawTabletInsertionEvent.getTreeModelDatabaseName()));
-      rateLimitIfNeeded(
+      if (!rateLimitIfNeededAndCheckPipeAlive(
           pipeRawTabletInsertionEvent.getPipeName(),
           pipeRawTabletInsertionEvent.getCreationTime(),
           clientAndStatus.getLeft().getEndPoint(),
-          req.getBody().length);
+          req.getBody().length)) {
+        return;
+      }
       resp = clientAndStatus.getLeft().pipeTransfer(req);
     } catch (final Exception e) {
       clientAndStatus.setRight(false);
@@ -582,7 +591,13 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
     // 1. Transfer tsFile, and mod file if exists and receiver's version >= 2
     if (Objects.nonNull(modFile) && clientManager.supportModsIfIsDataNodeReceiver()) {
       transferFilePieces(pipeName2WeightMap, modFile, clientAndStatus, true);
+      if (!arePipeGenerationsAlive(pipeName2WeightMap)) {
+        return;
+      }
       transferFilePieces(pipeName2WeightMap, tsFile, clientAndStatus, true);
+      if (!arePipeGenerationsAlive(pipeName2WeightMap)) {
+        return;
+      }
 
       // 2. Transfer file seal signal with mod, which means the file is transferred completely
       try {
@@ -597,13 +612,10 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
                         shouldWaitForSchemaBeforeLoad)
                     .setConversionTaskInfo(conversionTaskId, shouldAsyncLoadTsFileOnTypeMismatch));
 
-        pipeName2WeightMap.forEach(
-            (pipePair, weight) ->
-                rateLimitIfNeeded(
-                    pipePair.getLeft(),
-                    pipePair.getRight(),
-                    clientAndStatus.getLeft().getEndPoint(),
-                    (long) (req.getBody().length * weight)));
+        if (!rateLimitAndCheckPipeGenerations(
+            pipeName2WeightMap, clientAndStatus.getLeft().getEndPoint(), req.getBody().length)) {
+          return;
+        }
 
         resp = clientAndStatus.getLeft().pipeTransfer(req);
       } catch (final Exception e) {
@@ -619,6 +631,9 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
       }
     } else {
       transferFilePieces(pipeName2WeightMap, tsFile, clientAndStatus, false);
+      if (!arePipeGenerationsAlive(pipeName2WeightMap)) {
+        return;
+      }
 
       // 2. Transfer file seal signal without mod, which means the file is transferred completely
       try {
@@ -631,13 +646,10 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
                         shouldWaitForSchemaBeforeLoad)
                     .setConversionTaskInfo(conversionTaskId, shouldAsyncLoadTsFileOnTypeMismatch));
 
-        pipeName2WeightMap.forEach(
-            (pipePair, weight) ->
-                rateLimitIfNeeded(
-                    pipePair.getLeft(),
-                    pipePair.getRight(),
-                    clientAndStatus.getLeft().getEndPoint(),
-                    (long) (req.getBody().length * weight)));
+        if (!rateLimitAndCheckPipeGenerations(
+            pipeName2WeightMap, clientAndStatus.getLeft().getEndPoint(), req.getBody().length)) {
+          return;
+        }
 
         resp = clientAndStatus.getLeft().pipeTransfer(req);
       } catch (final Exception e) {
@@ -689,7 +701,10 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
       long position = 0;
       int readLength;
       while ((readLength = readNextFilePiece(reader, readBuffer)) != -1) {
-        position =
+        if (!arePipeGenerationsAlive(pipe2WeightMap)) {
+          return;
+        }
+        final long nextPosition =
             transferFilePiece(
                 pipe2WeightMap,
                 file,
@@ -699,6 +714,10 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
                 position,
                 readLength,
                 reader);
+        if (nextPosition < 0) {
+          return;
+        }
+        position = nextPosition;
       }
     }
   }
@@ -725,6 +744,9 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
     final byte[] payLoad = buildFilePiecePayload(readBuffer, readLength);
     final PipeTransferFilePieceResp resp =
         doTransferFilePiece(pipe2WeightMap, file, clientAndStatus, isMultiFile, payLoad, position);
+    if (resp == null) {
+      return -1;
+    }
     return handleTransferFilePieceResp(file, clientAndStatus, reader, position + readLength, resp);
   }
 
@@ -748,13 +770,10 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
               isMultiFile
                   ? getTransferMultiFilePieceReq(file.getName(), position, payLoad)
                   : getTransferSingleFilePieceReq(file.getName(), position, payLoad));
-      pipe2WeightMap.forEach(
-          (namePair, weight) ->
-              rateLimitIfNeeded(
-                  namePair.getLeft(),
-                  namePair.getRight(),
-                  clientAndStatus.getLeft().getEndPoint(),
-                  (long) (req.getBody().length * weight)));
+      if (!rateLimitAndCheckPipeGenerations(
+          pipe2WeightMap, clientAndStatus.getLeft().getEndPoint(), req.getBody().length)) {
+        return null;
+      }
       return PipeTransferFilePieceResp.fromTPipeTransferResp(
           clientAndStatus.getLeft().pipeTransfer(req));
     } catch (final Exception e) {
@@ -767,6 +786,32 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
               e.getMessage()),
           e);
     }
+  }
+
+  private boolean rateLimitAndCheckPipeGenerations(
+      final Map<Pair<String, Long>, Double> pipeName2WeightMap,
+      final TEndPoint endPoint,
+      final long bytesLength) {
+    for (final Map.Entry<Pair<String, Long>, Double> entry : pipeName2WeightMap.entrySet()) {
+      if (!rateLimitIfNeededAndCheckPipeAlive(
+          entry.getKey().getLeft(),
+          entry.getKey().getRight(),
+          endPoint,
+          (long) (bytesLength * entry.getValue()))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private boolean arePipeGenerationsAlive(final Map<Pair<String, Long>, ?> pipeName2InfoMap) {
+    for (final Pair<String, Long> pipeNameAndCreationTime : pipeName2InfoMap.keySet()) {
+      if (!PipeEndPointRateLimiter.isPipeAlive(
+          pipeNameAndCreationTime.getLeft(), pipeNameAndCreationTime.getRight())) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private long handleTransferFilePieceResp(

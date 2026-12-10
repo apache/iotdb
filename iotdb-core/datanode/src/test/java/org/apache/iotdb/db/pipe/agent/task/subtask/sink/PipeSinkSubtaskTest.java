@@ -56,6 +56,7 @@ import org.mockito.Mockito;
 
 import java.io.IOException;
 import java.net.SocketException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
@@ -117,6 +118,87 @@ public class PipeSinkSubtaskTest {
     Assert.assertTrue(cleanupTasksFinished.await(30, TimeUnit.SECONDS));
     Assert.assertTrue(queuedCleanupTaskFinished.await(30, TimeUnit.SECONDS));
     Assert.assertNotSame(submittingThread, cleanupThread.get());
+  }
+
+  @Test
+  public void testDeferredCloseDoesNotBlockCleanupPoolOnOperationLocks() throws Exception {
+    final int subtaskCount = PipeSinkSubtask.MAX_CLEANUP_THREAD_COUNT;
+    final CountDownLatch transfersStarted = new CountDownLatch(subtaskCount);
+    final CountDownLatch releaseTransfers = new CountDownLatch(1);
+    final CountDownLatch connectorsClosed = new CountDownLatch(subtaskCount);
+    final CountDownLatch cleanupTaskFinished = new CountDownLatch(1);
+    final List<PipeSinkSubtask> subtasks = new ArrayList<>(subtaskCount);
+    final List<Thread> transferThreads = new ArrayList<>(subtaskCount);
+    final List<FutureTask<Boolean>> transferTasks = new ArrayList<>(subtaskCount);
+
+    for (int i = 0; i < subtaskCount; i++) {
+      final Event event = mock(Event.class);
+      final UnboundedBlockingPendingQueue<Event> pendingQueue =
+          mock(UnboundedBlockingPendingQueue.class);
+      when(pendingQueue.waitedPoll()).thenReturn(event);
+
+      final PipeConnector connector = mock(PipeConnector.class);
+      doAnswer(
+              invocation -> {
+                transfersStarted.countDown();
+                Assert.assertTrue(releaseTransfers.await(30, TimeUnit.SECONDS));
+                return null;
+              })
+          .when(connector)
+          .transfer(event);
+      doAnswer(
+              invocation -> {
+                connectorsClosed.countDown();
+                return null;
+              })
+          .when(connector)
+          .close();
+
+      final PipeSinkSubtask subtask =
+          new PipeSinkSubtask(
+              "PipeSinkSubtaskTest",
+              "PipeSinkSubtaskTest_" + i,
+              System.nanoTime(),
+              "data_test",
+              i,
+              pendingQueue,
+              connector);
+      final FutureTask<Boolean> transferTask = new FutureTask<>(subtask::executeOnce);
+      final Thread transferThread = new Thread(transferTask);
+      transferThread.setDaemon(true);
+      subtasks.add(subtask);
+      transferTasks.add(transferTask);
+      transferThreads.add(transferThread);
+    }
+
+    try {
+      for (final Thread transferThread : transferThreads) {
+        transferThread.start();
+      }
+      Assert.assertTrue(transfersStarted.await(30, TimeUnit.SECONDS));
+
+      for (final PipeSinkSubtask subtask : subtasks) {
+        subtask.close();
+      }
+
+      PipeSinkSubtask.executeCleanupTask(cleanupTaskFinished::countDown);
+      Assert.assertTrue(cleanupTaskFinished.await(5, TimeUnit.SECONDS));
+
+      releaseTransfers.countDown();
+      for (final FutureTask<Boolean> transferTask : transferTasks) {
+        Assert.assertTrue(transferTask.get(30, TimeUnit.SECONDS));
+      }
+      Assert.assertTrue(connectorsClosed.await(30, TimeUnit.SECONDS));
+    } finally {
+      releaseTransfers.countDown();
+      for (final PipeSinkSubtask subtask : subtasks) {
+        subtask.close();
+      }
+      for (final Thread transferThread : transferThreads) {
+        transferThread.join(30_000);
+      }
+      Assert.assertTrue(connectorsClosed.await(30, TimeUnit.SECONDS));
+    }
   }
 
   @Test

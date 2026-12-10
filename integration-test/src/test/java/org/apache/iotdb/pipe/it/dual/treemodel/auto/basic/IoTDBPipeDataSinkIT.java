@@ -240,7 +240,14 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
 
   @Test
   public void testDropPipeWithGloballyRateLimitedSinkAndRecreate() throws Exception {
-    final String pipeName = "rateLimitedDropPipe" + testId;
+    testDropPipeWithGloballyRateLimitedSinkAndRecreate("rateLimitedDropPipe", "iotdb-thrift-sink");
+    testDropPipeWithGloballyRateLimitedSinkAndRecreate(
+        "rateLimitedSyncDropPipe", "iotdb-thrift-sync-sink");
+  }
+
+  private void testDropPipeWithGloballyRateLimitedSinkAndRecreate(
+      final String pipeNamePrefix, final String sinkName) throws Exception {
+    final String pipeName = pipeNamePrefix + testId;
     final String database = "root." + pipeName;
     final Map<Path, byte[]> originalConfigFiles = readSenderConfigFiles();
     boolean rateLimitSet = false;
@@ -255,7 +262,7 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
                   + database
                   + ".device.value with datatype=INT32, encoding=PLAIN"),
           null);
-      TestUtils.executeNonQuery(senderEnv, createRateLimitedPipeSql(pipeName, database));
+      TestUtils.executeNonQuery(senderEnv, createRateLimitedPipeSql(pipeName, database, sinkName));
 
       final String query = "select value from " + database + ".device";
       final String header = "Time," + database + ".device.value,";
@@ -324,7 +331,7 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
       loadSenderConfiguration();
       rateLimitSet = false;
 
-      TestUtils.executeNonQuery(senderEnv, createRateLimitedPipeSql(pipeName, database));
+      TestUtils.executeNonQuery(senderEnv, createRateLimitedPipeSql(pipeName, database, sinkName));
 
       final List<String> recoveryInserts = new ArrayList<>();
       final Set<String> expectedRows = new HashSet<>(rowsBeforeDrop);
@@ -951,13 +958,17 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
     }
   }
 
-  private String createRateLimitedPipeSql(final String pipeName, final String database) {
+  private String createRateLimitedPipeSql(
+      final String pipeName, final String database, final String sinkName) {
     return String.format(
         "create pipe %s with source ('source.history.enable'='false',"
             + "'source.realtime.enable'='true','source.realtime.mode'='forced-log',"
-            + "'inclusion'='data','path'='%s.**') with sink ('sink'='iotdb-thrift-sink',"
+            + "'inclusion'='data','path'='%s.**') with sink ('sink'='%s',"
             + "'sink.batch.enable'='false','sink.format'='tablet','sink.node-urls'='%s')",
-        pipeName, database, receiverEnv.getDataNodeWrapperList().get(0).getIpAndPortString());
+        pipeName,
+        database,
+        sinkName,
+        receiverEnv.getDataNodeWrapperList().get(0).getIpAndPortString());
   }
 
   private String isolateDatabasePaths(final String value) {
