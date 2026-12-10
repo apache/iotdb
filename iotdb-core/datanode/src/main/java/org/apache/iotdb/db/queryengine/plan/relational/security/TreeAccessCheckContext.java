@@ -19,9 +19,9 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.security;
 
-import org.apache.iotdb.commons.audit.AuditEventType;
 import org.apache.iotdb.commons.audit.AuditLogOperation;
 import org.apache.iotdb.commons.audit.IAuditEntity;
+import org.apache.iotdb.commons.audit.IAuditEventType;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 
 import java.util.Collections;
@@ -65,7 +65,7 @@ public class TreeAccessCheckContext implements IAuditEntity {
     return this;
   }
 
-  private AuditEventType auditEventType;
+  private IAuditEventType auditEventType;
   private AuditLogOperation auditLogOperation;
   private List<PrivilegeType> privilegeTypeList;
   private boolean result;
@@ -73,12 +73,12 @@ public class TreeAccessCheckContext implements IAuditEntity {
   private String sqlString;
 
   @Override
-  public AuditEventType getAuditEventType() {
+  public IAuditEventType getAuditEventType() {
     return auditEventType;
   }
 
   @Override
-  public IAuditEntity setAuditEventType(AuditEventType auditEventType) {
+  public IAuditEntity setAuditEventType(IAuditEventType auditEventType) {
     this.auditEventType = auditEventType;
     return this;
   }

@@ -68,7 +68,7 @@ public class UserEntity implements IAuditEntity {
     return Objects.hash(userId, username, cliHostname);
   }
 
-  private AuditEventType auditEventType;
+  private IAuditEventType auditEventType;
   private AuditLogOperation auditLogOperation;
   private List<PrivilegeType> privilegeTypeList;
   private boolean result;
@@ -76,12 +76,12 @@ public class UserEntity implements IAuditEntity {
   private String sqlString;
 
   @Override
-  public AuditEventType getAuditEventType() {
+  public IAuditEventType getAuditEventType() {
     return auditEventType;
   }
 
   @Override
-  public IAuditEntity setAuditEventType(AuditEventType auditEventType) {
+  public IAuditEntity setAuditEventType(IAuditEventType auditEventType) {
     this.auditEventType = auditEventType;
     return this;
   }

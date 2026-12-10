@@ -19,7 +19,7 @@
 
 package org.apache.iotdb.commons.audit;
 
-public enum AuditEventType {
+public enum AuditEventType implements IAuditEventType {
   CHANGE_AUDIT_OPTION,
   AUDIT_STORAGE_FULL,
   GENERATE_KEY,
@@ -54,5 +54,29 @@ public enum AuditEventType {
   @Override
   public String toString() {
     return name();
+  }
+
+  @Override
+  public String getName() {
+    return name();
+  }
+
+  /**
+   * Resolves the event type name carried by an audit log record or an audit RPC request back to an
+   * event type instance. A built-in name resolves to the corresponding enum constant. Any other
+   * non-empty name resolves to an event type that preserves the name as-is, so that
+   * extension-defined event types and event types written by a newer version are recorded
+   * faithfully instead of being rejected.
+   */
+  public static IAuditEventType resolve(String eventTypeName) {
+    if (eventTypeName == null || eventTypeName.isEmpty()) {
+      return null;
+    }
+    for (AuditEventType eventType : values()) {
+      if (eventType.name().equals(eventTypeName)) {
+        return eventType;
+      }
+    }
+    return () -> eventTypeName;
   }
 }

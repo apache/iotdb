@@ -29,7 +29,7 @@ public class AuditLogFields implements IAuditEntity {
   private final long userId;
   private final String username;
   private final String cliHostname;
-  private final AuditEventType auditType;
+  private final IAuditEventType auditType;
   private final AuditLogOperation operationType;
   private final List<PrivilegeType> privilegeTypes;
   private final boolean result;
@@ -40,7 +40,7 @@ public class AuditLogFields implements IAuditEntity {
       long userId,
       String username,
       String cliHostname,
-      AuditEventType auditType,
+      IAuditEventType auditType,
       AuditLogOperation operationType,
       List<PrivilegeType> privilegeTypes,
       boolean result,
@@ -61,7 +61,7 @@ public class AuditLogFields implements IAuditEntity {
       long userId,
       String username,
       String cliHostname,
-      AuditEventType auditType,
+      IAuditEventType auditType,
       AuditLogOperation operationType,
       PrivilegeType privilegeType,
       boolean result,
@@ -83,7 +83,7 @@ public class AuditLogFields implements IAuditEntity {
       long userId,
       String username,
       String cliHostname,
-      AuditEventType auditEventType,
+      IAuditEventType auditEventType,
       AuditLogOperation operationType,
       boolean result) {
     this(
@@ -111,7 +111,7 @@ public class AuditLogFields implements IAuditEntity {
   }
 
   @Override
-  public AuditEventType getAuditEventType() {
+  public IAuditEventType getAuditEventType() {
     return auditType;
   }
 
@@ -146,7 +146,7 @@ public class AuditLogFields implements IAuditEntity {
   }
 
   @Override
-  public IAuditEntity setAuditEventType(AuditEventType auditEventType) {
+  public IAuditEntity setAuditEventType(IAuditEventType auditEventType) {
     throw new UnsupportedOperationException();
   }
 

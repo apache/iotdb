@@ -31,9 +31,9 @@ public interface IAuditEntity {
 
   String getCliHostname();
 
-  AuditEventType getAuditEventType();
+  IAuditEventType getAuditEventType();
 
-  IAuditEntity setAuditEventType(AuditEventType auditEventType);
+  IAuditEntity setAuditEventType(IAuditEventType auditEventType);
 
   AuditLogOperation getAuditLogOperation();
 
