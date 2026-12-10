@@ -34,6 +34,8 @@ import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParser;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryManager;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileParserType;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.CountingTsFileInput;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 import org.apache.iotdb.db.pipe.metric.overview.PipeTsFileToTabletsMetrics;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
@@ -163,9 +165,9 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
       this.tablePattern = pattern;
 
       this.entity = entity;
-      tsFileSequenceReader =
-          new TsFileSequenceReader(
-              new BufferedTsFileInput(tsFile.toPath(), fileInputBufferSize), true, true, null);
+      tsFileInput =
+          new CountingTsFileInput(new BufferedTsFileInput(tsFile.toPath(), fileInputBufferSize));
+      tsFileSequenceReader = new TsFileSequenceReader(tsFileInput, true, true, null);
     } catch (final Exception e) {
       close();
       throw e;
@@ -252,6 +254,11 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
       return 256 * 1024;
     }
     return Math.max(MIN_FILE_INPUT_BUFFER_SIZE, Math.min(MAX_FILE_INPUT_BUFFER_SIZE, configured));
+  }
+
+  @Override
+  protected TsFileParserType getParserType() {
+    return TsFileParserType.TABLE;
   }
 
   @Override

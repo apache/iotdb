@@ -101,6 +101,15 @@ public class PipeTsFileToTabletsMetricsTest {
     {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_CHUNK_COUNT},
   };
 
+  private static final Object[][] PIPE_METRICS_TYPED = {
+    {MetricType.TIMER, Metric.PIPE_TSFILE_TO_TABLETS_TIME},
+    {MetricType.RATE, Metric.PIPE_TSFILE_TO_TABLETS_RATE},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_FILE_COUNT},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_BYTES},
+    {MetricType.RATE, Metric.PIPE_TSFILE_PARSE_BYTES_RATE},
+    {MetricType.RATE, Metric.PIPE_TSFILE_TO_TABLETS_ROW_RATE},
+  };
+
   /**
    * The throughput of a parse is the rate of the bytes of the TsFile, of the rows of the tablets
    * and of the tablets themselves, and the cost of one tablet is the timer of the tablets, so that
@@ -340,6 +349,33 @@ public class PipeTsFileToTabletsMetricsTest {
       metrics.register(source);
       metrics.bindTo(metricService);
 
+      for (final String parserType : new String[] {"table", "scan", "query"}) {
+        verify(metricService)
+            .getOrCreateTimer(
+                Metric.PIPE_TSFILE_TO_TABLETS_TIME.toString(),
+                MetricLevel.IMPORTANT,
+                Tag.NAME.toString(),
+                taskId,
+                Tag.TYPE.toString(),
+                parserType);
+        verify(metricService)
+            .getOrCreateCounter(
+                Metric.PIPE_TSFILE_PARSE_BYTES.toString(),
+                MetricLevel.IMPORTANT,
+                Tag.NAME.toString(),
+                taskId,
+                Tag.TYPE.toString(),
+                parserType);
+        verify(metricService)
+            .getOrCreateRate(
+                Metric.PIPE_TSFILE_PARSE_BYTES_RATE.toString(),
+                MetricLevel.IMPORTANT,
+                Tag.NAME.toString(),
+                taskId,
+                Tag.TYPE.toString(),
+                parserType);
+      }
+
       metrics.recordTsFileParseBytes(taskId, 1_000_000L);
       verify(bytesCounter).inc(1_000_000L);
       verify(bytesRate).mark(1_000_000L);
@@ -507,7 +543,7 @@ public class PipeTsFileToTabletsMetricsTest {
       }
 
       assertTrue(rows > 0);
-      verify(bytesCounter).inc(tsFile.length());
+      verify(bytesCounter).inc(anyLong());
       verify(fileCount).inc();
       verify(fileTime).updateNanos(anyLong());
       verify(rowCount).inc(rows);
@@ -558,6 +594,18 @@ public class PipeTsFileToTabletsMetricsTest {
       verify(metricService)
           .remove(
               (MetricType) metric[0], ((Metric) metric[1]).toString(), Tag.NAME.toString(), taskId);
+    }
+    for (final String parserType : new String[] {"table", "scan", "query"}) {
+      for (final Object[] metric : PIPE_METRICS_TYPED) {
+        verify(metricService)
+            .remove(
+                (MetricType) metric[0],
+                ((Metric) metric[1]).toString(),
+                Tag.NAME.toString(),
+                taskId,
+                Tag.TYPE.toString(),
+                parserType);
+      }
     }
   }
 

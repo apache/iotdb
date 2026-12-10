@@ -31,6 +31,7 @@ import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.PipeInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.table.TsFileInsertionEventTableParser;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.CountingTsFileInput;
 import org.apache.iotdb.db.pipe.metric.overview.PipeTsFileToTabletsMetrics;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryBlock;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
@@ -99,6 +100,7 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
   protected final TsFileInsertionEventParserMemoryManager memoryManager;
 
   protected TsFileSequenceReader tsFileSequenceReader;
+  protected CountingTsFileInput tsFileInput;
 
   protected Iterable<TabletInsertionEvent> tabletInsertionIterable;
 
@@ -259,6 +261,14 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
    */
   public abstract Iterable<TabletInsertionEvent> toTabletInsertionEvents();
 
+  /** The bytes that the parser has consumed from the TsFile, including metadata reads. */
+  public long getTsFileBytesRead() {
+    return tsFileInput == null ? 0L : tsFileInput.getBytesRead();
+  }
+
+  /** The parser kind that is put in the {@code type} tag of the parser metrics. */
+  protected abstract TsFileParserType getParserType();
+
   /**
    * Record parse start time when hasNext() is called for the first time and returns true. Should be
    * called in Iterator.hasNext() when it's the first call.
@@ -283,8 +293,13 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
       final long parseEndTimeNano = System.nanoTime();
       final long totalTimeNanos = parseEndTimeNano - parseStartTimeNano;
       final String taskID = pipeName + "_" + creationTime;
-      PipeTsFileToTabletsMetrics.getInstance().recordTsFileToTabletTime(taskID, totalTimeNanos);
-      PipeTsFileToTabletsMetrics.getInstance().recordTsFileParseBytes(taskID, tsFileBytes);
+      final String parserType = getParserType().getMetricTag();
+      final long bytesRead =
+          tsFileInput == null ? tsFileBytes : Math.max(0L, tsFileInput.getBytesRead());
+      PipeTsFileToTabletsMetrics.getInstance()
+          .recordTsFileToTabletTime(taskID, totalTimeNanos, parserType);
+      PipeTsFileToTabletsMetrics.getInstance()
+          .recordTsFileParseBytes(taskID, bytesRead, parserType);
       recordParseMemory(taskID);
       recordParseStructure(taskID);
       parseEndTimeRecorded = true;
@@ -398,7 +413,12 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
       final String taskID = pipeName + "_" + creationTime;
       final long tabletMemorySize = PipeMemoryWeightUtil.calculateTabletSizeInBytes(tablet);
       PipeTsFileToTabletsMetrics.getInstance()
-          .recordTabletGenerated(taskID, tabletMemorySize, tablet.getRowSize(), costTimeInNanos);
+          .recordTabletGenerated(
+              taskID,
+              tabletMemorySize,
+              tablet.getRowSize(),
+              costTimeInNanos,
+              getParserType().getMetricTag());
     } catch (final Exception e) {
       LOGGER.warn(DataNodePipeMessages.FAILED_TO_RECORD_TABLET_METRICS_FOR_PIPE, pipeName, e);
     }

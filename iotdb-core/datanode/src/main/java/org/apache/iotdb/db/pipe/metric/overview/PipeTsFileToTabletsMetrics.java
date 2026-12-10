@@ -22,6 +22,7 @@ package org.apache.iotdb.db.pipe.metric.overview;
 import org.apache.iotdb.commons.service.metric.enums.Metric;
 import org.apache.iotdb.commons.service.metric.enums.Tag;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileParserType;
 import org.apache.iotdb.db.pipe.source.dataregion.IoTDBDataRegionSource;
 import org.apache.iotdb.metrics.AbstractMetricService;
 import org.apache.iotdb.metrics.metricsets.IMetricSet;
@@ -79,6 +80,15 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
   private final Map<String, Gauge> pipeParseMaxSubsetTabletsMap = new ConcurrentHashMap<>();
   private final Map<String, Counter> pipeParsePageCountMap = new ConcurrentHashMap<>();
   private final Map<String, Counter> pipeParseChunkCountMap = new ConcurrentHashMap<>();
+
+  // The same time/throughput metrics split by the parser that produced them. The key is
+  // taskID + "|" + TsFileParserType#getMetricTag().
+  private final Map<String, Timer> pipeTimerTypeMap = new ConcurrentHashMap<>();
+  private final Map<String, Rate> pipeRateTypeMap = new ConcurrentHashMap<>();
+  private final Map<String, Counter> pipeParseFileCountTypeMap = new ConcurrentHashMap<>();
+  private final Map<String, Counter> pipeParseBytesTypeMap = new ConcurrentHashMap<>();
+  private final Map<String, Rate> pipeParseBytesRateTypeMap = new ConcurrentHashMap<>();
+  private final Map<String, Rate> pipeTabletRowRateTypeMap = new ConcurrentHashMap<>();
 
   //////////////////////////// bindTo & unbindFrom (metric framework) ////////////////////////////
 
@@ -278,6 +288,63 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
             MetricLevel.IMPORTANT,
             Tag.NAME.toString(),
             pipeID));
+    for (final TsFileParserType parserType : TsFileParserType.values()) {
+      final String typeKey = pipeID + "|" + parserType.getMetricTag();
+      pipeTimerTypeMap.putIfAbsent(
+          typeKey,
+          metricService.getOrCreateTimer(
+              Metric.PIPE_TSFILE_TO_TABLETS_TIME.toString(),
+              MetricLevel.IMPORTANT,
+              Tag.NAME.toString(),
+              pipeID,
+              Tag.TYPE.toString(),
+              parserType.getMetricTag()));
+      pipeRateTypeMap.putIfAbsent(
+          typeKey,
+          metricService.getOrCreateRate(
+              Metric.PIPE_TSFILE_TO_TABLETS_RATE.toString(),
+              MetricLevel.IMPORTANT,
+              Tag.NAME.toString(),
+              pipeID,
+              Tag.TYPE.toString(),
+              parserType.getMetricTag()));
+      pipeParseFileCountTypeMap.putIfAbsent(
+          typeKey,
+          metricService.getOrCreateCounter(
+              Metric.PIPE_TSFILE_PARSE_FILE_COUNT.toString(),
+              MetricLevel.IMPORTANT,
+              Tag.NAME.toString(),
+              pipeID,
+              Tag.TYPE.toString(),
+              parserType.getMetricTag()));
+      pipeParseBytesTypeMap.putIfAbsent(
+          typeKey,
+          metricService.getOrCreateCounter(
+              Metric.PIPE_TSFILE_PARSE_BYTES.toString(),
+              MetricLevel.IMPORTANT,
+              Tag.NAME.toString(),
+              pipeID,
+              Tag.TYPE.toString(),
+              parserType.getMetricTag()));
+      pipeParseBytesRateTypeMap.putIfAbsent(
+          typeKey,
+          metricService.getOrCreateRate(
+              Metric.PIPE_TSFILE_PARSE_BYTES_RATE.toString(),
+              MetricLevel.IMPORTANT,
+              Tag.NAME.toString(),
+              pipeID,
+              Tag.TYPE.toString(),
+              parserType.getMetricTag()));
+      pipeTabletRowRateTypeMap.putIfAbsent(
+          typeKey,
+          metricService.getOrCreateRate(
+              Metric.PIPE_TSFILE_TO_TABLETS_ROW_RATE.toString(),
+              MetricLevel.IMPORTANT,
+              Tag.NAME.toString(),
+              pipeID,
+              Tag.TYPE.toString(),
+              parserType.getMetricTag()));
+    }
     final Set<String> exceptionTypes = pipeParseExceptionTypes.get(pipeID);
     if (exceptionTypes != null) {
       for (final String exceptionType : exceptionTypes) {
@@ -436,6 +503,51 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
         Metric.PIPE_TSFILE_PARSE_CHUNK_COUNT.toString(),
         Tag.NAME.toString(),
         pipeID);
+    for (final TsFileParserType parserType : TsFileParserType.values()) {
+      final String parserTypeTag = parserType.getMetricTag();
+      metricService.remove(
+          MetricType.TIMER,
+          Metric.PIPE_TSFILE_TO_TABLETS_TIME.toString(),
+          Tag.NAME.toString(),
+          pipeID,
+          Tag.TYPE.toString(),
+          parserTypeTag);
+      metricService.remove(
+          MetricType.RATE,
+          Metric.PIPE_TSFILE_TO_TABLETS_RATE.toString(),
+          Tag.NAME.toString(),
+          pipeID,
+          Tag.TYPE.toString(),
+          parserTypeTag);
+      metricService.remove(
+          MetricType.COUNTER,
+          Metric.PIPE_TSFILE_PARSE_FILE_COUNT.toString(),
+          Tag.NAME.toString(),
+          pipeID,
+          Tag.TYPE.toString(),
+          parserTypeTag);
+      metricService.remove(
+          MetricType.COUNTER,
+          Metric.PIPE_TSFILE_PARSE_BYTES.toString(),
+          Tag.NAME.toString(),
+          pipeID,
+          Tag.TYPE.toString(),
+          parserTypeTag);
+      metricService.remove(
+          MetricType.RATE,
+          Metric.PIPE_TSFILE_PARSE_BYTES_RATE.toString(),
+          Tag.NAME.toString(),
+          pipeID,
+          Tag.TYPE.toString(),
+          parserTypeTag);
+      metricService.remove(
+          MetricType.RATE,
+          Metric.PIPE_TSFILE_TO_TABLETS_ROW_RATE.toString(),
+          Tag.NAME.toString(),
+          pipeID,
+          Tag.TYPE.toString(),
+          parserTypeTag);
+    }
     if (exceptionTypes != null) {
       for (final String exceptionType : exceptionTypes) {
         metricService.remove(
@@ -481,6 +593,15 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
     pipeParseMaxSubsetTabletsMap.remove(pipeID);
     pipeParsePageCountMap.remove(pipeID);
     pipeParseChunkCountMap.remove(pipeID);
+    for (final TsFileParserType parserType : TsFileParserType.values()) {
+      final String typeKey = pipeID + "|" + parserType.getMetricTag();
+      pipeTimerTypeMap.remove(typeKey);
+      pipeRateTypeMap.remove(typeKey);
+      pipeParseFileCountTypeMap.remove(typeKey);
+      pipeParseBytesTypeMap.remove(typeKey);
+      pipeParseBytesRateTypeMap.remove(typeKey);
+      pipeTabletRowRateTypeMap.remove(typeKey);
+    }
     final Set<String> exceptionTypes = pipeParseExceptionTypes.remove(pipeID);
     if (exceptionTypes != null) {
       for (final String exceptionType : exceptionTypes) {
@@ -527,7 +648,12 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
     rate.mark();
   }
 
-  public void recordTsFileToTabletTime(final String taskID, long costTimeInNanos) {
+  public void recordTsFileToTabletTime(final String taskID, final long costTimeInNanos) {
+    recordTsFileToTabletTime(taskID, costTimeInNanos, null);
+  }
+
+  public void recordTsFileToTabletTime(
+      final String taskID, final long costTimeInNanos, final String parserType) {
     if (Objects.isNull(metricService)) {
       return;
     }
@@ -541,6 +667,21 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
     final Counter fileCount = pipeParseFileCountMap.get(taskID);
     if (fileCount != null) {
       fileCount.inc();
+    }
+    if (parserType != null) {
+      final String typeKey = taskID + "|" + parserType;
+      final Timer typeTimer = pipeTimerTypeMap.get(typeKey);
+      if (typeTimer != null) {
+        typeTimer.updateNanos(costTimeInNanos);
+      }
+      final Counter typeFileCount = pipeParseFileCountTypeMap.get(typeKey);
+      if (typeFileCount != null) {
+        typeFileCount.inc();
+      }
+      final Rate typeRate = pipeRateTypeMap.get(typeKey);
+      if (typeRate != null) {
+        typeRate.mark();
+      }
     }
   }
 
@@ -557,6 +698,15 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
       final long tabletMemorySize,
       final int rowCount,
       final long costTimeInNanos) {
+    recordTabletGenerated(taskID, tabletMemorySize, rowCount, costTimeInNanos, null);
+  }
+
+  public void recordTabletGenerated(
+      final String taskID,
+      final long tabletMemorySize,
+      final int rowCount,
+      final long costTimeInNanos,
+      final String parserType) {
     if (Objects.isNull(metricService)) {
       return;
     }
@@ -584,6 +734,12 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
     final Rate tabletRate = pipeTabletRateMap.get(taskID);
     if (tabletRate != null) {
       tabletRate.mark();
+    }
+    if (parserType != null) {
+      final Rate typeRowRate = pipeTabletRowRateTypeMap.get(taskID + "|" + parserType);
+      if (typeRowRate != null) {
+        typeRowRate.mark(rowCount);
+      }
     }
 
     if (costTimeInNanos >= 0) {
@@ -617,6 +773,11 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
    * byte of TsFile.
    */
   public void recordTsFileParseBytes(final String taskID, final long bytes) {
+    recordTsFileParseBytes(taskID, bytes, null);
+  }
+
+  public void recordTsFileParseBytes(
+      final String taskID, final long bytes, final String parserType) {
     if (Objects.isNull(metricService)) {
       return;
     }
@@ -629,6 +790,17 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
     final Rate bytesRate = pipeParseBytesRateMap.get(taskID);
     if (bytesRate != null) {
       bytesRate.mark(bytes);
+    }
+    if (parserType != null) {
+      final String typeKey = taskID + "|" + parserType;
+      final Counter typeBytesCounter = pipeParseBytesTypeMap.get(typeKey);
+      if (typeBytesCounter != null) {
+        typeBytesCounter.inc(bytes);
+      }
+      final Rate typeBytesRate = pipeParseBytesRateTypeMap.get(typeKey);
+      if (typeBytesRate != null) {
+        typeBytesRate.mark(bytes);
+      }
     }
   }
 

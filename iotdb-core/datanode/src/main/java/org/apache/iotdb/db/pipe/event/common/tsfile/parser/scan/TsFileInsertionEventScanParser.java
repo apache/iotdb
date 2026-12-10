@@ -41,6 +41,8 @@ import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventP
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryManager;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileParseFailureException;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileParserType;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.CountingTsFileInput;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.ChunkDirectTabletReader;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.SeriesChunkDirectTabletReader;
@@ -325,16 +327,20 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
   private TsFileSequenceReader createTsFileSequenceReader(
       final File tsFile, final boolean hasModifications) throws IOException {
-    if (hasModifications) {
-      return new TsFileSequenceReader(tsFile.getAbsolutePath(), true, true);
+    if (!hasModifications) {
+      allocatedMemoryBlockForTsFileInput =
+          allocateTabletMemory(
+              TsFileInsertionEventScanParser.class.getSimpleName() + "#tsFileInput",
+              fileInputBufferSize);
     }
+    tsFileInput =
+        new CountingTsFileInput(new BufferedTsFileInput(tsFile.toPath(), fileInputBufferSize));
+    return new TsFileSequenceReader(tsFileInput, hasModifications, hasModifications, null);
+  }
 
-    allocatedMemoryBlockForTsFileInput =
-        allocateTabletMemory(
-            TsFileInsertionEventScanParser.class.getSimpleName() + "#tsFileInput",
-            fileInputBufferSize);
-    return new TsFileSequenceReader(
-        new BufferedTsFileInput(tsFile.toPath(), fileInputBufferSize), false, false, null);
+  @Override
+  protected TsFileParserType getParserType() {
+    return TsFileParserType.SCAN;
   }
 
   @Override
