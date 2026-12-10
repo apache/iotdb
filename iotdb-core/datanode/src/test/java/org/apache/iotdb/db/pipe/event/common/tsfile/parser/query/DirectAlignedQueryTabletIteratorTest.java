@@ -137,30 +137,34 @@ public class DirectAlignedQueryTabletIteratorTest {
   }
 
   @Test
-  public void testDirectNonalignedMergesSeries() throws Exception {
+  public void testDirectNonalignedWritesOneTabletPerSeries() throws Exception {
     final File file =
         new File(
             Files.createTempDirectory("direct-nonaligned-query").toFile(), "nonaligned.tsfile");
     writeNonalignedFile(file);
 
-    final Map<Long, Map<String, String>> rows = readNonaligned(file);
-    Assert.assertEquals(41, rows.size());
+    final Map<String, Map<Long, String>> rows = readNonaligned(file);
+    Assert.assertEquals(3, rows.size());
     for (int timestamp = 10; timestamp <= 50; ++timestamp) {
-      final Map<String, String> values = rows.get((long) timestamp);
-      Assert.assertNotNull("missing timestamp " + timestamp, values);
-      Assert.assertEquals(String.valueOf(timestamp), values.get("s0"));
-      Assert.assertEquals(
-          timestamp % 2 == 0 ? String.valueOf(timestamp * 0.5D) : null, values.get("s1"));
-      Assert.assertEquals(timestamp % 3 == 0 ? "v" + (timestamp % 4) : null, values.get("s2"));
+      Assert.assertEquals(String.valueOf(timestamp), rows.get("s0").get((long) timestamp));
+      if (timestamp % 2 == 0) {
+        Assert.assertEquals(String.valueOf(timestamp * 0.5D), rows.get("s1").get((long) timestamp));
+      }
+      if (timestamp % 3 == 0) {
+        Assert.assertEquals("v" + (timestamp % 4), rows.get("s2").get((long) timestamp));
+      }
     }
+    Assert.assertEquals(41, rows.get("s0").size());
+    Assert.assertEquals(21, rows.get("s1").size());
+    Assert.assertEquals(13, rows.get("s2").size());
   }
 
-  private static Map<Long, Map<String, String>> readNonaligned(final File file) throws Exception {
+  private static Map<String, Map<Long, String>> readNonaligned(final File file) throws Exception {
     final Map<IDeviceID, Boolean> aligned = new LinkedHashMap<>();
     aligned.put(DEVICE, false);
     final Map<IDeviceID, List<String>> measurements = new LinkedHashMap<>();
     measurements.put(DEVICE, Arrays.asList("s0", "s1", "s2"));
-    final Map<Long, Map<String, String>> rows = new LinkedHashMap<>();
+    final Map<String, Map<Long, String>> rows = new LinkedHashMap<>();
     try (final TsFileInsertionEventQueryParser parser =
         new TsFileInsertionEventQueryParser(
             null,
@@ -178,14 +182,14 @@ public class DirectAlignedQueryTabletIteratorTest {
             false)) {
       for (final TabletInsertionEvent event : parser.toTabletInsertionEvents()) {
         final Tablet tablet = ((PipeRawTabletInsertionEvent) event).convertToTablet();
+        Assert.assertEquals(1, tablet.getSchemas().size());
+        final String measurement = tablet.getSchemas().get(0).getMeasurementName();
+        final Map<Long, String> series =
+            rows.computeIfAbsent(measurement, ignored -> new LinkedHashMap<>());
         for (int row = 0; row < tablet.getRowSize(); ++row) {
-          final Map<String, String> values = new LinkedHashMap<>();
-          for (int field = 0; field < 3; ++field) {
-            values.put(
-                "s" + field,
-                tablet.isNull(row, field) ? null : String.valueOf(tablet.getValue(row, field)));
-          }
-          rows.put(tablet.getTimestamp(row), values);
+          series.put(
+              tablet.getTimestamp(row),
+              tablet.isNull(row, 0) ? null : String.valueOf(tablet.getValue(row, 0)));
         }
       }
     }
