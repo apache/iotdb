@@ -144,6 +144,16 @@ public class IoTDBPaginationTableIT extends IoTDBPaginationTableViewBase {
   }
 
   @Test
+  public void zeroOffsetPreservesFilterBeforeLimit() {
+    tableResultSetEqualTest(
+        "select time, s1 from (select time, device, s1 from db where device = 'd1' offset 0) q"
+            + " where s1 >= 5 order by device, time limit 1",
+        new String[] {"time", "s1"},
+        new String[] {defaultFormatDataTime(5) + ",5,"},
+        DATABASE_NAME);
+  }
+
+  @Test
   public void nestedOffsetPreservesScanOffset() {
     String ordered = "select time, device from vehicle order by device, time offset 2";
     tableResultSetEqualTest(

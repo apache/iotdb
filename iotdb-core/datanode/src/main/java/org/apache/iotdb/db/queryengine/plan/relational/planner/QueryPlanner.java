@@ -1560,13 +1560,14 @@ public class QueryPlanner {
   }
 
   private PlanBuilder offset(PlanBuilder subPlan, Optional<Offset> offset) {
-    if (!offset.isPresent()) {
+    long count = offset.map(analysis::getOffset).orElse(0L);
+    // A no-op offset must not separate a filter from its scan during predicate pushdown.
+    if (count == 0) {
       return subPlan;
     }
 
     return subPlan.withNewRoot(
-        new OffsetNode(
-            queryIdAllocator.genPlanNodeId(), subPlan.getRoot(), analysis.getOffset(offset.get())));
+        new OffsetNode(queryIdAllocator.genPlanNodeId(), subPlan.getRoot(), count));
   }
 
   private PlanBuilder limit(
