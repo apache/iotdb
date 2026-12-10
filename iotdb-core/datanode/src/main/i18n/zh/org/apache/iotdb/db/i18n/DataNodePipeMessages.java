@@ -59,6 +59,24 @@ public final class DataNodePipeMessages {
           "追加 legacy pipe receiver 文件 %s 失败，偏移量 %d，写入 %d 字节：%s";
 
   public static final String
+      MESSAGE_PIPE_TRANSFER_CRC_MISMATCH_CRC_MISMATCH_EXPECTED_ARG_BUT_RECEIVED_ARG_AD3D3CBD =
+          "[PIPE_TRANSFER_CRC_MISMATCH] CRC 不匹配：预期值 %d，实际值 %d";
+  public static final String MESSAGE_UNKNOWN_AD921D60 = "未知";
+
+  public static final String
+      LOG_RECEIVER_REPORTED_STRUCTURAL_CORRUPTION_IN_TSFILE_ARG_SENDER_SHA_256_ARG_RECEIVER_STATUS_ARG_026A14BB =
+          "接收端报告 TsFile {} 结构损坏；发送端 SHA-256: {}；接收端状态：{}";
+  public static final String
+      LOG_CRC_MISMATCH_WHILE_TRANSFERRING_TSFILE_ARG_SENDER_SHA_256_ARG_NETWORK_TRANSMISSION_CORRUPTED_THE_PAYLOAD_ARG_DE6B6FAD =
+          "传输 TsFile {} 时 CRC 不匹配（发送端 SHA-256: {}）；网络传输导致数据包损坏：{}";
+  public static final String
+      LOG_FAILED_TO_ENFORCE_MAXIMUM_SIZE_FOR_ACTIVE_LOAD_FAILURE_DIRECTORY_ARG_D2F9631D =
+          "无法限制 Active LOAD 失败目录 {} 的最大大小。";
+  public static final String
+      LOG_FAILED_TO_ARCHIVE_STRUCTURALLY_CORRUPTED_TSFILE_ARG_IN_ARG_CD62E23A =
+          "无法将结构损坏的 TsFile {} 归档到 {}。";
+
+  public static final String
       LOG_THIS_CONNECTOR_ONLY_SUPPORT_PIPEINSERTNODETABLETINSERTIONEVENT_AND_PIPERAWTABLETINSERTIONEVENT_IGNORE_ARG_9D8780C0 =
           "此 Connector 仅支持 PipeInsertNodeTabletInsertionEvent 和 PipeRawTabletInsertionEvent。忽略 {}。";
 }

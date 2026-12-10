@@ -119,6 +119,9 @@ public class IoTDBDataRegionAirGapSinkTest {
       Thread.sleep(300L);
       sink.transfer(new PipeHeartbeatEvent("1", false));
 
+      Assert.assertEquals(0, sink.getBatchSize());
+      sink.transfer(new PipeHeartbeatEvent("-1", false));
+
       final List<Short> requestTypes = new ArrayList<>();
       long transferredTsFileBytes = 0;
       for (final byte[] requestBytes : sink.sentRequests) {
@@ -183,6 +186,7 @@ public class IoTDBDataRegionAirGapSinkTest {
 
     private void prepareSocket() {
       sockets.set(0, new TestingAirGapSocket());
+      isSocketAlive.set(0, true);
     }
 
     @Override
