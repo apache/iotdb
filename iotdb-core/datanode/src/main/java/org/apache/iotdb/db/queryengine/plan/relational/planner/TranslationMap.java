@@ -301,6 +301,7 @@ public class TranslationMap {
             return new FunctionCall(
                 node.getName(),
                 node.isDistinct(),
+                node.getProcessingMode(),
                 newArguments,
                 timeZone.isPresent() ? timeZone : node.getTimeZone());
           }

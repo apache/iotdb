@@ -176,7 +176,7 @@ public class Analysis implements IAnalysis {
   private final Map<NodeRef<Fill>, FillAnalysis> fill = new LinkedHashMap<>();
   private final Map<NodeRef<Offset>, Long> offset = new LinkedHashMap<>();
   private final Map<NodeRef<Node>, OptionalLong> limit = new LinkedHashMap<>();
-  private final Map<NodeRef<Node>, Optional<ZoneId>> Node2timeZones = new LinkedHashMap<>();
+  private final Map<NodeRef<Node>, Optional<ZoneId>> node2timeZones = new LinkedHashMap<>();
   // The effective time zone of the outermost query, returned to the client for timestamp rendering
   private Optional<ZoneId> rootTimeZone = Optional.empty();
   private final Map<NodeRef<AllColumns>, List<Field>> selectAllResultFields = new LinkedHashMap<>();
@@ -624,11 +624,11 @@ public class Analysis implements IAnalysis {
   }
 
   public void setTz(Node node, Optional<ZoneId> tz) {
-    Node2timeZones.put(NodeRef.of(node), tz);
+    node2timeZones.put(NodeRef.of(node), tz);
   }
 
   public Optional<ZoneId> getTz(Node node) {
-    return Node2timeZones.getOrDefault(NodeRef.of(node), Optional.empty());
+    return node2timeZones.getOrDefault(NodeRef.of(node), Optional.empty());
   }
 
   public void setRootTimeZone(Optional<ZoneId> rootTimeZone) {
@@ -640,11 +640,11 @@ public class Analysis implements IAnalysis {
   }
 
   public void setExpressionTimeZone(Node node, ZoneId timeZone) {
-    Node2timeZones.put(NodeRef.of(node), Optional.of(timeZone));
+    node2timeZones.put(NodeRef.of(node), Optional.of(timeZone));
   }
 
   public Optional<ZoneId> getExpressionTimeZone(Node node) {
-    return Node2timeZones.getOrDefault(NodeRef.of(node), Optional.empty());
+    return node2timeZones.getOrDefault(NodeRef.of(node), Optional.empty());
   }
 
   public void setSelectAllResultFields(AllColumns node, List<Field> expressions) {

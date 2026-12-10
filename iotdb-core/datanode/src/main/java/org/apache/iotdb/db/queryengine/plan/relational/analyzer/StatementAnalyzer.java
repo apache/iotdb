@@ -5163,6 +5163,17 @@ public class StatementAnalyzer {
       } else if (relation instanceof Join) {
         collectRelationTimeZones(((Join) relation).getLeft(), timeZones);
         collectRelationTimeZones(((Join) relation).getRight(), timeZones);
+      } else if (relation instanceof PatternRecognitionRelation) {
+        // MATCH_RECOGNIZE has no time zone of its own; its rows come from the input relation.
+        collectRelationTimeZones(((PatternRecognitionRelation) relation).getInput(), timeZones);
+      } else if (relation instanceof TableFunctionInvocation) {
+        // the invocation has no time zone of its own; its rows come from the table arguments
+        for (TableFunctionArgument argument : ((TableFunctionInvocation) relation).getArguments()) {
+          if (argument.getValue() instanceof TableFunctionTableArgument) {
+            collectRelationTimeZones(
+                ((TableFunctionTableArgument) argument.getValue()).getTable(), timeZones);
+          }
+        }
       } else if (relation instanceof TableSubquery) {
         analysis.getTz(((TableSubquery) relation).getQuery()).ifPresent(timeZones::add);
       }

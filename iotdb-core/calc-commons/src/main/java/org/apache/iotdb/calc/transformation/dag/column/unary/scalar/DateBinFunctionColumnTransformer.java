@@ -33,7 +33,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.concurrent.TimeUnit;
 
@@ -44,15 +43,19 @@ public class DateBinFunctionColumnTransformer extends UnaryColumnTransformer {
 
   private static final long NANOSECONDS_IN_MILLISECOND = 1_000_000;
   private static final long NANOSECONDS_IN_MICROSECOND = 1_000;
+  private static final long NANOSECONDS_IN_DAY = 86_400_000_000_000L;
   private static final BigInteger NANOSECONDS_PER_SECOND = BigInteger.valueOf(1_000_000_000);
 
   private final int monthDuration;
   private final long nonMonthDuration;
   private final long origin;
   private final ZoneId zoneId;
-  // When the query has a TZ() clause, the bin grid is aligned with the local calendar of the
-  // query time zone: the calendar date-time of the origin is interpreted as a local date-time,
-  // so the default origin 0 anchors the grid at 1970-01-01T00:00 local time.
+  // When the query has a TZ() clause, month bins and whole-day bins step on the local calendar of
+  // the query time zone, so a DST day is 23 or 25 hours long; shorter bins keep a constant
+  // physical width, so the repeated hour of a DST fall-back is split into two bins. The origin
+  // stays the grid anchor: the default origin 0 anchors the grid at 1970-01-01T00:00 local time,
+  // while an explicit origin is a fixed boundary and its local wall-clock time in the query time
+  // zone is the grid start.
   private final boolean timeZoneAware;
 
   public DateBinFunctionColumnTransformer(
@@ -105,15 +108,16 @@ public class DateBinFunctionColumnTransformer extends UnaryColumnTransformer {
   }
 
   /**
-   * The wall clock anchor of the bin grid. Under TZ() the origin is a calendar reference: its UTC
-   * date-time is interpreted as a local date-time of the query time zone, so the default origin 0
-   * anchors the grid at 1970-01-01T00:00 local time instead of at the wall clock of the Unix epoch
-   * in that zone.
+   * The wall clock anchor of the bin grid. An explicit origin keeps its wall-clock time in the
+   * query time zone, so it stays the boundary the user pinned. Only the default origin 0 is a
+   * calendar reference under TZ(): it anchors the grid at 1970-01-01T00:00 local time instead of at
+   * the wall clock of the Unix epoch in that zone. An explicitly written 0 is indistinguishable
+   * from the omitted form and is treated as the default.
    */
   private static LocalDateTime convertToCalendarAnchor(
       long origin, ZoneId zoneId, boolean timeZoneAware) {
-    if (timeZoneAware) {
-      return LocalDateTime.ofInstant(convertToInstant(origin), ZoneOffset.UTC);
+    if (timeZoneAware && origin == 0) {
+      return LocalDateTime.of(1970, 1, 1, 0, 0);
     }
     return convertToLocalDateTime(origin, zoneId);
   }
@@ -177,7 +181,12 @@ public class DateBinFunctionColumnTransformer extends UnaryColumnTransformer {
     return dateBin(source, origin, monthDuration, nonMonthDuration, zoneId, false);
   }
 
-  public static long dateBin(
+  /**
+   * The [start, end) of the bin containing the source. Under TZ(), month bins and whole-day bins
+   * step on the local calendar, while shorter bins keep a constant physical width so the repeated
+   * hour of a DST fall-back is split into two bins instead of one.
+   */
+  private static long[] binRange(
       long source,
       long origin,
       int monthDuration,
@@ -186,68 +195,118 @@ public class DateBinFunctionColumnTransformer extends UnaryColumnTransformer {
       boolean timeZoneAware) {
     // return source if interval is 0
     if (monthDuration == 0 && nonMonthDuration == 0) {
-      return source;
+      return new long[] {source, source};
     }
     if (monthDuration != 0) {
-      // convert to LocalDateTime
-      LocalDateTime sourceDate = convertToLocalDateTime(source, zoneId);
-      LocalDateTime originDate = convertToCalendarAnchor(origin, zoneId, timeZoneAware);
-
-      // calculate the number of months between the origin and source
-      long monthsDiff = ChronoUnit.MONTHS.between(originDate, sourceDate);
-      // calculate the number of month cycles completed
-      long completedMonthCycles = monthsDiff / monthDuration;
-
-      LocalDateTime binStart =
-          originDate
-              .plusNanos(getNanoTimeStamp(nonMonthDuration) * completedMonthCycles)
-              .plusMonths(completedMonthCycles * monthDuration);
-
-      if (binStart.isAfter(sourceDate)) {
-        binStart =
-            binStart.minusMonths(monthDuration).minusNanos(getNanoTimeStamp(nonMonthDuration));
-      }
-
-      return convertToTimestamp(binStart, zoneId);
+      return monthBinRange(source, origin, monthDuration, nonMonthDuration, zoneId, timeZoneAware);
     }
-
-    if (timeZoneAware) {
-      return convertToTimestamp(
-          dateBinNonMonthWallClock(
-              convertToLocalDateTime(source, zoneId), origin, nonMonthDuration, zoneId),
-          zoneId);
+    if (!timeZoneAware) {
+      return nonMonthBinRangeInAbsoluteTime(source, origin, nonMonthDuration);
     }
-
-    try {
-      return getNonMonthDateBinStart(source, origin, nonMonthDuration);
-    } catch (ArithmeticException e) {
-      return saturateToLong(
-          getNonMonthDateBinStartWithBigInteger(source, origin, nonMonthDuration));
+    if (isWholeDayInterval(nonMonthDuration)) {
+      return wholeDayBinRange(source, origin, nonMonthDuration, zoneId);
     }
+    // the default origin 0 anchors sub-day bins at the local epoch instant
+    long anchoredOrigin =
+        origin != 0 ? origin : convertToTimestamp(LocalDateTime.of(1970, 1, 1, 0, 0), zoneId);
+    return nonMonthBinRangeInAbsoluteTime(source, anchoredOrigin, nonMonthDuration);
   }
 
   /**
-   * Computes the start of a pure duration bin on the wall clock of the query time zone: the
-   * calendar date-time of the origin is the anchor and whole cycles are stepped in local time, so a
-   * one-day bin starts at local midnight and follows the local calendar across DST changes.
+   * Month bins step on the local calendar. The converted instants are checked afterwards because a
+   * boundary inside a repeated local hour resolves to the earlier offset, which could otherwise put
+   * the bin before its own source or leave the source outside the bin.
+   */
+  private static long[] monthBinRange(
+      long source,
+      long origin,
+      int monthDuration,
+      long nonMonthDuration,
+      ZoneId zoneId,
+      boolean timeZoneAware) {
+    LocalDateTime sourceDate = convertToLocalDateTime(source, zoneId);
+    LocalDateTime originDate = convertToCalendarAnchor(origin, zoneId, timeZoneAware);
+    long completedCycles = ChronoUnit.MONTHS.between(originDate, sourceDate) / monthDuration;
+    LocalDateTime binStart =
+        addMonthCycles(originDate, completedCycles, monthDuration, nonMonthDuration);
+    if (binStart.isAfter(sourceDate)) {
+      binStart = addMonthCycles(binStart, -1, monthDuration, nonMonthDuration);
+    }
+    long startTime = convertToTimestamp(binStart, zoneId);
+    long endTime =
+        convertToTimestamp(addMonthCycles(binStart, 1, monthDuration, nonMonthDuration), zoneId);
+    if (startTime > source) {
+      binStart = addMonthCycles(binStart, -1, monthDuration, nonMonthDuration);
+    } else if (endTime <= source) {
+      binStart = addMonthCycles(binStart, 1, monthDuration, nonMonthDuration);
+    }
+    return new long[] {
+      convertToTimestamp(binStart, zoneId),
+      convertToTimestamp(addMonthCycles(binStart, 1, monthDuration, nonMonthDuration), zoneId)
+    };
+  }
+
+  private static LocalDateTime addMonthCycles(
+      LocalDateTime dateTime, long cycles, int monthDuration, long nonMonthDuration) {
+    return dateTime
+        .plusNanos(getNanoTimeStamp(nonMonthDuration) * cycles)
+        .plusMonths(cycles * monthDuration);
+  }
+
+  public static long dateBin(
+      long source,
+      long origin,
+      int monthDuration,
+      long nonMonthDuration,
+      ZoneId zoneId,
+      boolean timeZoneAware) {
+    return binRange(source, origin, monthDuration, nonMonthDuration, zoneId, timeZoneAware)[0];
+  }
+
+  /**
+   * Computes the start of a pure duration bin on the wall clock of the query time zone: whole
+   * cycles are stepped in local time from the grid anchor, so a one-day bin starts at local
+   * midnight and follows the local calendar across DST changes. Nanoseconds are kept in BigInteger
+   * because LocalDateTime spans about a billion years, far beyond the 292 years a long of
+   * nanoseconds can hold.
    */
   private static LocalDateTime dateBinNonMonthWallClock(
-      LocalDateTime sourceDate, long origin, long nonMonthDuration, ZoneId zoneId) {
-    LocalDateTime originDate = convertToCalendarAnchor(origin, zoneId, true);
-    BigInteger durationNanos = BigInteger.valueOf(getNanoTimeStamp(nonMonthDuration));
-
-    BigInteger diffNanos = wallClockNanosBetween(originDate, sourceDate);
-    BigInteger[] quotientAndRemainder = diffNanos.divideAndRemainder(durationNanos);
-    BigInteger completedCycles = quotientAndRemainder[0];
-    if (diffNanos.signum() < 0 && quotientAndRemainder[1].signum() != 0) {
+      LocalDateTime sourceDate, LocalDateTime gridStart, long nonMonthDuration) {
+    BigInteger stepNanos = BigInteger.valueOf(getNanoTimeStamp(nonMonthDuration));
+    BigInteger offsetNanos = wallClockNanosBetween(gridStart, sourceDate);
+    BigInteger completedCycles = offsetNanos.divide(stepNanos);
+    // divide() truncates toward zero; an offset before the grid start needs one more cycle back
+    // so the bin start is the last grid point at or before the source on the wall clock
+    if (offsetNanos.signum() < 0 && offsetNanos.remainder(stepNanos).signum() != 0) {
       completedCycles = completedCycles.subtract(BigInteger.ONE);
     }
+    return plusNanos(gridStart, completedCycles.multiply(stepNanos));
+  }
 
-    LocalDateTime binStart = plusNanos(originDate, completedCycles.multiply(durationNanos));
-    if (binStart.isAfter(sourceDate)) {
-      binStart = plusNanos(binStart, durationNanos.negate());
+  /**
+   * Whole-day bins step on the local calendar, so a DST day is 23 or 25 hours long. The converted
+   * instants are checked for the same reason as month bins and the bin is moved one cycle when it
+   * would not contain the source.
+   */
+  private static long[] wholeDayBinRange(
+      long source, long origin, long nonMonthDuration, ZoneId zoneId) {
+    LocalDateTime binStart =
+        dateBinNonMonthWallClock(
+            convertToLocalDateTime(source, zoneId),
+            convertToCalendarAnchor(origin, zoneId, true),
+            nonMonthDuration);
+    BigInteger stepNanos = BigInteger.valueOf(getNanoTimeStamp(nonMonthDuration));
+    long startTime = convertToTimestamp(binStart, zoneId);
+    long endTime = convertToTimestamp(plusNanos(binStart, stepNanos), zoneId);
+    if (startTime > source) {
+      binStart = plusNanos(binStart, stepNanos.negate());
+    } else if (endTime <= source) {
+      binStart = plusNanos(binStart, stepNanos);
     }
-    return binStart;
+    return new long[] {
+      convertToTimestamp(binStart, zoneId),
+      convertToTimestamp(plusNanos(binStart, stepNanos), zoneId)
+    };
   }
 
   public long[] dateBinStartEnd(long source) {
@@ -259,61 +318,14 @@ public class DateBinFunctionColumnTransformer extends UnaryColumnTransformer {
   }
 
   private long[] dateBinStartEnd(long source, boolean closedEnd) {
-    // return source if interval is 0
     if (monthDuration == 0 && nonMonthDuration == 0) {
       return new long[] {source, source};
     }
-
-    if (monthDuration != 0) {
-      // convert to LocalDateTime
-      LocalDateTime sourceDate = convertToLocalDateTime(source, zoneId);
-      LocalDateTime originDate = convertToCalendarAnchor(origin, zoneId, timeZoneAware);
-
-      // calculate the number of months between the origin and source
-      long monthsDiff = ChronoUnit.MONTHS.between(originDate, sourceDate);
-      // calculate the number of month cycles completed
-      long completedMonthCycles = monthsDiff / monthDuration;
-
-      LocalDateTime binStart =
-          originDate
-              .plusNanos(getNanoTimeStamp(nonMonthDuration) * completedMonthCycles)
-              .plusMonths(completedMonthCycles * monthDuration);
-
-      if (binStart.isAfter(sourceDate)) {
-        binStart =
-            binStart.minusMonths(monthDuration).minusNanos(getNanoTimeStamp(nonMonthDuration));
-      }
-
-      long startTime = convertToTimestamp(binStart, zoneId);
-      long endTime = convertToTimestamp(binStart.plusMonths(monthDuration), zoneId);
-      return new long[] {startTime, closedEnd ? saturatedAdd(endTime, -1) : endTime};
+    long[] range = binRange(source, origin, monthDuration, nonMonthDuration, zoneId, timeZoneAware);
+    if (closedEnd) {
+      range[1] = saturatedAdd(range[1], -1);
     }
-
-    if (timeZoneAware) {
-      LocalDateTime binStartDate =
-          dateBinNonMonthWallClock(
-              convertToLocalDateTime(source, zoneId), origin, nonMonthDuration, zoneId);
-      long startTime = convertToTimestamp(binStartDate, zoneId);
-      long endTime =
-          convertToTimestamp(
-              plusNanos(binStartDate, BigInteger.valueOf(getNanoTimeStamp(nonMonthDuration))),
-              zoneId);
-      return new long[] {startTime, closedEnd ? saturatedAdd(endTime, -1) : endTime};
-    }
-
-    try {
-      long startTime = getNonMonthDateBinStart(source, origin, nonMonthDuration);
-      long endOffset = closedEnd ? nonMonthDuration - 1 : nonMonthDuration;
-      return new long[] {startTime, saturatedAdd(startTime, endOffset)};
-    } catch (ArithmeticException e) {
-      BigInteger startTime =
-          getNonMonthDateBinStartWithBigInteger(source, origin, nonMonthDuration);
-      BigInteger endTime = startTime.add(BigInteger.valueOf(nonMonthDuration));
-      if (closedEnd) {
-        endTime = endTime.subtract(BigInteger.ONE);
-      }
-      return new long[] {saturateToLong(startTime), saturateToLong(endTime)};
-    }
+    return range;
   }
 
   public static long nextDateBin(int monthDuration, ZoneId zoneId, long currentTime) {
@@ -322,8 +334,14 @@ public class DateBinFunctionColumnTransformer extends UnaryColumnTransformer {
     return convertToTimestamp(nextDateTime, zoneId);
   }
 
-  /** Steps a pure duration bin on the wall clock of the query time zone. */
+  /**
+   * Steps a pure duration bin to the next one. Under TZ(), whole-day bins step on the local
+   * calendar, while shorter bins keep a constant physical width and step in absolute time.
+   */
   public static long nextDateBin(long nonMonthDuration, ZoneId zoneId, long currentTime) {
+    if (!isWholeDayInterval(nonMonthDuration)) {
+      return saturatedAdd(currentTime, nonMonthDuration);
+    }
     LocalDateTime currentDateTime = convertToLocalDateTime(currentTime, zoneId);
     LocalDateTime nextDateTime =
         plusNanos(currentDateTime, BigInteger.valueOf(getNanoTimeStamp(nonMonthDuration)));
@@ -332,6 +350,78 @@ public class DateBinFunctionColumnTransformer extends UnaryColumnTransformer {
 
   public static long nextDateBin(long nonMonthDuration, long currentTime) {
     return saturatedAdd(currentTime, nonMonthDuration);
+  }
+
+  private static long[] nonMonthBinRangeInAbsoluteTime(
+      long source, long origin, long nonMonthDuration) {
+    try {
+      long startTime = getNonMonthDateBinStart(source, origin, nonMonthDuration);
+      return new long[] {startTime, saturatedAdd(startTime, nonMonthDuration)};
+    } catch (ArithmeticException e) {
+      BigInteger startTime =
+          getNonMonthDateBinStartWithBigInteger(source, origin, nonMonthDuration);
+      return new long[] {
+        saturateToLong(startTime),
+        saturateToLong(startTime.add(BigInteger.valueOf(nonMonthDuration)))
+      };
+    }
+  }
+
+  // a bin width of whole days follows the local calendar under TZ(), a shorter one does not
+  public static boolean isWholeDayInterval(long nonMonthDuration) {
+    return getNanoTimeStamp(nonMonthDuration) % NANOSECONDS_IN_DAY == 0;
+  }
+
+  /** The wall clock value of a bin boundary in the query time zone. */
+  public static LocalDateTime toWallClock(long timestamp, ZoneId zoneId) {
+    return convertToLocalDateTime(timestamp, zoneId);
+  }
+
+  /** The instant of a wall clock value in the query time zone. */
+  public static long toTimestamp(LocalDateTime dateTime, ZoneId zoneId) {
+    return convertToTimestamp(dateTime, zoneId);
+  }
+
+  /**
+   * Steps a whole-day gap fill cursor on the wall clock. The cursor stays unadjusted: a boundary
+   * inside a DST gap is resolved only when it is converted to a timestamp, so the following cycles
+   * are not shifted by the resolution.
+   */
+  public static LocalDateTime nextWallClockDateBin(long nonMonthDuration, LocalDateTime current) {
+    return plusNanos(current, BigInteger.valueOf(getNanoTimeStamp(nonMonthDuration)));
+  }
+
+  /** Steps a month gap fill cursor on the wall clock, see {@link #nextWallClockDateBin}. */
+  public static LocalDateTime nextWallClockDateBin(int monthDuration, LocalDateTime current) {
+    return current.plusMonths(monthDuration);
+  }
+
+  /**
+   * The wall clock boundary of the first gap fill bucket. startTime is a bucket start instant that
+   * may have been shifted forward when its boundary fell into a DST gap, so the boundary is
+   * re-projected from the grid anchor; if the grid does not produce startTime (it was not a bucket
+   * start after all), the wall clock of startTime is kept.
+   */
+  public static LocalDateTime gapFillStartCursor(
+      long origin,
+      long startTime,
+      int monthDuration,
+      long nonMonthDuration,
+      ZoneId zoneId,
+      boolean timeZoneAware) {
+    LocalDateTime sourceDate = convertToLocalDateTime(startTime, zoneId);
+    LocalDateTime gridStart = convertToCalendarAnchor(origin, zoneId, timeZoneAware);
+    LocalDateTime boundary;
+    if (monthDuration != 0) {
+      long cycles = ChronoUnit.MONTHS.between(gridStart, sourceDate) / monthDuration;
+      boundary = addMonthCycles(gridStart, cycles, monthDuration, nonMonthDuration);
+      if (boundary.isAfter(sourceDate)) {
+        boundary = addMonthCycles(boundary, -1, monthDuration, nonMonthDuration);
+      }
+    } else {
+      boundary = dateBinNonMonthWallClock(sourceDate, gridStart, nonMonthDuration);
+    }
+    return convertToTimestamp(boundary, zoneId) == startTime ? boundary : sourceDate;
   }
 
   private static long getNonMonthDateBinStart(long source, long origin, long nonMonthDuration) {

@@ -1045,7 +1045,7 @@ rowCount
     ;
 
 tzTimeClause
-    : TZ '(' STRING ')'
+    : TZ '(' string ')'
     ;
 
 queryTerm

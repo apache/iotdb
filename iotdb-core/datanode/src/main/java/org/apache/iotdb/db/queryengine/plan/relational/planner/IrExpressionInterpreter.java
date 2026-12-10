@@ -839,12 +839,14 @@ public class IrExpressionInterpreter {
         return new FunctionCall(
             node.getName(),
             node.isDistinct(),
+            node.getProcessingMode(),
             toExpressions(argumentValues, argumentTypes),
             node.getTimeZone());
       } else {
         return new FunctionCall(
             node.getName(),
             node.isDistinct(),
+            node.getProcessingMode(),
             toExpressions(argumentValues, argumentTypes),
             node.getTimeZone());
 

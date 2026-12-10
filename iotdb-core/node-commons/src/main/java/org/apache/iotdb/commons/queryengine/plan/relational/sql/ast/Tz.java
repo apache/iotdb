@@ -96,7 +96,10 @@ public class Tz extends Node {
 
   @Override
   public boolean shallowEquals(Node other) {
-    return sameClass(this, other);
+    if (!sameClass(this, other)) {
+      return false;
+    }
+    return Objects.equals(zoneId, ((Tz) other).zoneId);
   }
 
   @Override

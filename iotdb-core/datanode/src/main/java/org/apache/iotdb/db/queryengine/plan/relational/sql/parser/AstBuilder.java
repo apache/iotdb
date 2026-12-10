@@ -2411,7 +2411,7 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
 
   @Override
   public Node visitTzTimeClause(RelationalSqlParser.TzTimeClauseContext ctx) {
-    return new Tz(getLocation(ctx), parseStringLiteral(ctx.STRING().getText()));
+    return new Tz(getLocation(ctx), ((StringLiteral) visit(ctx.string())).getValue());
   }
 
   @Override

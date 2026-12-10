@@ -19,13 +19,17 @@
 
 package org.apache.iotdb.relational.it.query.recent;
 
+import org.apache.iotdb.isession.ITableSession;
+import org.apache.iotdb.isession.SessionDataSet;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.itbase.env.BaseEnv;
+import org.apache.iotdb.itbase.runtime.ClusterTestConnection;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.apache.tsfile.read.common.RowRecord;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -33,6 +37,7 @@ import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -72,6 +77,17 @@ public class IoTDBTzClauseTableIT {
   // 1970-01-01T00:00:00.000 America/Chicago, used to build the local midnight epochs of the test
   // data below.
   private static final ZoneId CHICAGO_ZONE = ZoneId.of(CHICAGO);
+
+  // 2024-11-03T06:10:00Z = 01:10 CDT (first occurrence) and 2024-11-03T07:10:00Z = 01:10 CST
+  // (second occurrence): Chicago repeats 01:00-01:59 on that day.
+  private static final long NOV_03_2024_FIRST_0110_EPOCH_MS =
+      ZonedDateTime.of(2024, 11, 3, 1, 10, 0, 0, CHICAGO_ZONE).toInstant().toEpochMilli();
+  private static final long NOV_03_2024_SECOND_0110_EPOCH_MS =
+      NOV_03_2024_FIRST_0110_EPOCH_MS + 3_600_000L;
+
+  // 2026-12-05T06:00:00Z = 2026-12-05T00:00:00-06:00, the local day start of DEC_2026_EPOCH_MS
+  private static final long DEC_5_CHICAGO_EPOCH_MS =
+      ZonedDateTime.of(2026, 12, 5, 0, 0, 0, 0, CHICAGO_ZONE).toInstant().toEpochMilli();
 
   // 2025-12-10T00:00:00Z, 2025-12-31T16:00:00Z (= 2026-01-01T00:00:00+08:00),
   // 2026-01-01T03:00:00Z (= 2025-12-31T21:00:00-06:00), 2026-01-15T00:00:00Z and
@@ -122,9 +138,16 @@ public class IoTDBTzClauseTableIT {
         "CREATE TABLE daily_table(device_id STRING TAG, s1 INT32 FIELD)",
         "CREATE TABLE daily_gapfill_table(device_id STRING TAG, s1 INT32 FIELD)",
         "CREATE TABLE dst_table(device_id STRING TAG, s1 INT32 FIELD)",
+        "CREATE TABLE fallback_table(device_id STRING TAG, s1 INT32 FIELD)",
         "INSERT INTO extract_table(time, device_id, s1) VALUES ("
             + DEC_2026_EPOCH_MS
             + ", 'd1', 1)",
+        "INSERT INTO fallback_table(time, device_id, s1) VALUES ("
+            + NOV_03_2024_FIRST_0110_EPOCH_MS
+            + ", 'd1', 1)",
+        "INSERT INTO fallback_table(time, device_id, s1) VALUES ("
+            + NOV_03_2024_SECOND_0110_EPOCH_MS
+            + ", 'd1', 2)",
         "INSERT INTO bin_table(time, device_id, s1) VALUES (" + JUN_2024_EPOCH_MS + ", 'd1', 2)",
         "INSERT INTO gapfill_table(time, device_id, s1) VALUES ("
             + JAN_2024_EPOCH_MS
@@ -273,6 +296,71 @@ public class IoTDBTzClauseTableIT {
         "SELECT date_bin(1d, time, 0) AS bucket FROM bin_table TZ('America/Chicago')",
         new String[] {"bucket"},
         new String[] {"2024-06-15T00:00:00.000-05:00,"},
+        DATABASE_NAME);
+
+    // An explicit origin stays the boundary the user pinned; TZ() does not shift it. The row is
+    // 2024-06-15T07:00-05:00, so a 03:00-anchored day bin starts at 03:00 local time.
+    tableResultSetEqualTest(
+        "SELECT date_bin(1d, time, 2024-06-15T03:00:00.000-05:00) AS bucket FROM bin_table"
+            + " TZ('America/Chicago')",
+        new String[] {"bucket"},
+        new String[] {"2024-06-15T03:00:00.000-05:00,"},
+        DATABASE_NAME);
+  }
+
+  /**
+   * The 2-argument forms use the default origin; a non-zero datetime origin is a fixed boundary.
+   */
+  @Test
+  public void testDateBinTwoArgAndExplicitOriginWithTz() {
+    tableResultSetEqualTest(
+        "SELECT date_bin(1d, time) AS bucket FROM bin_table TZ('America/Chicago')",
+        new String[] {"bucket"},
+        new String[] {"2024-06-15T00:00:00.000-05:00,"},
+        DATABASE_NAME);
+
+    tableResultSetEqualTest(
+        "SELECT date_bin_gapfill(1d, time) AS bucket, count(s1) AS cnt FROM bin_table"
+            + " WHERE time >= 2024-06-15T00:00:00.000-05:00"
+            + " AND time < 2024-06-16T00:00:00.000-05:00"
+            + " GROUP BY 1 ORDER BY 1 TZ('America/Chicago')",
+        new String[] {"bucket", "cnt"},
+        new String[] {"2024-06-15T00:00:00.000-05:00,1,"},
+        DATABASE_NAME);
+
+    // The origin instant 2024-01-01T08:00+08:00 is 2024-01-01T00:00Z; the day grid steps from
+    // there in local time, so the row at 2024-06-15T12:00Z falls in the bin of 2024-06-15T00:00Z.
+    tableResultSetEqualTest(
+        "SELECT date_bin(1d, time, 2024-01-01T08:00:00.000+08:00) AS bucket FROM bin_table"
+            + " TZ('Asia/Shanghai')",
+        new String[] {"bucket"},
+        new String[] {"2024-06-15T08:00:00.000+08:00,"},
+        DATABASE_NAME);
+  }
+
+  /**
+   * The repeated hour of the DST fall-back is split into two physical bins for sub-day intervals,
+   * while a one-day bin stays one local day, which is 25 hours long on 2024-11-03 in Chicago.
+   */
+  @Test
+  public void testDateBinAcrossDstFallBack() {
+    tableResultSetEqualTest(
+        "SELECT time, date_bin(30m, time, 0) AS b30, date_bin(1h, time, 0) AS b1h"
+            + " FROM fallback_table ORDER BY time TZ('America/Chicago')",
+        new String[] {"time", "b30", "b1h"},
+        new String[] {
+          "2024-11-03T01:10:00.000-05:00,2024-11-03T01:00:00.000-05:00,"
+              + "2024-11-03T01:00:00.000-05:00,",
+          "2024-11-03T01:10:00.000-06:00,2024-11-03T01:00:00.000-06:00,"
+              + "2024-11-03T01:00:00.000-06:00,"
+        },
+        DATABASE_NAME);
+
+    tableResultSetEqualTest(
+        "SELECT date_bin(1d, time, 0) AS bucket FROM fallback_table ORDER BY time"
+            + " TZ('America/Chicago')",
+        new String[] {"bucket"},
+        new String[] {"2024-11-03T00:00:00.000-05:00,", "2024-11-03T00:00:00.000-05:00,"},
         DATABASE_NAME);
   }
 
@@ -480,6 +568,75 @@ public class IoTDBTzClauseTableIT {
         DATABASE_NAME);
   }
 
+  /** The TZ() of a MATCH_RECOGNIZE input is inherited, because its rows come from the input. */
+  @Test
+  public void testTzInheritanceFromMatchRecognizeInput() {
+    // 2026-12-05T19:29:46.374-06:00 is hour 19; the session zone (+00:00) would give 1.
+    tableResultSetEqualTest(
+        "SELECT EXTRACT(HOUR FROM m.t) AS h"
+            + " FROM (SELECT time, s1 FROM extract_table TZ('America/Chicago'))"
+            + " MATCH_RECOGNIZE (ORDER BY time"
+            + " MEASURES RPR_FIRST(time) AS t"
+            + " ONE ROW PER MATCH"
+            + " PATTERN (A+)"
+            + " DEFINE A AS true) AS m",
+        new String[] {"h"},
+        new String[] {"19,"},
+        DATABASE_NAME);
+  }
+
+  /** Named window definitions belong to this layer, so EXTRACT inside them honors TZ(). */
+  @Test
+  public void testTzInNamedWindow() {
+    // In Chicago the first three rows are all on the local day 2025-12-31 while the last two are
+    // on 2026-01-01; under the session zone (+00:00) the split would be after the second row.
+    tableResultSetEqualTest(
+        "SELECT time, count(s1) OVER w AS cnt FROM daily_table"
+            + " WINDOW w AS (PARTITION BY EXTRACT(DAY FROM time))"
+            + " ORDER BY time TZ('America/Chicago')",
+        new String[] {"time", "cnt"},
+        new String[] {
+          "2025-12-31T06:00:00.000-06:00,3,",
+          "2025-12-31T10:00:00.000-06:00,3,",
+          "2025-12-31T20:00:00.000-06:00,3,",
+          "2026-01-01T02:00:00.000-06:00,2,",
+          "2026-01-01T06:00:00.000-06:00,2,"
+        },
+        DATABASE_NAME);
+  }
+
+  /** Expressions nested in non-Expression AST nodes (window specs, CASE WHEN) honor TZ(). */
+  @Test
+  public void testTzInNestedExpressions() {
+    // the inline OVER (...) specification is a WindowSpecification child of the window function
+    tableResultSetEqualTest(
+        "SELECT time, count(s1) OVER (PARTITION BY EXTRACT(DAY FROM time)) AS cnt"
+            + " FROM daily_table ORDER BY time TZ('America/Chicago')",
+        new String[] {"time", "cnt"},
+        new String[] {
+          "2025-12-31T06:00:00.000-06:00,3,",
+          "2025-12-31T10:00:00.000-06:00,3,",
+          "2025-12-31T20:00:00.000-06:00,3,",
+          "2026-01-01T02:00:00.000-06:00,2,",
+          "2026-01-01T06:00:00.000-06:00,2,"
+        },
+        DATABASE_NAME);
+
+    // the condition of CASE WHEN is stored in a WhenClause node
+    tableResultSetEqualTest(
+        "SELECT time, CASE WHEN EXTRACT(DAY FROM time) = 1 THEN 'jan' ELSE 'dec' END AS tag"
+            + " FROM daily_table ORDER BY time TZ('America/Chicago')",
+        new String[] {"time", "tag"},
+        new String[] {
+          "2025-12-31T06:00:00.000-06:00,dec,",
+          "2025-12-31T10:00:00.000-06:00,dec,",
+          "2025-12-31T20:00:00.000-06:00,dec,",
+          "2026-01-01T02:00:00.000-06:00,jan,",
+          "2026-01-01T06:00:00.000-06:00,jan,"
+        },
+        DATABASE_NAME);
+  }
+
   /** An invalid zone is rejected while building the syntax tree. */
   @Test
   public void testInvalidTz() {
@@ -548,6 +705,117 @@ public class IoTDBTzClauseTableIT {
         }
       }
     }
+  }
+
+  /**
+   * TZ is a non-reserved keyword: it stays valid as an unquoted database, table, column and alias
+   * name, and the TZ() clause accepts the same string literals as the other string clauses.
+   */
+  @Test
+  public void testTzAsIdentifier() throws SQLException {
+    try (Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+        Statement statement = connection.createStatement()) {
+      statement.execute("CREATE DATABASE tz");
+      try {
+        statement.execute("USE tz");
+        statement.execute("CREATE TABLE tz (device_id STRING TAG, tz INT32 FIELD)");
+        statement.execute(
+            "INSERT INTO tz(time, device_id, tz)"
+                + " VALUES (2024-06-15T12:00:00.000+00:00, 'd1', 7)");
+
+        // database, table and column are all named tz
+        try (ResultSet resultSet = statement.executeQuery("SELECT tz FROM tz")) {
+          assertTrue(resultSet.next());
+          assertEquals(7, resultSet.getInt("tz"));
+          assertFalse(resultSet.next());
+        }
+
+        // tz as the select alias
+        try (ResultSet resultSet = statement.executeQuery("SELECT tz AS tz FROM tz")) {
+          assertTrue(resultSet.next());
+          assertEquals(7, resultSet.getInt("tz"));
+          assertFalse(resultSet.next());
+        }
+
+        // tz as the table alias, with its column alias list right after it; the list covers all
+        // three visible columns (time, device_id, tz)
+        try (ResultSet resultSet = statement.executeQuery("SELECT tz.c FROM tz tz(a, b, c)")) {
+          assertTrue(resultSet.next());
+          assertEquals(7, resultSet.getInt(1));
+          assertFalse(resultSet.next());
+        }
+
+        // the alias and its column list sit right before the closing parenthesis
+        try (ResultSet resultSet =
+            statement.executeQuery("SELECT x.c FROM (SELECT tz.c FROM tz tz(a, b, c)) x")) {
+          assertTrue(resultSet.next());
+          assertEquals(7, resultSet.getInt(1));
+          assertFalse(resultSet.next());
+        }
+
+        // the TZ clause accepts plain and Unicode string literals; 12:00Z is 07:00 in Chicago
+        for (String literal :
+            new String[] {
+              "'America/Chicago'", "U&'America/Chicago'", "U&'America!002FChicago' UESCAPE '!'"
+            }) {
+          try (ResultSet resultSet =
+              statement.executeQuery(
+                  "SELECT EXTRACT(HOUR FROM time) AS h FROM tz TZ(" + literal + ")")) {
+            assertTrue(resultSet.next());
+            assertEquals(7, resultSet.getInt("h"));
+            assertFalse(resultSet.next());
+          }
+        }
+      } finally {
+        statement.execute("USE " + DATABASE_NAME);
+        statement.execute("DROP DATABASE tz");
+      }
+    }
+  }
+
+  /**
+   * Queries carrying TZ() behave the same through ITableSession and JDBC PreparedStatement: the
+   * session returns raw epoch values computed with the query zone, and the prepared statement
+   * renders timestamps with it.
+   */
+  @Test
+  public void testTzThroughSessionAndPreparedStatement() throws Exception {
+    try (ITableSession session =
+            EnvFactory.getEnv().getTableSessionConnectionWithDB(DATABASE_NAME);
+        SessionDataSet dataSet =
+            session.executeQueryStatement(
+                "SELECT time, s1, date_bin(1d, time, 0) AS bucket"
+                    + " FROM extract_table TZ('America/Chicago')")) {
+      RowRecord record = dataSet.next();
+      assertEquals(DEC_2026_EPOCH_MS, record.getFields().get(0).getLongV());
+      assertEquals(1, record.getFields().get(1).getIntV());
+      assertEquals(DEC_5_CHICAGO_EPOCH_MS, record.getFields().get(2).getLongV());
+      assertFalse(dataSet.hasNext());
+    }
+
+    try (Connection connection = getRawConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE " + DATABASE_NAME);
+      try (PreparedStatement preparedStatement =
+              connection.prepareStatement(
+                  "SELECT time, date_bin(1d, time, 0) AS bucket"
+                      + " FROM extract_table TZ('America/Chicago')");
+          ResultSet resultSet = preparedStatement.executeQuery()) {
+        assertTrue(resultSet.next());
+        assertEquals("2026-12-05T19:29:46.374-06:00", resultSet.getString(1));
+        assertEquals("2026-12-05T00:00:00.000-06:00", resultSet.getString(2));
+        assertFalse(resultSet.next());
+      }
+    }
+  }
+
+  /** Cluster envs wrap the JDBC connection; prepareStatement needs the underlying one. */
+  private static Connection getRawConnection() throws SQLException {
+    Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+    if (connection instanceof ClusterTestConnection) {
+      return ((ClusterTestConnection) connection).writeConnection.getUnderlyingConnection();
+    }
+    return connection;
   }
 
   private static void assertGapFillBuckets(
