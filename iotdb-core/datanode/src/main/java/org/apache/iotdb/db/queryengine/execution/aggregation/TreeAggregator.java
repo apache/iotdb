@@ -117,6 +117,11 @@ public class TreeAggregator {
     }
   }
 
+  public boolean usesTimeStatistics() {
+    return inputLocationList.stream()
+        .anyMatch(locations -> locations[0].getValueColumnIndex() == -1);
+  }
+
   /** Used for SeriesAggregateScanOperator. */
   public void processStatistics(Statistics timeStatistics, Statistics[] valueStatistics) {
     for (InputLocation[] inputLocations : inputLocationList) {
