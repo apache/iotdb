@@ -32,6 +32,7 @@ import org.apache.iotdb.rpc.StatementExecutionException;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.MeasurementSchema;
+import org.awaitility.Awaitility;
 import org.junit.AfterClass;
 import org.junit.Assert;
 import org.junit.BeforeClass;
@@ -41,6 +42,7 @@ import org.junit.runner.RunWith;
 
 import java.sql.Connection;
 import java.sql.Statement;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -203,10 +205,17 @@ public class IoTDBShowQueriesIT {
     return queryIds;
   }
 
-  private static void assertNoQueryIsLeft(ISession session, Set<String> queryIdsBefore)
-      throws Exception {
-    Set<String> leftQueryIds = getOtherQueryIds(session);
-    leftQueryIds.removeAll(queryIdsBefore);
-    Assert.assertEquals(Collections.emptySet(), leftQueryIds);
+  private static void assertNoQueryIsLeft(ISession session, Set<String> queryIdsBefore) {
+    // The query registry is released after the response is sent, so a short bounded wait avoids
+    // racing a slow Windows CI node while still failing if a query is genuinely left behind.
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(10))
+        .pollInterval(Duration.ofMillis(100))
+        .untilAsserted(
+            () -> {
+              Set<String> leftQueryIds = getOtherQueryIds(session);
+              leftQueryIds.removeAll(queryIdsBefore);
+              Assert.assertEquals(Collections.emptySet(), leftQueryIds);
+            });
   }
 }
