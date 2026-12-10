@@ -806,6 +806,76 @@ public class DataToolRegressionTest extends AbstractDataTool {
   }
 
   @Test
+  public void testSqlFailureDirectoryPreservesRelativePaths() throws Exception {
+    Path source = Files.createDirectory(directory.resolve("source"));
+    Path bad = Files.createDirectory(source.resolve("bad")).resolve("data.sql");
+    Files.writeString(bad, "INVALID SQL\n");
+    Path good = Files.createDirectory(source.resolve("good")).resolve("data.sql");
+    Files.writeString(good, "FLUSH\n");
+
+    targetPath = source.toString();
+    ImportDataScanTool.setSourceFullPath(targetPath);
+    for (AbstractImportData importer : mockSqlImporters()) {
+      Path failed = temporaryFolder.newFolder().toPath();
+      failedFileDirectory = failed.toString();
+      ImportDataScanTool.traverseAndCollectFiles();
+
+      assertFalse(AbstractImportData.init(importer));
+      assertEquals(1, loadFileFailedNum.sum());
+      assertEquals(1, loadFileSuccessfulNum.sum());
+      assertEquals(
+          List.of("INVALID SQL"), Files.readAllLines(failed.resolve("bad/data.sql.failed")));
+      assertFalse(Files.exists(failed.resolve("good")));
+    }
+  }
+
+  @Test
+  public void testSqlFailureReportLocationsForQueuedFiles() throws Exception {
+    Path unrelated = Files.createDirectory(directory.resolve("unrelated"));
+    for (AbstractImportData importer : mockSqlImporters()) {
+      Path source = temporaryFolder.newFolder().toPath().resolve("data.sql");
+      List<String> statements = List.of("INVALID SQL");
+      Files.write(source, statements);
+      Path adjacentReport = source.resolveSibling("data.sql.failed");
+
+      for (String root : Arrays.asList(source.toString(), null, unrelated.toString())) {
+        targetPath = root;
+        Path failed = temporaryFolder.newFolder().toPath();
+        failedFileDirectory = failed.toString();
+        ImportDataScanTool.putToQueue(source.toString());
+        assertFalse(AbstractImportData.init(importer));
+        assertEquals(1, loadFileFailedNum.sum());
+        assertEquals(statements, Files.readAllLines(failed.resolve("data.sql.failed")));
+        assertFalse(Files.exists(adjacentReport));
+      }
+
+      targetPath = source.getParent().toString();
+      failedFileDirectory = null;
+      ImportDataScanTool.putToQueue(source.toString());
+      assertFalse(AbstractImportData.init(importer));
+      assertEquals(1, loadFileFailedNum.sum());
+      assertEquals(statements, Files.readAllLines(adjacentReport));
+    }
+  }
+
+  private static List<AbstractImportData> mockSqlImporters() throws Exception {
+    fileType = Constants.SQL_SUFFIXS;
+    SessionPool treePool = mock(SessionPool.class);
+    doThrow(new StatementExecutionException("statement failed"))
+        .when(treePool)
+        .executeNonQueryStatement("INVALID SQL");
+    set(ImportDataTree.class, "sessionPool", treePool);
+    ITableSessionPool tablePool = mock(ITableSessionPool.class);
+    ITableSession session = mock(ITableSession.class);
+    when(tablePool.getSession()).thenReturn(session);
+    doThrow(new StatementExecutionException("statement failed"))
+        .when(session)
+        .executeNonQueryStatement("INVALID SQL");
+    set(ImportDataTable.class, "sessionPool", tablePool);
+    return List.of(new ImportDataTree(), new ImportDataTable());
+  }
+
+  @Test
   public void testFailedDeviceCsvDoesNotSkipNextFile() throws Exception {
     Path bad = directory.resolve("a_bad.csv");
     Path good = directory.resolve("b_good.csv");

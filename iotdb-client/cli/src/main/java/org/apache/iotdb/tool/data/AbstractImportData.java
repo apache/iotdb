@@ -166,8 +166,11 @@ public abstract class AbstractImportData extends AbstractDataTool implements Run
     Path source = file.toPath().toAbsolutePath();
     if (failedFileDirectory != null) {
       source = source.normalize();
-      Path root = Path.of(targetPath).toAbsolutePath().normalize();
-      Path relative = source.equals(root) ? source.getFileName() : root.relativize(source);
+      Path root = targetPath == null ? null : Path.of(targetPath).toAbsolutePath().normalize();
+      Path relative =
+          root != null && !source.equals(root) && source.startsWith(root)
+              ? root.relativize(source)
+              : source.getFileName();
       source = Path.of(failedFileDirectory).resolve(relative);
     }
     return source.resolveSibling(source.getFileName() + ".failed");
