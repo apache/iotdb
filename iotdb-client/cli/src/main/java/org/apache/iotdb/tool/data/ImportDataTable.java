@@ -45,7 +45,6 @@ import org.apache.tsfile.write.record.Tablet;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
-import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -196,14 +195,8 @@ public class ImportDataTable extends AbstractImportData {
 
   @SuppressWarnings("java:S2259")
   protected void importFromSqlFile(File file) {
-    ArrayList<List<Object>> failedRecords = new ArrayList<>();
+    List<String> failedStatements = new ArrayList<>();
     boolean fileFailed = false;
-    String failedFilePath;
-    if (failedFileDirectory == null) {
-      failedFilePath = file.getAbsolutePath() + ".failed";
-    } else {
-      failedFilePath = failedFileDirectory + file.getName() + ".failed";
-    }
     try (BufferedReader br = new BufferedReader(new FileReader(file.getAbsolutePath()))) {
       String sql;
       while ((sql = br.readLine()) != null) {
@@ -220,7 +213,7 @@ public class ImportDataTable extends AbstractImportData {
                         .LOG_THE_EXTRACTED_DATABASE_ARG_IN_SQL_STATEMENT_DOES_NOT_MATCH_THE_TARGET_DATABASE_ARG_2A442AEB,
                     dbName,
                     database));
-            failedRecords.add(Collections.singletonList(sql));
+            failedStatements.add(sql);
             fileFailed = true;
             continue;
           }
@@ -228,7 +221,7 @@ public class ImportDataTable extends AbstractImportData {
         } catch (IoTDBConnectionException | StatementExecutionException e) {
           fileFailed = true;
           ioTPrinter.println(e.getMessage());
-          failedRecords.add(Collections.singletonList(sql));
+          failedStatements.add(sql);
         }
       }
     } catch (IOException e) {
@@ -243,30 +236,7 @@ public class ImportDataTable extends AbstractImportData {
     } else {
       processSuccessFile();
     }
-    if (!failedRecords.isEmpty()) {
-      FileWriter writer = null;
-      try {
-        writer = new FileWriter(failedFilePath);
-        for (List<Object> failedRecord : failedRecords) {
-          writer.write(failedRecord.get(0).toString() + "\n");
-        }
-      } catch (IOException e) {
-        markImportFailed();
-        ioTPrinter.println(
-            String.format(
-                CliMessages.EXCEPTION_CANNOT_DUMP_FAIL_RESULT_BECAUSE_ARG_5C6E82E0,
-                Objects.toString(e.getMessage())));
-      } finally {
-        if (ObjectUtils.isNotEmpty(writer)) {
-          try {
-            writer.flush();
-            writer.close();
-          } catch (IOException e) {
-            ;
-          }
-        }
-      }
-    }
+    writeFailedSqlStatements(file, failedStatements);
   }
 
   protected void importFromTsFile(File file) {
@@ -295,7 +265,10 @@ public class ImportDataTable extends AbstractImportData {
           ioTPrinter.println(CliMessages.LOG_THE_FIRST_FIELD_OF_HEADER_MUST_BE_TIME_2D6FAABE);
           return;
         }
-        if (writeData(headerNames, records.collect(Collectors.toList()), failedCsvPath(file))) {
+        if (writeData(
+            headerNames,
+            records.collect(Collectors.toList()),
+            getFailedFilePath(file).toString())) {
           processSuccessFile();
         }
       } catch (IOException e) {
@@ -309,16 +282,6 @@ public class ImportDataTable extends AbstractImportData {
       markFileFailed();
       ioTPrinter.println(CliMessages.LOG_THE_FILE_NAME_MUST_END_WITH_CSV_OR_TXT_0C020AB3);
     }
-  }
-
-  private static String failedCsvPath(File file) {
-    if (failedFileDirectory == null) {
-      return file.getAbsolutePath() + ".failed";
-    }
-    Path source = file.toPath().toAbsolutePath().normalize();
-    Path root = Path.of(targetPath).toAbsolutePath().normalize();
-    Path relative = source.equals(root) ? source.getFileName() : root.relativize(source);
-    return Path.of(failedFileDirectory).resolve(relative) + ".failed";
   }
 
   protected boolean writeData(
