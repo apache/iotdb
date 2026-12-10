@@ -195,6 +195,18 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
         }
       }
 
+      boolean hasSelectedValueChunk = false;
+      for (final String measurement : measurements) {
+        if (valueMetadataMap.containsKey(measurement)) {
+          hasSelectedValueChunk = true;
+          break;
+        }
+      }
+      if (!hasSelectedValueChunk) {
+        // No selected column has data here: skip the time chunk as well.
+        continue;
+      }
+
       Chunk timeChunk = null;
       final List<Chunk> valueChunks = new ArrayList<>(measurements.size());
       try {
