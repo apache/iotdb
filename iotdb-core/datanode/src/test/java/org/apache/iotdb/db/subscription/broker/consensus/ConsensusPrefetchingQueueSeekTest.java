@@ -38,6 +38,7 @@ import org.apache.iotdb.db.subscription.resource.SubscriptionMemoryManager;
 import org.apache.iotdb.db.subscription.task.execution.ConsensusSubscriptionPrefetchExecutor;
 import org.apache.iotdb.db.subscription.task.execution.ConsensusSubscriptionPrefetchExecutorManager;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
+import org.apache.iotdb.rpc.subscription.payload.poll.ErrorPayload;
 import org.apache.iotdb.rpc.subscription.payload.poll.RegionProgress;
 import org.apache.iotdb.rpc.subscription.payload.poll.SubscriptionCommitContext;
 import org.apache.iotdb.rpc.subscription.payload.poll.SubscriptionPollResponseType;
@@ -100,7 +101,16 @@ public class ConsensusPrefetchingQueueSeekTest {
     UNINITIALIZED_QUEUE,
     PROGRESS_ABSENT,
     PROGRESS_UNAVAILABLE,
-    REPLAY_LOOKUP_RETRY_LATER
+    REPLAY_LOOKUP_RETRY_LATER,
+    REPLAY_LOOKUP_LOCATE_MISS,
+    ACTIVATION_REPLAY_LOOKUP_RETRY_LATER,
+    ACTIVATION_REPLAY_LOOKUP_LOCATE_MISS;
+
+    private boolean usesActiveRuntimeRefresh() {
+      return this != NONE
+          && this != ACTIVATION_REPLAY_LOOKUP_RETRY_LATER
+          && this != ACTIVATION_REPLAY_LOOKUP_LOCATE_MISS;
+    }
   }
 
   @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
@@ -226,6 +236,24 @@ public class ConsensusPrefetchingQueueSeekTest {
   public void testActiveRuntimeRefreshDefersReplayLookupWithoutBlockingPoll() throws Exception {
     assertActivationProgress(
         false, false, false, false, ActiveRuntimeRefreshCase.REPLAY_LOOKUP_RETRY_LATER);
+  }
+
+  @Test(timeout = 20_000L)
+  public void testActiveRuntimeRefreshSurfacesReplayLookupMiss() throws Exception {
+    assertActivationProgress(
+        false, false, false, false, ActiveRuntimeRefreshCase.REPLAY_LOOKUP_LOCATE_MISS);
+  }
+
+  @Test(timeout = 20_000L)
+  public void testActivationRetriesDeferredReplayLookupWithoutRerollingWal() throws Exception {
+    assertActivationProgress(
+        false, false, false, false, ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_RETRY_LATER);
+  }
+
+  @Test(timeout = 20_000L)
+  public void testActivationSurfacesReplayLookupMiss() throws Exception {
+    assertActivationProgress(
+        false, false, false, false, ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_LOCATE_MISS);
   }
 
   private void assertActivationProgress(
@@ -377,9 +405,17 @@ public class ConsensusPrefetchingQueueSeekTest {
               if (callback != null) {
                 callback.run();
               }
-              if (activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.REPLAY_LOOKUP_RETRY_LATER
+              if ((activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.REPLAY_LOOKUP_RETRY_LATER
+                      || activeRuntimeRefreshCase
+                          == ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_RETRY_LATER)
                   && lookupCount == 2) {
                 return ReplayLocateDecision.retryLater(progress, "replay is temporarily deferred");
+              }
+              if ((activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.REPLAY_LOOKUP_LOCATE_MISS
+                      || activeRuntimeRefreshCase
+                          == ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_LOCATE_MISS)
+                  && lookupCount == 2) {
+                return ReplayLocateDecision.locateMiss(progress, "replay position is unavailable");
               }
               final long startSearchIndex =
                   progress.getWriterPositions().values().stream()
@@ -403,7 +439,7 @@ public class ConsensusPrefetchingQueueSeekTest {
           };
       queueReference.set(queue);
       queue.setSubscriptionMemoryManager(new SubscriptionMemoryManager(16L * 1024 * 1024));
-      if (activeRuntimeRefreshCase != ActiveRuntimeRefreshCase.NONE) {
+      if (activeRuntimeRefreshCase.usesActiveRuntimeRefresh()) {
         queue.setPreferredWriterNodeId(7);
         final ConsensusPrefetchingQueue activeQueue = queue;
         final boolean initializeBeforeRuntimeVersionChange =
@@ -423,6 +459,7 @@ public class ConsensusPrefetchingQueueSeekTest {
             activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.REPLAY_LOOKUP_RETRY_LATER;
         final boolean explicitSeekDuringRefresh =
             activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.EXPLICIT_SEEK_DURING_REFRESH;
+        Object deferredActiveRefresh = null;
         if (activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.PROGRESS_ABSENT) {
           configNodeProgress.set(
               ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.absent());
@@ -490,13 +527,50 @@ public class ConsensusPrefetchingQueueSeekTest {
           configNodeProgress.set(
               ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
                   newerConfigNodeProgress));
-          activeQueue.poll("consumer");
+          if (deferredReplay) {
+            deferredActiveRefresh = getActiveRuntimeRefresh(activeQueue);
+            assertTrue(isBooleanFieldTrue(deferredActiveRefresh, "walRolled"));
+            activeQueue.poll("consumer");
+            assertEquals(2, replayLookupCount.get());
+          }
+          await()
+              .atMost(5L, TimeUnit.SECONDS)
+              .until(
+                  () -> {
+                    activeQueue.poll("consumer");
+                    return !hasActiveRefreshState(activeQueue, "pendingActiveRuntimeRefresh");
+                  });
         } else {
           activeQueue.applyRuntimeState(update);
         }
-        await()
-            .atMost(5L, TimeUnit.SECONDS)
-            .until(() -> !hasActiveRefreshState(activeQueue, "pendingActiveRuntimeRefresh"));
+        if (!unavailable && !deferredReplay) {
+          await()
+              .atMost(5L, TimeUnit.SECONDS)
+              .until(() -> !hasActiveRefreshState(activeQueue, "pendingActiveRuntimeRefresh"));
+        }
+        if (activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.REPLAY_LOOKUP_LOCATE_MISS) {
+          await()
+              .atMost(5L, TimeUnit.SECONDS)
+              .until(() -> !hasActiveRefreshState(activeQueue, "activeRuntimeRefreshExecutor"));
+          final SubscriptionEvent error = activeQueue.poll("consumer");
+          assertEquals(
+              SubscriptionPollResponseType.ERROR.getType(),
+              error.getCurrentResponse().getResponseType());
+          assertTrue(error.getCurrentResponse().getPayload() instanceof ErrorPayload);
+          assertTrue(((ErrorPayload) error.getCurrentResponse().getPayload()).isCritical());
+          assertEquals(2L, activeQueue.getCurrentReadSearchIndex());
+          assertEquals(
+              initialProgress,
+              commitManager.getCommittedRegionProgress("consumerGroup", "topic", regionId));
+          assertCriticalRuntimeRecoveryError(activeQueue.poll("consumer"));
+          activeQueue.seekToBeginning();
+          final SubscriptionEvent afterExplicitSeek = activeQueue.poll("consumer");
+          assertTrue(
+              afterExplicitSeek == null
+                  || afterExplicitSeek.getCurrentResponse().getResponseType()
+                      != SubscriptionPollResponseType.ERROR.getType());
+          return;
+        }
         if (!initializeBeforeRuntimeVersionChange) {
           activeQueue.poll("consumer");
         }
@@ -513,6 +587,9 @@ public class ConsensusPrefetchingQueueSeekTest {
         assertEquals(
             expectedProgress,
             commitManager.getCommittedRegionProgress("consumerGroup", "topic", regionId));
+        if (deferredReplay) {
+          assertTrue(isBooleanFieldTrue(deferredActiveRefresh, "walRolled"));
+        }
         assertEquals(
             deferredReplay ? 3 : initializeBeforeRuntimeVersionChange && progressAdvances ? 2 : 1,
             replayLookupCount.get());
@@ -528,6 +605,16 @@ public class ConsensusPrefetchingQueueSeekTest {
         queue.seekAfterRegionProgress(initialProgress);
       } else {
         queue.seekToBeginning();
+      }
+      if (activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_RETRY_LATER
+          || activeRuntimeRefreshCase
+              == ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_LOCATE_MISS) {
+        commitManager.receiveProgressBroadcast(
+            "consumerGroup",
+            "topic",
+            regionId.toString(),
+            writerId,
+            initialProgress.getWriterPositions().get(writerId));
       }
       if (broadcastDuringActivation) {
         // Advance after the manager's activation refresh, before the worker applies the seek.
@@ -549,6 +636,29 @@ public class ConsensusPrefetchingQueueSeekTest {
       queue.applyRuntimeState(
           new ConsensusRegionRuntimeState(2L, 7, true, Collections.singleton(7)));
       assertNull(duringReplayLookup.get());
+      if (activeRuntimeRefreshCase
+          == ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_RETRY_LATER) {
+        assertFalse(queue.isActive());
+        assertEquals(2, replayLookupCount.get());
+        assertTrue(isBooleanFieldTrue(queue, "pendingActivationWalRolled"));
+        final ConsensusPrefetchingQueue activationQueue = queue;
+        await()
+            .atMost(5L, TimeUnit.SECONDS)
+            .until(
+                () -> {
+                  activationQueue.poll("consumer");
+                  return activationQueue.isActive();
+                });
+        assertEquals(3, replayLookupCount.get());
+        return;
+      }
+      if (activeRuntimeRefreshCase
+          == ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_LOCATE_MISS) {
+        assertFalse(queue.isActive());
+        assertCriticalRuntimeRecoveryError(queue.poll("consumer"));
+        assertTrue(isBooleanFieldTrue(queue, "pendingActivationWalRolled"));
+        return;
+      }
       if (broadcastDuringWorkerReset) {
         final Thread broadcastThread = resetBroadcastThread.get();
         broadcastThread.join(TimeUnit.SECONDS.toMillis(5L));
@@ -587,6 +697,14 @@ public class ConsensusPrefetchingQueueSeekTest {
       config.setSubscriptionConsensusPrefetchExecutorMaxThreadNum(originalPrefetchThreads);
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }
+  }
+
+  private void assertCriticalRuntimeRecoveryError(final SubscriptionEvent event) {
+    assertTrue(event != null);
+    assertEquals(
+        SubscriptionPollResponseType.ERROR.getType(), event.getCurrentResponse().getResponseType());
+    assertTrue(event.getCurrentResponse().getPayload() instanceof ErrorPayload);
+    assertTrue(((ErrorPayload) event.getCurrentResponse().getPayload()).isCritical());
   }
 
   private void assertBeginningReplay(
@@ -755,6 +873,25 @@ public class ConsensusPrefetchingQueueSeekTest {
     final Field field = ConsensusPrefetchingQueue.class.getDeclaredField(fieldName);
     field.setAccessible(true);
     return ((AtomicReference<?>) field.get(queue)).get() != null;
+  }
+
+  private static Object getActiveRuntimeRefresh(final ConsensusPrefetchingQueue queue)
+      throws Exception {
+    final Field field =
+        ConsensusPrefetchingQueue.class.getDeclaredField("pendingActiveRuntimeRefresh");
+    field.setAccessible(true);
+    return ((AtomicReference<?>) field.get(queue)).get();
+  }
+
+  private static boolean isBooleanFieldTrue(final Object target, final String fieldName)
+      throws Exception {
+    final Class<?> declaringClass =
+        target instanceof ConsensusPrefetchingQueue
+            ? ConsensusPrefetchingQueue.class
+            : target.getClass();
+    final Field field = declaringClass.getDeclaredField(fieldName);
+    field.setAccessible(true);
+    return field.getBoolean(target);
   }
 
   private static Tablet createTablet(final long timestamp) {

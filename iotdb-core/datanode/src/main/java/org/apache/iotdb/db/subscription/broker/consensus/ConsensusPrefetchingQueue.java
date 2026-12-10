@@ -240,6 +240,11 @@ public class ConsensusPrefetchingQueue {
   private static final int MAX_PREFETCHING_QUEUE_SIZE =
       SubscriptionConfig.getInstance().getSubscriptionConsensusPrefetchingQueueCapacity();
 
+  private static final long INITIAL_RUNTIME_REFRESH_RETRY_DELAY_NANOS =
+      TimeUnit.MILLISECONDS.toNanos(100L);
+
+  private static final long MAX_RUNTIME_REFRESH_RETRY_DELAY_NANOS = TimeUnit.SECONDS.toNanos(5L);
+
   private final AtomicLong walGapSkippedEntries = new AtomicLong(0);
 
   private final AtomicLong unreadableWalFileCount = new AtomicLong(0);
@@ -247,6 +252,8 @@ public class ConsensusPrefetchingQueue {
   private final AtomicLong unreadableWalEntryCount = new AtomicLong(0);
 
   private final AtomicReference<String> pendingWalReplayError = new AtomicReference<>();
+
+  private final AtomicReference<String> pendingRuntimeRecoveryError = new AtomicReference<>();
 
   private int reportedSkippedBrokenWalFileCount = 0;
 
@@ -340,6 +347,13 @@ public class ConsensusPrefetchingQueue {
 
   /** Active runtime state waiting for an explicitly available ConfigNode frontier. */
   private volatile ConsensusRegionRuntimeState pendingActivationRuntimeState;
+
+  private volatile long pendingActivationRetryAfterNanos;
+
+  private volatile long pendingActivationRetryDelayNanos =
+      INITIAL_RUNTIME_REFRESH_RETRY_DELAY_NANOS;
+
+  private volatile boolean pendingActivationWalRolled;
 
   private final AtomicReference<ActiveRuntimeRefresh> pendingActiveRuntimeRefresh =
       new AtomicReference<>();
@@ -677,7 +691,27 @@ public class ConsensusPrefetchingQueue {
     }
   }
 
-  private record ActiveRuntimeRefresh(long seekGeneration) {}
+  private static final class ActiveRuntimeRefresh {
+    private final long seekGeneration;
+    private volatile long retryAfterNanos;
+    private volatile long retryDelayNanos = INITIAL_RUNTIME_REFRESH_RETRY_DELAY_NANOS;
+    private volatile boolean walRolled;
+    private volatile boolean locateFailed;
+
+    private ActiveRuntimeRefresh(final long seekGeneration) {
+      this.seekGeneration = seekGeneration;
+    }
+
+    private boolean isRetryReady() {
+      return retryAfterNanos == 0L || System.nanoTime() - retryAfterNanos >= 0L;
+    }
+
+    private void deferRetry() {
+      final long delayNanos = retryDelayNanos;
+      retryAfterNanos = System.nanoTime() + delayNanos;
+      retryDelayNanos = Math.min(delayNanos * 2L, MAX_RUNTIME_REFRESH_RETRY_DELAY_NANOS);
+    }
+  }
 
   public ConsensusPrefetchingQueue(
       final String consumerGroupId,
@@ -1021,8 +1055,16 @@ public class ConsensusPrefetchingQueue {
   public SubscriptionEvent poll(
       final String consumerId, final RegionProgress regionProgress, final PollTimer timer) {
     timer.update();
-    if (timer.isExpired() || !retryPendingRuntimeActivation()) {
+    if (timer.isExpired()) {
       return null;
+    }
+    if (!retryPendingRuntimeActivation()) {
+      final String recoveryError = pendingRuntimeRecoveryError.get();
+      return Objects.isNull(recoveryError) ? null : generateErrorResponse(recoveryError, true);
+    }
+    final String recoveryError = pendingRuntimeRecoveryError.get();
+    if (Objects.nonNull(recoveryError)) {
+      return generateErrorResponse(recoveryError, true);
     }
     requestActiveRuntimeRefresh();
     try {
@@ -4753,6 +4795,10 @@ public class ConsensusPrefetchingQueue {
       request =
           enqueueResolvedSeekUnderWriteLock(
               targetSearchIndex, committedRegionProgress, seekReason, explicitSeek);
+      if (explicitSeek) {
+        pendingActiveRuntimeRefresh.set(null);
+        pendingRuntimeRecoveryError.set(null);
+      }
     } finally {
       releaseWriteLock();
     }
@@ -5792,6 +5838,9 @@ public class ConsensusPrefetchingQueue {
 
   private void setActiveUnderRuntimeLock(final boolean active) {
     PendingSeekRequest seekRequestToFail = null;
+    if (!active) {
+      pendingRuntimeRecoveryError.set(null);
+    }
     if (this.isActive != active) {
       if (active) {
         this.isActive = true;
@@ -6133,11 +6182,17 @@ public class ConsensusPrefetchingQueue {
       // followers that participate in ordering and watermark coordination.
       if (runtimeState.isActive() && !isActive) {
         pendingActivationRuntimeState = runtimeState;
+        pendingActivationRetryAfterNanos = 0L;
+        pendingActivationRetryDelayNanos = INITIAL_RUNTIME_REFRESH_RETRY_DELAY_NANOS;
+        pendingActivationWalRolled = false;
         if (!tryActivatePendingRuntimeState()) {
           requestPrefetch();
         }
       } else {
         pendingActivationRuntimeState = null;
+        pendingActivationRetryAfterNanos = 0L;
+        pendingActivationRetryDelayNanos = INITIAL_RUNTIME_REFRESH_RETRY_DELAY_NANOS;
+        pendingActivationWalRolled = false;
         setActiveUnderRuntimeLock(runtimeState.isActive());
         if (shouldRefreshActiveProgress) {
           pendingActiveRuntimeRefresh.set(new ActiveRuntimeRefresh(seekGeneration.get()));
@@ -6156,6 +6211,10 @@ public class ConsensusPrefetchingQueue {
   private boolean retryPendingRuntimeActivation() {
     if (Objects.isNull(pendingActivationRuntimeState)) {
       return true;
+    }
+    if (pendingActivationRetryAfterNanos != 0L
+        && System.nanoTime() - pendingActivationRetryAfterNanos < 0L) {
+      return false;
     }
     return !isClosed && !closeRequested && tryActivatePendingRuntimeState();
   }
@@ -6176,6 +6235,7 @@ public class ConsensusPrefetchingQueue {
                 consumerGroupId, topicName, consensusGroupId);
       }
       if (!queryResult.isAvailable()) {
+        deferPendingRuntimeActivationRetry();
         return false;
       }
 
@@ -6183,19 +6243,74 @@ public class ConsensusPrefetchingQueue {
       if (prefetchInitialized) {
         if (authoritativeProgress.getWriterPositions().isEmpty()) {
           seekToBeginning(false, activationSeekGeneration);
+        } else if (consensusReqReader instanceof WALNode) {
+          if (!pendingActivationWalRolled) {
+            ((WALNode) consensusReqReader).rollWALFile();
+            pendingActivationWalRolled = true;
+          }
+          final ReplayLocateDecision replayTarget =
+              locateReplayStartForRegionProgress(authoritativeProgress, true);
+          if (seekGeneration.get() != activationSeekGeneration) {
+            pendingActivationRuntimeState = null;
+            pendingActivationRetryAfterNanos = 0L;
+            pendingActivationRetryDelayNanos = INITIAL_RUNTIME_REFRESH_RETRY_DELAY_NANOS;
+            pendingActivationWalRolled = false;
+            pendingRuntimeRecoveryError.set(null);
+            setActiveUnderRuntimeLock(true);
+            return true;
+          }
+          switch (replayTarget.getStatus()) {
+            case RETRY_LATER:
+              deferPendingRuntimeActivationRetry();
+              return false;
+            case LOCATE_MISS:
+              pendingRuntimeRecoveryError.set(
+                  String.format(
+                      DataNodePipeMessages
+                          .PIPE_EXCEPTION_CONSENSUSPREFETCHINGQUEUE_S_CANNOT_SEEKAFTERREGIONPROGRESS_48A500C3,
+                      this,
+                      authoritativeProgress,
+                      replayTarget.getDetail()));
+              pendingActivationRuntimeState = null;
+              return false;
+            case FOUND:
+            case AT_END:
+              seekToResolvedPosition(
+                  replayTarget.getStartSearchIndex(),
+                  replayTarget.getRecoveryRegionProgress(),
+                  "regionProgressAfter",
+                  false,
+                  activationSeekGeneration);
+              break;
+          }
         } else {
           seekAfterRegionProgress(authoritativeProgress, false, activationSeekGeneration);
         }
       }
       pendingActivationRuntimeState = null;
+      pendingActivationRetryAfterNanos = 0L;
+      pendingActivationRetryDelayNanos = INITIAL_RUNTIME_REFRESH_RETRY_DELAY_NANOS;
+      pendingActivationWalRolled = false;
+      pendingRuntimeRecoveryError.set(null);
       setActiveUnderRuntimeLock(true);
       return true;
     }
   }
 
+  private void deferPendingRuntimeActivationRetry() {
+    final long delayNanos = pendingActivationRetryDelayNanos;
+    pendingActivationRetryAfterNanos = System.nanoTime() + delayNanos;
+    pendingActivationRetryDelayNanos =
+        Math.min(delayNanos * 2L, MAX_RUNTIME_REFRESH_RETRY_DELAY_NANOS);
+  }
+
   private void requestActiveRuntimeRefresh() {
     final ActiveRuntimeRefresh refresh = pendingActiveRuntimeRefresh.get();
-    if (Objects.isNull(refresh) || isClosed || closeRequested) {
+    if (Objects.isNull(refresh)
+        || refresh.locateFailed
+        || !refresh.isRetryReady()
+        || isClosed
+        || closeRequested) {
       return;
     }
     final ConsensusSubscriptionPrefetchExecutor inFlightExecutor =
@@ -6230,7 +6345,7 @@ public class ConsensusPrefetchingQueue {
     if (!isActive
         || isClosed
         || closeRequested
-        || seekGeneration.get() != refresh.seekGeneration()
+        || seekGeneration.get() != refresh.seekGeneration
         || (Objects.nonNull(seek) && seek.explicitSeek)
         || commitManager.isExplicitSeekReset(consumerGroupId, topicName, consensusGroupId)) {
       pendingActiveRuntimeRefresh.compareAndSet(refresh, null);
@@ -6248,6 +6363,7 @@ public class ConsensusPrefetchingQueue {
         commitManager.queryAuthoritativeProgress(consumerGroupId, topicName, consensusGroupId);
     if (fetchedProgress.getAvailability()
         == ConsensusSubscriptionCommitManager.ConfigNodeProgressAvailability.UNAVAILABLE) {
+      refresh.deferRetry();
       return;
     }
     if (!fetchedProgress.isAvailable()) {
@@ -6259,6 +6375,7 @@ public class ConsensusPrefetchingQueue {
         commitManager.getCommittedRegionProgress(consumerGroupId, topicName, consensusGroupId);
     if (isProgressAtLeast(localProgress, authoritativeProgress)) {
       pendingActiveRuntimeRefresh.compareAndSet(refresh, null);
+      pendingRuntimeRecoveryError.set(null);
       return;
     }
     if (!prefetchInitialized) {
@@ -6272,6 +6389,7 @@ public class ConsensusPrefetchingQueue {
             commitManager.refreshAuthoritativeProgress(
                 consumerGroupId, topicName, consensusGroupId, fetchedProgress);
             pendingActiveRuntimeRefresh.compareAndSet(refresh, null);
+            pendingRuntimeRecoveryError.set(null);
             return;
           }
         } finally {
@@ -6288,21 +6406,28 @@ public class ConsensusPrefetchingQueue {
     final boolean hasWal = consensusReqReader instanceof WALNode;
     final ReplayLocateDecision target =
         hasWal
-            ? locateReplayStartAfterRegionProgress(replayProgress)
+            ? locateReplayStartForActiveRuntimeRefresh(refresh, replayProgress)
             : ReplayLocateDecision.atEnd(
                 nextSearchIndexAfterCurrent(), computeTailRegionProgress(), "");
     switch (target.getStatus()) {
       case RETRY_LATER:
+        refresh.deferRetry();
         return;
       case LOCATE_MISS:
-        if (pendingActiveRuntimeRefresh.compareAndSet(refresh, null)) {
-          LOGGER.warn(
-              String.format(
-                  DataNodePipeMessages
-                      .PIPE_EXCEPTION_CONSENSUSPREFETCHINGQUEUE_S_CANNOT_SEEKAFTERREGIONPROGRESS_48A500C3,
-                  this,
-                  replayProgress,
-                  target.getDetail()));
+        synchronized (runtimeActivationLock) {
+          if (isActiveRuntimeRefreshCurrent(refresh)) {
+            refresh.locateFailed = true;
+            final String recoveryError =
+                String.format(
+                    DataNodePipeMessages
+                        .PIPE_EXCEPTION_CONSENSUSPREFETCHINGQUEUE_S_CANNOT_SEEKAFTERREGIONPROGRESS_48A500C3,
+                    this,
+                    replayProgress,
+                    target.getDetail());
+            pendingRuntimeRecoveryError.set(recoveryError);
+            pendingActiveRuntimeRefresh.compareAndSet(refresh, null);
+            LOGGER.warn(recoveryError);
+          }
         }
         return;
       case FOUND:
@@ -6333,11 +6458,21 @@ public class ConsensusPrefetchingQueue {
               false);
         }
         pendingActiveRuntimeRefresh.compareAndSet(refresh, null);
+        pendingRuntimeRecoveryError.set(null);
       } finally {
         releaseWriteLock();
       }
     }
     subtask.requestWakeupNow();
+  }
+
+  private ReplayLocateDecision locateReplayStartForActiveRuntimeRefresh(
+      final ActiveRuntimeRefresh refresh, final RegionProgress replayProgress) {
+    if (!refresh.walRolled) {
+      ((WALNode) consensusReqReader).rollWALFile();
+      refresh.walRolled = true;
+    }
+    return locateReplayStartForRegionProgress(replayProgress, true);
   }
 
   public String getPrefetchingQueueId() {
