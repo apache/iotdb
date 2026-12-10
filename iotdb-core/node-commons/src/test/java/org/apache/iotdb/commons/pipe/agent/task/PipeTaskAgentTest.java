@@ -200,6 +200,43 @@ public class PipeTaskAgentTest {
     }
   }
 
+  @Test
+  public void testPipeStartRollsBackAllTasksWhenOneTaskFails() throws Exception {
+    final PipeTask successfulTask = Mockito.mock(PipeTask.class);
+    final PipeTask failedTask = Mockito.mock(PipeTask.class);
+    final PipeException startFailure = new PipeException("failed to start the task");
+    Mockito.doThrow(startFailure).when(failedTask).start();
+
+    final DummyPipeTaskAgent agent = new OrderedPipeTaskAgent(successfulTask);
+    final PipeMeta pipeMeta = generatePipeMeta("failedStartPipe", 1L);
+    pipeMeta.getRuntimeMeta().getStatus().set(PipeStatus.STOPPED);
+    pipeMeta
+        .getRuntimeMeta()
+        .getConsensusGroupId2TaskMetaMap()
+        .put(TEST_REGION_ID, new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1));
+    pipeMeta
+        .getRuntimeMeta()
+        .getConsensusGroupId2TaskMetaMap()
+        .put(TEST_REGION_ID + 1, new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1));
+    agent.createPipeForTest(pipeMeta);
+    agent.pipeTaskManager.addPipeTask(pipeMeta.getStaticMeta(), TEST_REGION_ID, successfulTask);
+    agent.pipeTaskManager.addPipeTask(pipeMeta.getStaticMeta(), TEST_REGION_ID + 1, failedTask);
+
+    Assert.assertSame(
+        startFailure,
+        Assert.assertThrows(
+            PipeException.class, () -> agent.startPipeForTest("failedStartPipe", 1L)));
+
+    Mockito.verify(successfulTask).start();
+    Mockito.verify(failedTask).start();
+    Mockito.verify(successfulTask).drop();
+    Mockito.verify(failedTask).drop();
+    Assert.assertNull(agent.pipeTaskManager.getPipeTask(pipeMeta.getStaticMeta(), TEST_REGION_ID));
+    Assert.assertNull(
+        agent.pipeTaskManager.getPipeTask(pipeMeta.getStaticMeta(), TEST_REGION_ID + 1));
+    Assert.assertEquals(PipeStatus.STOPPED, pipeMeta.getRuntimeMeta().getStatus().get());
+  }
+
   private void assertFirstExecutionWaitDoesNotHoldWriteLockAndReportsFailure(
       final boolean singlePipeMetaChange) throws Exception {
     final int previousDnConnectionTimeoutInMs =
@@ -496,6 +533,10 @@ public class PipeTaskAgentTest {
       return createPipe(pipeMeta);
     }
 
+    private void startPipeForTest(final String pipeName, final long creationTime) {
+      startPipe(pipeName, creationTime);
+    }
+
     private boolean dropPipeForTest(final String pipeName, final long creationTime) {
       return dropPipe(pipeName, creationTime);
     }
@@ -560,6 +601,26 @@ public class PipeTaskAgentTest {
     @Override
     protected Map<Integer, PipeTask> buildPipeTasks(final PipeMeta pipeMetaFromCoordinator) {
       return Map.of(TEST_REGION_ID, pipeTask);
+    }
+  }
+
+  private static class OrderedPipeTaskAgent extends DummyPipeTaskAgent {
+
+    private final PipeTask firstTask;
+
+    private OrderedPipeTaskAgent(final PipeTask firstTask) {
+      this.firstTask = firstTask;
+    }
+
+    @Override
+    public void runPipeTasks(
+        final Collection<PipeTask> pipeTasks, final Consumer<PipeTask> runSingle) {
+      if (pipeTasks.contains(firstTask)) {
+        runSingle.accept(firstTask);
+        pipeTasks.stream().filter(pipeTask -> pipeTask != firstTask).forEach(runSingle);
+      } else {
+        pipeTasks.forEach(runSingle);
+      }
     }
   }
 

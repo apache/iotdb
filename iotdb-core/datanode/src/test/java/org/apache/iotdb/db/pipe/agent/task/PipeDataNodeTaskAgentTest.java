@@ -71,6 +71,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 public class PipeDataNodeTaskAgentTest {
@@ -355,6 +356,53 @@ public class PipeDataNodeTaskAgentTest {
       allowFirstExecutionWaitToFinish.countDown();
       executor.shutdownNow();
     }
+  }
+
+  @Test
+  public void testRunPipeTasksWaitsForAllTasksAfterOneFails() throws Exception {
+    final PipeDataNodeTaskAgent taskAgent = new PipeDataNodeTaskAgent();
+    final PipeTask failedTask = Mockito.mock(PipeTask.class);
+    final PipeTask blockedTask = Mockito.mock(PipeTask.class);
+    final CountDownLatch blockedTaskStarted = new CountDownLatch(1);
+    final CountDownLatch allowBlockedTaskToFinish = new CountDownLatch(1);
+    final AtomicReference<Throwable> failure = new AtomicReference<>();
+
+    final Thread runTasksThread =
+        new Thread(
+            () -> {
+              try {
+                taskAgent.runPipeTasks(
+                    List.of(failedTask, blockedTask),
+                    pipeTask -> {
+                      if (pipeTask == failedTask) {
+                        throw new PipeException("expected task failure");
+                      }
+                      blockedTaskStarted.countDown();
+                      try {
+                        if (!allowBlockedTaskToFinish.await(10, TimeUnit.SECONDS)) {
+                          throw new PipeException("timed out waiting for test release");
+                        }
+                      } catch (final InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new PipeException(e.toString());
+                      }
+                    });
+              } catch (final Throwable e) {
+                failure.set(e);
+              }
+            });
+    runTasksThread.start();
+
+    try {
+      Assert.assertTrue(blockedTaskStarted.await(10, TimeUnit.SECONDS));
+      Assert.assertTrue(runTasksThread.isAlive());
+    } finally {
+      allowBlockedTaskToFinish.countDown();
+      runTasksThread.join(TimeUnit.SECONDS.toMillis(10));
+    }
+
+    Assert.assertFalse(runTasksThread.isAlive());
+    Assert.assertTrue(failure.get() instanceof PipeException);
   }
 
   @Test

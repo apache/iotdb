@@ -860,24 +860,26 @@ public abstract class PipeTaskAgent {
     final long startTime = System.currentTimeMillis();
     runPipeTasks(
         tasksToStart, pipeTask -> pipeTask.registerReceiverRuntimeSessions(pipeName, creationTime));
-    runPipeTasks(
-        tasksToStart,
-        pipeTask -> {
-          try {
+    try {
+      runPipeTasks(
+          tasksToStart,
+          pipeTask -> {
             pipeTask.start();
             final Integer regionId = taskToRegionId.get(pipeTask);
             if (regionId != null) {
               awaitFirstExecutionOrDefer(
                   regionId, existedPipeMeta.getStaticMeta(), pipeTask, firstExecutionDeadlineNanos);
             }
-          } catch (final RuntimeException | Error e) {
-            final Integer regionId = taskToRegionId.get(pipeTask);
-            if (regionId != null) {
-              rollbackPipeTask(regionId, existedPipeMeta.getStaticMeta(), e);
-            }
-            throw e;
-          }
-        });
+          });
+    } catch (final RuntimeException | Error e) {
+      for (final PipeTask pipeTask : tasksToStart) {
+        final Integer regionId = taskToRegionId.get(pipeTask);
+        if (regionId != null) {
+          rollbackPipeTask(regionId, existedPipeMeta.getStaticMeta(), e);
+        }
+      }
+      throw e;
+    }
     LOGGER.info(
         PipeMessages.START_ALL_PIPE_TASKS, pipeName, System.currentTimeMillis() - startTime);
 

@@ -968,18 +968,56 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
   @Override
   public void runPipeTasks(
       final Collection<PipeTask> pipeTasks, final Consumer<PipeTask> runSingle) {
-    final Set<Future<?>> pipeFuture = new HashSet<>();
+    final List<Future<?>> pipeFutures = new ArrayList<>(pipeTasks.size());
+    Throwable failure = null;
 
-    pipeTasks.forEach(
-        pipeTask -> pipeFuture.add(pipeExecutor.submit(() -> runSingle.accept(pipeTask))));
-
-    for (final Future<?> future : pipeFuture) {
+    for (final PipeTask pipeTask : pipeTasks) {
       try {
-        future.get();
-      } catch (final ExecutionException | InterruptedException e) {
-        LOGGER.warn(DataNodePipeMessages.EXCEPTION_OCCURS_WHEN_EXECUTING_PIPE_TASK, e);
-        throw new PipeException(e.toString());
+        pipeFutures.add(pipeExecutor.submit(() -> runSingle.accept(pipeTask)));
+      } catch (final RuntimeException | Error e) {
+        failure = e;
+        break;
       }
+    }
+
+    boolean interrupted = false;
+    for (final Future<?> future : pipeFutures) {
+      boolean completed = false;
+      while (!completed) {
+        try {
+          future.get();
+          completed = true;
+        } catch (final ExecutionException e) {
+          if (failure == null) {
+            failure = e;
+          } else if (failure != e) {
+            failure.addSuppressed(e);
+          }
+          completed = true;
+        } catch (final InterruptedException e) {
+          if (failure == null) {
+            failure = e;
+          } else if (failure != e) {
+            failure.addSuppressed(e);
+          }
+          interrupted = true;
+        }
+      }
+    }
+
+    if (interrupted) {
+      Thread.currentThread().interrupt();
+    }
+
+    if (failure != null) {
+      LOGGER.warn(DataNodePipeMessages.EXCEPTION_OCCURS_WHEN_EXECUTING_PIPE_TASK, failure);
+      if (failure instanceof RuntimeException) {
+        throw (RuntimeException) failure;
+      }
+      if (failure instanceof Error) {
+        throw (Error) failure;
+      }
+      throw new PipeException(failure.toString());
     }
   }
 
