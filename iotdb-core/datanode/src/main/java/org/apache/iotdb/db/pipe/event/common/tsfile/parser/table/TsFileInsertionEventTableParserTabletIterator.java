@@ -29,12 +29,12 @@ import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils.TabletString
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.ChunkDirectTabletReader;
-import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.TabletColumnUtils;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
+import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.AbstractAlignedChunkMetadata;
@@ -48,6 +48,8 @@ import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.common.Chunk;
 import org.apache.tsfile.read.controller.IMetadataQuerier;
 import org.apache.tsfile.read.controller.MetadataQuerierByFileImpl;
+import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
@@ -57,6 +59,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -106,6 +109,7 @@ public class TsFileInsertionEventTableParserTabletIterator
   // cannot be allocated must stay here: otherwise the retry would start a new tablet while the
   // reader has already advanced past the rows of this one, and those rows would never be emitted
   private Tablet pendingTablet;
+  private Binary[] pendingTabletDeviceTags;
 
   private final boolean hasMods;
 
@@ -115,6 +119,7 @@ public class TsFileInsertionEventTableParserTabletIterator
   private IDeviceID pendingDeviceID;
   private List<AbstractAlignedChunkMetadata> pendingAlignedChunkMetadataList;
   private AbstractAlignedChunkMetadata currentChunkMetadata;
+  private Binary[] encodedDeviceTags;
   private Chunk timeChunk;
   private long timeChunkSize;
   private int offset;
@@ -292,6 +297,7 @@ public class TsFileInsertionEventTableParserTabletIterator
               }
 
               deviceID = pendingDeviceID;
+              encodedDeviceTags = encodeDeviceTags(deviceID, deviceIdSize);
               chunkMetadataList = pendingAlignedChunkMetadataList.iterator();
               pendingDeviceID = null;
               pendingAlignedChunkMetadataList = null;
@@ -437,6 +443,7 @@ public class TsFileInsertionEventTableParserTabletIterator
 
   private Tablet buildNextTabletInternal() {
     Tablet tablet = pendingTablet;
+    Binary[] tabletDeviceTags = pendingTabletDeviceTags;
     // The estimate below is only computed together with a new tablet: a tablet that is resumed
     // after memory pressure already holds its rows, so comparing it against the default 0 estimate
     // would report a bogus diagnostic on every retry
@@ -472,12 +479,11 @@ public class TsFileInsertionEventTableParserTabletIterator
                 new ArrayList<>(dataTypeList),
                 new ArrayList<>(columnTypes),
                 rowCountAndMemorySize.getLeft());
+        tabletDeviceTags = encodedDeviceTags;
         // From here on the rows of the pages that have been decoded are in the tablet, so it has to
         // survive an out of memory of the page or chunk group that the next iteration loads
         pendingTablet = tablet;
-        // The device id columns are identical for all the rows of the tablet, so they are filled
-        // once instead of row by row
-        TabletColumnUtils.fillDeviceIdColumns(deviceID, tablet, dataTypeList, deviceIdSize);
+        pendingTabletDeviceTags = tabletDeviceTags;
       }
 
       final int capacity = tablet.getMaxRowNumber() - tablet.getRowSize();
@@ -500,8 +506,12 @@ public class TsFileInsertionEventTableParserTabletIterator
       checkTabletEstimate(tablet, estimatedRowCount, estimatedSize);
     }
 
+    if (tablet.getRowSize() > 0) {
+      fillEncodedDeviceTags(tablet, tabletDeviceTags, tablet.getRowSize());
+    }
     PipeTabletUtils.compactBitMaps(tablet);
     pendingTablet = null;
+    pendingTabletDeviceTags = null;
     return tablet;
   }
 
@@ -823,6 +833,47 @@ public class TsFileInsertionEventTableParserTabletIterator
     return Math.max(requiredSize, budget <= 0 ? doubled : Math.min(doubled, budget));
   }
 
+  private static Binary[] encodeDeviceTags(final IDeviceID deviceID, final int deviceIdSize) {
+    final Binary[] encoded = new Binary[deviceIdSize];
+    if (deviceIdSize <= 0 || deviceID == null) {
+      return encoded;
+    }
+    final Object[] segments = deviceID.getSegments();
+    final int limit = Math.min(segments.length - 1, deviceIdSize);
+    for (int col = 0; col < limit; ++col) {
+      final Object segment = segments[col + 1];
+      encoded[col] =
+          segment == null ? null : new Binary(segment.toString(), TSFileConfig.STRING_CHARSET);
+    }
+    return encoded;
+  }
+
+  private static void fillEncodedDeviceTags(
+      final Tablet tablet, final Binary[] encodedTags, final int rowCount) {
+    if (rowCount <= 0 || encodedTags == null || encodedTags.length == 0) {
+      return;
+    }
+    final Object[] tabletValues = tablet.getValues();
+    BitMap[] bitMaps = tablet.getBitMaps();
+    for (int col = 0; col < encodedTags.length; ++col) {
+      final Binary[] values = (Binary[]) tabletValues[col];
+      final Binary tagValue = encodedTags[col];
+      if (tagValue == null) {
+        Arrays.fill(values, 0, rowCount, Binary.EMPTY_VALUE);
+        if (bitMaps == null) {
+          bitMaps = new BitMap[tabletValues.length];
+          tablet.setBitMaps(bitMaps);
+        }
+        if (bitMaps[col] == null) {
+          bitMaps[col] = new BitMap(tablet.getMaxRowNumber());
+        }
+        bitMaps[col].markRange(0, rowCount);
+      } else {
+        Arrays.fill(values, 0, rowCount, tagValue);
+      }
+    }
+  }
+
   private void closePendingSubsetBoundaryChunk() {
     if (pendingSubsetBoundaryChunk != null) {
       pendingSubsetBoundaryChunk.close();
@@ -856,6 +907,7 @@ public class TsFileInsertionEventTableParserTabletIterator
   public void close() {
     closed = true;
     pendingTablet = null;
+    pendingTabletDeviceTags = null;
     currentChunkMetadata = null;
     chunkMetadataList = null;
     pendingAlignedChunkMetadataList = null;
