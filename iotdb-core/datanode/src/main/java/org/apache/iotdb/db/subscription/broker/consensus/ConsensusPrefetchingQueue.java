@@ -1062,11 +1062,11 @@ public class ConsensusPrefetchingQueue {
       final String recoveryError = pendingRuntimeRecoveryError.get();
       return Objects.isNull(recoveryError) ? null : generateErrorResponse(recoveryError, true);
     }
+    requestActiveRuntimeRefresh();
     final String recoveryError = pendingRuntimeRecoveryError.get();
     if (Objects.nonNull(recoveryError)) {
       return generateErrorResponse(recoveryError, true);
     }
-    requestActiveRuntimeRefresh();
     try {
       timer.update();
       if (timer.isExpired()

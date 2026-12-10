@@ -103,6 +103,8 @@ public class ConsensusPrefetchingQueueSeekTest {
     PROGRESS_UNAVAILABLE,
     REPLAY_LOOKUP_RETRY_LATER,
     REPLAY_LOOKUP_LOCATE_MISS,
+    RECOVERS_AFTER_LOCATE_MISS_WITH_UNAVAILABLE_PROGRESS,
+    RECOVERS_AFTER_LOCATE_MISS_WITH_RETRY_LATER_REPLAY,
     ACTIVATION_REPLAY_LOOKUP_RETRY_LATER,
     ACTIVATION_REPLAY_LOOKUP_LOCATE_MISS;
 
@@ -110,6 +112,11 @@ public class ConsensusPrefetchingQueueSeekTest {
       return this != NONE
           && this != ACTIVATION_REPLAY_LOOKUP_RETRY_LATER
           && this != ACTIVATION_REPLAY_LOOKUP_LOCATE_MISS;
+    }
+
+    private boolean recoversAfterLocateMiss() {
+      return this == RECOVERS_AFTER_LOCATE_MISS_WITH_UNAVAILABLE_PROGRESS
+          || this == RECOVERS_AFTER_LOCATE_MISS_WITH_RETRY_LATER_REPLAY;
     }
   }
 
@@ -242,6 +249,28 @@ public class ConsensusPrefetchingQueueSeekTest {
   public void testActiveRuntimeRefreshSurfacesReplayLookupMiss() throws Exception {
     assertActivationProgress(
         false, false, false, false, ActiveRuntimeRefreshCase.REPLAY_LOOKUP_LOCATE_MISS);
+  }
+
+  @Test(timeout = 20_000L)
+  public void testActiveRuntimeRefreshRetriesAfterLocateMissWhenProgressUnavailable()
+      throws Exception {
+    assertActivationProgress(
+        false,
+        false,
+        false,
+        false,
+        ActiveRuntimeRefreshCase.RECOVERS_AFTER_LOCATE_MISS_WITH_UNAVAILABLE_PROGRESS);
+  }
+
+  @Test(timeout = 20_000L)
+  public void testActiveRuntimeRefreshRetriesAfterLocateMissWhenReplayLookupIsDeferred()
+      throws Exception {
+    assertActivationProgress(
+        false,
+        false,
+        false,
+        false,
+        ActiveRuntimeRefreshCase.RECOVERS_AFTER_LOCATE_MISS_WITH_RETRY_LATER_REPLAY);
   }
 
   @Test(timeout = 20_000L)
@@ -411,9 +440,15 @@ public class ConsensusPrefetchingQueueSeekTest {
                   && lookupCount == 2) {
                 return ReplayLocateDecision.retryLater(progress, "replay is temporarily deferred");
               }
+              if (activeRuntimeRefreshCase
+                      == ActiveRuntimeRefreshCase.RECOVERS_AFTER_LOCATE_MISS_WITH_RETRY_LATER_REPLAY
+                  && lookupCount == 3) {
+                return ReplayLocateDecision.retryLater(progress, "replay is temporarily deferred");
+              }
               if ((activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.REPLAY_LOOKUP_LOCATE_MISS
                       || activeRuntimeRefreshCase
-                          == ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_LOCATE_MISS)
+                          == ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_LOCATE_MISS
+                      || activeRuntimeRefreshCase.recoversAfterLocateMiss())
                   && lookupCount == 2) {
                 return ReplayLocateDecision.locateMiss(progress, "replay position is unavailable");
               }
@@ -568,6 +603,54 @@ public class ConsensusPrefetchingQueueSeekTest {
           assertTrue(
               afterExplicitSeek == null
                   || afterExplicitSeek.getCurrentResponse().getResponseType()
+                      != SubscriptionPollResponseType.ERROR.getType());
+          return;
+        }
+        if (activeRuntimeRefreshCase.recoversAfterLocateMiss()) {
+          await()
+              .atMost(5L, TimeUnit.SECONDS)
+              .until(() -> !hasActiveRefreshState(activeQueue, "activeRuntimeRefreshExecutor"));
+          assertCriticalRuntimeRecoveryError(activeQueue.poll("consumer"));
+
+          final boolean progressUnavailable =
+              activeRuntimeRefreshCase
+                  == ActiveRuntimeRefreshCase.RECOVERS_AFTER_LOCATE_MISS_WITH_UNAVAILABLE_PROGRESS;
+          configNodeProgress.set(
+              progressUnavailable
+                  ? ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.unavailable()
+                  : ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                      newerConfigNodeProgress));
+          activeQueue.applyRuntimeState(
+              new ConsensusRegionRuntimeState(3L, 7, true, Collections.singleton(7)));
+          await()
+              .atMost(5L, TimeUnit.SECONDS)
+              .until(() -> !hasActiveRefreshState(activeQueue, "activeRuntimeRefreshExecutor"));
+          assertTrue(hasActiveRefreshState(activeQueue, "pendingActiveRuntimeRefresh"));
+
+          if (progressUnavailable) {
+            configNodeProgress.set(
+                ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                    newerConfigNodeProgress));
+          }
+          await()
+              .pollInterval(1L, TimeUnit.MILLISECONDS)
+              .atMost(5L, TimeUnit.SECONDS)
+              .until(
+                  () -> {
+                    activeQueue.poll("consumer");
+                    return !hasActiveRefreshState(activeQueue, "pendingActiveRuntimeRefresh");
+                  });
+          await()
+              .atMost(5L, TimeUnit.SECONDS)
+              .untilAsserted(() -> assertEquals(4L, activeQueue.getCurrentReadSearchIndex()));
+          assertEquals(
+              newerConfigNodeProgress,
+              commitManager.getCommittedRegionProgress("consumerGroup", "topic", regionId));
+          assertEquals(progressUnavailable ? 3 : 4, replayLookupCount.get());
+          final SubscriptionEvent afterRecovery = activeQueue.poll("consumer");
+          assertTrue(
+              afterRecovery == null
+                  || afterRecovery.getCurrentResponse().getResponseType()
                       != SubscriptionPollResponseType.ERROR.getType());
           return;
         }
