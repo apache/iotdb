@@ -505,6 +505,10 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
   }
 
   private boolean closeOutputPipeSink() throws Exception {
+    if (!isExternalSink && outputPipeSink instanceof IoTDBSink) {
+      // The operation that owns the lock can be waiting for a receiver to finish a Load.
+      ((IoTDBSink) outputPipeSink).abortTransfers();
+    }
     if (!outputPipeSinkOperationLock.tryLock()) {
       scheduleOutputPipeSinkClose();
       return false;

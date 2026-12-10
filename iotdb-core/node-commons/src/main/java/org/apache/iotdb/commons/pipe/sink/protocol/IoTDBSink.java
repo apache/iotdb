@@ -618,6 +618,11 @@ public abstract class IoTDBSink implements PipeConnector, PipeConnectorWithEvent
   @Override
   public void close() {}
 
+  /** Cancels network transfers when this sink is permanently closed. */
+  public void abortTransfers() {
+    // Sinks without a cancellable transport can finish closing under their operation lock.
+  }
+
   public void discardReceiverRuntimeSessions() {
     // Do nothing by default.
   }

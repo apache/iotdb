@@ -230,9 +230,28 @@ public class PipeTransferTrackableHandlerTest {
     handler.transfer(client, createReq(1));
     Assert.assertEquals(1, handler.errorCount);
     Mockito.verify(client).setShouldReturnSelf(true);
-    Mockito.verify(client).returnSelf(Mockito.any());
+    Mockito.verify(client).returnSelf(Mockito.anyLong(), Mockito.any());
     Mockito.verify(client, Mockito.never())
         .pipeTransfer(Mockito.any(TPipeTransferReq.class), Mockito.any());
+  }
+
+  @Test
+  public void testClosingHandlerDoesNotCancelClientBorrowedByNewHandler() throws Exception {
+    final IoTDBDataRegionAsyncSink sink = Mockito.mock(IoTDBDataRegionAsyncSink.class);
+    final AsyncPipeDataTransferServiceClient client =
+        Mockito.mock(AsyncPipeDataTransferServiceClient.class);
+    Mockito.when(client.getBorrowId()).thenReturn(1L, 2L);
+    final TestPipeTransferTrackableHandler droppedHandler =
+        new TestPipeTransferTrackableHandler(sink);
+    final TestPipeTransferTrackableHandler replacementHandler =
+        new TestPipeTransferTrackableHandler(sink);
+
+    droppedHandler.bindClient(client);
+    replacementHandler.bindClient(client);
+    droppedHandler.closeClient();
+
+    Mockito.verify(client).cancelBorrow(1L);
+    Mockito.verify(client, Mockito.never()).cancelBorrow(2L);
   }
 
   @Test
@@ -434,7 +453,7 @@ public class PipeTransferTrackableHandlerTest {
       Assert.assertFalse(sink.hasPendingHandlers());
       Assert.assertTrue(event.isReleased());
       verify(client).setShouldReturnSelf(true);
-      verify(client).returnSelf(any());
+      verify(client).returnSelf(Mockito.anyLong(), any());
       Mockito.verify(client, Mockito.never())
           .pipeTransfer(Mockito.any(TPipeTransferReq.class), Mockito.any());
     } finally {

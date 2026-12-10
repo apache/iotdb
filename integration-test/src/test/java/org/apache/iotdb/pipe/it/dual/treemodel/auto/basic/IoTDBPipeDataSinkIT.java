@@ -21,6 +21,7 @@ package org.apache.iotdb.pipe.it.dual.treemodel.auto.basic;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeRequestType;
 import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeReq;
@@ -30,20 +31,32 @@ import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.MultiClusterIT2DualTreeAutoBasic;
+import org.apache.iotdb.itbase.env.BaseEnv;
 import org.apache.iotdb.pipe.it.dual.PipeTestUtils;
 import org.apache.iotdb.pipe.it.dual.treemodel.auto.AbstractPipeTreeModelSharedClusterIT;
 import org.apache.iotdb.rpc.TSStatusCode;
+import org.apache.iotdb.service.rpc.thrift.IClientRPCService;
 
 import org.apache.http.client.methods.HttpPost;
 import org.apache.http.entity.StringEntity;
 import org.apache.http.impl.client.CloseableHttpClient;
 import org.apache.http.impl.client.HttpClientBuilder;
+import org.apache.thrift.protocol.TBinaryProtocol;
+import org.apache.thrift.transport.TMemoryInputTransport;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -51,6 +64,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -62,6 +76,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -153,6 +170,71 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
           isolateDatabasePaths("Time,root.vehicle.d0.s1,"),
           isolateDatabasePaths(
               Collections.unmodifiableSet(new HashSet<>(Arrays.asList("0,1.0,", "1,1.0,")))));
+    }
+  }
+
+  static void testDropAndRecreateWhileWaitingForTsFileSealResponse(
+      final BaseEnv senderEnv,
+      final BaseEnv receiverEnv,
+      final String pipeName,
+      final String database,
+      final String sink)
+      throws Exception {
+    final DataNodeWrapper receiver = receiverEnv.getDataNodeWrapper(0);
+    final String query = "select value from " + database + ".device where time=2";
+    final String header = "Time," + database + ".device.value,";
+
+    TestUtils.executeNonQuery(senderEnv, "create database " + database);
+    TestUtils.executeNonQueries(
+        receiverEnv,
+        Arrays.asList(
+            "create database " + database,
+            "create timeseries " + database + ".device.value with datatype=INT32, encoding=PLAIN"),
+        null);
+
+    try (final SealResponseProxy proxy =
+        new SealResponseProxy(new InetSocketAddress(receiver.getIp(), receiver.getPort()))) {
+      final String createPipeSql =
+          String.format(
+              "create pipe %s with source ('source.history.enable'='false',"
+                  + "'source.realtime.mode'='batch','inclusion'='data.insert','path'='%s.**')"
+                  + " with sink ('sink'='%s','sink.format'='tsfile','sink.batch.enable'='false',"
+                  + "'sink.leader-cache.enable'='false','sink.node-urls'='%s:%d')",
+              pipeName,
+              database,
+              sink,
+              proxy.listener.getInetAddress().getHostAddress(),
+              proxy.listener.getLocalPort());
+      TestUtils.executeNonQuery(senderEnv, createPipeSql);
+      TestUtils.executeNonQueries(
+          senderEnv,
+          Arrays.asList(
+              "create timeseries " + database + ".device.value with datatype=INT32, encoding=PLAIN",
+              "insert into " + database + ".device(time, value) values (1, 1)",
+              "flush"),
+          null);
+
+      proxy.sealSent.get(60, TimeUnit.SECONDS);
+      CompletableFuture.runAsync(
+              () -> {
+                try (final Connection connection = senderEnv.getConnection();
+                    final Statement statement = connection.createStatement()) {
+                  statement.execute("drop pipe " + pipeName);
+                  statement.execute(createPipeSql);
+                } catch (final Exception e) {
+                  throw new AssertionError(e);
+                }
+              })
+          .get(30, TimeUnit.SECONDS);
+
+      // The proxy never forwards the old seal reply, including after reconnect.
+      proxy.senderDisconnected.get(10, TimeUnit.SECONDS);
+      TestUtils.executeNonQueries(
+          senderEnv,
+          Arrays.asList("insert into " + database + ".device(time, value) values (2, 2)", "flush"),
+          null);
+      TestUtils.assertDataEventuallyOnEnv(
+          receiverEnv, query, header, Collections.singleton("2,2,"), 60);
     }
   }
 
@@ -905,5 +987,109 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
 
   private String database(final String name) {
     return "root." + name + "_test_" + testId;
+  }
+
+  static final class SealResponseProxy implements AutoCloseable {
+    private final ServerSocket listener = new ServerSocket(0, 16, InetAddress.getLoopbackAddress());
+    private final Set<Socket> connections = ConcurrentHashMap.newKeySet();
+    private final ExecutorService executor = Executors.newCachedThreadPool();
+    private final AtomicReference<Socket> blockedSender = new AtomicReference<>();
+    private final CompletableFuture<Void> sealSent = new CompletableFuture<>();
+    private final CompletableFuture<Void> senderDisconnected = new CompletableFuture<>();
+
+    private SealResponseProxy(final InetSocketAddress receiver) throws IOException {
+      executor.execute(
+          () -> {
+            try {
+              while (!listener.isClosed()) {
+                final Socket sender = listener.accept();
+                connections.add(sender);
+                executor.execute(() -> forward(sender, receiver));
+              }
+            } catch (final IOException e) {
+              if (!listener.isClosed()) {
+                sealSent.completeExceptionally(e);
+              }
+            }
+          });
+    }
+
+    private void forward(final Socket sender, final InetSocketAddress receiverAddress) {
+      try (final Socket senderSocket = sender;
+          final Socket receiver = new Socket()) {
+        connections.add(receiver);
+        try {
+          receiver.connect(receiverAddress, 5_000);
+          final DataInputStream senderInput = new DataInputStream(senderSocket.getInputStream());
+          final DataOutputStream senderOutput =
+              new DataOutputStream(senderSocket.getOutputStream());
+          final DataInputStream receiverInput = new DataInputStream(receiver.getInputStream());
+          final DataOutputStream receiverOutput = new DataOutputStream(receiver.getOutputStream());
+          while (!Thread.currentThread().isInterrupted()) {
+            final byte[] request = readFrame(senderInput);
+            writeFrame(receiverOutput, request);
+            if (isTsFileSeal(request) && blockedSender.compareAndSet(null, senderSocket)) {
+              sealSent.complete(null);
+              // Keep the old connection open until the sender closes it.
+              if (senderInput.read() != -1) {
+                throw new IOException(
+                    "Received another request on the connection awaiting a seal reply");
+              }
+              senderDisconnected.complete(null);
+              return;
+            }
+            writeFrame(senderOutput, readFrame(receiverInput));
+          }
+        } finally {
+          connections.remove(receiver);
+        }
+      } catch (final EOFException ignored) {
+        // The sender can close idle connections at any point.
+      } catch (final Exception e) {
+        if (!listener.isClosed() && blockedSender.get() == sender) {
+          senderDisconnected.completeExceptionally(e);
+        }
+      } finally {
+        connections.remove(sender);
+      }
+    }
+
+    private static boolean isTsFileSeal(final byte[] frame) throws Exception {
+      final TBinaryProtocol protocol = new TBinaryProtocol(new TMemoryInputTransport(frame));
+      if (!"pipeTransfer".equals(protocol.readMessageBegin().name)) {
+        return false;
+      }
+      final IClientRPCService.pipeTransfer_args args = new IClientRPCService.pipeTransfer_args();
+      args.read(protocol);
+      final short type = args.getReq().getType();
+      return type == PipeRequestType.TRANSFER_TS_FILE_SEAL.getType()
+          || type == PipeRequestType.TRANSFER_TS_FILE_SEAL_WITH_MOD.getType();
+    }
+
+    private static byte[] readFrame(final DataInputStream input) throws IOException {
+      final int length = input.readInt();
+      final byte[] frame = input.readNBytes(length);
+      if (frame.length != length) {
+        throw new EOFException();
+      }
+      return frame;
+    }
+
+    private static void writeFrame(final DataOutputStream output, final byte[] frame)
+        throws IOException {
+      output.writeInt(frame.length);
+      output.write(frame);
+      output.flush();
+    }
+
+    @Override
+    public void close() throws Exception {
+      listener.close();
+      executor.shutdownNow();
+      for (final Socket socket : connections) {
+        socket.close();
+      }
+      Assert.assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+    }
   }
 }

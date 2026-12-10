@@ -192,7 +192,6 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
       final AsyncPipeDataTransferServiceClient client)
       throws TException, IOException {
     this.clientManager = clientManager;
-    this.client = client;
 
     if (client == null) {
       PipeLogger.log(
@@ -208,6 +207,8 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
           new PipeConnectionException(DataNodePipeMessages.CLIENT_HAS_BEEN_RETURNED_TO_THE_POOL));
       return;
     }
+
+    bindClient(client);
 
     // Delay creation of resources to avoid OOM or too many open files
     if (readBuffer == null) {
@@ -483,10 +484,12 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
 
     if (sink.isClosed()) {
       closeClient();
+      return;
     }
 
     client.setShouldReturnSelf(true);
     client.returnSelf(
+        clientBorrowId,
         (e) -> {
           if (e instanceof IllegalStateException) {
             PipeLogger.log(
