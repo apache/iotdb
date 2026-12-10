@@ -431,7 +431,13 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
           public boolean hasNext() {
             throwIfDeferredException();
             retryChunkHeaderAfterMemoryPressureIfNecessary();
-            return Objects.nonNull(reader);
+            final boolean hasNext = Objects.nonNull(reader);
+            if (hasNext && !parseStartTimeRecorded) {
+              recordParseStartTime();
+            } else if (!hasNext && parseStartTimeRecorded && !parseEndTimeRecorded) {
+              recordParseEndTime();
+            }
+            return hasNext;
           }
 
           @Override
@@ -455,6 +461,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
             } finally {
               releaseTabletMemoryBlock();
               if (isLastTabletWithoutDeferredException()) {
+                recordParseEndTimeIfNecessary();
                 close();
               }
             }
