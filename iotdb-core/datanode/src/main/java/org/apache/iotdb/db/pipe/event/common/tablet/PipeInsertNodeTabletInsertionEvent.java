@@ -504,8 +504,6 @@ public class PipeInsertNodeTabletInsertionEvent extends PipeInsertionEvent
         // retained tablet size. Calculate it while converting to avoid a second stream traversal.
         tabletMemoryUsageInBytes += PipeMemoryWeightUtil.calculateTabletSizeInBytes(tablet);
       }
-      tablets = convertedTablets;
-      tabletsMemoryUsageInBytes = tabletMemoryUsageInBytes;
       allocatedMemoryBlock.compareAndSet(
           null,
           PipeDataNodeResourceManager.memory()
@@ -515,6 +513,8 @@ public class PipeInsertNodeTabletInsertionEvent extends PipeInsertionEvent
                   PipeMemoryBlockCategory.TABLET,
                   this,
                   eventMemoryBlock));
+      tablets = convertedTablets;
+      tabletsMemoryUsageInBytes = tabletMemoryUsageInBytes;
     }
     return tablets;
   }
