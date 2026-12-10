@@ -43,6 +43,18 @@ public class InheritSystemMultiDisksStrategySelector implements ILoadDiskSelecto
       final boolean appendFileName,
       final int tierLevel)
       throws DiskSpaceInsufficientException, LoadFileException {
-    return directorySelector.selectDirectory(sourceDirectory, FileName, tierLevel);
+    return selectTargetDirectory(sourceDirectory, FileName, appendFileName, tierLevel, 0.0);
+  }
+
+  @Override
+  public File selectTargetDirectory(
+      final File sourceDirectory,
+      final String FileName,
+      final boolean appendFileName,
+      final int tierLevel,
+      final double minimumFreeRatio)
+      throws DiskSpaceInsufficientException, LoadFileException {
+    return directorySelector.selectDirectory(
+        sourceDirectory, FileName, tierLevel, minimumFreeRatio);
   }
 }

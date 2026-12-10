@@ -19,24 +19,45 @@
 
 package org.apache.iotdb.db.storageengine.load.active;
 
+import org.apache.iotdb.commons.conf.CommonDescriptor;
+import org.apache.iotdb.commons.utils.JVMCommonUtils;
+import org.apache.iotdb.db.conf.IoTDBConfig;
+import org.apache.iotdb.db.conf.IoTDBDescriptor;
+import org.apache.iotdb.db.exception.DiskSpaceInsufficientException;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
+import org.apache.iotdb.db.storageengine.load.disk.ILoadDiskSelector;
 
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.powermock.api.mockito.PowerMockito;
+import org.powermock.core.classloader.annotations.PowerMockIgnore;
+import org.powermock.core.classloader.annotations.PrepareForTest;
+import org.powermock.modules.junit4.PowerMockRunner;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
+import static org.mockito.ArgumentMatchers.anyString;
+
+@RunWith(PowerMockRunner.class)
+@PowerMockIgnore({"com.sun.org.apache.xerces.*", "javax.xml.*", "org.xml.*", "javax.management.*"})
+@PrepareForTest(JVMCommonUtils.class)
 public class ActiveLoadUtilTest {
+
+  private final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
 
   private File tempDir;
   private File sourceDir;
@@ -54,6 +75,87 @@ public class ActiveLoadUtilTest {
   @After
   public void tearDown() {
     deleteRecursively(tempDir);
+  }
+
+  @Test
+  public void testPipeAsyncLoadUsesSelectedDiskThresholdAcrossMultipleDisks() throws Exception {
+    final File healthyPendingDir = new File(tempDir, "healthy-pending");
+    final File lowSpacePendingDir = new File(tempDir, "low-space-pending");
+    Assert.assertTrue(healthyPendingDir.mkdirs());
+    Assert.assertTrue(lowSpacePendingDir.mkdirs());
+    final String[] originalDirs = config.getLoadActiveListeningDirs();
+    final String originalStrategy = config.getLoadDiskSelectStrategy();
+    config.setLoadActiveListeningDirs(
+        new String[] {healthyPendingDir.getAbsolutePath(), lowSpacePendingDir.getAbsolutePath()});
+    final File tsFile = createTsFileAndCompanions("multi-disk.tsfile").get(2);
+    final Map<String, String> attributes =
+        new HashMap<>(Collections.singletonMap(ActiveLoadPathHelper.USER_KEY, "pipe"));
+    PowerMockito.mockStatic(JVMCommonUtils.class);
+    PowerMockito.when(JVMCommonUtils.hasSpace(anyString())).thenReturn(true);
+    final double minimumFreeRatio =
+        CommonDescriptor.getInstance().getConfig().getDiskSpaceWarningThreshold() + 0.05;
+    PowerMockito.when(JVMCommonUtils.getDiskFreeRatio(healthyPendingDir.getAbsolutePath()))
+        .thenReturn(minimumFreeRatio + 0.05);
+    PowerMockito.when(JVMCommonUtils.getDiskFreeRatio(lowSpacePendingDir.getAbsolutePath()))
+        .thenReturn(minimumFreeRatio - 0.01);
+    config.setLoadDiskSelectStrategy(
+        ILoadDiskSelector.LoadDiskSelectorType.MIN_IO_FIRST.getValue());
+    ActiveLoadUtil.updateLoadDiskSelector();
+
+    try {
+      Assert.assertTrue(
+          ActiveLoadUtil.loadFilesToActiveDir(
+              attributes, Collections.singletonList(tsFile.getAbsolutePath()), true));
+      Assert.assertFalse(tsFile.exists());
+      Assert.assertTrue(new File(healthyPendingDir, "pipe").isDirectory());
+      Assert.assertFalse(new File(lowSpacePendingDir, "pipe").exists());
+    } finally {
+      config.setLoadDiskSelectStrategy(originalStrategy);
+      config.setLoadActiveListeningDirs(originalDirs);
+      ActiveLoadUtil.updateLoadDiskSelector();
+      PowerMockito.when(JVMCommonUtils.hasSpace(anyString())).thenReturn(true);
+    }
+  }
+
+  @Test
+  public void testPipeAsyncLoadRejectsWhenAllListeningDisksAreBelowThreshold() throws Exception {
+    final File firstLowSpacePendingDir = new File(tempDir, "first-low-space-pending");
+    final File secondLowSpacePendingDir = new File(tempDir, "second-low-space-pending");
+    Assert.assertTrue(firstLowSpacePendingDir.mkdirs());
+    Assert.assertTrue(secondLowSpacePendingDir.mkdirs());
+    final String[] originalDirs = config.getLoadActiveListeningDirs();
+    final String originalStrategy = config.getLoadDiskSelectStrategy();
+    config.setLoadActiveListeningDirs(
+        new String[] {
+          firstLowSpacePendingDir.getAbsolutePath(), secondLowSpacePendingDir.getAbsolutePath()
+        });
+    final File tsFile = createTsFileAndCompanions("all-disks-low.tsfile").get(2);
+    final Map<String, String> attributes =
+        new HashMap<>(Collections.singletonMap(ActiveLoadPathHelper.USER_KEY, "pipe"));
+    PowerMockito.mockStatic(JVMCommonUtils.class);
+    PowerMockito.when(JVMCommonUtils.hasSpace(anyString())).thenReturn(true);
+    final double minimumFreeRatio =
+        CommonDescriptor.getInstance().getConfig().getDiskSpaceWarningThreshold() + 0.05;
+    PowerMockito.when(JVMCommonUtils.getDiskFreeRatio(firstLowSpacePendingDir.getAbsolutePath()))
+        .thenReturn(minimumFreeRatio);
+    PowerMockito.when(JVMCommonUtils.getDiskFreeRatio(secondLowSpacePendingDir.getAbsolutePath()))
+        .thenReturn(minimumFreeRatio - 0.01);
+    config.setLoadDiskSelectStrategy(
+        ILoadDiskSelector.LoadDiskSelectorType.MIN_IO_FIRST.getValue());
+    ActiveLoadUtil.updateLoadDiskSelector();
+
+    try {
+      ActiveLoadUtil.loadFilesToActiveDir(
+          attributes, Collections.singletonList(tsFile.getAbsolutePath()), true);
+      Assert.fail("Expected insufficient disk space");
+    } catch (DiskSpaceInsufficientException expected) {
+      Assert.assertTrue(tsFile.exists());
+    } finally {
+      config.setLoadDiskSelectStrategy(originalStrategy);
+      config.setLoadActiveListeningDirs(originalDirs);
+      ActiveLoadUtil.updateLoadDiskSelector();
+      PowerMockito.when(JVMCommonUtils.hasSpace(anyString())).thenReturn(true);
+    }
   }
 
   @Test
