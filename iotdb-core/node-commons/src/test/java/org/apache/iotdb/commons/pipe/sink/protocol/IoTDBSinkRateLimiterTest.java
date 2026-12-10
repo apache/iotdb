@@ -122,7 +122,7 @@ public class IoTDBSinkRateLimiterTest {
   }
 
   @Test
-  public void testLateOldSinkCloseDoesNotClearNewPipeGenerationRateLimiter() throws Exception {
+  public void testClearingOldPipeGenerationKeepsReplacementRateLimiter() throws Exception {
     final String pipeName = "same_name_rate_limiter_lifecycle_test";
     final long oldCreationTime = System.nanoTime();
     final long newCreationTime = oldCreationTime + 1;
@@ -131,21 +131,12 @@ public class IoTDBSinkRateLimiterTest {
     final Map<Pair<String, Long>, PipeEndPointRateLimiter> limiters = getRateLimiterMap();
     final PipeEndPointRateLimiter oldLimiter = mock(PipeEndPointRateLimiter.class);
     final PipeEndPointRateLimiter newLimiter = mock(PipeEndPointRateLimiter.class);
-    final IoTDBSink oldSink = mock(IoTDBSink.class, CALLS_REAL_METHODS);
-
-    final Field pipeNameField = IoTDBSink.class.getDeclaredField("pipeName");
-    pipeNameField.setAccessible(true);
-    pipeNameField.set(oldSink, pipeName);
-    final Field creationTimeField = IoTDBSink.class.getDeclaredField("creationTime");
-    creationTimeField.setAccessible(true);
-    creationTimeField.setLong(oldSink, oldCreationTime);
-
     limiters.put(oldPipeKey, oldLimiter);
     limiters.put(newPipeKey, newLimiter);
     try {
-      oldSink.close();
+      IoTDBSink.clearPipeRateLimiter(pipeName, oldCreationTime);
 
-      assertSame(oldLimiter, limiters.get(oldPipeKey));
+      assertFalse(limiters.containsKey(oldPipeKey));
       assertSame(newLimiter, limiters.get(newPipeKey));
     } finally {
       IoTDBSink.clearPipeRateLimiter(pipeName, oldCreationTime);

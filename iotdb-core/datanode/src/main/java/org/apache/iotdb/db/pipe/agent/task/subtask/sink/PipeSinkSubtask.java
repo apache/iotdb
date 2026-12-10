@@ -106,7 +106,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
   private final Set<ReceiverRuntimeSessionDisposal> queuedReceiverRuntimeSessionDisposals =
       ConcurrentHashMap.newKeySet();
   private final AtomicBoolean receiverRuntimeSessionCleanupScheduled = new AtomicBoolean();
-  private final AtomicBoolean outputPipeSinkCloseScheduled = new AtomicBoolean();
+  private final AtomicBoolean outputPipeSinkCloseStarted = new AtomicBoolean();
 
   private static ThreadPoolExecutor createCleanupExecutor() {
     final String poolName = ThreadName.PIPE_SINK_SUBTASK_CLEANUP_POOL.getName();
@@ -478,13 +478,16 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
 
   @Override
   public void close() {
+    if (!isClosed.compareAndSet(false, true)) {
+      return;
+    }
+
     if (!attributeSortedString.startsWith("schema_")) {
       PipeDataRegionSinkMetrics.getInstance().deregister(taskID);
     } else {
       PipeSchemaRegionSinkMetrics.getInstance().deregister(taskID);
     }
 
-    isClosed.set(true);
     try {
       final long startTime = System.currentTimeMillis();
       if (closeOutputPipeSink()) {
@@ -495,24 +498,13 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
             System.currentTimeMillis() - startTime);
       }
     } catch (final Exception e) {
-      LOGGER.info(
-          DataNodePipeMessages.EXCEPTION_OCCURRED_WHEN_CLOSING_PIPE_CONNECTOR_SUBTASK,
-          getDisplayTaskID(),
-          ErrorHandlingCommonUtils.getRootCause(e).getMessage(),
-          e);
+      logOutputPipeSinkCloseFailure(e);
     } finally {
       inputPendingQueue.discardAllEvents();
-
-      // Should be called after outputPipeConnector.close()
-      super.close();
     }
   }
 
   private boolean closeOutputPipeSink() throws Exception {
-    if (!outputPipeSinkCloseScheduled.compareAndSet(false, true)) {
-      return false;
-    }
-
     if (!outputPipeSinkOperationLock.tryLock()) {
       scheduleOutputPipeSinkClose();
       return false;
@@ -526,29 +518,15 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
     }
 
     if (!isExternalSink) {
-      try {
-        discardPendingReceiverRuntimeSessionDisposalsUnderLock();
-        discardPendingEventsOfPipeUnderLock();
-        outputPipeSink.close();
-      } finally {
-        outputPipeSinkOperationLock.unlock();
-      }
+      closeOutputPipeSinkAndReleaseLastEvent();
       return true;
     }
 
-    final AtomicBoolean closeStarted = new AtomicBoolean(false);
     final FutureTask<Void> closeTask =
         new FutureTask<>(
             () -> {
               outputPipeSinkOperationLock.lock();
-              try {
-                discardPendingReceiverRuntimeSessionDisposalsUnderLock();
-                discardPendingEventsOfPipeUnderLock();
-                closeStarted.set(true);
-                outputPipeSink.close();
-              } finally {
-                outputPipeSinkOperationLock.unlock();
-              }
+              closeOutputPipeSinkAndReleaseLastEvent();
               return null;
             });
     outputPipeSinkOperationLock.unlock();
@@ -560,7 +538,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
     try {
       closeTask.get(timeoutInMs, TimeUnit.MILLISECONDS);
     } catch (final InterruptedException e) {
-      if (closeStarted.get()) {
+      if (outputPipeSinkCloseStarted.get()) {
         closeTask.cancel(true);
       }
       Thread.currentThread().interrupt();
@@ -572,7 +550,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
         try {
           closeTask.get();
         } catch (final InterruptedException interruptedException) {
-          if (closeStarted.get()) {
+          if (outputPipeSinkCloseStarted.get()) {
             closeTask.cancel(true);
           }
           Thread.currentThread().interrupt();
@@ -581,14 +559,14 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
           rethrowCloseTaskException(executionException);
         }
       } else {
-        if (closeStarted.get()) {
+        if (outputPipeSinkCloseStarted.get()) {
           closeTask.cancel(true);
         }
         LOGGER.warn(
             DataNodePipeMessages.PIPE_SINK_SUBTASK_CLOSE_TIMED_OUT,
             timeoutInMs,
             getDisplayTaskID(),
-            closeStarted.get()
+            outputPipeSinkCloseStarted.get()
                 ? DataNodePipeMessages.PIPE_SINK_SUBTASK_CLOSE_OPERATION_STILL_RUNNING
                 : DataNodePipeMessages
                     .PIPE_SINK_SUBTASK_CLOSE_OPERATION_WILL_RUN_AFTER_CURRENT_CONNECTOR_OPERATION);
@@ -598,7 +576,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
     try {
       closeTask.get();
     } catch (final InterruptedException e) {
-      if (closeStarted.get()) {
+      if (outputPipeSinkCloseStarted.get()) {
         closeTask.cancel(true);
       }
       Thread.currentThread().interrupt();
@@ -626,19 +604,25 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
         () -> {
           outputPipeSinkOperationLock.lock();
           try {
-            closeOutputPipeSinkUnderLock();
+            closeOutputPipeSinkAndReleaseLastEvent();
           } catch (final Exception e) {
             logOutputPipeSinkCloseFailure(e);
-          } finally {
-            outputPipeSinkOperationLock.unlock();
           }
         });
   }
 
-  private void closeOutputPipeSinkUnderLock() throws Exception {
-    discardPendingReceiverRuntimeSessionDisposalsUnderLock();
-    discardPendingEventsOfPipeUnderLock();
-    outputPipeSink.close();
+  // The caller holds the operation lock. Release it before entering the subtask monitor.
+  private void closeOutputPipeSinkAndReleaseLastEvent() throws Exception {
+    try {
+      discardPendingReceiverRuntimeSessionDisposalsUnderLock();
+      discardPendingEventsOfPipeUnderLock();
+      outputPipeSinkCloseStarted.set(true);
+      outputPipeSink.close();
+    } finally {
+      outputPipeSinkOperationLock.unlock();
+      // A transfer can still be reading lastEvent when close() returns after scheduling cleanup.
+      super.close();
+    }
   }
 
   private void logOutputPipeSinkCloseFailure(final Exception exception) {

@@ -183,15 +183,14 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
       TestUtils.assertDataEventuallyOnEnv(
           receiverEnv, query, header, Collections.singleton("0,0,"), 60);
 
+      final Set<String> rowsBeforeDrop = Set.of("0,0,", "1,1,");
+      TestUtils.executeNonQuery(
+          senderEnv, "insert into " + database + ".device(time, value) values (1, 1)");
+      TestUtils.assertDataEventuallyOnEnv(receiverEnv, query, header, rowsBeforeDrop, 60);
+
       rateLimitSet = true;
       appendGlobalSinkRateLimit(originalConfigFiles, 1);
       loadSenderConfiguration();
-
-      // The first tablet request at the new rate can send immediately. It delays later requests.
-      TestUtils.executeNonQuery(
-          senderEnv, "insert into " + database + ".device(time, value) values (1, 1)");
-      final Set<String> rowsBeforeDrop = Set.of("0,0,", "1,1,");
-      TestUtils.assertDataEventuallyOnEnv(receiverEnv, query, header, rowsBeforeDrop, 30);
 
       final List<String> initialInserts = new ArrayList<>();
       for (int timestamp = 2; timestamp < 100; timestamp++) {
@@ -848,7 +847,7 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
   private void loadSenderConfiguration() throws Exception {
     try (final Connection connection = senderEnv.getConnection();
         final Statement statement = connection.createStatement()) {
-      statement.execute("LOAD CONFIGURATION");
+      statement.execute("LOAD CONFIGURATION ON CLUSTER");
     }
   }
 

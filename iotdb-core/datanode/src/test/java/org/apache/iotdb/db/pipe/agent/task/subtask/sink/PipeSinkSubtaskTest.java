@@ -33,6 +33,8 @@ import org.apache.iotdb.commons.pipe.sink.protocol.IoTDBSink;
 import org.apache.iotdb.commons.pipe.sink.protocol.PipeConnectorWithEventDiscard;
 import org.apache.iotdb.commons.utils.ErrorHandlingCommonUtils;
 import org.apache.iotdb.db.pipe.event.common.heartbeat.PipeHeartbeatEvent;
+import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
+import org.apache.iotdb.db.pipe.metric.source.PipeDataRegionEventCounter;
 import org.apache.iotdb.db.subscription.task.subtask.SubscriptionSinkSubtask;
 import org.apache.iotdb.pipe.api.PipeConnector;
 import org.apache.iotdb.pipe.api.customizer.configuration.PipeConnectorRuntimeConfiguration;
@@ -45,12 +47,16 @@ import org.apache.iotdb.pipe.api.exception.PipeException;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.Uninterruptibles;
 import org.apache.thrift.transport.TTransportException;
+import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.write.record.Tablet;
+import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
 
 import java.io.IOException;
 import java.net.SocketException;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -508,6 +514,75 @@ public class PipeSinkSubtaskTest {
       } finally {
         subtask.close();
       }
+    }
+  }
+
+  @Test
+  public void testDeferredCloseKeepsTabletAliveUntilTransferFinishes() throws Exception {
+    final Tablet tablet =
+        new Tablet("root.test.d1", List.of(new MeasurementSchema("s1", TSDataType.INT32)), 1);
+    tablet.addTimestamp(0, 1L);
+    tablet.addValue("s1", 0, 1);
+    final PipeRawTabletInsertionEvent event = new PipeRawTabletInsertionEvent(false, tablet, false);
+    final String holder = getClass().getName();
+    final UnboundedBlockingPendingQueue<Event> pendingQueue =
+        new UnboundedBlockingPendingQueue<>(new PipeDataRegionEventCounter());
+    final PipeConnector connector = mock(PipeConnector.class);
+    final CountDownLatch transferEntered = new CountDownLatch(1);
+    final CountDownLatch finishTransfer = new CountDownLatch(1);
+    final CountDownLatch connectorClosed = new CountDownLatch(1);
+    doAnswer(
+            invocation -> {
+              transferEntered.countDown();
+              Assert.assertTrue(finishTransfer.await(30, TimeUnit.SECONDS));
+              Assert.assertSame(tablet, event.convertToTablet());
+              return null;
+            })
+        .when(connector)
+        .transfer(event);
+    doAnswer(
+            invocation -> {
+              connectorClosed.countDown();
+              return null;
+            })
+        .when(connector)
+        .close();
+
+    final PipeSinkSubtask subtask =
+        new PipeSinkSubtask(
+            "PipeSinkSubtaskTest",
+            System.currentTimeMillis(),
+            "data_test",
+            0,
+            pendingQueue,
+            connector);
+    final FutureTask<Boolean> transferTask = new FutureTask<>(subtask::executeOnce);
+    final Thread transferThread = new Thread(transferTask);
+    transferThread.setDaemon(true);
+    final FutureTask<Void> closeTask = new FutureTask<>(subtask::close, null);
+    final Thread closeThread = new Thread(closeTask);
+    closeThread.setDaemon(true);
+    try {
+      Assert.assertTrue(event.increaseReferenceCount(holder));
+      Assert.assertTrue(pendingQueue.offer(event));
+      transferThread.start();
+      Assert.assertTrue(transferEntered.await(30, TimeUnit.SECONDS));
+
+      closeThread.start();
+      closeTask.get(1, TimeUnit.SECONDS);
+      Assert.assertFalse(event.isReleased());
+      Assert.assertEquals(1L, connectorClosed.getCount());
+
+      finishTransfer.countDown();
+      Assert.assertTrue(transferTask.get(30, TimeUnit.SECONDS));
+      Assert.assertTrue(connectorClosed.await(30, TimeUnit.SECONDS));
+      Assert.assertTrue(event.isReleased());
+    } finally {
+      finishTransfer.countDown();
+      transferThread.join(30_000);
+      closeThread.join(30_000);
+      subtask.close();
+      event.clearReferenceCount(holder);
     }
   }
 
