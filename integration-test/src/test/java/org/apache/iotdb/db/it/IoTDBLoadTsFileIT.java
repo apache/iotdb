@@ -328,7 +328,9 @@ public class IoTDBLoadTsFileIT {
                             + "'auto-create-schema'='false','tablet-conversion-threshold'='-1',"
                             + "'on-success'='delete')"));
         Assert.assertEquals(TSStatusCode.LOAD_FILE_ERROR.getStatusCode(), failure.getErrorCode());
-        Assert.assertTrue(failure.getMessage(), failure.getMessage().contains(source.getName()));
+        final String diagnostic = failure.getMessage();
+        Assert.assertTrue(diagnostic, diagnostic.contains(source.getName()));
+        Assert.assertTrue(diagnostic, diagnostic.contains("does not exist"));
         final String fallbackMessage =
             String.format(
                 StorageEngineMessages
