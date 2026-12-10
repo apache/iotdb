@@ -4003,6 +4003,9 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
     resp.setIgnoreTimeStamp(header.isIgnoreTimestamp());
     resp.setColumnIndex2TsBlockColumnIndexList(header.getColumnIndex2TsBlockColumnIndexList());
     resp.setQueryId(queryId);
+    if (header.getTimeZoneInSql().isPresent()) {
+      resp.setTimeZoneInSql(header.getTimeZoneInSql().get().getId());
+    }
     resp.setTableModel(
         SESSION_MANAGER.getCurrSessionAndUpdateIdleTime().getSqlDialect() == SqlDialect.TABLE);
     return resp;

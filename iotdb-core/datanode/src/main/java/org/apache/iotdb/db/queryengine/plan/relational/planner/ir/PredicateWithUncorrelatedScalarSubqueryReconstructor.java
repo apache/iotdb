@@ -135,7 +135,8 @@ public class PredicateWithUncorrelatedScalarSubqueryReconstructor {
                   query.getFill(),
                   query.getOrderBy(),
                   query.getOffset(),
-                  query.getLimit());
+                  query.getLimit(),
+                  query.getTz());
         }
       }
       final ExecutionResult executionResult =

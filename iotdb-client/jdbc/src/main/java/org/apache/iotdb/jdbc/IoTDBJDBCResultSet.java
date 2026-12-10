@@ -1584,6 +1584,14 @@ public class IoTDBJDBCResultSet implements ResultSet {
     return ioTDBRpcDataSet.isIgnoreTimeStamp();
   }
 
+  /**
+   * The time zone that should be used to render timestamp columns of this result: the TZ() of the
+   * query if it has one, otherwise the session time zone.
+   */
+  public ZoneId getTimeZone() {
+    return ioTDBRpcDataSet.getZoneId();
+  }
+
   public String getOperationType() throws SQLException {
     checkOpen();
     return this.operationType;

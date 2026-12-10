@@ -453,7 +453,11 @@ public final class ExpressionTreeRewriter<C> {
 
       if (!sameElements(node.getArguments(), arguments)) {
         return new FunctionCall(
-            node.getName(), node.isDistinct(), node.getProcessingMode(), arguments);
+            node.getName(),
+            node.isDistinct(),
+            node.getProcessingMode(),
+            arguments,
+            node.getTimeZone());
       }
       return node;
     }
@@ -643,7 +647,7 @@ public final class ExpressionTreeRewriter<C> {
       Expression expression = rewrite(node.getExpression(), context.get());
 
       if (node.getExpression() != expression) {
-        return new Extract(expression, node.getField());
+        return new Extract(expression, node.getField(), node.getTimeZone());
       }
 
       return node;

@@ -1737,7 +1737,8 @@ public class DataNodeTableOperatorGenerator
                     ((LongLiteral) arguments.get(1)).getParsedValue(),
                     null,
                     ((LongLiteral) arguments.get(3)).getParsedValue(),
-                    context.getZoneId());
+                    dateBinFunc.getTimeZone().orElseGet(context::getZoneId),
+                    dateBinFunc.getTimeZone().isPresent());
             timeRangeIterator = new TableDateBinTimeRangeIterator(dateBinTransformer);
           } else {
             throw new IllegalStateException(
