@@ -199,7 +199,8 @@ public abstract class AbstractMemTable implements IMemTable {
             deviceId,
             k -> {
               seriesNumber += filteredSchemaList.size();
-              return new AlignedWritableMemChunkGroup(filteredSchemaList, encryptParameter);
+              return new AlignedWritableMemChunkGroup(
+                  filteredSchemaList, encryptParameter, dataRegionId);
             });
     for (IMeasurementSchema schema : schemaList) {
       if (schema != null && !memChunkGroup.contains(schema.getMeasurementName())) {

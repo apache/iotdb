@@ -111,7 +111,9 @@ public class LocalLoadStrategy implements TsFileLoadStrategy {
             node.getTsFileResource(),
             DataNodeQueryMessages.EXCEPTION_TSFILERESOURCE_CANNOT_BE_NULL_C63F7B08);
 
-    LOGGER.info(DataNodeQueryMessages.START_LOAD_TSFILE_LOCALLY, resource.getTsFile().getPath());
+    if (LOGGER.isDebugEnabled()) {
+      LOGGER.debug(DataNodeQueryMessages.START_LOAD_TSFILE_LOCALLY, resource.getTsFile().getPath());
+    }
 
     if (CommonDescriptor.getInstance().getConfig().isReadOnly()) {
       throw new LoadReadOnlyException();

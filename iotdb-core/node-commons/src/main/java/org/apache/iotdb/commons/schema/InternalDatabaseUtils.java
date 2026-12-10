@@ -21,6 +21,7 @@ package org.apache.iotdb.commons.schema;
 
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.schema.table.Audit;
+import org.apache.iotdb.commons.schema.table.InformationSchema;
 
 public final class InternalDatabaseUtils {
 
@@ -29,6 +30,12 @@ public final class InternalDatabaseUtils {
   /** Whether the given database (or one of its descendants) is an internal database. */
   public static boolean isInternalDatabase(final String databaseName) {
     return isSystemDatabase(databaseName) || Audit.isAuditDatabase(databaseName);
+  }
+
+  /** Whether the given database name identifies a user database in either data model. */
+  public static boolean isUserDatabase(final String databaseName) {
+    return !isInternalDatabase(databaseName)
+        && !InformationSchema.INFORMATION_DATABASE.equalsIgnoreCase(databaseName);
   }
 
   /** Whether the given database (or one of its descendants) is {@code root.__system}. */

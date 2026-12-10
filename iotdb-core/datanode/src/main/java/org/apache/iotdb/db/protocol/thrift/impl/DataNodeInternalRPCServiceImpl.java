@@ -2547,6 +2547,8 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
       PipeDataNodeAgent.task().collectPipeMetaList(resp);
     }
 
+    collectAdditionalHeartbeatMetrics(req, resp);
+
     if (req.isSetConfigNodeEndPoints()) {
       if (ConfigNodeInfo.getInstance()
           .updateConfigNodeList(new ArrayList<>(req.getConfigNodeEndPoints()))) {
@@ -2565,6 +2567,10 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
 
     return resp;
   }
+
+  /** Collects optional metrics after pipe metadata and before processing heartbeat updates. */
+  private void collectAdditionalHeartbeatMetrics(
+      TDataNodeHeartbeatReq req, TDataNodeHeartbeatResp resp) {}
 
   @Override
   public TSStatus updateRegionCache(TRegionRouteReq req) {

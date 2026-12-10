@@ -1068,6 +1068,9 @@ public class IoTDBDescriptor {
     // Timed flush memtable
     loadTimedService(properties);
 
+    // TVList block container pre-allocation
+    loadTVListProps(properties);
+
     // Set tsfile-format config
     loadTsFileProps(properties);
 
@@ -2156,6 +2159,21 @@ public class IoTDBDescriptor {
     }
   }
 
+  /** Loads the pre-allocation switch; read on every list creation for hot reload. */
+  private void loadTVListProps(TrimProperties properties) {
+    String enableBlockPreallocation = properties.getProperty("enable_tvlist_block_preallocation");
+    if (enableBlockPreallocation == null) {
+      enableBlockPreallocation = "true";
+    }
+    conf.setEnableTVListBlockPreallocation(Boolean.parseBoolean(enableBlockPreallocation.trim()));
+
+    String ewmaWeight = properties.getProperty("tvlist_preallocation_ewma_weight");
+    if (ewmaWeight == null) {
+      ewmaWeight = "0.25";
+    }
+    conf.setTvListPreallocationEwmaWeight(Double.parseDouble(ewmaWeight.trim()));
+  }
+
   // timed flush memtable
   private void loadTimedService(TrimProperties properties) throws IOException {
     conf.setEnableTimedFlushSeqMemtable(
@@ -2254,6 +2272,8 @@ public class IoTDBDescriptor {
       // update timed flush & close conf
       loadTimedService(properties);
       StorageEngine.getInstance().rebootTimedService();
+      // update TVList block container pre-allocation
+      loadTVListProps(properties);
       // update params of creating schema automatically
       boolean startUp = false;
       loadAutoCreateSchemaProps(properties, startUp);
@@ -2565,6 +2585,12 @@ public class IoTDBDescriptor {
         Integer.toString(conf.getMppDataExchangeMaxPayloadSizeInBytes()));
     ConfigurationFileUtils.updateAppliedProperties(
         DEFAULT_WAL_THRESHOLD_NAME[1], Long.toString(conf.getThrottleThreshold()));
+    ConfigurationFileUtils.updateAppliedProperties(
+        "enable_tvlist_block_preallocation",
+        Boolean.toString(conf.isEnableTVListBlockPreallocation()));
+    ConfigurationFileUtils.updateAppliedProperties(
+        "tvlist_preallocation_ewma_weight",
+        Double.toString(conf.getTvListPreallocationEwmaWeight()));
   }
 
   private void loadQuerySampleThroughput(TrimProperties properties) throws IOException {
@@ -2756,6 +2782,11 @@ public class IoTDBDescriptor {
     conf.setLoadActiveListeningFailDir(
         properties.getProperty(
             "load_active_listening_fail_dir", conf.getLoadActiveListeningFailDir()));
+    conf.setLoadActiveListeningFailDirMaxSizeInBytes(
+        Long.parseLong(
+            properties.getProperty(
+                "load_active_listening_fail_dir_max_size_in_bytes",
+                Long.toString(conf.getLoadActiveListeningFailDirMaxSizeInBytes()))));
     conf.setLoadActiveListeningPipeDir(
         properties.getProperty(
             "load_active_listening_pipe_dir", conf.getLoadActiveListeningPipeDir()));
@@ -2929,6 +2960,11 @@ public class IoTDBDescriptor {
         properties.getProperty(
             "load_active_listening_fail_dir",
             ConfigurationFileUtils.getConfigurationDefaultValue("load_active_listening_fail_dir")));
+    conf.setLoadActiveListeningFailDirMaxSizeInBytes(
+        Long.parseLong(
+            properties.getProperty(
+                "load_active_listening_fail_dir_max_size_in_bytes",
+                Long.toString(conf.getLoadActiveListeningFailDirMaxSizeInBytes()))));
     conf.setLoadActiveListeningPipeDir(
         properties.getProperty(
             "load_active_listening_pipe_dir", conf.getLoadActiveListeningPipeDir()));

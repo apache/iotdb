@@ -24,7 +24,7 @@ import torch
 from iotdb.ainode.core.exception import ModelNotExistException
 from iotdb.ainode.core.log import Logger
 from iotdb.ainode.core.manager.device_manager import DeviceManager
-from iotdb.ainode.core.model.model_constants import MODEL_PT
+from iotdb.ainode.core.model.model_constants import MODEL_PT, ModelCategory
 from iotdb.ainode.core.model.model_info import ModelInfo
 from iotdb.ainode.core.model.sktime.modeling_sktime import create_sktime_model
 from iotdb.ainode.core.model.utils import (
@@ -64,6 +64,17 @@ def load_transformers_model(model_info: ModelInfo, **model_kwargs):
     model_class, config_instance = get_model_and_config_by_native_code(model_info)
     if model_class is None:
         model_class, config_instance = get_model_and_config_by_auto_class(model_path)
+
+    if (
+        model_info.category == ModelCategory.BUILTIN
+        and model_info.auto_map is not None
+        and hasattr(config_instance, "_experts_implementation")
+        and config_instance._experts_implementation is None
+    ):
+        # AINode's built-in models do not use grouped experts. Transformers 5 probes
+        # custom model source files to choose this implementation, but PyInstaller
+        # freezes those modules without keeping their source files on disk.
+        config_instance._experts_implementation = "eager"
 
     # ---- Load base model ----
     if train_from_scratch:
