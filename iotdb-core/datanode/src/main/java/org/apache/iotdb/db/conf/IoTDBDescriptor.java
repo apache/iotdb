@@ -986,7 +986,7 @@ public class IoTDBDescriptor {
     }
 
     conf.setExtPipeDir(
-        database(properties, "ext_pipe_dir", conf.getExtPipeDir(), STRING, directory()).trim());
+        database(properties, "ext_pipe_dir", conf.getExtPipeDir(), STRING, directory(true)).trim());
 
     conf.setPipeTaskThreadCount(
         databaseText(
@@ -2877,7 +2877,7 @@ public class IoTDBDescriptor {
             "load_active_listening_fail_dir",
             conf.getLoadActiveListeningFailDir(),
             STRING,
-            directory()));
+            directory(true)));
     conf.setLoadActiveListeningFailDirMaxSizeInBytes(
         database(
             properties,
@@ -2891,7 +2891,7 @@ public class IoTDBDescriptor {
             "load_active_listening_pipe_dir",
             conf.getLoadActiveListeningPipeDir(),
             STRING,
-            directory()));
+            directory(true)));
 
     conf.setCopyToAllowedExportDirs(
         Arrays.stream(
@@ -3120,7 +3120,7 @@ public class IoTDBDescriptor {
             "load_active_listening_fail_dir",
             ConfigurationFileUtils.getConfigurationDefaultValue("load_active_listening_fail_dir"),
             STRING,
-            directory()));
+            directory(true)));
     conf.setLoadActiveListeningFailDirMaxSizeInBytes(
         database(
             properties,
@@ -3134,7 +3134,7 @@ public class IoTDBDescriptor {
             "load_active_listening_pipe_dir",
             conf.getLoadActiveListeningPipeDir(),
             STRING,
-            directory()));
+            directory(true)));
 
     conf.setCopyToAllowedExportDirs(
         Arrays.stream(
@@ -3289,7 +3289,7 @@ public class IoTDBDescriptor {
 
   private void loadPipeProps(TrimProperties properties) {
     conf.setPipeLibDir(
-        database(properties, "pipe_lib_dir", conf.getPipeLibDir(), STRING, directory()));
+        database(properties, "pipe_lib_dir", conf.getPipeLibDir(), STRING, directory(true)));
 
     conf.setPipeReceiverFileDirs(
         Arrays.stream(

@@ -105,6 +105,13 @@ public class PipeDescriptorTest {
       PipeDescriptor.loadPipeStaticConfig(config, properties);
       Assert.assertEquals("custom-pipe", config.getPipeHardlinkBaseDirName());
       Assert.assertEquals("custom-tsfile", config.getPipeHardlinkTsFileDirName());
+
+      final TrimProperties emptyNames = new TrimProperties();
+      emptyNames.setProperty("pipe_hardlink_base_dir_name", "");
+      emptyNames.setProperty("pipe_hardlink_tsfile_dir_name", "");
+      PipeDescriptor.loadPipeStaticConfig(config, emptyNames);
+      Assert.assertEquals("", config.getPipeHardlinkBaseDirName());
+      Assert.assertEquals("", config.getPipeHardlinkTsFileDirName());
     } finally {
       config.setPipeHardlinkBaseDirName(originalBaseDirName);
       config.setPipeHardlinkTsFileDirName(originalTsFileDirName);

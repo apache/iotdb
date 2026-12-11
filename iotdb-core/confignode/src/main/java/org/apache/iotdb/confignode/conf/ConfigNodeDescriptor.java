@@ -320,7 +320,8 @@ public class ConfigNodeDescriptor {
 
     conf.setTriggerDir(properties.getProperty("trigger_lib_dir", conf.getTriggerDir()));
 
-    conf.setPipeDir(database(properties, "pipe_lib_dir", conf.getPipeDir(), STRING, directory()));
+    conf.setPipeDir(
+        database(properties, "pipe_lib_dir", conf.getPipeDir(), STRING, directory(true)));
 
     conf.setPipeReceiverFileDir(
         databaseAlias(

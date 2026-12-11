@@ -219,7 +219,7 @@ public final class ConfigValidation {
             (allowEmpty && value.isBlank())
                 || Arrays.stream(separator.split(value, -1))
                     .map(String::trim)
-                    .allMatch(ConfigValidation::isDirectory),
+                    .allMatch(path -> (allowEmpty && path.isEmpty()) || isDirectory(path)),
         ConfigMessages.EXCEPTION_EXPECTED_A_LIST_OF_DIRECTORY_PATHS_02244CF5);
   }
 

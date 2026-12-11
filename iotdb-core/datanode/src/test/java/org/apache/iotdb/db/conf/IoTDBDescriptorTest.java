@@ -268,6 +268,41 @@ public class IoTDBDescriptorTest {
   }
 
   @Test
+  public void testEmptyPipeDirectoriesKeepLegacyHomeRelativeValue() throws Exception {
+    final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
+    final IoTDBConfig config = descriptor.getConfig();
+    final String originalPipeLibDir = config.getPipeLibDir();
+    final String originalExtPipeDir = config.getExtPipeDir();
+    final Map<String, String> appliedProperties = ConfigurationFileUtils.getAppliedProperties();
+    final String originalPipeLibAppliedValue = appliedProperties.get("pipe_lib_dir");
+    final String originalExtPipeAppliedValue = appliedProperties.get("ext_pipe_dir");
+    final TrimProperties properties = new TrimProperties();
+    properties.setProperty("pipe_lib_dir", "");
+    properties.setProperty("ext_pipe_dir", "");
+
+    try {
+      descriptor.loadProperties(properties);
+
+      Assert.assertEquals("", config.getPipeLibDir());
+      Assert.assertEquals("", config.getExtPipeDir());
+    } finally {
+      config.setPipeLibDir(originalPipeLibDir);
+      config.setExtPipeDir(originalExtPipeDir);
+      restoreAppliedProperty(appliedProperties, "pipe_lib_dir", originalPipeLibAppliedValue);
+      restoreAppliedProperty(appliedProperties, "ext_pipe_dir", originalExtPipeAppliedValue);
+    }
+  }
+
+  private static void restoreAppliedProperty(
+      final Map<String, String> appliedProperties, final String key, final String value) {
+    if (value == null) {
+      appliedProperties.remove(key);
+    } else {
+      appliedProperties.put(key, value);
+    }
+  }
+
+  @Test
   public void testShowConfigurationReflectsEffectiveRuntimeLimits() throws Exception {
     final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
     final IoTDBConfig config = descriptor.getConfig();

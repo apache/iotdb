@@ -66,14 +66,14 @@ public class PipeDescriptor {
             "pipe_hardlink_base_dir_name",
             config.getPipeHardlinkBaseDirName(),
             STRING,
-            directory()));
+            directory(true)));
     config.setPipeHardlinkTsFileDirName(
         database(
             properties,
             "pipe_hardlink_tsfile_dir_name",
             config.getPipeHardlinkTsFileDirName(),
             STRING,
-            directory()));
+            directory(true)));
     int pipeSubtaskExecutorMaxThreadNum =
         database(
             properties,

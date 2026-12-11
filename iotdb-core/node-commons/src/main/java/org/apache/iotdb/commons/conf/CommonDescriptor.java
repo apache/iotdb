@@ -144,7 +144,9 @@ public class CommonDescriptor {
                 "dn_wal_dirs",
                 String.join(",", config.getWalDirs()),
                 STRING,
-                directories(",", false))
+                // An empty list entry resolves to IoTDB home, which may contain WALs from older
+                // versions and must remain part of the recovery scan.
+                directories(",", true))
             .split(","));
 
     config.setRpcThriftCompressionEnabled(

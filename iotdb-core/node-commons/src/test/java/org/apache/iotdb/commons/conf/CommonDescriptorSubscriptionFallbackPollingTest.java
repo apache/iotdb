@@ -21,8 +21,10 @@ package org.apache.iotdb.commons.conf;
 
 import org.junit.Test;
 
+import java.io.File;
 import java.lang.reflect.Constructor;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -49,6 +51,36 @@ public class CommonDescriptorSubscriptionFallbackPollingTest {
     descriptor.loadCommonProps(properties);
 
     assertTrue(descriptor.getConfig().isSubscriptionConsensusFallbackPollingEnabled());
+  }
+
+  @Test
+  public void testEmptyWalDirsPreserveLegacyHomeDirectory() throws Exception {
+    final CommonDescriptor descriptor = newDescriptor();
+    final TrimProperties properties = new TrimProperties();
+    properties.setProperty("dn_wal_dirs", "");
+
+    descriptor.loadCommonProps(properties);
+    assertArrayEquals(new String[] {""}, descriptor.getConfig().getWalDirs());
+
+    final String home = new File("legacy-home").getAbsolutePath();
+    descriptor.getConfig().updatePath(home);
+    assertArrayEquals(new String[] {home + File.separator}, descriptor.getConfig().getWalDirs());
+  }
+
+  @Test
+  public void testEmptyWalDirEntryPreservesLegacyHomeDirectory() throws Exception {
+    final CommonDescriptor descriptor = newDescriptor();
+    final TrimProperties properties = new TrimProperties();
+    properties.setProperty("dn_wal_dirs", ",data/wal");
+
+    descriptor.loadCommonProps(properties);
+    assertArrayEquals(new String[] {"", "data/wal"}, descriptor.getConfig().getWalDirs());
+
+    final String home = new File("legacy-home").getAbsolutePath();
+    descriptor.getConfig().updatePath(home);
+    assertArrayEquals(
+        new String[] {home + File.separator, home + File.separator + "data/wal"},
+        descriptor.getConfig().getWalDirs());
   }
 
   private static CommonDescriptor newDescriptor() throws Exception {

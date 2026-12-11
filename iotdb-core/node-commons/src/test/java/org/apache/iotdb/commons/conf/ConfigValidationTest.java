@@ -164,6 +164,8 @@ public class ConfigValidationTest {
     assertEquals("relative/new-folder", database(properties, KEY, "default", STRING, directory()));
     properties.setProperty(KEY, "first,,second");
     assertEquals("default", database(properties, KEY, "default", STRING, directories(",", false)));
+    assertEquals(
+        "first,,second", database(properties, KEY, "default", STRING, directories(",", true)));
     properties.setProperty(KEY, "first,second");
     assertEquals(
         "first,second", database(properties, KEY, "default", STRING, directories(",", false)));

@@ -2143,6 +2143,7 @@ continuous_query_min_every_interval_in_ms=1000
 # pipe_lib_dir=ext\\pipe
 # For Linux platform
 # If its prefix is "/", then the path is absolute. Otherwise, it is relative.
+# An empty value retains the legacy relative-path behavior.
 pipe_lib_dir=ext/pipe
 
 # The maximum number of threads that can be used to execute the pipe subtasks in PipeSubtaskExecutor.
@@ -2544,6 +2545,7 @@ load_active_listening_enable=true
 # The default directory is 'ext/load/pending'.
 # effectiveMode: hot_reload
 # Datatype: String
+# An empty value retains the legacy relative-path behavior.
 # For windows platform
 # If its prefix is a drive specifier followed by "\\", or if its prefix is "\\\\", then the path is absolute.
 # Otherwise, it is relative.
@@ -2556,6 +2558,7 @@ load_active_listening_dirs=ext/load/pending
 # Only one directory can be configured.
 # effectiveMode: hot_reload
 # Datatype: String
+# An empty value retains the legacy relative-path behavior.
 # For windows platform
 # If its prefix is a drive specifier followed by "\\", or if its prefix is "\\\\", then the path is absolute.
 # Otherwise, it is relative.
@@ -2568,6 +2571,7 @@ load_active_listening_pipe_dir=ext/load/pipe
 # Only one directory can be configured.
 # effectiveMode: hot_reload
 # Datatype: String
+# An empty value retains the legacy relative-path behavior.
 # For windows platform
 # If its prefix is a drive specifier followed by "\\", or if its prefix is "\\\\", then the path is absolute.
 # Otherwise, it is relative.
