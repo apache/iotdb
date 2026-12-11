@@ -1461,6 +1461,11 @@ public class IoTDBDataRegionAsyncSink extends IoTDBSink implements PipeSinkWithS
   }
 
   @Override
+  public void abortTransfers() {
+    syncSink.abortTransfers();
+  }
+
+  @Override
   public void close() {
     final Set<PipeTransferTrackableHandler> handlersToClose;
     synchronized (this) {

@@ -365,6 +365,14 @@ public abstract class IoTDBSslSyncSink extends IoTDBSink {
   protected abstract void mayLimitRateAndRecordIO(final long requiredBytes);
 
   @Override
+  public void abortTransfers() {
+    final IoTDBSyncClientManager manager = clientManager;
+    if (manager != null) {
+      manager.abortTransfers();
+    }
+  }
+
+  @Override
   public void close() {
     if (clientManager != null) {
       clientManager.close();

@@ -75,6 +75,31 @@ public class PipeTransferTsFileHandlerCleanupTest {
   }
 
   @Test
+  public void testDiscardBeforeTransferCleansGeneratedFileAndReturnsClient() throws Exception {
+    final File file = Files.createTempFile("pipe-transfer-discard", ".tsfile").toFile();
+    final EnrichedEvent event = Mockito.mock(EnrichedEvent.class);
+    final IoTDBDataRegionAsyncSink sink = new IoTDBDataRegionAsyncSink();
+    final AsyncPipeDataTransferServiceClient client =
+        Mockito.mock(AsyncPipeDataTransferServiceClient.class);
+    final PipeTransferTsFileHandler handler = createHandler(file, event, sink);
+
+    try {
+      handler.discardBeforeTransfer(client);
+
+      Assert.assertFalse(file.exists());
+      Assert.assertFalse(sink.hasPendingHandlers());
+      Mockito.verify(event).clearReferenceCount(PipeTransferTsFileHandler.class.getName());
+      Mockito.verify(client).setShouldReturnSelf(true);
+      Mockito.verify(client)
+          .returnSelf(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any());
+    } finally {
+      if (file.exists()) {
+        Assert.assertTrue(file.delete());
+      }
+    }
+  }
+
+  @Test
   public void testNullClientDeletesBatchFile() throws Exception {
     final File file = Files.createTempFile("pipe-transfer-null-client", ".tsfile").toFile();
     final EnrichedEvent event = Mockito.mock(EnrichedEvent.class);
@@ -336,8 +361,14 @@ public class PipeTransferTsFileHandlerCleanupTest {
 
   private PipeTransferTsFileHandler createHandler(final File file, final EnrichedEvent event)
       throws Exception {
+    return createHandler(file, event, Mockito.mock(IoTDBDataRegionAsyncSink.class));
+  }
+
+  private PipeTransferTsFileHandler createHandler(
+      final File file, final EnrichedEvent event, final IoTDBDataRegionAsyncSink sink)
+      throws Exception {
     return new PipeTransferTsFileHandler(
-        Mockito.mock(IoTDBDataRegionAsyncSink.class),
+        sink,
         Collections.emptyMap(),
         Collections.singletonList(event),
         new AtomicInteger(1),

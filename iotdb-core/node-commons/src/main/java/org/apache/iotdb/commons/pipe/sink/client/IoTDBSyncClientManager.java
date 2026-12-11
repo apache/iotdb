@@ -34,6 +34,7 @@ import org.apache.iotdb.pipe.api.exception.PipeConnectionException;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferResp;
 
+import org.apache.thrift.transport.TTransportException;
 import org.apache.tsfile.utils.Pair;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -66,6 +67,7 @@ public abstract class IoTDBSyncClientManager extends IoTDBClientManager implemen
   private final Map<TEndPoint, String> endPoint2HandshakeErrorMessage = new ConcurrentHashMap<>();
 
   private volatile long lastCheckClientStatusTimestamp = 0L;
+  private volatile boolean transfersAborted;
 
   private final LoadBalancer loadBalancer;
 
@@ -202,22 +204,13 @@ public abstract class IoTDBSyncClientManager extends IoTDBClientManager implemen
 
   private boolean initClientAndStatus(
       final Pair<IoTDBSyncClient, Boolean> clientAndStatus, final TEndPoint endPoint) {
+    if (transfersAborted) {
+      throw new PipeConnectionException(PipeMessages.SYNC_CLIENT_MANAGER_CLOSED);
+    }
+
+    final IoTDBSyncClient client;
     try {
-      clientAndStatus.setLeft(
-          new IoTDBSyncClient(
-              new ThriftClientProperty.Builder()
-                  .setConnectionTimeoutMs(PIPE_CONFIG.getPipeSinkHandshakeTimeoutMs())
-                  .setRpcThriftCompressionEnabled(
-                      PIPE_CONFIG.isPipeSinkRPCThriftCompressionEnabled())
-                  .build(),
-              endPoint.getIp(),
-              endPoint.getPort(),
-              useSSL,
-              trustStorePath,
-              trustStorePwd,
-              keyStorePath,
-              keyStorePwd));
-      return true;
+      client = openClient(endPoint);
     } catch (Exception e) {
       endPoint2HandshakeErrorMessage.put(endPoint, e.getMessage());
       PipeLogger.log(
@@ -229,6 +222,34 @@ public abstract class IoTDBSyncClientManager extends IoTDBClientManager implemen
           e.getMessage());
       return false;
     }
+
+    synchronized (clientAndStatus) {
+      if (!transfersAborted) {
+        clientAndStatus.setLeft(client);
+        return true;
+      }
+    }
+    try {
+      client.close();
+    } catch (final Exception e) {
+      throw new PipeConnectionException(PipeMessages.SYNC_CLIENT_MANAGER_CLOSED, e);
+    }
+    throw new PipeConnectionException(PipeMessages.SYNC_CLIENT_MANAGER_CLOSED);
+  }
+
+  private IoTDBSyncClient openClient(final TEndPoint endPoint) throws TTransportException {
+    return new IoTDBSyncClient(
+        new ThriftClientProperty.Builder()
+            .setConnectionTimeoutMs(PIPE_CONFIG.getPipeSinkHandshakeTimeoutMs())
+            .setRpcThriftCompressionEnabled(PIPE_CONFIG.isPipeSinkRPCThriftCompressionEnabled())
+            .build(),
+        endPoint.getIp(),
+        endPoint.getPort(),
+        useSSL,
+        trustStorePath,
+        trustStorePwd,
+        keyStorePath,
+        keyStorePwd);
   }
 
   public void sendHandshakeReq(final Pair<IoTDBSyncClient, Boolean> clientAndStatus) {
@@ -241,37 +262,10 @@ public abstract class IoTDBSyncClientManager extends IoTDBClientManager implemen
       final long pipeCreationTime) {
     final IoTDBSyncClient client = clientAndStatus.getLeft();
     try {
-      final HashMap<String, String> params = new HashMap<>();
-      params.put(
-          PipeTransferHandshakeConstant.HANDSHAKE_KEY_TIME_PRECISION,
-          CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
-      params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_CLUSTER_ID, getClusterId());
-      params.put(
-          PipeTransferHandshakeConstant.HANDSHAKE_KEY_CONVERT_ON_TYPE_MISMATCH,
-          Boolean.toString(shouldReceiverConvertOnTypeMismatch));
-      params.put(
-          PipeTransferHandshakeConstant.HANDSHAKE_KEY_LOAD_TSFILE_STRATEGY, loadTsFileStrategy);
-      params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_CRC_RETRY, Boolean.toString(true));
-      params.put(
-          PipeTransferHandshakeConstant.HANDSHAKE_KEY_USER_ID,
-          String.valueOf(userEntity.getUserId()));
-      params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_USERNAME, userEntity.getUsername());
-      params.put(
-          PipeTransferHandshakeConstant.HANDSHAKE_KEY_CLI_HOSTNAME, userEntity.getCliHostname());
-      params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_PASSWORD, password);
-      params.put(
-          PipeTransferHandshakeConstant.HANDSHAKE_KEY_VALIDATE_TSFILE,
-          Boolean.toString(validateTsFile));
-      params.put(
-          PipeTransferHandshakeConstant.HANDSHAKE_KEY_MARK_AS_PIPE_REQUEST,
-          Boolean.toString(shouldMarkAsPipeRequest));
-      params.put(
-          PipeTransferHandshakeConstant.HANDSHAKE_KEY_SKIP_IF,
-          Boolean.toString(skipIfNoPrivileges));
-      appendPipeInfoToHandshakeParams(params, pipeName, pipeCreationTime);
-
       // Try to handshake by PipeTransferHandshakeV2Req.
-      TPipeTransferResp resp = client.pipeTransfer(buildHandshakeV2Req(params));
+      TPipeTransferResp resp =
+          client.pipeTransfer(
+              buildHandshakeV2Req(buildHandshakeParams(pipeName, pipeCreationTime)));
       // Receiver may be an old version, so we need to retry to handshake by
       // PipeTransferHandshakeV1Req.
       if (resp.getStatus().getCode() == TSStatusCode.PIPE_TYPE_ERROR.getStatusCode()) {
@@ -312,6 +306,38 @@ public abstract class IoTDBSyncClientManager extends IoTDBClientManager implemen
     }
   }
 
+  private Map<String, String> buildHandshakeParams(
+      final String pipeName, final long pipeCreationTime) {
+    final Map<String, String> params = new HashMap<>();
+    params.put(
+        PipeTransferHandshakeConstant.HANDSHAKE_KEY_TIME_PRECISION,
+        CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
+    params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_CLUSTER_ID, getClusterId());
+    params.put(
+        PipeTransferHandshakeConstant.HANDSHAKE_KEY_CONVERT_ON_TYPE_MISMATCH,
+        Boolean.toString(shouldReceiverConvertOnTypeMismatch));
+    params.put(
+        PipeTransferHandshakeConstant.HANDSHAKE_KEY_LOAD_TSFILE_STRATEGY, loadTsFileStrategy);
+    params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_CRC_RETRY, Boolean.toString(true));
+    params.put(
+        PipeTransferHandshakeConstant.HANDSHAKE_KEY_USER_ID,
+        String.valueOf(userEntity.getUserId()));
+    params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_USERNAME, userEntity.getUsername());
+    params.put(
+        PipeTransferHandshakeConstant.HANDSHAKE_KEY_CLI_HOSTNAME, userEntity.getCliHostname());
+    params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_PASSWORD, password);
+    params.put(
+        PipeTransferHandshakeConstant.HANDSHAKE_KEY_VALIDATE_TSFILE,
+        Boolean.toString(validateTsFile));
+    params.put(
+        PipeTransferHandshakeConstant.HANDSHAKE_KEY_MARK_AS_PIPE_REQUEST,
+        Boolean.toString(shouldMarkAsPipeRequest));
+    params.put(
+        PipeTransferHandshakeConstant.HANDSHAKE_KEY_SKIP_IF, Boolean.toString(skipIfNoPrivileges));
+    appendPipeInfoToHandshakeParams(params, pipeName, pipeCreationTime);
+    return params;
+  }
+
   protected abstract PipeTransferHandshakeV1Req buildHandshakeV1Req() throws IOException;
 
   protected abstract PipeTransferHandshakeV2Req buildHandshakeV2Req(Map<String, String> params)
@@ -321,6 +347,19 @@ public abstract class IoTDBSyncClientManager extends IoTDBClientManager implemen
 
   public Pair<IoTDBSyncClient, Boolean> getClient() {
     return loadBalancer.getClient();
+  }
+
+  public void abortTransfers() {
+    transfersAborted = true;
+    for (final Pair<IoTDBSyncClient, Boolean> clientAndStatus : endPoint2ClientAndStatus.values()) {
+      final IoTDBSyncClient client;
+      synchronized (clientAndStatus) {
+        client = clientAndStatus.getLeft();
+      }
+      if (client != null) {
+        client.abortTransfer();
+      }
+    }
   }
 
   @Override
@@ -407,16 +446,15 @@ public abstract class IoTDBSyncClientManager extends IoTDBClientManager implemen
 
     for (final Map.Entry<TEndPoint, Pair<IoTDBSyncClient, Boolean>> entry :
         endPoint2ClientAndStatus.entrySet()) {
-      final Pair<IoTDBSyncClient, Boolean> clientAndStatus = entry.getValue();
-      if (clientAndStatus == null
-          || !Boolean.TRUE.equals(clientAndStatus.getRight())
-          || clientAndStatus.getLeft() == null) {
+      if (entry.getValue().getLeft() == null) {
         continue;
       }
 
-      try {
-        clientAndStatus.getLeft().setTimeout(PIPE_CONFIG.getPipeSinkHandshakeTimeoutMs());
-        final TPipeTransferResp resp = clientAndStatus.getLeft().pipeTransfer(req);
+      // A data connection can still be waiting for a transfer response, or already have
+      // been closed by DROP PIPE. Use a separate connection for receiver bookkeeping.
+      try (final IoTDBSyncClient client = openClient(entry.getKey())) {
+        client.setTimeout(PIPE_CONFIG.getPipeSinkHandshakeTimeoutMs());
+        final TPipeTransferResp resp = client.pipeTransfer(req);
         if (resp == null || resp.getStatus() == null) {
           LOGGER.warn(
               PipeMessages
@@ -437,7 +475,6 @@ public abstract class IoTDBSyncClientManager extends IoTDBClientManager implemen
               resp.getStatus());
         }
       } catch (final Exception e) {
-        clientAndStatus.setRight(false);
         LOGGER.warn(
             PipeMessages
                 .LOG_FAILED_TO_CLEANUP_PIPE_RECEIVER_RUNTIME_INFO_FOR_PIPE_ARG_ARG_ON_TARGET_ARG_ARG_ACF5450E,

@@ -221,8 +221,10 @@ public class IoTDBSchemaRegionSink extends IoTDBDataNodeSyncSink {
               Objects.nonNull(serializedPlanNode)
                   ? PipeTransferPlanNodeReq.toTPipeTransferReq(planNode, serializedPlanNode)
                   : PipeTransferPlanNodeReq.toTPipeTransferReq(planNode));
-      rateLimitIfNeeded(
-          pipeName, creationTime, clientAndStatus.getLeft().getEndPoint(), req.getBody().length);
+      if (!rateLimitIfNeededAndCheckPipeAlive(
+          pipeName, creationTime, clientAndStatus.getLeft().getEndPoint(), req.getBody().length)) {
+        return;
+      }
       resp = clientAndStatus.getLeft().pipeTransfer(req);
     } catch (final Exception e) {
       clientAndStatus.setRight(false);
@@ -314,11 +316,13 @@ public class IoTDBSchemaRegionSink extends IoTDBDataNodeSyncSink {
                   Objects.nonNull(attributeSnapshotFile) ? attributeSnapshotFile.length() : 0,
                   snapshotEvent.getDatabaseName(),
                   snapshotEvent.toSealTypeString()));
-      rateLimitIfNeeded(
+      if (!rateLimitIfNeededAndCheckPipeAlive(
           snapshotEvent.getPipeName(),
           snapshotEvent.getCreationTime(),
           clientAndStatus.getLeft().getEndPoint(),
-          req.getBody().length);
+          req.getBody().length)) {
+        return;
+      }
       resp = clientAndStatus.getLeft().pipeTransfer(req);
     } catch (final Exception e) {
       clientAndStatus.setRight(false);

@@ -25,7 +25,6 @@ import org.apache.iotdb.commons.pipe.config.PipeConfig;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.RateLimiter;
 
-import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
@@ -57,7 +56,10 @@ public class PipeEndPointRateLimiter {
 
   public static boolean isPipeAlive(final String pipeName, final long creationTime) {
     final PipeTaskAgent finalTaskAgent = taskAgent;
-    return Objects.isNull(finalTaskAgent) || finalTaskAgent.isPipeAlive(pipeName, creationTime);
+    // A processor can generate an event without the source Pipe's metadata.
+    return pipeName == null
+        || finalTaskAgent == null
+        || finalTaskAgent.isPipeAlive(pipeName, creationTime);
   }
 
   public void acquire(final TEndPoint endPoint, long bytes) {

@@ -235,6 +235,7 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
       return true;
     }
 
+    final long handshakeBorrowId = client.getBorrowId();
     final AtomicBoolean isHandshakeFinished = new AtomicBoolean(false);
     final AtomicReference<TPipeTransferResp> resp = new AtomicReference<>();
     final AtomicReference<Exception> exception = new AtomicReference<>();
@@ -329,7 +330,8 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
       appendPipeInfoToHandshakeParams(params);
 
       client.setTimeoutDynamically(PipeConfig.getInstance().getPipeSinkHandshakeTimeoutMs());
-      client.pipeTransfer(PipeTransferDataNodeHandshakeV2Req.toTPipeTransferReq(params), callback);
+      client.invokePipeTransfer(
+          PipeTransferDataNodeHandshakeV2Req.toTPipeTransferReq(params), callback);
       waitHandshakeFinished(isHandshakeFinished);
 
       // Retry to handshake by PipeTransferHandshakeV1Req.
@@ -347,7 +349,7 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
         exception.set(null);
 
         client.setTimeoutDynamically(PipeConfig.getInstance().getPipeSinkHandshakeTimeoutMs());
-        client.pipeTransfer(
+        client.invokePipeTransfer(
             PipeTransferDataNodeHandshakeV1Req.toTPipeTransferReq(
                 CommonDescriptor.getInstance().getConfig().getTimestampPrecision()),
             callback);
@@ -360,6 +362,10 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
       } else {
         markHealthy(targetNodeUrl);
       }
+      if (isClosed || client.getBorrowId() != handshakeBorrowId || !client.isBorrowed()) {
+        throw new PipeConnectionException(
+            DataNodePipeMessages.TIMED_OUT_WHEN_WAITING_FOR_CLIENT_HANDSHAKE);
+      }
     } catch (TException e) {
       client.resetMethodStateIfStopped();
       markUnhealthy(targetNodeUrl);
@@ -367,8 +373,7 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
     } finally {
       if (isClosed) {
         try {
-          client.close();
-          client.invalidateAll();
+          client.cancelBorrow(handshakeBorrowId);
         } catch (final Exception e) {
           PipeLogger.log(
               ignored ->
@@ -382,9 +387,10 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
               targetNodeUrl.getIp(),
               targetNodeUrl.getPort());
         }
+      } else {
+        client.setShouldReturnSelf(true);
+        client.returnSelf(handshakeBorrowId);
       }
-      client.setShouldReturnSelf(true);
-      client.returnSelf();
     }
 
     return false;

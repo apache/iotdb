@@ -29,9 +29,12 @@ import org.apache.iotdb.commons.pipe.agent.task.connection.UnboundedBlockingPend
 import org.apache.iotdb.commons.pipe.agent.task.progress.CommitterKey;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.resource.PipeResourceFailureType;
+import org.apache.iotdb.commons.pipe.sink.protocol.IoTDBSink;
 import org.apache.iotdb.commons.pipe.sink.protocol.PipeConnectorWithEventDiscard;
 import org.apache.iotdb.commons.utils.ErrorHandlingCommonUtils;
 import org.apache.iotdb.db.pipe.event.common.heartbeat.PipeHeartbeatEvent;
+import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
+import org.apache.iotdb.db.pipe.metric.source.PipeDataRegionEventCounter;
 import org.apache.iotdb.db.subscription.task.subtask.SubscriptionSinkSubtask;
 import org.apache.iotdb.pipe.api.PipeConnector;
 import org.apache.iotdb.pipe.api.customizer.configuration.PipeConnectorRuntimeConfiguration;
@@ -44,19 +47,24 @@ import org.apache.iotdb.pipe.api.exception.PipeException;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.Uninterruptibles;
 import org.apache.thrift.transport.TTransportException;
+import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.write.record.Tablet;
+import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
 
 import java.io.IOException;
 import java.net.SocketException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
-import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -67,6 +75,131 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
 public class PipeSinkSubtaskTest {
+
+  @Test
+  public void testCleanupPoolQueuesTaskWhenSaturated() throws Exception {
+    final CountDownLatch cleanupTasksStarted =
+        new CountDownLatch(PipeSinkSubtask.MAX_CLEANUP_THREAD_COUNT);
+    final CountDownLatch releaseCleanupTasks = new CountDownLatch(1);
+    final CountDownLatch cleanupTasksFinished =
+        new CountDownLatch(PipeSinkSubtask.MAX_CLEANUP_THREAD_COUNT);
+    final CountDownLatch queuedCleanupTaskFinished = new CountDownLatch(1);
+    final AtomicReference<Thread> cleanupThread = new AtomicReference<>();
+    final Thread submittingThread = Thread.currentThread();
+
+    for (int i = 0; i < PipeSinkSubtask.MAX_CLEANUP_THREAD_COUNT; i++) {
+      PipeSinkSubtask.executeCleanupTask(
+          () -> {
+            cleanupTasksStarted.countDown();
+            try {
+              releaseCleanupTasks.await();
+            } catch (final InterruptedException e) {
+              Thread.currentThread().interrupt();
+            } finally {
+              cleanupTasksFinished.countDown();
+            }
+          });
+    }
+
+    try {
+      Assert.assertTrue(cleanupTasksStarted.await(30, TimeUnit.SECONDS));
+
+      PipeSinkSubtask.executeCleanupTask(
+          () -> {
+            cleanupThread.set(Thread.currentThread());
+            queuedCleanupTaskFinished.countDown();
+          });
+
+      Assert.assertNull(cleanupThread.get());
+    } finally {
+      releaseCleanupTasks.countDown();
+    }
+
+    Assert.assertTrue(cleanupTasksFinished.await(30, TimeUnit.SECONDS));
+    Assert.assertTrue(queuedCleanupTaskFinished.await(30, TimeUnit.SECONDS));
+    Assert.assertNotSame(submittingThread, cleanupThread.get());
+  }
+
+  @Test
+  public void testDeferredCloseDoesNotBlockCleanupPoolOnOperationLocks() throws Exception {
+    final int subtaskCount = PipeSinkSubtask.MAX_CLEANUP_THREAD_COUNT;
+    final CountDownLatch transfersStarted = new CountDownLatch(subtaskCount);
+    final CountDownLatch releaseTransfers = new CountDownLatch(1);
+    final CountDownLatch connectorsClosed = new CountDownLatch(subtaskCount);
+    final CountDownLatch cleanupTaskFinished = new CountDownLatch(1);
+    final List<PipeSinkSubtask> subtasks = new ArrayList<>(subtaskCount);
+    final List<Thread> transferThreads = new ArrayList<>(subtaskCount);
+    final List<FutureTask<Boolean>> transferTasks = new ArrayList<>(subtaskCount);
+
+    for (int i = 0; i < subtaskCount; i++) {
+      final Event event = mock(Event.class);
+      final UnboundedBlockingPendingQueue<Event> pendingQueue =
+          mock(UnboundedBlockingPendingQueue.class);
+      when(pendingQueue.waitedPoll()).thenReturn(event);
+
+      final PipeConnector connector = mock(PipeConnector.class);
+      doAnswer(
+              invocation -> {
+                transfersStarted.countDown();
+                Assert.assertTrue(releaseTransfers.await(30, TimeUnit.SECONDS));
+                return null;
+              })
+          .when(connector)
+          .transfer(event);
+      doAnswer(
+              invocation -> {
+                connectorsClosed.countDown();
+                return null;
+              })
+          .when(connector)
+          .close();
+
+      final PipeSinkSubtask subtask =
+          new PipeSinkSubtask(
+              "PipeSinkSubtaskTest",
+              "PipeSinkSubtaskTest_" + i,
+              System.nanoTime(),
+              "data_test",
+              i,
+              pendingQueue,
+              connector);
+      final FutureTask<Boolean> transferTask = new FutureTask<>(subtask::executeOnce);
+      final Thread transferThread = new Thread(transferTask);
+      transferThread.setDaemon(true);
+      subtasks.add(subtask);
+      transferTasks.add(transferTask);
+      transferThreads.add(transferThread);
+    }
+
+    try {
+      for (final Thread transferThread : transferThreads) {
+        transferThread.start();
+      }
+      Assert.assertTrue(transfersStarted.await(30, TimeUnit.SECONDS));
+
+      for (final PipeSinkSubtask subtask : subtasks) {
+        subtask.close();
+      }
+
+      PipeSinkSubtask.executeCleanupTask(cleanupTaskFinished::countDown);
+      Assert.assertTrue(cleanupTaskFinished.await(5, TimeUnit.SECONDS));
+
+      releaseTransfers.countDown();
+      for (final FutureTask<Boolean> transferTask : transferTasks) {
+        Assert.assertTrue(transferTask.get(30, TimeUnit.SECONDS));
+      }
+      Assert.assertTrue(connectorsClosed.await(30, TimeUnit.SECONDS));
+    } finally {
+      releaseTransfers.countDown();
+      for (final PipeSinkSubtask subtask : subtasks) {
+        subtask.close();
+      }
+      for (final Thread transferThread : transferThreads) {
+        transferThread.join(30_000);
+      }
+      Assert.assertTrue(connectorsClosed.await(30, TimeUnit.SECONDS));
+    }
+  }
 
   @Test
   public void testLegacyConstructorDoesNotUseRawAttributesAsDisplayString() {
@@ -260,7 +393,7 @@ public class PipeSinkSubtaskTest {
   }
 
   @Test
-  public void testBuiltinSinkDiscardEventsOfPipeWaitsForConnectionRetry() throws Exception {
+  public void testBuiltinSinkDiscardEventsOfPipeDoesNotWaitForConnectionRetry() throws Exception {
     final CountDownLatch handshakeEntered = new CountDownLatch(1);
     final CountDownLatch releaseHandshake = new CountDownLatch(1);
     final CountDownLatch discardEntered = new CountDownLatch(1);
@@ -307,13 +440,7 @@ public class PipeSinkSubtaskTest {
       Assert.assertTrue(handshakeEntered.await(30, TimeUnit.SECONDS));
 
       discardThread.start();
-      await()
-          .atMost(30, TimeUnit.SECONDS)
-          .until(
-              () ->
-                  discardThread.getState() == Thread.State.WAITING
-                      || discardReturned.getCount() == 0);
-      Assert.assertEquals(1L, discardReturned.getCount());
+      Assert.assertTrue(discardReturned.await(5, TimeUnit.SECONDS));
       Assert.assertEquals(1L, discardEntered.getCount());
       Assert.assertFalse(discardDuringHandshake.get());
 
@@ -407,6 +534,219 @@ public class PipeSinkSubtaskTest {
     }
 
     Assert.assertFalse(failureThread.isAlive());
+  }
+
+  @Test
+  public void testBuiltinSinkCloseDoesNotWaitForConnectionRetry() throws Exception {
+    final CountDownLatch handshakeEntered = new CountDownLatch(1);
+    final CountDownLatch releaseHandshake = new CountDownLatch(1);
+    final CountDownLatch closeEntered = new CountDownLatch(1);
+    final AtomicBoolean closeDuringHandshake = new AtomicBoolean(false);
+    final PipeConnector connector =
+        new BlockingHandshakeConnector(
+            handshakeEntered,
+            releaseHandshake,
+            closeEntered,
+            closeDuringHandshake,
+            new CountDownLatch(0),
+            new AtomicBoolean(false));
+    final UnboundedBlockingPendingQueue<?> pendingQueue = mock(UnboundedBlockingPendingQueue.class);
+
+    final PipeSinkSubtask subtask =
+        new PipeSinkSubtask(
+            null,
+            "PipeSinkSubtaskTest",
+            System.currentTimeMillis(),
+            "data_test",
+            "data_test",
+            0,
+            (UnboundedBlockingPendingQueue) pendingQueue,
+            connector,
+            false);
+
+    final Thread failureThread =
+        new Thread(() -> subtask.onFailure(new PipeConnectionException("connection broken")));
+    failureThread.setDaemon(true);
+    final FutureTask<Void> closeTask =
+        new FutureTask<>(
+            () -> {
+              subtask.close();
+              return null;
+            });
+    final Thread closeThread = new Thread(closeTask);
+    closeThread.setDaemon(true);
+
+    try {
+      failureThread.start();
+      Assert.assertTrue(handshakeEntered.await(30, TimeUnit.SECONDS));
+
+      closeThread.start();
+      closeTask.get(1, TimeUnit.SECONDS);
+      Assert.assertEquals(1L, closeEntered.getCount());
+      Assert.assertFalse(closeDuringHandshake.get());
+    } finally {
+      releaseHandshake.countDown();
+      try {
+        closeThread.join(30_000);
+        failureThread.join(30_000);
+        Assert.assertFalse(closeThread.isAlive());
+        Assert.assertFalse(failureThread.isAlive());
+        Assert.assertTrue(closeEntered.await(30, TimeUnit.SECONDS));
+        Assert.assertFalse(closeDuringHandshake.get());
+      } finally {
+        subtask.close();
+      }
+    }
+  }
+
+  @Test
+  public void testDeferredCloseKeepsTabletAliveUntilTransferFinishes() throws Exception {
+    final Tablet tablet =
+        new Tablet("root.test.d1", List.of(new MeasurementSchema("s1", TSDataType.INT32)), 1);
+    tablet.addTimestamp(0, 1L);
+    tablet.addValue("s1", 0, 1);
+    final PipeRawTabletInsertionEvent event = new PipeRawTabletInsertionEvent(false, tablet, false);
+    final String holder = getClass().getName();
+    final UnboundedBlockingPendingQueue<Event> pendingQueue =
+        new UnboundedBlockingPendingQueue<>(new PipeDataRegionEventCounter());
+    final PipeConnector connector = mock(PipeConnector.class);
+    final CountDownLatch transferEntered = new CountDownLatch(1);
+    final CountDownLatch finishTransfer = new CountDownLatch(1);
+    final CountDownLatch connectorClosed = new CountDownLatch(1);
+    doAnswer(
+            invocation -> {
+              transferEntered.countDown();
+              Assert.assertTrue(finishTransfer.await(30, TimeUnit.SECONDS));
+              Assert.assertSame(tablet, event.convertToTablet());
+              return null;
+            })
+        .when(connector)
+        .transfer(event);
+    doAnswer(
+            invocation -> {
+              connectorClosed.countDown();
+              return null;
+            })
+        .when(connector)
+        .close();
+
+    final PipeSinkSubtask subtask =
+        new PipeSinkSubtask(
+            "PipeSinkSubtaskTest",
+            System.currentTimeMillis(),
+            "data_test",
+            0,
+            pendingQueue,
+            connector);
+    final FutureTask<Boolean> transferTask = new FutureTask<>(subtask::executeOnce);
+    final Thread transferThread = new Thread(transferTask);
+    transferThread.setDaemon(true);
+    final FutureTask<Void> closeTask = new FutureTask<>(subtask::close, null);
+    final Thread closeThread = new Thread(closeTask);
+    closeThread.setDaemon(true);
+    try {
+      Assert.assertTrue(event.increaseReferenceCount(holder));
+      Assert.assertTrue(pendingQueue.offer(event));
+      transferThread.start();
+      Assert.assertTrue(transferEntered.await(30, TimeUnit.SECONDS));
+
+      closeThread.start();
+      closeTask.get(1, TimeUnit.SECONDS);
+      Assert.assertFalse(event.isReleased());
+      Assert.assertEquals(1L, connectorClosed.getCount());
+
+      finishTransfer.countDown();
+      Assert.assertTrue(transferTask.get(30, TimeUnit.SECONDS));
+      Assert.assertTrue(connectorClosed.await(30, TimeUnit.SECONDS));
+      Assert.assertTrue(event.isReleased());
+    } finally {
+      finishTransfer.countDown();
+      transferThread.join(30_000);
+      closeThread.join(30_000);
+      subtask.close();
+      event.clearReferenceCount(holder);
+    }
+  }
+
+  @Test
+  public void testReceiverRuntimeSessionDiscardDoesNotWaitForConnectionRetry() throws Exception {
+    final CountDownLatch handshakeEntered = new CountDownLatch(1);
+    final CountDownLatch releaseHandshake = new CountDownLatch(1);
+    final CountDownLatch discardEntered = new CountDownLatch(1);
+    final AtomicBoolean handshaking = new AtomicBoolean(false);
+    final AtomicBoolean discardDuringHandshake = new AtomicBoolean(false);
+    final IoTDBSink connector = mock(IoTDBSink.class);
+    final UnboundedBlockingPendingQueue<?> pendingQueue = mock(UnboundedBlockingPendingQueue.class);
+
+    doAnswer(
+            invocation -> {
+              handshaking.set(true);
+              handshakeEntered.countDown();
+              try {
+                releaseHandshake.await();
+              } finally {
+                handshaking.set(false);
+              }
+              return null;
+            })
+        .when(connector)
+        .handshake();
+    doAnswer(
+            invocation -> {
+              discardDuringHandshake.set(handshaking.get());
+              discardEntered.countDown();
+              return null;
+            })
+        .when(connector)
+        .discardReceiverRuntimeSessions("pipe", 1L);
+
+    final PipeSinkSubtask subtask =
+        new PipeSinkSubtask(
+            "pipe",
+            "PipeSinkSubtaskTest",
+            1L,
+            "data_test",
+            "data_test",
+            0,
+            (UnboundedBlockingPendingQueue) pendingQueue,
+            connector,
+            false);
+
+    final Thread failureThread =
+        new Thread(() -> subtask.onFailure(new PipeConnectionException("connection broken")));
+    failureThread.setDaemon(true);
+    final FutureTask<Void> discardTask =
+        new FutureTask<>(
+            () -> {
+              subtask.discardReceiverRuntimeSessions("pipe", 1L);
+              return null;
+            });
+    final Thread discardThread = new Thread(discardTask);
+    discardThread.setDaemon(true);
+
+    try {
+      failureThread.start();
+      Assert.assertTrue(handshakeEntered.await(30, TimeUnit.SECONDS));
+
+      discardThread.start();
+      discardTask.get(1, TimeUnit.SECONDS);
+      Assert.assertEquals(1L, discardEntered.getCount());
+      Assert.assertFalse(discardDuringHandshake.get());
+
+      releaseHandshake.countDown();
+      Assert.assertTrue(discardEntered.await(30, TimeUnit.SECONDS));
+      Assert.assertFalse(discardDuringHandshake.get());
+    } finally {
+      releaseHandshake.countDown();
+      try {
+        discardThread.join(30_000);
+        failureThread.join(30_000);
+        Assert.assertFalse(discardThread.isAlive());
+        Assert.assertFalse(failureThread.isAlive());
+      } finally {
+        subtask.close();
+      }
+    }
   }
 
   @Test
