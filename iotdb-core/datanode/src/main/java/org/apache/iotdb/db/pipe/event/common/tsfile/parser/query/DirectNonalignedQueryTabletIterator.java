@@ -152,10 +152,6 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
       throw new NoSuchElementException();
     }
     try {
-      final Tablet tablet =
-          new Tablet(deviceIdString, Collections.singletonList(currentSchema), MAX_TABLET_ROWS);
-      currentReader.fillTablet(tablet, MAX_TABLET_ROWS);
-      PipeTabletUtils.compactBitMaps(tablet);
       final Pair<Integer, Integer> rowCountAndMemorySize =
           PipeMemoryWeightUtil.calculateTabletRowCountAndMemory(
               Collections.singletonList(currentDataType),
@@ -166,6 +162,10 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
       if (allocatedBlockForTablet.getMemoryUsageInBytes() < rowCountAndMemorySize.getRight()) {
         allocatedBlockForTablet.forceResize(rowCountAndMemorySize.getRight());
       }
+      final Tablet tablet =
+          new Tablet(deviceIdString, Collections.singletonList(currentSchema), MAX_TABLET_ROWS);
+      currentReader.fillTablet(tablet, MAX_TABLET_ROWS);
+      PipeTabletUtils.compactBitMaps(tablet);
       return tablet;
     } catch (final RuntimeException e) {
       close();
