@@ -2735,8 +2735,6 @@ public final class DataNodePipeMessages {
       "同一请求中存在两种 PlanNode 类型：%s 和 SearchNode";
   public static final String COMPLETE_PAGE_BODY_EXPECTED_ACTUAL_FMT =
       "page body 不完整。期望：%s。实际：%s";
-  public static final String UNCOMPRESS_PAGE_DATA_FAILED_FMT =
-      "解压失败！解压后大小：%s，压缩后大小：%s，page header：%s%s";
   public static final String FAILED_TO_CLOSE_LISTENING_QUEUE_FOR_SCHEMAREGION_BECAUSE_FMT =
       "关闭 SchemaRegion %s 的监听队列失败，原因：%s";
   public static final String PIPE_SINK_HEARTBEAT_OR_TRANSFER_FAILED_FMT =

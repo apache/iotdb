@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet;
 
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
+
 import org.apache.tsfile.encoding.decoder.Decoder;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 
@@ -87,10 +89,10 @@ final class ValuePageState {
     final int bitmapBytes = ((size - 1) >>> 3) + 1;
     if (pageData.remaining() < bitmapBytes) {
       throw new IllegalStateException(
-          "Truncated aligned value page: bitmap needs "
-              + bitmapBytes
-              + " bytes, remaining "
-              + pageData.remaining());
+          String.format(
+              DataNodePipeMessages.COMPLETE_PAGE_BODY_EXPECTED_ACTUAL_FMT,
+              "bitmapBytes <= " + pageData.remaining(),
+              bitmapBytes));
     }
     if (nullBitmap.length < bitmapBytes) {
       nullBitmap = new byte[bitmapBytes];

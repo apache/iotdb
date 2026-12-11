@@ -48,6 +48,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import static org.apache.iotdb.commons.conf.IoTDBConstant.KB;
 import static org.apache.iotdb.commons.conf.IoTDBConstant.MB;
@@ -3270,9 +3271,7 @@ public class CommonConfig {
     if (auditableOperationType == null || auditableOperationType.isEmpty()) {
       return "";
     }
-    return auditableOperationType.stream()
-        .map(Enum::name)
-        .collect(java.util.stream.Collectors.joining(","));
+    return auditableOperationType.stream().map(Enum::name).collect(Collectors.joining(","));
   }
 
   public List<AuditLogOperation> getAuditableOperationType() {

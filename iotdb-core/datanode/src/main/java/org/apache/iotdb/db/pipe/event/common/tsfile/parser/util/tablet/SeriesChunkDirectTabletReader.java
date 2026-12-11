@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet;
 
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 
 import org.apache.tsfile.common.conf.TSFileConfig;
@@ -105,10 +106,10 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
         final int timeLength = ReadWriteForEncodingUtils.readUnsignedVarInt(pageData);
         if (timeLength < 0 || timeLength > pageData.remaining()) {
           throw new IOException(
-              "Invalid non-aligned page time length: "
-                  + timeLength
-                  + ", remaining="
-                  + pageData.remaining());
+              String.format(
+                  DataNodePipeMessages.COMPLETE_PAGE_BODY_EXPECTED_ACTUAL_FMT,
+                  "timeLength <= " + pageData.remaining(),
+                  timeLength));
         }
         final ByteBuffer timeBuffer = pageData.slice();
         timeBuffer.limit(timeLength);

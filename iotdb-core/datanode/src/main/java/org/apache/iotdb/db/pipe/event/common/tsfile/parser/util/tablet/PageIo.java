@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet;
 
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
+
 import org.apache.tsfile.encrypt.EncryptParameter;
 import org.apache.tsfile.encrypt.IDecryptor;
 import org.apache.tsfile.file.MetaMarker;
@@ -108,7 +110,10 @@ final class PageIo {
     final int compressedSize = pageHeader.getCompressedSize();
     if (compressedSize < 0 || compressedSize > buffer.remaining()) {
       throw new IOException(
-          "Invalid compressed page size: " + compressedSize + ", remaining=" + buffer.remaining());
+          String.format(
+              DataNodePipeMessages.COMPLETE_PAGE_BODY_EXPECTED_ACTUAL_FMT,
+              "compressedSize <= " + buffer.remaining(),
+              compressedSize));
     }
     buffer.position(buffer.position() + compressedSize);
   }

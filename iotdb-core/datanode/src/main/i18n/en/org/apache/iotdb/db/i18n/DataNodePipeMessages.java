@@ -2958,8 +2958,6 @@ public final class DataNodePipeMessages {
       "There are two types of PlanNode in one request: %s and SearchNode";
   public static final String COMPLETE_PAGE_BODY_EXPECTED_ACTUAL_FMT =
       "do not has a complete page body. Expected:%s. Actual:%s";
-  public static final String UNCOMPRESS_PAGE_DATA_FAILED_FMT =
-      "Uncompress error! uncompress size: %scompressed size: %spage header: %s%s";
   public static final String FAILED_TO_CLOSE_LISTENING_QUEUE_FOR_SCHEMAREGION_BECAUSE_FMT =
       "Failed to close listening queue for SchemaRegion %s, because %s";
   public static final String PIPE_SINK_HEARTBEAT_OR_TRANSFER_FAILED_FMT =

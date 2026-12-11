@@ -223,15 +223,20 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
     currentSchema = entry.schema;
     currentDataType = entry.dataType;
     final Chunk chunk = fileReader.readMemChunk(entry.metadata);
-    final long chunkBytes = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk);
-    if (allocatedBlockForTablet.getMemoryUsageInBytes() < chunkBytes) {
-      allocatedBlockForTablet.forceResize(chunkBytes);
+    try {
+      final long chunkBytes = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk);
+      if (allocatedBlockForTablet.getMemoryUsageInBytes() < chunkBytes) {
+        allocatedBlockForTablet.forceResize(chunkBytes);
+      }
+      currentReader =
+          new SeriesChunkDirectTabletReader(
+              chunk, entry.dataType, startTime, endTime, entry.hasMods, entry.modsInfo, false);
+      ++entryIndex;
+      return true;
+    } catch (final RuntimeException | Error failure) {
+      chunk.close();
+      throw failure;
     }
-    currentReader =
-        new SeriesChunkDirectTabletReader(
-            chunk, entry.dataType, startTime, endTime, entry.hasMods, entry.modsInfo, false);
-    ++entryIndex;
-    return true;
   }
 
   private void closeCurrentReader() {
