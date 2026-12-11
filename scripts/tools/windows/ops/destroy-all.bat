@@ -30,8 +30,8 @@ pushd %~dp0..\..\..
 if NOT DEFINED IOTDB_HOME set IOTDB_HOME=%cd%
 popd
 
-start cmd /c "%IOTDB_HOME%\\sbin\\windows\\stop-standalone.bat -f"
-timeout /t 5 > nul
+call "%IOTDB_HOME%\\sbin\\windows\\stop-standalone.bat" -f
+if errorlevel 1 exit /b 1
 rmdir /s /q "%IOTDB_HOME%\\data\\"
 
 start cmd /c "%IOTDB_HOME%\\tools\\windows\\ops\\destroy-datanode.bat -f"

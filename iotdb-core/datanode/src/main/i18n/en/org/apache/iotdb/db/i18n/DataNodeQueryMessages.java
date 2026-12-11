@@ -4817,6 +4817,9 @@ public final class DataNodeQueryMessages {
   public static final String EXCEPTION_ORDER_BY_IN_SUBQUERY_MAY_HAVE_NO_EFFECT_8A480B62 =
       "ORDER BY in subquery may have no effect";
 
+  public static final String EXCEPTION_TZ_CLAUSES_OF_SUBQUERIES_ARE_INCONSISTENT_ARG_11B52902 =
+      "TZ() clauses of subqueries are inconsistent: %s";
+
   public static final String EXCEPTION_WHERE_CLAUSE_6F66E904 = "WHERE clause";
 
   public static final String EXCEPTION_GROUP_BY_CLAUSE_25F779A7 = "GROUP BY clause";

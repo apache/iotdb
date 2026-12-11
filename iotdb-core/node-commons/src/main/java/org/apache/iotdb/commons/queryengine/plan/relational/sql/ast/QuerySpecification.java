@@ -46,6 +46,7 @@ public class QuerySpecification extends QueryBody {
   private final Optional<OrderBy> orderBy;
   private final Optional<Offset> offset;
   private final Optional<Node> limit;
+  private final Optional<Tz> tz;
 
   public QuerySpecification(
       Select select,
@@ -57,8 +58,9 @@ public class QuerySpecification extends QueryBody {
       List<WindowDefinition> windows,
       Optional<OrderBy> orderBy,
       Optional<Offset> offset,
-      Optional<Node> limit) {
-    this(null, select, from, where, groupBy, having, fill, windows, orderBy, offset, limit);
+      Optional<Node> limit,
+      Optional<Tz> tz) {
+    this(null, select, from, where, groupBy, having, fill, windows, orderBy, offset, limit, tz);
   }
 
   public QuerySpecification(
@@ -72,7 +74,8 @@ public class QuerySpecification extends QueryBody {
       List<WindowDefinition> windows,
       Optional<OrderBy> orderBy,
       Optional<Offset> offset,
-      Optional<Node> limit) {
+      Optional<Node> limit,
+      Optional<Tz> tz) {
     super(location);
 
     this.select = requireNonNull(select, QueryMessages.EXCEPTION_SELECT_IS_NULL_B45C440F);
@@ -85,6 +88,7 @@ public class QuerySpecification extends QueryBody {
     this.orderBy = requireNonNull(orderBy, QueryMessages.EXCEPTION_ORDERBY_IS_NULL_AA2494DE);
     this.offset = requireNonNull(offset, QueryMessages.EXCEPTION_OFFSET_IS_NULL_82BA6093);
     this.limit = requireNonNull(limit, QueryMessages.EXCEPTION_LIMIT_IS_NULL_2EE9FA0F);
+    this.tz = requireNonNull(tz, QueryMessages.EXCEPTION_TZ_IS_NULL_EFBAEC33);
   }
 
   public Select getSelect() {
@@ -127,6 +131,10 @@ public class QuerySpecification extends QueryBody {
     return limit;
   }
 
+  public Optional<Tz> getTz() {
+    return tz;
+  }
+
   @Override
   public <R, C> R accept(IAstVisitor<R, C> visitor, C context) {
     return ((CommonQueryAstVisitor<R, C>) visitor).visitQuerySpecification(this, context);
@@ -144,6 +152,7 @@ public class QuerySpecification extends QueryBody {
     orderBy.ifPresent(nodes::add);
     offset.ifPresent(nodes::add);
     limit.ifPresent(nodes::add);
+    tz.ifPresent(nodes::add);
     return nodes.build();
   }
 
@@ -159,6 +168,7 @@ public class QuerySpecification extends QueryBody {
         .add("orderBy", orderBy)
         .add("offset", offset.orElse(null))
         .add("limit", limit.orElse(null))
+        .add("tz", tz.orElse(null))
         .toString();
   }
 
@@ -179,12 +189,13 @@ public class QuerySpecification extends QueryBody {
         && Objects.equals(fill, o.fill)
         && Objects.equals(orderBy, o.orderBy)
         && Objects.equals(offset, o.offset)
-        && Objects.equals(limit, o.limit);
+        && Objects.equals(limit, o.limit)
+        && Objects.equals(tz, o.tz);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(select, from, where, groupBy, having, fill, orderBy, offset, limit);
+    return Objects.hash(select, from, where, groupBy, having, fill, orderBy, offset, limit, tz);
   }
 
   @Override
@@ -197,7 +208,7 @@ public class QuerySpecification extends QueryBody {
     long size = INSTANCE_SIZE;
     size += AstMemoryEstimationHelper.getEstimatedSizeOfNodeLocation(getLocationInternal());
     size += AstMemoryEstimationHelper.getEstimatedSizeOfAccountableObject(select);
-    size += 8 * AstMemoryEstimationHelper.OPTIONAL_INSTANCE_SIZE;
+    size += 9 * AstMemoryEstimationHelper.OPTIONAL_INSTANCE_SIZE;
     size += AstMemoryEstimationHelper.getEstimatedSizeOfAccountableObject(from.orElse(null));
     size += AstMemoryEstimationHelper.getEstimatedSizeOfAccountableObject(where.orElse(null));
     size += AstMemoryEstimationHelper.getEstimatedSizeOfAccountableObject(groupBy.orElse(null));
@@ -207,6 +218,7 @@ public class QuerySpecification extends QueryBody {
     size += AstMemoryEstimationHelper.getEstimatedSizeOfAccountableObject(orderBy.orElse(null));
     size += AstMemoryEstimationHelper.getEstimatedSizeOfAccountableObject(offset.orElse(null));
     size += AstMemoryEstimationHelper.getEstimatedSizeOfAccountableObject(limit.orElse(null));
+    size += AstMemoryEstimationHelper.getEstimatedSizeOfAccountableObject(tz.orElse(null));
     return size;
   }
 }

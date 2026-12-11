@@ -27,7 +27,6 @@ import org.apache.iotdb.commons.cluster.NodeStatus;
 import org.apache.iotdb.confignode.rpc.thrift.TShowClusterResp;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.it.env.EnvFactory;
-import org.apache.iotdb.it.env.cluster.EnvUtils;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -77,7 +76,6 @@ public class IoTDBClusterNodeShutdownHookIT {
     try (SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) EnvFactory.getEnv().getLeaderConfigNodeConnection()) {
 
-      // Unix shutdown hooks report Stopped; Windows local stop is detected as Unknown.
       // A ConfigNode whose report cannot reach the newly elected leader remains Unknown too.
       TShowClusterResp showClusterResp = client.showCluster();
       Assert.assertEquals(
@@ -107,10 +105,8 @@ public class IoTDBClusterNodeShutdownHookIT {
         Assert.assertEquals(
             TSStatusCode.SUCCESS_STATUS.getStatusCode(), showClusterResp.getStatus().getCode());
 
-        // Windows does not run the shutdown hook, so allow heartbeat failure detection to finish.
         final String dataNodeStatus = showClusterResp.getNodeStatus().get(stoppedDataNodeId);
-        final boolean isDataNodeStopped =
-            EnvUtils.getNodeStatusAfterLocalStop().getStatus().equals(dataNodeStatus);
+        final boolean isDataNodeStopped = NodeStatus.Stopped.getStatus().equals(dataNodeStatus);
 
         // The stopped ConfigNode is Stopped when its report reached a leader, and may otherwise
         // remain Unknown until heartbeat timeout

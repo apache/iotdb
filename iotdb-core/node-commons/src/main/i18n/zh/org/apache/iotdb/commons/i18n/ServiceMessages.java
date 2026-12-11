@@ -144,6 +144,9 @@ public final class ServiceMessages {
 
   private ServiceMessages() {}
 
+  public static final String LOG_CANNOT_LISTEN_FOR_WINDOWS_SHUTDOWN_EVENT_ARG_A8F828EF =
+      "无法监听 Windows 停机事件 {}";
+
   public static final String UNKNOWN_SERVICE_TYPE = "未知服务类型：";
   public static final String UNKNOWN_STATE = "未知状态：";
 }

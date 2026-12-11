@@ -278,9 +278,7 @@ public class IoTDBConnectionsIT {
     try (SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) EnvFactory.getEnv().getLeaderConfigNodeConnection()) {
 
-      // A graceful shutdown reports Stopped; if its shutdown report fails, ConfigNode reports
-      // Unknown.
-      awaitDataNodeStatus(client, closedDataNodeId, NodeStatus.Stopped, NodeStatus.Unknown);
+      awaitDataNodeStatus(client, closedDataNodeId, NodeStatus.Stopped);
     }
 
     int activeDataNodeId = (int) allDataNodeId.toArray()[1];

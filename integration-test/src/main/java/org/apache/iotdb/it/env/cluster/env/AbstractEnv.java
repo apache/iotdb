@@ -96,7 +96,7 @@ import static org.apache.iotdb.jdbc.Config.VERSION;
 
 public abstract class AbstractEnv implements BaseEnv {
   private static final Logger logger = IoTDBTestLogger.logger;
-  private static final int DEFAULT_CLUSTER_READY_RETRY_COUNT = 30;
+  private static final int DEFAULT_CLUSTER_READY_RETRY_COUNT = 60;
   // Shutdown hooks may wait for Pipe events, progress persistence, and Ratis snapshots.
   private static final int DATA_NODE_SHUTDOWN_TIMEOUT_SECONDS = 60;
   private static final long READINESS_RETRY_INTERVAL_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
@@ -364,7 +364,7 @@ public abstract class AbstractEnv implements BaseEnv {
   public void checkClusterStatusWithoutUnknown() {
     checkClusterStatus(
         nodeStatusMap -> nodeStatusMap.values().stream().noneMatch("Unknown"::equals),
-        processStatus -> processStatus.values().stream().noneMatch(i -> i != 0));
+        processStatus -> processStatus.keySet().stream().allMatch(AbstractNodeWrapper::isAlive));
     testJDBCConnection();
   }
 
@@ -375,10 +375,8 @@ public abstract class AbstractEnv implements BaseEnv {
           return count.getOrDefault("Unknown", 0) == 1
               && count.getOrDefault("Running", 0) == nodeStatus.size() - 1;
         },
-        processStatus -> {
-          long aliveProcessCount = processStatus.values().stream().filter(i -> i == 0).count();
-          return aliveProcessCount == processStatus.size() - 1;
-        });
+        processStatus ->
+            processStatus.keySet().stream().filter(node -> !node.isAlive()).count() == 1);
     testJDBCConnection();
   }
 
