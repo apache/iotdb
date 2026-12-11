@@ -22,6 +22,7 @@ package org.apache.iotdb.db.schemaengine.template;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.consensus.ConfigRegionId;
+import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.schema.template.Template;
 import org.apache.iotdb.db.protocol.client.ConfigNodeClient;
@@ -178,6 +179,85 @@ public class ClusterTemplateManagerTest {
     assertEquals(
         template.getId(),
         manager.checkTemplateSetInfo(new PartialPath("root.db1.sg01.plant01.d1")).left.getId());
+  }
+
+  @Test
+  public void testCheckAllRelatedTemplateOnRootMountPoint() throws Exception {
+    ClusterTemplateManager manager = new ClusterTemplateManager();
+    Template template = createTemplate("root_template", 11, "s1");
+    manager.addTemplateSetInfo(
+        TemplateInternalRPCUtil.generateAddTemplateSetInfoBytes(template, "root"));
+
+    // "root" is a legal mount point, so a fully concrete pattern must still find it on the fast
+    // path (candidate prefixes root.db1.dev1, root.db1, root)
+    assertEquals(1, manager.checkAllRelatedTemplate(new PartialPath("root.db1.dev1.s1")).size());
+    // concrete prefix with a single trailing '*'
+    assertEquals(1, manager.checkAllRelatedTemplate(new PartialPath("root.db1.dev1.*")).size());
+    // patterns with a wildcard in the middle take the original scan
+    assertEquals(1, manager.checkAllRelatedTemplate(new PartialPath("root.db1.*.s1")).size());
+    assertEquals(1, manager.checkAllRelatedTemplate(new PartialPath("root.**.s1")).size());
+    // a measurement that the template does not contain
+    assertEquals(0, manager.checkAllRelatedTemplate(new PartialPath("root.db1.dev1.s2")).size());
+    // outside the mounted subtree
+    assertEquals(0, manager.checkAllRelatedTemplate(new PartialPath("root2.db1.dev1.s1")).size());
+  }
+
+  @Test
+  public void testCheckAllRelatedTemplateFastAndSlowPathAgree() throws Exception {
+    ClusterTemplateManager manager = new ClusterTemplateManager();
+    Template databaseTemplate = createTemplate("database_template", 21, "s1");
+    manager.addTemplateSetInfo(
+        TemplateInternalRPCUtil.generateAddTemplateSetInfoBytes(databaseTemplate, "root.db1"));
+    Template deviceTemplate = createTemplate("device_template", 22, "s2");
+    manager.addTemplateSetInfo(
+        TemplateInternalRPCUtil.generateAddTemplateSetInfoBytes(deviceTemplate, "root.db2.dev2"));
+    // maxMountDepth is now 3, so only prefixes of length 3 or more may take the fast path
+
+    assertEquals(1, manager.checkAllRelatedTemplate(new PartialPath("root.db1.dev1.s1")).size());
+    assertEquals(1, manager.checkAllRelatedTemplate(new PartialPath("root.db1.*.s1")).size());
+    assertEquals(1, manager.checkAllRelatedTemplate(new PartialPath("root.db2.dev2.s2")).size());
+    assertEquals(1, manager.checkAllRelatedTemplate(new PartialPath("root.db2.*.s2")).size());
+    assertEquals(1, manager.checkAllRelatedTemplate(new PartialPath("root.db1.dev1.*")).size());
+    // concrete prefix shorter than maxMountDepth falls back to the original scan
+    assertEquals(1, manager.checkAllRelatedTemplate(new PartialPath("root.db1.*")).size());
+    assertEquals(1, manager.checkAllRelatedTemplate(new PartialPath("root.db2.*")).size());
+    // a device of db2 with a measurement of db1's template is not covered by either template
+    assertEquals(0, manager.checkAllRelatedTemplate(new PartialPath("root.db2.dev2.s1")).size());
+  }
+
+  @Test
+  public void testCheckAllRelatedTemplateAfterUnset() throws Exception {
+    ClusterTemplateManager manager = new ClusterTemplateManager();
+    Template deviceTemplate = createTemplate("device_template", 31, "s1");
+    manager.addTemplateSetInfo(
+        TemplateInternalRPCUtil.generateAddTemplateSetInfoBytes(deviceTemplate, "root.db1.dev1"));
+    assertEquals(1, manager.checkAllRelatedTemplate(new PartialPath("root.db1.dev1.s1")).size());
+
+    manager.invalidateTemplateSetInfo(
+        TemplateInternalRPCUtil.generateInvalidateTemplateSetInfoBytes(31, "root.db1.dev1"));
+    assertEquals(0, manager.checkAllRelatedTemplate(new PartialPath("root.db1.dev1.s1")).size());
+
+    // maxMountDepth deliberately does not shrink on unset; a shallower mount point added later
+    // must still be found and must not leave a stale entry behind
+    Template databaseTemplate = createTemplate("database_template", 32, "s2");
+    manager.addTemplateSetInfo(
+        TemplateInternalRPCUtil.generateAddTemplateSetInfoBytes(databaseTemplate, "root.db2"));
+    assertEquals(1, manager.checkAllRelatedTemplate(new PartialPath("root.db2.dev1.s2")).size());
+    assertEquals(1, manager.checkAllRelatedTemplate(new PartialPath("root.db2.dev1.*")).size());
+    assertEquals(0, manager.checkAllRelatedTemplate(new PartialPath("root.db2.dev1.s1")).size());
+  }
+
+  private static Template createTemplate(String name, int id, String measurement)
+      throws IllegalPathException {
+    Template template =
+        new Template(
+            name,
+            Collections.singletonList(measurement),
+            Collections.singletonList(TSDataType.INT32),
+            Collections.singletonList(TSEncoding.PLAIN),
+            Collections.singletonList(CompressionType.UNCOMPRESSED));
+    template.setId(id);
+    return template;
   }
 
   private static TSStatus assertRpcFailure(
