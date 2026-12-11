@@ -305,7 +305,7 @@ public abstract class EnrichedEvent implements Event {
     return committerKey == null ? -1 : committerKey.getRegionId();
   }
 
-  public final boolean isDataRegionEvent() {
+  public boolean isDataRegionEvent() {
     return !(this instanceof PipeWritePlanEvent) && !(this instanceof PipeSnapshotEvent);
   }
 
