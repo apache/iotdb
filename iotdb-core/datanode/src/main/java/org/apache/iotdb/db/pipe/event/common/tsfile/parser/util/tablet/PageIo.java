@@ -50,7 +50,12 @@ final class PageIo {
   /** The number of rows the page declares, or 0 when its header carries no statistics. */
   static int expectedRows(final PageHeader pageHeader) {
     final Statistics<?> statistics = pageHeader.getStatistics();
-    return statistics == null ? 0 : (int) statistics.getCount();
+    if (statistics == null || statistics.getCount() <= 0) {
+      return 0;
+    }
+    return statistics.getCount() > Integer.MAX_VALUE
+        ? Integer.MAX_VALUE
+        : (int) statistics.getCount();
   }
 
   static boolean isPageInRange(

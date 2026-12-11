@@ -103,6 +103,13 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
             PageIo.decompress(
                 pageHeader, buffer, chunkHeader, getDecryptor(), encryptParam, currentPageIndex);
         final int timeLength = ReadWriteForEncodingUtils.readUnsignedVarInt(pageData);
+        if (timeLength < 0 || timeLength > pageData.remaining()) {
+          throw new IOException(
+              "Invalid non-aligned page time length: "
+                  + timeLength
+                  + ", remaining="
+                  + pageData.remaining());
+        }
         final ByteBuffer timeBuffer = pageData.slice();
         timeBuffer.limit(timeLength);
         final ByteBuffer valueBuffer = pageData.slice();
@@ -190,6 +197,10 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
     final int decodable = Math.min(count, valuePage.valuesLeft());
     if (decodable > 0) {
       columnKind.decode(valuePage, tablet.getValues()[0], rowIndex, decodable);
+    }
+    if (decodable < count) {
+      TabletColumnUtils.markRangeNull(
+          tablet, tablet.getValues()[0], 0, rowIndex + decodable, count - decodable);
     }
     tablet.setRowSize(rowIndex + count);
   }

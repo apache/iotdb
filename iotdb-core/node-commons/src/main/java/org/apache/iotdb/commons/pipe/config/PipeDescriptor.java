@@ -359,7 +359,7 @@ public class PipeDescriptor {
                         String.valueOf(
                             defaultConfig.getPipeSourceAssignerDisruptorRingBufferSize())))));
     config.setPipeSourceAssignerDisruptorRingBufferEntrySizeInBytes( // 1MB
-        Integer.parseInt(
+        Long.parseLong(
             Optional.ofNullable(
                     properties.getProperty(
                         "pipe_source_assigner_disruptor_ring_buffer_entry_size_in_bytes"))

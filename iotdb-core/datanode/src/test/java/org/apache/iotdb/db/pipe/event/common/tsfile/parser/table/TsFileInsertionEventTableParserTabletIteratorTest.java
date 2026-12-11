@@ -22,6 +22,7 @@ package org.apache.iotdb.db.pipe.event.common.tsfile.parser.table;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
 import org.apache.iotdb.commons.path.PatternTreeMap;
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
@@ -279,5 +280,20 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
     public void close() {
       memoryUsageInBytes = 0;
     }
+  }
+
+  @Test
+  public void testTagColumnExceptionFormatsItsArguments() {
+    final String message =
+        String.format(
+            DataNodePipeMessages
+                .EXCEPTION_TAG_COLUMN_OF_TABLE_IS_OF_TYPE_BUT_A_TAG_COLUMN_CAN_ONLY_BE_OF_TYPE_STRING_166AB257,
+            "tag0",
+            "numeric_tag_table",
+            TSDataType.INT64);
+    Assert.assertTrue(message.contains("tag0"));
+    Assert.assertTrue(message.contains("numeric_tag_table"));
+    Assert.assertTrue(message.contains("INT64"));
+    Assert.assertFalse(message.contains("{}"));
   }
 }

@@ -84,7 +84,7 @@ final class ValuePageState {
       setEmpty();
       return;
     }
-    final int bitmapBytes = (size + 7) >>> 3;
+    final int bitmapBytes = ((size - 1) >>> 3) + 1;
     if (pageData.remaining() < bitmapBytes) {
       throw new IllegalStateException(
           "Truncated aligned value page: bitmap needs "

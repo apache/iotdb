@@ -77,7 +77,7 @@ public final class DataNodePipeMessages {
   // ===================== CONSENSUS =====================
 
   public static final String EXCEPTION_TAG_COLUMN_OF_TABLE_IS_OF_TYPE_BUT_A_TAG_COLUMN_CAN_ONLY_BE_OF_TYPE_STRING_166AB257 =
-      "表 {} 的 tag 列 {} 类型为 {}，但 tag 列只能是 STRING 类型。";
+      "tag 列 %1$s（表 %2$s）的类型为 %3$s，但 tag 列只能是 STRING 类型。";
 
   public static final String EXCEPTION_DELETION_RESOURCE_EXCEEDS_THE_DAL_BUFFER_SIZE_E2A17CAC =
       "删除资源超过 DAL 缓冲区大小";

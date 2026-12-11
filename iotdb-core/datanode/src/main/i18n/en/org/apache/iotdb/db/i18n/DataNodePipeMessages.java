@@ -77,7 +77,7 @@ public final class DataNodePipeMessages {
   // ===================== CONSENSUS =====================
 
   public static final String EXCEPTION_TAG_COLUMN_OF_TABLE_IS_OF_TYPE_BUT_A_TAG_COLUMN_CAN_ONLY_BE_OF_TYPE_STRING_166AB257 =
-      "The tag column {} of table {} is of type {}, but a tag column can only be of type STRING.";
+      "The tag column %s of table %s is of type %s, but a tag column can only be of type STRING.";
 
   public static final String EXCEPTION_DELETION_RESOURCE_EXCEEDS_THE_DAL_BUFFER_SIZE_E2A17CAC =
       "Deletion resource exceeds the DAL buffer size";

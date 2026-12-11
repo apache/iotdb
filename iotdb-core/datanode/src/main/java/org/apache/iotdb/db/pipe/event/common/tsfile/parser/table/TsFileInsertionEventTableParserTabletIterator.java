@@ -110,6 +110,7 @@ public class TsFileInsertionEventTableParserTabletIterator
   // reader has already advanced past the rows of this one, and those rows would never be emitted
   private Tablet pendingTablet;
   private Binary[] pendingTabletDeviceTags;
+  private long pendingTabletMemorySize;
 
   private final boolean hasMods;
 
@@ -391,9 +392,15 @@ public class TsFileInsertionEventTableParserTabletIterator
    * it once the tablet that this iterator built has been handed over (a size of 0 releases it).
    */
   void setBufferedTabletMemorySize(final long sizeInBytes) {
-    bufferedTabletMemorySize = sizeInBytes;
-    if (allocatedMemoryBlockForTablet.getMemoryUsageInBytes() > sizeInBytes) {
-      allocatedMemoryBlockForTablet.forceResize(sizeInBytes);
+    bufferedTabletMemorySize = Math.max(0L, sizeInBytes);
+    if (closed) {
+      return;
+    }
+    // The tablet under lookahead is still owned by this iterator. Keeping it in the lower bound
+    // stops an OOM retry from shrinking the block and losing its accounting.
+    final long required = bufferedTabletMemorySize + pendingTabletMemorySize;
+    if (allocatedMemoryBlockForTablet.getMemoryUsageInBytes() > required) {
+      allocatedMemoryBlockForTablet.forceResize(required);
     }
   }
 
@@ -484,6 +491,7 @@ public class TsFileInsertionEventTableParserTabletIterator
         // survive an out of memory of the page or chunk group that the next iteration loads
         pendingTablet = tablet;
         pendingTabletDeviceTags = tabletDeviceTags;
+        pendingTabletMemorySize = PipeMemoryWeightUtil.calculateTabletSizeInBytes(tablet);
         ++currentSubsetTablets;
         maxSubsetTablets = Math.max(maxSubsetTablets, currentSubsetTablets);
       }
@@ -514,6 +522,7 @@ public class TsFileInsertionEventTableParserTabletIterator
     PipeTabletUtils.compactBitMaps(tablet);
     pendingTablet = null;
     pendingTabletDeviceTags = null;
+    pendingTabletMemorySize = 0L;
     return tablet;
   }
 
@@ -658,6 +667,7 @@ public class TsFileInsertionEventTableParserTabletIterator
         } else {
           closePendingSubsetBoundaryChunk();
           chunk = reader.readMemChunk((ChunkMetadata) metadata);
+          ++chunkCount;
         }
         final long chunkBytes = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk);
         final long pageBytes = ChunkDirectTabletReader.estimatePageBytes(chunk);
@@ -722,14 +732,13 @@ public class TsFileInsertionEventTableParserTabletIterator
       throw failure;
     }
 
-    if (offset >= fieldSchemaList.size()) {
-      currentChunkMetadata = null;
-    }
-
     if (!hasSelectedField && (initialOffset > 0 || offset < fieldSchemaList.size())) {
       // The subset has no surviving field. A later subset must not emit the tag-only rows again;
       // only the first subset of a chunk group that has no field at all does that.
       this.directReader = null;
+      if (offset >= fieldSchemaList.size()) {
+        currentChunkMetadata = null;
+      }
       return;
     }
 
@@ -776,6 +785,9 @@ public class TsFileInsertionEventTableParserTabletIterator
       maxSubsetColumns = Math.max(maxSubsetColumns, valueChunkList.size());
       maxSubsetChunkMemory = Math.max(maxSubsetChunkMemory, size);
       maxSubsetPageMemory = Math.max(maxSubsetPageMemory, estimatedPageBytes);
+      if (offset >= fieldSchemaList.size()) {
+        currentChunkMetadata = null;
+      }
     } catch (final RuntimeException | Error failure) {
       // The subset is not owned by a reader yet: a column type that a tablet cannot hold, or a
       // failure while the modifications are prepared, must not abandon the chunk buffers that the
@@ -916,6 +928,7 @@ public class TsFileInsertionEventTableParserTabletIterator
     closed = true;
     pendingTablet = null;
     pendingTabletDeviceTags = null;
+    pendingTabletMemorySize = 0L;
     currentChunkMetadata = null;
     chunkMetadataList = null;
     pendingAlignedChunkMetadataList = null;

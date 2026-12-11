@@ -297,10 +297,12 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
                     currentTablet = null;
                     // The raw tablet event accounts the tablet from here on; the block stays
                     // charged only while the lookahead still holds a tablet of this parser
-                    tabletIterator.setBufferedTabletMemorySize(
-                        bufferedTablet == null
-                            ? 0
-                            : PipeMemoryWeightUtil.calculateTabletSizeInBytes(bufferedTablet));
+                    if (!iterationClosed) {
+                      tabletIterator.setBufferedTabletMemorySize(
+                          bufferedTablet == null
+                              ? 0
+                              : PipeMemoryWeightUtil.calculateTabletSizeInBytes(bufferedTablet));
+                    }
                     return true;
                   } catch (final PipeRuntimeOutOfMemoryCriticalException
                       | LoadRuntimeOutOfMemoryException e) {

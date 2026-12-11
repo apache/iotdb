@@ -621,9 +621,6 @@ public class PipeConfig {
     LOGGER.info(
         PipeMessages.CONFIG_PIPE_CHECK_ALL_SYNC_CLIENT_LIVE_TIME_INTERVAL_MS,
         getPipeCheckAllSyncClientLiveTimeIntervalMs());
-    LOGGER.info(
-        PipeMessages.CONFIG_PIPE_CHECK_ALL_SYNC_CLIENT_LIVE_TIME_INTERVAL_MS,
-        getPipeCheckAllSyncClientLiveTimeIntervalMs());
 
     LOGGER.info(
         PipeMessages.CONFIG_PIPE_DYNAMIC_MEMORY_HISTORY_WEIGHT,

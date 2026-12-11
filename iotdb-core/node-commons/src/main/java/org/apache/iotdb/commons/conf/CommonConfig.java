@@ -468,7 +468,7 @@ public class CommonConfig {
 
   private long subscriptionConsensusWatermarkIntervalMs = 1000;
 
-  private long subscriptionConsensusIdleSafeTimeBarrierIntervalMs = 1_000;
+  private long subscriptionConsensusIdleSafeTimeBarrierIntervalMs = 10_000;
 
   /** Whether to use persistent schema mode. */
   private String schemaEngineMode = "Memory";
@@ -1325,7 +1325,9 @@ public class CommonConfig {
     } finally {
       if (fPipeSinkTransferTimeoutMs != this.pipeSinkTransferTimeoutMs) {
         logger.info(
-            ConfigMessages.CONFIG_SET_TO, "pipeSinkTransferTimeoutMs", pipeSinkTransferTimeoutMs);
+            ConfigMessages.CONFIG_SET_TO,
+            "pipeSinkTransferTimeoutMs",
+            this.pipeSinkTransferTimeoutMs);
       }
     }
   }
@@ -1361,7 +1363,7 @@ public class CommonConfig {
   }
 
   public void setPipeSinkRPCThriftCompressionEnabled(boolean pipeSinkRPCThriftCompressionEnabled) {
-    if (this.isPipeSinkReadFileBufferMemoryControlEnabled == pipeSinkRPCThriftCompressionEnabled) {
+    if (this.pipeSinkRPCThriftCompressionEnabled == pipeSinkRPCThriftCompressionEnabled) {
       return;
     }
     this.pipeSinkRPCThriftCompressionEnabled = pipeSinkRPCThriftCompressionEnabled;
@@ -1455,10 +1457,11 @@ public class CommonConfig {
   }
 
   public void setPipeAsyncSinkRetryProbeIntervalMs(long pipeAsyncSinkRetryProbeIntervalMs) {
-    if (this.pipeAsyncSinkRetryProbeIntervalMs == pipeAsyncSinkRetryProbeIntervalMs) {
+    final long validated = Math.max(1L, pipeAsyncSinkRetryProbeIntervalMs);
+    if (this.pipeAsyncSinkRetryProbeIntervalMs == validated) {
       return;
     }
-    this.pipeAsyncSinkRetryProbeIntervalMs = Math.max(1, pipeAsyncSinkRetryProbeIntervalMs);
+    this.pipeAsyncSinkRetryProbeIntervalMs = validated;
     logger.info(
         ConfigMessages.LOG_PIPEASYNCSINKRETRYPROBEINTERVALMS_IS_SET_TO_ARG_A1E9AF45,
         this.pipeAsyncSinkRetryProbeIntervalMs);
@@ -1731,7 +1734,7 @@ public class CommonConfig {
     this.pipeRetryLocallyForParallelOrUserConflict = pipeRetryLocallyForParallelOrUserConflict;
     logger.info(
         ConfigMessages.LOG_PIPERETRYLOCALLYFORPARALLELORUSERCONFLICT_SET_ARG_368926E5,
-        pipeSubtaskExecutorMaxThreadNum);
+        pipeRetryLocallyForParallelOrUserConflict);
   }
 
   public long getPipeSinkSubtaskSleepIntervalInitMs() {
@@ -2492,8 +2495,9 @@ public class CommonConfig {
     }
     this.pipeTsFileResourceSegmentLockNum = pipeTsFileResourceSegmentLockNum;
     logger.info(
-        ConfigMessages.LOG_PIPECHECKSYNCALLCLIENTLIVETIMEINTERVALMS_SET_ARG_246CE0EB,
-        pipeCheckAllSyncClientLiveTimeIntervalMs);
+        ConfigMessages.CONFIG_SET_TO,
+        "pipeTsFileResourceSegmentLockNum",
+        pipeTsFileResourceSegmentLockNum);
   }
 
   public double getPipeSendTsFileRateLimitBytesPerSecond() {
@@ -3263,12 +3267,12 @@ public class CommonConfig {
   }
 
   public String getAuditableOperationTypeInStr() {
-    StringBuilder result = new StringBuilder();
-    for (AuditLogOperation operation : auditableOperationType) {
-      result.append(operation.name()).append(",");
+    if (auditableOperationType == null || auditableOperationType.isEmpty()) {
+      return "";
     }
-    result.deleteCharAt(result.length() - 1);
-    return result.toString();
+    return auditableOperationType.stream()
+        .map(Enum::name)
+        .collect(java.util.stream.Collectors.joining(","));
   }
 
   public List<AuditLogOperation> getAuditableOperationType() {

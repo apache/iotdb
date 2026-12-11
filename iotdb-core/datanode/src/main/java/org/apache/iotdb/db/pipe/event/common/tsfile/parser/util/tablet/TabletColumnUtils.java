@@ -45,12 +45,17 @@ public final class TabletColumnUtils {
     if (maxRows <= 0 || deviceIdSize <= 0) {
       return;
     }
-    final String[] segments = (String[]) deviceID.getSegments();
+    final Object[] segments = deviceID.getSegments();
     int segmentIndex = 1;
     for (int totalSegments = segments.length;
         segmentIndex < totalSegments && segmentIndex <= deviceIdSize;
         ++segmentIndex) {
-      fillDeviceIdColumn(tablet, dataTypeList, segmentIndex - 1, segments[segmentIndex], maxRows);
+      fillDeviceIdColumn(
+          tablet,
+          dataTypeList,
+          segmentIndex - 1,
+          segments[segmentIndex] == null ? null : segments[segmentIndex].toString(),
+          maxRows);
     }
     for (; segmentIndex <= deviceIdSize; ++segmentIndex) {
       fillDeviceIdColumn(tablet, dataTypeList, segmentIndex - 1, null, maxRows);

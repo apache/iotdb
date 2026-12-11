@@ -358,7 +358,12 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
     // Keep the pipes registered: they register only once, so a metric service restart
     // must be able to bind them again.
     // Synchronized with the (de)registrations, which may remove a registration being unbound.
-    ImmutableSet.copyOf(pipe).forEach(this::removeMetrics);
+    try {
+      ImmutableSet.copyOf(pipe).forEach(this::removeMetrics);
+    } finally {
+      // A later register must not create metrics on the detached service.
+      this.metricService = null;
+    }
   }
 
   private void removeMetrics(final String pipeID) {

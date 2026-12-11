@@ -126,6 +126,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private IDeviceID currentDevice;
   private String currentDeviceString;
   private boolean currentIsAligned;
+  private TsFileParserType parserType = TsFileParserType.SCAN;
   private final List<IMeasurementSchema> currentMeasurements = new ArrayList<>();
   private final TabletStringInternPool tabletStringInternPool = new TabletStringInternPool();
   private Exception deferredException;
@@ -327,20 +328,22 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
   private TsFileSequenceReader createTsFileSequenceReader(
       final File tsFile, final boolean hasModifications) throws IOException {
-    if (!hasModifications) {
-      allocatedMemoryBlockForTsFileInput =
-          allocateTabletMemory(
-              TsFileInsertionEventScanParser.class.getSimpleName() + "#tsFileInput",
-              fileInputBufferSize);
-    }
+    allocatedMemoryBlockForTsFileInput =
+        allocateTabletMemory(
+            TsFileInsertionEventScanParser.class.getSimpleName() + "#tsFileInput",
+            fileInputBufferSize);
     tsFileInput =
         new CountingTsFileInput(new BufferedTsFileInput(tsFile.toPath(), fileInputBufferSize));
     return new TsFileSequenceReader(tsFileInput, hasModifications, hasModifications, null);
   }
 
+  public void setParserType(final TsFileParserType parserType) {
+    this.parserType = parserType;
+  }
+
   @Override
   protected TsFileParserType getParserType() {
-    return TsFileParserType.SCAN;
+    return parserType;
   }
 
   @Override
@@ -623,6 +626,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     deferredException = null;
     if (!LoadTsFileDataTypeConverter.isMemoryPressureException(exception)) {
       recordParseFailure(exception);
+      close();
     }
     throw new PipeException(
         DataNodePipeMessages.EXCEPTION_FAILED_TO_PREPARE_NEXT_TABLET_INSERTION_EVENT_70A57827,
@@ -802,30 +806,37 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
                     chunkHeader,
                     tsFileSequenceReader.readChunk(-1, chunkHeader.getDataSize()),
                     tsFileSequenceReader.getEncryptParam());
-            currentIsAligned = false;
-            final String measurementID =
-                tabletStringInternPool.intern(chunkHeader.getMeasurementID());
-            currentMeasurements.add(
-                new MeasurementSchema(
-                    measurementID,
-                    chunkHeader.getDataType(),
-                    chunkHeader.getEncodingType(),
-                    chunkHeader.getCompressionType()));
-            modsInfos.addAll(
-                ModsOperationUtil.initializeMeasurementMods(
-                    currentDevice,
-                    Collections.singletonList(measurementID),
-                    currentModifications,
-                    false));
-            reader =
-                new SeriesChunkDirectTabletReader(
-                    chunk,
-                    chunkHeader.getDataType(),
-                    startTime,
-                    endTime,
-                    !currentModifications.isEmpty(),
-                    modsInfos.isEmpty() ? null : modsInfos.get(0),
-                    trackPointCounts);
+            try {
+              currentIsAligned = false;
+              final String measurementID =
+                  tabletStringInternPool.intern(chunkHeader.getMeasurementID());
+              currentMeasurements.add(
+                  new MeasurementSchema(
+                      measurementID,
+                      chunkHeader.getDataType(),
+                      chunkHeader.getEncodingType(),
+                      chunkHeader.getCompressionType()));
+              modsInfos.addAll(
+                  ModsOperationUtil.initializeMeasurementMods(
+                      currentDevice,
+                      Collections.singletonList(measurementID),
+                      currentModifications,
+                      false));
+              reader =
+                  new SeriesChunkDirectTabletReader(
+                      chunk,
+                      chunkHeader.getDataType(),
+                      startTime,
+                      endTime,
+                      !currentModifications.isEmpty(),
+                      modsInfos.isEmpty() ? null : modsInfos.get(0),
+                      trackPointCounts);
+            } catch (final RuntimeException | Error failure) {
+              chunk.close();
+              currentMeasurements.clear();
+              modsInfos.clear();
+              throw failure;
+            }
             ++parseChunkCount;
             ++parseSubsetCount;
             currentSubsetTablets = 0;
@@ -878,8 +889,19 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
               // The value chunk has already been read from the file. Keep it as the next logical
               // input so a retry neither skips it nor reads it twice.
               cachedAlignedValueChunk = valueChunk;
+              // If an older aligned group is already complete, emit it first. Retrying while
+              // holding the same pending groups would reserve the same bytes again and livelock.
+              if (!pendingAlignedChunkGroups.isEmpty()
+                  && useNextPendingAlignedChunk(Byte.MIN_VALUE)) {
+                return;
+              }
               shouldRetryChunkHeaderAfterMemoryPressure = true;
               throw e;
+            } catch (final IOException | RuntimeException | Error failure) {
+              if (cachedAlignedValueChunk != valueChunk) {
+                valueChunk.chunk.close();
+              }
+              throw failure;
             }
             break;
           }

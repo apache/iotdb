@@ -106,11 +106,15 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
   }
 
   /** Decodes all the times of the page into the reusable time array. */
+  private static final int MAX_INITIAL_TIME_ARRAY_CAPACITY = 65_536;
+
   protected final void decodeTimes(
       final ByteBuffer timePageData, final Decoder timeDecoder, final int expectedCount)
       throws IOException {
-    if (expectedCount > times.length) {
-      times = new long[expectedCount];
+    final int initialCapacity =
+        Math.min(Math.max(0, expectedCount), MAX_INITIAL_TIME_ARRAY_CAPACITY);
+    if (initialCapacity > times.length) {
+      times = new long[initialCapacity];
     }
     int count = 0;
     while (timeDecoder.hasNext(timePageData)) {
