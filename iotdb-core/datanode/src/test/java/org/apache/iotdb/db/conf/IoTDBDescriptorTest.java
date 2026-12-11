@@ -154,14 +154,31 @@ public class IoTDBDescriptorTest {
     IoTDBConfig config = descriptor.getConfig();
     long originalWalAsyncModeFsyncDelayInMs = config.getWalAsyncModeFsyncDelayInMs();
     long originalWalSyncModeFsyncDelayInMs = config.getWalSyncModeFsyncDelayInMs();
+    int originalMaxWalNodesNum = config.getMaxWalNodesNum();
+    int originalWalBufferSize = config.getWalBufferSize();
     long originalWalFileSizeThresholdInByte = config.getWalFileSizeThresholdInByte();
     double originalWalMinEffectiveInfoRatio = config.getWalMinEffectiveInfoRatio();
     long originalWalMemTableSnapshotThreshold = config.getWalMemTableSnapshotThreshold();
     int originalMaxWalMemTableSnapshotNum = config.getMaxWalMemTableSnapshotNum();
     long originalDeleteWalFilesPeriodInMs = config.getDeleteWalFilesPeriodInMs();
+    final int defaultMaxWalNodesNum =
+        Integer.parseInt(ConfigurationFileUtils.getConfigurationDefaultValue("max_wal_nodes_num"));
+    final int defaultWalBufferSize =
+        Integer.parseInt(
+            ConfigurationFileUtils.getConfigurationDefaultValue("wal_buffer_size_in_byte"));
+    final String[] validatedWalKeys = {
+      "max_wal_nodes_num",
+      "wal_buffer_size_in_byte",
+      "wal_file_size_threshold_in_byte",
+      "wal_min_effective_info_ratio"
+    };
+    final Map<String, String> originalAppliedProperties =
+        new HashMap<>(ConfigurationFileUtils.getAppliedProperties());
 
     config.setWalAsyncModeFsyncDelayInMs(101);
     config.setWalSyncModeFsyncDelayInMs(102);
+    config.setMaxWalNodesNum(103);
+    config.setWalBufferSize(104);
     config.setWalFileSizeThresholdInByte(103);
     config.setWalMinEffectiveInfoRatio(0.2);
     config.setWalMemTableSnapshotThreshold(104);
@@ -171,8 +188,10 @@ public class IoTDBDescriptorTest {
     TrimProperties properties = new TrimProperties();
     properties.setProperty("wal_async_mode_fsync_delay_in_ms", "invalid");
     properties.setProperty("wal_sync_mode_fsync_delay_in_ms", "-1");
-    properties.setProperty("wal_file_size_threshold_in_byte", "invalid");
-    properties.setProperty("wal_min_effective_info_ratio", "2");
+    properties.setProperty("max_wal_nodes_num", "-1");
+    properties.setProperty("wal_buffer_size_in_byte", "0");
+    properties.setProperty("wal_file_size_threshold_in_byte", "-1");
+    properties.setProperty("wal_min_effective_info_ratio", "99");
     properties.setProperty("wal_memtable_snapshot_threshold_in_byte", "-1");
     properties.setProperty("max_wal_memtable_snapshot_num", "0");
     properties.setProperty("delete_wal_files_period_in_ms", "-1");
@@ -180,6 +199,20 @@ public class IoTDBDescriptorTest {
     try {
       descriptor.loadProperties(properties);
 
+      Assert.assertEquals(defaultMaxWalNodesNum, config.getMaxWalNodesNum());
+      Assert.assertEquals(defaultWalBufferSize, config.getWalBufferSize());
+      Assert.assertEquals(
+          Integer.toString(defaultMaxWalNodesNum),
+          ConfigurationFileUtils.getAppliedProperties().get("max_wal_nodes_num"));
+      Assert.assertEquals(
+          Integer.toString(defaultWalBufferSize),
+          ConfigurationFileUtils.getAppliedProperties().get("wal_buffer_size_in_byte"));
+      Assert.assertEquals(
+          ConfigurationFileUtils.getConfigurationDefaultValue("wal_file_size_threshold_in_byte"),
+          ConfigurationFileUtils.getAppliedProperties().get("wal_file_size_threshold_in_byte"));
+      Assert.assertEquals(
+          ConfigurationFileUtils.getConfigurationDefaultValue("wal_min_effective_info_ratio"),
+          ConfigurationFileUtils.getAppliedProperties().get("wal_min_effective_info_ratio"));
       Assert.assertEquals(
           Long.parseLong(
               ConfigurationFileUtils.getConfigurationDefaultValue(
@@ -216,11 +249,21 @@ public class IoTDBDescriptorTest {
     } finally {
       config.setWalAsyncModeFsyncDelayInMs(originalWalAsyncModeFsyncDelayInMs);
       config.setWalSyncModeFsyncDelayInMs(originalWalSyncModeFsyncDelayInMs);
+      config.setMaxWalNodesNum(originalMaxWalNodesNum);
+      config.setWalBufferSize(originalWalBufferSize);
       config.setWalFileSizeThresholdInByte(originalWalFileSizeThresholdInByte);
       config.setWalMinEffectiveInfoRatio(originalWalMinEffectiveInfoRatio);
       config.setWalMemTableSnapshotThreshold(originalWalMemTableSnapshotThreshold);
       config.setMaxWalMemTableSnapshotNum(originalMaxWalMemTableSnapshotNum);
       config.setDeleteWalFilesPeriodInMs(originalDeleteWalFilesPeriodInMs);
+      final Map<String, String> appliedProperties = ConfigurationFileUtils.getAppliedProperties();
+      for (final String key : validatedWalKeys) {
+        if (originalAppliedProperties.containsKey(key)) {
+          appliedProperties.put(key, originalAppliedProperties.get(key));
+        } else {
+          appliedProperties.remove(key);
+        }
+      }
     }
   }
 

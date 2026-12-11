@@ -1522,17 +1522,21 @@ public class IoTDBDescriptor {
             enumType(WALMode.class),
             unrestricted()));
 
-    int maxWalNodesNum =
-        database(properties, "max_wal_nodes_num", conf.getMaxWalNodesNum(), INT, nonNegative());
-    if (maxWalNodesNum > 0) {
-      conf.setMaxWalNodesNum(maxWalNodesNum);
-    }
+    conf.setMaxWalNodesNum(
+        databaseText(
+            properties,
+            "max_wal_nodes_num",
+            ConfigurationFileUtils.getConfigurationDefaultValue("max_wal_nodes_num"),
+            INT,
+            nonNegative()));
 
-    int walBufferSize =
-        database(properties, "wal_buffer_size_in_byte", conf.getWalBufferSize(), INT, positive());
-    if (walBufferSize > 0) {
-      conf.setWalBufferSize(walBufferSize);
-    }
+    conf.setWalBufferSize(
+        databaseText(
+            properties,
+            "wal_buffer_size_in_byte",
+            ConfigurationFileUtils.getConfigurationDefaultValue("wal_buffer_size_in_byte"),
+            INT,
+            positive()));
 
     conf.setWalEntrySizeLimitInByte(
         databaseText(
@@ -1906,9 +1910,7 @@ public class IoTDBDescriptor {
             ConfigurationFileUtils.getConfigurationDefaultValue("wal_file_size_threshold_in_byte"),
             LONG,
             positive());
-    if (walFileSizeThreshold > 0) {
-      conf.setWalFileSizeThresholdInByte(walFileSizeThreshold);
-    }
+    conf.setWalFileSizeThresholdInByte(walFileSizeThreshold);
 
     double walMinEffectiveInfoRatio =
         databaseText(
@@ -1917,9 +1919,7 @@ public class IoTDBDescriptor {
             ConfigurationFileUtils.getConfigurationDefaultValue("wal_min_effective_info_ratio"),
             DOUBLE,
             range(0.0, false, 1.0, true));
-    if (walMinEffectiveInfoRatio > 0) {
-      conf.setWalMinEffectiveInfoRatio(walMinEffectiveInfoRatio);
-    }
+    conf.setWalMinEffectiveInfoRatio(walMinEffectiveInfoRatio);
 
     long walMemTableSnapshotThreshold =
         databaseText(

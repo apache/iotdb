@@ -138,6 +138,45 @@ public class IoTDBPipeSyntaxIT extends AbstractPipeTreeModelSharedClusterIT {
     }
   }
 
+  @Test
+  public void testSourceTsFileParserPreAllocatedMemoryIsRetained() throws Exception {
+    final DataNodeWrapper receiverDataNode = receiverEnv.getDataNodeWrapper(0);
+
+    try (final SyncConfigNodeIServiceClient client =
+            (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection();
+        final Connection connection = senderEnv.getConnection();
+        final Statement statement = connection.createStatement()) {
+      statement.execute(
+          String.format(
+              "create pipe parserMemory with source ("
+                  + "'source.tsfile.parser.pre-allocated-memory'='4194304') "
+                  + "with sink ("
+                  + "'sink'='iotdb-thrift-sink',"
+                  + "'sink.ip'='%s',"
+                  + "'sink.port'='%s',"
+                  + "'sink.batch.enable'='false')",
+              receiverDataNode.getIp(), receiverDataNode.getPort()));
+
+      try {
+        final List<TShowPipeInfo> showPipeResult =
+            client.showPipe(new TShowPipeReq().setUserName(SessionConfig.DEFAULT_USER))
+                .pipeInfoList;
+        final TShowPipeInfo createdPipe =
+            showPipeResult.stream()
+                .filter(pipe -> "parserMemory".equals(pipe.id))
+                .findFirst()
+                .orElse(null);
+        Assert.assertNotNull("Expected parserMemory pipe to be created", createdPipe);
+        Assert.assertEquals("RUNNING", createdPipe.state);
+        Assert.assertTrue(
+            createdPipe.pipeExtractor.contains(
+                "source.tsfile.parser.pre-allocated-memory=4194304"));
+      } finally {
+        statement.execute("drop pipe if exists parserMemory");
+      }
+    }
+  }
+
   // Reordering source and sink parameters must retain validation of the disabled history mode.
   @Test
   public void testRevertParameterOrder() {

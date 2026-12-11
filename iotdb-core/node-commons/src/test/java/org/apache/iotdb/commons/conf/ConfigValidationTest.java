@@ -451,6 +451,10 @@ public class ConfigValidationTest {
   public void testTopicParameters() {
     final Map<String, String> valid = Map.of("mode", "live", "strict", "true", "start-time", "-1");
     assertEquals(valid, TopicParameterDefinitions.validate(valid));
+    for (final String now : new String[] {"NOW", " now "}) {
+      final Map<String, String> nowBounds = Map.of("start-time", now, "end-time", now);
+      assertEquals(nowBounds, TopicParameterDefinitions.validate(nowBounds));
+    }
     assertEquals(
         Map.of("realtime.mode", "BATCH"),
         TopicParameterDefinitions.validate(Map.of("realtime.mode", "BATCH")));

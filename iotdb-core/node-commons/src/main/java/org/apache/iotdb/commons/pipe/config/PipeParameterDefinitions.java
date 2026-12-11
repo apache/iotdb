@@ -240,7 +240,7 @@ public final class PipeParameterDefinitions {
   }
 
   private static boolean isTimestamp(final String value) {
-    if ("now".equals(value)) {
+    if ("now".equalsIgnoreCase(value.trim())) {
       return true;
     }
     try {
@@ -291,6 +291,7 @@ public final class PipeParameterDefinitions {
         "loose-range",
         "balance-strategy");
     add(definitions, USER_ID, "user-id");
+    add(definitions, NON_NEGATIVE_LONG, "tsfile.parser.pre-allocated-memory");
     add(definitions, TIMESTAMP, "history.start-time", "history.end-time", "start-time", "end-time");
     add(
         definitions,

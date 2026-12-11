@@ -1795,6 +1795,8 @@ wal_mode=ASYNC
 # The default value 0 means the number is determined by the system, the number is in the range of [data region num / 2, data region num].
 # Notice: this value affects write performance significantly.
 # For non-SSD disks, values between one third and half of databases number are recommended.
+# range: [0, 2147483647]
+# Invalid values fall back to the default with a warning.
 # effectiveMode: restart
 # Datatype: int
 max_wal_nodes_num=0
@@ -1814,7 +1816,9 @@ wal_async_mode_fsync_delay_in_ms=1000
 wal_sync_mode_fsync_delay_in_ms=3
 
 # Buffer size of each wal node
-# If it's a value smaller than 0, use the default value 32 * 1024 * 1024 bytes (32MB).
+# Values must be greater than 0. The default is 32 * 1024 * 1024 bytes (32MB).
+# range: [1, 2147483647]
+# Invalid values fall back to the default with a warning.
 # effectiveMode: restart
 # Datatype: int
 wal_buffer_size_in_byte=33554432
@@ -1836,13 +1840,16 @@ wal_file_list_cache_enabled=true
 
 # Size threshold of each wal file
 # When a wal file's size exceeds this, the wal file will be closed and a new wal file will be created.
-# If it's a value smaller than 0, use the default value 30 * 1024 * 1024 (30MB).
+# Values must be greater than 0. The default is 30 * 1024 * 1024 bytes (30MB).
+# range: [1, 9223372036854775807]
+# Invalid values fall back to the default with a warning.
 # effectiveMode: hot_reload
 # Datatype: long
 wal_file_size_threshold_in_byte=31457280
 
 # Minimum ratio of effective information in wal files
-# This value should be between 0.0 and 1.0
+# range: (0.0, 1.0]
+# Invalid values fall back to the default with a warning.
 # If effective information ratio is below this value, MemTable snapshot or flush will be triggered.
 # Increase this value when wal occupies too much disk space. But, if this parameter is too large, the write performance may decline.
 # effectiveMode: hot_reload
