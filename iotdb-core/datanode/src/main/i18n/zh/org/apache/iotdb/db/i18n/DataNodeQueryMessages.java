@@ -21,6 +21,22 @@ package org.apache.iotdb.db.i18n;
 
 public final class DataNodeQueryMessages {
 
+  public static final String
+      EXCEPTION_NO_EXTERNAL_PIPE_PLUGIN_NAMED_ARG_IS_VISIBLE_IN_THE_CURRENT_SQL_DIALECT_18B83801 =
+          "当前 SQL 方言中没有可见的名为 %s 的外部 PipePlugin";
+  public static final String
+      EXCEPTION_FAILED_TO_READ_THE_PIPE_PLUGIN_JAR_AT_ARG_AC8E571A =
+          "无法读取位于 %s 的 PipePlugin JAR 文件";
+
+  public static final String
+      EXCEPTION_FAILED_TO_SHOW_CREATE_FUNCTION_ARG_THE_FUNCTION_DOES_NOT_EXIST_6E9A8A0B =
+          "SHOW CREATE FUNCTION 失败，函数 %s 不存在。";
+  public static final String
+      EXCEPTION_FAILED_TO_SHOW_CREATE_TRIGGER_ARG_THE_TRIGGER_DOES_NOT_EXIST_F7121173 =
+          "SHOW CREATE TRIGGER 失败，触发器 %s 不存在。";
+  public static final String
+      EXCEPTION_FAILED_TO_SHOW_CREATE_CONTINUOUS_QUERY_ARG_THE_CONTINUOUS_QUERY_DOES_NOT_EXIST_AC12C361 =
+          "SHOW CREATE CONTINUOUS QUERY 失败，连续查询 %s 不存在。";
   public static final String EXCEPTION_TEST_INSERTION_REQUIRES_AN_EXISTING_DATA_PARTITION_FOR_ARG_AT_ARG_A5AABFF2 =
       "测试写入要求设备 %s 在时间 %s 的数据分区已存在";
 

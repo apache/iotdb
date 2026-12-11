@@ -24,6 +24,7 @@ import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
@@ -41,6 +42,7 @@ import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -613,6 +615,56 @@ public class IoTDBTriggerManagementIT {
           String.format("drop trigger %s", STATELESS_TRIGGER_BEFORE_INSERTION_PREFIX + "all"));
     } catch (Exception e) {
       assertTrue(e.getMessage().contains("has not been created"));
+    }
+  }
+
+  @Test
+  public void testShowCreateTrigger() {
+    final String triggerName = "showCreateTriggerManagement";
+    try (Connection connection =
+            EnvFactory.getEnv().getConnection(EnvFactory.getEnv().getDataNodeWrapper(0));
+        Statement statement = connection.createStatement()) {
+      try {
+        statement.execute(
+            String.format(
+                "CREATE STATELESS TRIGGER %s BEFORE INSERT ON root.test.stateless.a AS '%s' USING URI '%s'"
+                    + " WITH (name='show-create-counter', UserName='sample-user', encrypted_password='sample-encrypted-password')",
+                triggerName,
+                TRIGGER_FILE_TIMES_COUNTER,
+                TRIGGER_JAR_PREFIX + "TriggerFireTimesCounter.jar"));
+
+        try (ResultSet resultSet = statement.executeQuery("SHOW CREATE TRIGGER " + triggerName)) {
+          assertTrue(resultSet.next());
+          assertEquals(triggerName, resultSet.getString(1));
+          final String createSQL = resultSet.getString(2);
+          assertTrue(createSQL, createSQL.startsWith("CREATE STATELESS TRIGGER"));
+          assertTrue(createSQL, createSQL.contains(TRIGGER_FILE_TIMES_COUNTER));
+          assertTrue(createSQL, createSQL.contains("USING URI"));
+          assertTrue(
+              createSQL,
+              createSQL.endsWith(
+                  " WITH (`UserName`='******', `encrypted_password`='******', `name`='show-create-counter')"));
+          assertFalse(resultSet.next());
+        }
+        final SQLException missing =
+            assertThrows(
+                SQLException.class,
+                () -> statement.executeQuery("SHOW CREATE TRIGGER absent_show_create_trigger"));
+        assertTrue(
+            missing.getMessage(),
+            missing
+                .getMessage()
+                .startsWith(TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode() + ":"));
+        assertTrue(
+            missing.getMessage(),
+            missing
+                .getMessage()
+                .contains("absent_show_create_trigger, the trigger does not exist"));
+      } finally {
+        dropTriggerQuietly(statement, triggerName);
+      }
+    } catch (Exception e) {
+      fail(e.getMessage());
     }
   }
 }

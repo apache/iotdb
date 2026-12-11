@@ -779,6 +779,8 @@ struct TShowDatabaseResp {
   1: required common.TSStatus status
   // map<DatabaseName, TDatabaseInfo>
   2: optional map<string, TDatabaseInfo> databaseInfoMap
+  3: optional bool canSetMaxSchemaRegionGroupNum
+  4: optional bool canSetMaxDataRegionGroupNum
 }
 
 // Show regions

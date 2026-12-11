@@ -41,6 +41,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -85,6 +86,26 @@ public class IoTDBUDFManagementIT {
       statement.execute("DROP FUNCTION " + name);
     } catch (SQLException ignored) {
       // function may not exist; ignore
+    }
+  }
+
+  @Test
+  public void testShowCreateFunction() throws SQLException {
+    final String name = "show_create_tree_udf";
+    final String className = "org.apache.iotdb.db.query.udf.example.Adder";
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("CREATE FUNCTION " + name + " AS '" + className + "'");
+      try (ResultSet resultSet = statement.executeQuery("SHOW CREATE FUNCTION " + name)) {
+        assertTrue(resultSet.next());
+        assertEquals("SHOW_CREATE_TREE_UDF", resultSet.getString(1));
+        assertEquals(
+            "CREATE FUNCTION `SHOW_CREATE_TREE_UDF` AS '" + className + "'",
+            resultSet.getString(2));
+        assertFalse(resultSet.next());
+      } finally {
+        dropFunctionQuietly(statement, name);
+      }
     }
   }
 
