@@ -83,6 +83,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
+import java.util.Set;
 
 public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private static final Logger LOGGER =
@@ -112,13 +113,24 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
       long endTime,
       boolean trackPointCounts,
       long startOffset,
-      long endOffset) {
+      long endOffset,
+      Map<IDeviceID, Set<String>> allowedMeasurements) {
     public ScanOptions(
         final TreePattern pattern,
         final long startTime,
         final long endTime,
         final boolean trackPointCounts) {
-      this(pattern, startTime, endTime, trackPointCounts, -1L, Long.MAX_VALUE);
+      this(pattern, startTime, endTime, trackPointCounts, -1L, Long.MAX_VALUE, null);
+    }
+
+    public ScanOptions(
+        final TreePattern pattern,
+        final long startTime,
+        final long endTime,
+        final boolean trackPointCounts,
+        final long startOffset,
+        final long endOffset) {
+      this(pattern, startTime, endTime, trackPointCounts, startOffset, endOffset, null);
     }
   }
 
@@ -126,6 +138,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private final long endTime;
   private final long scanStartOffset;
   private final long scanEndOffset;
+  private final Map<IDeviceID, Set<String>> allowedMeasurements;
   private final boolean trackPointCounts;
   private final Map<IDeviceID, Map<String, Long>> parsedPointCountsByDevice = new HashMap<>();
   private final Map<IDeviceID, Map<String, Long>> expectedPointCountsByDevice = new HashMap<>();
@@ -241,6 +254,35 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
             new ParserOptions(skipIfNoPrivileges, sourceEvent, isWithMod, memoryManager)));
   }
 
+  public TsFileInsertionEventScanParser(
+      final String pipeName,
+      final long creationTime,
+      final File tsFile,
+      final TreePattern pattern,
+      final long startTime,
+      final long endTime,
+      final long startOffset,
+      final long endOffset,
+      final PipeTaskMeta pipeTaskMeta,
+      final IAuditEntity entity,
+      final boolean skipIfNoPrivileges,
+      final PipeInsertionEvent sourceEvent,
+      final boolean isWithMod,
+      final TsFileInsertionEventParserMemoryManager memoryManager,
+      final Map<IDeviceID, Set<String>> allowedMeasurements)
+      throws IOException, IllegalPathException {
+    this(
+        new ParserContext(
+            pipeName,
+            creationTime,
+            tsFile,
+            new ScanOptions(
+                pattern, startTime, endTime, false, startOffset, endOffset, allowedMeasurements),
+            pipeTaskMeta,
+            entity,
+            new ParserOptions(skipIfNoPrivileges, sourceEvent, isWithMod, memoryManager)));
+  }
+
   private TsFileInsertionEventScanParser(final ParserContext parserContext)
       throws IOException, IllegalPathException {
     super(
@@ -265,6 +307,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     this.endTime = scanOptions.endTime();
     this.scanStartOffset = scanOptions.startOffset();
     this.scanEndOffset = scanOptions.endOffset();
+    this.allowedMeasurements = scanOptions.allowedMeasurements();
     this.fileInputBufferSize =
         resolveFileInputBufferSize(PipeConfig.getInstance().getPipeParserInputBufferSize());
     try {
@@ -1044,7 +1087,14 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
       }
     }
 
-    if (!treePattern.matchesMeasurement(currentDevice, chunkHeader.getMeasurementID())) {
+    final String measurementID = chunkHeader.getMeasurementID();
+    if (allowedMeasurements != null) {
+      final Set<String> allowed = allowedMeasurements.get(currentDevice);
+      if (allowed == null || !allowed.contains(measurementID)) {
+        tsFileSequenceReader.position(nextMarkerOffset);
+        return true;
+      }
+    } else if (!treePattern.matchesMeasurement(currentDevice, measurementID)) {
       tsFileSequenceReader.position(nextMarkerOffset);
       return true;
     }

@@ -27,9 +27,8 @@ import org.apache.iotdb.commons.exception.auth.AccessDeniedException;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
-import org.apache.iotdb.commons.pipe.datastructure.pattern.IoTDBTreePattern;
+import org.apache.iotdb.commons.pipe.datastructure.pattern.PrefixTreePattern;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TreePattern;
-import org.apache.iotdb.commons.pipe.datastructure.pattern.UnionTreePattern;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
@@ -648,24 +647,21 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
     // at the selected measurements and streams chunks straight into the same direct tablet
     // readers. Reuse it instead of reopening every aligned chunk group from metadata.
     if (scanParser == null) {
-      final List<TreePattern> patterns = new ArrayList<>();
+      final Map<IDeviceID, Set<String>> allowedMeasurements = new LinkedHashMap<>();
       for (final Map.Entry<IDeviceID, List<String>> entry : selectedMeasurements.entrySet()) {
-        final String device = entry.getKey().toString();
+        final Set<String> allowed = new HashSet<>();
         for (final String measurement : entry.getValue()) {
-          if (measurement == null || measurement.isEmpty()) {
-            continue;
-          }
-          try {
-            patterns.add(
-                new IoTDBTreePattern(
-                    new MeasurementPath(entry.getKey(), measurement).getFullPath()));
-          } catch (final IllegalPathException e) {
-            throw new PipeException(
-                DataNodePipeMessages.FAILED_TO_CREATE_TSFILEINSERTIONDATATABLETITERATOR, e);
+          if (measurement != null && !measurement.isEmpty()) {
+            allowed.add(measurement);
           }
         }
+        if (!allowed.isEmpty()) {
+          allowedMeasurements.put(entry.getKey(), allowed);
+        }
       }
-      final TreePattern selectedPattern = new UnionTreePattern(true, patterns);
+      // A root pattern plus the O(1) allowed-measurement map avoids the O(N) scan of a
+      // UnionTreePattern with one entry per selected measurement.
+      final TreePattern selectedPattern = new PrefixTreePattern("root");
       try {
         scanParser =
             new TsFileInsertionEventScanParser(
@@ -682,7 +678,8 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                 skipIfNoPrivileges,
                 sourceEvent,
                 isWithMod,
-                memoryManager);
+                memoryManager,
+                allowedMeasurements);
       } catch (final Exception e) {
         throw new PipeException(
             DataNodePipeMessages.FAILED_TO_CREATE_TSFILEINSERTIONDATATABLETITERATOR, e);
