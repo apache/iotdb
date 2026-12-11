@@ -405,7 +405,7 @@ public final class PipeMessages {
           "Timed out after %d ms waiting for the first execution of subtask %s";
   public static final String
       LOG_FIRST_EXECUTION_OF_SUBTASK_ARG_DID_NOT_START_BEFORE_THE_PIPE_TASK_STARTUP_DEADLINE_AE1C5F39 =
-          "First execution of subtask %s did not start before the pipe task startup deadline.";
+          "First execution of subtask {} did not start before the pipe task startup deadline.";
   public static final String SUBTASK_STARTED = "The subtask {} is started to submit self.";
   public static final String SUBTASK_CLOSED = "The subtask {} is closed successfully.";
   public static final String

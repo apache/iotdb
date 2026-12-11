@@ -380,7 +380,7 @@ public final class PipeMessages {
 
   public static final String
       LOG_FIRST_EXECUTION_OF_SUBTASK_ARG_DID_NOT_START_BEFORE_THE_PIPE_TASK_STARTUP_DEADLINE_AE1C5F39 =
-          "子任务 %s 在 Pipe 任务启动等待期限内未开始首次执行。";
+          "子任务 {} 在 Pipe 任务启动等待期限内未开始首次执行。";
 
   // ===================== PipeSubtaskExecutor =====================
 
