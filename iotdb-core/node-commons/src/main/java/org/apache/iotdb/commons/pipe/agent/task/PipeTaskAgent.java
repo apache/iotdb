@@ -35,6 +35,7 @@ import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTemporaryMetaInAgent;
 import org.apache.iotdb.commons.pipe.agent.task.progress.CommitterKey;
 import org.apache.iotdb.commons.pipe.agent.task.progress.PipeEventCommitManager;
+import org.apache.iotdb.commons.pipe.agent.task.subtask.PipeSubtask;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.resource.PipeResourceFailureType;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
@@ -472,6 +473,9 @@ public abstract class PipeTaskAgent {
 
     final ConcurrentLinkedQueue<TPushPipeMetaRespExceptionMessage> waitExceptionMessages =
         new ConcurrentLinkedQueue<>();
+    final ConcurrentLinkedQueue<FailedPipeTaskStartupWait> failedPipeTaskStartupWaits =
+        new ConcurrentLinkedQueue<>();
+    final long firstExecutionDeadlineNanos = getPipeMetaFirstExecutionDeadlineNanos();
     runPipeTasks(
         pipeTasks,
         pipeTask -> {
@@ -482,22 +486,42 @@ public abstract class PipeTaskAgent {
             return;
           }
           try {
-            pipeTask.awaitFirstExecution();
+            pipeTask.awaitFirstExecutionUntil(firstExecutionDeadlineNanos);
           } catch (final RuntimeException | Error e) {
-            if (rollbackPipeTaskAfterMetaChange(startedPipeTask, e)) {
-              waitExceptionMessages.add(
-                  new TPushPipeMetaRespExceptionMessage(
-                      startedPipeTask.pipeStaticMeta().getPipeName(),
-                      Objects.toString(e.getMessage(), e.toString()),
-                      System.currentTimeMillis()));
-            }
+            failedPipeTaskStartupWaits.add(new FailedPipeTaskStartupWait(startedPipeTask, e));
           }
         });
+
+    for (final FailedPipeTaskStartupWait failedWait : failedPipeTaskStartupWaits) {
+      final StartedPipeTask startedPipeTask = failedWait.startedPipeTask();
+      if (rollbackPipeTaskAfterMetaChange(startedPipeTask, failedWait.failure())) {
+        waitExceptionMessages.add(
+            new TPushPipeMetaRespExceptionMessage(
+                startedPipeTask.pipeStaticMeta().getPipeName(),
+                Objects.toString(
+                    failedWait.failure().getMessage(), failedWait.failure().toString()),
+                System.currentTimeMillis()));
+      }
+    }
 
     final List<TPushPipeMetaRespExceptionMessage> result =
         exceptionMessages == null ? new ArrayList<>() : exceptionMessages;
     result.addAll(waitExceptionMessages);
     return result;
+  }
+
+  private long getPipeMetaFirstExecutionDeadlineNanos() {
+    final long maximumWaitTimeInMs =
+        Math.max(
+            1L,
+            TimeUnit.SECONDS.toMillis(
+                    CommonDescriptor.getInstance()
+                        .getConfig()
+                        .getPipeHeartbeatIntervalSecondsForCollectingPipeMeta())
+                / 6);
+    final long waitTimeInMs =
+        Math.min(PipeSubtask.getFirstExecutionTimeoutInMs(), maximumWaitTimeInMs);
+    return System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitTimeInMs);
   }
 
   protected List<TPushPipeMetaRespExceptionMessage> handlePipeMetaChangesInternal(
@@ -1171,6 +1195,8 @@ public abstract class PipeTaskAgent {
 
   private record StartedPipeTask(
       int consensusGroupId, PipeStaticMeta pipeStaticMeta, PipeTask pipeTask) {}
+
+  private record FailedPipeTaskStartupWait(StartedPipeTask startedPipeTask, Throwable failure) {}
 
   private void rollbackPipeTask(
       final int consensusGroupId, final PipeStaticMeta pipeStaticMeta, final Throwable failure) {

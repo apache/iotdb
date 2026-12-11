@@ -29,5 +29,9 @@ public interface PipeTask {
 
   default void awaitFirstExecution() {}
 
+  default void awaitFirstExecutionUntil(final long deadlineNanos) {
+    awaitFirstExecution();
+  }
+
   void stop();
 }

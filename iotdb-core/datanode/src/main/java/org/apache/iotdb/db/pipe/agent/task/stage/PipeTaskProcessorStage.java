@@ -44,6 +44,8 @@ import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.pipe.api.event.Event;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
+import java.util.concurrent.TimeUnit;
+
 public class PipeTaskProcessorStage extends PipeTaskStage {
 
   private final PipeProcessorSubtaskExecutor executor;
@@ -144,6 +146,17 @@ public class PipeTaskProcessorStage extends PipeTaskStage {
   public void awaitFirstExecution() {
     try {
       pipeProcessorSubtask.awaitFirstExecution();
+    } catch (final InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new PipeException(e.getMessage(), e);
+    }
+  }
+
+  @Override
+  public void awaitFirstExecutionUntil(final long deadlineNanos) {
+    try {
+      pipeProcessorSubtask.awaitFirstExecution(
+          Math.max(0L, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
     } catch (final InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new PipeException(e.getMessage(), e);

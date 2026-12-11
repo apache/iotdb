@@ -87,6 +87,27 @@ public class PipeDataNodeTaskTest {
   }
 
   @Test
+  public void testFirstExecutionDeadlineIsSharedBySinkAndProcessor() {
+    final List<String> stageEvents = new ArrayList<>();
+    final PipeDataNodeTask task =
+        new PipeDataNodeTask(
+            "pipe",
+            1,
+            new RecordingStage("source", stageEvents),
+            new RecordingStage("processor", stageEvents),
+            new RecordingStage("sink", stageEvents));
+
+    task.create();
+    task.start();
+    task.awaitFirstExecutionUntil(123L);
+
+    Assert.assertEquals(
+        Arrays.asList(
+            "sink", "processor", "source", "await-until-sink-123", "await-until-processor-123"),
+        stageEvents);
+  }
+
+  @Test
   public void testStartFailureStopsPreviouslyStartedStagesInReverseOrder() {
     final List<String> stageEvents = new ArrayList<>();
     final PipeDataNodeTask task =
@@ -171,6 +192,11 @@ public class PipeDataNodeTaskTest {
     @Override
     public void awaitFirstExecution() {
       startedStages.add("await-" + stageName);
+    }
+
+    @Override
+    public void awaitFirstExecutionUntil(final long deadlineNanos) {
+      startedStages.add("await-until-" + stageName + "-" + deadlineNanos);
     }
 
     @Override

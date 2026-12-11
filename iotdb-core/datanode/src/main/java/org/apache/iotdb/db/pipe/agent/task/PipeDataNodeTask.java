@@ -118,9 +118,25 @@ public class PipeDataNodeTask implements PipeTask {
 
   @Override
   public void awaitFirstExecution() {
+    awaitFirstExecution(
+        () -> {
+          sinkStage.awaitFirstExecution();
+          processorStage.awaitFirstExecution();
+        });
+  }
+
+  @Override
+  public void awaitFirstExecutionUntil(final long deadlineNanos) {
+    awaitFirstExecution(
+        () -> {
+          sinkStage.awaitFirstExecutionUntil(deadlineNanos);
+          processorStage.awaitFirstExecutionUntil(deadlineNanos);
+        });
+  }
+
+  private void awaitFirstExecution(final Runnable awaitFirstExecution) {
     try {
-      sinkStage.awaitFirstExecution();
-      processorStage.awaitFirstExecution();
+      awaitFirstExecution.run();
     } catch (final RuntimeException | Error e) {
       for (final PipeTaskStage startedStage : List.of(sourceStage, processorStage, sinkStage)) {
         try {
