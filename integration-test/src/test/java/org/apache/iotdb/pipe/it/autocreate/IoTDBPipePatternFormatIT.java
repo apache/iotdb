@@ -29,7 +29,6 @@ import org.apache.iotdb.itbase.category.MultiClusterIT2AutoCreateSchema;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.Assert;
-import org.junit.Ignore;
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
@@ -251,7 +250,6 @@ public class IoTDBPipePatternFormatIT extends AbstractPipeDualAutoIT {
   }
 
   @Test
-  @Ignore("Disabled: multi/exclusion tree patterns are blocked in this branch")
   public void testMultiplePrefixPatternHistoricalData() throws Exception {
     // Define extractor attributes
     final Map<String, String> extractorAttributes = new HashMap<>();
@@ -281,7 +279,6 @@ public class IoTDBPipePatternFormatIT extends AbstractPipeDualAutoIT {
   }
 
   @Test
-  @Ignore("Disabled: multi/exclusion tree patterns are blocked in this branch")
   public void testMultiplePrefixPatternRealtimeData() throws Exception {
     final Map<String, String> extractorAttributes = new HashMap<>();
     extractorAttributes.put("extractor.pattern", "root.db.d1.s, root.db2.d1.s");
@@ -307,7 +304,6 @@ public class IoTDBPipePatternFormatIT extends AbstractPipeDualAutoIT {
   }
 
   @Test
-  @Ignore("Disabled: multi/exclusion tree patterns are blocked in this branch")
   public void testMultipleIoTDBPatternHistoricalData() throws Exception {
     final Map<String, String> extractorAttributes = new HashMap<>();
     extractorAttributes.put("extractor.path", "root.db.**, root.db2.d1.*");
@@ -335,7 +331,6 @@ public class IoTDBPipePatternFormatIT extends AbstractPipeDualAutoIT {
   }
 
   @Test
-  @Ignore("Disabled: multi/exclusion tree patterns are blocked in this branch")
   public void testMultipleIoTDBPatternRealtimeData() throws Exception {
     final Map<String, String> extractorAttributes = new HashMap<>();
     extractorAttributes.put("extractor.path", "root.db.**, root.db2.d1.*");
@@ -363,7 +358,6 @@ public class IoTDBPipePatternFormatIT extends AbstractPipeDualAutoIT {
   }
 
   @Test
-  @Ignore("Disabled: multi/exclusion tree patterns are blocked in this branch")
   public void testMultipleHybridPatternHistoricalData() throws Exception {
     final Map<String, String> extractorAttributes = new HashMap<>();
     extractorAttributes.put("extractor.path", "root.db.d1.*");
@@ -390,7 +384,6 @@ public class IoTDBPipePatternFormatIT extends AbstractPipeDualAutoIT {
   }
 
   @Test
-  @Ignore("Disabled: multi/exclusion tree patterns are blocked in this branch")
   public void testMultipleHybridPatternRealtimeData() throws Exception {
     final Map<String, String> extractorAttributes = new HashMap<>();
     extractorAttributes.put("extractor.path", "root.db.d1.*");
@@ -417,13 +410,12 @@ public class IoTDBPipePatternFormatIT extends AbstractPipeDualAutoIT {
   }
 
   @Test
-  @Ignore("Disabled: multi/exclusion tree patterns are blocked in this branch")
   public void testPrefixPatternWithExclusionHistoricalData() throws Exception {
     final Map<String, String> extractorAttributes = new HashMap<>();
     // Inclusion: Match everything under root.db.d1 and root.db.d2
-    extractorAttributes.put("extractor.pattern", "root.db.d1, root.db.d2");
+    extractorAttributes.put("source.pattern", "root.db.d1, root.db.d2");
     // Exclusion: Exclude anything with the prefix root.db.d1.s1
-    extractorAttributes.put("extractor.pattern.exclusion", "root.db.d1.s1");
+    extractorAttributes.put("source.pattern.exclusion", "root.db.d1.s1");
     extractorAttributes.put("extractor.inclusion", "data.insert");
 
     final List<String> insertQueries =
@@ -448,11 +440,10 @@ public class IoTDBPipePatternFormatIT extends AbstractPipeDualAutoIT {
   }
 
   @Test
-  @Ignore("Disabled: multi/exclusion tree patterns are blocked in this branch")
   public void testPrefixPatternWithExclusionRealtimeData() throws Exception {
     final Map<String, String> extractorAttributes = new HashMap<>();
-    extractorAttributes.put("extractor.pattern", "root.db.d1, root.db.d2");
-    extractorAttributes.put("extractor.pattern.exclusion", "root.db.d1.s1");
+    extractorAttributes.put("source.pattern", "root.db.d1, root.db.d2");
+    extractorAttributes.put("source.pattern.exclusion", "root.db.d1.s1");
     extractorAttributes.put("extractor.inclusion", "data.insert");
 
     final List<String> insertQueries =
@@ -475,13 +466,12 @@ public class IoTDBPipePatternFormatIT extends AbstractPipeDualAutoIT {
   }
 
   @Test
-  @Ignore("Disabled: multi/exclusion tree patterns are blocked in this branch")
   public void testIoTDBPatternWithExclusionHistoricalData() throws Exception {
     final Map<String, String> extractorAttributes = new HashMap<>();
     // Inclusion: Match everything under root.db
-    extractorAttributes.put("extractor.path", "root.db.**");
+    extractorAttributes.put("source.path", "root.db.**");
     // Exclusion: Exclude root.db.d1.s* and root.db.d3.*
-    extractorAttributes.put("extractor.path.exclusion", "root.db.d1.s*, root.db.d3.*");
+    extractorAttributes.put("source.path.exclusion", "root.db.d1.s*, root.db.d3.*");
     extractorAttributes.put("extractor.inclusion", "data.insert");
 
     final List<String> insertQueries =
@@ -508,11 +498,10 @@ public class IoTDBPipePatternFormatIT extends AbstractPipeDualAutoIT {
   }
 
   @Test
-  @Ignore("Disabled: multi/exclusion tree patterns are blocked in this branch")
   public void testIoTDBPatternWithExclusionRealtimeData() throws Exception {
     final Map<String, String> extractorAttributes = new HashMap<>();
-    extractorAttributes.put("extractor.path", "root.db.**");
-    extractorAttributes.put("extractor.path.exclusion", "root.db.d1.s*, root.db.d3.*");
+    extractorAttributes.put("source.path", "root.db.**");
+    extractorAttributes.put("source.path.exclusion", "root.db.d1.s*, root.db.d3.*");
     extractorAttributes.put("extractor.inclusion", "data.insert");
 
     final List<String> insertQueries =
@@ -536,15 +525,14 @@ public class IoTDBPipePatternFormatIT extends AbstractPipeDualAutoIT {
   }
 
   @Test
-  @Ignore("Disabled: multi/exclusion tree patterns are blocked in this branch")
   public void testHybridPatternWithHybridExclusionHistoricalData() throws Exception {
     final Map<String, String> extractorAttributes = new HashMap<>();
     // Inclusion: Match root.db.** (IoTDB) AND root.db2.d1 (Prefix)
-    extractorAttributes.put("extractor.path", "root.db.**");
-    extractorAttributes.put("extractor.pattern", "root.db2.d1");
+    extractorAttributes.put("source.path", "root.db.**");
+    extractorAttributes.put("source.pattern", "root.db2.d1");
     // Exclusion: Exclude root.db.d1.* (IoTDB) AND root.db2.d1.s (Prefix)
-    extractorAttributes.put("extractor.path.exclusion", "root.db.d1.*");
-    extractorAttributes.put("extractor.pattern.exclusion", "root.db2.d1.s");
+    extractorAttributes.put("source.path.exclusion", "root.db.d1.*");
+    extractorAttributes.put("source.pattern.exclusion", "root.db2.d1.s");
     extractorAttributes.put("extractor.inclusion", "data.insert");
 
     final List<String> insertQueries =
@@ -571,13 +559,12 @@ public class IoTDBPipePatternFormatIT extends AbstractPipeDualAutoIT {
   }
 
   @Test
-  @Ignore("Disabled: multi/exclusion tree patterns are blocked in this branch")
   public void testHybridPatternWithHybridExclusionRealtimeData() throws Exception {
     final Map<String, String> extractorAttributes = new HashMap<>();
-    extractorAttributes.put("extractor.path", "root.db.**");
-    extractorAttributes.put("extractor.pattern", "root.db2.d1");
-    extractorAttributes.put("extractor.path.exclusion", "root.db.d1.*");
-    extractorAttributes.put("extractor.pattern.exclusion", "root.db2.d1.s");
+    extractorAttributes.put("source.path", "root.db.**");
+    extractorAttributes.put("source.pattern", "root.db2.d1");
+    extractorAttributes.put("source.path.exclusion", "root.db.d1.*");
+    extractorAttributes.put("source.pattern.exclusion", "root.db2.d1.s");
     extractorAttributes.put("extractor.inclusion", "data.insert");
 
     final List<String> insertQueries =
@@ -597,6 +584,124 @@ public class IoTDBPipePatternFormatIT extends AbstractPipeDualAutoIT {
         false, // isHistorical = false
         "select * from root.db.**,root.db2.**",
         "Time,root.db.d2.s,root.db2.d1.t,",
+        expectedResSet);
+  }
+
+  @Test
+  public void testSourceOnlyExclusionsHistoricalData() throws Exception {
+    final Map<String, String> sourceAttributes = new HashMap<>();
+    sourceAttributes.put("source.path.exclusion", "root.db.d3.**");
+    sourceAttributes.put("source.pattern.exclusion", "root.db.d1.s*");
+    sourceAttributes.put("source.pattern.format", "iotdb");
+    sourceAttributes.put("source.inclusion", "data.insert");
+    sourceAttributes.put("user", "root");
+
+    final List<String> insertQueries =
+        Arrays.asList(
+            "insert into root.db.d1(time, s, s1, t) values (1, 1, 1, 1)",
+            "insert into root.db.d2(time, s) values (2, 2)",
+            "insert into root.db.d3(time, s) values (3, 3)",
+            "insert into root.db1.d1(time, s) values (4, 4)");
+
+    final Set<String> expectedResSet = new HashSet<>();
+    expectedResSet.add("1,null,1.0,null,");
+    expectedResSet.add("2,null,null,2.0,");
+    expectedResSet.add("4,4.0,null,null,");
+
+    testPipeWithMultiplePatterns(
+        sourceAttributes,
+        insertQueries,
+        true, // isHistorical = true
+        "select * from root.db1.**,root.db.**",
+        "Time,root.db1.d1.s,root.db.d1.t,root.db.d2.s,",
+        expectedResSet);
+  }
+
+  @Test
+  public void testSourceOnlyExclusionsRealtimeData() throws Exception {
+    final Map<String, String> sourceAttributes = new HashMap<>();
+    sourceAttributes.put("source.path.exclusion", "root.db.d3.**");
+    sourceAttributes.put("source.pattern.exclusion", "root.db.d1.s*");
+    sourceAttributes.put("source.pattern.format", "iotdb");
+    sourceAttributes.put("source.inclusion", "data.insert");
+    sourceAttributes.put("user", "root");
+
+    final List<String> insertQueries =
+        Arrays.asList(
+            "insert into root.db.d1(time, s, s1, t) values (1, 1, 1, 1)",
+            "insert into root.db.d2(time, s) values (2, 2)",
+            "insert into root.db.d3(time, s) values (3, 3)",
+            "insert into root.db1.d1(time, s) values (4, 4)");
+
+    final Set<String> expectedResSet = new HashSet<>();
+    expectedResSet.add("1,null,1.0,null,");
+    expectedResSet.add("2,null,null,2.0,");
+    expectedResSet.add("4,4.0,null,null,");
+
+    testPipeWithMultiplePatterns(
+        sourceAttributes,
+        insertQueries,
+        false, // isHistorical = false
+        "select * from root.db1.**,root.db.**",
+        "Time,root.db1.d1.s,root.db.d1.t,root.db.d2.s,",
+        expectedResSet);
+  }
+
+  @Test
+  public void testComplexWildcardExclusionHistoricalData() throws Exception {
+    final Map<String, String> sourceAttributes = new HashMap<>();
+    sourceAttributes.put("source.pattern.inclusion", "root.db.d_2*.**,root.db.d_20.s_0");
+    sourceAttributes.put("source.pattern.exclusion", "root.db.d_20.**");
+    sourceAttributes.put("source.pattern.format", "iotdb");
+    sourceAttributes.put("source.inclusion", "data.insert");
+    sourceAttributes.put("user", "root");
+
+    final List<String> insertQueries =
+        Arrays.asList(
+            "insert into root.db.d_21(time, s_1) values (1, 1)",
+            "insert into root.db.d_22(time, s_1) values (2, 2)",
+            "insert into root.db.d_20(time, s_0, s_1) values (3, 3, 3)",
+            "insert into root.db.d_30(time, s_1) values (4, 4)");
+
+    final Set<String> expectedResSet = new HashSet<>();
+    expectedResSet.add("1,1.0,null,");
+    expectedResSet.add("2,null,2.0,");
+
+    testPipeWithMultiplePatterns(
+        sourceAttributes,
+        insertQueries,
+        true, // isHistorical = true
+        "select * from root.db.**",
+        "Time,root.db.d_21.s_1,root.db.d_22.s_1,",
+        expectedResSet);
+  }
+
+  @Test
+  public void testComplexWildcardExclusionRealtimeData() throws Exception {
+    final Map<String, String> sourceAttributes = new HashMap<>();
+    sourceAttributes.put("source.pattern.inclusion", "root.db.d_2*.**,root.db.d_20.s_0");
+    sourceAttributes.put("source.pattern.exclusion", "root.db.d_20.**");
+    sourceAttributes.put("source.pattern.format", "iotdb");
+    sourceAttributes.put("source.inclusion", "data.insert");
+    sourceAttributes.put("user", "root");
+
+    final List<String> insertQueries =
+        Arrays.asList(
+            "insert into root.db.d_21(time, s_1) values (1, 1)",
+            "insert into root.db.d_22(time, s_1) values (2, 2)",
+            "insert into root.db.d_20(time, s_0, s_1) values (3, 3, 3)",
+            "insert into root.db.d_30(time, s_1) values (4, 4)");
+
+    final Set<String> expectedResSet = new HashSet<>();
+    expectedResSet.add("1,1.0,null,");
+    expectedResSet.add("2,null,2.0,");
+
+    testPipeWithMultiplePatterns(
+        sourceAttributes,
+        insertQueries,
+        false, // isHistorical = false
+        "select * from root.db.**",
+        "Time,root.db.d_21.s_1,root.db.d_22.s_1,",
         expectedResSet);
   }
 }
