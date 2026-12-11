@@ -50,6 +50,10 @@ import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.header.ChunkHeader;
+import org.apache.tsfile.file.metadata.AbstractAlignedChunkMetadata;
+import org.apache.tsfile.file.metadata.ChunkMetadata;
+import org.apache.tsfile.file.metadata.IChunkMetadata;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.TimeseriesMetadata;
 import org.apache.tsfile.read.TsFileDeviceIterator;
@@ -84,6 +88,9 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
   private final boolean isWithMod;
   private Map<IDeviceID, List<String>> selectedMeasurements;
   private TsFileInsertionEventScanParser scanParser;
+  private long scanStartOffset = -1L;
+  private long scanEndOffset = Long.MAX_VALUE;
+  private Map<IDeviceID, Integer> allMeasurementCounts;
 
   @TestOnly
   public TsFileInsertionEventQueryParser(
@@ -353,7 +360,15 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
       }
 
       // Filter again to get the final deviceMeasurementsMap that exactly matches the pattern.
+      allMeasurementCounts = new LinkedHashMap<>();
+      for (final Map.Entry<IDeviceID, List<String>> entry : deviceMeasurementsMap.entrySet()) {
+        allMeasurementCounts.put(
+            entry.getKey(), entry.getValue() == null ? 0 : entry.getValue().size());
+      }
       selectedMeasurements = filterDeviceMeasurementsMapByPattern(deviceMeasurementsMap);
+      if (!isFullSelection()) {
+        computeScanOffsetRange();
+      }
 
       // The scan parser opens its own reader. Release the metadata-phase reader and blocks before
       // the parse starts, otherwise QueryParser and ScanParser hold two file handles and two
@@ -529,6 +544,60 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
     return result;
   }
 
+  private boolean isFullSelection() {
+    for (final Map.Entry<IDeviceID, List<String>> entry : selectedMeasurements.entrySet()) {
+      final Integer allCount = allMeasurementCounts.get(entry.getKey());
+      if (allCount == null || entry.getValue().size() < allCount) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private void computeScanOffsetRange() throws IOException {
+    final long start = tsFileSequenceReader.getDataStartOffset();
+    long maxOffset = Long.MIN_VALUE;
+    for (final Map.Entry<IDeviceID, List<String>> entry : selectedMeasurements.entrySet()) {
+      final IDeviceID device = entry.getKey();
+      if (Boolean.TRUE.equals(deviceIsAlignedMap.get(device))) {
+        for (final AbstractAlignedChunkMetadata metadata :
+            tsFileSequenceReader.getAlignedChunkMetadata(device, false)) {
+          final ChunkMetadata timeMetadata = (ChunkMetadata) metadata.getTimeChunkMetadata();
+          if (timeMetadata == null) {
+            continue;
+          }
+          maxOffset = Math.max(maxOffset, timeMetadata.getOffsetOfChunkHeader());
+          for (final IChunkMetadata valueMetadata : metadata.getValueChunkMetadataList()) {
+            if (valueMetadata != null) {
+              maxOffset = Math.max(maxOffset, valueMetadata.getOffsetOfChunkHeader());
+            }
+          }
+        }
+      } else {
+        final Map<String, List<ChunkMetadata>> chunks =
+            tsFileSequenceReader.readChunkMetadataInDevice(device);
+        for (final String measurement : entry.getValue()) {
+          for (final ChunkMetadata metadata :
+              chunks.getOrDefault(measurement, Collections.emptyList())) {
+            if (metadata == null) {
+              continue;
+            }
+            maxOffset = Math.max(maxOffset, metadata.getOffsetOfChunkHeader());
+          }
+        }
+      }
+    }
+    if (maxOffset != Long.MIN_VALUE) {
+      scanStartOffset = start;
+      scanEndOffset = chunkEndOffset(maxOffset);
+    }
+  }
+
+  private long chunkEndOffset(final long offset) throws IOException {
+    final ChunkHeader header = tsFileSequenceReader.readChunkHeader(offset);
+    return offset + header.getSerializedSize() + header.getDataSize();
+  }
+
   private static Map<IDeviceID, List<String>> copyDeviceMeasurements(
       final Map<IDeviceID, List<String>> source) {
     final Map<IDeviceID, List<String>> copy = new LinkedHashMap<>();
@@ -606,6 +675,8 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                 selectedPattern,
                 startTime,
                 endTime,
+                scanStartOffset,
+                scanEndOffset,
                 pipeTaskMeta,
                 entity,
                 skipIfNoPrivileges,

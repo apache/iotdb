@@ -107,10 +107,25 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
       TsFileInsertionEventParserMemoryManager memoryManager) {}
 
   public record ScanOptions(
-      TreePattern pattern, long startTime, long endTime, boolean trackPointCounts) {}
+      TreePattern pattern,
+      long startTime,
+      long endTime,
+      boolean trackPointCounts,
+      long startOffset,
+      long endOffset) {
+    public ScanOptions(
+        final TreePattern pattern,
+        final long startTime,
+        final long endTime,
+        final boolean trackPointCounts) {
+      this(pattern, startTime, endTime, trackPointCounts, -1L, Long.MAX_VALUE);
+    }
+  }
 
   private final long startTime;
   private final long endTime;
+  private final long scanStartOffset;
+  private final long scanEndOffset;
   private final boolean trackPointCounts;
   private final Map<IDeviceID, Map<String, Long>> parsedPointCountsByDevice = new HashMap<>();
   private final Map<IDeviceID, Map<String, Long>> expectedPointCountsByDevice = new HashMap<>();
@@ -193,7 +208,34 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
             pipeName,
             creationTime,
             tsFile,
-            new ScanOptions(pattern, startTime, endTime, false),
+            new ScanOptions(pattern, startTime, endTime, false, -1L, Long.MAX_VALUE),
+            pipeTaskMeta,
+            entity,
+            new ParserOptions(skipIfNoPrivileges, sourceEvent, isWithMod, memoryManager)));
+  }
+
+  public TsFileInsertionEventScanParser(
+      final String pipeName,
+      final long creationTime,
+      final File tsFile,
+      final TreePattern pattern,
+      final long startTime,
+      final long endTime,
+      final long startOffset,
+      final long endOffset,
+      final PipeTaskMeta pipeTaskMeta,
+      final IAuditEntity entity,
+      final boolean skipIfNoPrivileges,
+      final PipeInsertionEvent sourceEvent,
+      final boolean isWithMod,
+      final TsFileInsertionEventParserMemoryManager memoryManager)
+      throws IOException, IllegalPathException {
+    this(
+        new ParserContext(
+            pipeName,
+            creationTime,
+            tsFile,
+            new ScanOptions(pattern, startTime, endTime, false, startOffset, endOffset),
             pipeTaskMeta,
             entity,
             new ParserOptions(skipIfNoPrivileges, sourceEvent, isWithMod, memoryManager)));
@@ -221,6 +263,8 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     this.trackPointCounts = scanOptions.trackPointCounts();
     this.startTime = scanOptions.startTime();
     this.endTime = scanOptions.endTime();
+    this.scanStartOffset = scanOptions.startOffset();
+    this.scanEndOffset = scanOptions.endOffset();
     this.fileInputBufferSize =
         resolveFileInputBufferSize(PipeConfig.getInstance().getPipeParserInputBufferSize());
     try {
@@ -242,7 +286,8 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
       tsFileSequenceReader =
           createTsFileSequenceReader(parserContext.tsFile(), !currentModifications.isEmpty());
-      tsFileSequenceReader.position(tsFileSequenceReader.getDataStartOffset());
+      tsFileSequenceReader.position(
+          scanStartOffset >= 0 ? scanStartOffset : tsFileSequenceReader.getDataStartOffset());
 
       prepareNextChunkReader();
       if (Objects.isNull(reader)) {
@@ -316,7 +361,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         sourceEvent,
         isWithMod,
         memoryManager,
-        new ScanOptions(pattern, startTime, endTime, false));
+        new ScanOptions(pattern, startTime, endTime, false, -1L, Long.MAX_VALUE));
   }
 
   private static int resolveFileInputBufferSize(final int configured) {
@@ -750,6 +795,11 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
   private void moveToNextChunkReader()
       throws IOException, IllegalStateException, IllegalPathException {
+    if (scanEndOffset != Long.MAX_VALUE && tsFileSequenceReader.position() >= scanEndOffset) {
+      releaseReader();
+      reader = null;
+      return;
+    }
     releaseReader();
     ChunkHeader chunkHeader;
     currentMeasurements.clear();

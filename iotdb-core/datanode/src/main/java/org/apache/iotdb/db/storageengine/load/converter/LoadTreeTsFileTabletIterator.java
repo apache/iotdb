@@ -141,7 +141,7 @@ class LoadTreeTsFileTabletIterator
                 isWithMod,
                 LoadTsFileParserMemoryManager.getInstance(),
                 new TsFileInsertionEventScanParser.ScanOptions(
-                    LOAD_TREE_PATTERN, Long.MIN_VALUE, Long.MAX_VALUE, true)));
+                    LOAD_TREE_PATTERN, Long.MIN_VALUE, Long.MAX_VALUE, true, -1L, Long.MAX_VALUE)));
   }
 
   @TestOnly
