@@ -33,6 +33,8 @@ import java.util.Objects;
 
 public class PipePluginMeta {
 
+  private static final int URI_EXTENSION_MAGIC = 0x8F190522;
+
   private final String pluginName;
   private final String className;
 
@@ -42,10 +44,11 @@ public class PipePluginMeta {
   private final String jarName;
   private final String jarMD5;
   private final String pluginLoadingExceptionMessage;
+  private final String uriString;
 
   public PipePluginMeta(
       String pluginName, String className, boolean isBuiltin, String jarName, String jarMD5) {
-    this(pluginName, className, isBuiltin, jarName, jarMD5, null);
+    this(pluginName, className, isBuiltin, jarName, jarMD5, null, null);
   }
 
   public PipePluginMeta(
@@ -55,6 +58,17 @@ public class PipePluginMeta {
       String jarName,
       String jarMD5,
       String pluginLoadingExceptionMessage) {
+    this(pluginName, className, isBuiltin, jarName, jarMD5, pluginLoadingExceptionMessage, null);
+  }
+
+  public PipePluginMeta(
+      String pluginName,
+      String className,
+      boolean isBuiltin,
+      String jarName,
+      String jarMD5,
+      String pluginLoadingExceptionMessage,
+      String uriString) {
     this.pluginName =
         FileUtils.validatePathSegment(Objects.requireNonNull(pluginName)).toUpperCase(Locale.ROOT);
     this.className = Objects.requireNonNull(className);
@@ -68,6 +82,7 @@ public class PipePluginMeta {
       this.jarMD5 = Objects.requireNonNull(jarMD5);
     }
     this.pluginLoadingExceptionMessage = pluginLoadingExceptionMessage;
+    this.uriString = uriString;
   }
 
   public PipePluginMeta(String pluginName, String className) {
@@ -79,6 +94,7 @@ public class PipePluginMeta {
     this.jarName = null;
     this.jarMD5 = null;
     this.pluginLoadingExceptionMessage = null;
+    this.uriString = null;
   }
 
   public boolean isBuiltin() {
@@ -105,6 +121,10 @@ public class PipePluginMeta {
     return pluginLoadingExceptionMessage;
   }
 
+  public String getUriString() {
+    return uriString;
+  }
+
   public ByteBuffer serialize() throws IOException {
     PublicBAOS byteArrayOutputStream = new PublicBAOS();
     DataOutputStream outputStream = new DataOutputStream(byteArrayOutputStream);
@@ -125,6 +145,10 @@ public class PipePluginMeta {
     ReadWriteIOUtils.write(isBuiltin, outputStream);
     ReadWriteIOUtils.write(jarName, outputStream);
     ReadWriteIOUtils.write(jarMD5, outputStream);
+    if (uriString != null) {
+      ReadWriteIOUtils.write(URI_EXTENSION_MAGIC, outputStream);
+      ReadWriteIOUtils.write(uriString, outputStream);
+    }
   }
 
   public void serializeForShowPipePlugin(DataOutputStream outputStream) throws IOException {
@@ -138,7 +162,8 @@ public class PipePluginMeta {
     final boolean isBuiltin = ReadWriteIOUtils.readBool(byteBuffer);
     final String jarName = ReadWriteIOUtils.readString(byteBuffer);
     final String jarMD5 = ReadWriteIOUtils.readString(byteBuffer);
-    return new PipePluginMeta(pluginName, className, isBuiltin, jarName, jarMD5, null);
+    final String uriString = deserializeUriString(byteBuffer);
+    return new PipePluginMeta(pluginName, className, isBuiltin, jarName, jarMD5, null, uriString);
   }
 
   public static PipePluginMeta deserialize(InputStream inputStream) throws IOException {
@@ -152,9 +177,28 @@ public class PipePluginMeta {
     final boolean isBuiltin = ReadWriteIOUtils.readBool(byteBuffer);
     final String jarName = ReadWriteIOUtils.readString(byteBuffer);
     final String jarMD5 = ReadWriteIOUtils.readString(byteBuffer);
+    final String uriString = deserializeUriString(byteBuffer);
     final String pluginLoadingExceptionMessage = ReadWriteIOUtils.readString(byteBuffer);
     return new PipePluginMeta(
-        pluginName, className, isBuiltin, jarName, jarMD5, pluginLoadingExceptionMessage);
+        pluginName,
+        className,
+        isBuiltin,
+        jarName,
+        jarMD5,
+        pluginLoadingExceptionMessage,
+        uriString);
+  }
+
+  private static String deserializeUriString(ByteBuffer byteBuffer) {
+    if (byteBuffer.remaining() < Integer.BYTES) {
+      return null;
+    }
+    final int position = byteBuffer.position();
+    if (byteBuffer.getInt() != URI_EXTENSION_MAGIC) {
+      byteBuffer.position(position);
+      return null;
+    }
+    return ReadWriteIOUtils.readString(byteBuffer);
   }
 
   @Override
@@ -170,7 +214,8 @@ public class PipePluginMeta {
         && className.equals(that.className)
         && isBuiltin == that.isBuiltin
         && Objects.equals(jarName, that.jarName)
-        && Objects.equals(jarMD5, that.jarMD5);
+        && Objects.equals(jarMD5, that.jarMD5)
+        && Objects.equals(uriString, that.uriString);
   }
 
   @Override

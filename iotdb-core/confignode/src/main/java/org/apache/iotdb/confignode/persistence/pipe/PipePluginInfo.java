@@ -500,7 +500,8 @@ public class PipePluginInfo implements SnapshotProcessor {
                 pipePluginMeta.isBuiltin(),
                 pipePluginMeta.getJarName(),
                 pipePluginMeta.getJarMD5(),
-                null));
+                null,
+                pipePluginMeta.getUriString()));
         classLoaderManager.addPluginAndClassLoader(pluginName, pipePluginClassLoader);
       } catch (final Throwable e) {
         try {
@@ -518,7 +519,8 @@ public class PipePluginInfo implements SnapshotProcessor {
               pipePluginMeta.isBuiltin(),
               pipePluginMeta.getJarName(),
               pipePluginMeta.getJarMD5(),
-              getRootCauseMessage(e)));
+              getRootCauseMessage(e),
+              pipePluginMeta.getUriString()));
       pipePluginMetaKeeper.addPipePluginVisibility(pluginName, Visibility.BOTH);
       LOGGER.warn(
           ConfigNodeMessages.FAILED_TO_LOAD_PLUGIN_CLASS_FOR_PLUGIN_WHEN_LOADING_SNAPSHOT,
