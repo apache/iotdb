@@ -207,4 +207,47 @@ public class PipePatternPruningTest {
     Assert.assertEquals(
         "INCLUSION(root.sg.**), EXCLUSION(root.sg.d1,root.sg.d2)", result.getPattern());
   }
+
+  @Test
+  public void testPathExclusionWithComplexWildcardPreserved() {
+    final PipeParameters params =
+        new PipeParameters(
+            new HashMap<String, String>() {
+              {
+                put(
+                    PipeSourceConstant.SOURCE_PATH_KEY,
+                    "root.test.g_0.d_2*.**,root.test.g_0.d_20.s_0");
+                put(PipeSourceConstant.SOURCE_PATH_EXCLUSION_KEY, "root.test.g_0.d_20.**");
+              }
+            });
+
+    final PipePattern result = PipePattern.parsePipePatternFromSourceParameters(params);
+
+    Assert.assertTrue(result instanceof WithExclusionIoTDBPipePattern);
+    Assert.assertEquals(
+        "INCLUSION(root.test.g_0.d_2*.**), EXCLUSION(root.test.g_0.d_20.**)", result.getPattern());
+  }
+
+  @Test
+  public void testPatternExclusionWithComplexWildcardPreserved() {
+    final PipeParameters params =
+        new PipeParameters(
+            new HashMap<String, String>() {
+              {
+                put(
+                    PipeSourceConstant.SOURCE_PATTERN_KEY,
+                    "root.test.g_0.d_2*.**,root.test.g_0.d_20.s_0");
+                put(PipeSourceConstant.SOURCE_PATTERN_EXCLUSION_KEY, "root.test.g_0.d_20.**");
+                put(
+                    PipeSourceConstant.SOURCE_PATTERN_FORMAT_KEY,
+                    PipeSourceConstant.EXTRACTOR_PATTERN_FORMAT_IOTDB_VALUE);
+              }
+            });
+
+    final PipePattern result = PipePattern.parsePipePatternFromSourceParameters(params);
+
+    Assert.assertTrue(result instanceof WithExclusionIoTDBPipePattern);
+    Assert.assertEquals(
+        "INCLUSION(root.test.g_0.d_2*.**), EXCLUSION(root.test.g_0.d_20.**)", result.getPattern());
+  }
 }
