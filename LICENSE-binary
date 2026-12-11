@@ -296,7 +296,7 @@ MIT License
 ------------
 io.github.classgraph:classgraph:4.8.184
 org.java-websocket:Java-WebSocket:1.5.4
-org.slf4j:slf4j-api:2.0.9
+org.slf4j:slf4j-api:2.0.20
 
 
 MIT No Attribution (MIT-0)
