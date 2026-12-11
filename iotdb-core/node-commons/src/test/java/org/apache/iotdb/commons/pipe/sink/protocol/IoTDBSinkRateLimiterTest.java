@@ -22,16 +22,20 @@ package org.apache.iotdb.commons.pipe.sink.protocol;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.commons.pipe.agent.task.PipeTaskAgent;
 import org.apache.iotdb.commons.pipe.sink.limiter.PipeEndPointRateLimiter;
+import org.apache.iotdb.pipe.api.event.Event;
+import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 
 import org.apache.tsfile.utils.Pair;
 import org.junit.Test;
 
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -132,6 +136,48 @@ public class IoTDBSinkRateLimiterTest {
   }
 
   @Test
+  public void testAirGapTransferDoesNotSendAfterPipeDropsDuringRateLimit() throws Exception {
+    final String pipeName = "air_gap_rate_limiter_transfer_after_drop_test";
+    final long creationTime = System.nanoTime();
+    final Pair<String, Long> pipeKey = new Pair<>(pipeName, creationTime);
+    final TEndPoint endPoint = new TEndPoint("localhost", 1);
+    final Map<Pair<String, Long>, PipeEndPointRateLimiter> limiters = getRateLimiterMap();
+    final PipeEndPointRateLimiter limiter = mock(PipeEndPointRateLimiter.class);
+    final PipeTaskAgent taskAgent = mock(PipeTaskAgent.class);
+    final AtomicBoolean pipeAlive = new AtomicBoolean(true);
+    when(taskAgent.isPipeAlive(pipeName, creationTime)).thenAnswer(invocation -> pipeAlive.get());
+    doAnswer(
+            invocation -> {
+              pipeAlive.set(false);
+              return null;
+            })
+        .when(limiter)
+        .acquire(endPoint, 1);
+
+    final Field taskAgentField = PipeEndPointRateLimiter.class.getDeclaredField("taskAgent");
+    taskAgentField.setAccessible(true);
+    final PipeTaskAgent originalTaskAgent = (PipeTaskAgent) taskAgentField.get(null);
+    final Field rateLimitField =
+        IoTDBSink.class.getDeclaredField("endPointRateLimitBytesPerSecond");
+    rateLimitField.setAccessible(true);
+    final IoTDBAirGapSinkTestSink sink = new IoTDBAirGapSinkTestSink();
+    final double originalRateLimit = rateLimitField.getDouble(sink);
+    rateLimitField.setDouble(sink, 1.0);
+
+    limiters.put(pipeKey, limiter);
+    PipeEndPointRateLimiter.setTaskAgent(taskAgent);
+    try {
+      assertTrue(sink.sendPipeRequest(pipeName, creationTime));
+      assertFalse(sink.sentRequest);
+      verify(limiter).acquire(endPoint, 1);
+    } finally {
+      rateLimitField.setDouble(sink, originalRateLimit);
+      IoTDBSink.clearPipeRateLimiter(pipeName, creationTime);
+      PipeEndPointRateLimiter.setTaskAgent(originalTaskAgent);
+    }
+  }
+
+  @Test
   public void testClearingOldPipeGenerationKeepsReplacementRateLimiter() throws Exception {
     final String pipeName = "same_name_rate_limiter_lifecycle_test";
     final long oldCreationTime = System.nanoTime();
@@ -160,5 +206,57 @@ public class IoTDBSinkRateLimiterTest {
     final Field field = IoTDBSink.class.getDeclaredField("PIPE_END_POINT_RATE_LIMITER_MAP");
     field.setAccessible(true);
     return (Map<Pair<String, Long>, PipeEndPointRateLimiter>) field.get(null);
+  }
+
+  private static class IoTDBAirGapSinkTestSink extends IoTDBAirGapSink {
+
+    private boolean sentRequest;
+
+    private boolean sendPipeRequest(final String pipeName, final long creationTime)
+        throws IOException {
+      return send(pipeName, creationTime, new AirGapSocket("localhost", 1), new byte[] {1});
+    }
+
+    @Override
+    protected boolean sendBytes(final AirGapSocket socket, final byte[] bytes) {
+      sentRequest = true;
+      return true;
+    }
+
+    @Override
+    protected byte[] generateHandShakeV1Payload() {
+      return new byte[0];
+    }
+
+    @Override
+    protected byte[] generateHandShakeV2Payload() {
+      return new byte[0];
+    }
+
+    @Override
+    protected void mayLimitRateAndRecordIO(final long requiredBytes) {}
+
+    @Override
+    protected boolean mayNeedHandshakeWhenFail() {
+      return false;
+    }
+
+    @Override
+    protected byte[] getTransferSingleFilePieceBytes(
+        final String fileName, final long position, final byte[] payLoad) {
+      return payLoad;
+    }
+
+    @Override
+    protected byte[] getTransferMultiFilePieceBytes(
+        final String fileName, final long position, final byte[] payLoad) {
+      return payLoad;
+    }
+
+    @Override
+    public void transfer(final Event event) {}
+
+    @Override
+    public void transfer(final TabletInsertionEvent tabletInsertionEvent) {}
   }
 }

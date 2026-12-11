@@ -24,6 +24,7 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
+import org.apache.iotdb.commons.pipe.sink.limiter.PipeEndPointRateLimiter;
 import org.apache.iotdb.commons.pipe.sink.payload.airgap.AirGapELanguageConstant;
 import org.apache.iotdb.commons.pipe.sink.payload.airgap.AirGapOneByteResponse;
 import org.apache.iotdb.commons.pipe.sink.payload.airgap.AirGapUdpProtocol;
@@ -466,6 +467,9 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
     long position = 0;
     try (final RandomAccessFile reader = new RandomAccessFile(file, "r")) {
       while (true) {
+        if (!PipeEndPointRateLimiter.isPipeAlive(pipeName, creationTime)) {
+          return;
+        }
         final int readLength = reader.read(readBuffer);
         if (readLength == -1) {
           break;
@@ -536,7 +540,11 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
       final String pipeName, final long creationTime, final AirGapSocket socket, byte[] bytes)
       throws IOException {
     bytes = compressIfNeeded(bytes);
-    rateLimitIfNeeded(pipeName, creationTime, socket.getEndPoint(), bytes.length);
+    if (!rateLimitIfNeededAndCheckPipeAlive(
+        pipeName, creationTime, socket.getEndPoint(), bytes.length)) {
+      // A dropped Pipe is intentionally discarded, not a receiver error.
+      return true;
+    }
     return sendBytes(socket, bytes);
   }
 
