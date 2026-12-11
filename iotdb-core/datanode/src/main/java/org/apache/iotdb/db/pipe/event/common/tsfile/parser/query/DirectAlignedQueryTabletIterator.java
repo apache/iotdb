@@ -54,6 +54,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * Reads one aligned device directly from its chunk groups into tablets. It is the aligned-device
@@ -97,7 +98,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
             .filter(measurement -> measurement != null && !measurement.isEmpty())
             .map(tabletStringInternPool::intern)
             .sorted()
-            .collect(java.util.stream.Collectors.toList());
+            .collect(Collectors.toList());
     this.schemas = new ArrayList<>(this.measurements.size());
     this.dataTypes = new ArrayList<>(this.measurements.size());
     for (final String measurement : this.measurements) {
