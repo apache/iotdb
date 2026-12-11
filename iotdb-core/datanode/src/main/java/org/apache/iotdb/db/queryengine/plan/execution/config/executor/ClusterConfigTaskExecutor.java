@@ -1279,20 +1279,23 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         return future;
       }
 
-      final TSStatus executionStatus =
-          client.createPipePlugin(
-              new TCreatePipePluginReq()
-                  .setPluginName(pluginName)
-                  .setIfNotExistsCondition(createPipePluginStatement.hasIfNotExistsCondition())
-                  .setClassName(className)
-                  .setJarFile(jarFile)
-                  .setJarMD5(jarMd5)
-                  .setJarName(
-                      String.format(
-                          "%s-%s.%s",
-                          jarFileName.substring(0, jarFileName.lastIndexOf(".")),
-                          jarMd5,
-                          jarFileName.substring(jarFileName.lastIndexOf(".") + 1))));
+      final TCreatePipePluginReq createPipePluginReq =
+          new TCreatePipePluginReq()
+              .setPluginName(pluginName)
+              .setIfNotExistsCondition(createPipePluginStatement.hasIfNotExistsCondition())
+              .setClassName(className)
+              .setJarFile(jarFile)
+              .setJarMD5(jarMd5)
+              .setJarName(
+                  String.format(
+                      "%s-%s.%s",
+                      jarFileName.substring(0, jarFileName.lastIndexOf(".")),
+                      jarMd5,
+                      jarFileName.substring(jarFileName.lastIndexOf(".") + 1)));
+      if (uriString != null && !uriString.startsWith("file:")) {
+        createPipePluginReq.setUriString(uriString);
+      }
+      final TSStatus executionStatus = client.createPipePlugin(createPipePluginReq);
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != executionStatus.getCode()) {
         LOGGER.warn(
             DataNodeQueryMessages.FAILED_TO_CREATE_PIPEPLUGIN_ARG_ARG_BECAUSE_ARG,
