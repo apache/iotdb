@@ -47,7 +47,6 @@ import static org.apache.iotdb.commons.conf.ConfigValidation.positive;
 import static org.apache.iotdb.commons.conf.ConfigValidation.range;
 import static org.apache.iotdb.commons.conf.ConfigValidation.startupCritical;
 import static org.apache.iotdb.commons.conf.ConfigValidation.unrestricted;
-import static org.apache.iotdb.commons.conf.ConfigValidation.withUnlimited;
 
 public class CommonDescriptor {
 
@@ -375,21 +374,21 @@ public class CommonDescriptor {
             "database_limit_threshold",
             config.getDatabaseLimitThreshold(),
             INT,
-            withUnlimited(nonNegative())));
+            unrestricted()));
     config.setSeriesLimitThreshold(
         database(
             properties,
             "cluster_timeseries_limit_threshold",
             config.getSeriesLimitThreshold(),
             LONG,
-            withUnlimited(nonNegative())));
+            unrestricted()));
     config.setDeviceLimitThreshold(
         database(
             properties,
             "cluster_device_limit_threshold",
             config.getDeviceLimitThreshold(),
             LONG,
-            withUnlimited(nonNegative())));
+            unrestricted()));
     config.setPathLogMaxSize(
         Integer.parseInt(
             properties.getProperty(
@@ -427,35 +426,35 @@ public class CommonDescriptor {
             "subscription_prefetch_tablet_batch_max_delay_in_ms",
             config.getSubscriptionPrefetchTabletBatchMaxDelayInMs(),
             INT,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionPrefetchTabletBatchMaxSizeInBytes(
         database(
             properties,
             "subscription_prefetch_tablet_batch_max_size_in_bytes",
             config.getSubscriptionPrefetchTabletBatchMaxSizeInBytes(),
             LONG,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionPrefetchTsFileBatchMaxDelayInMs(
         database(
             properties,
             "subscription_prefetch_ts_file_batch_max_delay_in_ms",
             config.getSubscriptionPrefetchTsFileBatchMaxDelayInMs(),
             INT,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionPrefetchTsFileBatchMaxSizeInBytes(
         database(
             properties,
             "subscription_prefetch_ts_file_batch_max_size_in_bytes",
             config.getSubscriptionPrefetchTsFileBatchMaxSizeInBytes(),
             LONG,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionPollMaxBlockingTimeMs(
         database(
             properties,
             "subscription_poll_max_blocking_time_ms",
             config.getSubscriptionPollMaxBlockingTimeMs(),
             INT,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionDefaultTimeoutInMs(
         database(
             properties,
@@ -511,21 +510,21 @@ public class CommonDescriptor {
             "subscription_estimated_insert_node_tablet_insertion_event_size",
             config.getSubscriptionEstimatedInsertNodeTabletInsertionEventSize(),
             LONG,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionEstimatedRawTabletInsertionEventSize(
         database(
             properties,
             "subscription_estimated_raw_tablet_insertion_event_size",
             config.getSubscriptionEstimatedRawTabletInsertionEventSize(),
             LONG,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionMaxAllowedEventCountInTabletBatch(
         database(
             properties,
             "subscription_max_allowed_event_count_in_tablet_batch",
             config.getSubscriptionMaxAllowedEventCountInTabletBatch(),
             LONG,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionLogManagerWindowSeconds(
         database(
             properties,
@@ -539,7 +538,7 @@ public class CommonDescriptor {
             "subscription_log_manager_base_interval_ms",
             config.getSubscriptionLogManagerBaseIntervalMs(),
             LONG,
-            nonNegative()));
+            unrestricted()));
 
     config.setSubscriptionPrefetchEnabled(
         database(
@@ -554,28 +553,28 @@ public class CommonDescriptor {
             "subscription_prefetch_memory_threshold",
             config.getSubscriptionPrefetchMemoryThreshold(),
             FLOAT,
-            range(0.0f, true, 1.0f, true)));
+            unrestricted()));
     config.setSubscriptionPrefetchMissingRateThreshold(
         database(
             properties,
             "subscription_prefetch_missing_rate_threshold",
             config.getSubscriptionPrefetchMissingRateThreshold(),
             FLOAT,
-            range(0.0f, true, 1.0f, true)));
+            unrestricted()));
     config.setSubscriptionPrefetchEventLocalCountThreshold(
         database(
             properties,
             "subscription_prefetch_event_local_count_threshold",
             config.getSubscriptionPrefetchEventLocalCountThreshold(),
             INT,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionPrefetchEventGlobalCountThreshold(
         database(
             properties,
             "subscription_prefetch_event_global_count_threshold",
             config.getSubscriptionPrefetchEventGlobalCountThreshold(),
             INT,
-            nonNegative()));
+            unrestricted()));
 
     config.setSubscriptionMetaSyncerInitialSyncDelayMinutes(
         database(
@@ -606,49 +605,49 @@ public class CommonDescriptor {
             "subscription_consensus_batch_max_delay_in_ms",
             config.getSubscriptionConsensusBatchMaxDelayInMs(),
             INT,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionConsensusBatchMaxSizeInBytes(
         database(
             properties,
             "subscription_consensus_batch_max_size_in_bytes",
             config.getSubscriptionConsensusBatchMaxSizeInBytes(),
             LONG,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionConsensusBatchMaxTabletCount(
         database(
             properties,
             "subscription_consensus_batch_max_tablet_count",
             config.getSubscriptionConsensusBatchMaxTabletCount(),
             INT,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionConsensusWalRetentionSizeInBytes(
         database(
             properties,
             "subscription_consensus_wal_retention_size_in_bytes",
             config.getSubscriptionConsensusWalRetentionSizeInBytes(),
             LONG,
-            withUnlimited(nonNegative())));
+            unrestricted()));
     config.setSubscriptionConsensusWalRetentionTimeMs(
         database(
             properties,
             "subscription_consensus_wal_retention_time_ms",
             config.getSubscriptionConsensusWalRetentionTimeMs(),
             LONG,
-            withUnlimited(nonNegative())));
+            unrestricted()));
     config.setSubscriptionConsensusBatchMaxWalEntries(
         database(
             properties,
             "subscription_consensus_batch_max_wal_entries",
             config.getSubscriptionConsensusBatchMaxWalEntries(),
             INT,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionConsensusCommitPersistInterval(
         database(
             properties,
             "subscription_consensus_commit_persist_interval",
             config.getSubscriptionConsensusCommitPersistInterval(),
             INT,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionConsensusCommitFsyncEnabled(
         database(
             properties,
@@ -662,7 +661,7 @@ public class CommonDescriptor {
             "subscription_consensus_consumer_eviction_timeout_ms",
             config.getSubscriptionConsensusConsumerEvictionTimeoutMs(),
             LONG,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionConsensusLagBasedPriority(
         database(
             properties,
@@ -683,7 +682,7 @@ public class CommonDescriptor {
             "subscription_consensus_prefetching_queue_capacity",
             config.getSubscriptionConsensusPrefetchingQueueCapacity(),
             INT,
-            positive()));
+            unrestricted()));
     config.setSubscriptionConsensusWatermarkEnabled(
         database(
             properties,
@@ -697,14 +696,14 @@ public class CommonDescriptor {
             "subscription_consensus_watermark_interval_ms",
             config.getSubscriptionConsensusWatermarkIntervalMs(),
             LONG,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionConsensusIdleSafeTimeBarrierIntervalMs(
         database(
             properties,
             "subscription_consensus_idle_safe_time_barrier_interval_ms",
             config.getSubscriptionConsensusIdleSafeTimeBarrierIntervalMs(),
             LONG,
-            nonNegative()));
+            unrestricted()));
   }
 
   public void loadRetryProperties(TrimProperties properties) throws IOException {
@@ -767,42 +766,42 @@ public class CommonDescriptor {
             "subscription_consensus_batch_max_delay_in_ms",
             config.getSubscriptionConsensusBatchMaxDelayInMs(),
             INT,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionConsensusBatchMaxSizeInBytes(
         database(
             properties,
             "subscription_consensus_batch_max_size_in_bytes",
             config.getSubscriptionConsensusBatchMaxSizeInBytes(),
             LONG,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionConsensusBatchMaxTabletCount(
         database(
             properties,
             "subscription_consensus_batch_max_tablet_count",
             config.getSubscriptionConsensusBatchMaxTabletCount(),
             INT,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionConsensusBatchMaxWalEntries(
         database(
             properties,
             "subscription_consensus_batch_max_wal_entries",
             config.getSubscriptionConsensusBatchMaxWalEntries(),
             INT,
-            nonNegative()));
+            unrestricted()));
     config.setSubscriptionConsensusWalRetentionSizeInBytes(
         database(
             properties,
             "subscription_consensus_wal_retention_size_in_bytes",
             config.getSubscriptionConsensusWalRetentionSizeInBytes(),
             LONG,
-            withUnlimited(nonNegative())));
+            unrestricted()));
     config.setSubscriptionConsensusWalRetentionTimeMs(
         database(
             properties,
             "subscription_consensus_wal_retention_time_ms",
             config.getSubscriptionConsensusWalRetentionTimeMs(),
             LONG,
-            withUnlimited(nonNegative())));
+            unrestricted()));
   }
 
   public void loadGlobalConfig(TGlobalConfig globalConfig) {

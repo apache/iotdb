@@ -43,7 +43,6 @@ import static org.apache.iotdb.commons.conf.ConfigValidation.nonNegative;
 import static org.apache.iotdb.commons.conf.ConfigValidation.positive;
 import static org.apache.iotdb.commons.conf.ConfigValidation.range;
 import static org.apache.iotdb.commons.conf.ConfigValidation.unrestricted;
-import static org.apache.iotdb.commons.conf.ConfigValidation.withUnlimited;
 
 public class PipeDescriptor {
 
@@ -163,7 +162,7 @@ public class PipeDescriptor {
             "pipe_air_gap_retry_max_ms",
             config.getPipeAirGapRetryMaxMs(),
             LONG,
-            withUnlimited(nonNegative())));
+            unrestricted()));
 
     config.setPipeMetaReportMaxLogNumPerRound(
         database(
@@ -558,7 +557,7 @@ public class PipeDescriptor {
             "pipe_async_connector_retry_max_duration_ms",
             defaultConfig.getPipeAsyncSinkRetryMaxDurationMs(),
             LONG,
-            withUnlimited(nonNegative())));
+            unrestricted()));
     config.setPipeAsyncSinkRetryProbeIntervalMs(
         databaseAlias(
             properties,
@@ -566,7 +565,7 @@ public class PipeDescriptor {
             "pipe_async_connector_retry_probe_interval_ms",
             defaultConfig.getPipeAsyncSinkRetryProbeIntervalMs(),
             LONG,
-            nonNegative()));
+            unrestricted()));
     config.setPipeAsyncSinkForcedRetryTsFileEventQueueSize(
         databaseAlias(
             properties,
@@ -614,7 +613,7 @@ public class PipeDescriptor {
             "pipe_receiver_login_periodic_verification_interval_ms",
             defaultConfig.getPipeReceiverLoginPeriodicVerificationIntervalMs(),
             LONG,
-            withUnlimited(nonNegative())));
+            unrestricted()));
     config.setPipeReceiverActualToEstimatedMemoryRatio(
         database(
             properties,
@@ -744,7 +743,7 @@ public class PipeDescriptor {
             "pipe_tsfile_resource_segment_lock_num",
             defaultConfig.getPipeTsFileResourceSegmentLockNum(),
             INT,
-            withUnlimited(positive())));
+            unrestricted()));
 
     config.setPipeRemainingTimeCommitRateAutoSwitchSeconds(
         database(
@@ -752,7 +751,7 @@ public class PipeDescriptor {
             "pipe_remaining_time_commit_rate_auto_switch_seconds",
             defaultConfig.getPipeRemainingTimeCommitRateAutoSwitchSeconds(),
             LONG,
-            withUnlimited(nonNegative())));
+            unrestricted()));
 
     config.setPipeTsFileScanParsingThreshold(
         database(

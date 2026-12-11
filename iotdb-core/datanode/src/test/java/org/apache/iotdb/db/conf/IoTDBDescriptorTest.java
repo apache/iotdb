@@ -121,7 +121,7 @@ public class IoTDBDescriptorTest {
       Assert.assertEquals(101, config.getSyncMlogPeriodInMs());
       Assert.assertTrue(config.isEnablePartialInsert());
       Assert.assertEquals(103, config.getCacheLastValuesMemoryBudgetInByte());
-      Assert.assertEquals(104, config.getLoadActiveListeningFailDirMaxSizeInBytes());
+      Assert.assertEquals(0, config.getLoadActiveListeningFailDirMaxSizeInBytes());
     } finally {
       config.setSyncMlogPeriodInMs(originalSyncMlogPeriodInMs);
       config.setEnablePartialInsert(originalEnablePartialInsert);
@@ -170,7 +170,8 @@ public class IoTDBDescriptorTest {
       "max_wal_nodes_num",
       "wal_buffer_size_in_byte",
       "wal_file_size_threshold_in_byte",
-      "wal_min_effective_info_ratio"
+      "wal_min_effective_info_ratio",
+      "wal_entry_size_limit_in_byte"
     };
     final Map<String, String> originalAppliedProperties =
         new HashMap<>(ConfigurationFileUtils.getAppliedProperties());
@@ -192,6 +193,7 @@ public class IoTDBDescriptorTest {
     properties.setProperty("wal_buffer_size_in_byte", "0");
     properties.setProperty("wal_file_size_threshold_in_byte", "-1");
     properties.setProperty("wal_min_effective_info_ratio", "99");
+    properties.setProperty("wal_entry_size_limit_in_byte", "-2");
     properties.setProperty("wal_memtable_snapshot_threshold_in_byte", "-1");
     properties.setProperty("max_wal_memtable_snapshot_num", "0");
     properties.setProperty("delete_wal_files_period_in_ms", "-1");
@@ -233,6 +235,8 @@ public class IoTDBDescriptorTest {
               ConfigurationFileUtils.getConfigurationDefaultValue("wal_min_effective_info_ratio")),
           config.getWalMinEffectiveInfoRatio(),
           0.0);
+      Assert.assertEquals(
+          "-2", ConfigurationFileUtils.getAppliedProperties().get("wal_entry_size_limit_in_byte"));
       Assert.assertEquals(
           Long.parseLong(
               ConfigurationFileUtils.getConfigurationDefaultValue(
@@ -290,6 +294,48 @@ public class IoTDBDescriptorTest {
       config.setExtPipeDir(originalExtPipeDir);
       restoreAppliedProperty(appliedProperties, "pipe_lib_dir", originalPipeLibAppliedValue);
       restoreAppliedProperty(appliedProperties, "ext_pipe_dir", originalExtPipeAppliedValue);
+    }
+  }
+
+  @Test
+  public void testLegacyNegativeDataNodeThresholdsRemainEffective() throws Exception {
+    final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
+    final IoTDBConfig config = descriptor.getConfig();
+    final long originalThreshold = config.getLoadTabletConversionThresholdBytes();
+    final long originalFailDirMaxSize = config.getLoadActiveListeningFailDirMaxSizeInBytes();
+    final int originalTvListSortThreshold = config.getTvListSortThreshold();
+    final TrimProperties properties = new TrimProperties();
+    properties.setProperty("load_tablet_conversion_threshold_bytes", "-2");
+    properties.setProperty("load_active_listening_fail_dir_max_size_in_bytes", "-2");
+    properties.setProperty("tvlist_sort_threshold", "-2");
+
+    try {
+      config.setLoadActiveListeningFailDirMaxSizeInBytes(1024);
+      descriptor.loadProperties(properties);
+      Assert.assertEquals(-2, config.getLoadTabletConversionThresholdBytes());
+      Assert.assertEquals(0, config.getLoadActiveListeningFailDirMaxSizeInBytes());
+      Assert.assertEquals(-2, config.getTvListSortThreshold());
+    } finally {
+      config.setLoadTabletConversionThresholdBytes(originalThreshold);
+      config.setLoadActiveListeningFailDirMaxSizeInBytes(originalFailDirMaxSize);
+      config.setTVListSortThreshold(originalTvListSortThreshold);
+    }
+  }
+
+  @Test
+  public void testZeroPartitionCacheSizeKeepsLegacyDisabledCache() throws Exception {
+    final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
+    final IoTDBConfig config = descriptor.getConfig();
+    final int originalPartitionCacheSize = config.getPartitionCacheSize();
+    final TrimProperties properties = new TrimProperties();
+    properties.setProperty("partition_cache_size", "0");
+
+    try {
+      descriptor.loadProperties(properties);
+
+      Assert.assertEquals(0, config.getPartitionCacheSize());
+    } finally {
+      config.setPartitionCacheSize(originalPartitionCacheSize);
     }
   }
 

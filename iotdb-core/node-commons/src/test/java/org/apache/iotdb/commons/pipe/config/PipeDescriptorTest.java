@@ -119,6 +119,29 @@ public class PipeDescriptorTest {
   }
 
   @Test
+  public void testLegacyNegativePipeValuesRemainEffective() throws IOException {
+    final CommonConfig isolatedConfig = CommonConfig.createDefaultConfig();
+    final TrimProperties properties = new TrimProperties();
+    properties.setProperty("pipe_air_gap_retry_max_ms", "-2");
+    properties.setProperty("pipe_async_sink_retry_max_duration_ms", "-2");
+    properties.setProperty("pipe_async_sink_retry_probe_interval_ms", "-2");
+    properties.setProperty("pipe_receiver_login_periodic_verification_interval_ms", "-2");
+    properties.setProperty("pipe_tsfile_resource_segment_lock_num", "-2");
+    properties.setProperty("pipe_remaining_time_commit_rate_auto_switch_seconds", "-2");
+
+    PipeDescriptor.loadPipeProps(isolatedConfig, properties, false);
+
+    Assert.assertEquals(
+        (long) (PipeConfig.getInstance().getPipeSinkTransferTimeoutMs() * 0.8),
+        isolatedConfig.getPipeAirGapRetryMaxMs());
+    Assert.assertEquals(-2, isolatedConfig.getPipeAsyncSinkRetryMaxDurationMs());
+    Assert.assertEquals(1, isolatedConfig.getPipeAsyncSinkRetryProbeIntervalMs());
+    Assert.assertEquals(-2, isolatedConfig.getPipeReceiverLoginPeriodicVerificationIntervalMs());
+    Assert.assertEquals(-2, isolatedConfig.getPipeTsFileResourceSegmentLockNum());
+    Assert.assertEquals(-2, isolatedConfig.getPipeRemainingTimeCommitRateAutoSwitchSeconds());
+  }
+
+  @Test
   public void testInvalidTwoStageAggregateValuesFallBackToCurrentConfig() {
     final long originalMaxCombinerLiveTimeInMs =
         config.getTwoStageAggregateMaxCombinerLiveTimeInMs();

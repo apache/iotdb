@@ -120,7 +120,6 @@ import static org.apache.iotdb.commons.conf.ConfigValidation.oneOf;
 import static org.apache.iotdb.commons.conf.ConfigValidation.positive;
 import static org.apache.iotdb.commons.conf.ConfigValidation.range;
 import static org.apache.iotdb.commons.conf.ConfigValidation.unrestricted;
-import static org.apache.iotdb.commons.conf.ConfigValidation.withUnlimited;
 
 public class IoTDBDescriptor {
 
@@ -437,7 +436,7 @@ public class IoTDBDescriptor {
             "tvlist_sort_threshold",
             conf.getTvListSortThreshold(),
             INT,
-            nonNegative()));
+            unrestricted()));
 
     conf.setCheckPeriodWhenInsertBlocked(
         database(
@@ -1539,8 +1538,7 @@ public class IoTDBDescriptor {
             positive()));
 
     conf.setWalEntrySizeLimitInByte(
-        databaseText(
-            properties, "wal_entry_size_limit_in_byte", "-1", INT, withUnlimited(nonNegative())));
+        databaseText(properties, "wal_entry_size_limit_in_byte", "-1", INT, unrestricted()));
 
     boolean WALInsertNodeCacheShrinkClearEnabled =
         database(
@@ -2558,7 +2556,7 @@ public class IoTDBDescriptor {
               "tvlist_sort_threshold",
               ConfigurationFileUtils.getConfigurationDefaultValue("tvlist_sort_threshold"),
               INT,
-              nonNegative()));
+              unrestricted()));
 
       // sort_buffer_size_in_bytes
       loadFixedSizeLimitForQuery(
@@ -2850,7 +2848,7 @@ public class IoTDBDescriptor {
             "load_tablet_conversion_threshold_bytes",
             conf.getLoadTabletConversionThresholdBytes(),
             LONG,
-            withUnlimited(nonNegative())));
+            unrestricted()));
 
     conf.setLoadActiveListeningEnable(
         database(
@@ -2884,7 +2882,7 @@ public class IoTDBDescriptor {
             "load_active_listening_fail_dir_max_size_in_bytes",
             conf.getLoadActiveListeningFailDirMaxSizeInBytes(),
             LONG,
-            nonNegative()));
+            unrestricted()));
     conf.setLoadActiveListeningPipeDir(
         database(
             properties,
@@ -3127,7 +3125,7 @@ public class IoTDBDescriptor {
             "load_active_listening_fail_dir_max_size_in_bytes",
             conf.getLoadActiveListeningFailDirMaxSizeInBytes(),
             LONG,
-            nonNegative()));
+            unrestricted()));
     conf.setLoadActiveListeningPipeDir(
         database(
             properties,
@@ -3442,7 +3440,7 @@ public class IoTDBDescriptor {
 
     conf.setPartitionCacheSize(
         database(
-            properties, "partition_cache_size", conf.getPartitionCacheSize(), INT, positive()));
+            properties, "partition_cache_size", conf.getPartitionCacheSize(), INT, nonNegative()));
 
     commonConfig.setDriverTaskExecutionTimeSliceInMs(
         Integer.parseInt(

@@ -291,7 +291,8 @@ public final class PipeParameterDefinitions {
         "loose-range",
         "balance-strategy");
     add(definitions, USER_ID, "user-id");
-    add(definitions, NON_NEGATIVE_LONG, "tsfile.parser.pre-allocated-memory");
+    // The source clamps negative values to zero after parsing.
+    add(definitions, parameter(LONG, unrestricted()), "tsfile.parser.pre-allocated-memory");
     add(definitions, TIMESTAMP, "history.start-time", "history.end-time", "start-time", "end-time");
     add(
         definitions,
@@ -305,11 +306,17 @@ public final class PipeParameterDefinitions {
         "realtime.region-level-downgrading",
         "mode.streaming",
         "mode.strict",
+        "strict",
         "mode.snapshot",
         "mode.double-living",
         "double-living",
         "single-mode");
-    add(definitions, OPTIONAL_LIMIT, "watermark-interval-ms", "watermark.interval-ms");
+    // Any negative interval disables watermark injection in the source implementation.
+    add(
+        definitions,
+        parameter(LONG, unrestricted()),
+        "watermark-interval-ms",
+        "watermark.interval-ms");
     add(definitions, POSITIVE_INT, "parallelism");
     add(definitions, TEXT, "consensus.group-id");
     add(definitions, NON_NEGATIVE_INT, "consensus.sender-dn-id", "consensus.receiver-dn-id");
@@ -376,9 +383,10 @@ public final class PipeParameterDefinitions {
         "tsfile.validation",
         "enable-send-tsfile-limit");
     add(definitions, PORT, "port");
+    // The batch builder treats negative delays as unlimited.
     add(
         definitions,
-        parameter(INT, withUnlimited(nonNegative())),
+        parameter(INT, unrestricted()),
         "batch.max-delay-seconds",
         "batch.max-delay-ms");
     add(definitions, NON_NEGATIVE_INT, "consensus.group-id");
@@ -387,7 +395,7 @@ public final class PipeParameterDefinitions {
     add(definitions, POSITIVE_LONG, "batch.size-bytes", "air-gap.handshake-timeout-ms");
     add(
         definitions,
-        OPTIONAL_LIMIT,
+        parameter(LONG, unrestricted()),
         "exception.conflict.retry-max-time-seconds",
         "exception.others.retry-max-time-seconds");
     add(
@@ -430,11 +438,14 @@ public final class PipeParameterDefinitions {
         "down-sampling.memory-limit-in-bytes",
         "sliding.seconds",
         "tumbling-time.interval-seconds");
-    add(definitions, OPTIONAL_LIMIT, "output.max-delay-seconds");
+    add(
+        definitions,
+        parameter(LONG, unrestricted()),
+        "output.max-delay-seconds",
+        "output.min-report-interval-seconds");
     add(
         definitions,
         NON_NEGATIVE_LONG,
-        "output.min-report-interval-seconds",
         "sdt.min-time-interval",
         "changing-value.min-time-interval");
     add(definitions, OPTIONAL_LIMIT, "sdt.max-time-interval", "changing-value.max-time-interval");
