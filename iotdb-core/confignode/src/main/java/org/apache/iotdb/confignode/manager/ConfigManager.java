@@ -1937,6 +1937,7 @@ public class ConfigManager implements IManager {
       boolean configurationFileFound = (url != null && new File(url.getFile()).exists());
       TrimProperties properties = new TrimProperties();
       properties.putAll(req.getConfigs());
+      req.getConfigs().keySet().forEach(properties::markStrictlyValidated);
 
       long previousHeartbeatIntervalInMs = CONF.getHeartbeatIntervalInMs();
       int previousSchemaRegionPerDataNode = CONF.getSchemaRegionPerDataNode();
