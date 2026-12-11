@@ -286,6 +286,23 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
       tsFileSequenceReader =
           createTsFileSequenceReader(parserContext.tsFile(), !currentModifications.isEmpty());
+      final long dataStart = tsFileSequenceReader.getDataStartOffset();
+      final long fileSize = parserContext.tsFile().length();
+      if (scanStartOffset >= 0 && scanStartOffset < dataStart
+          || scanStartOffset > fileSize
+          || scanEndOffset != Long.MAX_VALUE
+              && (scanEndOffset < dataStart
+                  || scanEndOffset > fileSize
+                  || scanStartOffset >= 0 && scanEndOffset <= scanStartOffset)) {
+        throw new IllegalArgumentException(
+            String.format(
+                DataNodePipeMessages
+                    .EXCEPTION_INVALID_TSFILE_SCAN_OFFSET_RANGE_START_ARG_END_ARG_DATA_START_ARG_FILE_SIZE_ARG_9A053996,
+                scanStartOffset,
+                scanEndOffset,
+                dataStart,
+                fileSize));
+      }
       tsFileSequenceReader.position(
           scanStartOffset >= 0 ? scanStartOffset : tsFileSequenceReader.getDataStartOffset());
 

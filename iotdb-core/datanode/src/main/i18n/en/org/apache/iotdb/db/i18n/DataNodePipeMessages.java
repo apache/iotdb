@@ -3220,4 +3220,7 @@ public final class DataNodePipeMessages {
   public static final String
       LOG_TABLET_OF_TABLE_ARG_ESTIMATED_ARG_ROWS_ARG_BYTES_FILLED_ARG_ROWS_ARG_BYTES_B6C86C00 =
           "Tablet of table {}: estimated {} rows/{} bytes, filled {} rows/{} bytes";
+
+  public static final String EXCEPTION_INVALID_TSFILE_SCAN_OFFSET_RANGE_START_ARG_END_ARG_DATA_START_ARG_FILE_SIZE_ARG_9A053996 =
+      "Invalid TsFile scan offset range: start %d, end %d, data start %d, file size %d.";
 }

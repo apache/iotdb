@@ -120,6 +120,7 @@ final class PageIo {
   static long estimatePageBytes(final Chunk chunk, final boolean isTimeChunk) {
     final ByteBuffer buffer = chunk.getData().duplicate();
     buffer.rewind();
+    final long fallbackBytes = buffer.limit();
     if (!buffer.hasRemaining()) {
       return 0;
     }
@@ -140,9 +141,9 @@ final class PageIo {
         }
         buffer.position(buffer.position() + compressedSize);
       }
-      return maxPageBytes > 0 ? maxPageBytes : chunk.getData().remaining();
+      return maxPageBytes > 0 ? maxPageBytes : fallbackBytes;
     } catch (final RuntimeException e) {
-      return chunk.getData().remaining();
+      return fallbackBytes;
     }
   }
 }
