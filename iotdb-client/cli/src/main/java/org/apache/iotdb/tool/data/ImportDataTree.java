@@ -40,10 +40,8 @@ import org.apache.tsfile.read.common.RowRecord;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
-import java.io.FileWriter;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -106,14 +104,8 @@ public class ImportDataTree extends AbstractImportData {
 
   @SuppressWarnings("java:S2259")
   protected void importFromSqlFile(File file) {
-    ArrayList<List<Object>> failedRecords = new ArrayList<>();
+    List<String> failedStatements = new ArrayList<>();
     boolean fileFailed = false;
-    String failedFilePath;
-    if (failedFileDirectory == null) {
-      failedFilePath = file.getAbsolutePath() + ".failed";
-    } else {
-      failedFilePath = failedFileDirectory + file.getName() + ".failed";
-    }
     try (BufferedReader br = new BufferedReader(new FileReader(file.getAbsolutePath()))) {
       String sql;
       while ((sql = br.readLine()) != null) {
@@ -121,7 +113,7 @@ public class ImportDataTree extends AbstractImportData {
           sessionPool.executeNonQueryStatement(sql);
         } catch (IoTDBConnectionException | StatementExecutionException e) {
           fileFailed = true;
-          failedRecords.add(Collections.singletonList(sql));
+          failedStatements.add(sql);
         }
       }
     } catch (IOException e) {
@@ -136,19 +128,7 @@ public class ImportDataTree extends AbstractImportData {
     } else {
       processSuccessFile(null);
     }
-    if (!failedRecords.isEmpty()) {
-      try (FileWriter writer = new FileWriter(failedFilePath)) {
-        for (List<Object> failedRecord : failedRecords) {
-          writer.write(failedRecord.get(0).toString() + "\n");
-        }
-      } catch (IOException e) {
-        markImportFailed();
-        ioTPrinter.println(
-            String.format(
-                CliMessages.EXCEPTION_CANNOT_DUMP_FAIL_RESULT_BECAUSE_ARG_5C6E82E0,
-                Objects.toString(e.getMessage())));
-      }
-    }
+    writeFailedSqlStatements(file, failedStatements);
   }
 
   protected void importFromTsFile(File file) {

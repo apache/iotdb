@@ -173,6 +173,11 @@ public final class QueryMessages {
       "无效的模式：'%s'。'{' 或 '}' 不匹配。";
   public static final String EXCEPTION_INVALID_PATTERN_ARG_INVALID_NUMERIC_DATA_POINT_ARG_12165323 =
       "无效的模式：'%s'。无效的数值数据点：'%s'。";
+  public static final String
+      EXCEPTION_PATTERN_MATCH_EXCEEDED_MAXIMUM_ACTIVE_REGEX_STATES_ARG_CONSIDER_SPECIFYING_A_SMALLER_WIDTH_HEIGHT_BOUND_OR_SIMPLIFYING_NESTED_REPETITION_GROUPS_1E5488A6 =
+          "模式匹配超过了最大活跃正则状态数（%d）。请尝试指定更小的 WIDTH/HEIGHT 边界或简化嵌套重复组。";
+  public static final String EXCEPTION_PATTERN_MATCH_EXECUTION_WAS_INTERRUPTED_F2C6068F =
+      "模式匹配执行被中断。";
 
   // ======================== Forecast / Classify TVF ========================
 
@@ -453,6 +458,8 @@ public final class QueryMessages {
   public static final String EXCEPTION_FILL_IS_NULL_3548C13D = "fill 不能为空";
   public static final String EXCEPTION_OFFSET_IS_NULL_82BA6093 = "offset 不能为空";
   public static final String EXCEPTION_LIMIT_IS_NULL_2EE9FA0F = "limit 不能为空";
+  public static final String EXCEPTION_TZ_IS_NULL_EFBAEC33 = "tz 不能为空";
+  public static final String EXCEPTION_INVALID_TIME_ZONE_ARG_43D4C03A = "无效的时区：%s";
   public static final String EXCEPTION_LIMIT_MUST_BE_OPTIONAL_OF_EITHER_FETCHFIRST_OR_LIMIT_TYPE_0636CAA9 = "limit 必须是 FetchFirst 或 Limit 类型之一的可选项";
   public static final String EXCEPTION_ATLEAST_IS_NULL_2FE8D701 = "atLeast 不能为空";
   public static final String EXCEPTION_ATMOST_IS_NULL_778B3B3A = "atMost 不能为空";

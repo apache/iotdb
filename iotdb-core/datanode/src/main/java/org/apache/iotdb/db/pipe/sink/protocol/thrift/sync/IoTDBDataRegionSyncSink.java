@@ -28,6 +28,7 @@ import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient;
 import org.apache.iotdb.commons.pipe.sink.limiter.PipeEndPointRateLimiter;
 import org.apache.iotdb.commons.pipe.sink.limiter.TsFileSendRateLimiter;
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferIntegrityUtils;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferFilePieceReq;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.response.PipeTransferFilePieceResp;
 import org.apache.iotdb.commons.utils.RetryUtils;
@@ -95,6 +96,7 @@ import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.SIN
 public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(IoTDBDataRegionSyncSink.class);
+  private static final long IGNORED_TRANSFER_POSITION = -1L;
 
   private PipeTransferBatchReqBuilder tabletBatchBuilder;
   private boolean enableSendTsFileLimit;
@@ -577,7 +579,6 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
       throws PipeException, IOException {
 
     final Pair<IoTDBSyncClient, Boolean> clientAndStatus = clientManager.getClient();
-    final TPipeTransferResp resp;
     final String conversionTaskId =
         shouldAsyncLoadTsFileOnTypeMismatch
             ? PipeTransferTsFileSealWithModReq.generateConversionTaskId(
@@ -588,84 +589,45 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
                 Objects.nonNull(modFile) && clientManager.supportModsIfIsDataNodeReceiver())
             : null;
 
-    // 1. Transfer tsFile, and mod file if exists and receiver's version >= 2
-    if (Objects.nonNull(modFile) && clientManager.supportModsIfIsDataNodeReceiver()) {
-      transferFilePieces(pipeName2WeightMap, modFile, clientAndStatus, true);
-      if (!arePipeGenerationsAlive(pipeName2WeightMap)) {
+    final boolean transferMod =
+        Objects.nonNull(modFile) && clientManager.supportModsIfIsDataNodeReceiver();
+    TPipeTransferResp resp = null;
+    for (int attempt = 0; attempt < 2; attempt++) {
+      final boolean crcEnabled = attempt > 0;
+      if (transferMod
+          && !transferFilePieces(pipeName2WeightMap, modFile, clientAndStatus, true, crcEnabled)) {
         return;
       }
-      transferFilePieces(pipeName2WeightMap, tsFile, clientAndStatus, true);
-      if (!arePipeGenerationsAlive(pipeName2WeightMap)) {
+      if (!transferFilePieces(
+          pipeName2WeightMap, tsFile, clientAndStatus, transferMod, crcEnabled)) {
         return;
       }
-
-      // 2. Transfer file seal signal with mod, which means the file is transferred completely
-      try {
-        final TPipeTransferReq req =
-            compressIfNeeded(
-                PipeTransferTsFileSealWithModReq.toTPipeTransferReq(
-                        modFile.getName(),
-                        modFile.length(),
-                        tsFile.getName(),
-                        tsFile.length(),
-                        dataBaseName,
-                        shouldWaitForSchemaBeforeLoad)
-                    .setConversionTaskInfo(conversionTaskId, shouldAsyncLoadTsFileOnTypeMismatch));
-
-        if (!rateLimitAndCheckPipeGenerations(
-            pipeName2WeightMap, clientAndStatus.getLeft().getEndPoint(), req.getBody().length)) {
-          return;
-        }
-
-        resp = clientAndStatus.getLeft().pipeTransfer(req);
-      } catch (final Exception e) {
-        clientAndStatus.setRight(false);
-        clientManager.adjustTimeoutIfNecessary(e);
-        throw new PipeConnectionException(
-            String.format(
-                DataNodePipeMessages
-                    .PIPE_EXCEPTION_NETWORK_ERROR_WHEN_SEAL_FILE_S_BECAUSE_S_DC87F263,
-                tsFile,
-                e.getMessage()),
-            e);
-      }
-    } else {
-      transferFilePieces(pipeName2WeightMap, tsFile, clientAndStatus, false);
-      if (!arePipeGenerationsAlive(pipeName2WeightMap)) {
+      resp =
+          transferTsFileSeal(
+              pipeName2WeightMap,
+              clientAndStatus,
+              tsFile,
+              modFile,
+              transferMod,
+              dataBaseName,
+              conversionTaskId,
+              crcEnabled);
+      if (resp == null) {
         return;
       }
-
-      // 2. Transfer file seal signal without mod, which means the file is transferred completely
-      try {
-        final TPipeTransferReq req =
-            compressIfNeeded(
-                PipeTransferTsFileSealWithModReq.toTPipeTransferReq(
-                        tsFile.getName(),
-                        tsFile.length(),
-                        dataBaseName,
-                        shouldWaitForSchemaBeforeLoad)
-                    .setConversionTaskInfo(conversionTaskId, shouldAsyncLoadTsFileOnTypeMismatch));
-
-        if (!rateLimitAndCheckPipeGenerations(
-            pipeName2WeightMap, clientAndStatus.getLeft().getEndPoint(), req.getBody().length)) {
-          return;
-        }
-
-        resp = clientAndStatus.getLeft().pipeTransfer(req);
-      } catch (final Exception e) {
-        clientAndStatus.setRight(false);
-        clientManager.adjustTimeoutIfNecessary(e);
-        throw new PipeConnectionException(
-            String.format(
-                DataNodePipeMessages
-                    .PIPE_EXCEPTION_NETWORK_ERROR_WHEN_SEAL_FILE_S_BECAUSE_S_DC87F263,
-                tsFile,
-                e.getMessage()),
-            e);
+      if (attempt == 0 && PipeTransferIntegrityUtils.isStructureCorruption(resp.getStatus())) {
+        continue;
       }
+      break;
     }
 
     final TSStatus status = resp.getStatus();
+    if (handleCrcMismatch(tsFile, status)) {
+      return;
+    }
+    if (PipeTransferIntegrityUtils.isStructureCorruption(status)) {
+      logReceiverReportedStructureCorruption(tsFile, status);
+    }
     // Only handle the failed statuses to avoid string format performance overhead
     if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
         && status.getCode() != TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode()) {
@@ -681,12 +643,107 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
     LOGGER.info(DataNodePipeMessages.SUCCESSFULLY_TRANSFERRED_FILE, tsFile);
   }
 
+  private boolean handleCrcMismatch(final File file, final TSStatus status) {
+    if (!PipeTransferIntegrityUtils.isCrcMismatch(status.getMessage())) {
+      return false;
+    }
+    logCrcMismatch(file, status);
+    receiverStatusHandler.handle(status, status.getMessage(), file.getName());
+    return true;
+  }
+
+  private TPipeTransferResp transferTsFileSeal(
+      final Map<Pair<String, Long>, Double> pipeName2WeightMap,
+      final Pair<IoTDBSyncClient, Boolean> clientAndStatus,
+      final File tsFile,
+      final File modFile,
+      final boolean transferMod,
+      final String dataBaseName,
+      final String conversionTaskId,
+      final boolean crcEnabled)
+      throws PipeException {
+    try {
+      final TPipeTransferReq uncompressedReq =
+          transferMod
+              ? PipeTransferTsFileSealWithModReq.toTPipeTransferReq(
+                      modFile.getName(),
+                      modFile.length(),
+                      tsFile.getName(),
+                      tsFile.length(),
+                      dataBaseName,
+                      shouldWaitForSchemaBeforeLoad)
+                  .setConversionTaskInfo(conversionTaskId, shouldAsyncLoadTsFileOnTypeMismatch)
+              : PipeTransferTsFileSealWithModReq.toTPipeTransferReq(
+                      tsFile.getName(),
+                      tsFile.length(),
+                      dataBaseName,
+                      shouldWaitForSchemaBeforeLoad)
+                  .setConversionTaskInfo(conversionTaskId, shouldAsyncLoadTsFileOnTypeMismatch);
+      if (crcEnabled) {
+        PipeTransferIntegrityUtils.setCrc32(uncompressedReq);
+      }
+      final TPipeTransferReq req = compressIfNeeded(uncompressedReq);
+      if (!rateLimitAndCheckPipeGenerations(
+          pipeName2WeightMap, clientAndStatus.getLeft().getEndPoint(), req.getBody().length)) {
+        return null;
+      }
+      return clientAndStatus.getLeft().pipeTransfer(req);
+    } catch (final Exception e) {
+      clientAndStatus.setRight(false);
+      clientManager.adjustTimeoutIfNecessary(e);
+      throw new PipeConnectionException(
+          String.format(
+              DataNodePipeMessages.PIPE_EXCEPTION_NETWORK_ERROR_WHEN_SEAL_FILE_S_BECAUSE_S_DC87F263,
+              tsFile,
+              e.getMessage()),
+          e);
+    }
+  }
+
+  private void logReceiverReportedStructureCorruption(final File tsFile, final TSStatus status) {
+    final String sha256 =
+        LOGGER.isDebugEnabled()
+            ? PipeTransferIntegrityUtils.calculateSha256OrUnavailable(
+                tsFile, DataNodePipeMessages.MESSAGE_UNKNOWN_AD921D60)
+            : DataNodePipeMessages.MESSAGE_UNKNOWN_AD921D60;
+    LOGGER.warn(
+        DataNodePipeMessages
+            .LOG_RECEIVER_REPORTED_STRUCTURAL_CORRUPTION_IN_TSFILE_ARG_SENDER_SHA_256_ARG_RECEIVER_STATUS_ARG_026A14BB,
+        tsFile,
+        sha256,
+        status);
+  }
+
+  private void logCrcMismatch(final File tsFile, final TSStatus status) {
+    final String sha256 =
+        LOGGER.isDebugEnabled()
+            ? PipeTransferIntegrityUtils.calculateSha256OrUnavailable(
+                tsFile, DataNodePipeMessages.MESSAGE_UNKNOWN_AD921D60)
+            : DataNodePipeMessages.MESSAGE_UNKNOWN_AD921D60;
+    LOGGER.error(
+        DataNodePipeMessages
+            .LOG_CRC_MISMATCH_WHILE_TRANSFERRING_TSFILE_ARG_SENDER_SHA_256_ARG_NETWORK_TRANSMISSION_CORRUPTED_THE_PAYLOAD_ARG_DE6B6FAD,
+        tsFile,
+        sha256,
+        status);
+  }
+
   @Override
   protected void transferFilePieces(
       final Map<Pair<String, Long>, Double> pipe2WeightMap,
       final File file,
       final Pair<IoTDBSyncClient, Boolean> clientAndStatus,
       final boolean isMultiFile)
+      throws PipeException, IOException {
+    transferFilePieces(pipe2WeightMap, file, clientAndStatus, isMultiFile, false);
+  }
+
+  private boolean transferFilePieces(
+      final Map<Pair<String, Long>, Double> pipe2WeightMap,
+      final File file,
+      final Pair<IoTDBSyncClient, Boolean> clientAndStatus,
+      final boolean isMultiFile,
+      final boolean crcEnabled)
       throws PipeException, IOException {
     final int readFileBufferSize = getReadFileBufferSize(file);
     try (final PipeTsFileMemoryBlock ignored =
@@ -702,24 +759,25 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
       int readLength;
       while ((readLength = readNextFilePiece(reader, readBuffer)) != -1) {
         if (!arePipeGenerationsAlive(pipe2WeightMap)) {
-          return;
+          return false;
         }
-        final long nextPosition =
+        position =
             transferFilePiece(
                 pipe2WeightMap,
                 file,
                 clientAndStatus,
                 isMultiFile,
+                crcEnabled,
                 readBuffer,
                 position,
                 readLength,
                 reader);
-        if (nextPosition < 0) {
-          return;
+        if (position == IGNORED_TRANSFER_POSITION) {
+          return false;
         }
-        position = nextPosition;
       }
     }
+    return true;
   }
 
   private int readNextFilePiece(final RandomAccessFile reader, final byte[] readBuffer)
@@ -736,6 +794,7 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
       final File file,
       final Pair<IoTDBSyncClient, Boolean> clientAndStatus,
       final boolean isMultiFile,
+      final boolean crcEnabled,
       final byte[] readBuffer,
       final long position,
       final int readLength,
@@ -743,9 +802,10 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
       throws PipeException, IOException {
     final byte[] payLoad = buildFilePiecePayload(readBuffer, readLength);
     final PipeTransferFilePieceResp resp =
-        doTransferFilePiece(pipe2WeightMap, file, clientAndStatus, isMultiFile, payLoad, position);
+        doTransferFilePiece(
+            pipe2WeightMap, file, clientAndStatus, isMultiFile, crcEnabled, payLoad, position);
     if (resp == null) {
-      return -1;
+      return IGNORED_TRANSFER_POSITION;
     }
     return handleTransferFilePieceResp(file, clientAndStatus, reader, position + readLength, resp);
   }
@@ -761,15 +821,19 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
       final File file,
       final Pair<IoTDBSyncClient, Boolean> clientAndStatus,
       final boolean isMultiFile,
+      final boolean crcEnabled,
       final byte[] payLoad,
       final long position)
       throws PipeException, IOException {
     try {
-      final TPipeTransferReq req =
-          compressIfNeeded(
-              isMultiFile
-                  ? getTransferMultiFilePieceReq(file.getName(), position, payLoad)
-                  : getTransferSingleFilePieceReq(file.getName(), position, payLoad));
+      final TPipeTransferReq uncompressedReq =
+          isMultiFile
+              ? getTransferMultiFilePieceReq(file.getName(), position, payLoad)
+              : getTransferSingleFilePieceReq(file.getName(), position, payLoad);
+      if (crcEnabled) {
+        PipeTransferIntegrityUtils.setCrc32(uncompressedReq);
+      }
+      final TPipeTransferReq req = compressIfNeeded(uncompressedReq);
       if (!rateLimitAndCheckPipeGenerations(
           pipe2WeightMap, clientAndStatus.getLeft().getEndPoint(), req.getBody().length)) {
         return null;
@@ -822,6 +886,9 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
       final PipeTransferFilePieceResp resp)
       throws PipeException, IOException {
     final TSStatus status = resp.getStatus();
+    if (handleCrcMismatch(file, status)) {
+      return IGNORED_TRANSFER_POSITION;
+    }
     if (status.getCode() == TSStatusCode.PIPE_TRANSFER_FILE_OFFSET_RESET.getStatusCode()) {
       reader.seek(resp.getEndWritingOffset());
       LOGGER.info(DataNodePipeMessages.REDIRECT_FILE_POSITION_TO, resp.getEndWritingOffset());

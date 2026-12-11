@@ -28,7 +28,9 @@ import org.apache.iotdb.tool.common.ImportTsFileOperation;
 import org.apache.iotdb.tool.tsfile.ImportTsFileScanTool;
 
 import java.io.File;
+import java.io.FileWriter;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -159,6 +161,43 @@ public abstract class AbstractImportData extends AbstractDataTool implements Run
   }
 
   protected abstract void importFromSqlFile(File file);
+
+  protected static Path getFailedFilePath(File file) {
+    Path source = file.toPath().toAbsolutePath();
+    if (failedFileDirectory != null) {
+      source = source.normalize();
+      Path root = targetPath == null ? null : Path.of(targetPath).toAbsolutePath().normalize();
+      Path relative =
+          root != null && !source.equals(root) && source.startsWith(root)
+              ? root.relativize(source)
+              : source.getFileName();
+      source = Path.of(failedFileDirectory).resolve(relative);
+    }
+    return source.resolveSibling(source.getFileName() + ".failed");
+  }
+
+  protected static void writeFailedSqlStatements(File file, List<String> statements) {
+    if (statements.isEmpty()) {
+      return;
+    }
+    Path report = getFailedFilePath(file);
+    try {
+      if (failedFileDirectory != null) {
+        Files.createDirectories(report.toAbsolutePath().getParent());
+      }
+      try (FileWriter writer = new FileWriter(report.toFile())) {
+        for (String statement : statements) {
+          writer.write(statement);
+          writer.write('\n');
+        }
+      }
+    } catch (IOException e) {
+      markImportFailed();
+      ioTPrinter.println(
+          String.format(
+              CliMessages.EXCEPTION_CANNOT_DUMP_FAIL_RESULT_BECAUSE_ARG_5C6E82E0, e.getMessage()));
+    }
+  }
 
   protected abstract void importFromTsFile(File file);
 

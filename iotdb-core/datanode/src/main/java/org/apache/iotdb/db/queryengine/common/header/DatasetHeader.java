@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.schema.column.ColumnHeader;
 import org.apache.ratis.thirdparty.com.google.common.primitives.Bytes;
 import org.apache.tsfile.enums.TSDataType;
 
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.HashMap;
@@ -33,6 +34,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 /** The header of query result dataset. */
 public class DatasetHeader {
@@ -49,6 +51,9 @@ public class DatasetHeader {
   // map from output column to output tsBlock index
   private Map<String, Integer> columnToTsBlockIndexMap;
   private List<Integer> columnIndex2TsBlockColumnIndexList;
+
+  // the effective time zone of the query, returned to the client for timestamp rendering
+  private Optional<ZoneId> timeZoneInSql = Optional.empty();
 
   // cached field for create response
   private List<String> respColumns;
@@ -180,6 +185,14 @@ public class DatasetHeader {
     return columnIndex2TsBlockColumnIndexList;
   }
 
+  public Optional<ZoneId> getTimeZoneInSql() {
+    return timeZoneInSql;
+  }
+
+  public void setTimeZoneInSql(Optional<ZoneId> timeZoneInSql) {
+    this.timeZoneInSql = Objects.requireNonNull(timeZoneInSql);
+  }
+
   @Override
   public boolean equals(Object o) {
     if (this == o) {
@@ -189,11 +202,13 @@ public class DatasetHeader {
       return false;
     }
     DatasetHeader that = (DatasetHeader) o;
-    return isIgnoreTimestamp == that.isIgnoreTimestamp && columnHeaders.equals(that.columnHeaders);
+    return isIgnoreTimestamp == that.isIgnoreTimestamp
+        && columnHeaders.equals(that.columnHeaders)
+        && timeZoneInSql.equals(that.timeZoneInSql);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(columnHeaders, isIgnoreTimestamp);
+    return Objects.hash(columnHeaders, isIgnoreTimestamp, timeZoneInSql);
   }
 }

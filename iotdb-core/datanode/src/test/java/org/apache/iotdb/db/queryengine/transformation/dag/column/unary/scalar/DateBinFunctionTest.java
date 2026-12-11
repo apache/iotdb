@@ -189,6 +189,131 @@ public class DateBinFunctionTest {
     assertEquals(1_500_000L, dateBin(1_500_000L, 1_500_000L, 1, 0, zoneId));
   }
 
+  @Test
+  public void testDayIntervalWithTimeZone() throws ParseException {
+    // 2025-12-31T16:00Z is 2026-01-01T00:00+08:00, the start of the local January day bin
+    long source = getTimestamp("2025-12-31 16:00:00.000");
+    ZoneId shanghai = ZoneId.of("Asia/Shanghai");
+    assertEquals(source, dateBin(source, 0, 0, MILLIS_IN_DAY, shanghai, true));
+    // without TZ() the bin grid stays absolute
+    assertEquals(
+        getTimestamp("2025-12-31 00:00:00.000"), dateBin(source, 0, 0, MILLIS_IN_DAY, shanghai));
+
+    // local day bins of America/Chicago start at local midnight as well
+    ZoneId chicago = ZoneId.of("America/Chicago");
+    long june = getTimestamp("2024-06-15 12:00:00.000");
+    assertEquals(
+        getTimestamp("2024-06-15 05:00:00.000"), dateBin(june, 0, 0, MILLIS_IN_DAY, chicago, true));
+    assertEquals(
+        getTimestamp("2024-06-15 00:00:00.000"), dateBin(june, 0, 0, MILLIS_IN_DAY, chicago));
+  }
+
+  @Test
+  public void testMonthIntervalWithTimeZone() throws ParseException {
+    ZoneId chicago = ZoneId.of("America/Chicago");
+    long june = getTimestamp("2024-06-15 12:00:00.000");
+    // with TZ() the grid is anchored at the local month start (2024-06-01T00:00-05:00)
+    assertEquals(getTimestamp("2024-06-01 05:00:00.000"), dateBin(june, 0, 1, 0, chicago, true));
+    // without TZ() the origin keeps its absolute meaning (2024-05-31T18:00-05:00)
+    assertEquals(getTimestamp("2024-05-31 23:00:00.000"), dateBin(june, 0, 1, 0, chicago));
+  }
+
+  @Test
+  public void testExplicitOriginWithTimeZone() throws ParseException {
+    ZoneId shanghai = ZoneId.of("Asia/Shanghai");
+    // 2024-01-01T08:00+08:00, the instant 2024-01-01T00:00Z: an explicit origin is a fixed
+    // boundary, so TZ() must not move it back to local midnight
+    long origin = getTimestamp("2024-01-01 00:00:00.000");
+    assertEquals(
+        origin,
+        dateBin(getTimestamp("2024-01-01 02:00:00.000"), origin, 0, MILLIS_IN_DAY, shanghai, true));
+    assertEquals(
+        origin + MILLIS_IN_DAY,
+        dateBin(getTimestamp("2024-01-02 02:00:00.000"), origin, 0, MILLIS_IN_DAY, shanghai, true));
+    // month bins keep the explicit anchor too: they start on the first day at 08:00 local time
+    assertEquals(
+        getTimestamp("2024-06-01 00:00:00.000"),
+        dateBin(getTimestamp("2024-06-15 04:00:00.000"), origin, 1, 0, shanghai, true));
+  }
+
+  @Test
+  public void testNextDateBinAcrossDst() throws ParseException {
+    // 2024-03-10T00:00-06:00 = 2024-03-10T06:00Z; one local day later Chicago is on DST
+    // (2024-03-11T00:00-05:00 = 2024-03-11T05:00Z), so the wall clock step is not 24 hours.
+    ZoneId chicago = ZoneId.of("America/Chicago");
+    assertEquals(
+        getTimestamp("2024-03-11 05:00:00.000"),
+        nextDateBin(MILLIS_IN_DAY, chicago, getTimestamp("2024-03-10 06:00:00.000")));
+  }
+
+  @Test
+  public void testSubDayBinAcrossDstFallBack() throws ParseException {
+    ZoneId chicago = ZoneId.of("America/Chicago");
+    long millisInHalfHour = 30 * MILLIS_IN_MINUTE;
+    // 2024-11-03 in Chicago falls back at 02:00 CDT; local 01:10 happens twice, at 06:10Z (CDT)
+    // and at 07:10Z (CST). Half-hour bins must keep the two occurrences apart.
+    long first = getTimestamp("2024-11-03 06:10:00.000");
+    long second = getTimestamp("2024-11-03 07:10:00.000");
+    assertEquals(
+        getTimestamp("2024-11-03 06:00:00.000"),
+        dateBin(first, 0, 0, millisInHalfHour, chicago, true));
+    assertEquals(
+        getTimestamp("2024-11-03 07:00:00.000"),
+        dateBin(second, 0, 0, millisInHalfHour, chicago, true));
+
+    // the closed range of the later occurrence contains it, so the time range iterator advances
+    DateBinFunctionColumnTransformer transformer =
+        new DateBinFunctionColumnTransformer(
+            TimestampType.TIMESTAMP, 0, millisInHalfHour, null, 0, chicago, true);
+    assertArrayEquals(
+        new long[] {
+          getTimestamp("2024-11-03 07:00:00.000"), getTimestamp("2024-11-03 07:29:59.999")
+        },
+        transformer.dateBinStartEndClosed(second));
+
+    // a sub-day bin steps in absolute time instead of on the wall clock
+    assertEquals(
+        getTimestamp("2024-11-03 07:00:00.000"),
+        nextDateBin(MILLIS_IN_HOUR, chicago, getTimestamp("2024-11-03 06:00:00.000")));
+  }
+
+  @Test
+  public void testWholeDayBinOnDstFallBackDay() throws ParseException {
+    ZoneId chicago = ZoneId.of("America/Chicago");
+    // 2024-11-03 is a 25-hour local day: it starts at 00:00 CDT (05:00Z) and ends at
+    // 00:00 CST on 2024-11-04 (06:00Z, exclusive)
+    long start = getTimestamp("2024-11-03 05:00:00.000");
+    assertEquals(
+        start,
+        dateBin(getTimestamp("2024-11-03 06:10:00.000"), 0, 0, MILLIS_IN_DAY, chicago, true));
+    assertEquals(
+        start,
+        dateBin(getTimestamp("2024-11-03 07:10:00.000"), 0, 0, MILLIS_IN_DAY, chicago, true));
+    DateBinFunctionColumnTransformer transformer =
+        new DateBinFunctionColumnTransformer(
+            TimestampType.TIMESTAMP, 0, MILLIS_IN_DAY, null, 0, chicago, true);
+    assertArrayEquals(
+        new long[] {start, getTimestamp("2024-11-04 06:00:00.000")},
+        transformer.dateBinStartEnd(getTimestamp("2024-11-03 07:10:00.000")));
+  }
+
+  @Test
+  public void testDayBinWithOriginInsideRepeatedHour() throws ParseException {
+    ZoneId chicago = ZoneId.of("America/Chicago");
+    // origin 01:10 local in its second occurrence (07:10Z); the wall clock floor of a source
+    // 5 minutes earlier lands in the previous day and resolves its end to the earlier offset,
+    // so the containment check moves the bin forward to the origin's day
+    long origin = getTimestamp("2024-11-03 07:10:00.000");
+    DateBinFunctionColumnTransformer transformer =
+        new DateBinFunctionColumnTransformer(
+            TimestampType.TIMESTAMP, 0, MILLIS_IN_DAY, null, origin, chicago, true);
+    assertArrayEquals(
+        new long[] {
+          getTimestamp("2024-11-03 06:10:00.000"), getTimestamp("2024-11-04 07:10:00.000")
+        },
+        transformer.dateBinStartEnd(getTimestamp("2024-11-03 07:05:00.000")));
+  }
+
   private static void setTimestampPrecision(String precision) {
     CommonDescriptor.getInstance().getConfig().setTimestampPrecision(precision);
   }

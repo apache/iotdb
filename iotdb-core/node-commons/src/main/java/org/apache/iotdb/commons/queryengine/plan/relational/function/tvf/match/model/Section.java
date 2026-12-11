@@ -20,33 +20,50 @@
 package org.apache.iotdb.commons.queryengine.plan.relational.function.tvf.match.model;
 
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 
 public class Section {
-  private double sign; // enum -1, 0, 1
-  private final List<Point> points = new ArrayList<>();
+  private static final int DEFAULT_INITIAL_CAPACITY = 4;
 
-  private double MaxHeight = 0.0;
-  private int MaxHeightIndex = 0;
-  private double MinHeight = Double.MAX_VALUE;
-  private int MinHeightIndex = 0;
-  private double MaxWidth = 0.0;
-  private double MinWidth = Double.MAX_VALUE;
+  private double sign; // enum -1, 0, 1 (or 2 for virtual start section in regex automaton)
+
+  private double[] xs;
+  private double[] ys;
+  private long[] indices;
+  private int pointCount = 0;
+
+  private double maxHeight = 0.0;
+  private int maxHeightIndex = 0;
+  private double minHeight = 0.0;
+  private int minHeightIndex = 0;
+  private double maxWidth = 0.0;
+  private double minWidth = 0.0;
 
   private boolean isFinal = false;
   private boolean isVisited = false;
 
   private int id = 0;
 
-  // only record the SE without divide the height(C)
-  private final Map<Integer, Double> calcResult = new HashMap<>();
-  private final List<Section> NextSectionList = new ArrayList<>();
-  private final List<Section> PrevSectionList = new ArrayList<>();
+  // Lazily allocated primitive cache for SE * heightNorm keyed by pattern section id (regex mode).
+  private double[] calcResult = null;
+  // Lazily allocated automaton edges (null for data sections).
+  private List<Section> nextSectionList = null;
+  private List<Section> prevSectionList = null;
 
   public Section(double sign) {
+    this(sign, DEFAULT_INITIAL_CAPACITY);
+  }
+
+  public Section(double sign, int initialCapacity) {
     this.sign = sign;
+    int cap = Math.max(initialCapacity, 0);
+    if (cap > 0) {
+      this.xs = new double[cap];
+      this.ys = new double[cap];
+      this.indices = new long[cap];
+    }
   }
 
   public void setSign(double sign) {
@@ -57,66 +74,148 @@ public class Section {
     return sign;
   }
 
-  public void addPoint(Point point) {
-    this.points.add(point);
-    if (point.y > MaxHeight) {
-      MaxHeight = point.y;
-      MaxHeightIndex = points.size() - 1;
+  private void ensureCapacity(int minCapacity) {
+    if (xs == null) {
+      int newCap = Math.max(DEFAULT_INITIAL_CAPACITY, minCapacity);
+      xs = new double[newCap];
+      ys = new double[newCap];
+      indices = new long[newCap];
+      return;
     }
-    if (point.y < MinHeight) {
-      MinHeight = point.y;
-      MinHeightIndex = points.size() - 1;
-    }
-    if (point.x > MaxWidth) {
-      MaxWidth = point.x;
-    }
-    if (point.x < MinWidth) {
-      MinWidth = point.x;
+    if (minCapacity > xs.length) {
+      int newCap = Math.max(minCapacity, xs.length << 1);
+      xs = Arrays.copyOf(xs, newCap);
+      ys = Arrays.copyOf(ys, newCap);
+      indices = Arrays.copyOf(indices, newCap);
     }
   }
 
-  public List<Point> getPoints() {
-    return points;
+  public void addPoint(double x, double y, long index) {
+    ensureCapacity(pointCount + 1);
+    int idx = pointCount++;
+    xs[idx] = x;
+    ys[idx] = y;
+    indices[idx] = index;
+    if (idx == 0) {
+      maxHeight = y;
+      minHeight = y;
+      maxHeightIndex = 0;
+      minHeightIndex = 0;
+      maxWidth = x;
+      minWidth = x;
+    } else {
+      if (y > maxHeight) {
+        maxHeight = y;
+        maxHeightIndex = idx;
+      }
+      if (y < minHeight) {
+        minHeight = y;
+        minHeightIndex = idx;
+      }
+      if (x > maxWidth) {
+        maxWidth = x;
+      }
+      if (x < minWidth) {
+        minWidth = x;
+      }
+    }
+  }
+
+  public void addPoint(Point point) {
+    addPoint(point.x, point.y, point.index);
+  }
+
+  public int getPointCount() {
+    return pointCount;
+  }
+
+  public double getX(int i) {
+    return xs[i];
+  }
+
+  public double getY(int i) {
+    return ys[i];
+  }
+
+  public long getPointIndex(int i) {
+    return indices[i];
+  }
+
+  public long getFirstPointIndex() {
+    return indices[0];
   }
 
   public double getMaxHeight() {
-    return MaxHeight;
+    return maxHeight;
   }
 
   public double getMinHeight() {
-    return MinHeight;
+    return minHeight;
   }
 
   public double getHeightBound() {
-    return MaxHeight - MinHeight;
+    return pointCount == 0 ? 0.0 : maxHeight - minHeight;
   }
 
   public int getMaxHeightIndex() {
-    return MaxHeightIndex;
+    return maxHeightIndex;
   }
 
   public int getMinHeightIndex() {
-    return MinHeightIndex;
+    return minHeightIndex;
   }
 
   public double getMaxWidth() {
-    return MaxWidth;
+    return maxWidth;
   }
 
   public double getMinWidth() {
-    return MinWidth;
+    return minWidth;
   }
 
   public double getWidthBound() {
-    return MaxWidth - MinWidth;
+    return pointCount == 0 ? 0.0 : maxWidth - minWidth;
   }
 
   public List<Section> getNextSectionList() {
-    return NextSectionList;
+    return nextSectionList == null ? Collections.emptyList() : nextSectionList;
+  }
+
+  public List<Section> getOrCreateNextSectionList() {
+    if (nextSectionList == null) {
+      nextSectionList = new ArrayList<>(2);
+    }
+    return nextSectionList;
+  }
+
+  public void addNextSectionUnique(Section target, boolean prepend) {
+    List<Section> list = getOrCreateNextSectionList();
+    for (int i = 0; i < list.size(); i++) {
+      if (list.get(i) == target) {
+        return;
+      }
+    }
+    if (prepend) {
+      list.add(0, target);
+    } else {
+      list.add(target);
+    }
   }
 
   public List<Section> getPrevSectionList() {
-    return PrevSectionList;
+    return prevSectionList == null ? Collections.emptyList() : prevSectionList;
+  }
+
+  public void addPrevSectionUnique(Section source) {
+    if (prevSectionList == null) {
+      prevSectionList = new ArrayList<>(2);
+    }
+    for (int i = 0; i < prevSectionList.size(); i++) {
+      if (prevSectionList.get(i) == source) {
+        return;
+      }
+    }
+    prevSectionList.add(source);
   }
 
   public void setIsFinal(boolean isFinal) {
@@ -143,96 +242,116 @@ public class Section {
     return isVisited;
   }
 
-  public Map<Integer, Double> getCalcResult() {
-    return calcResult;
+  public double getCachedShapeError(int patternSectionId) {
+    if (calcResult == null || patternSectionId < 0 || patternSectionId >= calcResult.length) {
+      return Double.NaN;
+    }
+    return calcResult[patternSectionId];
+  }
+
+  public void cacheShapeError(int patternSectionId, double value) {
+    if (patternSectionId < 0) {
+      return;
+    }
+    if (calcResult == null) {
+      int size = Math.max(patternSectionId + 1, 8);
+      calcResult = new double[size];
+      Arrays.fill(calcResult, Double.NaN);
+    } else if (patternSectionId >= calcResult.length) {
+      int oldLen = calcResult.length;
+      int newLen = Math.max(patternSectionId + 1, oldLen << 1);
+      calcResult = Arrays.copyOf(calcResult, newLen);
+      Arrays.fill(calcResult, oldLen, newLen, Double.NaN);
+    }
+    calcResult[patternSectionId] = value;
   }
 
   public Section copy() {
-    Section section = new Section(this.sign);
-    for (Point point : this.points) {
-      section.addPoint(new Point(point.x, point.y));
+    Section section = new Section(this.sign, this.pointCount);
+    if (this.pointCount > 0) {
+      System.arraycopy(this.xs, 0, section.xs, 0, this.pointCount);
+      System.arraycopy(this.ys, 0, section.ys, 0, this.pointCount);
+      System.arraycopy(this.indices, 0, section.indices, 0, this.pointCount);
+      section.pointCount = this.pointCount;
+      section.maxHeight = this.maxHeight;
+      section.maxHeightIndex = this.maxHeightIndex;
+      section.minHeight = this.minHeight;
+      section.minHeightIndex = this.minHeightIndex;
+      section.maxWidth = this.maxWidth;
+      section.minWidth = this.minWidth;
     }
-    section.MaxHeight = this.MaxHeight;
-    section.MinHeight = this.MinHeight;
-    section.MaxWidth = this.MaxWidth;
-    section.MinWidth = this.MinWidth;
     return section;
   }
 
-  // address while reading data from database, only have sign, points , height, width
+  public boolean canConcatFlat(Section other, double smoothValue) {
+    double combinedMax = Math.max(this.maxHeight, other.maxHeight);
+    double combinedMin = Math.min(this.minHeight, other.minHeight);
+    return (combinedMax - combinedMin) <= smoothValue;
+  }
+
+  // address while reading data from database, only have sign, points, height, width
   public List<Section> concat(Section section, double smoothValue) {
+    List<Section> concatResult = new ArrayList<>(3);
 
-    List<Section> concatResult = new ArrayList<>();
-
-    double maxHeight = Math.max(this.MaxHeight, section.getMaxHeight());
-    double minHeight = Math.min(this.MinHeight, section.getMinHeight());
-    double bound = maxHeight - minHeight;
-    if (bound <= smoothValue) {
-      for (int i = 1; i < section.getPoints().size(); i++) {
-        this.addPoint(section.getPoints().get(i));
-      }
+    double combinedMax = Math.max(this.maxHeight, section.maxHeight);
+    double combinedMin = Math.min(this.minHeight, section.minHeight);
+    if ((combinedMax - combinedMin) <= smoothValue) {
+      combine(section);
       concatResult.add(this);
+      return concatResult;
+    }
+
+    int indexFirst;
+    int indexSecond;
+    double midSign;
+    // if combinedMax > this.maxHeight, the second one is higher than the first one -> up state
+    if (combinedMax > this.maxHeight) {
+      midSign = 1;
+      indexFirst = this.minHeightIndex;
+      indexSecond = section.maxHeightIndex;
     } else {
-      Section firstSection = new Section(this.sign);
-      Section midSection;
-      Section secondSection = new Section(section.getSign());
-      int indexFirst;
-      int indexSecond;
+      midSign = -1;
+      indexFirst = this.maxHeightIndex;
+      indexSecond = section.minHeightIndex;
+    }
 
-      // if maxHeight > this.MaxHeight, claim that the second one is higher than the first one, so
-      // it is up state
-      if (maxHeight > this.MaxHeight) {
-        // find the lower point which has the max x-axis in the first one, and the higher point
-        // which has a min x-axis in the second one
-        // first one only save the first point to the minHeightIndex
-        // mid one start from minHeightIndex to the end of the first one, and the first one to the
-        // maxHeightIndex in the second section
-        // second one only save the maxHeightIndex to the end
-        midSection = new Section(1);
-        indexFirst = this.MinHeightIndex;
-        indexSecond = section.getMaxHeightIndex();
-      }
-      // if not, and the bound is bigger claim the minHeight is lower than the first one, so it is
-      // down state
-      else {
-        // find the higher point which has the max x-axis in the first one, and the lower point
-        // which has a min x-axis in the second one
-        // first one only save the first point to the maxHeightIndex
-        // start from maxHeightIndex to the end of the first one, and the first one to the
-        // minHeightIndex in the second section
-        // second one only save the minHeightIndex to the end
-        midSection = new Section(-1);
-        indexFirst = this.MaxHeightIndex;
-        indexSecond = section.getMinHeightIndex();
-      }
+    Section firstSection = new Section(this.sign, indexFirst + 1);
+    for (int i = 0; i <= indexFirst; i++) {
+      firstSection.addPoint(this.xs[i], this.ys[i], this.indices[i]);
+    }
 
-      for (int i = 0; i <= indexFirst; i++) {
-        firstSection.addPoint(this.points.get(i));
-      }
-      for (int i = indexFirst; i < this.points.size(); i++) {
-        midSection.addPoint(this.points.get(i));
-      }
-      for (int i = 1; i <= indexSecond; i++) {
-        midSection.addPoint(section.getPoints().get(i));
-      }
-      for (int i = indexSecond; i < section.getPoints().size(); i++) {
-        secondSection.addPoint(section.getPoints().get(i));
-      }
-      if (!firstSection.getPoints().isEmpty()) {
-        concatResult.add(firstSection);
-      }
-      concatResult.add(midSection);
-      if (!secondSection.getPoints().isEmpty()) {
-        concatResult.add(secondSection);
-      }
+    int midSize = (this.pointCount - indexFirst) + Math.max(0, indexSecond);
+    Section midSection = new Section(midSign, midSize);
+    for (int i = indexFirst; i < this.pointCount; i++) {
+      midSection.addPoint(this.xs[i], this.ys[i], this.indices[i]);
+    }
+    for (int i = 1; i <= indexSecond; i++) {
+      midSection.addPoint(section.xs[i], section.ys[i], section.indices[i]);
+    }
+
+    Section secondSection = new Section(section.sign, section.pointCount - indexSecond);
+    for (int i = indexSecond; i < section.pointCount; i++) {
+      secondSection.addPoint(section.xs[i], section.ys[i], section.indices[i]);
+    }
+
+    if (firstSection.pointCount > 0) {
+      concatResult.add(firstSection);
+    }
+    concatResult.add(midSection);
+    if (secondSection.pointCount > 0) {
+      concatResult.add(secondSection);
     }
     return concatResult;
   }
 
-  // address while reading data from database, only have sign, points , height, width
+  // address while reading data from database, only have sign, points, height, width
   public void combine(Section section) {
-    for (int i = 1; i < section.getPoints().size(); i++) {
-      this.addPoint(section.getPoints().get(i));
+    if (section.pointCount <= 1) {
+      return;
+    }
+    ensureCapacity(this.pointCount + section.pointCount - 1);
+    for (int i = 1; i < section.pointCount; i++) {
+      addPoint(section.xs[i], section.ys[i], section.indices[i]);
     }
   }
 }

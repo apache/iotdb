@@ -5525,6 +5525,9 @@ public final class DataNodeQueryMessages {
   public static final String EXCEPTION_ORDER_BY_IN_SUBQUERY_MAY_HAVE_NO_EFFECT_8A480B62 =
       "子查询中的 ORDER BY 可能不生效";
 
+  public static final String EXCEPTION_TZ_CLAUSES_OF_SUBQUERIES_ARE_INCONSISTENT_ARG_11B52902 =
+      "子查询的 TZ() 子句不一致：%s";
+
   public static final String EXCEPTION_WHERE_CLAUSE_6F66E904 = "WHERE 子句";
 
   public static final String EXCEPTION_GROUP_BY_CLAUSE_25F779A7 = "GROUP BY 子句";
