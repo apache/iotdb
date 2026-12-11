@@ -294,8 +294,7 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
       final long totalTimeNanos = parseEndTimeNano - parseStartTimeNano;
       final String taskID = pipeName + "_" + creationTime;
       final String parserType = getParserType().getMetricTag();
-      final long bytesRead =
-          tsFileInput == null ? tsFileBytes : Math.max(0L, tsFileInput.getBytesRead());
+      final long bytesRead = Math.max(0L, getTsFileBytesRead());
       PipeTsFileToTabletsMetrics.getInstance()
           .recordTsFileToTabletTime(taskID, totalTimeNanos, parserType);
       PipeTsFileToTabletsMetrics.getInstance()

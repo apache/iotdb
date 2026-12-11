@@ -46,6 +46,7 @@ import org.apache.tsfile.write.schema.MeasurementSchema;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -108,6 +109,12 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     this.allocatedBlockForTablet = Objects.requireNonNull(allocatedBlockForTablet);
     this.modifications = modifications;
     this.chunkMetadataList = reader.getAlignedChunkMetadata(deviceId, false);
+    chunkMetadataList.sort(
+        Comparator.comparingLong(
+            metadata ->
+                metadata == null || metadata.getTimeChunkMetadata() == null
+                    ? Long.MAX_VALUE
+                    : metadata.getTimeChunkMetadata().getOffsetOfChunkHeader()));
   }
 
   @Override

@@ -45,6 +45,7 @@ import org.apache.tsfile.write.schema.MeasurementSchema;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -52,9 +53,12 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 
 /**
- * Reads a non-aligned device series by series. Each series is emitted as its own single-column
- * tablet; because non-aligned series have independent timestamp columns, no device-wide timestamp
- * union is needed for Pipe insertion.
+ * Reads a non-aligned device series by series in the physical chunk order of the TsFile.
+ *
+ * <p>Every selected series is emitted as its own single-column tablet; no device-wide timestamp
+ * union is built. Sorting the selected chunks by their file offset makes the reads sequential and
+ * lets unselected series be skipped without random `readMemChunk` calls, which is the behavior the
+ * scan parser already has.
  */
 final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, AutoCloseable {
 
@@ -72,12 +76,12 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
   private final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modificationMap;
   private final TsFileSequenceReader fileReader;
 
-  private int measurementIndex;
-  private int chunkIndex;
-  private List<ChunkMetadata> currentChunks = Collections.emptyList();
+  private final List<ChunkEntry> entries = new ArrayList<>();
+  private int entryIndex;
   private SeriesChunkDirectTabletReader currentReader;
   private IMeasurementSchema currentSchema;
   private TSDataType currentDataType;
+  private boolean initialized;
   private boolean closed;
 
   DirectNonalignedQueryTabletIterator(
@@ -119,6 +123,7 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
       return false;
     }
     try {
+      initialize();
       while (true) {
         if (currentReader != null) {
           if (currentReader.hasCurrentRow()) {
@@ -129,7 +134,7 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
           }
           closeCurrentReader();
         }
-        if (!advanceChunk()) {
+        if (!openNextChunk()) {
           closed = true;
           return false;
         }
@@ -168,46 +173,55 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
     }
   }
 
-  private boolean advanceChunk() throws IOException {
-    while (true) {
-      if (chunkIndex < currentChunks.size()) {
-        final ChunkMetadata chunkMetadata = currentChunks.get(chunkIndex++);
-        if (chunkMetadata == null
-            || chunkMetadata.getEndTime() < startTime
-            || chunkMetadata.getStartTime() > endTime) {
-          continue;
+  private void initialize() throws IOException {
+    if (initialized) {
+      return;
+    }
+    initialized = true;
+    final boolean hasMods = modificationMap != null && !modificationMap.isEmpty();
+    // Walk the device metadata once and pick the selected measurements out of it, instead of
+    // issuing one metadata query per measurement.
+    final Map<String, List<ChunkMetadata>> deviceChunks =
+        fileReader.readChunkMetadataInDevice(deviceId);
+    for (int field = 0; field < measurements.size(); ++field) {
+      final String measurement = measurements.get(field);
+      final ModsOperationUtil.ModsInfo modsInfo =
+          hasMods
+              ? ModsOperationUtil.initializeMeasurementMods(
+                      deviceId, Collections.singletonList(measurement), modificationMap, false)
+                  .get(0)
+              : null;
+      for (final ChunkMetadata chunkMetadata :
+          deviceChunks.getOrDefault(measurement, Collections.emptyList())) {
+        if (chunkMetadata != null
+            && chunkMetadata.getEndTime() >= startTime
+            && chunkMetadata.getStartTime() <= endTime) {
+          entries.add(
+              new ChunkEntry(
+                  measurement,
+                  schemas.get(field),
+                  dataTypes.get(field),
+                  chunkMetadata,
+                  hasMods,
+                  modsInfo));
         }
-        final boolean hasMods = modificationMap != null && !modificationMap.isEmpty();
-        final ModsOperationUtil.ModsInfo modsInfo =
-            hasMods
-                ? ModsOperationUtil.initializeMeasurementMods(
-                        deviceId,
-                        Collections.singletonList(measurements.get(measurementIndex)),
-                        modificationMap,
-                        false)
-                    .get(0)
-                : null;
-        final Chunk chunk = fileReader.readMemChunk(chunkMetadata);
-        currentReader =
-            new SeriesChunkDirectTabletReader(
-                chunk, currentDataType, startTime, endTime, hasMods, modsInfo, false);
-        return true;
-      }
-
-      closeCurrentReader();
-      if (measurementIndex >= measurements.size()) {
-        return false;
-      }
-      currentSchema = schemas.get(measurementIndex);
-      currentDataType = dataTypes.get(measurementIndex);
-      currentChunks =
-          fileReader.getChunkMetadataList(deviceId, measurements.get(measurementIndex), false);
-      chunkIndex = 0;
-      ++measurementIndex;
-      if (currentChunks.isEmpty()) {
-        continue;
       }
     }
+    entries.sort(Comparator.comparingLong(entry -> entry.metadata.getOffsetOfChunkHeader()));
+  }
+
+  private boolean openNextChunk() throws IOException {
+    if (entryIndex >= entries.size()) {
+      return false;
+    }
+    final ChunkEntry entry = entries.get(entryIndex++);
+    currentSchema = entry.schema;
+    currentDataType = entry.dataType;
+    final Chunk chunk = fileReader.readMemChunk(entry.metadata);
+    currentReader =
+        new SeriesChunkDirectTabletReader(
+            chunk, entry.dataType, startTime, endTime, entry.hasMods, entry.modsInfo, false);
+    return true;
   }
 
   private void closeCurrentReader() {
@@ -221,5 +235,29 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
   public void close() {
     closed = true;
     closeCurrentReader();
+  }
+
+  private static final class ChunkEntry {
+    private final String measurement;
+    private final IMeasurementSchema schema;
+    private final TSDataType dataType;
+    private final ChunkMetadata metadata;
+    private final boolean hasMods;
+    private final ModsOperationUtil.ModsInfo modsInfo;
+
+    private ChunkEntry(
+        final String measurement,
+        final IMeasurementSchema schema,
+        final TSDataType dataType,
+        final ChunkMetadata metadata,
+        final boolean hasMods,
+        final ModsOperationUtil.ModsInfo modsInfo) {
+      this.measurement = measurement;
+      this.schema = schema;
+      this.dataType = dataType;
+      this.metadata = metadata;
+      this.hasMods = hasMods;
+      this.modsInfo = modsInfo;
+    }
   }
 }

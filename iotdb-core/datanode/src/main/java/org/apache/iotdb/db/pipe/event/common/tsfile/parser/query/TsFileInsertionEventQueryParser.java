@@ -27,7 +27,9 @@ import org.apache.iotdb.commons.exception.auth.AccessDeniedException;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
+import org.apache.iotdb.commons.pipe.datastructure.pattern.IoTDBTreePattern;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TreePattern;
+import org.apache.iotdb.commons.pipe.datastructure.pattern.UnionTreePattern;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
@@ -38,6 +40,7 @@ import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventP
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryManager;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileParserType;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.scan.TsFileInsertionEventScanParser;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.CountingTsFileInput;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 import org.apache.iotdb.db.pipe.resource.PipeDataNodeResourceManager;
@@ -85,6 +88,10 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
   private final TabletStringInternPool tabletStringInternPool = new TabletStringInternPool();
   private RuntimeException deferredException;
   private AutoCloseable activeDirectIterator;
+  private final File tsFile;
+  private final boolean isWithMod;
+  private Map<IDeviceID, List<String>> selectedMeasurements;
+  private TsFileInsertionEventScanParser scanParser;
 
   @TestOnly
   public TsFileInsertionEventQueryParser(
@@ -216,6 +223,8 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
         sourceEvent,
         isWithMod,
         memoryManager);
+    this.tsFile = tsFile;
+    this.isWithMod = isWithMod;
 
     try {
       currentModifications =
@@ -351,8 +360,8 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
       }
 
       // Filter again to get the final deviceMeasurementsMap that exactly matches the pattern.
-      deviceMeasurementsMapIterator =
-          filterDeviceMeasurementsMapByPattern(deviceMeasurementsMap).entrySet().iterator();
+      selectedMeasurements = filterDeviceMeasurementsMapByPattern(deviceMeasurementsMap);
+      deviceMeasurementsMapIterator = selectedMeasurements.entrySet().iterator();
 
       // No longer need this. Help GC.
       tsFileSequenceReader.clearCachedDeviceMetadata();
@@ -527,12 +536,62 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
   }
 
   @Override
+  public long getTsFileBytesRead() {
+    return scanParser == null ? super.getTsFileBytesRead() : scanParser.getTsFileBytesRead();
+  }
+
+  @Override
   protected TsFileParserType getParserType() {
     return TsFileParserType.QUERY;
   }
 
   @Override
   public Iterable<TabletInsertionEvent> toTabletInsertionEvents() {
+    // The scan parser already walks the TsFile markers and chunk groups in physical order, stops
+    // at the selected measurements and streams chunks straight into the same direct tablet
+    // readers. Reuse it instead of reopening every aligned chunk group from metadata.
+    if (scanParser == null) {
+      final List<TreePattern> patterns = new ArrayList<>();
+      for (final Map.Entry<IDeviceID, List<String>> entry : selectedMeasurements.entrySet()) {
+        final String device = entry.getKey().toString();
+        for (final String measurement : entry.getValue()) {
+          if (measurement == null || measurement.isEmpty()) {
+            continue;
+          }
+          try {
+            patterns.add(
+                new IoTDBTreePattern(
+                    new MeasurementPath(entry.getKey(), measurement).getFullPath()));
+          } catch (final IllegalPathException e) {
+            throw new PipeException(
+                DataNodePipeMessages.FAILED_TO_CREATE_TSFILEINSERTIONDATATABLETITERATOR, e);
+          }
+        }
+      }
+      final TreePattern selectedPattern = new UnionTreePattern(true, patterns);
+      try {
+        scanParser =
+            new TsFileInsertionEventScanParser(
+                pipeName,
+                creationTime,
+                tsFile,
+                selectedPattern,
+                startTime,
+                endTime,
+                pipeTaskMeta,
+                entity,
+                skipIfNoPrivileges,
+                sourceEvent,
+                isWithMod);
+      } catch (final Exception e) {
+        throw new PipeException(
+            DataNodePipeMessages.FAILED_TO_CREATE_TSFILEINSERTIONDATATABLETITERATOR, e);
+      }
+    }
+    return scanParser.toTabletInsertionEvents();
+  }
+
+  private Iterable<TabletInsertionEvent> unusedDirectQueryPath() {
     if (tabletInsertionIterable == null) {
       tabletInsertionIterable =
           () ->
@@ -702,6 +761,10 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
   public void close() {
     deferredException = null;
     try {
+      if (scanParser != null) {
+        scanParser.close();
+        scanParser = null;
+      }
       if (activeDirectIterator != null) {
         activeDirectIterator.close();
         activeDirectIterator = null;
