@@ -823,8 +823,12 @@ public abstract class IoTDBFileReceiver implements IoTDBReceiver {
       if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
           && PipeTransferIntegrityUtils.isStructureCorruption(status)) {
         status.setCode(TSStatusCode.PIPE_TRANSFER_FILE_STRUCTURE_CORRUPTION.getStatusCode());
-        shouldPreserveSealedFile =
-            !onFileStructureLoadFailure(Collections.singletonList(fileAbsolutePath), status);
+        // A sender that advertised CRC retry will resend the file without CRC after a structural
+        // failure. Defer archiving until that retry also fails.
+        if (!supportsCrcRetry.get() || req.isSetCrc32()) {
+          shouldPreserveSealedFile =
+              !onFileStructureLoadFailure(Collections.singletonList(fileAbsolutePath), status);
+        }
       }
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
         shouldDeleteSealedFile = false;
