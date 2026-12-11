@@ -80,6 +80,12 @@ public class PipeSinkSubtaskManager {
     boolean realTimeFirst = false;
     final String attributeSortedString =
         generateAttributeSortedString(pipeSinkParameters, environment.getRegionId());
+    final String attributeDisplayStringWithPrefix =
+        generateAttributeDisplayString(pipeSinkParameters, environment.getRegionId());
+    final Integer metricRegionId =
+        isDataRegionSink && PipeSinkConstant.isSerializeByRegionEnabled(pipeSinkParameters)
+            ? environment.getRegionId()
+            : null;
     if (isDataRegionSink) {
       realTimeFirst =
           pipeSinkParameters.getBooleanOrDefault(
@@ -152,6 +158,9 @@ public class PipeSinkSubtaskManager {
                 taskID,
                 environment.getCreationTime(),
                 attributeSortedString,
+                attributeDisplayStringWithPrefix,
+                PipeSinkSubtask.SINK_METRIC_NAME,
+                metricRegionId,
                 connectorIndex,
                 pendingQueue,
                 pipeConnector,
@@ -162,8 +171,8 @@ public class PipeSinkSubtaskManager {
       }
 
       LOGGER.info(
-          "Pipe connector subtasks with attributes {} is bounded with connectorExecutor {} and callbackExecutor {}.",
-          attributeSortedString,
+          "Pipe sink subtasks of type {} are bounded with sinkExecutor {} and callbackExecutor {}.",
+          PipeSinkSubtask.SINK_METRIC_NAME,
           executor.getWorkingThreadName(),
           executor.getCallbackThreadName());
       pipeSinkSubtaskKey2SubtaskLifeCycleMap.put(pipeSinkSubtaskKey, pipeSinkSubtaskLifeCycleList);
@@ -281,7 +290,7 @@ public class PipeSinkSubtaskManager {
         new PipeSinkSubtaskKey(pipeName, creationTime, attributeSortedString);
     if (!pipeSinkSubtaskKey2SubtaskLifeCycleMap.containsKey(pipeSinkSubtaskKey)) {
       throw new PipeException(
-          "Failed to get PendingQueue. No such subtask: " + attributeSortedString);
+          "Failed to get PendingQueue. No such subtask: " + PipeSinkSubtask.SINK_METRIC_NAME);
     }
 
     return pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey).get(0).getPendingQueue();
@@ -298,7 +307,7 @@ public class PipeSinkSubtaskManager {
         getUniquePipeSinkSubtaskKey(attributeSortedString);
     if (pipeSinkSubtaskKey == null) {
       throw new PipeException(
-          "Failed to get PendingQueue. No such subtask: " + attributeSortedString);
+          "Failed to get PendingQueue. No such subtask: " + PipeSinkSubtask.SINK_METRIC_NAME);
     }
 
     // All subtasks share the same pending queue
@@ -381,9 +390,28 @@ public class PipeSinkSubtaskManager {
     return sortedStringSourceMap.toString();
   }
 
+  static String generateAttributeDisplayString(final PipeParameters pipeConnectorParameters) {
+    final TreeMap<String, String> filteredAttributes =
+        new TreeMap<>(pipeConnectorParameters.getAttribute());
+    filteredAttributes.remove(SystemConstant.RESTART_OR_NEWLY_ADDED_KEY);
+    filteredAttributes.keySet().removeIf(PipeParameters.ValueHider::isHiddenKey);
+    return filteredAttributes.toString();
+  }
+
+  private static String generateAttributeDisplayString(
+      final PipeParameters pipeConnectorParameters, final int regionId) {
+    final String attributeDisplayString = generateAttributeDisplayString(pipeConnectorParameters);
+    if (!isDataRegionSink(regionId)) {
+      return "schema_" + attributeDisplayString;
+    }
+    return PipeSinkConstant.isSerializeByRegionEnabled(pipeConnectorParameters)
+        ? "data_region_" + regionId + "_" + attributeDisplayString
+        : "data_" + attributeDisplayString;
+  }
+
   private void throwNoSuchSubtaskException(final PipeSinkSubtaskKey pipeSinkSubtaskKey) {
     throw new PipeException(
-        FAILED_TO_DEREGISTER_EXCEPTION_MESSAGE + pipeSinkSubtaskKey.attributeSortedString);
+        FAILED_TO_DEREGISTER_EXCEPTION_MESSAGE + PipeSinkSubtask.SINK_METRIC_NAME);
   }
 
   private PipeSinkSubtaskKey getUniquePipeSinkSubtaskKey(final String attributeSortedString) {

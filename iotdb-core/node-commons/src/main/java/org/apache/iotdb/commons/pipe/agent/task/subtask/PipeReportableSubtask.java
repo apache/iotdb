@@ -113,7 +113,7 @@ public abstract class PipeReportableSubtask extends PipeSubtask {
     if (retryCount.get() == 0) {
       LOGGER.warn(
           "Failed to execute subtask {} (creation time: {}, simple class: {}), because of {}. Will retry for {} times.",
-          taskID,
+          getDisplayTaskID(),
           creationTime,
           this.getClass().getSimpleName(),
           throwable.getMessage(),
@@ -127,7 +127,7 @@ public abstract class PipeReportableSubtask extends PipeSubtask {
           LOGGER::warn,
           throwable,
           "Retry executing subtask {} (creation time: {}, simple class: {}), retry count [{}/{}], last exception: {}",
-          taskID,
+          getDisplayTaskID(),
           creationTime,
           this.getClass().getSimpleName(),
           retryCount.get(),
@@ -138,7 +138,7 @@ public abstract class PipeReportableSubtask extends PipeSubtask {
       } catch (final InterruptedException e) {
         LOGGER.warn(
             "Interrupted when retrying to execute subtask {} (creation time: {}, simple class: {})",
-            taskID,
+            getDisplayTaskID(),
             creationTime,
             this.getClass().getSimpleName(),
             e);
@@ -151,7 +151,7 @@ public abstract class PipeReportableSubtask extends PipeSubtask {
           String.format(
               "Failed to execute subtask %s (creation time: %s, simple class: %s), "
                   + "retry count exceeds the max retry times %d, last exception: %s, root cause: %s",
-              taskID,
+              getDisplayTaskID(),
               creationTime,
               this.getClass().getSimpleName(),
               retryCount.get() - 1,
@@ -168,7 +168,7 @@ public abstract class PipeReportableSubtask extends PipeSubtask {
               + "Stopping current pipe subtask {} (creation time: {}, simple class: {}) locally... "
               + "Status shown when query the pipe will be 'STOPPED'. "
               + "Please restart the task by executing 'START PIPE' manually if needed.",
-          taskID,
+          getDisplayTaskID(),
           creationTime,
           this.getClass().getSimpleName(),
           throwable);
@@ -184,7 +184,7 @@ public abstract class PipeReportableSubtask extends PipeSubtask {
       LOGGER.warn(
           "Failed to execute subtask {} (creation time: {}, simple class: {}), "
               + "because of {}. Will retry forever.",
-          taskID,
+          getDisplayTaskID(),
           creationTime,
           this.getClass().getSimpleName(),
           throwable.getMessage(),
@@ -195,7 +195,7 @@ public abstract class PipeReportableSubtask extends PipeSubtask {
     PipeLogger.log(
         LOGGER::warn,
         "Retry executing subtask {} (creation time: {}, simple class: {}), retry count {}, last exception: {}",
-        taskID,
+        getDisplayTaskID(),
         creationTime,
         this.getClass().getSimpleName(),
         retryCount.get(),
@@ -206,7 +206,7 @@ public abstract class PipeReportableSubtask extends PipeSubtask {
     } catch (final InterruptedException e) {
       LOGGER.warn(
           "Interrupted when retrying to execute subtask {} (creation time: {}, simple class: {})",
-          taskID,
+          getDisplayTaskID(),
           creationTime,
           this.getClass().getSimpleName());
       Thread.currentThread().interrupt();

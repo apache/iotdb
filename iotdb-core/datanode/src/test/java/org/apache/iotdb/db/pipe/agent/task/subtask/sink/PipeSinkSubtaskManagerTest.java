@@ -26,6 +26,8 @@ import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.pipe.config.plugin.env.PipeTaskSinkRuntimeEnvironment;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.agent.task.execution.PipeSinkSubtaskExecutor;
+import org.apache.iotdb.db.pipe.metric.schema.PipeSchemaRegionSinkMetrics;
+import org.apache.iotdb.db.pipe.metric.sink.PipeDataRegionSinkMetrics;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.pipe.api.event.Event;
 import org.apache.iotdb.pipe.api.exception.PipeException;
@@ -33,6 +35,7 @@ import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.lang.reflect.Field;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -138,6 +141,87 @@ public class PipeSinkSubtaskManagerTest {
         "data_region_-1_{a=2, connector.serialize-by-region=true, z=1}",
         PipeSinkSubtaskManager.generateAttributeSortedString(
             new PipeParameters(new HashMap<>(attributes)), -1));
+  }
+
+  @Test
+  public void testGenerateAttributeDisplayStringHidesSensitiveAttributes() {
+    final Map<String, String> attributes = new HashMap<>();
+    attributes.put("sink.password", "plain-text-password");
+    attributes.put("connector.password", "plain-text-connector-password");
+    attributes.put("sink.token", "plain-text-token");
+    attributes.put("sink.ssl.key-store-pwd", "plain-text-key-store-password");
+    attributes.put("sink.user", "root");
+
+    final String displayString =
+        PipeSinkSubtaskManager.generateAttributeDisplayString(new PipeParameters(attributes));
+
+    Assert.assertFalse(displayString.contains("plain-text-password"));
+    Assert.assertFalse(displayString.contains("plain-text-connector-password"));
+    Assert.assertFalse(displayString.contains("plain-text-token"));
+    Assert.assertFalse(displayString.contains("plain-text-key-store-password"));
+    Assert.assertFalse(displayString.contains("sink.password"));
+    Assert.assertFalse(displayString.contains("connector.password"));
+    Assert.assertFalse(displayString.contains("sink.token"));
+    Assert.assertFalse(displayString.contains("sink.ssl.key-store-pwd"));
+    Assert.assertTrue(displayString.contains("sink.user=root"));
+  }
+
+  @Test
+  public void testRegisterUsesFixedSinkMetricName() throws Exception {
+    PipeDataNodeAgent.task();
+
+    final String pipeName = "metricLabelPipe" + System.nanoTime();
+    final long creationTime = System.nanoTime();
+    final int regionId = -1;
+    final Map<String, String> attributes = new HashMap<>();
+    attributes.put(
+        PipeSinkConstant.CONNECTOR_KEY, BuiltinPipePlugin.DO_NOTHING_CONNECTOR.getPipePluginName());
+    attributes.put(PipeSinkConstant.CONNECTOR_IOTDB_PARALLEL_TASKS_KEY, "1");
+    attributes.put(PipeSinkConstant.CONNECTOR_SERIALIZE_BY_REGION_KEY, Boolean.TRUE.toString());
+    attributes.put("sink.password", "synthetic-password-marker");
+    final PipeParameters parameters = new PipeParameters(attributes);
+    final PipeTaskSinkRuntimeEnvironment environment =
+        new PipeTaskSinkRuntimeEnvironment(pipeName, creationTime, regionId);
+    final PipeSinkSubtaskManager manager = PipeSinkSubtaskManager.instance();
+    boolean registered = false;
+    String attributeSortedString = null;
+
+    try {
+      attributeSortedString =
+          manager.register(PipeSinkSubtaskExecutor::new, parameters, environment);
+      registered = true;
+
+      final boolean isSchemaSink = attributeSortedString.startsWith("schema_");
+      final Object metrics =
+          isSchemaSink
+              ? PipeSchemaRegionSinkMetrics.getInstance()
+              : PipeDataRegionSinkMetrics.getInstance();
+      final String subtaskMapName = "connectorMap";
+      final Field subtaskMapField = metrics.getClass().getDeclaredField(subtaskMapName);
+      subtaskMapField.setAccessible(true);
+      final PipeSinkSubtask subtask =
+          (PipeSinkSubtask)
+              ((Map<?, ?>) subtaskMapField.get(metrics)).get(environment.getSinkTaskId());
+
+      Assert.assertNotNull(subtask);
+      Assert.assertEquals(PipeSinkSubtask.SINK_METRIC_NAME, subtask.getMetricName());
+      Assert.assertEquals(Integer.valueOf(regionId), subtask.getMetricRegionId());
+      final String expectedDisplayString =
+          (PipeSinkConstant.isSerializeByRegionEnabled(parameters)
+                  ? "data_region_" + regionId + "_"
+                  : "data_")
+              + PipeSinkSubtaskManager.generateAttributeDisplayString(parameters);
+      Assert.assertEquals(expectedDisplayString, subtask.getAttributeDisplayString());
+      Assert.assertFalse(subtask.getAttributeDisplayString().contains("synthetic-password-marker"));
+      Assert.assertFalse(subtask.getAttributeDisplayString().contains("sink.password"));
+      Assert.assertFalse(subtask.getDisplayTaskID().contains("synthetic-password-marker"));
+      Assert.assertTrue(subtask.getDisplayTaskID().contains(pipeName));
+      Assert.assertTrue(subtask.getDisplayTaskID().contains("_region_" + regionId + "_"));
+    } finally {
+      if (registered) {
+        manager.deregister(pipeName, creationTime, regionId, attributeSortedString);
+      }
+    }
   }
 
   @Test

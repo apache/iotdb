@@ -39,10 +39,14 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.regex.Pattern;
 
 public abstract class PipeSubtaskExecutor {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeSubtaskExecutor.class);
+
+  private static final Pattern SENSITIVE_ATTRIBUTE_PATTERN =
+      Pattern.compile("(?i)(password|token|key-store-pwd|trust-store-pwd)=[^,}]*");
 
   private static final ExecutorService globalSubtaskCallbackListeningExecutor =
       IoTDBThreadPoolFactory.newSingleThreadExecutor(
@@ -104,7 +108,7 @@ public abstract class PipeSubtaskExecutor {
 
   public final synchronized void register(final PipeSubtask subtask) {
     if (registeredIdSubtaskMapper.containsKey(subtask.getTaskID())) {
-      LOGGER.warn("The subtask {} is already registered.", subtask.getTaskID());
+      LOGGER.warn("The subtask {} is already registered.", subtask.getDisplayTaskID());
       return;
     }
 
@@ -122,26 +126,26 @@ public abstract class PipeSubtaskExecutor {
 
   public final synchronized void start(final String subTaskID) {
     if (!registeredIdSubtaskMapper.containsKey(subTaskID)) {
-      LOGGER.warn("The subtask {} is not registered.", subTaskID);
+      LOGGER.warn("The subtask {} is not registered.", getSafeSubtaskStr(subTaskID));
       return;
     }
 
     final PipeSubtask subtask = registeredIdSubtaskMapper.get(subTaskID);
     if (subtask.isSubmittingSelf()) {
       if (LOGGER.isDebugEnabled()) {
-        LOGGER.debug("The subtask {} is already running.", subTaskID);
+        LOGGER.debug("The subtask {} is already running.", subtask.getDisplayTaskID());
       }
     } else {
       subtask.allowSubmittingSelf();
       subtask.submitSelf();
       ++runningSubtaskNumber;
-      LOGGER.info("The subtask {} is started to submit self.", subTaskID);
+      LOGGER.info("The subtask {} is started to submit self.", subtask.getDisplayTaskID());
     }
   }
 
   public final synchronized void stop(final String subTaskID) {
     if (!registeredIdSubtaskMapper.containsKey(subTaskID)) {
-      LOGGER.warn("The subtask {} is not registered.", subTaskID);
+      LOGGER.warn("The subtask {} is not registered.", getSafeSubtaskStr(subTaskID));
       return;
     }
 
@@ -158,11 +162,15 @@ public abstract class PipeSubtaskExecutor {
     if (subtask != null) {
       try {
         subtask.close();
-        LOGGER.info("The subtask {} is closed successfully.", subTaskID);
+        LOGGER.info("The subtask {} is closed successfully.", subtask.getDisplayTaskID());
       } catch (final Exception e) {
-        LOGGER.error("Failed to close the subtask {}.", subTaskID, e);
+        LOGGER.error("Failed to close the subtask {}.", subtask.getDisplayTaskID(), e);
       }
     }
+  }
+
+  private static String getSafeSubtaskStr(final String subTaskID) {
+    return SENSITIVE_ATTRIBUTE_PATTERN.matcher(subTaskID).replaceAll("$1=******");
   }
 
   @TestOnly
