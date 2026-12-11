@@ -103,19 +103,15 @@ public class ModsOperationUtil {
     }
 
     // Different logic for tree model and table model
-    if (isTableModel) {
-      // For table model: check if any modification affects the device and covers the time range
-      return mods.stream()
-          .anyMatch(
-              modification ->
-                  modification.getTimeRange().contains(startTime, endTime)
-                      && modification.affects(deviceID)
-                      && modification.affects(measurementID));
-    } else {
-      // For tree model: check if any modification covers the time range
-      return mods.stream()
-          .anyMatch(modification -> modification.getTimeRange().contains(startTime, endTime));
+    final List<ModEntry> relevant = new ArrayList<>();
+    for (final ModEntry modification : mods) {
+      if (isTableModel
+          && (!modification.affects(deviceID) || !modification.affects(measurementID))) {
+        continue;
+      }
+      relevant.add(modification);
     }
+    return coversRange(relevant, startTime, endTime);
   }
 
   /**
@@ -329,10 +325,37 @@ public class ModsOperationUtil {
    * search of {@link ModsInfo} relies on it. Once filtered, every entry deletes the same cell, so
    * the predicate does not need to be compared.
    */
-  private static List<ModEntry> sortAndMergeByTime(final List<ModEntry> modifications) {
-    if (modifications.size() <= 1) {
-      return modifications;
+  private static boolean coversRange(
+      final List<ModEntry> modifications, final long startTime, final long endTime) {
+    if (modifications.isEmpty()) {
+      return false;
     }
+    final List<ModEntry> sorted = new ArrayList<>(modifications);
+    sorted.sort(Comparator.comparing(ModEntry::getTimeRange));
+    long covered = startTime;
+    for (final ModEntry modification : sorted) {
+      final long min = modification.getTimeRange().getMin();
+      final long max = modification.getTimeRange().getMax();
+      if (max < covered) {
+        continue;
+      }
+      if (min > covered) {
+        return false;
+      }
+      if (max >= endTime) {
+        return true;
+      }
+      covered = max + 1;
+    }
+    return false;
+  }
+
+  private static List<ModEntry> sortAndMergeByTime(final List<ModEntry> source) {
+    if (source.size() <= 1) {
+      return source;
+    }
+    // The list can come from a shared PatternTreeMap cache. Never sort it in place.
+    final List<ModEntry> modifications = new ArrayList<>(source);
     modifications.sort(Comparator.comparing(ModEntry::getTimeRange));
     final List<ModEntry> merged = new ArrayList<>(modifications.size());
     ModEntry current = modifications.get(0).clone();

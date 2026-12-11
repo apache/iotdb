@@ -141,7 +141,7 @@ final class RowRuns {
     if (count <= 1) {
       return;
     }
-    sortByStart(0, count - 1);
+    sortByStart(0, count - 1, 0);
     int write = 0;
     for (int i = 0; i < count; ++i) {
       if (write > 0 && start[i] <= end[write - 1]) {
@@ -244,8 +244,8 @@ final class RowRuns {
     count = write;
   }
 
-  private void sortByStart(final int left, final int right) {
-    if (right - left <= 16) {
+  private void sortByStart(final int left, final int right, final int depth) {
+    if (right - left <= 16 || depth >= 64) {
       for (int i = left + 1; i <= right; ++i) {
         final int runStart = start[i];
         final int runEnd = end[i];
@@ -282,10 +282,10 @@ final class RowRuns {
       }
     }
     if (left < j) {
-      sortByStart(left, j);
+      sortByStart(left, j, depth + 1);
     }
     if (i < right) {
-      sortByStart(i, right);
+      sortByStart(i, right, depth + 1);
     }
   }
 }

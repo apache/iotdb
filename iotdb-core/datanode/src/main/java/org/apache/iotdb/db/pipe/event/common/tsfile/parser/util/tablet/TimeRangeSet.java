@@ -190,7 +190,7 @@ final class TimeRangeSet {
     if (length <= 32) {
       insertionSort(mins, maxs, 0, length - 1);
     } else {
-      quickSort(mins, maxs, 0, length - 1);
+      quickSort(mins, maxs, 0, length - 1, 0);
     }
   }
 
@@ -211,8 +211,8 @@ final class TimeRangeSet {
   }
 
   private static void quickSort(
-      final long[] mins, final long[] maxs, final int left, final int right) {
-    if (right - left <= 16) {
+      final long[] mins, final long[] maxs, final int left, final int right, final int depth) {
+    if (right - left <= 16 || depth >= 64) {
       insertionSort(mins, maxs, left, right);
       return;
     }
@@ -238,10 +238,10 @@ final class TimeRangeSet {
       }
     }
     if (left < j) {
-      quickSort(mins, maxs, left, j);
+      quickSort(mins, maxs, left, j, depth + 1);
     }
     if (i < right) {
-      quickSort(mins, maxs, i, right);
+      quickSort(mins, maxs, i, right, depth + 1);
     }
   }
 }

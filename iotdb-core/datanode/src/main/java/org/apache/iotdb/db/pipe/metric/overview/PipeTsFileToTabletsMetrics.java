@@ -70,6 +70,12 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
   private final Map<String, Timer> pipeParseFailedTimeMap = new ConcurrentHashMap<>();
   private final Map<String, Gauge> pipeParseFailedThroughputMap = new ConcurrentHashMap<>();
   private final Map<String, Gauge> pipeParsePeakChunkMemoryMap = new ConcurrentHashMap<>();
+  private final Map<String, java.util.concurrent.atomic.AtomicLong> peakChunkHighWaterMap =
+      new ConcurrentHashMap<>();
+  private final Map<String, java.util.concurrent.atomic.AtomicLong> peakPageHighWaterMap =
+      new ConcurrentHashMap<>();
+  private final Map<String, java.util.concurrent.atomic.AtomicLong> peakTabletHighWaterMap =
+      new ConcurrentHashMap<>();
   private final Map<String, Gauge> pipeParsePeakPageMemoryMap = new ConcurrentHashMap<>();
   private final Map<String, Gauge> pipeParsePeakTabletMemoryMap = new ConcurrentHashMap<>();
   private final Map<String, Gauge> pipeParsePreallocatedMemoryMap = new ConcurrentHashMap<>();
@@ -588,6 +594,9 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
     pipeParseFailedTimeMap.remove(pipeID);
     pipeParseFailedThroughputMap.remove(pipeID);
     pipeParsePeakChunkMemoryMap.remove(pipeID);
+    peakChunkHighWaterMap.remove(pipeID);
+    peakPageHighWaterMap.remove(pipeID);
+    peakTabletHighWaterMap.remove(pipeID);
     pipeParsePeakPageMemoryMap.remove(pipeID);
     pipeParsePeakTabletMemoryMap.remove(pipeID);
     pipeParsePreallocatedMemoryMap.remove(pipeID);
@@ -902,9 +911,18 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
       LOGGER.info(DataNodePipeMessages.FAILED_TO_RECORD_PIPE_TSFILE_TO_TABLETS, taskID);
       return;
     }
-    chunkGauge.set(peakChunkMemory);
-    pageGauge.set(peakPageMemory);
-    tabletGauge.set(peakTabletMemory);
+    chunkGauge.set(
+        peakChunkHighWaterMap
+            .computeIfAbsent(taskID, ignored -> new java.util.concurrent.atomic.AtomicLong())
+            .accumulateAndGet(peakChunkMemory, Math::max));
+    pageGauge.set(
+        peakPageHighWaterMap
+            .computeIfAbsent(taskID, ignored -> new java.util.concurrent.atomic.AtomicLong())
+            .accumulateAndGet(peakPageMemory, Math::max));
+    tabletGauge.set(
+        peakTabletHighWaterMap
+            .computeIfAbsent(taskID, ignored -> new java.util.concurrent.atomic.AtomicLong())
+            .accumulateAndGet(peakTabletMemory, Math::max));
     preallocatedGauge.set(preallocatedMemory);
   }
 
