@@ -130,6 +130,8 @@ public final class ManagerMessages {
       "Failed in the read/write API executing the consensus layer due to: ";
   public static final String FAILED_TO_ACQUIRE_LOCK_WHEN_PARSEHEARTBEAT_FROM_NODE_ID =
       "Failed to acquire lock when parseHeartbeat from node (id={}).";
+  public static final String LOG_FAILED_TO_PARSE_SHUTDOWN_PROGRESS_HEARTBEAT_FROM_DATANODE_ARG_3E30F09E =
+      "Failed to parse shutdown progress heartbeat from DataNode {}.";
   public static final String FAILED_TO_ACQUIRE_PIPE_LOCK_FOR_AUTO_RESTART_PIPE_TASK =
       "Failed to acquire pipe lock for auto restart pipe task.";
   public static final String FAILED_TO_ACQUIRE_PIPE_LOCK_FOR_HANDLING_SUCCESSFUL_RESTART =
