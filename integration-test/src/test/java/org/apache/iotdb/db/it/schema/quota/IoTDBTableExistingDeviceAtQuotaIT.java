@@ -72,7 +72,7 @@ public class IoTDBTableExistingDeviceAtQuotaIT {
           TSStatusCode.SCHEMA_QUOTA_EXCEEDED.getStatusCode(),
           quotaExceeded.getStatusCode());
 
-      session.executeNonQueryStatement("CLEAR CACHE");
+      session.executeNonQueryStatement("CLEAR ATTRIBUTE CACHE");
       session.executeNonQueryStatement("INSERT INTO t(time,device,value) VALUES(2,'d0',2)");
       try (SessionDataSet result =
           session.executeQueryStatement("SELECT count(value) FROM t WHERE device='d0'")) {

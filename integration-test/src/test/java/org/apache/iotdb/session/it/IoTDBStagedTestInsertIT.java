@@ -250,7 +250,7 @@ public class IoTDBStagedTestInsertIT {
       session.executeNonQueryStatement("USE staged_table_no_attribute");
       session.executeNonQueryStatement("CREATE TABLE t(id STRING TAG, v INT64 FIELD)");
       session.executeNonQueryStatement("INSERT INTO t(time,id,v) VALUES(1,'d',1)");
-      session.executeNonQueryStatement("CLEAR CACHE");
+      session.executeNonQueryStatement("CLEAR ATTRIBUTE CACHE");
 
       Tablet tablet =
           new Tablet(

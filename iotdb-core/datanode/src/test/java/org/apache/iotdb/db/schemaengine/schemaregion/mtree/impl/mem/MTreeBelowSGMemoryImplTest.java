@@ -302,6 +302,30 @@ public class MTreeBelowSGMemoryImplTest {
     assertPathNotExist(mtree, new PartialPath("root.sg.t"));
   }
 
+  // A no-attribute write must distinguish creating a device from revisiting an existing device so
+  // the schema region can avoid persisting a no-op update.
+  @Test
+  public void testCreateOrUpdateTableDeviceReportsCreationStatus() throws Exception {
+    final MTreeBelowSGMemoryImpl mtree = newMTree();
+    final AtomicInteger pointerAcquisitions = new AtomicInteger();
+    final AtomicInteger attributeUpdates = new AtomicInteger();
+
+    Assert.assertTrue(
+        mtree.createOrUpdateTableDevice(
+            "t",
+            new String[] {"d"},
+            pointerAcquisitions::incrementAndGet,
+            ignored -> attributeUpdates.incrementAndGet()));
+    Assert.assertFalse(
+        mtree.createOrUpdateTableDevice(
+            "t",
+            new String[] {"d"},
+            pointerAcquisitions::incrementAndGet,
+            ignored -> attributeUpdates.incrementAndGet()));
+    Assert.assertEquals(1, pointerAcquisitions.get());
+    Assert.assertEquals(1, attributeUpdates.get());
+  }
+
   @Test
   public void testDeleteTableDeviceWithLiteralAsterisks() throws Exception {
     final MemSchemaRegionStatistics statistics = newRegionStatistics();
