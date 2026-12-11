@@ -754,6 +754,9 @@ public abstract class PipePattern {
       }
 
       final String currentSegment = pathNodes[index];
+      if (IoTDBConstant.MULTI_LEVEL_PATH_WILDCARD.equals(currentSegment)) {
+        return false;
+      }
 
       final TrieNode child = node.children.get(currentSegment);
       if (child != null && checkCoverage(child, pathNodes, index + 1)) {
