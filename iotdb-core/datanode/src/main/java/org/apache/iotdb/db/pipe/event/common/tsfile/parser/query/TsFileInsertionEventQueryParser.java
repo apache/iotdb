@@ -903,6 +903,7 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
       LOGGER.warn(DataNodePipeMessages.FAILED_TO_CLOSE_TSFILEREADER, e);
     }
     super.close();
+    releaseMetadataPhaseResources();
 
     if (allocatedMemoryBlock != null) {
       allocatedMemoryBlock.close();
