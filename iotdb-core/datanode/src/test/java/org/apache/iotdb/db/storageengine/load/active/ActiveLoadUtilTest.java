@@ -107,8 +107,12 @@ public class ActiveLoadUtilTest {
           ActiveLoadUtil.loadFilesToActiveDir(
               attributes, Collections.singletonList(tsFile.getAbsolutePath()), true));
       Assert.assertFalse(tsFile.exists());
-      Assert.assertTrue(new File(healthyPendingDir, "pipe").isDirectory());
-      Assert.assertFalse(new File(lowSpacePendingDir, "pipe").exists());
+      Assert.assertTrue(
+          ActiveLoadPathHelper.resolvePipeTransferTargetDir(healthyPendingDir, attributes)
+              .isDirectory());
+      Assert.assertFalse(
+          ActiveLoadPathHelper.resolvePipeTransferTargetDir(lowSpacePendingDir, attributes)
+              .exists());
     } finally {
       config.setLoadDiskSelectStrategy(originalStrategy);
       config.setLoadActiveListeningDirs(originalDirs);
