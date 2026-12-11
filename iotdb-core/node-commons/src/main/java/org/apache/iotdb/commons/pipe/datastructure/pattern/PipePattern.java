@@ -807,6 +807,16 @@ public abstract class PipePattern {
         return false;
       }
 
+      if (PathPatternUtil.hasWildcard(pNode)) {
+        for (final Map.Entry<String, TrieNode> childEntry : node.children.entrySet()) {
+          if (PathPatternUtil.isNodeMatch(pNode, childEntry.getKey())
+              && checkOverlap(childEntry.getValue(), pathNodes, index + 1)) {
+            return true;
+          }
+        }
+        return node.wildcardNode != null && checkOverlap(node.wildcardNode, pathNodes, index + 1);
+      }
+
       final TrieNode exactChild = node.children.get(pNode);
       if (exactChild != null && checkOverlap(exactChild, pathNodes, index + 1)) {
         return true;
