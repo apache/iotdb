@@ -328,9 +328,25 @@ public abstract class AbstractMemTable implements IMemTable {
   public int insertAlignedTablet(
       InsertTabletNode insertTabletNode, int start, int end, TSStatus[] results)
       throws WriteProcessException {
+    return insertAlignedTabletWithMemoryDelta(insertTabletNode, start, end, results)
+        .pointsInserted();
+  }
+
+  @Override
+  public IWritableMemChunkGroup.MemSizeWriteResult insertAlignedTabletWithMemoryDelta(
+      InsertTabletNode insertTabletNode, int start, int end, TSStatus[] results)
+      throws WriteProcessException {
     try {
-      return insertAlignedTablet(
-          insertTabletNode, start, end, results, insertTabletNode.splitByDevice(start, end));
+      IWritableMemChunkGroup.MemSizeWriteResult writeResult =
+          new IWritableMemChunkGroup.MemSizeWriteResult();
+      insertAlignedTablet(
+          insertTabletNode,
+          start,
+          end,
+          results,
+          insertTabletNode.splitByDevice(start, end),
+          writeResult);
+      return writeResult;
     } catch (RuntimeException e) {
       throw new WriteProcessException(e);
     }
@@ -344,12 +360,34 @@ public abstract class AbstractMemTable implements IMemTable {
       TSStatus[] results,
       List<Pair<IDeviceID, Integer>> deviceEndOffsetPairs)
       throws WriteProcessException {
+    return insertAlignedTablet(
+        insertTabletNode,
+        start,
+        end,
+        results,
+        deviceEndOffsetPairs,
+        new IWritableMemChunkGroup.MemSizeWriteResult());
+  }
+
+  @Override
+  public int insertAlignedTablet(
+      InsertTabletNode insertTabletNode,
+      int start,
+      int end,
+      TSStatus[] results,
+      List<Pair<IDeviceID, Integer>> deviceEndOffsetPairs,
+      IWritableMemChunkGroup.MemSizeWriteResult writeResult)
+      throws WriteProcessException {
     try {
       int nullPointsNumber =
           computeTabletNullPointsNumber(insertTabletNode, start, end, true, results);
-      writeAlignedTablet(insertTabletNode, start, end, results, deviceEndOffsetPairs);
+      if (writeResult == null) {
+        writeResult = new IWritableMemChunkGroup.MemSizeWriteResult();
+      }
+      long memSizeDeltaBeforeWrite = writeResult.memTableMemSizeDelta();
+      writeAlignedTablet(insertTabletNode, start, end, results, deviceEndOffsetPairs, writeResult);
       // TODO-Table: what is the relation between this and TsFileProcessor.checkMemCost
-      memSize += MemUtils.getAlignedTabletSize(insertTabletNode, start, end, results);
+      memSize += writeResult.memTableMemSizeDelta() - memSizeDeltaBeforeWrite;
       int validValueCount =
           insertTabletNode.getValidMeasurementNumber(true)
               * computeSuccessfulRowCount(results, start, end);
@@ -363,7 +401,8 @@ public abstract class AbstractMemTable implements IMemTable {
       totalPointsNum += pointsInserted;
       totalValueCount += validValueCount;
       nullValueCount += nullPointsNumber;
-      return pointsInserted;
+      writeResult.setPointsInserted(pointsInserted);
+      return writeResult.pointsInserted();
     } catch (RuntimeException e) {
       throw new WriteProcessException(e);
     }
@@ -488,6 +527,16 @@ public abstract class AbstractMemTable implements IMemTable {
       int end,
       TSStatus[] results,
       List<Pair<IDeviceID, Integer>> deviceEndOffsetPairs) {
+    writeAlignedTablet(insertTabletNode, start, end, results, deviceEndOffsetPairs, null);
+  }
+
+  private void writeAlignedTablet(
+      InsertTabletNode insertTabletNode,
+      int start,
+      int end,
+      TSStatus[] results,
+      List<Pair<IDeviceID, Integer>> deviceEndOffsetPairs,
+      IWritableMemChunkGroup.MemSizeWriteResult writeResult) {
     final int measurementSize =
         insertTabletNode.getMeasurements() == null ? 0 : insertTabletNode.getMeasurements().length;
     List<IMeasurementSchema> schemaList = new ArrayList<>(measurementSize);
@@ -519,6 +568,8 @@ public abstract class AbstractMemTable implements IMemTable {
       int splitEnd = pair.right;
       IWritableMemChunkGroup memChunkGroup =
           createAlignedMemChunkGroupIfNotExistAndGet(deviceID, schemaList);
+      IWritableMemChunkGroup.MemSizeWriteResult deviceWriteResult =
+          writeResult == null ? null : new IWritableMemChunkGroup.MemSizeWriteResult();
       memChunkGroup.writeTablet(
           insertTabletNode.getTimes(),
           writableColumns,
@@ -526,7 +577,16 @@ public abstract class AbstractMemTable implements IMemTable {
           schemaList,
           splitStart,
           splitEnd,
-          results);
+          results,
+          deviceWriteResult);
+      if (deviceWriteResult != null) {
+        writeResult.addMemTableMemSizeDelta(deviceWriteResult.memTableMemSizeDelta());
+        writeResult.addChunkGroupMemSizeDelta(deviceWriteResult.chunkGroupMemSizeDelta());
+        writeResult.addReclaimedPhysicalTextPayloadBytes(
+            deviceWriteResult.reclaimedPhysicalTextPayloadBytes());
+        writeResult.addReclaimedMemSizeTextPayloadBytes(
+            deviceWriteResult.reclaimedMemSizeTextPayloadBytes());
+      }
       splitStart = splitEnd;
     }
   }
@@ -586,6 +646,15 @@ public abstract class AbstractMemTable implements IMemTable {
   @Override
   public long memSize() {
     return memSize;
+  }
+
+  @Override
+  public void recalculateMemSizeFromTVLists() {
+    long actualMemSize = 0;
+    for (IWritableMemChunkGroup memChunkGroup : memTableMap.values()) {
+      actualMemSize += memChunkGroup.recalculateMemSizeFromTVLists();
+    }
+    memSize = actualMemSize;
   }
 
   @Override
@@ -960,6 +1029,8 @@ public abstract class AbstractMemTable implements IMemTable {
 
     long pointDeleted = 0;
     for (Pair<IDeviceID, IWritableMemChunkGroup> pair : targetDeviceList) {
+      // The group updates its cached estimate during the deletion pass over its TVLists.
+      long memSizeBeforeDelete = pair.right.getMemSize();
       if (modEntry.affectsAll(pair.left)) {
         pointDeleted += pair.right.deleteTime(modEntry, ignoreAllNullRows);
       } else {
@@ -968,6 +1039,8 @@ public abstract class AbstractMemTable implements IMemTable {
       if (pair.right.isEmpty(ignoreAllNullRows)) {
         memTableMap.remove(pair.left).release();
       }
+      long memSizeAfterDelete = pair.right.getMemSize();
+      memSize += memSizeAfterDelete - memSizeBeforeDelete;
     }
     return pointDeleted;
   }

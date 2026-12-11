@@ -30,6 +30,7 @@ import com.sun.management.HotSpotDiagnosticMXBean;
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.RamUsageEstimator;
 import org.apache.tsfile.write.record.TSRecord;
 import org.apache.tsfile.write.record.datapoint.BooleanDataPoint;
@@ -96,7 +97,9 @@ public class MemUtils {
    */
   public static long getRecordSize(TSDataType dataType, Object value, boolean addingTextDataSize) {
     if (dataType.isBinary()) {
-      return 8L + (addingTextDataSize ? getBinarySize((Binary) value) : 0);
+      return 8L
+          + dataType.getDataTypeSize()
+          + (addingTextDataSize ? getBinarySize((Binary) value) : 0);
     }
     return 8L + dataType.getDataTypeSize();
   }
@@ -156,15 +159,20 @@ public class MemUtils {
   }
 
   public static long getBinaryColumnSize(Binary[] column, int start, int end, TSStatus[] results) {
+    return getBinaryColumnSize(column, start, end, results, null);
+  }
+
+  public static long getBinaryColumnSize(
+      Binary[] column, int start, int end, TSStatus[] results, BitMap bitMap) {
     long memSize = 0;
-    memSize += (long) (end - start) * RamUsageEstimator.NUM_BYTES_OBJECT_HEADER;
     for (int i = start; i < end; i++) {
-      if (results == null
-          || results[i] == null
-          || results[i].code == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-        if (column[i] != null) {
-          memSize += RamUsageEstimator.sizeOf(column[i].getValues());
-        }
+      boolean isNull = bitMap != null && bitMap.isMarked(i);
+      boolean isFailed =
+          results != null
+              && results[i] != null
+              && results[i].code != TSStatusCode.SUCCESS_STATUS.getStatusCode();
+      if (!isNull && !isFailed && column[i] != null) {
+        memSize += getBinarySize(column[i]);
       }
     }
     return memSize;
@@ -185,9 +193,16 @@ public class MemUtils {
       if (!isWritableTabletMeasurement(insertTabletNode, i, true)) {
         continue;
       }
-      // Time column memSize
-      memSize += (end - start) * 8L;
-      memSize += (long) (end - start) * insertTabletNode.getDataTypes()[i].getDataTypeSize();
+      BitMap bitMap =
+          insertTabletNode.getBitMaps() == null || i >= insertTabletNode.getBitMaps().length
+              ? null
+              : insertTabletNode.getBitMaps()[i];
+      TSDataType dataType = insertTabletNode.getDataTypes()[i];
+      for (int rowIndex = start; rowIndex < end; rowIndex++) {
+        if (bitMap == null || !bitMap.isMarked(rowIndex)) {
+          memSize += Long.BYTES + dataType.getDataTypeSize();
+        }
+      }
     }
     return memSize;
   }
@@ -204,14 +219,20 @@ public class MemUtils {
       if (!isWritableTabletMeasurement(insertTabletNode, i, true)) {
         continue;
       }
-      if (results == null) {
-        memSize += (long) (end - start) * insertTabletNode.getDataTypes()[i].getDataTypeSize();
-      } else {
-        for (int j = start; j < end; j++) {
-          if (results[j] == null
-              || results[j].code == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-            memSize += insertTabletNode.getDataTypes()[i].getDataTypeSize();
-          }
+      TSDataType dataType = insertTabletNode.getDataTypes()[i];
+      if (dataType.isBinary()) {
+        continue;
+      }
+      BitMap bitMap =
+          insertTabletNode.getBitMaps() == null || i >= insertTabletNode.getBitMaps().length
+              ? null
+              : insertTabletNode.getBitMaps()[i];
+      for (int j = start; j < end; j++) {
+        if ((results == null
+                || results[j] == null
+                || results[j].code == TSStatusCode.SUCCESS_STATUS.getStatusCode())
+            && (bitMap == null || !bitMap.isMarked(j))) {
+          memSize += dataType.getDataTypeSize();
         }
       }
     }

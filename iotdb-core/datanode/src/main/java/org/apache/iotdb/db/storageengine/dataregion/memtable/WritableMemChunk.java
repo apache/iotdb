@@ -54,6 +54,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.BlockingQueue;
 
+import static org.apache.iotdb.db.utils.MemUtils.getBinarySize;
+
 public class WritableMemChunk extends AbstractWritableMemChunk {
 
   private IMeasurementSchema schema;
@@ -246,6 +248,34 @@ public class WritableMemChunk extends AbstractWritableMemChunk {
   }
 
   @Override
+  public long calculateActualMemSizeFromTVLists() {
+    TSDataType dataType = schema.getType();
+    long actualMemSize = calculateTVListMemSize(list, dataType);
+    for (TVList sortedTVList : sortedList) {
+      actualMemSize += calculateTVListMemSize(sortedTVList, dataType);
+    }
+    return actualMemSize;
+  }
+
+  private long calculateTVListMemSize(TVList tvList, TSDataType dataType) {
+    long actualMemSize = (long) tvList.rowCount() * Long.BYTES;
+    for (int rowIndex = 0; rowIndex < tvList.rowCount(); rowIndex++) {
+      int valueIndex = tvList.getValueIndex(rowIndex);
+      if (tvList.isNullValue(valueIndex)) {
+        continue;
+      }
+      actualMemSize += dataType.getDataTypeSize();
+      if (dataType.isBinary()) {
+        Binary value = tvList.getBinary(rowIndex);
+        if (value != null) {
+          actualMemSize += getBinarySize(value);
+        }
+      }
+    }
+    return actualMemSize;
+  }
+
+  @Override
   public long getMaxTime(boolean ignoreAllNullRows) {
     long maxTime = list.getMaxTime();
     for (TVList tvList : sortedList) {
@@ -291,6 +321,19 @@ public class WritableMemChunk extends AbstractWritableMemChunk {
       deletedNumber += tvList.delete(lowerBound, upperBound);
     }
     return deletedNumber;
+  }
+
+  @Override
+  public DeletionResult deleteWithMemSizeDelta(long lowerBound, long upperBound) {
+    TVList.DeleteResult deleteResult = list.deleteWithMemSizeDelta(lowerBound, upperBound);
+    long deletedPoints = deleteResult.deletedPoints();
+    long reclaimedMemSize = deleteResult.reclaimedMemSize();
+    for (TVList tvList : sortedList) {
+      deleteResult = tvList.deleteWithMemSizeDelta(lowerBound, upperBound);
+      deletedPoints += deleteResult.deletedPoints();
+      reclaimedMemSize += deleteResult.reclaimedMemSize();
+    }
+    return new DeletionResult(deletedPoints, reclaimedMemSize);
   }
 
   @Override

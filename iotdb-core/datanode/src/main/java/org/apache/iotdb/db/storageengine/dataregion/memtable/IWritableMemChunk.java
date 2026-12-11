@@ -113,6 +113,15 @@ public interface IWritableMemChunk extends WALEntryValue {
    */
   int delete(long lowerBound, long upperBound);
 
+  /** Delete points and return the bytes removed from the current TVList-based size estimate. */
+  DeletionResult deleteWithMemSizeDelta(long lowerBound, long upperBound);
+
+  /** Calculate the data-size estimate represented by the current TVList values. */
+  long calculateActualMemSizeFromTVLists();
+
+  /** deletedPoints follows the existing deletion result, and reclaimedMemSize is in bytes. */
+  record DeletionResult(long deletedPoints, long reclaimedMemSize) {}
+
   IChunkWriter createIChunkWriter();
 
   void encode(

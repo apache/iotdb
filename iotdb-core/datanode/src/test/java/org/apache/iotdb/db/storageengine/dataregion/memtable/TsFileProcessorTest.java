@@ -56,6 +56,7 @@ import org.apache.iotdb.db.storageengine.dataregion.wal.buffer.WALEntry;
 import org.apache.iotdb.db.storageengine.dataregion.wal.io.WALReader;
 import org.apache.iotdb.db.storageengine.dataregion.wal.node.WALFakeNode;
 import org.apache.iotdb.db.storageengine.dataregion.wal.node.WALNode;
+import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALByteBufferForTest;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALFileUtils;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALMode;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.listener.AbstractResultListener;
@@ -64,6 +65,7 @@ import org.apache.iotdb.db.storageengine.rescon.memory.PrimitiveArrayManager;
 import org.apache.iotdb.db.storageengine.rescon.memory.SystemInfo;
 import org.apache.iotdb.db.storageengine.rescon.memory.WriteMemoryBlock;
 import org.apache.iotdb.db.utils.EnvironmentUtils;
+import org.apache.iotdb.db.utils.MemUtils;
 import org.apache.iotdb.db.utils.constant.TestConstant;
 import org.apache.iotdb.db.utils.datastructure.AlignedTVList;
 import org.apache.iotdb.rpc.RpcUtils;
@@ -97,11 +99,14 @@ import org.junit.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadInfo;
 import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -936,6 +941,329 @@ public class TsFileProcessorTest {
         processor.getWorkMemTable().getTVListsRamCost() - ramCostBeforeNewBlock);
   }
 
+  // Rewriting matching Binary timestamps replaces the two non-null payloads in place, preserving
+  // the bitmap-null cell and releasing only the prior payload memory that was charged.
+  @Test
+  public void alignedBinaryTabletOverwriteReleasesReplacedTextDataMemory()
+      throws IOException, WriteProcessException, IllegalPathException {
+    processor = newTestProcessor(filePath + ".aligned-binary-overwrite");
+    String[] oldValues = {"old-0", "old-1", "old-2"};
+    processor.insertTablet(
+        genAlignedBinaryTablet(oldValues),
+        Collections.singletonList(new int[] {0, oldValues.length}),
+        new TSStatus[oldValues.length],
+        true,
+        new long[5]);
+
+    IMemTable memTable = processor.getWorkMemTable();
+    long ramCostBeforeOverwrite = memTable.getTVListsRamCost();
+    long arrayMemoryBeforeOverwrite = memTable.getArrayMemoryBlock().getUsedMemoryInBytes();
+    long binaryMemoryBeforeOverwrite = memTable.getBinaryMemoryBlock().getUsedMemoryInBytes();
+    long storageGroupCostBeforeOverwrite = sgInfo.getMemCost();
+    long memSizeBeforeOverwrite = memTable.memSize();
+    String[] newValues = {"replacement-0", "replacement-1", "replacement-2"};
+    InsertTabletNode overwriteTablet = genAlignedBinaryTablet(newValues);
+    BitMap nullValues = new BitMap(newValues.length);
+    nullValues.mark(2);
+    overwriteTablet.setBitMaps(new BitMap[] {nullValues});
+    processor.insertTablet(
+        overwriteTablet,
+        Collections.singletonList(new int[] {0, newValues.length}),
+        new TSStatus[newValues.length],
+        true,
+        new long[5]);
+
+    long reclaimedTextPayloadBytes = binaryColumnSize(oldValues, nullValues);
+    long newTextPayloadBytes = binaryColumnSize(newValues, nullValues);
+    Assert.assertEquals(
+        arrayMemoryBeforeOverwrite, memTable.getArrayMemoryBlock().getUsedMemoryInBytes());
+    Assert.assertEquals(
+        binaryMemoryBeforeOverwrite - reclaimedTextPayloadBytes + newTextPayloadBytes,
+        memTable.getBinaryMemoryBlock().getUsedMemoryInBytes());
+    Assert.assertEquals(
+        ramCostBeforeOverwrite - reclaimedTextPayloadBytes + newTextPayloadBytes,
+        memTable.getTVListsRamCost());
+    Assert.assertEquals(
+        storageGroupCostBeforeOverwrite - reclaimedTextPayloadBytes + newTextPayloadBytes,
+        sgInfo.getMemCost());
+    Assert.assertEquals(
+        memSizeBeforeOverwrite + newTextPayloadBytes - reclaimedTextPayloadBytes,
+        memTable.memSize());
+    Assert.assertEquals(
+        oldValues[2],
+        getAlignedMemChunk(deviceId).getWorkingTVList().getBinaryByValueIndex(2, 0).toString());
+  }
+
+  // A full matching Tablet rewrite must preserve the TVList row count and fixed-array accounting
+  // while replacing values across a TVList block boundary.
+  @Test
+  public void alignedTabletOverwriteReusesBlocksAndKeepsRamAccountingAccurate()
+      throws MetadataException, WriteProcessException, IOException, IllegalPathException {
+    processor = newTestProcessor(filePath + ".aligned-overwrite");
+    int rowCount = PrimitiveArrayManager.ARRAY_SIZE + 3;
+    processor.insertTablet(
+        genAlignedTablet(new String[] {"s0", "s1"}, rowCount, 0),
+        Collections.singletonList(new int[] {0, rowCount}),
+        new TSStatus[rowCount],
+        true,
+        new long[5]);
+
+    AlignedTVList workingTVList = getAlignedMemChunk(deviceId).getWorkingTVList();
+    long ramCostBeforeOverwrite = processor.getWorkMemTable().getTVListsRamCost();
+    long memSizeBeforeOverwrite = processor.getWorkMemTable().memSize();
+    InsertTabletNode overwriteTablet = genAlignedTablet(new String[] {"s0", "s1"}, rowCount, 0);
+    for (int rowIndex = 0; rowIndex < rowCount; rowIndex++) {
+      ((int[]) overwriteTablet.getColumns()[0])[rowIndex] = rowIndex + 1000;
+    }
+
+    processor.insertTablet(
+        overwriteTablet,
+        Collections.singletonList(new int[] {0, rowCount}),
+        new TSStatus[rowCount],
+        true,
+        new long[5]);
+
+    Assert.assertEquals(rowCount, workingTVList.rowCount());
+    Assert.assertEquals(ramCostBeforeOverwrite, processor.getWorkMemTable().getTVListsRamCost());
+    Assert.assertEquals(memSizeBeforeOverwrite, processor.getWorkMemTable().memSize());
+    Assert.assertEquals(1000, workingTVList.getIntByValueIndex(0, 0));
+    Assert.assertEquals(
+        1000 + PrimitiveArrayManager.ARRAY_SIZE,
+        workingTVList.getIntByValueIndex(PrimitiveArrayManager.ARRAY_SIZE, 0));
+    assertAlignedTvListRamCostMatchesActual(deviceId);
+  }
+
+  // A shorter matching Tablet replaces only the suffix, retaining the earlier rows and avoiding
+  // reservations for another timestamp or value-array block.
+  @Test
+  public void alignedTabletOverwriteMatchingSuffixKeepsRamAccountingAccurate()
+      throws MetadataException, WriteProcessException, IOException, IllegalPathException {
+    processor = newTestProcessor(filePath + ".aligned-overwrite-suffix");
+    int initialRowCount = PrimitiveArrayManager.ARRAY_SIZE + 5;
+    processor.insertTablet(
+        genAlignedTablet(new String[] {"s0", "s1"}, initialRowCount, 0),
+        Collections.singletonList(new int[] {0, initialRowCount}),
+        new TSStatus[initialRowCount],
+        true,
+        new long[5]);
+
+    AlignedTVList workingTVList = getAlignedMemChunk(deviceId).getWorkingTVList();
+    long ramCostBeforeOverwrite = processor.getWorkMemTable().getTVListsRamCost();
+    int suffixRowCount = 8;
+    int suffixStartTime = initialRowCount - suffixRowCount;
+    InsertTabletNode overwriteTablet =
+        genAlignedTablet(new String[] {"s0", "s1"}, suffixRowCount, suffixStartTime);
+    for (int rowIndex = 0; rowIndex < suffixRowCount; rowIndex++) {
+      ((int[]) overwriteTablet.getColumns()[0])[rowIndex] += suffixStartTime + 2000;
+    }
+
+    processor.insertTablet(
+        overwriteTablet,
+        Collections.singletonList(new int[] {0, suffixRowCount}),
+        new TSStatus[suffixRowCount],
+        true,
+        new long[5]);
+
+    Assert.assertEquals(initialRowCount, workingTVList.rowCount());
+    Assert.assertEquals(ramCostBeforeOverwrite, processor.getWorkMemTable().getTVListsRamCost());
+    Assert.assertEquals(
+        PrimitiveArrayManager.ARRAY_SIZE, workingTVList.getTime(PrimitiveArrayManager.ARRAY_SIZE));
+    Assert.assertEquals(
+        PrimitiveArrayManager.ARRAY_SIZE + 2000,
+        workingTVList.getIntByValueIndex(PrimitiveArrayManager.ARRAY_SIZE, 0));
+    Assert.assertEquals(
+        suffixStartTime + 2000, workingTVList.getIntByValueIndex(suffixStartTime, 0));
+    Assert.assertEquals(initialRowCount - 1L, workingTVList.getTime(initialRowCount - 1));
+    assertAlignedTvListRamCostMatchesActual(deviceId);
+  }
+
+  // Bitmap-null cells retain their previous value during an aligned in-place overwrite and keep
+  // their original memSize charge.
+  @Test
+  public void alignedTabletNullBitmapPreservesOverwriteMemSize()
+      throws IllegalPathException, WriteProcessException {
+    PrimitiveMemTable memTable = new PrimitiveMemTable(storageGroup, "0");
+    memTable.insertAlignedTablet(genAlignedTablet(new String[] {"s0"}, 3, 0), 0, 3, null);
+    long memSizeBeforeOverwrite = memTable.memSize();
+
+    InsertTabletNode overwriteTablet = genAlignedTablet(new String[] {"s0"}, 3, 0);
+    BitMap nullValues = new BitMap(3);
+    nullValues.mark(1);
+    overwriteTablet.setBitMaps(new BitMap[] {nullValues});
+    memTable.insertAlignedTablet(overwriteTablet, 0, 3, null);
+
+    Assert.assertEquals(memSizeBeforeOverwrite, memTable.memSize());
+    IDeviceID targetDeviceId = IDeviceID.Factory.DEFAULT_FACTORY.create(deviceId);
+    AlignedWritableMemChunkGroup chunkGroup =
+        (AlignedWritableMemChunkGroup) memTable.getWritableMemChunkGroup(targetDeviceId);
+    Assert.assertEquals(
+        1, chunkGroup.getAlignedMemChunk().getWorkingTVList().getIntByValueIndex(1, 0));
+  }
+
+  // A WAL-restored sparse aligned memtable has no insertion charge history. Replaying a matching
+  // Tablet must leave memSize equal to final TVList contents, including retained Binary bytes.
+  @Test
+  public void alignedTabletRecoveryRecalculatesMemSizeFromStoredValues()
+      throws MetadataException, WriteProcessException, IOException, IllegalPathException {
+    processor = newTestProcessor(filePath + ".aligned-overwrite-sparse-charges");
+    processor.insertTablet(
+        genAlignedTablet(new String[] {"s0"}, 10, 0),
+        Collections.singletonList(new int[] {0, 10}),
+        new TSStatus[10],
+        true,
+        new long[5]);
+    processor.insertTablet(
+        genAlignedTablet(new String[] {"s1"}, 10, 10),
+        Collections.singletonList(new int[] {0, 10}),
+        new TSStatus[10],
+        true,
+        new long[5]);
+
+    IMemTable memTable = processor.getWorkMemTable();
+    Assert.assertEquals(320, memTable.memSize());
+    WALByteBufferForTest walBuffer =
+        new WALByteBufferForTest(ByteBuffer.allocate(memTable.serializedSize()));
+    memTable.serializeToWAL(walBuffer);
+    Assert.assertEquals(walBuffer.getBuffer().capacity(), walBuffer.getBuffer().position());
+    memTable =
+        AbstractMemTable.Factory.create(
+            new DataInputStream(new ByteArrayInputStream(walBuffer.getBuffer().array())));
+    Assert.assertEquals(320, memTable.memSize());
+    memTable.insertAlignedTablet(
+        genAlignedTablet(new String[] {"s0", "s1"}, 20, 0), 0, 20, new TSStatus[20]);
+
+    memTable.recalculateMemSizeFromTVLists();
+    Assert.assertEquals(400, memTable.memSize());
+
+    String[] binaryValues = {"a", "bb", "ccc"};
+    memTable.insertAlignedTablet(
+        genAlignedBinaryTablet(binaryValues), 0, binaryValues.length, null);
+    memTable.recalculateMemSizeFromTVLists();
+    Assert.assertEquals(
+        400 + binaryValues.length * (Long.BYTES + Integer.BYTES) + binaryColumnSize(binaryValues),
+        memTable.memSize());
+  }
+
+  // Recalculating a non-aligned memtable after recovery counts each stored timestamp and value.
+  @Test
+  public void nonAlignedRecoveryRecalculatesMemSizeFromNonNullValues()
+      throws IllegalPathException, WriteProcessException {
+    IMemTable memTable = new PrimitiveMemTable(storageGroup, "0");
+    InsertTabletNode tablet = genSingleMeasurementTablet(3, false);
+    memTable.insertTablet(tablet, 0, 3);
+
+    memTable.recalculateMemSizeFromTVLists();
+
+    Assert.assertEquals(3 * (Long.BYTES + Integer.BYTES), memTable.memSize());
+  }
+
+  // Deleting aligned values removes their fixed-width charge while retained timestamp and index
+  // rows remain charged after every value column has been deleted.
+  @Test
+  public void alignedDeleteReleasesColumnValuesAndRetainsRowAccounting()
+      throws IllegalPathException, WriteProcessException {
+    PrimitiveMemTable memTable = new PrimitiveMemTable(storageGroup, "0");
+    memTable.insertAlignedTablet(genAlignedTablet(new String[] {"s0", "s1"}, 4, 0), 0, 4, null);
+    Assert.assertEquals(
+        4 * (Long.BYTES + Integer.BYTES) + 4 * Integer.BYTES + 4 * Integer.BYTES,
+        memTable.memSize());
+
+    memTable.delete(
+        new TreeDeletionEntry(new MeasurementPath(deviceId + ".s0", TSDataType.INT32), 1, 2),
+        false);
+    Assert.assertEquals(
+        4 * (Long.BYTES + Integer.BYTES) + 2 * Integer.BYTES + 4 * Integer.BYTES,
+        memTable.memSize());
+
+    memTable.delete(
+        new TreeDeletionEntry(new MeasurementPath(deviceId + ".s1", TSDataType.INT32), 0, 3),
+        false);
+    Assert.assertEquals(4 * (Long.BYTES + Integer.BYTES) + 2 * Integer.BYTES, memTable.memSize());
+
+    memTable.delete(
+        new TreeDeletionEntry(new MeasurementPath(deviceId + ".s0", TSDataType.INT32), 0, 3),
+        false);
+    Assert.assertEquals(4 * (Long.BYTES + Integer.BYTES), memTable.memSize());
+  }
+
+  // Bitmap-compacted non-aligned rows disappear on deletion. Binary deletion removes charged
+  // payloads, and a subsequent overwrite reclaims physical payloads while subtracting only payloads
+  // still present in memSize.
+  @Test
+  public void nonAlignedAndBinaryDeletesReleaseMemSize()
+      throws IllegalPathException, WriteProcessException {
+    PrimitiveMemTable bitmapNullMemTable = new PrimitiveMemTable(storageGroup, "0");
+    InsertTabletNode bitmapNullTablet = genSingleMeasurementTablet(4, false);
+    BitMap bitmapNullValues = new BitMap(4);
+    bitmapNullValues.mark(1);
+    bitmapNullTablet.setBitMaps(new BitMap[] {bitmapNullValues});
+    bitmapNullMemTable.insertTablet(bitmapNullTablet, 0, 4);
+    Assert.assertEquals(3 * (Long.BYTES + Integer.BYTES), bitmapNullMemTable.memSize());
+    bitmapNullMemTable.delete(
+        new TreeDeletionEntry(new MeasurementPath(deviceId + ".s0", TSDataType.INT32), 0, 3),
+        false);
+    Assert.assertEquals(0, bitmapNullMemTable.memSize());
+
+    PrimitiveMemTable nonAlignedMemTable = new PrimitiveMemTable(storageGroup, "0");
+    nonAlignedMemTable.insertTablet(genSingleMeasurementTablet(4, false), 0, 4);
+    Assert.assertEquals(4 * (Long.BYTES + Integer.BYTES), nonAlignedMemTable.memSize());
+    nonAlignedMemTable.delete(
+        new TreeDeletionEntry(new MeasurementPath(deviceId + ".s0", TSDataType.INT32), 1, 2),
+        false);
+    Assert.assertEquals(4 * Long.BYTES + 2 * Integer.BYTES, nonAlignedMemTable.memSize());
+    nonAlignedMemTable.delete(
+        new TreeDeletionEntry(new MeasurementPath(deviceId + ".s0", TSDataType.INT32), 0, 3),
+        false);
+    Assert.assertEquals(0, nonAlignedMemTable.memSize());
+
+    PrimitiveMemTable alignedBinaryMemTable = new PrimitiveMemTable(storageGroup, "0");
+    String[] binaryValues = {"a", "bb", "ccc"};
+    alignedBinaryMemTable.insertAlignedTablet(
+        genAlignedBinaryTablet(binaryValues), 0, binaryValues.length, null);
+    alignedBinaryMemTable.addTextDataSize(binaryColumnSize(binaryValues));
+    Assert.assertEquals(
+        binaryValues.length * (Long.BYTES + Integer.BYTES) + binaryColumnSize(binaryValues),
+        alignedBinaryMemTable.memSize());
+    alignedBinaryMemTable.delete(
+        new TreeDeletionEntry(new MeasurementPath(deviceId + ".sText", TSDataType.TEXT), 1, 1),
+        false);
+    Assert.assertEquals(
+        binaryValues.length * (Long.BYTES + Integer.BYTES)
+            + binaryColumnSize(new String[] {"a", "ccc"}),
+        alignedBinaryMemTable.memSize());
+
+    String[] replacementBinaryValues = {"replacement-a", "replacement-b", "replacement-c"};
+    IWritableMemChunkGroup.MemSizeWriteResult overwriteResult =
+        alignedBinaryMemTable.insertAlignedTabletWithMemoryDelta(
+            genAlignedBinaryTablet(replacementBinaryValues),
+            0,
+            replacementBinaryValues.length,
+            null);
+    Assert.assertEquals(
+        binaryColumnSize(binaryValues), overwriteResult.reclaimedPhysicalTextPayloadBytes());
+    Assert.assertEquals(
+        binaryColumnSize(new String[] {"a", "ccc"}),
+        overwriteResult.reclaimedMemSizeTextPayloadBytes());
+    alignedBinaryMemTable.addTextDataSize(binaryColumnSize(replacementBinaryValues));
+    alignedBinaryMemTable.releaseTextDataSize(overwriteResult.reclaimedMemSizeTextPayloadBytes());
+    Assert.assertEquals(
+        binaryValues.length * (Long.BYTES + Integer.BYTES)
+            + binaryColumnSize(replacementBinaryValues),
+        alignedBinaryMemTable.memSize());
+    IWritableMemChunkGroup alignedBinaryChunkGroup =
+        alignedBinaryMemTable.getWritableMemChunkGroup(
+            IDeviceID.Factory.DEFAULT_FACTORY.create(deviceId));
+    Assert.assertEquals(
+        alignedBinaryChunkGroup.calculateActualMemSizeFromTVLists(),
+        alignedBinaryChunkGroup.getMemSize());
+
+    alignedBinaryMemTable.delete(
+        new TreeDeletionEntry(new MeasurementPath(deviceId + ".sText", TSDataType.TEXT), 0, 2),
+        false);
+    Assert.assertEquals(
+        binaryValues.length * (Long.BYTES + Integer.BYTES), alignedBinaryMemTable.memSize());
+  }
+
   @Test
   public void alignedRowOnlyChargesMaterializedPrimitiveArrays()
       throws MetadataException, WriteProcessException, IOException, IllegalPathException {
@@ -1069,6 +1397,8 @@ public class TsFileProcessorTest {
     Assert.assertEquals(1, relationalSplitCalls[0]);
   }
 
+  // Disjoint Tablet columns first populate identical timestamps, then later time ranges. In-place
+  // writes must charge newly introduced fields while reusing each row's time/index charge.
   @Test
   public void alignedTabletReusesDeviceRangesAcrossWriteStages()
       throws IOException, WriteProcessException, IllegalPathException {
@@ -1088,6 +1418,8 @@ public class TsFileProcessorTest {
     Assert.assertEquals(rangeList.size(), splitCalls.get());
   }
 
+  // Repeated aligned Tablets with matching timestamp suffixes reuse the current TVList rows, so
+  // adding a previously absent set of columns must not reserve another timestamp/value block.
   @Test
   public void alignedTvListRamCostTest2()
       throws MetadataException, WriteProcessException, IOException {
@@ -1119,68 +1451,68 @@ public class TsFileProcessorTest {
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4225584, memTable.getTVListsRamCost());
+    Assert.assertEquals(3817544, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNode(100, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4609584, memTable.getTVListsRamCost());
+    Assert.assertEquals(4225584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNodeFors3000ToS6000(100, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4609584, memTable.getTVListsRamCost());
+    Assert.assertEquals(4225584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNode(200, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4609584, memTable.getTVListsRamCost());
+    Assert.assertEquals(4225584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNodeFors3000ToS6000(200, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4609584, memTable.getTVListsRamCost());
+    Assert.assertEquals(4225584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNode(300, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(6194136, memTable.getTVListsRamCost());
+    Assert.assertEquals(4225584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNodeFors3000ToS6000(300, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(7922136, memTable.getTVListsRamCost());
+    Assert.assertEquals(4225584, memTable.getTVListsRamCost());
 
     Assert.assertEquals(240000, memTable.getTotalPointsNum());
-    Assert.assertEquals(1920960, memTable.memSize());
+    Assert.assertEquals(1920480, memTable.memSize());
     // Test records
     for (int i = 1; i <= 100; i++) {
       TSRecord record = new TSRecord(deviceId, i);
       record.addTuple(DataPoint.getDataPoint(dataType, measurementId, String.valueOf(i)));
       processor.insert(buildInsertRowNodeByTSRecord(record), new long[5]);
     }
-    Assert.assertEquals(7923752, memTable.getTVListsRamCost());
+    Assert.assertEquals(4227200, memTable.getTVListsRamCost());
     // Test records
     for (int i = 1; i <= 100; i++) {
       TSRecord record = new TSRecord(deviceId, i);
       record.addTuple(DataPoint.getDataPoint(dataType, "s1", String.valueOf(i)));
       processor.insert(buildInsertRowNodeByTSRecord(record), new long[5]);
     }
-    Assert.assertEquals(7925368, memTable.getTVListsRamCost());
+    Assert.assertEquals(4228816, memTable.getTVListsRamCost());
     Assert.assertEquals(240200, memTable.getTotalPointsNum());
-    Assert.assertEquals(1923360, memTable.memSize());
+    Assert.assertEquals(1922880, memTable.memSize());
   }
 
   @Test
@@ -2051,6 +2383,41 @@ public class TsFileProcessorTest {
         null,
         columns,
         rowCount);
+  }
+
+  private long binaryColumnSize(String[] values) {
+    return binaryColumnSize(values, null);
+  }
+
+  private long binaryColumnSize(String[] values, BitMap nullValues) {
+    long size = 0;
+    for (int index = 0; index < values.length; index++) {
+      if (nullValues == null || !nullValues.isMarked(index)) {
+        size += MemUtils.getBinarySize(new Binary(values[index].getBytes(StandardCharsets.UTF_8)));
+      }
+    }
+    return size;
+  }
+
+  private InsertTabletNode genAlignedBinaryTablet(String[] values) throws IllegalPathException {
+    long[] times = new long[values.length];
+    Binary[] binaryValues = new Binary[values.length];
+    for (int rowIndex = 0; rowIndex < values.length; rowIndex++) {
+      times[rowIndex] = rowIndex;
+      binaryValues[rowIndex] = new Binary(values[rowIndex].getBytes(StandardCharsets.UTF_8));
+    }
+    MeasurementSchema schema = new MeasurementSchema("sText", TSDataType.TEXT, TSEncoding.PLAIN);
+    return new InsertTabletNode(
+        new QueryId("test_write").genPlanNodeId(),
+        new PartialPath(deviceId),
+        true,
+        new String[] {"sText"},
+        new TSDataType[] {TSDataType.TEXT},
+        new MeasurementSchema[] {schema},
+        times,
+        null,
+        new Object[] {binaryValues},
+        values.length);
   }
 
   private InsertTabletNode genAlignedTablet(String[] measurements, int rowCount, long startTime)
