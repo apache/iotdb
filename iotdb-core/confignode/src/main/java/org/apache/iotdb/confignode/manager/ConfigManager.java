@@ -246,6 +246,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TShowDatabaseResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowDeleteTimeSeriesProceduresResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowDropTableProceduresResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipePluginReq;
+import org.apache.iotdb.confignode.rpc.thrift.TShowPipeProceduresReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeProceduresResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeResp;
@@ -2677,11 +2678,10 @@ public class ConfigManager implements IManager {
   }
 
   @Override
-  public TShowPipeProceduresResp showPipeProcedures() {
+  public TShowPipeProceduresResp showPipeProcedures(final TShowPipeProceduresReq req) {
     final TSStatus status = confirmLeader();
     return status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()
-        ? new TShowPipeProceduresResp(status)
-            .setPipeProcedureInfoList(procedureManager.getPipeProcedures())
+        ? procedureManager.getPipeProcedures(req)
         : new TShowPipeProceduresResp(status);
   }
 

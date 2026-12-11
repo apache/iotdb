@@ -160,7 +160,9 @@ public class InformationSchema {
         new TagColumnSchema(ColumnHeaderConstant.PIPE_NAME_TABLE_MODEL, TSDataType.STRING));
     pipeProceduresTable.addColumnSchema(
         new AttributeColumnSchema(ColumnHeaderConstant.PROCEDURE_ID_TABLE_MODEL, TSDataType.INT64));
-    pipeProceduresTable.addColumnSchema(new AttributeColumnSchema("operation", TSDataType.STRING));
+    pipeProceduresTable.addColumnSchema(
+        new AttributeColumnSchema(
+            ColumnHeaderConstant.OPERATION.toLowerCase(Locale.ENGLISH), TSDataType.STRING));
     pipeProceduresTable.addColumnSchema(
         new AttributeColumnSchema(
             ColumnHeaderConstant.STATE.toLowerCase(Locale.ENGLISH), TSDataType.STRING));

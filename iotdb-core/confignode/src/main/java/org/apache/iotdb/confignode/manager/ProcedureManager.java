@@ -40,6 +40,7 @@ import org.apache.iotdb.commons.path.PathDeserializeUtil;
 import org.apache.iotdb.commons.path.PathPatternTree;
 import org.apache.iotdb.commons.pipe.agent.plugin.meta.PipePluginMeta;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
+import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
 import org.apache.iotdb.commons.schema.table.AlterOrDropTableOperationType;
 import org.apache.iotdb.commons.schema.table.TableNodeStatus;
 import org.apache.iotdb.commons.schema.table.TreeViewSchema;
@@ -57,6 +58,7 @@ import org.apache.iotdb.commons.utils.StatusUtils;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.confignode.conf.ConfigNodeConfig;
 import org.apache.iotdb.confignode.conf.ConfigNodeDescriptor;
+import org.apache.iotdb.confignode.consensus.request.read.pipe.task.ShowPipePlanV2;
 import org.apache.iotdb.confignode.consensus.request.write.ainode.RemoveAINodePlan;
 import org.apache.iotdb.confignode.consensus.request.write.auth.AuthorPlan;
 import org.apache.iotdb.confignode.consensus.request.write.confignode.RemoveConfigNodePlan;
@@ -64,6 +66,7 @@ import org.apache.iotdb.confignode.consensus.request.write.database.SetTTLPlan;
 import org.apache.iotdb.confignode.consensus.request.write.datanode.RemoveDataNodePlan;
 import org.apache.iotdb.confignode.consensus.request.write.procedure.UpdateProcedurePlan;
 import org.apache.iotdb.confignode.consensus.request.write.region.CreateRegionGroupsPlan;
+import org.apache.iotdb.confignode.consensus.response.pipe.task.PipeTableResp;
 import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
 import org.apache.iotdb.confignode.i18n.ManagerMessages;
 import org.apache.iotdb.confignode.i18n.ProcedureMessages;
@@ -180,9 +183,12 @@ import org.apache.iotdb.confignode.rpc.thrift.TMigrateRegionReq;
 import org.apache.iotdb.confignode.rpc.thrift.TPipeProcedureInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TReconstructRegionReq;
 import org.apache.iotdb.confignode.rpc.thrift.TRemoveRegionReq;
+import org.apache.iotdb.confignode.rpc.thrift.TShowPipeProceduresReq;
+import org.apache.iotdb.confignode.rpc.thrift.TShowPipeProceduresResp;
 import org.apache.iotdb.confignode.rpc.thrift.TSubscribeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TUnsubscribeReq;
 import org.apache.iotdb.consensus.ConsensusFactory;
+import org.apache.iotdb.consensus.exception.ConsensusException;
 import org.apache.iotdb.db.exception.BatchProcessException;
 import org.apache.iotdb.mpp.rpc.thrift.TDropTableModProgress;
 import org.apache.iotdb.rpc.RpcUtils;
@@ -2009,40 +2015,64 @@ public class ProcedureManager {
             : procedure.getTimeoutDiagnosticMessage());
   }
 
-  public List<TPipeProcedureInfo> getPipeProcedures() {
+  public TShowPipeProceduresResp getPipeProcedures(final TShowPipeProceduresReq req) {
     final Map<Long, AbstractOperatePipeProcedureV2> procedures = new HashMap<>();
     snapshotProcedures().stream()
         .filter(AbstractOperatePipeProcedureV2.class::isInstance)
         .map(AbstractOperatePipeProcedureV2.class::cast)
         .forEach(procedure -> procedures.put(procedure.getProcId(), procedure));
+    final Set<String> availableNames;
+    try {
+      PipeTableResp pipeTableResp =
+          (PipeTableResp) configManager.getConsensusManager().read(new ShowPipePlanV2());
+      availableNames =
+          (req.isSetIsTableModel()
+                  ? pipeTableResp.filter(null, null, req.isTableModel, req.userName)
+                  : pipeTableResp.filter(null, null, req.userName))
+              .getAllPipeMeta().stream()
+                  .map(pipeMeta -> pipeMeta.getStaticMeta().getPipeName())
+                  .collect(Collectors.toSet());
+    } catch (final ConsensusException e) {
+      PipeLogger.log(
+          LOGGER::warn,
+          e,
+          ConfigNodeMessages.FAILED_IN_THE_READ_API_EXECUTING_THE_CONSENSUS_LAYER_DUE);
+      final TSStatus res = new TSStatus(TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode());
+      res.setMessage(e.getMessage());
+      return new TShowPipeProceduresResp(res);
+    }
     final Set<Long> active = executor.getActivePipeOperationIds();
-    return procedures.values().stream()
-        .sorted(Comparator.comparingLong(Procedure::getProcId))
-        .map(
-            procedure -> {
-              final boolean finished = executor.isCompleted(procedure.getProcId());
-              final String progress = procedure.getExecutionStageName();
-              final String state;
-              if (finished) {
-                state = procedure.getState().name();
-              } else if (procedure.isClientOperation() && !active.contains(procedure.getProcId())) {
-                state = "QUEUED";
-              } else {
-                state = progress.startsWith("WAITING_") ? "WAITING" : "RUNNING";
-              }
-              final TPipeProcedureInfo info =
-                  new TPipeProcedureInfo(
-                          procedure.getProcId(),
-                          procedure.getOperationName(),
-                          state,
-                          finished ? state : progress)
-                      .setPipeName(procedure.getPipeName());
-              if (procedure.hasException()) {
-                info.setErrorMessage(procedure.getException().getMessage());
-              }
-              return info;
-            })
-        .collect(Collectors.toList());
+    return new TShowPipeProceduresResp(RpcUtils.SUCCESS_STATUS)
+        .setPipeProcedureInfoList(
+            procedures.values().stream()
+                .filter(procedure -> availableNames.contains(procedure.getPipeName()))
+                .sorted(Comparator.comparingLong(Procedure::getProcId))
+                .map(
+                    procedure -> {
+                      final boolean finished = executor.isCompleted(procedure.getProcId());
+                      final String progress = procedure.getExecutionStageName();
+                      final String state;
+                      if (finished) {
+                        state = procedure.getState().name();
+                      } else if (procedure.isClientOperation()
+                          && !active.contains(procedure.getProcId())) {
+                        state = "QUEUED";
+                      } else {
+                        state = progress.startsWith("WAITING_") ? "WAITING" : "RUNNING";
+                      }
+                      final TPipeProcedureInfo info =
+                          new TPipeProcedureInfo(
+                                  procedure.getProcId(),
+                                  procedure.getOperationName(),
+                                  state,
+                                  finished ? state : progress)
+                              .setPipeName(procedure.getPipeName());
+                      if (procedure.hasException()) {
+                        info.setErrorMessage(procedure.getException().getMessage());
+                      }
+                      return info;
+                    })
+                .collect(Collectors.toList()));
   }
 
   private boolean resolveIsTableModel(String pipeName) {

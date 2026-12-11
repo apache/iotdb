@@ -960,6 +960,12 @@ struct TShowPipeResp {
   2: optional list<TShowPipeInfo> pipeInfoList
 }
 
+// Optional isTableModel to leave room for potential total exhibition
+struct TShowPipeProceduresReq {
+  1: required string userName
+  2: optional bool isTableModel
+}
+
 struct TShowPipeProceduresResp {
   1: required common.TSStatus status
   2: optional list<TPipeProcedureInfo> pipeProcedureInfoList
@@ -2062,7 +2068,9 @@ service IConfigNodeRPCService {
 
   /** Show Pipe by name, if name is empty, show all Pipe */
   TShowPipeResp showPipe(TShowPipeReq req)
-  TShowPipeProceduresResp showPipeProcedures()
+
+  /** Show Pipe Procedures by User Name and tree/table */
+  TShowPipeProceduresResp showPipeProcedures(TShowPipeProceduresReq req)
 
   /** Get all pipe information. It is used for DataNode registration and restart */
   TGetAllPipeInfoResp getAllPipeInfo()

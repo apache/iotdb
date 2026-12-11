@@ -71,6 +71,12 @@ public class ColumnHeaderConstant {
   public static final String BUILD_INFO = "BuildInfo";
   public static final String PATHS = "Paths";
   public static final String PATH = "Path";
+  public static final String PROGRESS = "Progress";
+  public static final String ERROR_MESSAGE = "ErrorMessage";
+  public static final String WRITTEN_MOD_FILE_COUNT = "WrittenModFileCount";
+  public static final String REMAINING_MOD_FILE_COUNT = "RemainingModFileCount";
+  public static final String PIPE_NAME = "pipeName";
+  public static final String OPERATION = "operation";
   public static final String VARIABLE = "Variable";
   public static final String SCOPE = "Scope";
 
@@ -216,6 +222,7 @@ public class ColumnHeaderConstant {
   public static final String ESTIMATED_REMAINING_SECONDS = "EstimatedRemainingSeconds";
   public static final String IS_DEGRADED = "IsDegraded";
   public static final String RECENT_FAILURES = "RecentFailures";
+  public static final String PROCEDURE_ID = "procedureId";
 
   // column names for show repair data partition table progress
   public static final String REPAIR_DATA_PARTITION_TABLE_STATUS = "Status";
@@ -689,16 +696,25 @@ public class ColumnHeaderConstant {
           new ColumnHeader(IS_DEGRADED, TSDataType.BOOLEAN),
           new ColumnHeader(RECENT_FAILURES, TSDataType.TEXT));
 
+  public static final List<ColumnHeader> showPipeProceduresColumnHeaders =
+      ImmutableList.of(
+          new ColumnHeader(ID, TSDataType.TEXT),
+          new ColumnHeader(PROCEDURE_ID, TSDataType.TEXT),
+          new ColumnHeader(OPERATION, TSDataType.TEXT),
+          new ColumnHeader(STATE, TSDataType.TEXT),
+          new ColumnHeader(PROGRESS, TSDataType.TEXT),
+          new ColumnHeader(ERROR_MESSAGE, TSDataType.TEXT));
+
   public static final List<ColumnHeader> showDeleteTimeSeriesProgressColumnHeaders =
       ImmutableList.of(
-          new ColumnHeader("ProcedureId", TSDataType.INT64),
+          new ColumnHeader(PROCEDURE_ID, TSDataType.INT64),
           new ColumnHeader(QUERY_ID, TSDataType.TEXT),
           new ColumnHeader(PATHS, TSDataType.TEXT),
           new ColumnHeader(STATE, TSDataType.TEXT),
-          new ColumnHeader("Progress", TSDataType.TEXT),
-          new ColumnHeader("ErrorMessage", TSDataType.TEXT),
-          new ColumnHeader("WrittenModFileCount", TSDataType.INT64),
-          new ColumnHeader("RemainingModFileCount", TSDataType.INT64));
+          new ColumnHeader(PROGRESS, TSDataType.TEXT),
+          new ColumnHeader(ERROR_MESSAGE, TSDataType.TEXT),
+          new ColumnHeader(WRITTEN_MOD_FILE_COUNT, TSDataType.INT64),
+          new ColumnHeader(REMAINING_MOD_FILE_COUNT, TSDataType.INT64));
 
   public static final List<ColumnHeader> showRepairDataPartitionTableProgressColumnHeaders =
       ImmutableList.of(

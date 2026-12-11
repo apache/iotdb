@@ -28,7 +28,6 @@ import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TExternalServiceEntry;
 import org.apache.iotdb.common.rpc.thrift.TExternalServiceListResp;
 import org.apache.iotdb.commons.audit.UserEntity;
-import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
@@ -69,6 +68,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TRegionInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TShowClusterResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowDropTableProceduresResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeInfo;
+import org.apache.iotdb.confignode.rpc.thrift.TShowPipeProceduresReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeProceduresResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowRegionReq;
@@ -592,14 +592,11 @@ public class InformationSchemaContentSupplierFactory {
     private PipeProceduresSupplier(final List<TSDataType> dataTypes, final UserEntity userEntity)
         throws Exception {
       super(dataTypes);
-      if (!accessControl.hasGlobalPrivilege(userEntity, PrivilegeType.USE_PIPE)
-          && !accessControl.hasGlobalPrivilege(userEntity, PrivilegeType.SYSTEM)) {
-        procedures = Collections.emptyIterator();
-        return;
-      }
       try (final ConfigNodeClient client =
           ConfigNodeClientManager.getInstance().borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
-        final TShowPipeProceduresResp response = client.showPipeProcedures();
+        final TShowPipeProceduresResp response =
+            client.showPipeProcedures(
+                new TShowPipeProceduresReq(userEntity.getUsername()).setIsTableModel(true));
         if (response.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
           throw new IoTDBRuntimeException(response.getStatus());
         }

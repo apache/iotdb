@@ -241,6 +241,8 @@ public interface IConfigTaskExecutor {
   SettableFuture<ConfigTaskResult> showPipes(
       ShowPipesStatement showPipesStatement, String userName);
 
+  SettableFuture<ConfigTaskResult> showPipeProcedures(String userName);
+
   SettableFuture<ConfigTaskResult> showCreatePipe(String pipeName, String userName);
 
   SettableFuture<ConfigTaskResult> showSubscriptions(
