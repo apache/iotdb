@@ -940,6 +940,9 @@ public abstract class TreePattern {
       }
 
       final String currentSegment = pathNodes[index];
+      if (IoTDBConstant.MULTI_LEVEL_PATH_WILDCARD.equals(currentSegment)) {
+        return false;
+      }
 
       // 3. Direct Match in Trie
       final TrieNode child = node.children.get(currentSegment);
