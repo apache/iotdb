@@ -20,6 +20,7 @@ package org.apache.iotdb.commons.client.internal.subscription;
 
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
+import org.apache.iotdb.rpc.RpcSslUtils;
 import org.apache.iotdb.session.subscription.consumer.base.AbstractSubscriptionConsumerBuilder;
 
 import org.junit.After;
@@ -29,34 +30,39 @@ import org.junit.Test;
 import java.lang.reflect.Field;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 
 public class InternalSubscriptionSslProtocolTest {
 
   private final CommonConfig config = CommonDescriptor.getInstance().getConfig();
   private String previousSslProtocol;
+  private String previousRpcSslProtocol;
 
   @Before
   public void saveSslProtocol() {
     previousSslProtocol = config.getSslProtocol();
+    previousRpcSslProtocol = RpcSslUtils.getProtocol();
   }
 
   @After
   public void restoreSslProtocol() {
     config.setSslProtocol(previousSslProtocol);
+    RpcSslUtils.configure(previousRpcSslProtocol);
   }
 
   @Test
   public void internalSubscriptionBuildersUseLocalSslProtocol() throws Exception {
     config.setSslProtocol("TLSv1.2");
+    RpcSslUtils.configure(config.getSslProtocol());
 
     final InternalSubscriptionTableSessionBuilder sessionBuilder =
         new InternalSubscriptionTableSessionBuilder();
-    assertEquals("TLSv1.2", sessionBuilder.sslProtocol);
+    assertNull(sessionBuilder.sslProtocol);
 
     final Field sslProtocolField =
         AbstractSubscriptionConsumerBuilder.class.getDeclaredField("sslProtocol");
     sslProtocolField.setAccessible(true);
-    assertEquals(
-        "TLSv1.2", sslProtocolField.get(new InternalSubscriptionTablePullConsumerBuilder()));
+    assertNull(sslProtocolField.get(new InternalSubscriptionTablePullConsumerBuilder()));
+    assertEquals("TLSv1.2", RpcSslUtils.resolveProtocol(null));
   }
 }

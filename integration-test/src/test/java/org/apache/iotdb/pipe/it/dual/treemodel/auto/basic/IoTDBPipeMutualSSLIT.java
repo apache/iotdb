@@ -38,6 +38,8 @@ import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
 import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
@@ -77,9 +79,9 @@ public class IoTDBPipeMutualSSLIT extends AbstractPipeDualTreeModelAutoIT {
         .setSslProtocol(SessionConfig.DEFAULT_SSL_PROTOCOL);
   }
 
-  // Mutual TLS must use the sender protocol when the receiver uses the generic TLS protocol.
+  // Mutual TLS must deliver historical and realtime rows using the configured stores.
   @Test
-  public void testPipeUsesSenderSslProtocolWithMutualSSL() throws Exception {
+  public void testPipeCanTransferWithMutualSSL() throws Exception {
     final DataNodeWrapper receiverDataNode = receiverEnv.getDataNodeWrapper(0);
 
     try (final SyncConfigNodeIServiceClient client =
@@ -152,6 +154,11 @@ public class IoTDBPipeMutualSSLIT extends AbstractPipeDualTreeModelAutoIT {
   @Test
   public void testAsyncPipeUsesSenderSslProtocolWithMutualSSL() throws Exception {
     final DataNodeWrapper receiverDataNode = receiverEnv.getDataNodeWrapper(0);
+    for (final DataNodeWrapper senderDataNode : senderEnv.getDataNodeWrapperList()) {
+      Files.copy(Path.of(keyStorePath()), Path.of(senderDataNode.getNodePath(), "test-keystore"));
+      Files.copy(
+          Path.of(trustStorePath()), Path.of(senderDataNode.getNodePath(), "test-truststore"));
+    }
 
     try (final SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
@@ -173,9 +180,9 @@ public class IoTDBPipeMutualSSLIT extends AbstractPipeDualTreeModelAutoIT {
       connectorAttributes.put("connector.ip", receiverDataNode.getIp());
       connectorAttributes.put("connector.port", Integer.toString(receiverDataNode.getPort()));
       connectorAttributes.put("connector.ssl.enable", "true");
-      connectorAttributes.put("connector.ssl.trust-store-path", trustStorePath());
+      connectorAttributes.put("connector.ssl.trust-store-path", "test-truststore");
       connectorAttributes.put("connector.ssl.trust-store-pwd", STORE_PASSWORD);
-      connectorAttributes.put("connector.ssl.key-store-path", keyStorePath());
+      connectorAttributes.put("connector.ssl.key-store-path", "test-keystore");
       connectorAttributes.put("connector.ssl.key-store-pwd", STORE_PASSWORD);
 
       final TSStatus status =

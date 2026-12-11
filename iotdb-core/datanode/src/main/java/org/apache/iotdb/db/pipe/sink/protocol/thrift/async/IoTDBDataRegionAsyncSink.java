@@ -24,7 +24,6 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.audit.UserEntity;
 import org.apache.iotdb.commons.client.ThriftClient;
 import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
-import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeSinkCriticalException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeSinkNonReportTimeConfigurableException;
@@ -39,6 +38,7 @@ import org.apache.iotdb.commons.pipe.sink.protocol.IoTDBSink;
 import org.apache.iotdb.commons.pipe.sink.protocol.PipeSinkWithSchedulingDelay;
 import org.apache.iotdb.commons.utils.ErrorHandlingCommonUtils;
 import org.apache.iotdb.commons.utils.FileUtils;
+import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.event.common.deletion.PipeDeleteDataNodeEvent;
@@ -219,15 +219,23 @@ public class IoTDBDataRegionAsyncSink extends IoTDBSink implements PipeSinkWithS
     final String keyStorePwd =
         parameters.getStringByKeys(
             CONNECTOR_IOTDB_SSL_KEY_STORE_PWD_KEY, SINK_IOTDB_SSL_KEY_STORE_PWD_KEY);
-    final String sslProtocol = CommonDescriptor.getInstance().getConfig().getSslProtocol();
+    final String resolvedTrustStorePath =
+        Objects.nonNull(trustStorePath) ? IoTDBConfig.addDataHomeDir(trustStorePath) : null;
+    final String resolvedKeyStorePath =
+        Objects.nonNull(keyStorePath) ? IoTDBConfig.addDataHomeDir(keyStorePath) : null;
     sslContext =
         useSSL
             ? RpcSslUtils.createSSLContext(
-                keyStorePath, keyStorePwd, trustStorePath, trustStorePwd, sslProtocol)
+                resolvedKeyStorePath, keyStorePwd, resolvedTrustStorePath, trustStorePwd)
             : null;
     sslResourceKey =
         createSslResourceKey(
-            useSSL, keyStorePath, keyStorePwd, trustStorePath, trustStorePwd, sslProtocol);
+            useSSL,
+            resolvedKeyStorePath,
+            keyStorePwd,
+            resolvedTrustStorePath,
+            trustStorePwd,
+            RpcSslUtils.getProtocol());
 
     clientManager =
         new IoTDBDataNodeAsyncClientManager(
