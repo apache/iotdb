@@ -29,6 +29,9 @@ class BitMap(object):
     def mark(self, position):
         self.bits[position // 8] |= BitMap.BIT_UTIL[position % 8]
 
+    def unmark(self, position):
+        self.bits[position // 8] &= ~BitMap.BIT_UTIL[position % 8]
+
     def is_marked(self, position):
         return (self.bits[position // 8] & BitMap.BIT_UTIL[position % 8]) != 0
 
