@@ -22,6 +22,7 @@ package org.apache.iotdb.commons.pipe.sink.client;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.commons.client.ThriftClient;
 import org.apache.iotdb.commons.client.property.ThriftClientProperty;
+import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.i18n.ClientMessages;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferSliceReqBuilder;
 import org.apache.iotdb.pipe.api.exception.PipeConnectionException;
@@ -80,7 +81,8 @@ public class IoTDBSyncClient extends IClientRPCService.Client
                         trustStore,
                         trustStorePwd,
                         keyStore,
-                        keyStorePwd)
+                        keyStorePwd,
+                        CommonDescriptor.getInstance().getConfig().getSslProtocol())
                     : DeepCopyRpcTransportFactory.INSTANCE.getTransport(
                         ipAddress, port, property.getConnectionTimeoutMs())));
     this.ipAddress = ipAddress;

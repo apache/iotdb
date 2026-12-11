@@ -64,7 +64,7 @@ public class IoTDBPipeMutualSSLIT extends AbstractPipeDualTreeModelAutoIT {
         .getCommonConfig()
         .setTrustStorePath(trustStorePath())
         .setTrustStorePwd(STORE_PASSWORD)
-        .setSslProtocol(SessionConfig.DEFAULT_SSL_PROTOCOL);
+        .setSslProtocol("TLSv1.2");
     receiverEnv
         .getConfig()
         .getCommonConfig()
@@ -77,9 +77,9 @@ public class IoTDBPipeMutualSSLIT extends AbstractPipeDualTreeModelAutoIT {
         .setSslProtocol(SessionConfig.DEFAULT_SSL_PROTOCOL);
   }
 
-  // Mutual TLS must deliver two historical rows and one realtime row using the configured stores.
+  // Mutual TLS must use the sender protocol when the receiver uses the generic TLS protocol.
   @Test
-  public void testPipeCanTransferWithMutualSSL() throws Exception {
+  public void testPipeUsesSenderSslProtocolWithMutualSSL() throws Exception {
     final DataNodeWrapper receiverDataNode = receiverEnv.getDataNodeWrapper(0);
 
     try (final SyncConfigNodeIServiceClient client =

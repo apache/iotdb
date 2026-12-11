@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.commons.client.internal.subscription;
 
+import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.isession.INodeSupplier;
 import org.apache.iotdb.session.i18n.SessionMessages;
 import org.apache.iotdb.session.subscription.ISubscriptionTableSession;
@@ -39,6 +40,7 @@ public class InternalSubscriptionTableSessionBuilder extends SubscriptionTableSe
 
   public InternalSubscriptionTableSessionBuilder() {
     this.nodeSupplier = null;
+    sslProtocol(CommonDescriptor.getInstance().getConfig().getSslProtocol());
   }
 
   public InternalSubscriptionTableSessionBuilder(final INodeSupplier nodeSupplier) {
@@ -46,6 +48,7 @@ public class InternalSubscriptionTableSessionBuilder extends SubscriptionTableSe
         Objects.requireNonNull(
             nodeSupplier,
             SessionMessages.EXCEPTION_INTERNAL_NODE_SUPPLIER_MUST_NOT_BE_NULL_C5CAF392);
+    sslProtocol(CommonDescriptor.getInstance().getConfig().getSslProtocol());
   }
 
   @Override

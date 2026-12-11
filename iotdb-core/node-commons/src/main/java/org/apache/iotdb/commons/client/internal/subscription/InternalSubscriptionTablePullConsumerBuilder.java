@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.commons.client.internal.subscription;
 
+import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.session.i18n.SessionMessages;
 import org.apache.iotdb.session.subscription.consumer.ISubscriptionTablePullConsumer;
 import org.apache.iotdb.session.subscription.consumer.table.SubscriptionTablePullConsumerBuilder;
@@ -30,6 +31,10 @@ import org.apache.iotdb.session.subscription.consumer.table.SubscriptionTablePul
  */
 public class InternalSubscriptionTablePullConsumerBuilder
     extends SubscriptionTablePullConsumerBuilder {
+
+  public InternalSubscriptionTablePullConsumerBuilder() {
+    sslProtocol(CommonDescriptor.getInstance().getConfig().getSslProtocol());
+  }
 
   @Override
   protected ISubscriptionTablePullConsumer createConsumer() {
