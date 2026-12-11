@@ -382,7 +382,7 @@ public abstract class PipeAbstractSinkSubtask extends PipeReportableSubtask {
     }
   }
 
-  protected String getDisplayTaskID() {
+  public String getDisplayTaskID() {
     return taskID;
   }
 

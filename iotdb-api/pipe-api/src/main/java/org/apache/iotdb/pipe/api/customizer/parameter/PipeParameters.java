@@ -406,6 +406,7 @@ public class PipeParameters {
       KEYS.add("ssl.key-store-pwd");
       KEYS.add("ssl.trust-store-pwd");
       KEYS.add("password");
+      KEYS.add("token");
     }
 
     public static boolean isHiddenKey(final String key) {
