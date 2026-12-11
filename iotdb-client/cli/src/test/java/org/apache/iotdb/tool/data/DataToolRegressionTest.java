@@ -1426,6 +1426,15 @@ public class DataToolRegressionTest extends AbstractDataTool {
   }
 
   @Test
+  public void testCsvTextQuoteBoundaries() {
+    for (TSDataType type : Arrays.asList(TSDataType.TEXT, TSDataType.STRING)) {
+      assertEquals("\"", typeTrans("\"", type));
+      assertEquals("", typeTrans("\"\"", type));
+      assertEquals("apple", typeTrans("\"apple\"", type));
+    }
+  }
+
+  @Test
   public void testTypeInferKeepsIntegersExact() {
     // FLOAT holds every integer with |v| <= 2^24, so only those get the FLOAT ("int") type.
     for (String value : new String[] {"0", "-0", "+5", "-5", "16777215", "16777216", "-16777216"}) {
