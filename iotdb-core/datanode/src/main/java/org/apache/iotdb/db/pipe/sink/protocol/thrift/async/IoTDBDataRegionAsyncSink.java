@@ -24,6 +24,7 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.audit.UserEntity;
 import org.apache.iotdb.commons.client.ThriftClient;
 import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
+import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeSinkCriticalException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeSinkNonReportTimeConfigurableException;
@@ -74,6 +75,7 @@ import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TsFileInsertionEvent;
 import org.apache.iotdb.pipe.api.exception.PipeConnectionException;
 import org.apache.iotdb.pipe.api.exception.PipeException;
+import org.apache.iotdb.rpc.RpcSslUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.UrlUtils;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
@@ -85,12 +87,19 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.helpers.MessageFormatter;
 
+import javax.net.ssl.SSLContext;
+
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -138,6 +147,8 @@ public class IoTDBDataRegionAsyncSink extends IoTDBSink implements PipeSinkWithS
   private static final int MAX_FILE_NOT_FOUND_RETRY_TIMES = 5;
 
   private final IoTDBDataRegionSyncSink syncSink = new IoTDBDataRegionSyncSink();
+  private SSLContext sslContext;
+  private String sslResourceKey = "plain";
 
   private final BlockingQueue<Event> retryEventQueue = new LinkedBlockingQueue<>();
   private final BlockingQueue<TsFileInsertionEvent> retryTsFileQueue = new LinkedBlockingQueue<>();
@@ -184,28 +195,6 @@ public class IoTDBDataRegionAsyncSink extends IoTDBSink implements PipeSinkWithS
   public void validate(final PipeParameterValidator validator) throws Exception {
     super.validate(validator);
     syncSink.validate(validator);
-
-    final PipeParameters parameters = validator.getParameters();
-
-    validator.validate(
-        args ->
-            !((boolean) args[0]
-                || (boolean) args[1]
-                || (boolean) args[2]
-                || (boolean) args[3]
-                || (boolean) args[4]),
-        DataNodePipeMessages
-            .MESSAGE_ONLY_IOTDB_THRIFT_SSL_SINK_SUPPORTS_SSL_TRANSMISSION_CURRENTLY_DFA6F0AD,
-        parameters.getBooleanOrDefault(
-            Arrays.asList(CONNECTOR_IOTDB_SSL_ENABLE_KEY, SINK_IOTDB_SSL_ENABLE_KEY), false),
-        parameters.hasAnyAttributes(
-            CONNECTOR_IOTDB_SSL_TRUST_STORE_PATH_KEY, SINK_IOTDB_SSL_TRUST_STORE_PATH_KEY),
-        parameters.hasAnyAttributes(
-            CONNECTOR_IOTDB_SSL_TRUST_STORE_PWD_KEY, SINK_IOTDB_SSL_TRUST_STORE_PWD_KEY),
-        parameters.hasAnyAttributes(
-            CONNECTOR_IOTDB_SSL_KEY_STORE_PATH_KEY, SINK_IOTDB_SSL_KEY_STORE_PATH_KEY),
-        parameters.hasAnyAttributes(
-            CONNECTOR_IOTDB_SSL_KEY_STORE_PWD_KEY, SINK_IOTDB_SSL_KEY_STORE_PWD_KEY));
   }
 
   @Override
@@ -214,6 +203,31 @@ public class IoTDBDataRegionAsyncSink extends IoTDBSink implements PipeSinkWithS
       throws Exception {
     super.customize(parameters, configuration);
     syncSink.customize(parameters, configuration);
+
+    final boolean useSSL =
+        parameters.getBooleanOrDefault(
+            Arrays.asList(CONNECTOR_IOTDB_SSL_ENABLE_KEY, SINK_IOTDB_SSL_ENABLE_KEY), false);
+    final String trustStorePath =
+        parameters.getStringByKeys(
+            CONNECTOR_IOTDB_SSL_TRUST_STORE_PATH_KEY, SINK_IOTDB_SSL_TRUST_STORE_PATH_KEY);
+    final String trustStorePwd =
+        parameters.getStringByKeys(
+            CONNECTOR_IOTDB_SSL_TRUST_STORE_PWD_KEY, SINK_IOTDB_SSL_TRUST_STORE_PWD_KEY);
+    final String keyStorePath =
+        parameters.getStringByKeys(
+            CONNECTOR_IOTDB_SSL_KEY_STORE_PATH_KEY, SINK_IOTDB_SSL_KEY_STORE_PATH_KEY);
+    final String keyStorePwd =
+        parameters.getStringByKeys(
+            CONNECTOR_IOTDB_SSL_KEY_STORE_PWD_KEY, SINK_IOTDB_SSL_KEY_STORE_PWD_KEY);
+    final String sslProtocol = CommonDescriptor.getInstance().getConfig().getSslProtocol();
+    sslContext =
+        useSSL
+            ? RpcSslUtils.createSSLContext(
+                keyStorePath, keyStorePwd, trustStorePath, trustStorePwd, sslProtocol)
+            : null;
+    sslResourceKey =
+        createSslResourceKey(
+            useSSL, keyStorePath, keyStorePwd, trustStorePath, trustStorePwd, sslProtocol);
 
     clientManager =
         new IoTDBDataNodeAsyncClientManager(
@@ -229,7 +243,9 @@ public class IoTDBDataRegionAsyncSink extends IoTDBSink implements PipeSinkWithS
             loadTsFileValidation,
             shouldMarkAsPipeRequest,
             false,
-            skipIfNoPrivileges);
+            skipIfNoPrivileges,
+            sslContext,
+            sslResourceKey);
     clientManager.setPipeInfo(pipeName, creationTime);
 
     transferTsFileClientManager =
@@ -246,7 +262,9 @@ public class IoTDBDataRegionAsyncSink extends IoTDBSink implements PipeSinkWithS
             loadTsFileValidation,
             shouldMarkAsPipeRequest,
             isSplitTSFileBatchModeEnabled,
-            skipIfNoPrivileges);
+            skipIfNoPrivileges,
+            sslContext,
+            sslResourceKey);
     transferTsFileClientManager.setPipeInfo(pipeName, creationTime);
 
     if (isTabletBatchModeEnabled) {
@@ -258,6 +276,34 @@ public class IoTDBDataRegionAsyncSink extends IoTDBSink implements PipeSinkWithS
         parameters.getBooleanOrDefault(
             Arrays.asList(SINK_ENABLE_SEND_TSFILE_LIMIT, CONNECTOR_ENABLE_SEND_TSFILE_LIMIT),
             CONNECTOR_ENABLE_SEND_TSFILE_LIMIT_DEFAULT_VALUE);
+  }
+
+  private static String createSslResourceKey(
+      final boolean useSSL,
+      final String keyStorePath,
+      final String keyStorePwd,
+      final String trustStorePath,
+      final String trustStorePwd,
+      final String sslProtocol) {
+    if (!useSSL) {
+      return "plain";
+    }
+
+    try {
+      final MessageDigest digest = MessageDigest.getInstance("SHA-256");
+      for (final String value :
+          Arrays.asList(keyStorePath, keyStorePwd, trustStorePath, trustStorePwd, sslProtocol)) {
+        final byte[] bytes = value == null ? null : value.getBytes(StandardCharsets.UTF_8);
+        digest.update(
+            ByteBuffer.allocate(Integer.BYTES).putInt(bytes == null ? -1 : bytes.length).array());
+        if (bytes != null) {
+          digest.update(bytes);
+        }
+      }
+      return HexFormat.of().formatHex(digest.digest());
+    } catch (final NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   @Override
@@ -1497,6 +1543,8 @@ public class IoTDBDataRegionAsyncSink extends IoTDBSink implements PipeSinkWithS
     } catch (final Exception e) {
       LOGGER.warn(DataNodePipeMessages.FAILED_TO_CLOSE_CLIENT_MANAGER, e);
     }
+    sslContext = null;
+    sslResourceKey = "plain";
 
     // clear reference count of events in retry queue after closing async client
     clearRetryEventsReferenceCount();

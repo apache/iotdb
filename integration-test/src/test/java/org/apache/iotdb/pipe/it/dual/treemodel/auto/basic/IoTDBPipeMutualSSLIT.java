@@ -149,6 +149,75 @@ public class IoTDBPipeMutualSSLIT extends AbstractPipeDualTreeModelAutoIT {
     }
   }
 
+  @Test
+  public void testAsyncPipeUsesSenderSslProtocolWithMutualSSL() throws Exception {
+    final DataNodeWrapper receiverDataNode = receiverEnv.getDataNodeWrapper(0);
+
+    try (final SyncConfigNodeIServiceClient client =
+        (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
+      TestUtils.executeNonQueries(
+          senderEnv,
+          Arrays.asList(
+              "insert into root.pipe_async_mtls.d1(time, s1) values (1, 11)",
+              "insert into root.pipe_async_mtls.d1(time, s1) values (2, 22)",
+              "flush"),
+          null);
+
+      final Map<String, String> sourceAttributes = new HashMap<>();
+      final Map<String, String> connectorAttributes = new HashMap<>();
+      sourceAttributes.put("source.realtime.mode", "log");
+      sourceAttributes.put("source.user", "root");
+
+      connectorAttributes.put("connector", "iotdb-thrift-async-connector");
+      connectorAttributes.put("connector.batch.enable", "false");
+      connectorAttributes.put("connector.ip", receiverDataNode.getIp());
+      connectorAttributes.put("connector.port", Integer.toString(receiverDataNode.getPort()));
+      connectorAttributes.put("connector.ssl.enable", "true");
+      connectorAttributes.put("connector.ssl.trust-store-path", trustStorePath());
+      connectorAttributes.put("connector.ssl.trust-store-pwd", STORE_PASSWORD);
+      connectorAttributes.put("connector.ssl.key-store-path", keyStorePath());
+      connectorAttributes.put("connector.ssl.key-store-pwd", STORE_PASSWORD);
+
+      final TSStatus status =
+          client.createPipe(
+              new TCreatePipeReq("testAsyncPipe", connectorAttributes)
+                  .setExtractorAttributes(sourceAttributes));
+      Assert.assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), status.getCode());
+
+      TestUtils.executeNonQueries(
+          senderEnv,
+          Arrays.asList("insert into root.pipe_async_mtls.d1(time, s1) values (3, 33)", "flush"),
+          null);
+
+      final Properties connectionProperties = new Properties();
+      connectionProperties.setProperty("user", SessionConfig.DEFAULT_USER);
+      connectionProperties.setProperty("password", SessionConfig.DEFAULT_PASSWORD);
+      connectionProperties.setProperty(Config.USE_SSL, "true");
+      connectionProperties.setProperty(Config.TRUST_STORE, trustStorePath());
+      connectionProperties.setProperty(Config.TRUST_STORE_PWD, STORE_PASSWORD);
+      connectionProperties.setProperty(Config.KEY_STORE, keyStorePath());
+      connectionProperties.setProperty(Config.KEY_STORE_PWD, STORE_PASSWORD);
+      try (final Connection connection =
+              DriverManager.getConnection(
+                  Config.IOTDB_URL_PREFIX + receiverDataNode.getIpAndPortString() + "/",
+                  connectionProperties);
+          final Statement statement = connection.createStatement()) {
+        Awaitility.await()
+            .pollInSameThread()
+            .pollDelay(0L, TimeUnit.MILLISECONDS)
+            .pollInterval(100L, TimeUnit.MILLISECONDS)
+            .atMost(600, TimeUnit.SECONDS)
+            .untilAsserted(
+                () ->
+                    TestUtils.assertResultSetEqual(
+                        statement.executeQuery("select s1 from root.pipe_async_mtls.d1"),
+                        "Time,root.pipe_async_mtls.d1.s1,",
+                        Collections.unmodifiableSet(
+                            new HashSet<>(Arrays.asList("1,11.0,", "2,22.0,", "3,33.0,")))));
+      }
+    }
+  }
+
   private static String keyStorePath() {
     return keyDir() + "test-keystore";
   }

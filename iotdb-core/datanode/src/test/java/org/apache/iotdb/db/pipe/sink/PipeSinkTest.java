@@ -291,7 +291,7 @@ public class PipeSinkTest {
   }
 
   @Test
-  public void testIoTDBThriftAsyncSinkRejectsSslKeyStoreParameters() {
+  public void testIoTDBThriftAsyncSinkAcceptsSslParameters() {
     try (final IoTDBDataRegionAsyncSink connector = new IoTDBDataRegionAsyncSink()) {
       connector.validate(
           new PipeParameterValidator(
@@ -302,13 +302,15 @@ public class PipeSinkTest {
                           PipeSinkConstant.CONNECTOR_KEY,
                           BuiltinPipePlugin.IOTDB_THRIFT_ASYNC_CONNECTOR.getPipePluginName());
                       put(PipeSinkConstant.CONNECTOR_IOTDB_NODE_URLS_KEY, "127.0.0.1:6668");
+                      put(PipeSinkConstant.CONNECTOR_IOTDB_SSL_ENABLE_KEY, "true");
+                      put(PipeSinkConstant.CONNECTOR_IOTDB_SSL_TRUST_STORE_PATH_KEY, "truststore");
+                      put(PipeSinkConstant.CONNECTOR_IOTDB_SSL_TRUST_STORE_PWD_KEY, "trustpwd");
                       put(PipeSinkConstant.CONNECTOR_IOTDB_SSL_KEY_STORE_PATH_KEY, "keystore");
                       put(PipeSinkConstant.CONNECTOR_IOTDB_SSL_KEY_STORE_PWD_KEY, "keypwd");
                     }
                   })));
-      Assert.fail();
     } catch (Exception e) {
-      Assert.assertTrue(e.getMessage().contains("Only 'iotdb-thrift-ssl-sink' supports SSL"));
+      Assert.fail(e.getMessage());
     }
   }
 
