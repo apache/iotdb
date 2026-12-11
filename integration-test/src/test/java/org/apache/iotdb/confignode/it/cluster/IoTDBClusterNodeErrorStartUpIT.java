@@ -264,7 +264,6 @@ public class IoTDBClusterNodeErrorStartUpIT {
           dataNodeRestartResp.getStatus().getCode());
       Assert.assertTrue(dataNodeRestartResp.getStatus().getMessage().contains("whose nodeId="));
 
-      // Local stop runs shutdown hooks on Unix, but terminates the process directly on Windows.
       // A ConfigNode that was the leader at shutdown time can also remain Unknown if its report
       // cannot reach another leader.
       EnvFactory.getEnv().shutdownConfigNode(1);
@@ -272,7 +271,7 @@ public class IoTDBClusterNodeErrorStartUpIT {
       EnvFactory.getEnv()
           .ensureNodeStatus(
               Arrays.asList(EnvFactory.getEnv().getDataNodeWrapper(0)),
-              Arrays.asList(EnvUtils.getNodeStatusAfterLocalStop()));
+              Arrays.asList(NodeStatus.Stopped));
       Awaitility.await()
           .pollDelay(0, MILLISECONDS)
           .pollInterval(100, MILLISECONDS)

@@ -20,6 +20,13 @@
 package org.apache.iotdb.confignode.i18n;
 
 public final class ManagerMessages {
+  public static final String EXCEPTION_DB_FIXED_ORDER_ONLY_ALLOCATES_NEW_REGIONGROUPS_CC123FDF =
+      "DB_FIXED_ORDER 仅用于新建 RegionGroup。";
+
+  public static final String
+      LOG_USING_PGP_FOR_NEW_REGIONGROUPS_IN_DATABASE_ARG_BECAUSE_DATANODE_ARG_IN_THE_DB_FIXED_ORDER_WINDOW_ARG_IS_INELIGIBLE_36527B92 =
+          "数据库 {} 的新 RegionGroup 回退到 PGP，因为 DataNode {} 不符合 DB_FIXED_ORDER 窗口 {} 的放置条件";
+
   public static final String
       EXCEPTION_FAILED_TO_CREATE_OR_ALTER_TOPIC_REALTIME_MODE_ARG_CONFLICTS_WITH_ARG_ARG_D08CF59B =
           "创建或修改主题失败，realtime.mode=%s 与 %s=%s 冲突";

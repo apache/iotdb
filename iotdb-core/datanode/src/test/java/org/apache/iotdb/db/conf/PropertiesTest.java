@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.conf.ConfigurationFileUtils;
 import org.apache.iotdb.commons.conf.TrimProperties;
+import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.utils.RegionMigrationFileRemoveRateLimiter;
 import org.apache.iotdb.db.conf.rest.IoTDBRestServiceConfig;
 import org.apache.iotdb.db.conf.rest.IoTDBRestServiceDescriptor;
@@ -67,6 +68,83 @@ public class PropertiesTest {
       Assert.assertFalse(descriptor.getConfig().isWalFileListCacheEnabled());
     } finally {
       descriptor.getConfig().setWalFileListCacheEnabled(originalValue);
+    }
+  }
+
+  /** The pre-allocation switch and EWMA weight default on and are hot reloadable. */
+  @Test
+  public void testTVListBlockPreallocationConfiguration() throws Exception {
+    final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
+    final boolean originalValue = descriptor.getConfig().isEnableTVListBlockPreallocation();
+    final double originalWeight = descriptor.getConfig().getTvListPreallocationEwmaWeight();
+    final TrimProperties properties = new TrimProperties();
+
+    try {
+      Assert.assertTrue(new IoTDBConfig().isEnableTVListBlockPreallocation());
+      Assert.assertEquals(0.25d, new IoTDBConfig().getTvListPreallocationEwmaWeight(), 1e-9);
+      Assert.assertEquals(
+          "true",
+          ConfigurationFileUtils.getConfigurationDefaultValue("enable_tvlist_block_preallocation"));
+      Assert.assertEquals(
+          "0.25",
+          ConfigurationFileUtils.getConfigurationDefaultValue("tvlist_preallocation_ewma_weight"));
+
+      properties.setProperty("enable_tvlist_block_preallocation", "false");
+      properties.setProperty("tvlist_preallocation_ewma_weight", "0.5");
+      descriptor.loadProperties(properties);
+      Assert.assertFalse(descriptor.getConfig().isEnableTVListBlockPreallocation());
+      Assert.assertEquals(0.5d, descriptor.getConfig().getTvListPreallocationEwmaWeight(), 1e-9);
+
+      properties.setProperty("enable_tvlist_block_preallocation", "true");
+      properties.setProperty("tvlist_preallocation_ewma_weight", "0.1");
+      descriptor.loadHotModifiedProps(properties);
+      Assert.assertTrue(descriptor.getConfig().isEnableTVListBlockPreallocation());
+      Assert.assertEquals(0.1d, descriptor.getConfig().getTvListPreallocationEwmaWeight(), 1e-9);
+
+      // Out-of-range weights are ignored, the previous value stays.
+      properties.setProperty("tvlist_preallocation_ewma_weight", "1.5");
+      descriptor.loadHotModifiedProps(properties);
+      Assert.assertEquals(0.1d, descriptor.getConfig().getTvListPreallocationEwmaWeight(), 1e-9);
+
+      // Removing the keys from the file restores the template defaults on hot reload.
+      properties.remove("enable_tvlist_block_preallocation");
+      properties.remove("tvlist_preallocation_ewma_weight");
+      descriptor.loadHotModifiedProps(properties);
+      Assert.assertTrue(descriptor.getConfig().isEnableTVListBlockPreallocation());
+      Assert.assertEquals(0.25d, descriptor.getConfig().getTvListPreallocationEwmaWeight(), 1e-9);
+    } finally {
+      descriptor.getConfig().setEnableTVListBlockPreallocation(originalValue);
+      descriptor.getConfig().setTvListPreallocationEwmaWeight(originalWeight);
+    }
+  }
+
+  /**
+   * The memory budget of a parser and the tablet estimate cap of a pipe are hot reloadable: a
+   * running parse reads them at the beginning of every chunk group, so a change applies to the next
+   * group without a restart.
+   */
+  @Test
+  public void testPipeParserMemoryBudgetDefaultsAndReloads() throws Exception {
+    final CommonConfig commonConfig = CommonDescriptor.getInstance().getConfig();
+    final long originalReaderChunkSize = commonConfig.getPipeMaxReaderChunkSize();
+    final int originalTabletSize = commonConfig.getPipeDataStructureTabletSizeInBytes();
+
+    try {
+      // The code defaults of the two budgets, which the shipped template repeats
+      Assert.assertEquals(16L * 1024 * 1024, commonConfig.getPipeMaxReaderChunkSize());
+      Assert.assertEquals(16 * 1024 * 1024, commonConfig.getPipeDataStructureTabletSizeInBytes());
+
+      final TrimProperties properties = new TrimProperties();
+      properties.setProperty("pipe_max_reader_chunk_size", "33554432");
+      properties.setProperty("pipe_data_structure_tablet_size_in_bytes", "8388608");
+      IoTDBDescriptor.getInstance().loadHotModifiedProps(properties);
+
+      Assert.assertEquals(32L * 1024 * 1024, PipeConfig.getInstance().getPipeMaxReaderChunkSize());
+      Assert.assertEquals(
+          8 * 1024 * 1024, PipeConfig.getInstance().getPipeDataStructureTabletSizeInBytes());
+    } finally {
+      commonConfig.setPipeMaxReaderChunkSize(originalReaderChunkSize);
+      commonConfig.setPipeDataStructureTabletSizeInBytes(originalTabletSize);
     }
   }
 

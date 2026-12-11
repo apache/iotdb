@@ -403,8 +403,11 @@ public class IoTConsensusServerImpl {
           System.nanoTime() - consensusWriteStartTime);
       return result;
     } finally {
+      final boolean shouldPersistWriterMeta = hasSubscriptionConsumers();
       stateMachineLock.unlock();
-      persistLatestWriterMeta(false);
+      if (shouldPersistWriterMeta) {
+        persistLatestWriterMeta(false);
+      }
     }
   }
 
@@ -1163,10 +1166,20 @@ public class IoTConsensusServerImpl {
 
   private void initializeWriterMeta() {
     final long recoveredSearchIndex = searchIndex.get();
+    // With no live queue, writer.meta can lag for the entire closed interval. After a crash,
+    // the repaired footer of an unsealed WAL lacks writer progress. If the clock rolls back,
+    // new local writes can therefore receive times below those assigned in that tail. A remote
+    // writer ahead of the local clock can leave the same gap even without a clock rollback.
+    // An idle safe-time barrier can also advance time without a WAL entry. We accept these
+    // recovery limits to avoid synchronous writer.meta I/O on writes while subscriptions are
+    // closed.
+    final long recoveredWalPhysicalTime = consensusReqReader.getMaxWriterPhysicalTime();
     try {
       final Optional<WriterMeta> writerMetaOptional = WriterMeta.load(writerMetaPath);
       if (writerMetaOptional.isPresent()) {
         final WriterMeta writerMeta = writerMetaOptional.get();
+        final long recoveredPhysicalTime =
+            Math.max(writerMeta.getLastAssignedPhysicalTimeMs(), recoveredWalPhysicalTime);
         logger.info(
             IoTConsensusMessages
                     .LOG_RECOVERED_WRITER_META_GROUP_ARG_ARG_RECOVEREDLOCALSEQ_ARG_9B989AAC
@@ -1175,11 +1188,17 @@ public class IoTConsensusServerImpl {
             writerMetaPath,
             recoveredSearchIndex,
             writerMeta.getLastAllocatedLocalSeq());
-        lastAssignedPhysicalTime.set(
-            Math.max(writerMeta.getLastAssignedPhysicalTimeMs(), System.currentTimeMillis()));
-        latestWriterMeta = writerMeta;
+        lastAssignedPhysicalTime.set(Math.max(recoveredPhysicalTime, System.currentTimeMillis()));
+        latestWriterMeta =
+            new WriterMeta(
+                Math.max(writerMeta.getLastAllocatedLocalSeq(), recoveredSearchIndex),
+                recoveredPhysicalTime);
         lastPersistedWriterLocalSeq = writerMeta.getLastAllocatedLocalSeq();
         lastPersistedWriterPhysicalTime = writerMeta.getLastAssignedPhysicalTimeMs();
+        if (recoveredWalPhysicalTime > writerMeta.getLastAssignedPhysicalTimeMs()
+            || recoveredSearchIndex > writerMeta.getLastAllocatedLocalSeq()) {
+          persistLatestWriterMeta(true);
+        }
         return;
       }
     } catch (IOException e) {
@@ -1190,7 +1209,11 @@ public class IoTConsensusServerImpl {
           writerMetaPath,
           e);
     }
-    lastAssignedPhysicalTime.set(System.currentTimeMillis());
+    lastAssignedPhysicalTime.set(Math.max(System.currentTimeMillis(), recoveredWalPhysicalTime));
+    if (recoveredWalPhysicalTime > 0) {
+      latestWriterMeta = new WriterMeta(recoveredSearchIndex, recoveredWalPhysicalTime);
+      persistLatestWriterMeta(true);
+    }
     logger.info(
         IoTConsensusMessages
             .LOG_INITIALIZED_FRESH_WRITER_META_GROUP_ARG_RECOVEREDLOCALSEQ_ARG_A7254C6E,
@@ -1304,11 +1327,22 @@ public class IoTConsensusServerImpl {
       final SubscriptionWalRetentionPolicy retentionPolicy,
       final LongSupplier retainedMinVersionIdSupplier,
       final String retentionId) {
-    if (retentionId == null) {
-      subscriptionQueueRegistry.register(queue, retentionPolicy, retainedMinVersionIdSupplier);
-    } else {
-      subscriptionQueueRegistry.register(
-          queue, retentionPolicy, retainedMinVersionIdSupplier, retentionId);
+    stateMachineLock.lock();
+    try {
+      synchronized (subscriptionQueueRegistry) {
+        if (!subscriptionQueueRegistry.hasQueues()) {
+          // Persist closed-period writes before the first queue can receive new writes.
+          persistLatestWriterMeta(true);
+        }
+        if (retentionId == null) {
+          subscriptionQueueRegistry.register(queue, retentionPolicy, retainedMinVersionIdSupplier);
+        } else {
+          subscriptionQueueRegistry.register(
+              queue, retentionPolicy, retainedMinVersionIdSupplier, retentionId);
+        }
+      }
+    } finally {
+      stateMachineLock.unlock();
     }
     // Immediately re-evaluate the safe delete index with new subscription awareness
     checkAndUpdateSafeDeletedSearchIndex();
@@ -1327,13 +1361,30 @@ public class IoTConsensusServerImpl {
       final BlockingQueue<IndexedConsensusRequest> queue,
       final SubscriptionWalRetentionPolicy retentionPolicy,
       final LongSupplier committedRetainedMinVersionIdSupplier) {
-    subscriptionQueueRegistry.replaceDetachedRetentionWithQueue(
-        retentionId, queue, retentionPolicy, committedRetainedMinVersionIdSupplier);
+    stateMachineLock.lock();
+    try {
+      synchronized (subscriptionQueueRegistry) {
+        if (!subscriptionQueueRegistry.hasQueues()) {
+          // Persist closed-period writes before the first queue can receive new writes.
+          persistLatestWriterMeta(true);
+        }
+        subscriptionQueueRegistry.replaceDetachedRetentionWithQueue(
+            retentionId, queue, retentionPolicy, committedRetainedMinVersionIdSupplier);
+      }
+    } finally {
+      stateMachineLock.unlock();
+    }
     checkAndUpdateSafeDeletedSearchIndex();
   }
 
   public void deregisterSubscriptionQueue(final BlockingQueue<IndexedConsensusRequest> queue) {
-    subscriptionQueueRegistry.unregister(queue);
+    stateMachineLock.lock();
+    try {
+      // Serialize removal of the last queue with writes that have already offered to it.
+      subscriptionQueueRegistry.unregister(queue);
+    } finally {
+      stateMachineLock.unlock();
+    }
     // Re-evaluate: with fewer subscribers, more WAL may be deletable
     checkAndUpdateSafeDeletedSearchIndex();
     logger.info(
@@ -1348,8 +1399,14 @@ public class IoTConsensusServerImpl {
       final String retentionId,
       final SubscriptionWalRetentionPolicy retentionPolicy,
       final LongSupplier committedRetainedMinVersionIdSupplier) {
-    subscriptionQueueRegistry.replaceQueueWithDetachedRetention(
-        queue, retentionId, retentionPolicy, committedRetainedMinVersionIdSupplier);
+    stateMachineLock.lock();
+    try {
+      // Serialize removal of the last queue with writes that have already offered to it.
+      subscriptionQueueRegistry.replaceQueueWithDetachedRetention(
+          queue, retentionId, retentionPolicy, committedRetainedMinVersionIdSupplier);
+    } finally {
+      stateMachineLock.unlock();
+    }
     checkAndUpdateSafeDeletedSearchIndex();
   }
 

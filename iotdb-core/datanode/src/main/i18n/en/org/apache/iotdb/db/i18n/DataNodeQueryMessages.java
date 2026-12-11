@@ -20,6 +20,27 @@
 package org.apache.iotdb.db.i18n;
 
 public final class DataNodeQueryMessages {
+
+  public static final String EXCEPTION_TEST_INSERTION_REQUIRES_AN_EXISTING_DATA_PARTITION_FOR_ARG_AT_ARG_A5AABFF2 =
+      "Test insertion requires an existing data partition for %s at %s";
+
+  public static final String EXCEPTION_INVALID_TEST_INSERTION_ACKNOWLEDGEMENT_FROM_ARG_E2F722A6 =
+      "Invalid test insertion acknowledgement from %s";
+
+  public static final String MESSAGE_TEST_INSERTION_TARGET_REGION_DOES_NOT_EXIST_A4645EC1 =
+      "Test insertion target region does not exist";
+
+  public static final String MESSAGE_TEST_INSERTION_ACCEPTS_ONLY_INSERTION_PLANS_TARGETING_DATA_REGIONS_319E02A6 =
+      "Test insertion accepts only insertion plans targeting data regions";
+
+  public static final String EXCEPTION_TEST_INSERTION_REQUIRES_AN_EXISTING_DATABASE_FOR_EVERY_DEVICE_22548137 =
+      "Test insertion requires an existing database for every device";
+
+  public static final String EXCEPTION_TEST_INSERTION_HAS_NO_EXECUTABLE_INSERTION_PLAN_803B3A76 =
+      "Test insertion has no executable insertion plan";
+
+  public static final String EXCEPTION_TEST_INSERTION_REQUIRES_EXISTING_SCHEMA_DEVICES_AND_ATTRIBUTES_METADATA_CHANGES_ARE_NOT_ALLOWED_8CF4EF1B =
+      "Test insertion requires existing schema, devices and attributes; metadata changes are not allowed";
   public static final String EXCEPTION_QUERY_ATTEMPT_ARG_IS_CLOSED_12143E89 = "Query attempt %s is closed.";
   public static final String EXCEPTION_QUERY_ATTEMPT_ARG_ADMISSION_EXPIRED_DEADLINE_ARG_NS_NOW_ARG_NS_16A9846C = "Query attempt %s admission expired: deadline=%d ns, now=%d ns.";
   public static final String EXCEPTION_INVALID_QUERY_ADMISSION_ISSUER_FOR_ATTEMPT_ARG_9D1C4E9C = "Invalid query admission issuer for attempt %s.";
@@ -2787,7 +2808,13 @@ public final class DataNodeQueryMessages {
   public static final String LOADTSFILEANALYZER_CURRENT_DATANODE_IS_READ_ONLY_WILL_TRY_TO_CONVERT_TO_TABLETS_AND =
       "LoadTsFileAnalyzer: Current datanode is read only, will try to convert to tablets and insert later.";
   public static final String LOAD_ANALYSIS_STAGE_ARG_ARG_TSFILES_HAVE_BEEN_ANALYZED_PROGRESS_ARG_PERCENT =
-      "Load - Analysis Stage: {}/{} tsfiles have been analyzed, progress: {}%";
+      "Load - Analysis Stage: {}/{} tsfiles have been analyzed, progress: {}% ({} MB/s, ETA {}s).";
+  public static final String LOG_LOAD_ANALYSIS_STAGE_ANALYZING_ARG_TSFILES_ARG_BYTES_IN_TOTAL_066251CF =
+      "Load - Analysis Stage: analyzing {} tsfiles ({} bytes in total).";
+  public static final String LOG_LOAD_ANALYSIS_STAGE_TSFILE_ARG_ARG_ARG_ANALYZED_IN_ARG_MS_PROGRESS_ARG_PERCENT_318700FB =
+      "Load - Analysis Stage: tsfile [{}/{}] {} analyzed in {} ms, progress: {}%.";
+  public static final String LOG_LOAD_ANALYSIS_STAGE_FINISHED_ARG_TSFILES_ARG_BYTES_ANALYZED_IN_ARG_MS_ARG_MB_S_0DF2E133 =
+      "Load - Analysis Stage: finished, {} tsfiles ({} bytes) analyzed in {} ms, {} MB/s.";
   public static final String THE_FILE_ARG_IS_NOT_A_VALID_TSFILE_PLEASE_CHECK_THE_INPUT_FILE =
       "The file {} is not a valid tsfile. Please check the input file.";
   public static final String TSFILE_ARG_IS_A_ARG_MODEL_FILE =
@@ -2893,6 +2920,18 @@ public final class DataNodeQueryMessages {
       "LoadTsFileScheduler: Region migration was detected during loading TsFile {}, will convert to insertion to avoid data loss";
   public static final String LOAD_TSFILE_ARG_SUCCESSFULLY_LOAD_PROCESS_ARG_ARG =
       "Load TsFile {} Successfully, load process [{}/{}]";
+  public static final String LOG_LOAD_LOADING_STAGE_LOADING_ARG_TSFILES_ARG_BYTES_IN_TOTAL_0B0317B1 =
+      "Load - Loading Stage: loading {} tsfiles ({} bytes in total).";
+  public static final String LOG_LOAD_LOADING_STAGE_ARG_ARG_TSFILES_HAVE_BEEN_LOADED_PROGRESS_ARG_ARG_MB_S_ETA_ARGS_5C0CACFE =
+      "Load - Loading Stage: {}/{} tsfiles have been loaded, progress: {}% ({} MB/s, ETA {}s).";
+  public static final String LOG_LOAD_LOADING_STAGE_TSFILE_ARG_ARG_ARG_LOADED_IN_ARG_MS_D207F667 =
+      "Load - Loading Stage: tsfile [{}/{}] {} loaded in {} ms.";
+  public static final String LOG_LOAD_LOADING_STAGE_FINISHED_ARG_ARG_TSFILES_LOADED_IN_ARG_MS_ARG_MB_S_ARG_FAILED_9CBD7E37 =
+      "Load - Loading Stage: finished, {}/{} tsfiles loaded in {} ms, {} MB/s, {} failed.";
+  public static final String LOG_LOAD_LOADING_STAGE_FAILED_TSFILES_BY_REASON_ARG_40D0FAA8 =
+      "Load - Loading Stage: failed tsfiles by reason: {}.";
+  public static final String LOG_REGION_MIGRATION_B31E0BF5 = "Region migration";
+  public static final String LOG_LOAD_FAILED_2F1CD0C3 = "load failed";
   public static final String
       LOG_LOAD_BATCH_FINISHED_DELETING_ARG_SOURCE_TSFILES_AFTER_LOAD_3A9E4F5B =
           "LOAD batch finished, deleting {} source TSFiles after load";
@@ -4778,6 +4817,9 @@ public final class DataNodeQueryMessages {
   public static final String EXCEPTION_ORDER_BY_IN_SUBQUERY_MAY_HAVE_NO_EFFECT_8A480B62 =
       "ORDER BY in subquery may have no effect";
 
+  public static final String EXCEPTION_TZ_CLAUSES_OF_SUBQUERIES_ARE_INCONSISTENT_ARG_11B52902 =
+      "TZ() clauses of subqueries are inconsistent: %s";
+
   public static final String EXCEPTION_WHERE_CLAUSE_6F66E904 = "WHERE clause";
 
   public static final String EXCEPTION_GROUP_BY_CLAUSE_25F779A7 = "GROUP BY clause";
@@ -5015,4 +5057,7 @@ public final class DataNodeQueryMessages {
 
   public static final String LOG_QUERYFAILED_QUERYID_ARG_SQL_ARG_249264E9 =
       "[QueryFailed] queryId: {}, sql: {}";
+
+  public static final String EXCEPTION_ROWLIMIT_MUST_BE_POSITIVE_BUT_WAS_ARG_E10AF0CD =
+      "rowLimit must be positive, but was: %d";
 }

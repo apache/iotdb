@@ -76,6 +76,9 @@ public final class DataNodePipeMessages {
 
   // ===================== CONSENSUS =====================
 
+  public static final String EXCEPTION_TAG_COLUMN_OF_TABLE_IS_OF_TYPE_BUT_A_TAG_COLUMN_CAN_ONLY_BE_OF_TYPE_STRING_166AB257 =
+      "表 {} 的 tag 列 {} 类型为 {}，但 tag 列只能是 STRING 类型。";
+
   public static final String EXCEPTION_DELETION_RESOURCE_EXCEEDS_THE_DAL_BUFFER_SIZE_E2A17CAC =
       "删除资源超过 DAL 缓冲区大小";
 
@@ -390,6 +393,8 @@ public final class DataNodePipeMessages {
       "记录 parse end time for pipe {} 失败";
   public static final String FAILED_TO_RECORD_TABLET_METRICS_FOR_PIPE =
       "记录 tablet metrics for pipe {} 失败";
+  public static final String LOG_FAILED_TO_PRE_ALLOCATE_ARG_BYTES_OF_PARSER_MEMORY_FOR_ARG_FALLING_BACK_TO_GROWING_THE_CHUNK_MEMORY_ON_DEMAND_ARG_4713398A =
+      "预分配 {} 字节的 parser 内存失败，对象 {}，改为按需增长 chunk 内存：{}";
   public static final String FOUND_NULL_DEVICEID_REMOVING_ENTRY =
       "发现 deviceId 为 null，移除该条目";
   public static final String INITIALIZE_DATA_CONTAINER_ERROR = "初始化数据容器出错。";
@@ -622,8 +627,8 @@ public final class DataNodePipeMessages {
   public static final String PIPE_FAILED_TO_UNPIN_TSFILERESOURCE_AFTER_DROPPING =
       "Pipe {}@{}：unpin TsFileResource after dropping pipe, original path: {} 失败";
   public static final String
-      EXCEPTION_PIPE_ARG_ARG_TIME_PARTITION_ARG_CHANGED_DURING_HISTORICAL_TSFILE_EXTRACTION_AFTER_ONE_REFRESH_AF060BD3 =
-          "Pipe {}@{}：历史 TsFile 提取期间，时间分区 {} 在刷新一次后仍发生变化";
+      EXCEPTION_PIPE_ARG_ARG_TIME_PARTITION_CONTAINS_MISSING_TSFILE_DURING_HISTORICAL_EXTRACTION_99F215A6 =
+          "Pipe %s@%s: 历史抽取期间，时间分区 %s 包含缺失的 TsFile";
   public static final String PIPE_FINISH_TO_EXTRACT_DELETIONS_EXTRACT_DELETIONS =
       "Pipe {}@{}：finish to extract deletions, extract deletions count {}/{}, took {} ms";
   public static final String PIPE_FINISH_TO_EXTRACT_HISTORICAL_TSFILE_EXTRACTED =
@@ -2972,4 +2977,18 @@ public final class DataNodePipeMessages {
       "DataRegion %s 的删除资源管理器已关闭或已删除。";
   public static final String LOG_DELETION_PERSIST_ARG_TIMED_OUT_WAITING_FOR_ARG_DELETIONS_TO_FLUSH_BEFORE_SHUTDOWN_52469B0D =
       "Deletion persist-{}：关闭前等待 {} 条删除记录持久化超时。";
+  public static final String MESSAGE_PIPE_TRANSFER_CRC_MISMATCH_CRC_MISMATCH_EXPECTED_ARG_BUT_RECEIVED_ARG_AD3D3CBD =
+      "[PIPE_TRANSFER_CRC_MISMATCH] CRC 不匹配：预期值 %d，实际值 %d";
+  public static final String LOG_RECEIVER_REPORTED_STRUCTURAL_CORRUPTION_IN_TSFILE_ARG_SENDER_SHA_256_ARG_RECEIVER_STATUS_ARG_026A14BB =
+      "接收端报告 TsFile {} 结构损坏；发送端 SHA-256: {}；接收端状态：{}";
+  public static final String LOG_CRC_MISMATCH_WHILE_TRANSFERRING_TSFILE_ARG_SENDER_SHA_256_ARG_NETWORK_TRANSMISSION_CORRUPTED_THE_PAYLOAD_ARG_DE6B6FAD =
+      "传输 TsFile {} 时 CRC 不匹配（发送端 SHA-256: {}）；网络传输导致数据包损坏：{}";
+  public static final String LOG_FAILED_TO_ENFORCE_MAXIMUM_SIZE_FOR_ACTIVE_LOAD_FAILURE_DIRECTORY_ARG_D2F9631D =
+      "无法限制 Active LOAD 失败目录 {} 的最大大小。";
+  public static final String LOG_FAILED_TO_ARCHIVE_STRUCTURALLY_CORRUPTED_TSFILE_ARG_IN_ARG_CD62E23A =
+      "无法将结构损坏的 TsFile {} 归档到 {}。";
+
+  public static final String
+      LOG_TABLET_OF_TABLE_ARG_ESTIMATED_ARG_ROWS_ARG_BYTES_FILLED_ARG_ROWS_ARG_BYTES_B6C86C00 =
+          "表 {} 的 tablet：估算 {} 行/{} 字节，实际填充 {} 行/{} 字节";
 }

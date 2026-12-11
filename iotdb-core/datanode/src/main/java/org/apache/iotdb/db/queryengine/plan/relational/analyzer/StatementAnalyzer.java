@@ -83,6 +83,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PatternRecog
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QualifiedName;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QuantifiedComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QueryBody;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QuerySpecification;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Relation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Row;
@@ -107,6 +108,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TableFunctio
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TableSubquery;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TimeDurationLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Trim;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Tz;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Union;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Values;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.VariableDefinition;
@@ -137,6 +139,7 @@ import org.apache.iotdb.db.queryengine.common.MPPQueryContext.ExplainType;
 import org.apache.iotdb.db.queryengine.execution.warnings.IoTDBWarning;
 import org.apache.iotdb.db.queryengine.execution.warnings.WarningCollector;
 import org.apache.iotdb.db.queryengine.plan.analyze.AnalyzeUtils;
+import org.apache.iotdb.db.queryengine.plan.analyze.ClusterPartitionFetcher;
 import org.apache.iotdb.db.queryengine.plan.analyze.QueryType;
 import org.apache.iotdb.db.queryengine.plan.analyze.load.LoadTsFileAnalyzer;
 import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManager;
@@ -246,6 +249,7 @@ import org.apache.ratis.thirdparty.com.google.common.collect.Iterables;
 import org.apache.ratis.thirdparty.com.google.common.collect.ListMultimap;
 import org.apache.ratis.thirdparty.com.google.common.collect.Streams;
 import org.apache.tsfile.common.conf.TSFileConfig;
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.BinaryType;
 import org.apache.tsfile.read.common.type.ObjectType;
 import org.apache.tsfile.read.common.type.RowType;
@@ -257,6 +261,7 @@ import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.Pair;
 
 import java.io.File;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -295,6 +300,7 @@ import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Join.
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Join.Type.LEFT;
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Join.Type.RIGHT;
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PatternRecognitionRelation.RowsPerMatch.ONE;
+import static org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager.getTSDataType;
 import static org.apache.iotdb.commons.schema.table.TsTable.TABLE_ALLOWED_PROPERTIES;
 import static org.apache.iotdb.commons.udf.builtin.relational.TableBuiltinScalarFunction.DATE_BIN;
 import static org.apache.iotdb.db.queryengine.execution.warnings.StandardWarningCode.REDUNDANT_ORDER_BY;
@@ -824,6 +830,7 @@ public class StatementAnalyzer {
     private final Optional<Scope> outerQueryScope;
     private final WarningCollector warningCollector;
     private final Optional<UpdateKind> updateKind;
+    private final TimeZoneBinderVisitor timeZoneBinderVisitor = new TimeZoneBinderVisitor();
 
     private Visitor(
         final Optional<Scope> outerQueryScope,
@@ -1250,19 +1257,48 @@ public class StatementAnalyzer {
       return false;
     }
 
-    // Do not consider type coercion at the moment
-    private boolean typesMatchForInsert(List<Type> tableTypes, List<Type> queryTypes) {
-      if (tableTypes.size() != queryTypes.size()) {
+    private boolean typesMatchForInsert(List<ColumnSchema> targetColumns, List<Type> queryTypes) {
+      if (targetColumns.size() != queryTypes.size()) {
         return false;
       }
 
-      for (int i = 0; i < tableTypes.size(); i++) {
-        if (!tableTypes.get(i).equals(queryTypes.get(i))) {
+      for (int i = 0; i < targetColumns.size(); i++) {
+        ColumnSchema targetColumn = targetColumns.get(i);
+        Type tableType = targetColumn.getType();
+        Type queryType = queryTypes.get(i);
+        if (tableType.equals(queryType)) {
+          continue;
+        }
+        if (!isCompatibleSinkType(targetColumn, queryType)) {
           return false;
         }
       }
 
       return true;
+    }
+
+    private static boolean isCompatibleSinkType(ColumnSchema targetColumn, Type queryType) {
+      TSDataType sink = toScalarTsDataType(targetColumn.getType());
+      TSDataType source = toScalarTsDataType(queryType);
+      if (sink == null || source == null || !sink.isCompatible(source)) {
+        return false;
+      }
+      // TAG segments are converted to UTF-8 strings via Binary.toString() for IDeviceID; raw BLOB
+      // bytes containing invalid UTF-8 would decode to '\uFFFD' and collide distinct devices.
+      return !(targetColumn.getColumnCategory() == TsTableColumnCategory.TAG
+          && source == TSDataType.BLOB);
+    }
+
+    private static TSDataType toScalarTsDataType(Type type) {
+      switch (type.getTypeEnum()) {
+        case ROW:
+        case VECTOR:
+        case OBJECT:
+        case UNKNOWN:
+          return null;
+        default:
+          return getTSDataType(type);
+      }
     }
 
     @Override
@@ -1271,40 +1307,65 @@ public class StatementAnalyzer {
       // analyze the query that creates the data
       Scope queryScope = analyze(insert.getQuery(), Optional.empty(), false);
 
-      // verify the insert table exists
-      QualifiedObjectName targetTable =
-          createQualifiedObjectName(sessionContext, insert.getTarget());
-      if (!metadata.tableExists(targetTable)) {
+      List<ColumnSchema> insertColumnSchemas =
+          analyzeTableForInsert(insert.getTable(), insert.getColumns().orElse(null), queryScope);
+
+      // set Insert in analysis
+      analysis.setInsert(new Analysis.Insert(insert.getTable(), insertColumnSchemas));
+
+      return createAndAssignScope(
+          insert, scope, Field.newUnqualified(Insert.ROWS, Insert.ROWS_TYPE, Insert.ROWS_CATEGORY));
+    }
+
+    /**
+     * Validates the table for INSERT operations. This includes: 1. Verifying the table exists 2.
+     * Verifying INSERT access privileges 3. Validating target columns if specified 4. Checking type
+     * compatibility between query outputs and target columns
+     *
+     * @param targetTable the table object to validate
+     * @param targetColumns the target column identifiers (null means all columns)
+     * @param queryScope the scope containing query outputs for type checking
+     * @return List of ColumnSchema representing the validated target columns
+     */
+    private List<ColumnSchema> analyzeTableForInsert(
+        Table targetTable, List<Identifier> targetColumns, Scope queryScope) {
+      QualifiedObjectName tableName =
+          createQualifiedObjectName(sessionContext, targetTable.getName());
+
+      // verify the table exists
+      if (!metadata.tableExists(tableName)) {
         CommonMetadataUtils.throwTableNotExistsException(
-            targetTable.getDatabaseName(), targetTable.getObjectName());
+            tableName.getDatabaseName(), tableName.getObjectName());
       }
-      // verify access privileges
-      accessControl.checkCanInsertIntoTable(
-          sessionContext.getUserName(), targetTable, queryContext);
+      // check INSERT access privileges
+      accessControl.checkCanInsertIntoTable(sessionContext.getUserName(), tableName, queryContext);
+
+      analysis.setRelationName(
+          targetTable, QualifiedName.of(tableName.getDatabaseName(), tableName.getObjectName()));
 
       // verify the insert destination columns match the query
-      Optional<TableSchema> tableSchema = metadata.getTableSchema(sessionContext, targetTable);
-      if (!tableSchema.isPresent()) {
+      Optional<TableSchema> tableSchema = metadata.getTableSchema(sessionContext, tableName);
+      if (tableSchema.isEmpty()) {
         CommonMetadataUtils.throwTableNotExistsException(
-            targetTable.getDatabaseName(), targetTable.getObjectName());
+            tableName.getDatabaseName(), tableName.getObjectName());
       }
-      List<ColumnSchema> columns =
+      List<ColumnSchema> tableColumnSchemas =
           tableSchema.get().getColumns().stream()
               .filter(column -> !column.isHidden())
               .collect(toImmutableList());
-      analysis.registerTable(insert.getTable(), tableSchema, targetTable);
+      analysis.registerTable(targetTable, tableSchema, tableName);
 
       LinkedHashSet<String> tableColumns = new LinkedHashSet<>();
       String actualTimeColumnName = null;
-      for (ColumnSchema column : columns) {
-        tableColumns.add(column.getName().toLowerCase(ENGLISH));
+      for (ColumnSchema columnSchema : tableColumnSchemas) {
+        tableColumns.add(columnSchema.getName().toLowerCase(ENGLISH));
 
-        if (column.getColumnCategory() == TsTableColumnCategory.TIME) {
+        if (columnSchema.getColumnCategory() == TsTableColumnCategory.TIME) {
           if (actualTimeColumnName != null) {
             throw new SemanticException(
                 DataNodeQueryMessages.MULTIPLE_COLUMNS_FOUND_WITH_TIME_CATEGORY_IN_TABLE_SCHEMA);
           }
-          actualTimeColumnName = column.getName();
+          actualTimeColumnName = columnSchema.getName();
         }
       }
       if (actualTimeColumnName == null) {
@@ -1313,24 +1374,27 @@ public class StatementAnalyzer {
       }
 
       LinkedHashSet<String> insertColumns;
-      if (insert.getColumns().isPresent()) {
-        insertColumns =
-            insert.getColumns().get().stream()
-                .map(Identifier::getValue)
-                .map(column -> column.toLowerCase(ENGLISH))
-                .collect(Collectors.toCollection(LinkedHashSet::new));
-        Set<String> columnNames = new HashSet<>();
+      if (targetColumns != null) {
+        // Check for duplicate columns and collect to LinkedHashSet in one pass
+        insertColumns = new LinkedHashSet<>();
+        int index = 0;
+        for (Identifier c : targetColumns) {
+          String columnName = c.getValue().toLowerCase(ENGLISH);
+          index++;
+          insertColumns.add(columnName);
+          if (insertColumns.size() != index) {
+            throw new SemanticException(
+                String.format(
+                    DataNodeQueryMessages.INSERT_COLUMN_NAME_IS_SPECIFIED_MORE_THAN_ONCE_S,
+                    columnName));
+          }
+        }
+        // Validate all columns exist in the target table
         for (String insertColumn : insertColumns) {
           if (!tableColumns.contains(insertColumn)) {
             throw new SemanticException(
                 String.format(
                     DataNodeQueryMessages.INSERT_COLUMN_NAME_DOES_NOT_EXIST_IN_TARGET_TABLE_S,
-                    insertColumn));
-          }
-          if (!columnNames.add(insertColumn)) {
-            throw new SemanticException(
-                String.format(
-                    DataNodeQueryMessages.INSERT_COLUMN_NAME_IS_SPECIFIED_MORE_THAN_ONCE_S,
                     insertColumn));
           }
         }
@@ -1348,21 +1412,16 @@ public class StatementAnalyzer {
         throw new SemanticException(DataNodeQueryMessages.NO_FIELD_COLUMN_PRESENT);
       }
 
-      // set Insert in analysis
-      analysis.setInsert(
-          new Analysis.Insert(
-              insert.getTable(),
-              insertColumns.stream().map(columnSchemaMap::get).collect(toImmutableList())));
+      List<ColumnSchema> targetColumnSchemas =
+          insertColumns.stream().map(columnSchemaMap::get).collect(toImmutableList());
 
-      List<Type> tableTypes =
-          insertColumns.stream()
-              .map(insertColumn -> tableSchema.get().getColumn(insertColumn).getType())
-              .collect(toImmutableList());
       List<Type> queryTypes =
           queryScope.getRelationType().getVisibleFields().stream()
               .map(Field::getType)
               .collect(toImmutableList());
-      if (!typesMatchForInsert(tableTypes, queryTypes)) {
+      if (!typesMatchForInsert(targetColumnSchemas, queryTypes)) {
+        List<Type> tableTypes =
+            targetColumnSchemas.stream().map(ColumnSchema::getType).collect(toImmutableList());
         throw new SemanticException(
             String.format(
                 DataNodeQueryMessages.INSERT_QUERY_HAS_MISMATCHED_COLUMN_TYPES_TABLE_S_QUERY_S,
@@ -1370,8 +1429,7 @@ public class StatementAnalyzer {
                 Joiner.on(QueryMessages.EXCEPTION_COMMA_50AD1C01).join(queryTypes)));
       }
 
-      return createAndAssignScope(
-          insert, scope, Field.newUnqualified(Insert.ROWS, Insert.ROWS_TYPE, Insert.ROWS_CATEGORY));
+      return targetColumnSchemas;
     }
 
     @Override
@@ -1405,7 +1463,9 @@ public class StatementAnalyzer {
               context,
               innerInsert,
               () -> SchemaValidator.validate(metadata, insert, context, accessControl),
-              metadata::getOrCreateDataPartition,
+              context.isTestInsert()
+                  ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
+                  : metadata::getOrCreateDataPartition,
               AnalyzeUtils::computeTableDataPartitionParams,
               analysis,
               false);
@@ -1515,6 +1575,10 @@ public class StatementAnalyzer {
       hasDiffFunctionInParentScope =
           containsDiffFunctionInQuery(node) || hasDiffFunctionInParentScope;
       Scope queryBodyScope = process(node.getQueryBody(), withScope);
+      analyzeQueryTimeZone(node);
+      if (isTopLevel) {
+        analysis.setRootTimeZone(analysis.getTz(node));
+      }
 
       if (node.getFill().isPresent()) {
         analyzeFill(node.getFill().get(), queryBodyScope);
@@ -1572,6 +1636,7 @@ public class StatementAnalyzer {
               .build();
 
       analysis.setScope(node, queryScope);
+      timeZoneBinderVisitor.bindQuery(node, analysis);
       hasFillInParentScope = originalHasFillInParentScope;
       hasDiffFunctionInParentScope = originalHasDiffFunctionInParentScope;
       return queryScope;
@@ -1831,6 +1896,7 @@ public class StatementAnalyzer {
           containsDiffFunctionInQuerySpecification(node) || hasDiffFunctionInParentScope;
 
       Scope sourceScope = analyzeFrom(node, scope);
+      analyzeQuerySpecificationTimeZone(node);
       analyzeWindowDefinitions(node, sourceScope);
       resolveFunctionCallAndMeasureWindows(node);
 
@@ -1933,6 +1999,7 @@ public class StatementAnalyzer {
 
       hasFillInParentScope = originalHasFillInParentScope;
       hasDiffFunctionInParentScope = originalHasDiffFunctionInParentScope;
+      timeZoneBinderVisitor.bindQuerySpecification(node, analysis);
       return outputScope;
     }
 
@@ -5052,6 +5119,80 @@ public class StatementAnalyzer {
       }
 
       return resolveSelectAlias((Identifier) expression, selectAliases);
+    }
+
+    private void analyzeQueryTimeZone(Query query) {
+      Optional<ZoneId> ownTimeZone = query.getTz().map(Tz::getZoneId);
+      List<ZoneId> inheritedTimeZones = new ArrayList<>();
+      if (ownTimeZone.isEmpty()) {
+        collectTimeZones(query.getQueryBody(), inheritedTimeZones);
+      }
+      analysis.setTz(query, resolveTimeZone(ownTimeZone, inheritedTimeZones));
+    }
+
+    private void analyzeQuerySpecificationTimeZone(QuerySpecification querySpecification) {
+      Optional<ZoneId> ownTimeZone = querySpecification.getTz().map(Tz::getZoneId);
+      List<ZoneId> inheritedTimeZones = new ArrayList<>();
+      if (ownTimeZone.isEmpty()) {
+        querySpecification
+            .getFrom()
+            .ifPresent(from -> collectRelationTimeZones(from, inheritedTimeZones));
+      }
+      analysis.setTz(querySpecification, resolveTimeZone(ownTimeZone, inheritedTimeZones));
+    }
+
+    private void collectTimeZones(QueryBody queryBody, List<ZoneId> timeZones) {
+      if (queryBody instanceof QuerySpecification) {
+        // The effective time zone of a query specification already includes the ones inherited
+        // from its FROM clause.
+        analysis.getTz(queryBody).ifPresent(timeZones::add);
+      } else if (queryBody instanceof TableSubquery) {
+        analysis.getTz(((TableSubquery) queryBody).getQuery()).ifPresent(timeZones::add);
+      } else if (queryBody instanceof SetOperation) {
+        for (Relation relation : ((SetOperation) queryBody).getRelations()) {
+          if (relation instanceof QueryBody) {
+            collectTimeZones((QueryBody) relation, timeZones);
+          }
+        }
+      }
+    }
+
+    private void collectRelationTimeZones(Relation relation, List<ZoneId> timeZones) {
+      if (relation instanceof AliasedRelation) {
+        collectRelationTimeZones(((AliasedRelation) relation).getRelation(), timeZones);
+      } else if (relation instanceof Join) {
+        collectRelationTimeZones(((Join) relation).getLeft(), timeZones);
+        collectRelationTimeZones(((Join) relation).getRight(), timeZones);
+      } else if (relation instanceof PatternRecognitionRelation) {
+        // MATCH_RECOGNIZE has no time zone of its own; its rows come from the input relation.
+        collectRelationTimeZones(((PatternRecognitionRelation) relation).getInput(), timeZones);
+      } else if (relation instanceof TableFunctionInvocation) {
+        // the invocation has no time zone of its own; its rows come from the table arguments
+        for (TableFunctionArgument argument : ((TableFunctionInvocation) relation).getArguments()) {
+          if (argument.getValue() instanceof TableFunctionTableArgument) {
+            collectRelationTimeZones(
+                ((TableFunctionTableArgument) argument.getValue()).getTable(), timeZones);
+          }
+        }
+      } else if (relation instanceof TableSubquery) {
+        analysis.getTz(((TableSubquery) relation).getQuery()).ifPresent(timeZones::add);
+      }
+    }
+
+    private Optional<ZoneId> resolveTimeZone(
+        Optional<ZoneId> ownTimeZone, List<ZoneId> inheritedTimeZones) {
+      if (ownTimeZone.isPresent() || inheritedTimeZones.isEmpty()) {
+        return ownTimeZone;
+      }
+      Set<ZoneId> distinctTimeZones = new LinkedHashSet<>(inheritedTimeZones);
+      if (distinctTimeZones.size() > 1) {
+        throw new SemanticException(
+            String.format(
+                DataNodeQueryMessages
+                    .EXCEPTION_TZ_CLAUSES_OF_SUBQUERIES_ARE_INCONSISTENT_ARG_11B52902,
+                distinctTimeZones.stream().map(ZoneId::getId).collect(Collectors.joining(", "))));
+      }
+      return Optional.of(distinctTimeZones.iterator().next());
     }
 
     private void analyzeOffset(Offset node, Scope scope) {

@@ -24,6 +24,9 @@ import org.apache.iotdb.commons.i18n.QueryMessages;
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.tsfile.utils.RamUsageEstimator;
 
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Objects;
 
@@ -40,13 +43,34 @@ public class NullIfExpression extends Expression {
   public NullIfExpression(Expression first, Expression second) {
     super(null);
     this.first = requireNonNull(first, QueryMessages.EXCEPTION_FIRST_IS_NULL_DC679129);
-    this.second = requireNonNull(first, QueryMessages.EXCEPTION_SECOND_IS_NULL_989FAA15);
+    this.second = requireNonNull(second, QueryMessages.EXCEPTION_SECOND_IS_NULL_989FAA15);
   }
 
   public NullIfExpression(NodeLocation location, Expression first, Expression second) {
     super(requireNonNull(location, QueryMessages.EXCEPTION_LOCATION_IS_NULL_F134D388));
     this.first = requireNonNull(first, QueryMessages.EXCEPTION_FIRST_IS_NULL_DC679129);
-    this.second = requireNonNull(first, QueryMessages.EXCEPTION_SECOND_IS_NULL_989FAA15);
+    this.second = requireNonNull(second, QueryMessages.EXCEPTION_SECOND_IS_NULL_989FAA15);
+  }
+
+  public NullIfExpression(ByteBuffer byteBuffer) {
+    this(Expression.deserialize(byteBuffer), Expression.deserialize(byteBuffer));
+  }
+
+  @Override
+  public TableExpressionType getExpressionType() {
+    return TableExpressionType.NULL_IF;
+  }
+
+  @Override
+  protected void serialize(ByteBuffer byteBuffer) {
+    Expression.serialize(first, byteBuffer);
+    Expression.serialize(second, byteBuffer);
+  }
+
+  @Override
+  protected void serialize(DataOutputStream stream) throws IOException {
+    Expression.serialize(first, stream);
+    Expression.serialize(second, stream);
   }
 
   public Expression getFirst() {

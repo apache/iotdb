@@ -1,32 +1,9 @@
 name: Cluster IT - 1C1D1A
 
 on:
-  push:
-    branches:
-      - master
-      - 'rel/*'
-      - 'rc/*'
-    paths-ignore:
-      - 'docs/**'
-      - 'site/**'
-      - 'iotdb-client/client-cpp/**'
-      - '.github/workflows/client-cpp-package.yml'
-      - '.github/scripts/package-client-cpp-*.sh'
-      - '.github/workflows/multi-language-client.yml'
-  pull_request:
-    branches:
-      - master
-      - 'rel/*'
-      - 'rc/*'
-      - 'force_ci/**'
-    paths-ignore:
-      - 'docs/**'
-      - 'site/**'
-      - 'iotdb-client/client-cpp/**'
-      - '.github/workflows/client-cpp-package.yml'
-      - '.github/scripts/package-client-cpp-*.sh'
-      - '.github/workflows/multi-language-client.yml'
-  # allow manually run the action:
+  schedule:
+    # Run at UTC 19:00 every day (CST 03:00 AM)
+    - cron: "0 19 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -84,6 +61,9 @@ jobs:
           "$AINODE_VENV_PY" -m unittest discover -v -s tests -p 'test_tirex2.py'
           "$AINODE_VENV_PY" -m unittest discover -v -s tests -p 'test_tirex2_cuda.py'
           "$AINODE_VENV_PY" -m unittest discover -v -s tests -p 'test_builtin_model_limits.py'
+          "$AINODE_VENV_PY" -m unittest discover -v -s tests -p 'test_timestral.py'
+          "$AINODE_VENV_PY" -m unittest discover -v -s tests -p 'test_timestral_local_files.py'
+          "$AINODE_VENV_PY" -m unittest discover -v -s tests -p 'test_builtin_model_load.py'
       - name: Upload Artifact
         if: failure()
         uses: actions/upload-artifact@v6

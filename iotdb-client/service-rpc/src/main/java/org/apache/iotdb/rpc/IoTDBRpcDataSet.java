@@ -700,6 +700,14 @@ public class IoTDBRpcDataSet {
         : curTsBlock.getColumn(tsBlockColumnIndex);
   }
 
+  /**
+   * The time zone actually used to render timestamp columns: the TZ() of the query if it has one,
+   * otherwise the session time zone.
+   */
+  public ZoneId getZoneId() {
+    return zoneId;
+  }
+
   public Timestamp getTimestamp(int columnIndex) throws StatementExecutionException {
     return getTimestampByTsBlockColumnIndex(getTsBlockColumnIndexForColumnIndex(columnIndex));
   }

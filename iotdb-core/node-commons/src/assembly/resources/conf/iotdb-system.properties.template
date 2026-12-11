@@ -923,6 +923,17 @@ storage_engine_memory_proportion=8:2
 # effectiveMode: restart
 write_memory_proportion=19:1
 
+# Whether a memtable TVList pre-allocates the containers of its data blocks. Enabled by default;
+# disable it for wide devices whose columns are rarely written.
+# effectiveMode: hot_reload
+# Datatype: boolean
+enable_tvlist_block_preallocation=true
+
+# Weight of the newest sample in the pre-allocation EWMA, in (0, 1]. Smaller is smoother.
+# effectiveMode: hot_reload
+# Datatype: double
+tvlist_preallocation_ewma_weight=0.25
+
 # primitive array size (length of each array) in array pool
 # effectiveMode: restart
 # Datatype: int
@@ -2123,6 +2134,19 @@ pipe_lib_dir=ext/pipe
 # Datatype: int
 pipe_subtask_executor_max_thread_num=0
 
+# The memory budget (in bytes) that one parser of a pipe may use for the chunks of a chunk group
+# and for the pages that they decode to. A wide table is parsed as a batch of columns within this
+# budget, and a parser that starts small grows its chunk block up to it.
+# effectiveMode: hot_reload
+# Datatype: long
+pipe_max_reader_chunk_size=16777216
+
+# The upper bound (in bytes) of the memory estimate of one tablet that a pipe parser builds. It is
+# overridden by pipe_data_structure_tablet_row_size for the number of rows.
+# effectiveMode: hot_reload
+# Datatype: int
+pipe_data_structure_tablet_size_in_bytes=16777216
+
 # The connection timeout (in milliseconds) for the thrift client.
 # effectiveMode: restart
 # Datatype: int
@@ -2534,6 +2558,8 @@ load_active_listening_pipe_dir=ext/load/pipe
 # For Linux platform
 # If its prefix is "/", then the path is absolute. Otherwise, it is relative.
 load_active_listening_fail_dir=ext/load/failed
+# Soft maximum total size in bytes of failed LOAD files retained in the failure directory. The newest complete failure group is kept even if it exceeds this limit. 0 means unlimited.
+load_active_listening_fail_dir_max_size_in_bytes=104857600
 
 # The maximum number of threads that can be used to load tsfile actively.
 # The default value, when this parameter is commented out or <= 0, use CPU core number.

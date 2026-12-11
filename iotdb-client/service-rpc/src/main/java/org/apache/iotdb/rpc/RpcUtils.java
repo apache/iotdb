@@ -35,7 +35,9 @@ import java.nio.ByteBuffer;
 import java.sql.Timestamp;
 import java.text.SimpleDateFormat;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -331,16 +333,38 @@ public class RpcUtils {
     }
   }
 
-  public static String formatDatetimeStr(String datetime, StringBuilder digits) {
-    if (datetime.contains("+")) {
-      String timeZoneStr = datetime.substring(datetime.length() - 6);
-      return datetime.substring(0, datetime.length() - 6) + "." + digits + timeZoneStr;
-    } else if (datetime.contains("Z")) {
-      String timeZoneStr = datetime.substring(datetime.length() - 1);
-      return datetime.substring(0, datetime.length() - 1) + "." + digits + timeZoneStr;
-    } else {
-      String timeZoneStr = "";
-      return datetime + "." + digits + timeZoneStr;
+  private static String formatDatetimeWithFraction(
+      ZonedDateTime dateTime, DateTimeFormatter formatter, StringBuilder digits) {
+    if (formatter == DateTimeFormatter.ISO_OFFSET_DATE_TIME) {
+      return dateTime.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+          + "."
+          + digits
+          + dateTime.getOffset().getId();
+    }
+    String datetime = dateTime.format(formatter);
+    // A custom pattern that happens to end with "-HH:mm" (e.g. "yyyy-MM-dd-HH:mm") must not be
+    // mistaken for a zone offset, so only look for the offset when the formatter prints one.
+    if (formatterPrintsOffset(formatter, dateTime)) {
+      String offset = dateTime.getOffset().getId();
+      if (datetime.endsWith(offset)) {
+        return datetime.substring(0, datetime.length() - offset.length()) + "." + digits + offset;
+      }
+    }
+    return datetime + "." + digits;
+  }
+
+  private static boolean formatterPrintsOffset(
+      DateTimeFormatter formatter, ZonedDateTime dateTime) {
+    LocalDateTime localDateTime = dateTime.toLocalDateTime();
+    try {
+      // The same local date-time formatted with two different offsets differs only if the pattern
+      // contains zone-offset fields.
+      return !localDateTime
+          .atZone(ZoneOffset.UTC)
+          .format(formatter)
+          .equals(localDateTime.atZone(ZoneOffset.ofHours(5)).format(formatter));
+    } catch (RuntimeException e) {
+      return false;
     }
   }
 
@@ -359,14 +383,13 @@ public class RpcUtils {
       }
       ZonedDateTime dateTime =
           ZonedDateTime.ofInstant(Instant.ofEpochSecond(integerOfDate), zoneid);
-      String datetime = dateTime.format(formatter);
       int length = digits.length();
       if (length != 3) {
         for (int i = 0; i < 3 - length; i++) {
           digits.insert(0, "0");
         }
       }
-      return formatDatetimeStr(datetime, digits);
+      return formatDatetimeWithFraction(dateTime, formatter, digits);
     } else if (MICROSECOND.equals(timestampPrecision)) {
       if (timestamp > 0 || timestamp % 1000_000 == 0) {
         integerOfDate = timestamp / 1000_000;
@@ -377,14 +400,13 @@ public class RpcUtils {
       }
       ZonedDateTime dateTime =
           ZonedDateTime.ofInstant(Instant.ofEpochSecond(integerOfDate), zoneid);
-      String datetime = dateTime.format(formatter);
       int length = digits.length();
       if (length != 6) {
         for (int i = 0; i < 6 - length; i++) {
           digits.insert(0, "0");
         }
       }
-      return formatDatetimeStr(datetime, digits);
+      return formatDatetimeWithFraction(dateTime, formatter, digits);
     } else {
       if (timestamp > 0 || timestamp % 1000_000_000L == 0) {
         integerOfDate = timestamp / 1000_000_000L;
@@ -395,14 +417,13 @@ public class RpcUtils {
       }
       ZonedDateTime dateTime =
           ZonedDateTime.ofInstant(Instant.ofEpochSecond(integerOfDate), zoneid);
-      String datetime = dateTime.format(formatter);
       int length = digits.length();
       if (length != 9) {
         for (int i = 0; i < 9 - length; i++) {
           digits.insert(0, "0");
         }
       }
-      return formatDatetimeStr(datetime, digits);
+      return formatDatetimeWithFraction(dateTime, formatter, digits);
     }
   }
 

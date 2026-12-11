@@ -41,18 +41,20 @@ import org.apache.tsfile.external.commons.lang3.ObjectUtils;
 import org.apache.tsfile.external.commons.lang3.StringUtils;
 import org.apache.tsfile.read.common.RowRecord;
 import org.apache.tsfile.write.record.Tablet;
-import org.apache.tsfile.write.schema.IMeasurementSchema;
-import org.apache.tsfile.write.schema.MeasurementSchema;
 
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
-import java.io.FileWriter;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.DateTimeException;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.LinkedList;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -193,14 +195,8 @@ public class ImportDataTable extends AbstractImportData {
 
   @SuppressWarnings("java:S2259")
   protected void importFromSqlFile(File file) {
-    ArrayList<List<Object>> failedRecords = new ArrayList<>();
+    List<String> failedStatements = new ArrayList<>();
     boolean fileFailed = false;
-    String failedFilePath;
-    if (failedFileDirectory == null) {
-      failedFilePath = file.getAbsolutePath() + ".failed";
-    } else {
-      failedFilePath = failedFileDirectory + file.getName() + ".failed";
-    }
     try (BufferedReader br = new BufferedReader(new FileReader(file.getAbsolutePath()))) {
       String sql;
       while ((sql = br.readLine()) != null) {
@@ -217,7 +213,7 @@ public class ImportDataTable extends AbstractImportData {
                         .LOG_THE_EXTRACTED_DATABASE_ARG_IN_SQL_STATEMENT_DOES_NOT_MATCH_THE_TARGET_DATABASE_ARG_2A442AEB,
                     dbName,
                     database));
-            failedRecords.add(Collections.singletonList(sql));
+            failedStatements.add(sql);
             fileFailed = true;
             continue;
           }
@@ -225,7 +221,7 @@ public class ImportDataTable extends AbstractImportData {
         } catch (IoTDBConnectionException | StatementExecutionException e) {
           fileFailed = true;
           ioTPrinter.println(e.getMessage());
-          failedRecords.add(Collections.singletonList(sql));
+          failedStatements.add(sql);
         }
       }
     } catch (IOException e) {
@@ -240,30 +236,7 @@ public class ImportDataTable extends AbstractImportData {
     } else {
       processSuccessFile();
     }
-    if (!failedRecords.isEmpty()) {
-      FileWriter writer = null;
-      try {
-        writer = new FileWriter(failedFilePath);
-        for (List<Object> failedRecord : failedRecords) {
-          writer.write(failedRecord.get(0).toString() + "\n");
-        }
-      } catch (IOException e) {
-        markImportFailed();
-        ioTPrinter.println(
-            String.format(
-                CliMessages.EXCEPTION_CANNOT_DUMP_FAIL_RESULT_BECAUSE_ARG_5C6E82E0,
-                Objects.toString(e.getMessage())));
-      } finally {
-        if (ObjectUtils.isNotEmpty(writer)) {
-          try {
-            writer.flush();
-            writer.close();
-          } catch (IOException e) {
-            ;
-          }
-        }
-      }
-    }
+    writeFailedSqlStatements(file, failedStatements);
   }
 
   protected void importFromTsFile(File file) {
@@ -292,13 +265,10 @@ public class ImportDataTable extends AbstractImportData {
           ioTPrinter.println(CliMessages.LOG_THE_FIRST_FIELD_OF_HEADER_MUST_BE_TIME_2D6FAABE);
           return;
         }
-        String failedFilePath;
-        if (failedFileDirectory == null) {
-          failedFilePath = file.getAbsolutePath() + ".failed";
-        } else {
-          failedFilePath = failedFileDirectory + file.getName() + ".failed";
-        }
-        if (writeData(headerNames, records.collect(Collectors.toList()), failedFilePath)) {
+        if (writeData(
+            headerNames,
+            records.collect(Collectors.toList()),
+            getFailedFilePath(file).toString())) {
           processSuccessFile();
         }
       } catch (IOException e) {
@@ -317,7 +287,7 @@ public class ImportDataTable extends AbstractImportData {
   protected boolean writeData(
       List<String> headerNames, List<CSVRecord> records, String failedFilePath) {
     Map<String, TSDataType> headerTypeMap = new HashMap<>();
-    Map<String, String> headerNameMap = new HashMap<>();
+    Map<String, String> headerNameMap = new LinkedHashMap<>();
     if (!parseHeaders(headerNames, headerTypeMap, headerNameMap)) {
       markFileFailed();
       ioTPrinter.println(
@@ -325,70 +295,91 @@ public class ImportDataTable extends AbstractImportData {
       return false;
     }
     queryType(headerTypeMap);
+    headerNameMap.remove(headerNames.get(0).toLowerCase(Locale.ROOT));
+    Map<String, TSDataType> columnTypes = new LinkedHashMap<>(dataTypes);
+    Map<String, String> untypedHeaders = new LinkedHashMap<>();
+    for (Map.Entry<String, String> header : headerNameMap.entrySet()) {
+      String name = header.getKey();
+      TSDataType type = headerTypeMap.get(name);
+      if (type != null) {
+        columnTypes.put(name, type);
+      } else if (!headerTypeMap.containsKey(name)) {
+        untypedHeaders.put(name, header.getValue());
+      }
+    }
     List<List<Object>> failedRecords = new ArrayList<>();
-    List<IMeasurementSchema> schemas = new ArrayList<>();
-    headerNames.forEach(
-        t -> {
-          if (dataTypes.containsKey(t)) {
-            schemas.add(new MeasurementSchema(t, dataTypes.get(t)));
-          }
-        });
-    List<String> headNames = new LinkedList<>(dataTypes.keySet());
-    List<TSDataType> columnTypes = new LinkedList<>(dataTypes.values());
-    List<ColumnCategory> columnCategorys = new LinkedList<>(columnCategory.values());
-    Tablet tablet = new Tablet(table, headNames, columnTypes, columnCategorys, batchPointSize);
+    Tablet tablet = createTablet(columnTypes);
     for (CSVRecord recordObj : records) {
+      if (recordObj.size() < headerNames.size()) {
+        ioTPrinter.println(
+            String.format(
+                CliMessages.LOG_CSV_RECORD_ARG_HAS_ARG_COLUMNS_EXPECTED_AT_LEAST_ARG_8678387E,
+                recordObj.getRecordNumber(),
+                recordObj.size(),
+                headerNames.size()));
+        failedRecords.add(recordObj.stream().collect(Collectors.toList()));
+        continue;
+      }
+      String timeValue = recordObj.get(0);
+      Long rowTimeStamp = parseTimestampField(timeValue);
+      if (rowTimeStamp == null) {
+        ioTPrinter.printf(
+            CliMessages.LOG_LINE_ARG_COLUMN_ARG_ARG_CAN_T_CONVERT_TO_ARG_ARG_F85541A2,
+            recordObj.getRecordNumber(),
+            headerNames.get(0),
+            timeValue,
+            TSDataType.TIMESTAMP);
+        failedRecords.add(recordObj.stream().collect(Collectors.toList()));
+        continue;
+      }
       boolean isFail = false;
+      // Resolve all new fields before writing any part of this row.
+      for (Iterator<Map.Entry<String, String>> it = untypedHeaders.entrySet().iterator();
+          it.hasNext(); ) {
+        Map.Entry<String, String> header = it.next();
+        String value = recordObj.get(header.getValue());
+        if (value.isEmpty()) {
+          continue;
+        }
+        TSDataType type = typeInfer(value);
+        if (type == null) {
+          ioTPrinter.printf(
+              CliMessages.LOG_LINE_ARG_COLUMN_ARG_ARG_UNKNOWN_TYPE_ARG_93D3B31D,
+              recordObj.getRecordNumber(),
+              header.getKey(),
+              value);
+          isFail = true;
+        } else {
+          columnTypes.put(header.getKey(), type);
+          it.remove();
+        }
+      }
+      if (columnTypes.size() != tablet.getSchemas().size()) {
+        if (tablet.getRowSize() > 0) {
+          writeAndEmptyDataSet(tablet, 3);
+        }
+        tablet = createTablet(columnTypes);
+      }
       final int rowSize = tablet.getRowSize();
-      long rowTimeStamp = parseTimestamp(recordObj.get(0));
-      for (String headerName : headerNameMap.keySet()) {
-        String value = recordObj.get(headerNameMap.get(headerName));
-        if (!"".equals(value)) {
-          TSDataType type;
-          if (timeColumn.equalsIgnoreCase(headerName)) {
-            tablet.addTimestamp(rowSize, rowTimeStamp);
-            continue;
-          } else if (!headerTypeMap.containsKey(headerName)) {
-            type = typeInfer(value);
-            if (type != null) {
-              headerTypeMap.put(headerName, type);
-              int newIndex = headerNames.indexOf(headerName);
-              if (newIndex >= columnTypes.size()) {
-                headNames.add(headerName);
-                columnTypes.add(type);
-                columnCategorys.add(ColumnCategory.FIELD);
-              } else {
-                headNames.add(headerName);
-                columnTypes.add(newIndex, type);
-                columnCategorys.add(newIndex, ColumnCategory.FIELD);
-              }
-              writeAndEmptyDataSet(tablet, 3);
-              tablet = new Tablet(table, headNames, columnTypes, columnCategorys, batchPointSize);
-              tablet.addTimestamp(rowSize, rowTimeStamp);
-            } else {
-              ioTPrinter.printf(
-                  CliMessages.LOG_LINE_ARG_COLUMN_ARG_ARG_UNKNOWN_TYPE_ARG_93D3B31D,
-                  recordObj.getRecordNumber(),
-                  headerName,
-                  value);
-              isFail = true;
-            }
-          }
-          type = headerTypeMap.get(headerName);
-          if (type != null) {
-            Object valueTrans = typeTrans(value, type);
-            if (valueTrans == null) {
-              isFail = true;
-              ioTPrinter.printf(
-                  CliMessages.LOG_LINE_ARG_COLUMN_ARG_ARG_CAN_T_CONVERT_TO_ARG_ARG_F85541A2,
-                  recordObj.getRecordNumber(),
-                  headerName,
-                  value,
-                  type);
-            } else {
-              tablet.addValue(headerName, rowSize, valueTrans);
-            }
-          }
+      tablet.addTimestamp(rowSize, rowTimeStamp);
+      for (Map.Entry<String, String> header : headerNameMap.entrySet()) {
+        String name = header.getKey();
+        String value = recordObj.get(header.getValue());
+        TSDataType type = columnTypes.get(name);
+        if (value.isEmpty() || type == null) {
+          continue;
+        }
+        Object valueTrans = parseField(value, type);
+        if (valueTrans == null) {
+          isFail = true;
+          ioTPrinter.printf(
+              CliMessages.LOG_LINE_ARG_COLUMN_ARG_ARG_CAN_T_CONVERT_TO_ARG_ARG_F85541A2,
+              recordObj.getRecordNumber(),
+              name,
+              value,
+              type);
+        } else {
+          tablet.addValue(name, rowSize, valueTrans);
         }
       }
       if (tablet.getRowSize() >= batchPointSize) {
@@ -404,9 +395,56 @@ public class ImportDataTable extends AbstractImportData {
     }
 
     if (!failedRecords.isEmpty()) {
+      markFileFailed();
+      if (failedFileDirectory != null) {
+        try {
+          Files.createDirectories(Path.of(failedFilePath).toAbsolutePath().getParent());
+        } catch (IOException e) {
+          ioTPrinter.println(
+              String.format(
+                  CliMessages.EXCEPTION_CANNOT_DUMP_FAIL_RESULT_BECAUSE_ARG_5C6E82E0,
+                  e.getMessage()));
+          return false;
+        }
+      }
       writeFailedLinesFile(headerNames, failedFilePath, failedRecords);
+      return false;
     }
     return true;
+  }
+
+  private static Tablet createTablet(Map<String, TSDataType> columnTypes) {
+    List<String> names = new ArrayList<>(columnTypes.keySet());
+    List<TSDataType> types = new ArrayList<>(names.size());
+    List<ColumnCategory> categories = new ArrayList<>(names.size());
+    for (String name : names) {
+      types.add(columnTypes.get(name));
+      categories.add(columnCategory.getOrDefault(name, ColumnCategory.FIELD));
+    }
+    return new Tablet(table, names, types, categories, batchPointSize);
+  }
+
+  private static Object parseField(String value, TSDataType type) {
+    if (type == TSDataType.TIMESTAMP) {
+      return parseTimestampField(value);
+    }
+    // Each byte needs two hex digits, with or without the optional 0x prefix.
+    if (type == TSDataType.BLOB && value.length() % 2 != 0) {
+      return null;
+    }
+    try {
+      return typeTrans(value, type);
+    } catch (DateTimeParseException e) {
+      return null;
+    }
+  }
+
+  private static Long parseTimestampField(String value) {
+    try {
+      return parseTimestamp(value);
+    } catch (DateTimeException | ArithmeticException e) {
+      return null;
+    }
   }
 
   private static void writeAndEmptyDataSet(Tablet tablet, int retryTime) {

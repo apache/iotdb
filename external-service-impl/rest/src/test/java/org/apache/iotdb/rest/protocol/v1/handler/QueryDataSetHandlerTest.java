@@ -26,6 +26,7 @@ import org.apache.iotdb.db.queryengine.common.header.DatasetHeader;
 import org.apache.iotdb.db.queryengine.plan.analyze.QueryType;
 import org.apache.iotdb.db.queryengine.plan.execution.ExecutionResult;
 import org.apache.iotdb.db.queryengine.plan.execution.IQueryExecution;
+import org.apache.iotdb.db.queryengine.plan.statement.sys.ShowDeleteTimeSeriesProgressStatement;
 import org.apache.iotdb.rest.protocol.model.ExecutionStatus;
 import org.apache.iotdb.rest.protocol.v1.model.QueryDataSet;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -45,9 +46,16 @@ import java.util.Optional;
 import java.util.Queue;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class QueryDataSetHandlerTest {
+
+  @Test
+  public void showDeleteTimeSeriesProgressIsAllowedAsQuery() {
+    assertFalse(
+        ExecuteStatementHandler.validateStatement(new ShowDeleteTimeSeriesProgressStatement()));
+  }
 
   @Test
   public void fillDataSetWithTimestampsShouldAllowResultAtExactLimit() throws Exception {

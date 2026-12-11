@@ -173,6 +173,11 @@ public final class QueryMessages {
       "Invalid pattern: '%s'. Unmatched '{' or '}'.";
   public static final String EXCEPTION_INVALID_PATTERN_ARG_INVALID_NUMERIC_DATA_POINT_ARG_12165323 =
       "Invalid pattern: '%s'. Invalid numeric data point: '%s'.";
+  public static final String
+      EXCEPTION_PATTERN_MATCH_EXCEEDED_MAXIMUM_ACTIVE_REGEX_STATES_ARG_CONSIDER_SPECIFYING_A_SMALLER_WIDTH_HEIGHT_BOUND_OR_SIMPLIFYING_NESTED_REPETITION_GROUPS_1E5488A6 =
+          "Pattern match exceeded maximum active regex states (%d). Consider specifying a smaller WIDTH/HEIGHT bound or simplifying nested repetition groups.";
+  public static final String EXCEPTION_PATTERN_MATCH_EXECUTION_WAS_INTERRUPTED_F2C6068F =
+      "Pattern match execution was interrupted.";
 
   // ======================== Forecast / Classify TVF ========================
 
@@ -452,6 +457,8 @@ public final class QueryMessages {
   public static final String EXCEPTION_FILL_IS_NULL_3548C13D = "fill is null";
   public static final String EXCEPTION_OFFSET_IS_NULL_82BA6093 = "offset is null";
   public static final String EXCEPTION_LIMIT_IS_NULL_2EE9FA0F = "limit is null";
+  public static final String EXCEPTION_TZ_IS_NULL_EFBAEC33 = "tz is null";
+  public static final String EXCEPTION_INVALID_TIME_ZONE_ARG_43D4C03A = "Invalid time zone: %s";
   public static final String EXCEPTION_LIMIT_MUST_BE_OPTIONAL_OF_EITHER_FETCHFIRST_OR_LIMIT_TYPE_0636CAA9 = "limit must be optional of either FetchFirst or Limit type";
   public static final String EXCEPTION_ATLEAST_IS_NULL_2FE8D701 = "atLeast is null";
   public static final String EXCEPTION_ATMOST_IS_NULL_778B3B3A = "atMost is null";
