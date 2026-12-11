@@ -246,12 +246,11 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
       final PipeTsFileResourceManager tsFileResourceManager = PipeDataNodeResourceManager.tsfile();
       final Map<IDeviceID, List<String>> deviceMeasurementsMap;
 
-      long memoryRequiredInBytes =
-          PipeConfig.getInstance().getPipeMemoryAllocateForTsFileSequenceReaderInBytes();
       final int fileInputBufferSize =
           Math.max(
               8 * 1024,
               Math.min(16 * 1024 * 1024, PipeConfig.getInstance().getPipeParserInputBufferSize()));
+      long memoryRequiredInBytes = fileInputBufferSize;
       tsFileInput =
           new CountingTsFileInput(new BufferedTsFileInput(tsFile.toPath(), fileInputBufferSize));
       tsFileSequenceReader = new TsFileSequenceReader(tsFileInput, true, true, null);

@@ -110,6 +110,11 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     this.allocatedBlockForTablet = Objects.requireNonNull(allocatedBlockForTablet);
     this.modifications = modifications;
     this.chunkMetadataList = reader.getAlignedChunkMetadata(deviceId, false);
+    long metadataBytes = 0;
+    for (final AbstractAlignedChunkMetadata metadata : chunkMetadataList) {
+      metadataBytes += PipeMemoryWeightUtil.calculateAlignedChunkMetaBytesUsed(metadata);
+    }
+    reserveMemory(metadataBytes);
     chunkMetadataList.sort(
         Comparator.comparingLong(
             metadata ->
@@ -188,6 +193,12 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     return tablet;
   }
 
+  private void reserveMemory(final long bytes) {
+    if (bytes > 0 && allocatedBlockForTablet.getMemoryUsageInBytes() < bytes) {
+      allocatedBlockForTablet.forceResize(bytes);
+    }
+  }
+
   private void openNextReader() throws IOException {
     while (nextChunkMetadataIndex < chunkMetadataList.size()) {
       final AbstractAlignedChunkMetadata chunkMetadata =
@@ -237,6 +248,11 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
             hasMods
                 ? ModsOperationUtil.initializeTimeMods(deviceId, modifications, false)
                 : new ModsOperationUtil.ModsInfo(Collections.emptyList(), 0);
+        long chunkBytes = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(timeChunk);
+        for (final Chunk valueChunk : valueChunks) {
+          chunkBytes += PipeMemoryWeightUtil.calculateChunkRamBytesUsed(valueChunk);
+        }
+        reserveMemory(chunkBytes);
         currentReader =
             new ChunkDirectTabletReader(
                 timeChunk,
