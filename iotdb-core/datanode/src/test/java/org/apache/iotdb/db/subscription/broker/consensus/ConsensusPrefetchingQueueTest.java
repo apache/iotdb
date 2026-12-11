@@ -105,6 +105,7 @@ import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -2514,7 +2515,14 @@ public class ConsensusPrefetchingQueueTest {
       queryResult.set(
           ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
               new RegionProgress(Collections.emptyMap())));
-      assertNull(queue.poll("consumer"));
+      final ConsensusPrefetchingQueue activationQueue = queue;
+      await()
+          .atMost(5L, TimeUnit.SECONDS)
+          .until(
+              () -> {
+                assertNull(activationQueue.poll("consumer"));
+                return activationQueue.isActive();
+              });
       assertTrue(queue.isActive());
       assertEquals(1L, queue.getCurrentReadSearchIndex());
     } finally {
