@@ -153,7 +153,10 @@ import org.apache.tsfile.utils.PublicBAOS;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 public abstract class ConfigPhysicalPlan implements IConsensusRequest {
 
@@ -165,6 +168,33 @@ public abstract class ConfigPhysicalPlan implements IConsensusRequest {
 
   public ConfigPhysicalPlanType getType() {
     return this.type;
+  }
+
+  protected ConfigPhysicalPlan() {
+    this.type = null;
+  }
+
+  private static final Map<Short, Supplier<ConfigPhysicalPlan>> EXTENSION_PLAN_FACTORIES =
+      new ConcurrentHashMap<>();
+
+  /**
+   * Registers a factory for a plan type defined outside of {@link ConfigPhysicalPlanType}.
+   *
+   * <p>The plan type id must not collide with a built-in plan type. The extension plan class is
+   * responsible for writing the same id in its {@code serializeImpl}, and the extension code base
+   * is responsible for handling the plan during execution.
+   */
+  public static void registerExtensionPlanType(
+      final short planTypeId, final Supplier<ConfigPhysicalPlan> factory) {
+    if (ConfigPhysicalPlanType.convertToConfigPhysicalPlanType(planTypeId) != null) {
+      throw new IllegalArgumentException(
+          "Plan type id " + planTypeId + " is reserved by built-in plan types.");
+    }
+    final Supplier<ConfigPhysicalPlan> previous =
+        EXTENSION_PLAN_FACTORIES.putIfAbsent(planTypeId, factory);
+    if (previous != null) {
+      throw new IllegalStateException("Plan type id " + planTypeId + " is already registered.");
+    }
   }
 
   @Override
@@ -193,6 +223,12 @@ public abstract class ConfigPhysicalPlan implements IConsensusRequest {
 
     public static ConfigPhysicalPlan create(final ByteBuffer buffer) throws IOException {
       final short planType = buffer.getShort();
+      final Supplier<ConfigPhysicalPlan> extensionFactory = EXTENSION_PLAN_FACTORIES.get(planType);
+      if (extensionFactory != null) {
+        final ConfigPhysicalPlan plan = extensionFactory.get();
+        plan.deserializeImpl(buffer);
+        return plan;
+      }
       final ConfigPhysicalPlanType configPhysicalPlanType =
           ConfigPhysicalPlanType.convertToConfigPhysicalPlanType(planType);
       if (configPhysicalPlanType == null) {
