@@ -29,6 +29,7 @@ import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUti
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.SeriesChunkDirectTabletReader;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
+import org.apache.iotdb.db.storageengine.load.converter.LoadTsFileDataTypeConverter;
 import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
@@ -168,6 +169,9 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
       PipeTabletUtils.compactBitMaps(tablet);
       return tablet;
     } catch (final RuntimeException e) {
+      if (LoadTsFileDataTypeConverter.isMemoryPressureException(e)) {
+        throw e;
+      }
       close();
       throw new PipeException(DataNodePipeMessages.FAILED_TO_BUILD_TABLET, e);
     }
