@@ -115,7 +115,7 @@ public class ReadChunkCompactionPerformerOldTest extends InnerCompactionTest {
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetTsFileResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     sizeTieredCompactionLogger.close();
     Path path = new Path(deviceIds[0], measurementSchemas[0].getMeasurementName(), true);
     try (TsFileSequenceReader reader =

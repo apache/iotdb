@@ -121,9 +121,9 @@ import static org.apache.iotdb.commons.schema.SchemaConstant.NON_TEMPLATE;
  *   <li>Interfaces and Implementation for Template check
  * </ol>
  */
-public class MTreeBelowSGCachedImpl {
+public class MTreeBelowDatabaseCachedImpl {
 
-  private static final Logger logger = LoggerFactory.getLogger(MTreeBelowSGCachedImpl.class);
+  private static final Logger logger = LoggerFactory.getLogger(MTreeBelowDatabaseCachedImpl.class);
 
   private final CachedMTreeStore store;
 
@@ -201,8 +201,8 @@ public class MTreeBelowSGCachedImpl {
   }
 
   // region MTree initialization, clear and serialization
-  public MTreeBelowSGCachedImpl(
-      PartialPath storageGroupPath,
+  public MTreeBelowDatabaseCachedImpl(
+      PartialPath databasePath,
       Function<IMeasurementMNode<ICachedMNode>, Map<String, String>> tagGetter,
       Function<IMeasurementMNode<ICachedMNode>, Map<String, String>> attributeGetter,
       Runnable flushCallback,
@@ -218,11 +218,11 @@ public class MTreeBelowSGCachedImpl {
     store =
         PBTreeFactory.getInstance()
             .createNewCachedMTreeStore(
-                storageGroupPath, schemaRegionId, regionStatistics, metric, flushCallback);
+                databasePath, schemaRegionId, regionStatistics, metric, flushCallback);
     this.databaseMNode = store.getRoot();
     this.databaseMNode.setParent(databaseMNode.getParent());
-    this.rootNode = store.generatePrefix(storageGroupPath);
-    levelOfDB = storageGroupPath.getNodeLength() - 1;
+    this.rootNode = store.generatePrefix(databasePath);
+    levelOfDB = databasePath.getNodeLength() - 1;
 
     // recover MNode
     try (MNodeCollector<Void, ICachedMNode> collector =
@@ -247,8 +247,8 @@ public class MTreeBelowSGCachedImpl {
   }
 
   /** Only used for load snapshot */
-  private MTreeBelowSGCachedImpl(
-      PartialPath storageGroupPath,
+  private MTreeBelowDatabaseCachedImpl(
+      PartialPath databasePath,
       CachedMTreeStore store,
       Consumer<IMeasurementMNode<ICachedMNode>> measurementProcess,
       Consumer<IDeviceMNode<ICachedMNode>> deviceProcess,
@@ -259,7 +259,7 @@ public class MTreeBelowSGCachedImpl {
     this.store = store;
     this.regionStatistics = regionStatistics;
     this.databaseMNode = store.getRoot();
-    this.rootNode = store.generatePrefix(storageGroupPath);
+    this.rootNode = store.generatePrefix(databasePath);
     levelOfDB = databaseMNode.getPartialPath().getNodeLength() - 1;
     this.tagGetter = tagGetter;
     this.attributeGetter = attributeGetter;
@@ -295,9 +295,9 @@ public class MTreeBelowSGCachedImpl {
     return store.createSnapshot(snapshotDir);
   }
 
-  public static MTreeBelowSGCachedImpl loadFromSnapshot(
+  public static MTreeBelowDatabaseCachedImpl loadFromSnapshot(
       File snapshotDir,
-      String storageGroupFullPath,
+      String databaseFullPath,
       int schemaRegionId,
       CachedSchemaRegionStatistics regionStatistics,
       SchemaRegionCachedMetric metric,
@@ -307,12 +307,12 @@ public class MTreeBelowSGCachedImpl {
       Function<IMeasurementMNode<ICachedMNode>, Map<String, String>> attributeGetter,
       Runnable flushCallback)
       throws IOException, MetadataException {
-    return new MTreeBelowSGCachedImpl(
-        new PartialPath(storageGroupFullPath),
+    return new MTreeBelowDatabaseCachedImpl(
+        new PartialPath(databaseFullPath),
         PBTreeFactory.getInstance()
             .createCachedMTreeStoreFromSnapshot(
                 snapshotDir,
-                storageGroupFullPath,
+                databaseFullPath,
                 schemaRegionId,
                 regionStatistics,
                 metric,

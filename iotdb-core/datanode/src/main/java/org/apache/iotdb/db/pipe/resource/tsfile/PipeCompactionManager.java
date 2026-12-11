@@ -46,7 +46,7 @@ public class PipeCompactionManager {
   }
 
   public void emitResult(
-      final String storageGroupName,
+      final String databaseName,
       final String dataRegionId,
       final long timePartition,
       final List<TsFileResource> seqFileResources,

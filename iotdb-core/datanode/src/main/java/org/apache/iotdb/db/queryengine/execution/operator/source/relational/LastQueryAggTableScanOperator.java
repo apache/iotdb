@@ -189,10 +189,10 @@ public class LastQueryAggTableScanOperator extends AbstractAggTableScanOperator 
       TsTableColumnCategory category = schema.getColumnCategory();
       switch (category) {
         case TAG:
-          String id =
-              getNthIdColumnValue(
+          String tagValue =
+              getNthTagColumnValue(
                   cachedDeviceEntries.get(currentHitCacheIndex), aggColumnsIndexArray[columnIdx]);
-          if (id == null) {
+          if (tagValue == null) {
             if (aggregator.getStep().isOutputPartial()) {
               columnBuilder.writeBinary(
                   new Binary(
@@ -211,9 +211,9 @@ public class LastQueryAggTableScanOperator extends AbstractAggTableScanOperator 
                           false,
                           false,
                           new TsPrimitiveType.TsBinary(
-                              new Binary(id, TSFileConfig.STRING_CHARSET)))));
+                              new Binary(tagValue, TSFileConfig.STRING_CHARSET)))));
             } else {
-              columnBuilder.writeBinary(new Binary(id, TSFileConfig.STRING_CHARSET));
+              columnBuilder.writeBinary(new Binary(tagValue, TSFileConfig.STRING_CHARSET));
             }
           }
           break;
@@ -347,11 +347,11 @@ public class LastQueryAggTableScanOperator extends AbstractAggTableScanOperator 
       TsTableColumnCategory category = schema.getColumnCategory();
       switch (category) {
         case TAG:
-          String id =
-              getNthIdColumnValue(
+          String tagValue =
+              getNthTagColumnValue(
                   cachedDeviceEntries.get(currentHitCacheIndex), aggColumnsIndexArray[columnIdx]);
           if (aggregator.getAccumulator() instanceof LastDescAccumulator) {
-            if (deviceHasNoData || id == null) {
+            if (deviceHasNoData || tagValue == null) {
               columnBuilder.appendNull();
             } else {
               if (aggregator.getStep().isOutputPartial()) {
@@ -362,9 +362,9 @@ public class LastQueryAggTableScanOperator extends AbstractAggTableScanOperator 
                             lastRowTime,
                             false,
                             new TsPrimitiveType.TsBinary(
-                                new Binary(id, TSFileConfig.STRING_CHARSET)))));
+                                new Binary(tagValue, TSFileConfig.STRING_CHARSET)))));
               } else {
-                columnBuilder.writeBinary(new Binary(id, TSFileConfig.STRING_CHARSET));
+                columnBuilder.writeBinary(new Binary(tagValue, TSFileConfig.STRING_CHARSET));
               }
             }
           } else {
@@ -375,7 +375,7 @@ public class LastQueryAggTableScanOperator extends AbstractAggTableScanOperator 
 
             if (sourceLast.getValue() == PLACEHOLDER_NO_VALUE) {
               columnBuilder.appendNull();
-            } else if (id == null) {
+            } else if (tagValue == null) {
               if (aggregator.getStep().isOutputPartial()) {
                 columnBuilder.writeBinary(
                     new Binary(
@@ -394,9 +394,9 @@ public class LastQueryAggTableScanOperator extends AbstractAggTableScanOperator 
                             false,
                             false,
                             new TsPrimitiveType.TsBinary(
-                                new Binary(id, TSFileConfig.STRING_CHARSET)))));
+                                new Binary(tagValue, TSFileConfig.STRING_CHARSET)))));
               } else {
-                columnBuilder.writeBinary(new Binary(id, TSFileConfig.STRING_CHARSET));
+                columnBuilder.writeBinary(new Binary(tagValue, TSFileConfig.STRING_CHARSET));
               }
             }
           }
@@ -761,9 +761,9 @@ public class LastQueryAggTableScanOperator extends AbstractAggTableScanOperator 
   }
 
   @Override
-  String getNthIdColumnValue(DeviceEntry deviceEntry, int idColumnIndex) {
+  String getNthTagColumnValue(DeviceEntry deviceEntry, int tagColumnIndex) {
     // +1 for skipping the table name segment
-    return ((String) deviceEntry.getNthSegment(idColumnIndex + 1));
+    return ((String) deviceEntry.getNthSegment(tagColumnIndex + 1));
   }
 
   private TsPrimitiveType cloneTsPrimitiveType(TsPrimitiveType originalValue) {

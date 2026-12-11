@@ -64,7 +64,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class SingleDeviceViewOperatorTest {
-  private static final String SINGLE_DEVICE_MERGE_OPERATOR_TEST_SG =
+  private static final String SINGLE_DEVICE_MERGE_OPERATOR_TEST_DB =
       "root.SingleDeviceViewOperatorTest";
   private final List<String> deviceIds = new ArrayList<>();
   private final List<IMeasurementSchema> measurementSchemas = new ArrayList<>();
@@ -79,7 +79,7 @@ public class SingleDeviceViewOperatorTest {
         deviceIds,
         seqResources,
         unSeqResources,
-        SINGLE_DEVICE_MERGE_OPERATOR_TEST_SG);
+        SINGLE_DEVICE_MERGE_OPERATOR_TEST_DB);
   }
 
   @After
@@ -119,12 +119,12 @@ public class SingleDeviceViewOperatorTest {
       NonAlignedFullPath measurementPath1 =
           new NonAlignedFullPath(
               IDeviceID.Factory.DEFAULT_FACTORY.create(
-                  SINGLE_DEVICE_MERGE_OPERATOR_TEST_SG + ".device0"),
+                  SINGLE_DEVICE_MERGE_OPERATOR_TEST_DB + ".device0"),
               new MeasurementSchema("sensor0", TSDataType.INT32));
       NonAlignedFullPath measurementPath2 =
           new NonAlignedFullPath(
               IDeviceID.Factory.DEFAULT_FACTORY.create(
-                  SINGLE_DEVICE_MERGE_OPERATOR_TEST_SG + ".device0"),
+                  SINGLE_DEVICE_MERGE_OPERATOR_TEST_DB + ".device0"),
               new MeasurementSchema("sensor1", TSDataType.INT32));
 
       SeriesScanOperator seriesScanOperator1 =
@@ -166,7 +166,7 @@ public class SingleDeviceViewOperatorTest {
       SingleDeviceViewOperator singleDeviceViewOperator =
           new SingleDeviceViewOperator(
               driverContext.getOperatorContexts().get(3),
-              SINGLE_DEVICE_MERGE_OPERATOR_TEST_SG + ".device0",
+              SINGLE_DEVICE_MERGE_OPERATOR_TEST_DB + ".device0",
               timeJoinOperator,
               Arrays.asList(1, 2),
               Arrays.asList(TSDataType.TEXT, TSDataType.INT32, TSDataType.INT32, TSDataType.INT32));
@@ -181,7 +181,7 @@ public class SingleDeviceViewOperatorTest {
           long expectedTime = count;
           assertEquals(expectedTime, tsBlock.getTimeByIndex(i));
           assertEquals(
-              SINGLE_DEVICE_MERGE_OPERATOR_TEST_SG + ".device0",
+              SINGLE_DEVICE_MERGE_OPERATOR_TEST_DB + ".device0",
               tsBlock.getColumn(0).getBinary(i).toString());
           if (expectedTime < 200) {
             assertEquals(20000 + expectedTime, tsBlock.getColumn(1).getInt(i));

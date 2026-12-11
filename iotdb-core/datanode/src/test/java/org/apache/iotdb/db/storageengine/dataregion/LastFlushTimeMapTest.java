@@ -70,14 +70,14 @@ public class LastFlushTimeMapTest {
 
   private DataRegion dataRegion;
 
-  private String storageGroup = "root.vehicle.d0";
+  private String database = "root.vehicle.d0";
   private String measurementId = "s0";
   private String systemDir = TestConstant.OUTPUT_DATA_DIR.concat("info");
 
   @Before
   public void setUp() throws Exception {
     EnvironmentUtils.envSetUp();
-    dataRegion = new DataRegionTest.DummyDataRegion(systemDir, storageGroup);
+    dataRegion = new DataRegionTest.DummyDataRegion(systemDir, database);
     StorageEngine.getInstance().setDataRegion(new DataRegionId(0), dataRegion);
     CompactionTaskManager.getInstance().start();
   }
@@ -223,7 +223,7 @@ public class LastFlushTimeMapTest {
             .getFlushedTime(0, IDeviceID.Factory.DEFAULT_FACTORY.create("root.vehicle.d0")));
 
     // recover from disk
-    dataRegion = new DataRegionTest.DummyDataRegion(systemDir, storageGroup);
+    dataRegion = new DataRegionTest.DummyDataRegion(systemDir, database);
     Assert.assertEquals(
         604_800_000,
         dataRegion
@@ -385,7 +385,7 @@ public class LastFlushTimeMapTest {
       TimePartitionManager.getInstance().setTimePartitionInfoMemoryThreshold(memSizeOfOneDevice());
 
       // recover from disk, while the old region with the same id is still in StorageEngine
-      dataRegion = new DataRegionTest.DummyDataRegion(systemDir, storageGroup);
+      dataRegion = new DataRegionTest.DummyDataRegion(systemDir, database);
 
       ILastFlushTimeMap lastFlushTimeMap = dataRegion.getLastFlushTimeMap();
       // the early partitions of the recovering region are degraded
@@ -434,7 +434,7 @@ public class LastFlushTimeMapTest {
 
       // recovering partition 0's async unseq file degrades partition 0's DeviceLastFlushTime and
       // merges the FileTimeIndexCache max (200) immediately, before async recovery runs
-      dataRegion = new DataRegionTest.DummyDataRegion(systemDir, storageGroup);
+      dataRegion = new DataRegionTest.DummyDataRegion(systemDir, database);
       Assert.assertEquals(Long.BYTES, dataRegion.getLastFlushTimeMap().getMemSize(0));
       Assert.assertEquals(200L, dataRegion.getLastFlushTimeMap().getFlushedTime(0, device));
 
@@ -495,7 +495,7 @@ public class LastFlushTimeMapTest {
       TimePartitionManager.getInstance()
           .setTimePartitionInfoMemoryThreshold(100 * memSizeOfOneDevice());
 
-      dataRegion = new DataRegionTest.DummyDataRegion(systemDir, storageGroup);
+      dataRegion = new DataRegionTest.DummyDataRegion(systemDir, database);
       // Partition 0's DeviceLastFlushTime was degraded to PartitionLastFlushTime(200)
       Assert.assertEquals(Long.BYTES, dataRegion.getLastFlushTimeMap().getMemSize(0));
       Assert.assertEquals(200L, dataRegion.getLastFlushTimeMap().getFlushedTime(0, device0));
@@ -598,7 +598,7 @@ public class LastFlushTimeMapTest {
                 }
               });
       walRecoverThread.start();
-      dataRegion = new DataRegionTest.DummyDataRegion(systemDir, storageGroup);
+      dataRegion = new DataRegionTest.DummyDataRegion(systemDir, database);
       walRecoverThread.join(60_000);
       Assert.assertNull(walRecoverFailure.get());
 
@@ -634,7 +634,7 @@ public class LastFlushTimeMapTest {
       TimePartitionManager.getInstance()
           .setTimePartitionInfoMemoryThreshold(memSizeOfOneDevice() - 1);
 
-      dataRegion = new DataRegionTest.DummyDataRegion(systemDir, storageGroup);
+      dataRegion = new DataRegionTest.DummyDataRegion(systemDir, database);
 
       Assert.assertEquals(Long.BYTES, dataRegion.getLastFlushTimeMap().getMemSize(0));
       Assert.assertEquals(100L, dataRegion.getLastFlushTimeMap().getFlushedTime(0, device));
@@ -661,14 +661,14 @@ public class LastFlushTimeMapTest {
     try {
       TimePartitionManager.getInstance().clear();
       // the old region, recovered from disk and registered in StorageEngine
-      DataRegion oldRegion = new DataRegionTest.DummyDataRegion(systemDir, storageGroup);
+      DataRegion oldRegion = new DataRegionTest.DummyDataRegion(systemDir, database);
       StorageEngine.getInstance().setDataRegion(new DataRegionId(0), oldRegion);
       long memSizeOfPartition = oldRegion.getLastFlushTimeMap().getMemSize(0);
       Assert.assertTrue(memSizeOfPartition > Long.BYTES);
 
       // the replacement region (e.g. loaded from a snapshot) is recovered while the old region is
       // still in StorageEngine
-      dataRegion = new DataRegionTest.DummyDataRegion(systemDir, storageGroup);
+      dataRegion = new DataRegionTest.DummyDataRegion(systemDir, database);
 
       // the old map is degraded instead of staying on the heap without being accounted
       Assert.assertEquals(Long.BYTES, oldRegion.getLastFlushTimeMap().getMemSize(0));

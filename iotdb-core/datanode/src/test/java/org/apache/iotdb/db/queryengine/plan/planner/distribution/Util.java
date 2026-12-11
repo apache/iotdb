@@ -131,8 +131,8 @@ public class Util {
 
       Map<String, Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TRegionReplicaSet>>>>
           dataPartitionMap = new HashMap<>();
-      Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TRegionReplicaSet>>> sgPartitionMap =
-          new HashMap<>();
+      Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TRegionReplicaSet>>>
+          databasePartitionMap = new HashMap<>();
 
       List<TRegionReplicaSet> d1DataRegions = new ArrayList<>();
       d1DataRegions.add(dataRegion1);
@@ -168,14 +168,14 @@ public class Util {
       Map<TTimePartitionSlot, List<TRegionReplicaSet>> d6DataRegionMap = new HashMap<>();
       d6DataRegionMap.put(new TTimePartitionSlot(), d6DataRegions);
 
-      sgPartitionMap.put(executor.getSeriesPartitionSlot(device1), d1DataRegionMap);
-      sgPartitionMap.put(executor.getSeriesPartitionSlot(device2), d2DataRegionMap);
-      sgPartitionMap.put(executor.getSeriesPartitionSlot(device3), d3DataRegionMap);
-      sgPartitionMap.put(executor.getSeriesPartitionSlot(device4), d4DataRegionMap);
-      sgPartitionMap.put(executor.getSeriesPartitionSlot(device5), d5DataRegionMap);
-      sgPartitionMap.put(executor.getSeriesPartitionSlot(device6), d6DataRegionMap);
+      databasePartitionMap.put(executor.getSeriesPartitionSlot(device1), d1DataRegionMap);
+      databasePartitionMap.put(executor.getSeriesPartitionSlot(device2), d2DataRegionMap);
+      databasePartitionMap.put(executor.getSeriesPartitionSlot(device3), d3DataRegionMap);
+      databasePartitionMap.put(executor.getSeriesPartitionSlot(device4), d4DataRegionMap);
+      databasePartitionMap.put(executor.getSeriesPartitionSlot(device5), d5DataRegionMap);
+      databasePartitionMap.put(executor.getSeriesPartitionSlot(device6), d6DataRegionMap);
 
-      dataPartitionMap.put("root.sg", sgPartitionMap);
+      dataPartitionMap.put("root.sg", databasePartitionMap);
       analysis.setDatabaseName("root.sg");
 
       dataPartition.setDataPartitionMap(dataPartitionMap);
@@ -242,8 +242,8 @@ public class Util {
   private static ISchemaTree genSchemaTree() {
     SchemaNode root = new SchemaInternalNode("root");
 
-    SchemaNode sg = new SchemaInternalNode("sg");
-    root.addChild("sg", sg);
+    SchemaNode database = new SchemaInternalNode("sg");
+    root.addChild("sg", database);
 
     SchemaMeasurementNode s1 =
         new SchemaMeasurementNode("s1", new MeasurementSchema("s1", TSDataType.INT32));
@@ -253,33 +253,33 @@ public class Util {
     s2.setTagMap(Collections.singletonMap("key1", "value1"));
 
     SchemaEntityNode d1 = new SchemaEntityNode("d1");
-    sg.addChild("d1", d1);
+    database.addChild("d1", d1);
     d1.addChild("s1", s1);
     d1.addChild("s2", s2);
 
     SchemaEntityNode d2 = new SchemaEntityNode("d22");
-    sg.addChild("d22", d2);
+    database.addChild("d22", d2);
     d2.addChild("s1", s1);
     d2.addChild("s2", s2);
 
     SchemaEntityNode d3 = new SchemaEntityNode("d333");
-    sg.addChild("d333", d3);
+    database.addChild("d333", d3);
     d3.addChild("s1", s1);
     d3.addChild("s2", s2);
 
     SchemaEntityNode d4 = new SchemaEntityNode("d4444");
-    sg.addChild("d4444", d4);
+    database.addChild("d4444", d4);
     d4.addChild("s1", s1);
     d4.addChild("s2", s2);
 
     SchemaEntityNode d5 = new SchemaEntityNode("d55555");
-    sg.addChild("d55555", d5);
+    database.addChild("d55555", d5);
     d5.addChild("s1", s1);
     d5.addChild("s2", s2);
 
     SchemaEntityNode d6 = new SchemaEntityNode("d666666");
     d6.setAligned(true);
-    sg.addChild("d666666", d6);
+    database.addChild("d666666", d6);
     d6.addChild("s1", s1);
     d6.addChild("s2", s2);
 
@@ -403,7 +403,7 @@ public class Util {
 
       @Override
       public DataPartition getDataPartition(
-          Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap) {
+          Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
         return ANALYSIS.getDataPartitionInfo();
       }
 
@@ -417,7 +417,7 @@ public class Util {
 
       @Override
       public DataPartition getDataPartitionWithUnclosedTimeRange(
-          Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap) {
+          Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
         return ANALYSIS.getDataPartitionInfo();
       }
 
@@ -433,7 +433,7 @@ public class Util {
 
       @Override
       public DataPartition getOrCreateDataPartition(
-          Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap) {
+          Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
         return ANALYSIS.getDataPartitionInfo();
       }
 

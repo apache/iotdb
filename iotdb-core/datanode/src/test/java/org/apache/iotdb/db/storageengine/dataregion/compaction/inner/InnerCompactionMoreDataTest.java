@@ -75,7 +75,7 @@ public class InnerCompactionMoreDataTest extends InnerCompactionTest {
     }
     deviceIds = new String[deviceNum];
     for (int i = 0; i < deviceNum; i++) {
-      deviceIds[i] = COMPACTION_TEST_SG + PATH_SEPARATOR + "device" + i;
+      deviceIds[i] = COMPACTION_TEST_DB + PATH_SEPARATOR + "device" + i;
     }
   }
 
@@ -141,7 +141,7 @@ public class InnerCompactionMoreDataTest extends InnerCompactionTest {
     super.setUp();
     tempSGDir = new File(TestConstant.BASE_OUTPUT_PATH.concat("tempSG"));
     tempSGDir.mkdirs();
-    tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", tempSGDir.getAbsolutePath());
+    tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", tempSGDir.getAbsolutePath());
   }
 
   @After

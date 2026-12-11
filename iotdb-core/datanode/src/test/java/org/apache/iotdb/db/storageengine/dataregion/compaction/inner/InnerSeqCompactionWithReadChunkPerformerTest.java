@@ -68,18 +68,18 @@ import java.util.Set;
 import java.util.concurrent.ExecutionException;
 
 public class InnerSeqCompactionWithReadChunkPerformerTest {
-  static final String COMPACTION_TEST_SG = "root.compactionTest";
+  static final String COMPACTION_TEST_DB = "root.compactionTest";
   static final String[] fullPaths =
       new String[] {
-        COMPACTION_TEST_SG + ".device0.sensor0",
-        COMPACTION_TEST_SG + ".device1.sensor0",
-        COMPACTION_TEST_SG + ".device2.sensor0",
-        COMPACTION_TEST_SG + ".device3.sensor0",
-        COMPACTION_TEST_SG + ".device4.sensor0",
-        COMPACTION_TEST_SG + ".device5.sensor0",
-        COMPACTION_TEST_SG + ".device6.sensor0",
-        COMPACTION_TEST_SG + ".device7.sensor0",
-        COMPACTION_TEST_SG + ".device8.sensor0",
+        COMPACTION_TEST_DB + ".device0.sensor0",
+        COMPACTION_TEST_DB + ".device1.sensor0",
+        COMPACTION_TEST_DB + ".device2.sensor0",
+        COMPACTION_TEST_DB + ".device3.sensor0",
+        COMPACTION_TEST_DB + ".device4.sensor0",
+        COMPACTION_TEST_DB + ".device5.sensor0",
+        COMPACTION_TEST_DB + ".device6.sensor0",
+        COMPACTION_TEST_DB + ".device7.sensor0",
+        COMPACTION_TEST_DB + ".device8.sensor0",
       };
   static final int[] toMergeFileNums = new int[] {2, 3};
   static final CompactionTimeseriesType[] compactionTimeseriesTypes =
@@ -174,7 +174,7 @@ public class InnerSeqCompactionWithReadChunkPerformerTest {
                 chunkPagePointsNum.add(pagePointsNum);
                 TsFileResource tsFileResource =
                     CompactionFileGeneratorUtils.generateTsFileResource(
-                        true, i + 1, COMPACTION_TEST_SG);
+                        true, i + 1, COMPACTION_TEST_DB);
                 CompactionFileGeneratorUtils.writeTsFile(
                     fullPath, chunkPagePointsNum, i * 600L, tsFileResource);
                 sourceResources.add(tsFileResource);
@@ -235,7 +235,7 @@ public class InnerSeqCompactionWithReadChunkPerformerTest {
               CompactionUtils.moveTargetFile(
                   Collections.singletonList(targetTsFileResource),
                   CompactionTaskType.INNER_SEQ,
-                  COMPACTION_TEST_SG);
+                  COMPACTION_TEST_DB);
               CompactionUtils.combineModsInInnerCompaction(sourceResources, targetTsFileResource);
               List<TsFileResource> targetTsFileResources = new ArrayList<>();
               targetTsFileResources.add(targetTsFileResource);
@@ -467,7 +467,7 @@ public class InnerSeqCompactionWithReadChunkPerformerTest {
               chunkPagePointsNum.add(pagePointsNum);
               TsFileResource tsFileResource =
                   CompactionFileGeneratorUtils.generateTsFileResource(
-                      true, i + 1, COMPACTION_TEST_SG);
+                      true, i + 1, COMPACTION_TEST_DB);
               CompactionFileGeneratorUtils.writeTsFile(
                   fullPath, chunkPagePointsNum, i * 600L, tsFileResource);
               toMergeResources.add(tsFileResource);
@@ -526,7 +526,7 @@ public class InnerSeqCompactionWithReadChunkPerformerTest {
             CompactionUtils.moveTargetFile(
                 Collections.singletonList(targetTsFileResource),
                 CompactionTaskType.INNER_SEQ,
-                COMPACTION_TEST_SG);
+                COMPACTION_TEST_DB);
             CompactionUtils.combineModsInInnerCompaction(toMergeResources, targetTsFileResource);
             List<TsFileResource> targetTsFileResources = new ArrayList<>();
             targetTsFileResources.add(targetTsFileResource);
@@ -791,7 +791,7 @@ public class InnerSeqCompactionWithReadChunkPerformerTest {
                 chunkPagePointsNum.add(pagePointsNum);
                 TsFileResource tsFileResource =
                     CompactionFileGeneratorUtils.generateTsFileResource(
-                        true, i + 1, COMPACTION_TEST_SG);
+                        true, i + 1, COMPACTION_TEST_DB);
                 CompactionFileGeneratorUtils.writeTsFile(
                     fullPath, chunkPagePointsNum, i * 600L, tsFileResource);
                 toMergeResources.add(tsFileResource);
@@ -851,7 +851,7 @@ public class InnerSeqCompactionWithReadChunkPerformerTest {
               CompactionUtils.moveTargetFile(
                   Collections.singletonList(targetTsFileResource),
                   CompactionTaskType.INNER_SEQ,
-                  COMPACTION_TEST_SG);
+                  COMPACTION_TEST_DB);
               CompactionUtils.combineModsInInnerCompaction(toMergeResources, targetTsFileResource);
               List<TsFileResource> targetTsFileResources = new ArrayList<>();
               targetTsFileResources.add(targetTsFileResource);
@@ -1108,7 +1108,7 @@ public class InnerSeqCompactionWithReadChunkPerformerTest {
             TestConstant.BASE_OUTPUT_PATH,
             "0",
             new TsFileFlushPolicy.DirectFlushPolicy(),
-            COMPACTION_TEST_SG);
+            COMPACTION_TEST_DB);
     vsgp.getTsFileResourceManager().addAll(sourceResources, true);
     // delete data before compaction
     MeasurementPath path = new MeasurementPath(fullPaths[0]);

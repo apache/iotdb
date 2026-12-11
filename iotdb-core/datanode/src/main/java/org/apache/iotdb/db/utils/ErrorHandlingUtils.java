@@ -27,8 +27,8 @@ import org.apache.iotdb.commons.exception.QuerySchemaFetchFailedException;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.utils.ErrorHandlingCommonUtils;
 import org.apache.iotdb.db.exception.BatchProcessException;
+import org.apache.iotdb.db.exception.DatabaseNotReadyException;
 import org.apache.iotdb.db.exception.QueryInBatchStatementException;
-import org.apache.iotdb.db.exception.StorageGroupNotReadyException;
 import org.apache.iotdb.db.exception.query.QueryTimeoutRuntimeException;
 import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.protocol.thrift.OperationType;
@@ -173,7 +173,7 @@ public class ErrorHandlingUtils {
   private static TSStatus tryCatchQueryException(Exception e) {
     Throwable rootCause = ErrorHandlingCommonUtils.getRootCause(e);
     // ignore logging sg not ready exception
-    if (rootCause instanceof StorageGroupNotReadyException) {
+    if (rootCause instanceof DatabaseNotReadyException) {
       return RpcUtils.getStatus(TSStatusCode.STORAGE_ENGINE_NOT_READY, rootCause.getMessage());
     }
 
@@ -258,7 +258,7 @@ public class ErrorHandlingUtils {
     } else if (e instanceof IoTDBException) {
       Throwable rootCause = ErrorHandlingCommonUtils.getRootCause(e);
       // ignore logging sg not ready exception
-      if (!(rootCause instanceof StorageGroupNotReadyException)) {
+      if (!(rootCause instanceof DatabaseNotReadyException)) {
         LOGGER.warn(message, e);
       }
       return RpcUtils.getStatus(((IoTDBException) e).getErrorCode(), rootCause.getMessage());

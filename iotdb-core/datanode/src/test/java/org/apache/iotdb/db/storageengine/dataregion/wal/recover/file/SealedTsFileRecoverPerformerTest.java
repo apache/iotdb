@@ -57,13 +57,13 @@ import static org.junit.Assert.assertTrue;
 
 @SuppressWarnings("OptionalGetWithoutIsPresent")
 public class SealedTsFileRecoverPerformerTest {
-  private static final String SG_NAME = "root.recover_sg";
+  private static final String DB_NAME = "root.recover_sg";
   private static final IDeviceID DEVICE1_NAME =
-      IDeviceID.Factory.DEFAULT_FACTORY.create(SG_NAME.concat(".d1"));
+      IDeviceID.Factory.DEFAULT_FACTORY.create(DB_NAME.concat(".d1"));
   private static final IDeviceID DEVICE2_NAME =
-      IDeviceID.Factory.DEFAULT_FACTORY.create(SG_NAME.concat(".d2"));
+      IDeviceID.Factory.DEFAULT_FACTORY.create(DB_NAME.concat(".d2"));
   private static final String FILE_NAME =
-      TsFileUtilsForRecoverTest.getTestTsFilePath(SG_NAME, 0, 0, 1);
+      TsFileUtilsForRecoverTest.getTestTsFilePath(DB_NAME, 0, 0, 1);
   private TsFileResource tsFileResource;
 
   @Before

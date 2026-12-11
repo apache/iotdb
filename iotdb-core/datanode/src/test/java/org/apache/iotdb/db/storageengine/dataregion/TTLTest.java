@@ -80,14 +80,14 @@ import static org.junit.Assert.fail;
 
 public class TTLTest {
 
-  private String sg1Device = "root.TTL_SG1.d1";
+  private String database1Device = "root.TTL_SG1.d1";
   private DataRegionId dataRegionId1 = new DataRegionId(1);
-  private String sg2Device = "root.TTL_SG2.d1";
+  private String database2Device = "root.TTL_SG2.d1";
   private DataRegionId dataRegionId2 = new DataRegionId(1);
   private long ttl = 12345;
   private DataRegion dataRegion;
   private String s1 = "s1";
-  private String g1s1 = sg1Device + IoTDBConstant.PATH_SEPARATOR + s1;
+  private String g1s1 = database1Device + IoTDBConstant.PATH_SEPARATOR + s1;
   private long prevPartitionInterval;
 
   @Before
@@ -100,7 +100,7 @@ public class TTLTest {
             IoTDBDescriptor.getInstance().getConfig().getSystemDir(),
             String.valueOf(dataRegionId1.getId()),
             new DirectFlushPolicy(),
-            sg1Device);
+            database1Device);
     //    createSchemas();
   }
 
@@ -119,7 +119,7 @@ public class TTLTest {
     InsertRowNode node =
         new InsertRowNode(
             new PlanNodeId("0"),
-            new PartialPath(sg1Device),
+            new PartialPath(database1Device),
             false,
             new String[] {"s1"},
             new TSDataType[] {TSDataType.INT64},
@@ -131,7 +131,7 @@ public class TTLTest {
 
     // ok without ttl
     dataRegion.insert(node);
-    DataNodeTTLCache.getInstance().setTTLForTree(sg1Device, 1000);
+    DataNodeTTLCache.getInstance().setTTLForTree(database1Device, 1000);
     // with ttl
     node.setTime(System.currentTimeMillis() - 1001);
     boolean caught = false;
@@ -149,7 +149,7 @@ public class TTLTest {
     InsertRowNode node =
         new InsertRowNode(
             new PlanNodeId("0"),
-            new PartialPath(sg1Device),
+            new PartialPath(database1Device),
             false,
             new String[] {"s1"},
             new TSDataType[] {TSDataType.INT64},
@@ -187,7 +187,7 @@ public class TTLTest {
     QueryDataSource dataSource =
         dataRegion.query(
             Collections.singletonList(mockMeasurementPath()),
-            IDeviceID.Factory.DEFAULT_FACTORY.create(sg1Device),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(database1Device),
             EnvironmentUtils.TEST_QUERY_CONTEXT,
             null,
             null);
@@ -196,13 +196,13 @@ public class TTLTest {
     assertEquals(4, seqResource.size());
     assertEquals(4, unseqResource.size());
 
-    DataNodeTTLCache.getInstance().setTTLForTree(sg1Device, 500);
+    DataNodeTTLCache.getInstance().setTTLForTree(database1Device, 500);
 
     // files after ttl
     dataSource =
         dataRegion.query(
             Collections.singletonList(mockMeasurementPath()),
-            IDeviceID.Factory.DEFAULT_FACTORY.create(sg1Device),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(database1Device),
             EnvironmentUtils.TEST_QUERY_CONTEXT,
             null,
             null);
@@ -230,11 +230,11 @@ public class TTLTest {
     // we cannot offer the exact number since when exactly ttl will be checked is unknown
     assertTrue(cnt <= 1000);
 
-    DataNodeTTLCache.getInstance().setTTLForTree(sg1Device, 1);
+    DataNodeTTLCache.getInstance().setTTLForTree(database1Device, 1);
     dataSource =
         dataRegion.query(
             Collections.singletonList(mockMeasurementPath()),
-            IDeviceID.Factory.DEFAULT_FACTORY.create(sg1Device),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(database1Device),
             EnvironmentUtils.TEST_QUERY_CONTEXT,
             null,
             null);
@@ -314,7 +314,7 @@ public class TTLTest {
 
   private NonAlignedFullPath mockMeasurementPath() {
     return new NonAlignedFullPath(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(sg1Device),
+        IDeviceID.Factory.DEFAULT_FACTORY.create(database1Device),
         new MeasurementSchema(
             s1,
             TSDataType.INT64,
@@ -338,8 +338,10 @@ public class TTLTest {
     dataRegion.syncCloseAllWorkingTsFileProcessors();
 
     // files before ttl
-    File seqDir = new File(TierManager.getInstance().getNextFolderForTsFile(0, true), sg1Device);
-    File unseqDir = new File(TierManager.getInstance().getNextFolderForTsFile(0, false), sg1Device);
+    File seqDir =
+        new File(TierManager.getInstance().getNextFolderForTsFile(0, true), database1Device);
+    File unseqDir =
+        new File(TierManager.getInstance().getNextFolderForTsFile(0, false), database1Device);
 
     List<File> seqFiles = new ArrayList<>();
     for (File directory : seqDir.listFiles()) {
@@ -379,7 +381,7 @@ public class TTLTest {
     } catch (InterruptedException e) {
       e.printStackTrace();
     }
-    DataNodeTTLCache.getInstance().setTTLForTree(sg1Device, 500);
+    DataNodeTTLCache.getInstance().setTTLForTree(database1Device, 500);
     for (long timePartition : dataRegion.getTimePartitions()) {
       CompactionScheduler.tryToSubmitSettleCompactionTask(
           dataRegion.getTsFileManager(), timePartition, new CompactionScheduleContext(), true);
@@ -438,14 +440,15 @@ public class TTLTest {
     SetTTLStatement statement1 =
         (SetTTLStatement)
             StatementGenerator.createStatement(
-                "SET TTL TO " + sg1Device + " 10000", ZoneId.systemDefault());
-    assertEquals(sg1Device, statement1.getPath().getFullPath());
+                "SET TTL TO " + database1Device + " 10000", ZoneId.systemDefault());
+    assertEquals(database1Device, statement1.getPath().getFullPath());
     assertEquals(10000, statement1.getTTL());
 
     UnSetTTLStatement statement2 =
         (UnSetTTLStatement)
-            StatementGenerator.createStatement("UNSET TTL TO " + sg2Device, ZoneId.systemDefault());
-    assertEquals(sg2Device, statement2.getPath().getFullPath());
+            StatementGenerator.createStatement(
+                "UNSET TTL TO " + database2Device, ZoneId.systemDefault());
+    assertEquals(database2Device, statement2.getPath().getFullPath());
     assertEquals(TTLCache.NULL_TTL, statement2.getTTL());
   }
 
@@ -470,7 +473,7 @@ public class TTLTest {
     assertEquals(4, dataRegion.getSequenceFileList().size());
     assertEquals(4, dataRegion.getUnSequenceFileList().size());
 
-    DataNodeTTLCache.getInstance().setTTLForTree(sg1Device, 1);
+    DataNodeTTLCache.getInstance().setTTLForTree(database1Device, 1);
     for (long timePartition : dataRegion.getTimePartitions()) {
       CompactionScheduler.tryToSubmitSettleCompactionTask(
           dataRegion.getTsFileManager(), timePartition, new CompactionScheduleContext(), true);

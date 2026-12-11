@@ -64,7 +64,7 @@ public abstract class AbstractInnerSpaceCompactionTest {
       LoggerFactory.getLogger(SizeTieredCompactionRecoverTest.class);
 
   protected File tempSGDir;
-  protected static final String COMPACTION_TEST_SG = "root.compactionTest";
+  protected static final String COMPACTION_TEST_DB = "root.compactionTest";
   protected TsFileManager tsFileManager;
 
   protected int seqFileNum = 5;
@@ -131,7 +131,7 @@ public abstract class AbstractInnerSpaceCompactionTest {
     EnvironmentUtils.envSetUp();
     prepareSeries();
     prepareFiles(seqFileNum, unseqFileNum);
-    tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", tempSGDir.getAbsolutePath());
+    tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", tempSGDir.getAbsolutePath());
   }
 
   void prepareSeries() throws MetadataException {
@@ -143,7 +143,7 @@ public abstract class AbstractInnerSpaceCompactionTest {
     }
     deviceIds = new String[deviceNum];
     for (int i = 0; i < deviceNum; i++) {
-      deviceIds[i] = COMPACTION_TEST_SG + PATH_SEPARATOR + "device" + i;
+      deviceIds[i] = COMPACTION_TEST_DB + PATH_SEPARATOR + "device" + i;
     }
   }
 

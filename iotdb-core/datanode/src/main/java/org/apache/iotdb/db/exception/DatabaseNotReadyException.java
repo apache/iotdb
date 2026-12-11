@@ -21,9 +21,9 @@ package org.apache.iotdb.db.exception;
 
 import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 
-public class StorageGroupNotReadyException extends StorageEngineException {
+public class DatabaseNotReadyException extends StorageEngineException {
 
-  public StorageGroupNotReadyException(String storageGroup, int errorCode) {
-    super(String.format(DataNodeMiscMessages.STORAGE_GROUP_NOT_READY_FMT, storageGroup), errorCode);
+  public DatabaseNotReadyException(String database, int errorCode) {
+    super(String.format(DataNodeMiscMessages.DATABASE_NOT_READY_FMT, database), errorCode);
   }
 }

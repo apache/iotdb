@@ -385,8 +385,8 @@ public class EnvironmentUtils {
     // create database
     createDir(config.getSystemDir());
     // create sg dir
-    String sgDir = FilePathUtils.regularizePath(config.getSystemDir()) + "databases";
-    createDir(sgDir);
+    String databaseDir = FilePathUtils.regularizePath(config.getSystemDir()) + "databases";
+    createDir(databaseDir);
     // create sync
     createDir(commonConfig.getSyncDir());
     // create query

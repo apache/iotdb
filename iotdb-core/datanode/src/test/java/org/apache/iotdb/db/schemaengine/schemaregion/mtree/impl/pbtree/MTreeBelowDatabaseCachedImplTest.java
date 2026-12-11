@@ -49,16 +49,16 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-public class MTreeBelowSGCachedImplTest {
+public class MTreeBelowDatabaseCachedImplTest {
 
   private static final Field STORE_FIELD;
   private static final Field ROOT_NODE_FIELD;
 
   static {
     try {
-      STORE_FIELD = MTreeBelowSGCachedImpl.class.getDeclaredField("store");
+      STORE_FIELD = MTreeBelowDatabaseCachedImpl.class.getDeclaredField("store");
       STORE_FIELD.setAccessible(true);
-      ROOT_NODE_FIELD = MTreeBelowSGCachedImpl.class.getDeclaredField("rootNode");
+      ROOT_NODE_FIELD = MTreeBelowDatabaseCachedImpl.class.getDeclaredField("rootNode");
       ROOT_NODE_FIELD.setAccessible(true);
     } catch (final NoSuchFieldException e) {
       throw new ExceptionInInitializerError(e);
@@ -67,7 +67,7 @@ public class MTreeBelowSGCachedImplTest {
 
   private final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
   private int rawCachedMNodeSize;
-  private MTreeBelowSGCachedImpl mtree;
+  private MTreeBelowDatabaseCachedImpl mtree;
 
   @Before
   public void setUp() {
@@ -163,10 +163,10 @@ public class MTreeBelowSGCachedImplTest {
     assertPathNotExist(new PartialPath("root.sg.c"));
   }
 
-  private MTreeBelowSGCachedImpl newMTree() throws Exception {
+  private MTreeBelowDatabaseCachedImpl newMTree() throws Exception {
     final CachedSchemaRegionStatistics regionStatistics =
         new CachedSchemaRegionStatistics(0, new CachedSchemaEngineStatistics());
-    return new MTreeBelowSGCachedImpl(
+    return new MTreeBelowDatabaseCachedImpl(
         PartialPath.getQualifiedDatabasePartialPath("root.sg"),
         node -> Collections.emptyMap(),
         node -> Collections.emptyMap(),
@@ -182,7 +182,7 @@ public class MTreeBelowSGCachedImplTest {
   public void testPathLookupAfterClear() throws Exception {
     mtree = newMTree();
     mtree.clear();
-    final MTreeBelowSGCachedImpl clearedMTree = mtree;
+    final MTreeBelowDatabaseCachedImpl clearedMTree = mtree;
     mtree = null;
 
     Assert.assertFalse(clearedMTree.checkDeviceNodeExists(new PartialPath("root.sg.d")));
@@ -221,7 +221,8 @@ public class MTreeBelowSGCachedImplTest {
     assertPathNotExist(mtree, path);
   }
 
-  private void assertPathNotExist(final MTreeBelowSGCachedImpl targetMTree, final PartialPath path)
+  private void assertPathNotExist(
+      final MTreeBelowDatabaseCachedImpl targetMTree, final PartialPath path)
       throws MetadataException {
     try {
       targetMTree.getNodeByPath(path);

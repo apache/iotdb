@@ -234,7 +234,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
       performer.setSummary(new FastCompactionTaskSummary());
       performer.perform();
       CompactionUtils.moveTargetFile(
-          Collections.singletonList(targetResource), CompactionTaskType.SETTLE, COMPACTION_TEST_SG);
+          Collections.singletonList(targetResource), CompactionTaskType.SETTLE, COMPACTION_TEST_DB);
 
       CompactionUtils.combineModsInInnerCompaction(partialDeletedFiles, targetResource);
       tsFileManager.replace(
@@ -323,7 +323,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
       performer.setSummary(new FastCompactionTaskSummary());
       performer.perform();
       CompactionUtils.moveTargetFile(
-          Collections.singletonList(targetResource), CompactionTaskType.SETTLE, COMPACTION_TEST_SG);
+          Collections.singletonList(targetResource), CompactionTaskType.SETTLE, COMPACTION_TEST_DB);
 
       CompactionUtils.combineModsInInnerCompaction(partialDeletedFiles, targetResource);
       tsFileManager.replace(
@@ -418,7 +418,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
       performer.setSummary(new FastCompactionTaskSummary());
       performer.perform();
       CompactionUtils.moveTargetFile(
-          Collections.singletonList(targetResource), CompactionTaskType.SETTLE, COMPACTION_TEST_SG);
+          Collections.singletonList(targetResource), CompactionTaskType.SETTLE, COMPACTION_TEST_DB);
 
       CompactionUtils.combineModsInInnerCompaction(partialDeletedFiles, targetResource);
       tsFileManager.replace(
@@ -510,7 +510,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
       performer.setSummary(new FastCompactionTaskSummary());
       performer.perform();
       CompactionUtils.moveTargetFile(
-          Collections.singletonList(targetResource), CompactionTaskType.SETTLE, COMPACTION_TEST_SG);
+          Collections.singletonList(targetResource), CompactionTaskType.SETTLE, COMPACTION_TEST_DB);
 
       CompactionUtils.combineModsInInnerCompaction(partialDeletedFiles, targetResource);
       tsFileManager.replace(
@@ -592,7 +592,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
     }
 
     // handle exception, delete all_deleted files
-    new SettleCompactionTask(COMPACTION_TEST_SG, "0", tsFileManager, logFile).recover();
+    new SettleCompactionTask(COMPACTION_TEST_DB, "0", tsFileManager, logFile).recover();
 
     for (TsFileResource resource : allDeletedFiles) {
       Assert.assertFalse(resource.tsFileExists());
@@ -661,7 +661,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
     }
 
     // handle exception, delete all_deleted files
-    new SettleCompactionTask(COMPACTION_TEST_SG, "0", tsFileManager, logFile).recover();
+    new SettleCompactionTask(COMPACTION_TEST_DB, "0", tsFileManager, logFile).recover();
 
     for (TsFileResource resource : allDeletedFiles) {
       Assert.assertFalse(resource.tsFileExists());
@@ -732,7 +732,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
       performer.setSummary(new FastCompactionTaskSummary());
       performer.perform();
       CompactionUtils.moveTargetFile(
-          Collections.singletonList(targetResource), CompactionTaskType.SETTLE, COMPACTION_TEST_SG);
+          Collections.singletonList(targetResource), CompactionTaskType.SETTLE, COMPACTION_TEST_DB);
 
       CompactionUtils.combineModsInInnerCompaction(partialDeletedFiles, targetResource);
       tsFileManager.replace(
@@ -743,7 +743,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
     }
 
     // handle exception, delete all_deleted files
-    new SettleCompactionTask(COMPACTION_TEST_SG, "0", tsFileManager, logFile).recover();
+    new SettleCompactionTask(COMPACTION_TEST_DB, "0", tsFileManager, logFile).recover();
 
     for (TsFileResource resource : allDeletedFiles) {
       Assert.assertFalse(resource.tsFileExists());
@@ -822,7 +822,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
     }
 
     // handle exception, delete all_deleted files
-    new SettleCompactionTask(COMPACTION_TEST_SG, "0", tsFileManager, logFile).recover();
+    new SettleCompactionTask(COMPACTION_TEST_DB, "0", tsFileManager, logFile).recover();
 
     for (TsFileResource resource : allDeletedFiles) {
       Assert.assertFalse(resource.tsFileExists());
@@ -898,7 +898,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
       performer.setSummary(new FastCompactionTaskSummary());
       performer.perform();
       CompactionUtils.moveTargetFile(
-          Collections.singletonList(targetResource), CompactionTaskType.SETTLE, COMPACTION_TEST_SG);
+          Collections.singletonList(targetResource), CompactionTaskType.SETTLE, COMPACTION_TEST_DB);
 
       CompactionUtils.combineModsInInnerCompaction(partialDeletedFiles, targetResource);
       tsFileManager.replace(
@@ -912,7 +912,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
     partialDeletedFiles.get(0).remove();
 
     // handle exception, delete all_deleted files
-    new SettleCompactionTask(COMPACTION_TEST_SG, "0", tsFileManager, logFile).recover();
+    new SettleCompactionTask(COMPACTION_TEST_DB, "0", tsFileManager, logFile).recover();
 
     // source files not exist
     for (TsFileResource resource : allDeletedFiles) {
@@ -987,7 +987,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
       performer.setSummary(new FastCompactionTaskSummary());
       performer.perform();
       CompactionUtils.moveTargetFile(
-          Collections.singletonList(targetResource), CompactionTaskType.SETTLE, COMPACTION_TEST_SG);
+          Collections.singletonList(targetResource), CompactionTaskType.SETTLE, COMPACTION_TEST_DB);
 
       CompactionUtils.combineModsInInnerCompaction(partialDeletedFiles, targetResource);
       tsFileManager.replace(
@@ -1006,7 +1006,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
     Assert.assertTrue(targetResource.isDeleted());
 
     // handle exception, delete all_deleted files
-    new SettleCompactionTask(COMPACTION_TEST_SG, "0", tsFileManager, logFile).recover();
+    new SettleCompactionTask(COMPACTION_TEST_DB, "0", tsFileManager, logFile).recover();
 
     // source files not exist
     for (TsFileResource resource : allDeletedFiles) {
@@ -1082,7 +1082,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
       performer.setSummary(new FastCompactionTaskSummary());
       performer.perform();
       CompactionUtils.moveTargetFile(
-          Collections.singletonList(targetResource), CompactionTaskType.SETTLE, COMPACTION_TEST_SG);
+          Collections.singletonList(targetResource), CompactionTaskType.SETTLE, COMPACTION_TEST_DB);
 
       CompactionUtils.combineModsInInnerCompaction(partialDeletedFiles, targetResource);
       tsFileManager.replace(
@@ -1125,7 +1125,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
     Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
     for (int d = 0; d < deviceNum; d++) {
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + d + PATH_SEPARATOR + "**",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + d + PATH_SEPARATOR + "**",
           new Pair(Long.MIN_VALUE, Long.MAX_VALUE));
     }
     for (TsFileResource resource : seqResources) {

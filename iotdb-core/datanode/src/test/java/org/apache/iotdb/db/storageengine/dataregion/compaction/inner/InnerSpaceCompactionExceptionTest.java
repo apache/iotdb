@@ -99,14 +99,14 @@ public class InnerSpaceCompactionExceptionTest extends AbstractInnerSpaceCompact
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     try (FileOutputStream os = new FileOutputStream(targetResource.getTsFile(), true);
         FileChannel channel = os.getChannel()) {
       channel.truncate(targetResource.getTsFileSize() - 10);
     }
     compactionLogger.close();
     CompactionExceptionHandler.handleException(
-        COMPACTION_TEST_SG,
+        COMPACTION_TEST_DB,
         logFile,
         Collections.singletonList(targetResource),
         seqResources,
@@ -153,10 +153,10 @@ public class InnerSpaceCompactionExceptionTest extends AbstractInnerSpaceCompact
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     compactionLogger.close();
     CompactionExceptionHandler.handleException(
-        COMPACTION_TEST_SG,
+        COMPACTION_TEST_DB,
         logFile,
         Collections.singletonList(targetResource),
         seqResources,
@@ -203,7 +203,7 @@ public class InnerSpaceCompactionExceptionTest extends AbstractInnerSpaceCompact
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     for (TsFileResource resource : seqResources) {
       tsFileManager.getOrCreateSequenceListByTimePartition(0).remove(resource);
     }
@@ -214,7 +214,7 @@ public class InnerSpaceCompactionExceptionTest extends AbstractInnerSpaceCompact
     Assert.assertTrue(targetResource.getTsFile().exists());
     Assert.assertTrue(targetResource.resourceFileExists());
     CompactionExceptionHandler.handleException(
-        COMPACTION_TEST_SG,
+        COMPACTION_TEST_DB,
         logFile,
         Collections.singletonList(targetResource),
         seqResources,
@@ -264,7 +264,7 @@ public class InnerSpaceCompactionExceptionTest extends AbstractInnerSpaceCompact
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     seqResources.get(0).remove();
     try (FileOutputStream os = new FileOutputStream(targetResource.getTsFile(), true);
         FileChannel channel = os.getChannel()) {
@@ -273,7 +273,7 @@ public class InnerSpaceCompactionExceptionTest extends AbstractInnerSpaceCompact
     compactionLogger.close();
     Assert.assertTrue(targetResource.getTsFile().exists());
     CompactionExceptionHandler.handleException(
-        COMPACTION_TEST_SG,
+        COMPACTION_TEST_DB,
         logFile,
         Collections.singletonList(targetResource),
         seqResources,
@@ -319,7 +319,7 @@ public class InnerSpaceCompactionExceptionTest extends AbstractInnerSpaceCompact
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     for (int i = 0; i < seqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
@@ -334,7 +334,7 @@ public class InnerSpaceCompactionExceptionTest extends AbstractInnerSpaceCompact
 
     Assert.assertTrue(targetResource.getTsFile().exists());
     CompactionExceptionHandler.handleException(
-        COMPACTION_TEST_SG,
+        COMPACTION_TEST_DB,
         logFile,
         Collections.singletonList(targetResource),
         seqResources,
@@ -399,13 +399,13 @@ public class InnerSpaceCompactionExceptionTest extends AbstractInnerSpaceCompact
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     seqResources.get(0).remove();
     compactionLogger.close();
 
     Assert.assertTrue(targetResource.getTsFile().exists());
     CompactionExceptionHandler.handleException(
-        COMPACTION_TEST_SG,
+        COMPACTION_TEST_DB,
         logFile,
         Collections.singletonList(targetResource),
         seqResources,
@@ -463,7 +463,7 @@ public class InnerSpaceCompactionExceptionTest extends AbstractInnerSpaceCompact
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     for (int i = 0; i < seqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
@@ -475,7 +475,7 @@ public class InnerSpaceCompactionExceptionTest extends AbstractInnerSpaceCompact
     compactionLogger.close();
 
     CompactionExceptionHandler.handleException(
-        COMPACTION_TEST_SG,
+        COMPACTION_TEST_DB,
         logFile,
         Collections.singletonList(targetResource),
         seqResources,
@@ -516,7 +516,7 @@ public class InnerSpaceCompactionExceptionTest extends AbstractInnerSpaceCompact
       for (int measurement = 0; measurement < measurementNum; measurement++) {
         Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
         deleteMap.put(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "device"
                 + device
@@ -551,13 +551,13 @@ public class InnerSpaceCompactionExceptionTest extends AbstractInnerSpaceCompact
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
     CompactionUtils.combineModsInInnerCompaction(seqResources, targetResources.get(0));
     seqResources.get(0).remove();
 
     // meet errors and handle exception
     CompactionExceptionHandler.handleException(
-        COMPACTION_TEST_SG,
+        COMPACTION_TEST_DB,
         compactionLogFile,
         targetResources,
         seqResources,
@@ -593,7 +593,7 @@ public class InnerSpaceCompactionExceptionTest extends AbstractInnerSpaceCompact
       for (int measurement = 0; measurement < measurementNum; measurement++) {
         Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
         deleteMap.put(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "device"
                 + device
@@ -628,12 +628,12 @@ public class InnerSpaceCompactionExceptionTest extends AbstractInnerSpaceCompact
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
     CompactionUtils.combineModsInInnerCompaction(seqResources, targetResources.get(0));
 
     // meet errors and handle exception
     CompactionExceptionHandler.handleException(
-        COMPACTION_TEST_SG,
+        COMPACTION_TEST_DB,
         compactionLogFile,
         targetResources,
         seqResources,

@@ -1780,9 +1780,9 @@ public class TableMetadataImpl implements Metadata {
 
   @Override
   public DataPartition getDataPartition(
-      String database, List<DataPartitionQueryParam> sgNameToQueryParamsMap) {
+      String database, List<DataPartitionQueryParam> databaseNameToQueryParamsMap) {
     return partitionFetcher.getDataPartition(
-        Collections.singletonMap(database, sgNameToQueryParamsMap));
+        Collections.singletonMap(database, databaseNameToQueryParamsMap));
   }
 
   @Override
@@ -1795,9 +1795,9 @@ public class TableMetadataImpl implements Metadata {
 
   @Override
   public DataPartition getDataPartitionWithUnclosedTimeRange(
-      String database, List<DataPartitionQueryParam> sgNameToQueryParamsMap) {
+      String database, List<DataPartitionQueryParam> databaseNameToQueryParamsMap) {
     return partitionFetcher.getDataPartitionWithUnclosedTimeRange(
-        Collections.singletonMap(database, sgNameToQueryParamsMap));
+        Collections.singletonMap(database, databaseNameToQueryParamsMap));
   }
 
   @Override

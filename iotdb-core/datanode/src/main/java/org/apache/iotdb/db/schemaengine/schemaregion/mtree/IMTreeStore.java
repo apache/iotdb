@@ -43,7 +43,7 @@ public interface IMTreeStore<N extends IMNode<N>> {
    *
    * @return root node
    */
-  N generatePrefix(PartialPath storageGroupPath);
+  N generatePrefix(PartialPath databasePath);
 
   N getRoot();
 

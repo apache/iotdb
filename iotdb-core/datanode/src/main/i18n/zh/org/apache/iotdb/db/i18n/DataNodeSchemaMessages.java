@@ -545,7 +545,7 @@ public final class DataNodeSchemaMessages {
   public static final String CANNOT_DESERIALIZE_SCHEMA_REGION_PLAN =
       "无法从缓冲区反序列化 SchemaRegionPlan";
 
-  // ======================== MTreeBelowSGMemoryImpl 相关消息 ========================
+  // ======================== MTreeBelowDatabaseMemoryImpl 相关消息 ========================
 
   public static final String TIMESERIES_NUM_UPPER_LIMIT =
       "时间序列数量已达到上限";

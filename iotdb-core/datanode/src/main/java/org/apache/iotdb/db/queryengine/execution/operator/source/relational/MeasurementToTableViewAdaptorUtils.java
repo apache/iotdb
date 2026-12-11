@@ -43,7 +43,7 @@ public class MeasurementToTableViewAdaptorUtils {
       int[] columnsIndexArray,
       List<ColumnSchema> columnSchemas,
       DeviceEntry deviceEntry,
-      GetNthIdColumnValueFunc func) {
+      GetNthTagColumnValueFunc func) {
     if (measurementDataBlock == null) {
       return null;
     }
@@ -52,19 +52,19 @@ public class MeasurementToTableViewAdaptorUtils {
     for (int i = 0; i < columnsIndexArray.length; i++) {
       switch (columnSchemas.get(i).getColumnCategory()) {
         case TAG:
-          String idColumnValue = func.getNthIdColumnValue(columnsIndexArray[i]);
+          String tagColumnValue = func.getNthTagColumnValue(columnsIndexArray[i]);
 
           valueColumns[i] =
-              getIdOrAttributeValueColumn(
-                  idColumnValue == null
+              getTagOrAttributeValueColumn(
+                  tagColumnValue == null
                       ? null
-                      : new Binary(idColumnValue, TSFileConfig.STRING_CHARSET),
+                      : new Binary(tagColumnValue, TSFileConfig.STRING_CHARSET),
                   positionCount);
           break;
         case ATTRIBUTE:
           Binary attributeColumnValue =
               deviceEntry.getAttributeColumnValues()[columnsIndexArray[i]];
-          valueColumns[i] = getIdOrAttributeValueColumn(attributeColumnValue, positionCount);
+          valueColumns[i] = getTagOrAttributeValueColumn(attributeColumnValue, positionCount);
           break;
         case FIELD:
           valueColumns[i] = measurementDataBlock.getColumn(columnsIndexArray[i]);
@@ -85,7 +85,7 @@ public class MeasurementToTableViewAdaptorUtils {
         valueColumns);
   }
 
-  private static RunLengthEncodedColumn getIdOrAttributeValueColumn(
+  private static RunLengthEncodedColumn getTagOrAttributeValueColumn(
       Binary value, int positionCount) {
     if (value == null) {
       return new RunLengthEncodedColumn(
@@ -100,7 +100,7 @@ public class MeasurementToTableViewAdaptorUtils {
   }
 
   @FunctionalInterface
-  public interface GetNthIdColumnValueFunc {
-    String getNthIdColumnValue(int idColumnIndex);
+  public interface GetNthTagColumnValueFunc {
+    String getNthTagColumnValue(int tagColumnIndex);
   }
 }

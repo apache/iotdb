@@ -71,11 +71,11 @@ public class TreeToTableViewAdaptorOperator implements ProcessOperator {
         columnsIndexArray,
         columnSchemas,
         currentDeviceEntry,
-        idColumnIndex -> getNthIdColumnValue(currentDeviceEntry, idColumnIndex));
+        tagColumnIndex -> getNthTagColumnValue(currentDeviceEntry, tagColumnIndex));
   }
 
-  private String getNthIdColumnValue(DeviceEntry deviceEntry, int idColumnIndex) {
-    return (String) extractor.extract(deviceEntry.getDeviceID(), idColumnIndex);
+  private String getNthTagColumnValue(DeviceEntry deviceEntry, int tagColumnIndex) {
+    return (String) extractor.extract(deviceEntry.getDeviceID(), tagColumnIndex);
   }
 
   @Override

@@ -71,7 +71,7 @@ public class TTLQueryTest extends AbstractCompactionTest {
     createFiles(5, 6, 10, 100, 0, 10000, 0, 50, false, false);
     createFiles(5, 6, 10, 100, 1707137815000L, 10000, 0, 50, false, false);
 
-    DataRegion dataRegion = new DataRegion(COMPACTION_TEST_SG, "0");
+    DataRegion dataRegion = new DataRegion(COMPACTION_TEST_DB, "0");
     dataRegion.getTsFileManager().addAll(seqResources, true);
     dataRegion.getTsFileManager().addAll(unseqResources, false);
     tsFileManager = dataRegion.getTsFileManager();
@@ -80,17 +80,17 @@ public class TTLQueryTest extends AbstractCompactionTest {
     pathList.add(
         new NonAlignedFullPath(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d1"),
+                COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d1"),
             new MeasurementSchema("s0", getDataType(0))));
     pathList.add(
         new NonAlignedFullPath(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d3"),
+                COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d3"),
             new MeasurementSchema("s1", getDataType(1))));
     pathList.add(
         new NonAlignedFullPath(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d5"),
+                COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d5"),
             new MeasurementSchema("s2", getDataType(2))));
 
     QueryDataSource queryDataSource =
@@ -108,11 +108,11 @@ public class TTLQueryTest extends AbstractCompactionTest {
 
     // set ttl
     DataNodeTTLCache.getInstance()
-        .setTTLForTree(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d1", 315360000000L);
+        .setTTLForTree(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d1", 315360000000L);
     DataNodeTTLCache.getInstance()
-        .setTTLForTree(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d3", 315360000000L);
+        .setTTLForTree(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d3", 315360000000L);
     DataNodeTTLCache.getInstance()
-        .setTTLForTree(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d5", 315360000000L);
+        .setTTLForTree(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d5", 315360000000L);
 
     queryDataSource =
         dataRegion.query(pathList, null, EnvironmentUtils.TEST_QUERY_CONTEXT, null, null);
@@ -130,18 +130,18 @@ public class TTLQueryTest extends AbstractCompactionTest {
     pathList.add(
         new NonAlignedFullPath(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d5"),
+                COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d5"),
             new MeasurementSchema("s1", getDataType(1))));
     pathList.add(
         new NonAlignedFullPath(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d5"),
+                COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d5"),
             new MeasurementSchema("s2", getDataType(2))));
     queryDataSource =
         dataRegion.query(
             pathList,
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d5"),
+                COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d5"),
             EnvironmentUtils.TEST_QUERY_CONTEXT,
             null,
             null);
@@ -153,30 +153,30 @@ public class TTLQueryTest extends AbstractCompactionTest {
     pathList.add(
         new NonAlignedFullPath(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d1"),
+                COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d1"),
             new MeasurementSchema("s0", getDataType(0))));
     pathList.add(
         new NonAlignedFullPath(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d3"),
+                COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d3"),
             new MeasurementSchema("s1", getDataType(1))));
     pathList.add(
         new NonAlignedFullPath(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d5"),
+                COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d5"),
             new MeasurementSchema("s2", getDataType(2))));
     pathList.add(
         new NonAlignedFullPath(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d0"),
+                COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d0"),
             new MeasurementSchema("s2", getDataType(2))));
 
     DataNodeTTLCache.getInstance()
-        .setTTLForTree(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d1", 1L);
+        .setTTLForTree(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d1", 1L);
     DataNodeTTLCache.getInstance()
-        .setTTLForTree(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d3", 1);
+        .setTTLForTree(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d3", 1);
     DataNodeTTLCache.getInstance()
-        .setTTLForTree(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d5", 1);
+        .setTTLForTree(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d5", 1);
     queryDataSource =
         dataRegion.query(pathList, null, EnvironmentUtils.TEST_QUERY_CONTEXT, null, null);
     Assert.assertEquals(10, queryDataSource.getSeqResources().size());

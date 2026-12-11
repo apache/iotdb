@@ -81,7 +81,7 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
     createFiles(2, 4, 5, 300, 700, 700, 50, 50, false, true);
     createFiles(3, 3, 4, 200, 20, 10020, 30, 30, false, false);
     createFiles(2, 1, 5, 100, 450, 20450, 0, 0, false, false);
-    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", SEQ_DIRS.getPath());
+    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", SEQ_DIRS.getPath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
 
@@ -101,7 +101,7 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
     performer.setSummary(new CompactionTaskSummary());
     performer.perform();
     compactionLogger.close();
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, false)
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, false)
         .doCompaction();
     // all source file should still exist
     for (TsFileResource resource : seqResources) {
@@ -144,7 +144,7 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
     createFiles(2, 4, 5, 300, 700, 700, 50, 50, false, true);
     createFiles(3, 3, 4, 200, 20, 10020, 30, 30, false, false);
     createFiles(2, 1, 5, 100, 450, 20450, 0, 0, false, false);
-    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", SEQ_DIRS.getPath());
+    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", SEQ_DIRS.getPath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
 
@@ -172,7 +172,7 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
       }
     }
     compactionLogger.close();
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, false)
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, false)
         .doCompaction();
     // all source file should still exist
     for (TsFileResource resource : seqResources) {
@@ -215,7 +215,7 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
     createFiles(2, 4, 5, 300, 700, 700, 50, 50, false, true);
     createFiles(3, 3, 4, 200, 20, 10020, 30, 30, false, false);
     createFiles(2, 1, 5, 100, 450, 20450, 0, 0, false, false);
-    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", SEQ_DIRS.getPath());
+    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", SEQ_DIRS.getPath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
 
@@ -235,8 +235,8 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
     performer.setSummary(new CompactionTaskSummary());
     performer.perform();
     compactionLogger.close();
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, false)
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, false)
         .doCompaction();
     // all source file should still exist
     for (TsFileResource resource : seqResources) {
@@ -279,7 +279,7 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
     createFiles(2, 4, 5, 300, 700, 700, 50, 50, false, true);
     createFiles(3, 3, 4, 200, 20, 10020, 30, 30, false, false);
     createFiles(2, 1, 5, 100, 450, 20450, 0, 0, false, false);
-    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", SEQ_DIRS.getPath());
+    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", SEQ_DIRS.getPath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
 
@@ -298,10 +298,10 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
         new ReadPointCompactionPerformer(seqResources, unseqResources, targetResources);
     performer.setSummary(new CompactionTaskSummary());
     performer.perform();
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     seqResources.get(0).getTsFile().delete();
     compactionLogger.close();
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, false)
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, false)
         .doCompaction();
     // all source file should not exist
     for (TsFileResource resource : seqResources) {
@@ -344,7 +344,7 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
     createFiles(2, 4, 5, 300, 700, 700, 50, 50, false, true);
     createFiles(3, 3, 4, 200, 20, 10020, 30, 30, false, false);
     createFiles(2, 1, 5, 100, 450, 20450, 0, 0, false, false);
-    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", SEQ_DIRS.getPath());
+    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", SEQ_DIRS.getPath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
 
@@ -363,12 +363,12 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
         new ReadPointCompactionPerformer(seqResources, unseqResources, targetResources);
     performer.setSummary(new CompactionTaskSummary());
     performer.perform();
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     compactionLogger.close();
     for (int i = 0; i < seqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s0",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s0",
           new Pair(i * 10L, i * 10L + 10));
       CompactionFileGeneratorUtils.generateMods(deleteMap, seqResources.get(i), true);
       CompactionFileGeneratorUtils.generateMods(deleteMap, seqResources.get(i), false);
@@ -376,7 +376,7 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
     for (int i = 0; i < unseqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s1",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s1",
           new Pair(i * 10L, i * 10L + 10));
       CompactionFileGeneratorUtils.generateMods(deleteMap, unseqResources.get(i), true);
       CompactionFileGeneratorUtils.generateMods(deleteMap, unseqResources.get(i), false);
@@ -384,7 +384,7 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
     CompactionUtils.combineModsInCrossCompaction(seqResources, unseqResources, targetResources);
     seqResources.get(0).remove();
 
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, false)
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, false)
         .doCompaction();
     // All source file should not exist. All compaction mods file and old mods file of each source
     // file should not exist
@@ -442,7 +442,7 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
     createFiles(2, 4, 5, 300, 700, 700, 50, 50, false, true);
     createFiles(3, 3, 4, 200, 20, 10020, 30, 30, false, false);
     createFiles(2, 1, 5, 100, 450, 20450, 0, 0, false, false);
-    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", SEQ_DIRS.getPath());
+    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", SEQ_DIRS.getPath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
 
@@ -462,11 +462,11 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
     performer.setSummary(new CompactionTaskSummary());
     performer.perform();
     compactionLogger.close();
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     for (int i = 0; i < seqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s0",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s0",
           new Pair(i * 10L, i * 10L + 10));
       CompactionFileGeneratorUtils.generateMods(deleteMap, seqResources.get(i), true);
       CompactionFileGeneratorUtils.generateMods(deleteMap, seqResources.get(i), false);
@@ -474,14 +474,14 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
     for (int i = 0; i < unseqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s1",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s1",
           new Pair(i * 10L, i * 10L + 10));
       CompactionFileGeneratorUtils.generateMods(deleteMap, unseqResources.get(i), true);
       CompactionFileGeneratorUtils.generateMods(deleteMap, unseqResources.get(i), false);
     }
     CompactionUtils.combineModsInCrossCompaction(seqResources, unseqResources, targetResources);
 
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, false)
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, false)
         .doCompaction();
     // all source file should still exist
     for (TsFileResource resource : seqResources) {
@@ -552,7 +552,7 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
     createFiles(2, 4, 5, 300, 700, 700, 50, 50, false, true);
     createFiles(3, 3, 4, 200, 20, 10020, 30, 30, false, false);
     createFiles(2, 1, 5, 100, 450, 20450, 0, 0, false, false);
-    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", SEQ_DIRS.getPath());
+    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", SEQ_DIRS.getPath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
 
@@ -583,7 +583,7 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
     for (int i = 0; i < seqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s0",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s0",
           new Pair(i * 10L, i * 10L + 10));
       CompactionFileGeneratorUtils.generateMods(deleteMap, seqResources.get(i), true);
       CompactionFileGeneratorUtils.generateMods(deleteMap, seqResources.get(i), false);
@@ -591,13 +591,13 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
     for (int i = 0; i < unseqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s1",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s1",
           new Pair(i * 10L, i * 10L + 10));
       CompactionFileGeneratorUtils.generateMods(deleteMap, unseqResources.get(i), true);
       CompactionFileGeneratorUtils.generateMods(deleteMap, unseqResources.get(i), false);
     }
 
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, false)
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, false)
         .doCompaction();
     // all source file should still exist
     for (TsFileResource resource : seqResources) {
@@ -667,7 +667,7 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
     createFiles(2, 4, 5, 300, 700, 700, 50, 50, false, true);
     createFiles(3, 3, 4, 200, 20, 10020, 30, 30, false, false);
     createFiles(2, 1, 5, 100, 450, 20450, 0, 0, false, false);
-    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", SEQ_DIRS.getPath());
+    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", SEQ_DIRS.getPath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
 
@@ -676,7 +676,7 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
       for (int measurement = 0; measurement < 4; measurement++) {
         Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
         deleteMap.put(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + device + PATH_SEPARATOR + "s" + measurement,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + device + PATH_SEPARATOR + "s" + measurement,
             new Pair(0L, 300L));
         CompactionFileGeneratorUtils.generateMods(deleteMap, seqResources.get(0), false);
         CompactionFileGeneratorUtils.generateMods(deleteMap, unseqResources.get(0), false);
@@ -699,13 +699,13 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
         new FastCompactionPerformer(seqResources, unseqResources, targetResources);
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     CompactionUtils.combineModsInCrossCompaction(seqResources, unseqResources, targetResources);
     compactionLogger.logFile(targetResources.get(0), STR_DELETED_TARGET_FILES);
     compactionLogger.close();
     seqResources.get(0).remove();
 
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, false)
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, false)
         .doCompaction();
 
     Assert.assertTrue(tsFileManager.isAllowCompaction());
@@ -744,7 +744,7 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
     createFiles(2, 4, 5, 300, 700, 700, 50, 50, false, true);
     createFiles(3, 3, 4, 200, 20, 10020, 30, 30, false, false);
     createFiles(2, 1, 5, 100, 450, 20450, 0, 0, false, false);
-    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", SEQ_DIRS.getPath());
+    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", SEQ_DIRS.getPath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
 
@@ -753,7 +753,7 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
       for (int measurement = 0; measurement < 4; measurement++) {
         Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
         deleteMap.put(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + device + PATH_SEPARATOR + "s" + measurement,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + device + PATH_SEPARATOR + "s" + measurement,
             new Pair(0L, 300L));
         CompactionFileGeneratorUtils.generateMods(deleteMap, seqResources.get(0), false);
         CompactionFileGeneratorUtils.generateMods(deleteMap, unseqResources.get(0), false);
@@ -776,20 +776,20 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
         new FastCompactionPerformer(seqResources, unseqResources, targetResources);
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     CompactionUtils.combineModsInCrossCompaction(seqResources, unseqResources, targetResources);
     compactionLogger.logFile(targetResources.get(0), CompactionLogger.STR_DELETED_TARGET_FILES);
     compactionLogger.close();
-    CompactionUtils.deleteTsFilesInDisk(seqResources, COMPACTION_TEST_SG);
-    CompactionUtils.deleteModificationForSourceFile(seqResources, COMPACTION_TEST_SG);
-    CompactionUtils.deleteTsFilesInDisk(unseqResources, COMPACTION_TEST_SG);
-    CompactionUtils.deleteModificationForSourceFile(unseqResources, COMPACTION_TEST_SG);
+    CompactionUtils.deleteTsFilesInDisk(seqResources, COMPACTION_TEST_DB);
+    CompactionUtils.deleteModificationForSourceFile(seqResources, COMPACTION_TEST_DB);
+    CompactionUtils.deleteTsFilesInDisk(unseqResources, COMPACTION_TEST_DB);
+    CompactionUtils.deleteModificationForSourceFile(unseqResources, COMPACTION_TEST_DB);
 
     if (targetResources.get(0).isDeleted()) {
       targetResources.get(0).remove();
     }
 
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, false)
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, false)
         .doCompaction();
 
     Assert.assertTrue(tsFileManager.isAllowCompaction());
@@ -829,7 +829,7 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
     createFiles(2, 4, 5, 300, 700, 700, 50, 50, false, true);
     createFiles(3, 3, 4, 200, 20, 10020, 30, 30, false, false);
     createFiles(2, 1, 5, 100, 450, 20450, 0, 0, false, false);
-    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", SEQ_DIRS.getPath());
+    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", SEQ_DIRS.getPath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
 
@@ -838,7 +838,7 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
       for (int measurement = 0; measurement < 4; measurement++) {
         Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
         deleteMap.put(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + device + PATH_SEPARATOR + "s" + measurement,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + device + PATH_SEPARATOR + "s" + measurement,
             new Pair(0L, 300L));
         seqResources.forEach(
             x -> {
@@ -875,10 +875,10 @@ public class RewriteCrossSpaceCompactionRecoverTest extends AbstractCompactionTe
         new FastCompactionPerformer(seqResources, unseqResources, targetResources);
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     CompactionUtils.combineModsInCrossCompaction(seqResources, unseqResources, targetResources);
 
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, false)
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, false)
         .doCompaction();
 
     Assert.assertTrue(tsFileManager.isAllowCompaction());

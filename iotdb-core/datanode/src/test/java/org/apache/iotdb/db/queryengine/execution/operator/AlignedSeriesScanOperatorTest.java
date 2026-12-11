@@ -77,7 +77,7 @@ import static org.junit.Assert.fail;
 
 public class AlignedSeriesScanOperatorTest {
 
-  private static final String SERIES_SCAN_OPERATOR_TEST_SG = "root.AlignedSeriesScanOperatorTest";
+  private static final String SERIES_SCAN_OPERATOR_TEST_DB = "root.AlignedSeriesScanOperatorTest";
   private static final List<IMeasurementSchema> measurementSchemas = new ArrayList<>();
 
   private static final List<TsFileResource> seqResources = new ArrayList<>();
@@ -88,7 +88,7 @@ public class AlignedSeriesScanOperatorTest {
   @BeforeClass
   public static void setUp() throws MetadataException, IOException, WriteProcessException {
     AlignedSeriesTestUtil.setUp(
-        measurementSchemas, seqResources, unSeqResources, SERIES_SCAN_OPERATOR_TEST_SG);
+        measurementSchemas, seqResources, unSeqResources, SERIES_SCAN_OPERATOR_TEST_DB);
   }
 
   @AfterClass
@@ -103,7 +103,7 @@ public class AlignedSeriesScanOperatorTest {
     try {
       AlignedFullPath alignedPath =
           new AlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_SG + ".device0"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_DB + ".device0"),
               measurementSchemas.stream()
                   .map(IMeasurementSchema::getMeasurementName)
                   .collect(Collectors.toList()),
@@ -186,7 +186,7 @@ public class AlignedSeriesScanOperatorTest {
     try {
       AlignedFullPath alignedPath1 =
           new AlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_SG + ".device0"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_DB + ".device0"),
               measurementSchemas.stream()
                   .map(IMeasurementSchema::getMeasurementName)
                   .collect(Collectors.toList()),
@@ -238,7 +238,7 @@ public class AlignedSeriesScanOperatorTest {
 
       AlignedFullPath alignedPath2 =
           new AlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_SG + ".device1"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_DB + ".device1"),
               measurementSchemas.stream()
                   .map(IMeasurementSchema::getMeasurementName)
                   .collect(Collectors.toList()),
@@ -270,7 +270,7 @@ public class AlignedSeriesScanOperatorTest {
 
       NonAlignedFullPath measurementPath3 =
           new NonAlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_SG + ".device2"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_DB + ".device2"),
               new MeasurementSchema("sensor0", TSDataType.BOOLEAN));
 
       SeriesScanOptions.Builder scanOptionsBuilder = new SeriesScanOptions.Builder();
@@ -289,7 +289,7 @@ public class AlignedSeriesScanOperatorTest {
 
       NonAlignedFullPath measurementPath4 =
           new NonAlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_SG + ".device2"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_DB + ".device2"),
               new MeasurementSchema("sensor1", TSDataType.INT32));
       SeriesScanOperator seriesScanOperator4 =
           new SeriesScanOperator(
@@ -305,7 +305,7 @@ public class AlignedSeriesScanOperatorTest {
 
       NonAlignedFullPath measurementPath5 =
           new NonAlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_SG + ".device2"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_DB + ".device2"),
               new MeasurementSchema("sensor2", TSDataType.INT64));
       SeriesScanOperator seriesScanOperator5 =
           new SeriesScanOperator(
@@ -321,7 +321,7 @@ public class AlignedSeriesScanOperatorTest {
 
       NonAlignedFullPath measurementPath6 =
           new NonAlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_SG + ".device2"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_DB + ".device2"),
               new MeasurementSchema("sensor3", TSDataType.FLOAT));
       SeriesScanOperator seriesScanOperator6 =
           new SeriesScanOperator(
@@ -337,7 +337,7 @@ public class AlignedSeriesScanOperatorTest {
 
       NonAlignedFullPath measurementPath7 =
           new NonAlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_SG + ".device2"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_DB + ".device2"),
               new MeasurementSchema("sensor4", TSDataType.DOUBLE));
       SeriesScanOperator seriesScanOperator7 =
           new SeriesScanOperator(
@@ -353,7 +353,7 @@ public class AlignedSeriesScanOperatorTest {
 
       NonAlignedFullPath measurementPath8 =
           new NonAlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_SG + ".device2"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_DB + ".device2"),
               new MeasurementSchema("sensor5", TSDataType.TEXT));
       SeriesScanOperator seriesScanOperator8 =
           new SeriesScanOperator(
@@ -496,7 +496,7 @@ public class AlignedSeriesScanOperatorTest {
     try {
       AlignedFullPath alignedPath1 =
           new AlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_SG + ".device0"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_DB + ".device0"),
               measurementSchemas.stream()
                   .map(IMeasurementSchema::getMeasurementName)
                   .collect(Collectors.toList()),
@@ -548,7 +548,7 @@ public class AlignedSeriesScanOperatorTest {
 
       AlignedFullPath alignedPath2 =
           new AlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_SG + ".device1"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_DB + ".device1"),
               measurementSchemas.stream()
                   .map(IMeasurementSchema::getMeasurementName)
                   .collect(Collectors.toList()),
@@ -580,7 +580,7 @@ public class AlignedSeriesScanOperatorTest {
 
       NonAlignedFullPath measurementPath3 =
           new NonAlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_SG + ".device2"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_DB + ".device2"),
               new MeasurementSchema("sensor0", TSDataType.BOOLEAN));
       SeriesScanOptions.Builder scanOptionsBuilder = new SeriesScanOptions.Builder();
       scanOptionsBuilder.withAllSensors(allSensors);
@@ -598,7 +598,7 @@ public class AlignedSeriesScanOperatorTest {
 
       NonAlignedFullPath measurementPath4 =
           new NonAlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_SG + ".device2"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_DB + ".device2"),
               new MeasurementSchema("sensor1", TSDataType.INT32));
       SeriesScanOperator seriesScanOperator4 =
           new SeriesScanOperator(
@@ -614,7 +614,7 @@ public class AlignedSeriesScanOperatorTest {
 
       NonAlignedFullPath measurementPath5 =
           new NonAlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_SG + ".device2"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_DB + ".device2"),
               new MeasurementSchema("sensor2", TSDataType.INT64));
       SeriesScanOperator seriesScanOperator5 =
           new SeriesScanOperator(
@@ -630,7 +630,7 @@ public class AlignedSeriesScanOperatorTest {
 
       NonAlignedFullPath measurementPath6 =
           new NonAlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_SG + ".device2"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_DB + ".device2"),
               new MeasurementSchema("sensor3", TSDataType.FLOAT));
       SeriesScanOperator seriesScanOperator6 =
           new SeriesScanOperator(
@@ -646,7 +646,7 @@ public class AlignedSeriesScanOperatorTest {
 
       NonAlignedFullPath measurementPath7 =
           new NonAlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_SG + ".device2"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_DB + ".device2"),
               new MeasurementSchema("sensor4", TSDataType.DOUBLE));
       SeriesScanOperator seriesScanOperator7 =
           new SeriesScanOperator(
@@ -662,7 +662,7 @@ public class AlignedSeriesScanOperatorTest {
 
       NonAlignedFullPath measurementPath8 =
           new NonAlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_SG + ".device2"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_DB + ".device2"),
               new MeasurementSchema("sensor5", TSDataType.TEXT));
       SeriesScanOperator seriesScanOperator8 =
           new SeriesScanOperator(

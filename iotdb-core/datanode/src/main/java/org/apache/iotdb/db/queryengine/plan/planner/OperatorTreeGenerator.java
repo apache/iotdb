@@ -2676,7 +2676,7 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
                 context.getNextOperatorId(),
                 node.getPlanNodeId(),
                 SchemaFetchMergeOperator.class.getSimpleName());
-    return new SchemaFetchMergeOperator(operatorContext, children, node.getStorageGroupList());
+    return new SchemaFetchMergeOperator(operatorContext, children, node.getDatabaseList());
   }
 
   @Override
