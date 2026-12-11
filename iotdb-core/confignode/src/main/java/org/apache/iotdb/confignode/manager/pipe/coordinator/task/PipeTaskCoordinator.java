@@ -32,6 +32,7 @@ import org.apache.iotdb.confignode.consensus.response.pipe.task.PipeTableResp;
 import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
 import org.apache.iotdb.confignode.i18n.ManagerMessages;
 import org.apache.iotdb.confignode.manager.ConfigManager;
+import org.apache.iotdb.confignode.manager.ProcedureManager;
 import org.apache.iotdb.confignode.manager.pipe.agent.PipeConfigNodeAgent;
 import org.apache.iotdb.confignode.persistence.pipe.PipeTaskInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterPipeReq;
@@ -56,6 +57,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class PipeTaskCoordinator {
@@ -133,6 +135,9 @@ public class PipeTaskCoordinator {
   }
 
   private TSStatus createDoubleLivingPipe(final TCreatePipeReq req) {
+    final long deadline =
+        System.nanoTime()
+            + TimeUnit.MILLISECONDS.toNanos(ProcedureManager.PIPE_PROCEDURE_WAIT_TIME_OUT);
     final PipeParameters sourceParameters = new PipeParameters(req.getExtractorAttributes());
     final TSStatus validationStatus = validateDoubleLivingPipeParameters(sourceParameters);
     if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != validationStatus.getCode()) {
@@ -165,7 +170,7 @@ public class PipeTaskCoordinator {
 
     TSStatus firstStatus = RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
     if (shouldCreateFirstPipe) {
-      firstStatus = configManager.getProcedureManager().createPipe(firstReq);
+      firstStatus = configManager.getProcedureManager().createPipe(firstReq, deadline);
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != firstStatus.getCode()) {
         return firstStatus;
       }
@@ -174,7 +179,8 @@ public class PipeTaskCoordinator {
       return firstStatus;
     }
 
-    final TSStatus secondStatus = configManager.getProcedureManager().createPipe(secondReq);
+    final TSStatus secondStatus =
+        configManager.getProcedureManager().createPipe(secondReq, deadline);
     if (TSStatusCode.SUCCESS_STATUS.getStatusCode() == secondStatus.getCode()) {
       return combinePipeOperationSuccessStatuses(firstStatus, secondStatus);
     }

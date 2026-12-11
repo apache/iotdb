@@ -203,6 +203,7 @@ import javax.annotation.Nullable;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -231,7 +232,7 @@ public class ProcedureManager {
 
   public static final long PROCEDURE_WAIT_TIME_OUT = COMMON_CONFIG.getDnConnectionTimeoutInMS();
   // Leave time for the DataNode to receive the timeout status before its ConfigNode RPC times out.
-  private static final long PIPE_PROCEDURE_WAIT_TIME_OUT = PROCEDURE_WAIT_TIME_OUT * 2 / 3;
+  public static final long PIPE_PROCEDURE_WAIT_TIME_OUT = PROCEDURE_WAIT_TIME_OUT * 2 / 3;
   public static final int PROCEDURE_WAIT_RETRY_TIMEOUT = 10;
   private static final String PROCEDURE_TIMEOUT_MESSAGE =
       ManagerMessages
@@ -1816,6 +1817,15 @@ public class ProcedureManager {
     }
   }
 
+  public TSStatus createPipe(TCreatePipeReq req, long deadline) {
+    try {
+      final CreatePipeProcedureV2 procedure = new CreatePipeProcedureV2(req);
+      return submitPipeOperationAndWait(procedure, deadline);
+    } catch (final Exception e) {
+      return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode()).setMessage(e.getMessage());
+    }
+  }
+
   public TSStatus alterPipe(final TAlterPipeReq req) {
     try {
       final AlterPipeProcedureV2 procedure = new AlterPipeProcedureV2(req);
@@ -1917,6 +1927,12 @@ public class ProcedureManager {
       throws InterruptedException {
     final long deadline =
         System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(PIPE_PROCEDURE_WAIT_TIME_OUT);
+    return submitPipeOperationAndWait(procedure, deadline);
+  }
+
+  private TSStatus submitPipeOperationAndWait(
+      final AbstractOperatePipeProcedureV2 procedure, final long deadline)
+      throws InterruptedException {
     final long remainingUntilDeadline = deadline - System.nanoTime();
     if (remainingUntilDeadline <= 0
         || !pipeSubmissionLock.tryLock(remainingUntilDeadline, TimeUnit.NANOSECONDS)) {
@@ -1967,7 +1983,9 @@ public class ProcedureManager {
     if (procedure.isSuccess()) {
       return procedure.getResult() == null
           ? StatusUtils.OK
-          : RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS, Arrays.toString(procedure.getResult()));
+          : RpcUtils.getStatus(
+              TSStatusCode.SUCCESS_STATUS,
+              new String(procedure.getResult(), StandardCharsets.UTF_8));
     }
     if (procedure.isPipeMetaPersisted()) {
       return RpcUtils.getStatus(

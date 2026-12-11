@@ -53,12 +53,10 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -111,10 +109,8 @@ public class IoTDBPipeOperationDiagnosticsIT {
     createPipe(PIPE_NAME);
     createPipe(QUEUED_PIPE_NAME);
     Assert.assertEquals(
-        Arrays.toString(
-            ProcedureMessages
-                .MESSAGE_TRY_TO_START_A_RUNNING_PIPE_OR_STOP_A_STOPPED_PIPE_DO_NOTHING_EB6A38D3
-                .getBytes(StandardCharsets.UTF_8)),
+        ProcedureMessages
+            .MESSAGE_TRY_TO_START_A_RUNNING_PIPE_OR_STOP_A_STOPPED_PIPE_DO_NOTHING_EB6A38D3,
         executePipeStatement("START PIPE " + PIPE_NAME));
 
     unavailableDataNode.stopForcibly();
