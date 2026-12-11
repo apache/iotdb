@@ -652,12 +652,12 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
                   reader.binaryValueBytes(),
                   reader.pageRowCount(),
                   reader.remainingRows());
-          tablet =
-              new Tablet(currentDeviceString, currentMeasurements, rowCountAndMemorySize.getLeft());
           if (allocatedMemoryBlockForTablet.getMemoryUsageInBytes()
               < rowCountAndMemorySize.getRight()) {
             allocatedMemoryBlockForTablet.forceResize(rowCountAndMemorySize.getRight());
           }
+          tablet =
+              new Tablet(currentDeviceString, currentMeasurements, rowCountAndMemorySize.getLeft());
           tabletMemoryReserved = true;
           pendingTabletAfterMemoryPressure = tablet;
           isFirstRow = false;
@@ -855,7 +855,10 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
   private void moveToNextChunkReader()
       throws IOException, IllegalStateException, IllegalPathException {
-    if (scanEndOffset != Long.MAX_VALUE && tsFileSequenceReader.position() >= scanEndOffset) {
+    if (scanEndOffset != Long.MAX_VALUE
+        && tsFileSequenceReader.position() >= scanEndOffset
+        && cachedAlignedValueChunk == null
+        && pendingAlignedChunkGroups.isEmpty()) {
       releaseReader();
       reader = null;
       return;
@@ -1064,6 +1067,11 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     final long nextMarkerOffset = tsFileSequenceReader.position() + chunkHeader.getDataSize();
 
     if (Objects.isNull(currentDevice)) {
+      tsFileSequenceReader.position(nextMarkerOffset);
+      return true;
+    }
+
+    if (allowedMeasurements != null && !allowedMeasurements.containsKey(currentDevice)) {
       tsFileSequenceReader.position(nextMarkerOffset);
       return true;
     }
