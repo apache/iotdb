@@ -58,6 +58,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 
 import static org.apache.iotdb.db.storageengine.rescon.memory.PrimitiveArrayManager.ARRAY_SIZE;
+import static org.apache.iotdb.db.utils.MemUtils.getBinarySize;
 import static org.apache.iotdb.db.utils.ModificationUtils.isPointDeleted;
 import static org.apache.tsfile.utils.RamUsageEstimator.NUM_BYTES_ARRAY_HEADER;
 import static org.apache.tsfile.utils.RamUsageEstimator.NUM_BYTES_OBJECT_REF;
@@ -574,8 +575,6 @@ public abstract class TVList implements WALEntryValue {
    */
   public synchronized int delete(long lowerBound, long upperBound) {
     int deletedNumber = 0;
-    long maxTime = Long.MIN_VALUE;
-    long minTime = Long.MAX_VALUE;
     for (int i = 0; i < rowCount; i++) {
       long time = getTime(i);
       if (time >= lowerBound && time <= upperBound) {
@@ -586,13 +585,38 @@ public abstract class TVList implements WALEntryValue {
           markNullValue(arrayIndex, elementIndex);
           deletedNumber++;
         }
-      } else {
-        maxTime = Math.max(time, maxTime);
-        minTime = Math.min(time, minTime);
       }
     }
     return deletedNumber;
   }
+
+  public synchronized DeleteResult deleteWithMemSizeDelta(long lowerBound, long upperBound) {
+    int deletedNumber = 0;
+    long reclaimedMemSize = 0;
+    TSDataType dataType = getDataType();
+    for (int i = 0; i < rowCount; i++) {
+      long time = getTime(i);
+      if (time >= lowerBound && time <= upperBound) {
+        int originRowIndex = getValueIndex(i);
+        if (!isNullValue(originRowIndex)) {
+          reclaimedMemSize += dataType.getDataTypeSize();
+          if (dataType.isBinary()) {
+            Binary value = getBinary(i);
+            if (value != null) {
+              reclaimedMemSize += getBinarySize(value);
+            }
+          }
+          int arrayIndex = originRowIndex / ARRAY_SIZE;
+          int elementIndex = originRowIndex % ARRAY_SIZE;
+          markNullValue(arrayIndex, elementIndex);
+          deletedNumber++;
+        }
+      }
+    }
+    return new DeleteResult(deletedNumber, reclaimedMemSize);
+  }
+
+  public record DeleteResult(int deletedPoints, long reclaimedMemSize) {}
 
   // common clone for both TVList and AlignedTVList
   protected void cloneAs(TVList cloneList) {

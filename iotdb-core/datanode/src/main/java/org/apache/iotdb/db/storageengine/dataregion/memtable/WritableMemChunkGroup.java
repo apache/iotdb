@@ -25,9 +25,12 @@ import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertNode;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 import org.apache.iotdb.db.storageengine.dataregion.wal.buffer.IWALByteBufferView;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALWriteUtils;
+import org.apache.iotdb.db.utils.MemUtils;
 
 import org.apache.tsfile.encrypt.EncryptParameter;
 import org.apache.tsfile.encrypt.EncryptUtils;
+import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
@@ -45,6 +48,9 @@ import java.util.Set;
 public class WritableMemChunkGroup implements IWritableMemChunkGroup {
 
   private Map<String, IWritableMemChunk> memChunkMap;
+  // Cached byte estimates by measurement, used to remove whole chunks without rescanning them.
+  private final Map<String, Long> memSizeByMeasurement = new HashMap<>();
+  private long memSize;
   private EncryptParameter encryptParameter;
 
   public WritableMemChunkGroup() {
@@ -78,6 +84,22 @@ public class WritableMemChunkGroup implements IWritableMemChunkGroup {
           schemaList.get(i).getType(),
           start,
           end);
+      long memSizeDelta = 0;
+      TSDataType dataType = schemaList.get(i).getType();
+      BitMap bitMap = bitMaps == null ? null : bitMaps[i];
+      // TVList compacts bitmap-marked rows, so account only the input positions it retains.
+      for (int rowIndex = start; rowIndex < end; rowIndex++) {
+        if (bitMap == null || !bitMap.isMarked(rowIndex)) {
+          memSizeDelta += Long.BYTES + dataType.getDataTypeSize();
+          if (dataType.isBinary()) {
+            Binary value = ((Binary[]) columns[i])[rowIndex];
+            if (value != null) {
+              memSizeDelta += MemUtils.getBinarySize(value);
+            }
+          }
+        }
+      }
+      addMemSize(schemaList.get(i).getMeasurementName(), memSizeDelta);
     }
   }
 
@@ -91,6 +113,8 @@ public class WritableMemChunkGroup implements IWritableMemChunkGroup {
     for (IWritableMemChunk memChunk : memChunkMap.values()) {
       memChunk.release();
     }
+    memSize = 0;
+    memSizeByMeasurement.clear();
   }
 
   @Override
@@ -108,6 +132,32 @@ public class WritableMemChunkGroup implements IWritableMemChunkGroup {
   }
 
   @Override
+  public long getMemSize() {
+    return memSize;
+  }
+
+  @Override
+  public long calculateActualMemSizeFromTVLists() {
+    long actualMemSize = 0;
+    for (IWritableMemChunk memChunk : memChunkMap.values()) {
+      actualMemSize += memChunk.calculateActualMemSizeFromTVLists();
+    }
+    return actualMemSize;
+  }
+
+  @Override
+  public long recalculateMemSizeFromTVLists() {
+    memSize = 0;
+    memSizeByMeasurement.clear();
+    for (Map.Entry<String, IWritableMemChunk> entry : memChunkMap.entrySet()) {
+      long chunkMemSize = entry.getValue().calculateActualMemSizeFromTVLists();
+      memSizeByMeasurement.put(entry.getKey(), chunkMemSize);
+      memSize += chunkMemSize;
+    }
+    return memSize;
+  }
+
+  @Override
   public boolean contains(String measurement) {
     return memChunkMap.containsKey(measurement);
   }
@@ -120,7 +170,15 @@ public class WritableMemChunkGroup implements IWritableMemChunkGroup {
       }
       IWritableMemChunk memChunk = createMemChunkIfNotExistAndGet(schemaList.get(i));
       memChunk.writeNonAlignedPoint(insertTime, objectValue[i]);
+      addMemSize(
+          schemaList.get(i).getMeasurementName(),
+          MemUtils.getRecordSize(schemaList.get(i).getType(), objectValue[i], true));
     }
+  }
+
+  private void addMemSize(String measurement, long memSizeDelta) {
+    memSize += memSizeDelta;
+    memSizeByMeasurement.merge(measurement, memSizeDelta, Long::sum);
   }
 
   @Override
@@ -146,14 +204,25 @@ public class WritableMemChunkGroup implements IWritableMemChunkGroup {
       }
 
       IWritableMemChunk chunk = entry.getValue();
+      long chunkMemSize = memSizeByMeasurement.getOrDefault(entry.getKey(), 0L);
       if (modEntry.getStartTime() == Long.MIN_VALUE && modEntry.getEndTime() == Long.MAX_VALUE) {
         iter.remove();
         deletedPointsNumber += chunk.count(ignoreAllNullRows);
         chunk.release();
+        memSize -= chunkMemSize;
+        memSizeByMeasurement.remove(entry.getKey());
       } else {
-        deletedPointsNumber += chunk.delete(modEntry.getStartTime(), modEntry.getEndTime());
+        IWritableMemChunk.DeletionResult deletionResult =
+            chunk.deleteWithMemSizeDelta(modEntry.getStartTime(), modEntry.getEndTime());
+        deletedPointsNumber += deletionResult.deletedPoints();
         if (chunk.count(ignoreAllNullRows) == 0) {
           iter.remove();
+          memSize -= chunkMemSize;
+          memSizeByMeasurement.remove(entry.getKey());
+        } else {
+          memSize -= deletionResult.reclaimedMemSize();
+          memSizeByMeasurement.put(
+              entry.getKey(), chunkMemSize - deletionResult.reclaimedMemSize());
         }
       }
     }
@@ -219,6 +288,7 @@ public class WritableMemChunkGroup implements IWritableMemChunkGroup {
       IWritableMemChunk memChunk = WritableMemChunk.deserialize(stream);
       memChunkGroup.memChunkMap.put(measurement, memChunk);
     }
+    memChunkGroup.recalculateMemSizeFromTVLists();
     return memChunkGroup;
   }
 
@@ -246,6 +316,7 @@ public class WritableMemChunkGroup implements IWritableMemChunkGroup {
       IWritableMemChunk memChunk = WritableMemChunk.deserializeSingleTVListMemChunks(stream);
       memChunkGroup.memChunkMap.put(measurement, memChunk);
     }
+    memChunkGroup.recalculateMemSizeFromTVLists();
     return memChunkGroup;
   }
 }

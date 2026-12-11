@@ -46,9 +46,92 @@ public interface IWritableMemChunkGroup extends WALEntryValue {
       int end,
       TSStatus[] results);
 
+  default void writeTablet(
+      long[] times,
+      Object[] columns,
+      BitMap[] bitMaps,
+      List<IMeasurementSchema> schemaList,
+      int start,
+      int end,
+      TSStatus[] results,
+      MemSizeWriteResult writeResult) {
+    writeTablet(times, columns, bitMaps, schemaList, start, end, results);
+  }
+
   void release();
 
   long count(boolean ignoreAllNullRows);
+
+  /** Return the cached TVList-based data-size estimate, in bytes. */
+  long getMemSize();
+
+  /** Calculate the data-size estimate represented by the current TVList values. */
+  long calculateActualMemSizeFromTVLists();
+
+  /**
+   * Recalculate and cache the data-size estimate after WAL recovery or snapshot deserialization.
+   */
+  long recalculateMemSizeFromTVLists();
+
+  /**
+   * A mutable accumulator shared through all layers of one aligned Tablet write. Device-split
+   * writes add their reclamation and memory deltas to the caller-owned instance.
+   *
+   * @param reclaimedPhysicalTextPayloadBytes Binary payload bytes physically released from TVList
+   *     arrays
+   * @param reclaimedMemSizeTextPayloadBytes the subset of released payload bytes previously charged
+   *     to memSize
+   * @param chunkGroupMemSizeDelta cached TVList-based data-size change, including Binary payload
+   *     bytes
+   * @param memTableMemSizeDelta MemTable write-accounting change, excluding Binary payload bytes
+   */
+  final class MemSizeWriteResult {
+    private int pointsInserted;
+    private long reclaimedPhysicalTextPayloadBytes;
+    private long reclaimedMemSizeTextPayloadBytes;
+    private long chunkGroupMemSizeDelta;
+    private long memTableMemSizeDelta;
+
+    public int pointsInserted() {
+      return pointsInserted;
+    }
+
+    void setPointsInserted(int pointsInserted) {
+      this.pointsInserted = pointsInserted;
+    }
+
+    public long reclaimedPhysicalTextPayloadBytes() {
+      return reclaimedPhysicalTextPayloadBytes;
+    }
+
+    void addReclaimedPhysicalTextPayloadBytes(long reclaimedBytes) {
+      reclaimedPhysicalTextPayloadBytes += reclaimedBytes;
+    }
+
+    public long reclaimedMemSizeTextPayloadBytes() {
+      return reclaimedMemSizeTextPayloadBytes;
+    }
+
+    void addReclaimedMemSizeTextPayloadBytes(long reclaimedBytes) {
+      reclaimedMemSizeTextPayloadBytes += reclaimedBytes;
+    }
+
+    public long chunkGroupMemSizeDelta() {
+      return chunkGroupMemSizeDelta;
+    }
+
+    void addChunkGroupMemSizeDelta(long memSizeDelta) {
+      chunkGroupMemSizeDelta += memSizeDelta;
+    }
+
+    public long memTableMemSizeDelta() {
+      return memTableMemSizeDelta;
+    }
+
+    void addMemTableMemSizeDelta(long memSizeDelta) {
+      memTableMemSizeDelta += memSizeDelta;
+    }
+  }
 
   boolean contains(String measurement);
 
