@@ -501,11 +501,14 @@ public class ActiveLoadTsFileLoader {
       return;
     }
 
-    if (!enforceFailureDirectoryMaxSize(
-        failDirectory, targetDirectory, this::invalidateFailedFileIndexForGroup)) {
-      return;
-    }
+    enforceFailureDirectoryMaxSizeBeforeSourceCleanup(failDirectory, targetDirectory);
     deletePublishedSourceFiles(filePath, tsFile, sourceFiles, targetDirectory);
+  }
+
+  boolean enforceFailureDirectoryMaxSizeBeforeSourceCleanup(
+      final File failDirectory, final File newestGroup) {
+    return enforceFailureDirectoryMaxSize(
+        failDirectory, newestGroup, this::invalidateFailedFileIndexForGroup);
   }
 
   public static boolean enforceFailureDirectoryMaxSize(

@@ -223,6 +223,36 @@ public class ActiveLoadTsFileLoaderTest {
   }
 
   @Test
+  public void testPruningFailureStillDeletesPublishedSourceFiles() throws Exception {
+    final ActiveLoadTsFileLoader loader =
+        new ActiveLoadTsFileLoader() {
+          @Override
+          boolean enforceFailureDirectoryMaxSizeBeforeSourceCleanup(
+              final File failDirectory, final File newestGroup) {
+            return false;
+          }
+        };
+    invokeInitFailDirIfNecessary(loader);
+
+    final File tsFile = createTsFileWithCompanionFiles("pruning-failed.tsfile");
+    invokeHandleLoadFailure(
+        loader,
+        new ActiveLoadPendingQueue.ActiveLoadEntry(
+            tsFile.getAbsolutePath(), tempDir.getAbsolutePath(), false, null),
+        new TSStatus(TSStatusCode.LOAD_FILE_ERROR.getStatusCode()).setMessage("permanent error"));
+
+    Assert.assertFalse(tsFile.exists());
+    Assert.assertFalse(
+        new File(tsFile.getAbsolutePath() + TsFileResource.RESOURCE_SUFFIX).exists());
+    Assert.assertFalse(new File(tsFile.getAbsolutePath() + ModificationFile.FILE_SUFFIX).exists());
+    final File[] failedGroups =
+        new File(config.getLoadActiveListeningFailDir()).listFiles(File::isDirectory);
+    Assert.assertNotNull(failedGroups);
+    Assert.assertEquals(1, failedGroups.length);
+    Assert.assertTrue(new File(failedGroups[0], tsFile.getName()).exists());
+  }
+
+  @Test
   public void testFailureDirectoryMaxSizeIsEnforcedDuringInitialization() throws Exception {
     final ActiveLoadTsFileLoader loader = new ActiveLoadTsFileLoader();
     final File failDir = new File(config.getLoadActiveListeningFailDir());
