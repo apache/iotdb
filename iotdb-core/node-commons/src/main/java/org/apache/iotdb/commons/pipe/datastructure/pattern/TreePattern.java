@@ -1002,6 +1002,16 @@ public abstract class TreePattern {
         return false;
       }
 
+      if (PathPatternUtil.hasWildcard(pNode)) {
+        for (final Map.Entry<String, TrieNode> childEntry : node.children.entrySet()) {
+          if (PathPatternUtil.isNodeMatch(pNode, childEntry.getKey())
+              && checkOverlap(childEntry.getValue(), pathNodes, index + 1)) {
+            return true;
+          }
+        }
+        return node.wildcardNode != null && checkOverlap(node.wildcardNode, pathNodes, index + 1);
+      }
+
       // 5. Case: Query Node is specific (e.g., "d1")
       // 5a. Check exact match in Trie
       final TrieNode exactChild = node.children.get(pNode);
