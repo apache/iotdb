@@ -28,6 +28,8 @@ public final class ConfigMessages {
       "expected a non-negative number";
   public static final String EXCEPTION_EXPECTED_A_POSITIVE_NUMBER_74E1B6E0 =
       "expected a positive number";
+  public static final String EXCEPTION_EXPECTED_A_NON_ZERO_NUMBER_B1547C7F =
+      "expected a non-zero number";
   public static final String EXCEPTION_EXPECTED_1_UNLIMITED_OR_A_VALUE_SATISFYING_THIS_CONSTRAINT_ARG_93049C28 =
       "expected -1 (unlimited) or a value satisfying this constraint: %s";
   public static final String EXCEPTION_EXPECTED_A_NUMBER_IN_ARG_55110FC5 =

@@ -149,6 +149,12 @@ public final class ConfigValidation {
         ConfigMessages.EXCEPTION_EXPECTED_A_POSITIVE_NUMBER_74E1B6E0);
   }
 
+  public static <T extends Number> Rule<T> nonZero() {
+    return matches(
+        value -> value.doubleValue() != 0,
+        ConfigMessages.EXCEPTION_EXPECTED_A_NON_ZERO_NUMBER_B1547C7F);
+  }
+
   public static <T extends Number> Rule<T> withUnlimited(final Rule<? super T> rule) {
     return value -> {
       if (value.doubleValue() == -1) {

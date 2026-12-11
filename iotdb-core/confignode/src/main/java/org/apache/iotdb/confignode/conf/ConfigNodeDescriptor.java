@@ -64,6 +64,7 @@ import static org.apache.iotdb.commons.conf.ConfigValidation.databaseAlias;
 import static org.apache.iotdb.commons.conf.ConfigValidation.directory;
 import static org.apache.iotdb.commons.conf.ConfigValidation.enumType;
 import static org.apache.iotdb.commons.conf.ConfigValidation.nonNegative;
+import static org.apache.iotdb.commons.conf.ConfigValidation.nonZero;
 import static org.apache.iotdb.commons.conf.ConfigValidation.oneOf;
 import static org.apache.iotdb.commons.conf.ConfigValidation.positive;
 import static org.apache.iotdb.commons.conf.ConfigValidation.startupCritical;
@@ -205,7 +206,7 @@ public class ConfigNodeDescriptor {
     }
 
     conf.setSeriesSlotNum(
-        database(properties, "series_slot_num", conf.getSeriesSlotNum(), INT, positive()));
+        database(properties, "series_slot_num", conf.getSeriesSlotNum(), INT, nonZero()));
 
     conf.setSeriesPartitionExecutorClass(
         properties.getProperty(

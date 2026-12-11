@@ -28,6 +28,8 @@ public final class ConfigMessages {
       "需要非负数";
   public static final String EXCEPTION_EXPECTED_A_POSITIVE_NUMBER_74E1B6E0 =
       "需要正数";
+  public static final String EXCEPTION_EXPECTED_A_NON_ZERO_NUMBER_B1547C7F =
+      "需要非零数";
   public static final String EXCEPTION_EXPECTED_1_UNLIMITED_OR_A_VALUE_SATISFYING_THIS_CONSTRAINT_ARG_93049C28 =
       "需要 -1（不限制）或满足以下约束的值：%s";
   public static final String EXCEPTION_EXPECTED_A_NUMBER_IN_ARG_55110FC5 =

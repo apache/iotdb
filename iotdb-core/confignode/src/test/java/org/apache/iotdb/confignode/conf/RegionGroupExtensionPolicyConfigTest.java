@@ -142,6 +142,15 @@ public class RegionGroupExtensionPolicyConfigTest {
     assertEquals(1, decimalConfig.getDataRegionPerDataNode());
   }
 
+  @Test
+  public void testSeriesSlotNumRetainsNegativeLegacyValueAndRejectsZero() throws Exception {
+    final ConfigNodeConfig negativeConfig = createDescriptor("series_slot_num=-2\n").getConf();
+    assertEquals(-2, negativeConfig.getSeriesSlotNum());
+
+    final ConfigNodeConfig zeroConfig = createDescriptor("series_slot_num=0\n").getConf();
+    assertEquals(new ConfigNodeConfig().getSeriesSlotNum(), zeroConfig.getSeriesSlotNum());
+  }
+
   private ConfigNodeDescriptor createDescriptor(final String additionalProperties)
       throws Exception {
     String originalConf = System.getProperty(ConfigNodeConstant.CONFIGNODE_CONF);
