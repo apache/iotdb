@@ -43,6 +43,9 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import java.util.Collections;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class DataNodeQueryContextTest {
 
@@ -147,6 +150,142 @@ public class DataNodeQueryContextTest {
           Collections.singletonList(TEST_MEASUREMENT),
           Collections.singletonList(value));
       Assert.assertEquals(value, cache.getLastEntry(TEST_DATABASE, device, TEST_MEASUREMENT));
+    } finally {
+      cache.invalidateAll();
+      DataNodeTableCache.getInstance().invalid(TEST_DATABASE);
+    }
+  }
+
+  @Test
+  public void testSiblingMissAfterCacheHitNeverTouchesTheCache() {
+    MetadataLeaseManager.getInstance().recoveryLeaseForTest(true);
+    final TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
+    registerTable();
+    final IDeviceID device = new StringArrayDeviceID(TEST_TABLE, "d3");
+    final QualifiedObjectName tableName = new QualifiedObjectName(TEST_DATABASE, TEST_TABLE);
+    final DeviceEntry deviceEntry = new NonAlignedDeviceEntry(device, new Binary[0]);
+    final TimeValuePair cachedValue = new TimeValuePair(10L, new TsPrimitiveType.TsInt(1));
+
+    try {
+      // A previous attempt has put back the complete last value of the device.
+      cache.declareLastCache(TEST_DATABASE, device, new String[] {TEST_MEASUREMENT}, true);
+      cache.putBackLastCache(
+          TEST_DATABASE,
+          device,
+          new String[] {TEST_MEASUREMENT},
+          null,
+          new TimeValuePair[] {cachedValue},
+          true);
+
+      final DataNodeQueryContext context = new DataNodeQueryContext();
+      final AtomicBoolean declarationRan = new AtomicBoolean();
+      // The first fragment instance hits the cache and fixes this attempt in CACHE_HIT mode.
+      final Optional<TimeValuePair> hit =
+          context.accessDeviceLastCache(
+              tableName,
+              deviceEntry,
+              2,
+              () ->
+                  Optional.ofNullable(cache.getLastEntry(TEST_DATABASE, device, TEST_MEASUREMENT)),
+              () -> declarationRan.set(true));
+      Assert.assertTrue(hit.isPresent());
+      Assert.assertEquals(cachedValue, hit.get());
+      Assert.assertFalse(declarationRan.get());
+
+      // The entry is evicted before a sibling instance reaches the device.
+      cache.invalidateLastCache(TEST_DATABASE, device);
+      Assert.assertNull(cache.getLastEntry(TEST_DATABASE, device, TEST_MEASUREMENT));
+
+      // The sibling misses, so it only scans: no registration, no declaration, no cache write.
+      final Optional<TimeValuePair> siblingMiss =
+          context.accessDeviceLastCache(
+              tableName,
+              deviceEntry,
+              2,
+              () ->
+                  Optional.ofNullable(cache.getLastEntry(TEST_DATABASE, device, TEST_MEASUREMENT)),
+              () -> declarationRan.set(true));
+      Assert.assertFalse(siblingMiss.isPresent());
+      Assert.assertFalse(declarationRan.get());
+      Assert.assertNull(context.getDeviceInfo(tableName, deviceEntry));
+      Assert.assertNull(cache.getLastEntry(TEST_DATABASE, device, TEST_MEASUREMENT));
+
+      // The scan result of the sibling neither merges nor writes the cache back.
+      context.mergeScannedValuesAndDecreaseScanCount(
+          tableName,
+          deviceEntry,
+          Collections.singletonList(TEST_MEASUREMENT),
+          Collections.singletonList(cachedValue));
+      Assert.assertNull(cache.getLastEntry(TEST_DATABASE, device, TEST_MEASUREMENT));
+    } finally {
+      cache.invalidateAll();
+      DataNodeTableCache.getInstance().invalid(TEST_DATABASE);
+    }
+  }
+
+  @Test
+  public void testFirstMissRegistersScanAndSiblingsSkipLookup() {
+    MetadataLeaseManager.getInstance().recoveryLeaseForTest(true);
+    final TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
+    registerTable();
+    final IDeviceID device = new StringArrayDeviceID(TEST_TABLE, "d4");
+    final QualifiedObjectName tableName = new QualifiedObjectName(TEST_DATABASE, TEST_TABLE);
+    final DeviceEntry deviceEntry = new NonAlignedDeviceEntry(device, new Binary[0]);
+    final TimeValuePair firstRegionValue = new TimeValuePair(10L, new TsPrimitiveType.TsInt(1));
+    final TimeValuePair secondRegionValue = new TimeValuePair(20L, new TsPrimitiveType.TsInt(2));
+
+    try {
+      final DataNodeQueryContext context = new DataNodeQueryContext();
+      final AtomicInteger declarationCount = new AtomicInteger();
+      final Runnable registerAndDeclare =
+          () -> {
+            declarationCount.incrementAndGet();
+            cache.declareLastCache(TEST_DATABASE, device, new String[] {TEST_MEASUREMENT}, true);
+          };
+
+      // The first fragment instance misses: it registers the device for scanning and declares the
+      // placeholder of this attempt.
+      final Optional<TimeValuePair> first =
+          context.accessDeviceLastCache(
+              tableName,
+              deviceEntry,
+              2,
+              () ->
+                  Optional.ofNullable(cache.getLastEntry(TEST_DATABASE, device, TEST_MEASUREMENT)),
+              registerAndDeclare);
+      Assert.assertFalse(first.isPresent());
+      Assert.assertEquals(1, declarationCount.get());
+      Assert.assertEquals(2, context.getDeviceInfo(tableName, deviceEntry).left.intValue());
+
+      // A sibling instance of the scanning device skips the cache lookup.
+      final Optional<TimeValuePair> sibling =
+          context.accessDeviceLastCache(
+              tableName,
+              deviceEntry,
+              2,
+              () -> {
+                Assert.fail("the cache lookup must be skipped once a sibling is scanning");
+                return Optional.empty();
+              },
+              registerAndDeclare);
+      Assert.assertFalse(sibling.isPresent());
+      Assert.assertEquals(1, declarationCount.get());
+
+      // Only the complete merge of all the regions is put back.
+      context.mergeScannedValuesAndDecreaseScanCount(
+          tableName,
+          deviceEntry,
+          Collections.singletonList(TEST_MEASUREMENT),
+          Collections.singletonList(firstRegionValue));
+      Assert.assertNull(cache.getLastEntry(TEST_DATABASE, device, TEST_MEASUREMENT));
+
+      context.mergeScannedValuesAndDecreaseScanCount(
+          tableName,
+          deviceEntry,
+          Collections.singletonList(TEST_MEASUREMENT),
+          Collections.singletonList(secondRegionValue));
+      Assert.assertEquals(
+          secondRegionValue, cache.getLastEntry(TEST_DATABASE, device, TEST_MEASUREMENT));
     } finally {
       cache.invalidateAll();
       DataNodeTableCache.getInstance().invalid(TEST_DATABASE);

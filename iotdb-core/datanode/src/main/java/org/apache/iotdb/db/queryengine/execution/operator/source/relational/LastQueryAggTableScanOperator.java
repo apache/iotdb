@@ -708,6 +708,9 @@ public class LastQueryAggTableScanOperator extends AbstractAggTableScanOperator 
         return;
       }
 
+      // A device already served from the cache by a sibling fragment instance is not registered
+      // for scanning, and mergeScannedValuesAndDecreaseScanCount ignores it, so the scan below
+      // only answers the query and never writes the cache back.
       dataNodeQueryContext.mergeScannedValuesAndDecreaseScanCount(
           tableCompleteName, currentDeviceEntry, updateMeasurementList, updateTimeValuePairList);
     }

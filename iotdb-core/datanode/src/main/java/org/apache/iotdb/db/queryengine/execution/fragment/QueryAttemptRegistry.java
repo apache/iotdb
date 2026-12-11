@@ -41,7 +41,6 @@ import java.util.concurrent.DelayQueue;
 import java.util.concurrent.Delayed;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 
 /**
@@ -165,7 +164,6 @@ class QueryAttemptRegistry {
       return;
     }
     List<Registration> toCancel = new ArrayList<>();
-    AtomicReference<DataNodeQueryContext> retiredContext = new AtomicReference<>();
     attempts.compute(
         key,
         (ignored, existing) -> {
@@ -180,16 +178,14 @@ class QueryAttemptRegistry {
           }
           entry.closed = true;
           entry.extendFence(token.getDeadlineNanos());
-          return retireIfUnused(key, entry, now, retiredContext);
+          return retireIfUnused(key, entry, now);
         });
-    invalidateIncompleteScanLastCaches(retiredContext.get());
     terminate(toCancel, hasThrowable, false);
   }
 
   void removeExpired() {
     List<Registration> timedOut = new ArrayList<>();
     for (QueryAttemptId key : attempts.keySet()) {
-      AtomicReference<DataNodeQueryContext> retiredContext = new AtomicReference<>();
       attempts.computeIfPresent(
           key,
           (ignored, entry) -> {
@@ -200,9 +196,8 @@ class QueryAttemptRegistry {
             }
             // Closed entries were already terminated by their first closer. Fence expiry must not
             // add a timeout cause to an explicitly cancelled or successfully completed FI.
-            return retireIfUnused(key, entry, now, retiredContext);
+            return retireIfUnused(key, entry, now);
           });
-      invalidateIncompleteScanLastCaches(retiredContext.get());
     }
     terminate(timedOut, true, true);
     ClosedAttempt fence;
@@ -233,27 +228,16 @@ class QueryAttemptRegistry {
     }
   }
 
-  private Entry retireIfUnused(
-      QueryAttemptId key,
-      Entry entry,
-      long now,
-      AtomicReference<DataNodeQueryContext> retiredContext) {
+  private Entry retireIfUnused(QueryAttemptId key, Entry entry, long now) {
     if ((entry.active == null || entry.active.isEmpty())
         && (entry.closed || entry.remaining == 0)) {
       entry.closed = true;
-      retiredContext.set(entry.context);
       entry.context = null;
       entry.active = null;
       retainClosure(key, entry.fenceDeadline, now);
       return null;
     }
     return entry;
-  }
-
-  private static void invalidateIncompleteScanLastCaches(DataNodeQueryContext retiredContext) {
-    if (retiredContext != null) {
-      retiredContext.invalidateLastCacheOfIncompleteScans();
-    }
   }
 
   private void retainClosure(QueryAttemptId key, long deadline, long now) {
@@ -390,7 +374,6 @@ class QueryAttemptRegistry {
       if (!released.compareAndSet(false, true)) {
         return;
       }
-      AtomicReference<DataNodeQueryContext> retiredContext = new AtomicReference<>();
       attempts.computeIfPresent(
           key,
           (ignored, current) -> {
@@ -398,9 +381,8 @@ class QueryAttemptRegistry {
               return current;
             }
             entry.remaining--;
-            return retireIfUnused(key, entry, ticker.getAsLong(), retiredContext);
+            return retireIfUnused(key, entry, ticker.getAsLong());
           });
-      invalidateIncompleteScanLastCaches(retiredContext.get());
     }
   }
 }

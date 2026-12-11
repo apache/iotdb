@@ -31,7 +31,6 @@ import org.apache.iotdb.db.protocol.client.ConfigNodeInfo;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceSchemaCache;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableId;
-import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TreeDeviceSchemaCacheManager;
 
 import org.apache.thrift.TException;
 import org.apache.tsfile.file.metadata.IDeviceID;
@@ -45,10 +44,12 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 
 import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
 
@@ -66,19 +67,25 @@ public class DataNodeQueryContext {
   // of device regions still to be scanned, right is the measurement values merged from the scanned
   // regions, waiting to be updated for last cache.
   // Notice: only the device spanning more than one region will be recorded, and the entry is only
-  // created when some region of the device is scanned. A cache hit serves no region scan, thus
-  // never decreases the count, so a query that mixes cache hits and misses never puts back a
-  // partial result (see mergeScannedValuesAndDecreaseScanCount)
+  // created by the first fragment instance of this attempt whose cache lookup misses. Its sibling
+  // instances skip the cache lookup and scan too, so all the regions are counted and exactly one
+  // complete merge is put back (see accessDeviceLastCache and
+  // mergeScannedValuesAndDecreaseScanCount).
   @GuardedBy("lock")
   private final Map<
           QualifiedObjectName, Map<DeviceEntry, Pair<Integer, Map<String, TimeValuePair>>>>
       deviceCountAndMeasurementValues;
 
+  // Used for TableModel: devices that some fragment instance of this attempt already served from
+  // the last cache. Such a device is never put into deviceCountAndMeasurementValues. If a sibling
+  // instance of the same attempt misses on it (e.g. the entry got evicted after the hit), it only
+  // scans its region to answer the query and never touches the cache, otherwise a placeholder or
+  // a partial value could be declared or written back.
+  @GuardedBy("lock")
+  private final Map<QualifiedObjectName, Set<DeviceEntry>> cacheHitDevices;
+
   private static final TableDeviceSchemaCache TABLE_DEVICE_SCHEMA_CACHE =
       TableDeviceSchemaCache.getInstance();
-
-  private static final TreeDeviceSchemaCacheManager TREE_DEVICE_SCHEMA_CACHE_MANAGER =
-      TreeDeviceSchemaCacheManager.getInstance();
 
   // Devices whose last cache is declared by this query attempt, shared by its fragment instances.
   // database is null for the tree model.
@@ -117,6 +124,7 @@ public class DataNodeQueryContext {
   public DataNodeQueryContext() {
     this.uncachedPathToSeriesScanInfo = new ConcurrentHashMap<>();
     this.deviceCountAndMeasurementValues = new HashMap<>();
+    this.cacheHitDevices = new HashMap<>();
   }
 
   /** Register a device whose last cache is declared by this query attempt. */
@@ -156,6 +164,58 @@ public class DataNodeQueryContext {
     uncachedPathToSeriesScanInfo.put(path, new Pair<>(dataNodeSeriesScanNum, null));
   }
 
+  /**
+   * Decide once per device per attempt how this fragment instance accesses the last cache of a
+   * multi-region device, and keep the sibling instances of the attempt consistent with the
+   * decision.
+   *
+   * <p>The first instance whose cache lookup misses registers the device for scanning, declares the
+   * placeholders and counts the region scans, so the complete merge is put back exactly once after
+   * all the regions are scanned. A later instance whose lookup misses on a device that a sibling
+   * already served from the cache only scans its region to answer the query: it never declares or
+   * writes back, so an evicted entry cannot be refilled with a stale value. A later instance of a
+   * scanning device skips the lookup and scans too.
+   *
+   * @param cacheLookup reads the last cache and returns the value usable for this query, or an
+   *     empty result if the device must be scanned
+   * @param registerAndDeclare registers the device for the scan put-back and declares its
+   *     placeholders; invoked only by the first instance that misses
+   * @return the cached value usable for this query, or an empty result if the device must be
+   *     scanned
+   */
+  public <T> Optional<T> accessDeviceLastCache(
+      QualifiedObjectName tableName,
+      DeviceEntry deviceEntry,
+      Integer regionCount,
+      Supplier<Optional<T>> cacheLookup,
+      Runnable registerAndDeclare) {
+    lock(true);
+    try {
+      Set<DeviceEntry> hitDevices = cacheHitDevices.get(tableName);
+      if (hitDevices != null && hitDevices.contains(deviceEntry)) {
+        // A sibling served this device from the cache. This instance may replicate the hit, but
+        // once the entry is gone it only scans to answer the query.
+        return cacheLookup.get();
+      }
+      Map<DeviceEntry, Pair<Integer, Map<String, TimeValuePair>>> scanningDevices =
+          deviceCountAndMeasurementValues.get(tableName);
+      if (scanningDevices != null && scanningDevices.containsKey(deviceEntry)) {
+        // A sibling already missed and registered the device for scanning.
+        return Optional.empty();
+      }
+      Optional<T> cachedValue = cacheLookup.get();
+      if (cachedValue.isPresent()) {
+        cacheHitDevices.computeIfAbsent(tableName, t -> new HashSet<>()).add(deviceEntry);
+      } else {
+        addUnCachedDeviceIfAbsent(tableName, deviceEntry, regionCount);
+        registerAndDeclare.run();
+      }
+      return cachedValue;
+    } finally {
+      unLock(true);
+    }
+  }
+
   public Map<String, List<TTableInfo>> getDatabaseTableInfoMap()
       throws ClientManagerException, TException {
     if (databaseTableInfoMap != null) {
@@ -180,6 +240,10 @@ public class DataNodeQueryContext {
    * regions still to be scanned. The last cache is updated only after all the regions of the device
    * have been scanned, so the partial scan result of a device spanning multiple regions is never
    * put back into the cache.
+   *
+   * <p>A device that some fragment instance of this attempt already served from the last cache is
+   * never registered here: a sibling instance that misses on it scans only to answer the query, so
+   * there is nothing to merge.
    */
   public void mergeScannedValuesAndDecreaseScanCount(
       QualifiedObjectName tableName,
@@ -188,8 +252,13 @@ public class DataNodeQueryContext {
       List<TimeValuePair> scannedValues) {
     lock(true);
     try {
+      Map<DeviceEntry, Pair<Integer, Map<String, TimeValuePair>>> deviceMap =
+          deviceCountAndMeasurementValues.get(tableName);
       Pair<Integer, Map<String, TimeValuePair>> info =
-          deviceCountAndMeasurementValues.get(tableName).get(deviceEntry);
+          deviceMap == null ? null : deviceMap.get(deviceEntry);
+      if (info == null) {
+        return;
+      }
 
       Map<String, TimeValuePair> values = info.getRight();
       for (int i = 0; i < measurements.size(); i++) {
@@ -210,7 +279,7 @@ public class DataNodeQueryContext {
     }
   }
 
-  public void addUnCachedDeviceIfAbsent(
+  void addUnCachedDeviceIfAbsent(
       QualifiedObjectName tableName, DeviceEntry deviceEntry, Integer count) {
     checkArgument(
         count != null, DataNodeQueryMessages.EXCEPTION_COUNT_SHOULDN_QUOTE_T_BE_NULL_HERE_1EBA9339);
@@ -221,7 +290,7 @@ public class DataNodeQueryContext {
     deviceInfo.putIfAbsent(deviceEntry, new Pair<>(count, new HashMap<>()));
   }
 
-  public Pair<Integer, Map<String, TimeValuePair>> getDeviceInfo(
+  Pair<Integer, Map<String, TimeValuePair>> getDeviceInfo(
       QualifiedObjectName tableName, DeviceEntry deviceEntry) {
     return deviceCountAndMeasurementValues.get(tableName).get(deviceEntry);
   }
@@ -230,7 +299,7 @@ public class DataNodeQueryContext {
    * Update the last cache when the count of regions still to be scanned reaches zero, i.e. all the
    * regions of the device on this DataNode have been scanned and merged.
    */
-  public void updateLastCache(QualifiedObjectName tableName, DeviceEntry deviceEntry) {
+  private void updateLastCache(QualifiedObjectName tableName, DeviceEntry deviceEntry) {
     if (isLastCacheInvalidationStarted()) {
       return;
     }
@@ -244,45 +313,6 @@ public class DataNodeQueryContext {
           null,
           values.values().toArray(new TimeValuePair[0]),
           true);
-    }
-  }
-
-  /**
-   * Invalidate the last cache of the table-model devices and tree-model series whose scans were not
-   * completed by this query attempt. Such an entry may have been declared with a placeholder and
-   * then filled only by concurrent writes, so it is not guaranteed to be the device-level last
-   * value.
-   *
-   * <p>Runs once per attempt after all its fragment instances finished, so the scan counts are
-   * stable. The cost is O(devices + scanned series) of this attempt, and nothing happens in the
-   * common cases: a fully hit device or a single-region series never reaches these checks, and a
-   * fully scanned device has a zero count.
-   */
-  void invalidateLastCacheOfIncompleteScans() {
-    if (isLastCacheInvalidationStarted()) {
-      return;
-    }
-    lock.lock();
-    try {
-      deviceCountAndMeasurementValues.forEach(
-          (tableName, deviceMap) ->
-              deviceMap.forEach(
-                  (deviceEntry, info) -> {
-                    if (info.getLeft() > 0) {
-                      TABLE_DEVICE_SCHEMA_CACHE.invalidateLastCache(
-                          tableName.getDatabaseName(), deviceEntry.getDeviceID());
-                    }
-                  }));
-      // A single-region series is written back directly by the update operator, which never sets
-      // the waiting value nor decreases its count, so the null check excludes it.
-      uncachedPathToSeriesScanInfo.forEach(
-          (path, scanInfo) -> {
-            if (scanInfo.getLeft().get() > 0 && scanInfo.getRight() != null) {
-              TREE_DEVICE_SCHEMA_CACHE_MANAGER.invalidateLastCache(path);
-            }
-          });
-    } finally {
-      lock.unlock();
     }
   }
 
