@@ -178,7 +178,9 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
           break;
         }
         currentReader.fillTablet(tablet, Math.min(capacity, currentReader.remainingRows()));
-        if (tablet.getRowSize() >= tablet.getMaxRowNumber() || !hasNext()) {
+        // Do not look ahead here: advancing to the next chunk group may reserve memory and
+        // throw a retryable OOM, which would discard the rows already decoded into tablet.
+        if (tablet.getRowSize() >= tablet.getMaxRowNumber() || currentReader.remainingRows() <= 0) {
           break;
         }
       }
