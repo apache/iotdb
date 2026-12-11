@@ -2746,7 +2746,12 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
               .getDataRegion()
               .getDatabaseName();
       final DataNodeQueryContext queryContext = context.dataNodeQueryContext;
-      if (TreeDeviceSchemaCacheManager.getInstance().isLastCacheEnabled(databaseName)) {
+      // A series already served from the cache by a sibling fragment instance is not registered
+      // for the scan put-back, so declaring a placeholder for it is forbidden.
+      final boolean scanRegistered =
+          queryContext == null || queryContext.getSeriesScanInfo(fullPath) != null;
+      if (scanRegistered
+          && TreeDeviceSchemaCacheManager.getInstance().isLastCacheEnabled(databaseName)) {
         final Runnable declaration =
             () ->
                 TreeDeviceSchemaCacheManager.getInstance().declareLastCache(databaseName, fullPath);
@@ -2808,23 +2813,34 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
 
       final DataNodeQueryContext queryContext = context.dataNodeQueryContext;
       if (TreeDeviceSchemaCacheManager.getInstance().isLastCacheEnabled(databaseName)) {
-        final Runnable declaration =
-            () -> {
-              for (int i = 0; i < size; ++i) {
-                TreeDeviceSchemaCacheManager.getInstance()
-                    .declareLastCache(
-                        databaseName,
-                        new MeasurementPath(
-                            devicePath.concatNode(unCachedPath.getMeasurementList().get(i)),
-                            unCachedPath.getSchemaList().get(i),
-                            true));
-              }
-            };
-        if (queryContext == null) {
-          declaration.run();
-        } else {
-          queryContext.registerDeviceAndDeclareLastCache(
-              null, devicePath.getIDeviceID(), declaration);
+        // See createUpdateLastCacheOperator: only the series registered for scanning may be
+        // declared. A series already served from the cache by a sibling fragment instance is
+        // scanned only to answer the query and never writes the cache back.
+        final List<MeasurementPath> scanRegisteredPaths = new ArrayList<>(size);
+        for (int i = 0; i < size; ++i) {
+          MeasurementPath measurementPath =
+              new MeasurementPath(
+                  devicePath.concatNode(unCachedPath.getMeasurementList().get(i)),
+                  unCachedPath.getSchemaList().get(i),
+                  true);
+          if (queryContext == null || queryContext.getSeriesScanInfo(measurementPath) != null) {
+            scanRegisteredPaths.add(measurementPath);
+          }
+        }
+        if (!scanRegisteredPaths.isEmpty()) {
+          final Runnable declaration =
+              () -> {
+                for (MeasurementPath measurementPath : scanRegisteredPaths) {
+                  TreeDeviceSchemaCacheManager.getInstance()
+                      .declareLastCache(databaseName, measurementPath);
+                }
+              };
+          if (queryContext == null) {
+            declaration.run();
+          } else {
+            queryContext.registerDeviceAndDeclareLastCache(
+                null, devicePath.getIDeviceID(), declaration);
+          }
         }
       }
     }
@@ -2947,22 +2963,33 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
             context.getGlobalTimeFilter(),
             DataNodeTTLCache.getInstance().getTTLForTree(devicePath.getNodes()));
     boolean hasOutputPath = node.getOutputPaths() != null;
+    final boolean deviceInMultiRegion = node.isDeviceInMultiRegion();
     for (int i = 0; i < idxOfMeasurementSchemas.size(); i++) {
       IMeasurementSchema measurementSchema = node.getMeasurementSchema(i);
       final MeasurementPath measurementPath =
           devicePath.concatAsMeasurementPath(measurementSchema.getMeasurementName());
       TimeValuePair timeValuePair = null;
-      context.dataNodeQueryContext.lock(node.isDeviceInMultiRegion());
+      context.dataNodeQueryContext.lock(deviceInMultiRegion);
       try {
         if (!context.dataNodeQueryContext.unCached(measurementPath)) {
+          // The first fragment instance that misses a series of a multi-region device registers
+          // it for scanning and declares its placeholder. A series that a sibling instance
+          // already served from the cache is never registered, so a sibling instance that misses
+          // on it (e.g. after eviction) scans only to answer the query and never writes back.
+          final boolean cacheHitSibling =
+              deviceInMultiRegion && context.dataNodeQueryContext.isCacheHitPath(measurementPath);
           timeValuePair = DATA_NODE_SCHEMA_CACHE.getLastCache(measurementPath);
           if (timeValuePair == null) {
-            context.dataNodeQueryContext.addUnCachePath(
-                measurementPath, new AtomicInteger(node.getDataNodeSeriesScanNum().get()));
+            if (!cacheHitSibling) {
+              context.dataNodeQueryContext.addUnCachePath(
+                  measurementPath, new AtomicInteger(node.getDataNodeSeriesScanNum().get()));
+            }
+          } else if (deviceInMultiRegion) {
+            context.dataNodeQueryContext.addCacheHitPath(measurementPath);
           }
         }
       } finally {
-        context.dataNodeQueryContext.unLock(node.isDeviceInMultiRegion());
+        context.dataNodeQueryContext.unLock(deviceInMultiRegion);
       }
 
       if (timeValuePair == null) { // last value is not cached

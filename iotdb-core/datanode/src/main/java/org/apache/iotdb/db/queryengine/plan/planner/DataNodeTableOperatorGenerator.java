@@ -2119,8 +2119,8 @@ public class DataNodeTableOperatorGenerator
         TableDeviceSchemaCache.getInstance()
             .getLastRow(databaseName, deviceEntry.getDeviceID(), "", measurementColumnNames);
     // Check the aligned row's time even when the query has no FIELD columns.
-    if (!lastByResult.isPresent()
-        || !lastByResult.get().getLeft().isPresent()
+    if (lastByResult.isEmpty()
+        || lastByResult.get().getLeft().isEmpty()
         || (updateTimeFilter != null
             && !updateTimeFilter.satisfy(lastByResult.get().getLeft().getAsLong(), null))) {
       return Optional.empty();

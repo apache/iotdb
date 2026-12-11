@@ -84,6 +84,12 @@ public class DataNodeQueryContext {
   @GuardedBy("lock")
   private final Map<QualifiedObjectName, Set<DeviceEntry>> cacheHitDevices;
 
+  // Used for TreeModel: series that some fragment instance of this attempt already served from
+  // the last cache, with the same meaning as cacheHitDevices. A sibling instance that misses on
+  // such a series only scans to answer the query and declines the placeholder declaration.
+  @GuardedBy("lock")
+  private final Set<MeasurementPath> cacheHitPaths;
+
   private static final TableDeviceSchemaCache TABLE_DEVICE_SCHEMA_CACHE =
       TableDeviceSchemaCache.getInstance();
 
@@ -125,6 +131,7 @@ public class DataNodeQueryContext {
     this.uncachedPathToSeriesScanInfo = new ConcurrentHashMap<>();
     this.deviceCountAndMeasurementValues = new HashMap<>();
     this.cacheHitDevices = new HashMap<>();
+    this.cacheHitPaths = new HashSet<>();
   }
 
   /** Register a device whose last cache is declared by this query attempt. */
@@ -162,6 +169,16 @@ public class DataNodeQueryContext {
 
   public void addUnCachePath(MeasurementPath path, AtomicInteger dataNodeSeriesScanNum) {
     uncachedPathToSeriesScanInfo.put(path, new Pair<>(dataNodeSeriesScanNum, null));
+  }
+
+  /** Returns whether some fragment instance of this attempt served the series from the cache. */
+  public boolean isCacheHitPath(MeasurementPath path) {
+    return cacheHitPaths.contains(path);
+  }
+
+  /** Record that this fragment instance served the series from the cache. */
+  public void addCacheHitPath(MeasurementPath path) {
+    cacheHitPaths.add(path);
   }
 
   /**
