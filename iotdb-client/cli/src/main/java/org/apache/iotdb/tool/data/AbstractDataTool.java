@@ -811,7 +811,7 @@ public abstract class AbstractDataTool {
                         value,
                         type);
                   } else {
-                    measurements.add(header.replace(deviceId + '.', ""));
+                    measurements.add(measurement);
                     types.add(type);
                     values.add(valueTrans);
                     pointSize.getAndIncrement();
