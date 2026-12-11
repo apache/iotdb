@@ -91,6 +91,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
   private static final int MIN_FILE_INPUT_BUFFER_SIZE = 8 * 1024;
   private static final int MAX_FILE_INPUT_BUFFER_SIZE = 16 * 1024 * 1024;
+  private static final int DEFAULT_FILE_INPUT_BUFFER_SIZE = 256 * 1024;
 
   private record ParserContext(
       String pipeName,
@@ -426,7 +427,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
   private static int resolveFileInputBufferSize(final int configured) {
     if (configured <= 0) {
-      return 256 * 1024;
+      return DEFAULT_FILE_INPUT_BUFFER_SIZE;
     }
     return Math.max(MIN_FILE_INPUT_BUFFER_SIZE, Math.min(MAX_FILE_INPUT_BUFFER_SIZE, configured));
   }
