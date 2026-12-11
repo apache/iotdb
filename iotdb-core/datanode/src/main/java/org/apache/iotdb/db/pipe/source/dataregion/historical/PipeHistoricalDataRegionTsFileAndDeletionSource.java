@@ -656,6 +656,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
         prepareProgressReportResourcesForHistoricalTsFileQueryPriorityOrder(originalResourceList);
       }
       pendingQueue = new ArrayDeque<>(originalResourceList);
+      pendingQueueSize = originalResourceList.size();
       pendingTsFileInsertionEventCount =
           countPendingTsFileInsertionEvents(
               originalResourceList, filteredTsFileResources2TableNames.keySet());

@@ -24,6 +24,7 @@ import org.apache.iotdb.common.rpc.thrift.TPipeHeartbeatResp;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.consensus.index.ProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.task.PipeTaskAgent;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
@@ -113,6 +114,19 @@ public class AlterPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     LOGGER.info(
         ProcedureMessages.ALTERPIPEPROCEDUREV2_EXECUTEFROMVALIDATETASK,
         alterPipeRequest.getPipeName());
+
+    if (alterPipeRequest.isReplaceAllExtractorAttributes) {
+      alterPipeRequest.setExtractorAttributes(
+          PipePluginAgent.normalizeSourceParameters(
+                  new PipeParameters(alterPipeRequest.getExtractorAttributes()))
+              .getAttribute());
+    }
+    if (alterPipeRequest.isReplaceAllConnectorAttributes) {
+      alterPipeRequest.setConnectorAttributes(
+          PipePluginAgent.normalizeSinkParameters(
+                  new PipeParameters(alterPipeRequest.getConnectorAttributes()))
+              .getAttribute());
+    }
 
     // We should execute checkBeforeAlterPipe before checking the pipe plugin. This method will
     // update the alterPipeRequest based on the alterPipeRequest and existing pipe metadata.

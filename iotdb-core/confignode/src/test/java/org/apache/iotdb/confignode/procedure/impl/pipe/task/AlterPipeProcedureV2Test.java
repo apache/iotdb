@@ -79,29 +79,54 @@ public class AlterPipeProcedureV2Test {
     assertValidateAuthenticates(sourceAttributes, sinkAttributes);
   }
 
+  @Test
+  public void testValidateAuthenticatesNormalizedSourceAndSinkKeysInReplaceMode() throws Exception {
+    final Map<String, String> sourceAttributes = new HashMap<>();
+    sourceAttributes.put(" SOURCE ", BuiltinPipePlugin.IOTDB_SOURCE.getPipePluginName());
+    sourceAttributes.put(" SOURCE.USERNAME ", "source-user");
+    sourceAttributes.put(" SOURCE.PASSWORD ", "source-password");
+    final Map<String, String> sinkAttributes = new HashMap<>();
+    sinkAttributes.put(" CONNECTOR ", BuiltinPipePlugin.WRITE_BACK_CONNECTOR.getPipePluginName());
+    sinkAttributes.put(" CONNECTOR.USERNAME ", "sink-user");
+    sinkAttributes.put(" CONNECTOR.PASSWORD ", "sink-password");
+    assertValidateAuthenticates(sourceAttributes, sinkAttributes, true);
+  }
+
   private void assertValidateAuthenticates(
       final Map<String, String> sourceAttributes, final Map<String, String> sinkAttributes)
+      throws Exception {
+    assertValidateAuthenticates(sourceAttributes, sinkAttributes, false);
+  }
+
+  private void assertValidateAuthenticates(
+      final Map<String, String> sourceAttributes,
+      final Map<String, String> sinkAttributes,
+      final boolean replaceAllAttributes)
       throws Exception {
     final TAlterPipeReq request =
         new TAlterPipeReq("authPipe", new HashMap<>(), sinkAttributes, false, true)
             .setExtractorAttributes(sourceAttributes);
+    request.setIsReplaceAllExtractorAttributes(replaceAllAttributes);
+    request.setIsReplaceAllConnectorAttributes(replaceAllAttributes);
 
     final PipeTaskInfo taskInfo = Mockito.mock(PipeTaskInfo.class);
-    Mockito.doAnswer(
-            invocation -> {
-              final TAlterPipeReq alterPipeRequest = invocation.getArgument(0);
-              alterPipeRequest.setExtractorAttributes(
-                  PipePluginAgent.normalizeSourceParameters(
-                          new PipeParameters(alterPipeRequest.getExtractorAttributes()))
-                      .getAttribute());
-              alterPipeRequest.setConnectorAttributes(
-                  PipePluginAgent.normalizeSinkParameters(
-                          new PipeParameters(alterPipeRequest.getConnectorAttributes()))
-                      .getAttribute());
-              return null;
-            })
-        .when(taskInfo)
-        .checkAndUpdateRequestBeforeAlterPipe(Mockito.any(TAlterPipeReq.class));
+    if (!replaceAllAttributes) {
+      Mockito.doAnswer(
+              invocation -> {
+                final TAlterPipeReq alterPipeRequest = invocation.getArgument(0);
+                alterPipeRequest.setExtractorAttributes(
+                    PipePluginAgent.normalizeSourceParameters(
+                            new PipeParameters(alterPipeRequest.getExtractorAttributes()))
+                        .getAttribute());
+                alterPipeRequest.setConnectorAttributes(
+                    PipePluginAgent.normalizeSinkParameters(
+                            new PipeParameters(alterPipeRequest.getConnectorAttributes()))
+                        .getAttribute());
+                return null;
+              })
+          .when(taskInfo)
+          .checkAndUpdateRequestBeforeAlterPipe(Mockito.any(TAlterPipeReq.class));
+    }
     final TestableAlterPipeProcedureV2 procedure =
         new TestableAlterPipeProcedureV2(request, taskInfo);
 
