@@ -152,7 +152,7 @@ public class IoTDBPartitionGetterIT {
 
       /* Create DataPartitions */
       for (int i = 0; i < databaseNum; i++) {
-        String database = database + i;
+        String database = IoTDBPartitionGetterIT.database + i;
         for (int j = 0; j < testSeriesPartitionSlotNum; j += seriesPartitionBatchSize) {
           for (long k = 0; k < testTimePartitionSlotsNum; k += timePartitionBatchSize) {
             Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> partitionSlotsMap =
@@ -301,7 +301,7 @@ public class IoTDBPartitionGetterIT {
       leastDataRegionGroupNum = Math.min(leastDataRegionGroupNum, testDataRegionGroupPerDatabase);
 
       for (int i = 0; i < databaseNum; i++) {
-        String database = database + i;
+        String database = IoTDBPartitionGetterIT.database + i;
         for (int j = 0; j < testSeriesPartitionSlotNum; j += seriesPartitionBatchSize) {
           for (long k = 0; k < testTimePartitionSlotsNum; k += timePartitionBatchSize) {
             partitionSlotsMap =

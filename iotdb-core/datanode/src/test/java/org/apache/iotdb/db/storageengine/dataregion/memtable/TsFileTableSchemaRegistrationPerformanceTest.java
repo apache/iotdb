@@ -89,7 +89,7 @@ public class TsFileTableSchemaRegistrationPerformanceTest {
       final TsFileProcessorInfo processorInfo = new TsFileProcessorInfo(regionInfo);
       processor.setTsFileProcessorInfo(processorInfo);
       regionInfo.initTsFileProcessorInfo(processor);
-      SystemInfo.getInstance().reportStorageGroupStatus(regionInfo, processor);
+      SystemInfo.getInstance().reportDatabaseStatus(regionInfo, processor);
 
       final AtomicLong legacySupplierCalls = new AtomicLong();
       final AtomicLong cachedSupplierCalls = new AtomicLong();
