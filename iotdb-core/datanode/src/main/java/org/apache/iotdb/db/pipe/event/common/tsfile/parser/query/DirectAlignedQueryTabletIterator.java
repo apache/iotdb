@@ -202,11 +202,12 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
   private void openNextReader() throws IOException {
     while (nextChunkMetadataIndex < chunkMetadataList.size()) {
       final AbstractAlignedChunkMetadata chunkMetadata =
-          chunkMetadataList.get(nextChunkMetadataIndex++);
+          chunkMetadataList.get(nextChunkMetadataIndex);
       if (chunkMetadata == null
           || chunkMetadata.getTimeChunkMetadata() == null
           || chunkMetadata.getEndTime() < startTime
           || chunkMetadata.getStartTime() > endTime) {
+        ++nextChunkMetadataIndex;
         continue;
       }
 
@@ -226,6 +227,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
       }
       if (!hasSelectedValueChunk) {
         // No selected column has data here: skip the time chunk as well.
+        ++nextChunkMetadataIndex;
         continue;
       }
 
@@ -266,6 +268,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
                 timeModsInfo,
                 ChunkDirectTabletReader.RowRetention.DROP_ROWS_WITHOUT_KEPT_CELL,
                 false);
+        ++nextChunkMetadataIndex;
         return;
       } catch (final IOException | RuntimeException | Error failure) {
         if (timeChunk != null) {

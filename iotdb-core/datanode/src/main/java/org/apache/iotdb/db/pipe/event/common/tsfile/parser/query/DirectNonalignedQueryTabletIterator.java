@@ -218,7 +218,7 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
     if (entryIndex >= entries.size()) {
       return false;
     }
-    final ChunkEntry entry = entries.get(entryIndex++);
+    final ChunkEntry entry = entries.get(entryIndex);
     currentSchema = entry.schema;
     currentDataType = entry.dataType;
     final Chunk chunk = fileReader.readMemChunk(entry.metadata);
@@ -229,6 +229,7 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
     currentReader =
         new SeriesChunkDirectTabletReader(
             chunk, entry.dataType, startTime, endTime, entry.hasMods, entry.modsInfo, false);
+    ++entryIndex;
     return true;
   }
 
