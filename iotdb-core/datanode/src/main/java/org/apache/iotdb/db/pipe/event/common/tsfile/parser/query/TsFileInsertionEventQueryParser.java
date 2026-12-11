@@ -34,8 +34,6 @@ import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.PipeInsertionEvent;
-import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
-import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils.TabletStringInternPool;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParser;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryManager;
@@ -58,7 +56,6 @@ import org.apache.tsfile.read.TsFileDeviceIterator;
 import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.reader.BufferedTsFileInput;
 import org.apache.tsfile.utils.Pair;
-import org.apache.tsfile.write.record.Tablet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -71,7 +68,6 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
 
@@ -81,13 +77,9 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
       LoggerFactory.getLogger(TsFileInsertionEventQueryParser.class);
 
   private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlock;
-
-  private final Iterator<Map.Entry<IDeviceID, List<String>>> deviceMeasurementsMapIterator;
   private final Map<IDeviceID, Boolean> deviceIsAlignedMap;
   private final Map<String, TSDataType> measurementDataTypeMap;
-  private final TabletStringInternPool tabletStringInternPool = new TabletStringInternPool();
-  private RuntimeException deferredException;
-  private AutoCloseable activeDirectIterator;
+
   private final File tsFile;
   private final boolean isWithMod;
   private Map<IDeviceID, List<String>> selectedMeasurements;
@@ -361,7 +353,6 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
 
       // Filter again to get the final deviceMeasurementsMap that exactly matches the pattern.
       selectedMeasurements = filterDeviceMeasurementsMapByPattern(deviceMeasurementsMap);
-      deviceMeasurementsMapIterator = selectedMeasurements.entrySet().iterator();
 
       // No longer need this. Help GC.
       tsFileSequenceReader.clearCachedDeviceMetadata();
@@ -591,183 +582,12 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
     return scanParser.toTabletInsertionEvents();
   }
 
-  private Iterable<TabletInsertionEvent> unusedDirectQueryPath() {
-    if (tabletInsertionIterable == null) {
-      tabletInsertionIterable =
-          () ->
-              new Iterator<TabletInsertionEvent>() {
-
-                private Iterator<Tablet> tabletIterator = null;
-
-                @Override
-                public boolean hasNext() {
-                  throwIfDeferredException();
-                  boolean hasNext = false;
-                  while (tabletIterator == null || !tabletIterator.hasNext()) {
-                    if (!deviceMeasurementsMapIterator.hasNext()) {
-                      // Record end time when no more data
-                      if (parseStartTimeRecorded && !parseEndTimeRecorded) {
-                        recordParseEndTime();
-                      }
-                      close();
-                      return false;
-                    }
-
-                    final Map.Entry<IDeviceID, List<String>> entry =
-                        deviceMeasurementsMapIterator.next();
-
-                    try {
-                      if (Boolean.TRUE.equals(deviceIsAlignedMap.get(entry.getKey()))) {
-                        tabletIterator =
-                            new DirectAlignedQueryTabletIterator(
-                                tsFileSequenceReader,
-                                measurementDataTypeMap,
-                                entry.getKey(),
-                                entry.getValue(),
-                                startTime,
-                                endTime,
-                                allocatedMemoryBlockForTablet,
-                                currentModifications,
-                                tabletStringInternPool);
-                        activeDirectIterator = (DirectAlignedQueryTabletIterator) tabletIterator;
-                      } else {
-                        tabletIterator =
-                            new DirectNonalignedQueryTabletIterator(
-                                tsFileSequenceReader,
-                                measurementDataTypeMap,
-                                entry.getKey(),
-                                entry.getValue(),
-                                startTime,
-                                endTime,
-                                allocatedMemoryBlockForTablet,
-                                currentModifications,
-                                tabletStringInternPool);
-                        activeDirectIterator = (DirectNonalignedQueryTabletIterator) tabletIterator;
-                      }
-                    } catch (final Exception e) {
-                      close();
-                      throw new PipeException(
-                          DataNodePipeMessages.FAILED_TO_CREATE_TSFILEINSERTIONDATATABLETITERATOR,
-                          e);
-                    }
-                  }
-
-                  hasNext = true;
-                  // Record start time on first hasNext() that returns true
-                  if (!parseStartTimeRecorded) {
-                    recordParseStartTime();
-                  }
-                  return hasNext;
-                }
-
-                @Override
-                public TabletInsertionEvent next() {
-                  if (!hasNext()) {
-                    close();
-                    throw new NoSuchElementException();
-                  }
-
-                  final Tablet tablet = tabletIterator.next();
-                  // Record tablet metrics
-                  recordTabletMetrics(tablet);
-                  releaseTabletMemoryBlock();
-                  final boolean isAligned =
-                      deviceIsAlignedMap.getOrDefault(
-                          IDeviceID.Factory.DEFAULT_FACTORY.create(tablet.getDeviceId()), false);
-                  boolean isLast;
-                  try {
-                    isLast = !hasNext();
-                  } catch (final RuntimeException e) {
-                    deferredException = e;
-                    isLast = false;
-                  }
-
-                  final TabletInsertionEvent next;
-                  if (isLast) {
-                    next =
-                        sourceEvent == null
-                            ? new PipeRawTabletInsertionEvent(
-                                null,
-                                null,
-                                null,
-                                null,
-                                tablet,
-                                isAligned,
-                                null,
-                                0,
-                                pipeTaskMeta,
-                                sourceEvent,
-                                true)
-                            : new PipeRawTabletInsertionEvent(
-                                sourceEvent.getRawIsTableModelEvent(),
-                                sourceEvent.getSourceDatabaseNameFromDataRegion(),
-                                sourceEvent.getRawTableModelDataBase(),
-                                sourceEvent.getRawTreeModelDataBase(),
-                                tablet,
-                                isAligned,
-                                sourceEvent.getPipeName(),
-                                sourceEvent.getCreationTime(),
-                                pipeTaskMeta,
-                                sourceEvent,
-                                true);
-                    close();
-                  } else {
-                    next =
-                        sourceEvent == null
-                            ? new PipeRawTabletInsertionEvent(
-                                null,
-                                null,
-                                null,
-                                null,
-                                tablet,
-                                isAligned,
-                                null,
-                                0,
-                                pipeTaskMeta,
-                                sourceEvent,
-                                false)
-                            : new PipeRawTabletInsertionEvent(
-                                sourceEvent.getRawIsTableModelEvent(),
-                                sourceEvent.getSourceDatabaseNameFromDataRegion(),
-                                sourceEvent.getRawTableModelDataBase(),
-                                sourceEvent.getRawTreeModelDataBase(),
-                                tablet,
-                                isAligned,
-                                sourceEvent.getPipeName(),
-                                sourceEvent.getCreationTime(),
-                                pipeTaskMeta,
-                                sourceEvent,
-                                false);
-                  }
-                  return next;
-                }
-              };
-    }
-
-    return tabletInsertionIterable;
-  }
-
-  private void throwIfDeferredException() {
-    if (Objects.isNull(deferredException)) {
-      return;
-    }
-
-    final RuntimeException exception = deferredException;
-    deferredException = null;
-    throw exception;
-  }
-
   @Override
   public void close() {
-    deferredException = null;
     try {
       if (scanParser != null) {
         scanParser.close();
         scanParser = null;
-      }
-      if (activeDirectIterator != null) {
-        activeDirectIterator.close();
-        activeDirectIterator = null;
       }
     } catch (final Exception e) {
       LOGGER.warn(DataNodePipeMessages.FAILED_TO_CLOSE_TSFILEREADER, e);
