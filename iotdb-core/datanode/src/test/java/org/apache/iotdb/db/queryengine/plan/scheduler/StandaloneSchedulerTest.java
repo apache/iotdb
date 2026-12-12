@@ -33,6 +33,7 @@ import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.execution.QueryState;
 import org.apache.iotdb.db.queryengine.execution.QueryStateMachine;
 import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceContext;
+import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceManager;
 import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceStateMachine;
 import org.apache.iotdb.db.queryengine.execution.fragment.StandaloneFragmentInstanceManager;
 import org.apache.iotdb.db.queryengine.plan.analyze.IAnalysis;
@@ -60,10 +61,12 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.apache.ratis.thirdparty.com.google.common.util.concurrent.Futures.immediateFuture;
 import static org.junit.Assert.assertEquals;
@@ -102,6 +105,8 @@ public class StandaloneSchedulerTest {
     scheduler.start();
     scheduler.stop(cause);
 
+    assertNull(scheduler.getTotalCpuTime());
+    assertNull(scheduler.getFragmentInfo());
     verify(dispatcher).abort();
     verify(dispatcher, never()).dispatch(any(), any());
     verify(terminator).terminateImmediately(cause);
@@ -149,8 +154,8 @@ public class StandaloneSchedulerTest {
       Future<?> startFuture = executor.submit(scheduler::start);
       assertTrue(dispatching.await(10, TimeUnit.SECONDS));
 
-      // Stopping mid-dispatch retains a temporary closed-attempt fence while dispatch is still
-      // unwinding.
+      // First stop(null), then stop(non-null cause) upgrades stopCause while dispatch is in flight.
+      scheduler.stop(null);
       scheduler.stop(new RuntimeException("killed during dispatch"));
       verify(dispatcher).abort();
       assertEquals(1, manager.getRetainedAttemptCount());
@@ -166,6 +171,168 @@ public class StandaloneSchedulerTest {
       executor.shutdownNow();
       assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
       manager.shutdown();
+    }
+  }
+
+  @Test
+  public void dispatchExceptionsAndInterruptionAreHandledCleanly() throws Exception {
+    // 1. Synchronous RuntimeException during dispatch transitions state to FAILED.
+    QueryId failQueryId = new QueryId("standalone_dispatch_exception");
+    QueryStateMachine failState =
+        new QueryStateMachine(failQueryId, MoreExecutors.newDirectExecutorService());
+    failState.transitionToPlanned();
+    IFragInstanceDispatcher failingDispatcher = mock(IFragInstanceDispatcher.class);
+    when(failingDispatcher.dispatch(any(), any()))
+        .thenThrow(new IllegalStateException("dispatch exploded"));
+    StandaloneScheduler failingScheduler =
+        new StandaloneScheduler(
+            failState,
+            failingDispatcher,
+            mock(IFragInstanceStateTracker.class),
+            mock(IQueryTerminator.class));
+    failingScheduler.start();
+    // Duplicate start() is a no-op.
+    failingScheduler.start();
+    assertEquals(QueryState.FAILED, failState.getState());
+
+    // 2. InterruptedException after concurrent stop(null) restores interrupt flag and sweeps fence.
+    StandaloneFragmentInstanceManager manager = new StandaloneFragmentInstanceManager();
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    CountDownLatch enteredDispatch = new CountDownLatch(1);
+    CountDownLatch allowThrow = new CountDownLatch(1);
+    AtomicBoolean wasInterruptedAfterStart = new AtomicBoolean(false);
+    try {
+      QueryId interruptedQueryId = new QueryId("standalone_dispatch_interrupted");
+      QueryStateMachine interruptedState =
+          new QueryStateMachine(interruptedQueryId, MoreExecutors.newDirectExecutorService());
+      TEndPoint local = new TEndPoint("127.0.0.1", 10730);
+      MPPQueryContext context =
+          new MPPQueryContext(
+              "SELECT * FROM root.sg.d1",
+              interruptedQueryId,
+              mock(SessionInfo.class),
+              local,
+              local);
+      TQueryAdmissionToken token = manager.fetchQueryAdmissionToken(TimeUnit.MINUTES.toMillis(1));
+      Map<TEndPoint, TQueryAdmissionToken> tokens = Collections.singletonMap(local, token);
+      FragmentInstance fi = mock(FragmentInstance.class);
+      when(fi.getId())
+          .thenReturn(new FragmentInstanceId(new PlanFragmentId(interruptedQueryId, 0), "0"));
+
+      @SuppressWarnings("unchecked")
+      Future<FragInstanceDispatchResult> interruptedFuture = mock(Future.class);
+      when(interruptedFuture.get())
+          .thenAnswer(
+              ignored -> {
+                enteredDispatch.countDown();
+                allowThrow.await(10, TimeUnit.SECONDS);
+                throw new InterruptedException("dispatch interrupted");
+              });
+      IFragInstanceDispatcher interruptedDispatcher = mock(IFragInstanceDispatcher.class);
+      when(interruptedDispatcher.dispatch(any(), any())).thenReturn(interruptedFuture);
+
+      StandaloneQueryTerminator terminator =
+          new StandaloneQueryTerminator(
+              context, Collections.singletonList(fi), () -> tokens, manager);
+      StandaloneScheduler interruptedScheduler =
+          new StandaloneScheduler(
+              interruptedState,
+              interruptedDispatcher,
+              mock(IFragInstanceStateTracker.class),
+              terminator);
+
+      Future<?> worker =
+          executor.submit(
+              () -> {
+                interruptedScheduler.start();
+                wasInterruptedAfterStart.set(Thread.interrupted());
+              });
+      assertTrue(enteredDispatch.await(10, TimeUnit.SECONDS));
+      interruptedScheduler.stop(null);
+      assertEquals(1, manager.getRetainedAttemptCount());
+      allowThrow.countDown();
+      worker.get(10, TimeUnit.SECONDS);
+      assertTrue(wasInterruptedAfterStart.get());
+      assertEquals(0, manager.getRetainedAttemptCount());
+    } finally {
+      allowThrow.countDown();
+      executor.shutdownNow();
+      assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+      manager.shutdown();
+    }
+  }
+
+  @Test
+  public void testFullStandaloneSchedulerConstructorsAndQueryTerminatorBranches()
+      throws ExecutionException, InterruptedException {
+    // 1. Full 7-arg StandaloneScheduler for READ and WRITE plans with empty instances.
+    TEndPoint local = new TEndPoint("127.0.0.1", 10730);
+    DistributedQueryPlan emptyPlan = mock(DistributedQueryPlan.class);
+    when(emptyPlan.getInstances()).thenReturn(Collections.emptyList());
+
+    QueryId readId = new QueryId("standalone_full_read");
+    MPPQueryContext readCtx = new MPPQueryContext("SELECT 1", readId, null, local, local);
+    readCtx.setQueryType(QueryType.READ);
+    QueryStateMachine readState =
+        new QueryStateMachine(readId, MoreExecutors.newDirectExecutorService());
+    readState.transitionToPlanned();
+    StandaloneScheduler readScheduler =
+        new StandaloneScheduler(readCtx, readState, emptyPlan, QueryType.READ, null, null, null);
+    readScheduler.start();
+    assertEquals(QueryState.RUNNING, readState.getState());
+    readScheduler.stop(null);
+
+    QueryId writeId = new QueryId("standalone_full_write");
+    MPPQueryContext writeCtx = new MPPQueryContext("INSERT", writeId, null, local, local);
+    writeCtx.setQueryType(QueryType.WRITE);
+    QueryStateMachine writeState =
+        new QueryStateMachine(writeId, MoreExecutors.newDirectExecutorService());
+    writeState.transitionToPlanned();
+    StandaloneScheduler writeScheduler =
+        new StandaloneScheduler(writeCtx, writeState, emptyPlan, QueryType.WRITE, null, null, null);
+    writeScheduler.start();
+    assertEquals(QueryState.FINISHED, writeState.getState());
+    writeScheduler.stop(null);
+
+    // 2. StandaloneQueryTerminator empty-tokens branch, Future methods, and base-manager fallback.
+    StandaloneFragmentInstanceManager standaloneMgr = new StandaloneFragmentInstanceManager();
+    try {
+      QueryId termId = new QueryId("standalone_terminator_branches");
+      MPPQueryContext termCtx = new MPPQueryContext("SELECT 1", termId, null, local, local);
+      FragmentInstanceId fiId = new FragmentInstanceId(new PlanFragmentId(termId, 0), "0");
+      FragmentInstance fi = mock(FragmentInstance.class);
+      when(fi.getId()).thenReturn(fiId);
+
+      registerContextInManager(
+          standaloneMgr,
+          fiId,
+          FragmentInstanceContext.createFragmentInstanceContext(
+              fiId,
+              new FragmentInstanceStateMachine(fiId, MoreExecutors.directExecutor()),
+              null,
+              -1L,
+              false,
+              false));
+      StandaloneQueryTerminator emptyTokensTerminator =
+          new StandaloneQueryTerminator(
+              termCtx, Collections.singletonList(fi), Collections::emptyMap, standaloneMgr);
+      assertTrue(emptyTokensTerminator.terminate(null).get());
+      assertEquals(0, standaloneMgr.getRetainedContextCount());
+
+      // Fallback path when paired with a non-StandaloneFragmentInstanceManager.
+      FragmentInstanceManager mockBaseMgr = mock(FragmentInstanceManager.class);
+      TQueryAdmissionToken token = new TQueryAdmissionToken("issuer", 100L, 10L);
+      StandaloneQueryTerminator fallbackTerminator =
+          new StandaloneQueryTerminator(
+              termCtx,
+              Collections.singletonList(fi),
+              () -> Collections.singletonMap(local, token),
+              mockBaseMgr);
+      assertTrue(fallbackTerminator.terminateImmediately(new RuntimeException("abort")).get());
+      verify(mockBaseMgr).closeQueryAttempt(termId, termCtx.getQueryAttemptId(), token, true);
+      verify(mockBaseMgr).cancelTask(fiId, true);
+    } finally {
+      standaloneMgr.shutdown();
     }
   }
 
@@ -348,8 +515,7 @@ public class StandaloneSchedulerTest {
       FragmentInstanceContext context) {
     try {
       java.lang.reflect.Field field =
-          org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceManager.class
-              .getDeclaredField("instanceContext");
+          FragmentInstanceManager.class.getDeclaredField("instanceContext");
       field.setAccessible(true);
       @SuppressWarnings("unchecked")
       Map<FragmentInstanceId, FragmentInstanceContext> map =

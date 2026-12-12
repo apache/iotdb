@@ -33,7 +33,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Future;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 import static org.apache.ratis.thirdparty.com.google.common.util.concurrent.Futures.immediateFuture;
 
@@ -73,16 +72,14 @@ public class StandaloneQueryTerminator implements IQueryTerminator {
       FragmentInstanceManager fragmentInstanceManager) {
     this.queryId = queryContext.getQueryId();
     this.queryAttemptId = queryContext.getQueryAttemptId();
-    this.instanceIds =
-        fragmentInstances.stream().map(FragmentInstance::getId).collect(Collectors.toList());
+    this.instanceIds = fragmentInstances.stream().map(FragmentInstance::getId).toList();
     this.admissionTokensSupplier = admissionTokensSupplier;
     this.fragmentInstanceManager = fragmentInstanceManager;
   }
 
   @Override
   public Future<Boolean> terminate(Throwable t) {
-    terminateSync(t, false);
-    return immediateFuture(Boolean.TRUE);
+    return terminateImmediately(t);
   }
 
   @Override

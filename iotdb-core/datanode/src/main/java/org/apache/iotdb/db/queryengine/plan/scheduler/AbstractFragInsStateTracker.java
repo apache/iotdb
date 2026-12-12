@@ -25,7 +25,6 @@ import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.client.sync.SyncDataNodeInternalServiceClient;
 import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
-import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
 import org.apache.iotdb.db.queryengine.execution.QueryStateMachine;
 import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceFailureInfo;
@@ -45,7 +44,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
 
+import static org.apache.iotdb.db.i18n.DataNodeQueryMessages.QUERY_EXCEPTION_FRAGMENTINSTANCE_S_IS_FAILED_S_566B0005;
+import static org.apache.iotdb.db.i18n.DataNodeQueryMessages.QUERY_EXCEPTION_FRAGMENTINSTANCE_S_IS_FAILED_S_MAY_BE_CAUSED_BY_DN_RESTARTING_45D7D52A;
+
 public abstract class AbstractFragInsStateTracker implements IFragInstanceStateTracker {
+
+  private static final String MISSING_INSTANCE_MESSAGE_TEMPLATE =
+      QUERY_EXCEPTION_FRAGMENTINSTANCE_S_IS_FAILED_S_MAY_BE_CAUSED_BY_DN_RESTARTING_45D7D52A;
 
   protected QueryStateMachine stateMachine;
   protected ScheduledExecutorService scheduledExecutor;
@@ -78,15 +83,10 @@ public abstract class AbstractFragInsStateTracker implements IFragInstanceStateT
       FragmentInstanceId instanceId, FragmentInstanceInfo instanceInfo) {
     // no such instance may be caused by DN restarting
     if (instanceInfo.getState() == FragmentInstanceState.NO_SUCH_INSTANCE) {
+      String message =
+          String.format(MISSING_INSTANCE_MESSAGE_TEMPLATE, instanceId, instanceInfo.getMessage());
       stateMachine.transitionToFailed(
-          new IoTDBException(
-              String.format(
-                  DataNodeQueryMessages
-                      .QUERY_EXCEPTION_FRAGMENTINSTANCE_S_IS_FAILED_S_MAY_BE_CAUSED_BY_DN_RESTARTING_45D7D52A,
-                  instanceId,
-                  instanceInfo.getMessage()),
-              TSStatusCode.CANNOT_FETCH_FI_STATE.getStatusCode(),
-              true));
+          new IoTDBException(message, TSStatusCode.CANNOT_FETCH_FI_STATE.getStatusCode(), true));
       return true;
     }
     if (instanceInfo.getState().isFailed()) {
@@ -97,12 +97,12 @@ public abstract class AbstractFragInsStateTracker implements IFragInstanceStateT
                 instanceInfo.getErrorCode().get().getCode()));
       } else if (instanceInfo.getFailureInfoList() == null
           || instanceInfo.getFailureInfoList().isEmpty()) {
-        stateMachine.transitionToFailed(
-            new RuntimeException(
-                String.format(
-                    DataNodeQueryMessages.QUERY_EXCEPTION_FRAGMENTINSTANCE_S_IS_FAILED_S_566B0005,
-                    instanceId,
-                    instanceInfo.getMessage())));
+        String message =
+            String.format(
+                QUERY_EXCEPTION_FRAGMENTINSTANCE_S_IS_FAILED_S_566B0005,
+                instanceId,
+                instanceInfo.getMessage());
+        stateMachine.transitionToFailed(new RuntimeException(message));
       } else {
         stateMachine.transitionToFailed(instanceInfo.getFailureInfoList().get(0).toException());
       }

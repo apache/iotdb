@@ -257,6 +257,7 @@ class QueryAttemptRegistry {
     return entry;
   }
 
+  @SuppressWarnings("java:S899")
   private void purgeClosedAttempt(QueryAttemptId key) {
     ClosedAttempt removed = closedAttempts.remove(key);
     if (removed != null) {

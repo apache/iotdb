@@ -73,9 +73,6 @@ public class StandaloneFragInsStateTracker extends AbstractFragInsStateTracker {
 
   @Override
   public synchronized void start() {
-    if (aborted) {
-      return;
-    }
     for (FragmentInstance instance : instances) {
       if (aborted) {
         return;
@@ -83,10 +80,8 @@ public class StandaloneFragInsStateTracker extends AbstractFragInsStateTracker {
       FragmentInstanceContext context =
           fragmentInstanceManager.getInstanceContext(instance.getId());
       if (context == null) {
-        if (!aborted) {
-          transitionToFailedIfNeeded(
-              instance.getId(), new FragmentInstanceInfo(FragmentInstanceState.NO_SUCH_INSTANCE));
-        }
+        transitionToFailedIfNeeded(
+            instance.getId(), new FragmentInstanceInfo(FragmentInstanceState.NO_SUCH_INSTANCE));
         return;
       }
       context
@@ -100,10 +95,7 @@ public class StandaloneFragInsStateTracker extends AbstractFragInsStateTracker {
     if (!unfinishedInstances.remove(instance.getId()) || aborted) {
       return;
     }
-    if (doneState == FragmentInstanceState.NO_SUCH_INSTANCE) {
-      transitionToFailedIfNeeded(
-          instance.getId(), new FragmentInstanceInfo(FragmentInstanceState.NO_SUCH_INSTANCE));
-    } else if (doneState.isFailed()) {
+    if (doneState.isFailed()) {
       transitionToFailedIfNeeded(instance.getId(), context.getInstanceInfo());
     } else if (doneState == FragmentInstanceState.FINISHED
         && totalRootInstances > 0

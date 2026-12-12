@@ -43,7 +43,9 @@ public final class StandaloneDeviceIdCanonicalizer {
   private final WeakInterner<String> segmentInterner = new WeakInterner<>();
   private final WeakInterner<IDeviceID> deviceIdInterner = new WeakInterner<>();
 
-  private StandaloneDeviceIdCanonicalizer() {}
+  private StandaloneDeviceIdCanonicalizer() {
+    // singleton
+  }
 
   public static StandaloneDeviceIdCanonicalizer getInstance() {
     return InstanceHolder.INSTANCE;
@@ -69,7 +71,7 @@ public final class StandaloneDeviceIdCanonicalizer {
         String canonicalSegment = segmentInterner.intern(segment);
         if (canonicalSegments != null) {
           canonicalSegments[i] = canonicalSegment;
-        } else if (canonicalSegment != segment) {
+        } else if (!isSameReference(canonicalSegment, segment)) {
           canonicalSegments = new String[segments.length];
           System.arraycopy(segments, 0, canonicalSegments, 0, i);
           canonicalSegments[i] = canonicalSegment;
@@ -80,6 +82,10 @@ public final class StandaloneDeviceIdCanonicalizer {
       }
     }
     return deviceIdInterner.intern(normalized);
+  }
+
+  private static boolean isSameReference(Object first, Object second) {
+    return first == second;
   }
 
   @TestOnly
@@ -110,30 +116,21 @@ public final class StandaloneDeviceIdCanonicalizer {
     private static final StandaloneDeviceIdCanonicalizer INSTANCE =
         new StandaloneDeviceIdCanonicalizer();
 
-    private InstanceHolder() {}
+    private InstanceHolder() {
+      // holder
+    }
   }
 
   static final class WeakInterner<T> {
     private final ConcurrentHashMap<Object, WeakEntry<T>> map = new ConcurrentHashMap<>();
     private final ReferenceQueue<T> queue = new ReferenceQueue<>();
-    private final ThreadLocal<LookupKey<T>> lookupKeyHolder =
-        ThreadLocal.withInitial(LookupKey::new);
 
     T getIfPresent(T sample) {
-      LookupKey<T> lookup = lookupKeyHolder.get();
-      lookup.set(sample);
-      try {
-        WeakEntry<T> entry = map.get(lookup);
-        return entry == null ? null : entry.get();
-      } finally {
-        lookup.clear();
-      }
+      WeakEntry<T> entry = map.get(new LookupKey<>(sample));
+      return entry == null ? null : entry.get();
     }
 
     T intern(T sample) {
-      if (sample == null) {
-        return null;
-      }
       T existing = getIfPresent(sample);
       if (existing != null) {
         return existing;
@@ -173,17 +170,12 @@ public final class StandaloneDeviceIdCanonicalizer {
   }
 
   private static final class LookupKey<T> {
-    private T value;
-    private int hash;
+    private final T value;
+    private final int hash;
 
-    void set(T sample) {
-      this.value = sample;
-      this.hash = sample.hashCode();
-    }
-
-    void clear() {
-      this.value = null;
-      this.hash = 0;
+    LookupKey(T value) {
+      this.value = value;
+      this.hash = value.hashCode();
     }
 
     @Override
@@ -193,23 +185,14 @@ public final class StandaloneDeviceIdCanonicalizer {
 
     @Override
     public boolean equals(Object obj) {
-      if (this == obj) {
-        return true;
-      }
-      if (value == null) {
-        return false;
-      }
       if (obj instanceof WeakEntry<?> other) {
         return this.hash == other.hash && value.equals(other.get());
-      }
-      if (obj instanceof LookupKey<?> other) {
-        return this.hash == other.hash && value.equals(other.value);
       }
       return false;
     }
   }
 
-  private static final class WeakEntry<T> extends WeakReference<T> {
+  static final class WeakEntry<T> extends WeakReference<T> {
     private final int hash;
 
     WeakEntry(T referent, int hash, ReferenceQueue<T> queue) {
@@ -228,14 +211,8 @@ public final class StandaloneDeviceIdCanonicalizer {
         return true;
       }
       T referent = get();
-      if (referent == null) {
-        return false;
-      }
-      if (obj instanceof WeakEntry<?> other) {
+      if (referent != null && obj instanceof WeakEntry<?> other) {
         return this.hash == other.hash && referent.equals(other.get());
-      }
-      if (obj instanceof LookupKey<?> other) {
-        return this.hash == other.hash && referent.equals(other.value);
       }
       return false;
     }

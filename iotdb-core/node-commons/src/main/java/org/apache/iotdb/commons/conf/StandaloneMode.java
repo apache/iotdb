@@ -35,7 +35,9 @@ public final class StandaloneMode {
 
   private static volatile boolean enabled = Boolean.getBoolean(STANDALONE_MODE_PROPERTY);
 
-  private StandaloneMode() {}
+  private StandaloneMode() {
+    // utility class
+  }
 
   public static boolean isEnabled() {
     return enabled;

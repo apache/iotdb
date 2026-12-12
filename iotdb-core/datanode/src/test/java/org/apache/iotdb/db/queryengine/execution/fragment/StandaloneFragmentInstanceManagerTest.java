@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
 import org.apache.iotdb.db.queryengine.common.PlanFragmentId;
+import org.apache.iotdb.db.queryengine.common.QueryAttemptId;
 import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.execution.QueryState;
 import org.apache.iotdb.db.queryengine.execution.QueryStateMachine;
@@ -49,6 +50,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -99,10 +101,39 @@ public class StandaloneFragmentInstanceManagerTest {
     // Once the query finishes, StandaloneFragmentInstanceManager purges both FIContexts and
     // closed-attempt fences immediately in 0ms.
     manager.cleanupQueryInstances(queryId, 0, token, Arrays.asList(childId, rootId), false, false);
+    // Null token / null instance list must also be handled safely.
+    manager.cleanupQueryInstances(queryId, 0, null, null, false, false);
 
     assertNull(manager.getInstanceInfo(childId));
     assertNull(manager.getInstanceInfo(rootId));
     assertEquals(0, manager.getRetainedContextCount());
+    assertEquals(0, manager.getRetainedAttemptCount());
+  }
+
+  @Test
+  public void testCloseActiveRegistrationWithoutRetainingFence() {
+    QueryId queryId = new QueryId("standalone_active_retire_no_fence");
+    TQueryAdmissionToken token = manager.fetchQueryAdmissionToken(TimeUnit.MINUTES.toMillis(1));
+    FragmentInstanceId id = new FragmentInstanceId(new PlanFragmentId(queryId, 0), "0");
+    FragmentInstance instance = mock(FragmentInstance.class);
+    when(instance.getId()).thenReturn(id);
+    when(instance.hasQueryAttempt()).thenReturn(true);
+    when(instance.getQueryAttemptId()).thenReturn(0);
+    when(instance.getAdmissionToken()).thenReturn(token);
+    when(instance.getDataNodeFINum()).thenReturn(1);
+    when(instance.getTimeOut()).thenReturn(TimeUnit.MINUTES.toMillis(1));
+
+    FragmentInstanceStateMachine sm =
+        new FragmentInstanceStateMachine(id, MoreExecutors.directExecutor());
+    QueryAttemptRegistry.Registration registration =
+        manager.getQueryAttempts().register(instance, sm, true);
+    assertEquals(1, manager.getRetainedAttemptCount());
+
+    // Closing with retainFence = false while registration is still active marks
+    // retainFenceOnRetire = false, so registration.close() drops the entry without adding a fence.
+    manager.getQueryAttempts().close(new QueryAttemptId(queryId, 0), token, false, false);
+    assertEquals(1, manager.getRetainedAttemptCount());
+    registration.close();
     assertEquals(0, manager.getRetainedAttemptCount());
   }
 
@@ -138,11 +169,7 @@ public class StandaloneFragmentInstanceManagerTest {
   @Test
   public void testEventDrivenStateTrackerFinishesOnlyWhenRootInstancesComplete() {
     QueryId queryId = new QueryId("standalone_tracker_finish");
-    QueryStateMachine queryState =
-        new QueryStateMachine(queryId, MoreExecutors.newDirectExecutorService());
-    queryState.transitionToPlanned();
-    queryState.transitionToDispatching();
-    queryState.transitionToRunning();
+    QueryStateMachine queryState = newRunningQueryStateMachine(queryId);
 
     FragmentInstanceId childId = new FragmentInstanceId(new PlanFragmentId(queryId, 1), "0");
     FragmentInstanceId rootId = new FragmentInstanceId(new PlanFragmentId(queryId, 0), "0");
@@ -156,6 +183,7 @@ public class StandaloneFragmentInstanceManagerTest {
 
     StandaloneFragInsStateTracker tracker =
         new StandaloneFragInsStateTracker(queryState, instances, manager);
+    assertTrue(tracker.filterUnFinishedFIs(null).isEmpty());
     tracker.start();
 
     // Child finishing must not mark query finished yet (root ExplainAnalyze/aggregation still
@@ -174,35 +202,104 @@ public class StandaloneFragmentInstanceManagerTest {
   }
 
   @Test
-  public void testEventDrivenStateTrackerPropagatesChildFailureImmediately() {
-    QueryId queryId = new QueryId("standalone_tracker_fail");
+  public void testEventDrivenStateTrackerFailureAndAbortBranches() {
+    // 1. IoTDBRuntimeException carrying error code.
+    QueryId codedId = new QueryId("standalone_tracker_coded_fail");
+    QueryStateMachine codedState = newRunningQueryStateMachine(codedId);
+    FragmentInstanceId codedChildId = new FragmentInstanceId(new PlanFragmentId(codedId, 1), "0");
+    FragmentInstanceId codedRootId = new FragmentInstanceId(new PlanFragmentId(codedId, 0), "0");
+    FragmentInstanceContext codedChildCtx = registerRunningContext(codedChildId);
+    registerRunningContext(codedRootId);
+
+    StandaloneFragInsStateTracker codedTracker =
+        new StandaloneFragInsStateTracker(
+            codedState,
+            Arrays.asList(
+                mockTrackerInstance(codedChildId, false), mockTrackerInstance(codedRootId, true)),
+            manager);
+    codedTracker.start();
+    codedChildCtx.failed(
+        new IoTDBRuntimeException(
+            "standalone child boom", TSStatusCode.SEMANTIC_ERROR.getStatusCode(), true));
+    assertEquals(QueryState.FAILED, codedState.getState());
+    assertNotNull(codedState.getFailureStatus());
+    assertEquals(
+        TSStatusCode.SEMANTIC_ERROR.getStatusCode(), codedState.getFailureStatus().getCode());
+
+    // 2. Plain unchecked exception (non-IoTDBException -> failureInfoList.get(0).toException()).
+    QueryId plainId = new QueryId("standalone_tracker_plain_fail");
+    QueryStateMachine plainState = newRunningQueryStateMachine(plainId);
+    FragmentInstanceId plainFiId = new FragmentInstanceId(new PlanFragmentId(plainId, 0), "0");
+    FragmentInstanceContext plainCtx = registerRunningContext(plainFiId);
+    StandaloneFragInsStateTracker plainTracker =
+        new StandaloneFragInsStateTracker(
+            plainState, Collections.singletonList(mockTrackerInstance(plainFiId, true)), manager);
+    plainTracker.start();
+    plainCtx.failed(new IllegalStateException("plain driver failure"));
+    assertEquals(QueryState.FAILED, plainState.getState());
+    assertTrue(plainState.getFailureMessage().contains("plain driver failure"));
+
+    // 3. Cancelled FI without failure cause (empty failureInfoList -> RuntimeException message).
+    QueryId cancelledId = new QueryId("standalone_tracker_cancel_fail");
+    QueryStateMachine cancelledState = newRunningQueryStateMachine(cancelledId);
+    FragmentInstanceId cancelledFiId =
+        new FragmentInstanceId(new PlanFragmentId(cancelledId, 0), "0");
+    FragmentInstanceContext cancelledCtx = registerRunningContext(cancelledFiId);
+    StandaloneFragInsStateTracker cancelledTracker =
+        new StandaloneFragInsStateTracker(
+            cancelledState,
+            Collections.singletonList(mockTrackerInstance(cancelledFiId, true)),
+            manager);
+    cancelledTracker.start();
+    cancelledCtx.cancel();
+    assertEquals(QueryState.FAILED, cancelledState.getState());
+
+    // 4. Missing context during start() -> NO_SUCH_INSTANCE -> CANNOT_FETCH_FI_STATE.
+    QueryId missingId = new QueryId("standalone_tracker_missing");
+    QueryStateMachine missingState = newRunningQueryStateMachine(missingId);
+    FragmentInstanceId missingFiId = new FragmentInstanceId(new PlanFragmentId(missingId, 0), "0");
+    StandaloneFragInsStateTracker defaultTracker =
+        new StandaloneFragInsStateTracker(
+            missingState, Collections.singletonList(mockTrackerInstance(missingFiId, true)));
+    defaultTracker.start();
+    assertEquals(QueryState.FAILED, missingState.getState());
+    assertEquals(
+        TSStatusCode.CANNOT_FETCH_FI_STATE.getStatusCode(),
+        missingState.getFailureStatus().getCode());
+
+    // 5. Aborted before start() and aborted before FI finishes -> does not transition state.
+    QueryId abortedId = new QueryId("standalone_tracker_aborted");
+    QueryStateMachine abortedState = newRunningQueryStateMachine(abortedId);
+    FragmentInstanceId abortedFiId = new FragmentInstanceId(new PlanFragmentId(abortedId, 0), "0");
+    FragmentInstanceContext abortedCtx = registerRunningContext(abortedFiId);
+
+    StandaloneFragInsStateTracker abortedBeforeStart =
+        new StandaloneFragInsStateTracker(
+            abortedState,
+            Collections.singletonList(mockTrackerInstance(abortedFiId, true)),
+            manager);
+    abortedBeforeStart.abort();
+    abortedBeforeStart.start();
+    assertEquals(QueryState.RUNNING, abortedState.getState());
+
+    StandaloneFragInsStateTracker abortedAfterStart =
+        new StandaloneFragInsStateTracker(
+            abortedState,
+            Collections.singletonList(mockTrackerInstance(abortedFiId, true)),
+            manager);
+    abortedAfterStart.start();
+    abortedAfterStart.abort();
+    abortedCtx.finished();
+    assertEquals(QueryState.RUNNING, abortedState.getState());
+  }
+
+  private static QueryStateMachine newRunningQueryStateMachine(QueryId queryId) {
     QueryStateMachine queryState =
         new QueryStateMachine(queryId, MoreExecutors.newDirectExecutorService());
     queryState.transitionToPlanned();
     queryState.transitionToDispatching();
     queryState.transitionToRunning();
-
-    FragmentInstanceId childId = new FragmentInstanceId(new PlanFragmentId(queryId, 1), "0");
-    FragmentInstanceId rootId = new FragmentInstanceId(new PlanFragmentId(queryId, 0), "0");
-
-    FragmentInstanceContext childCtx = registerRunningContext(childId);
-    registerRunningContext(rootId);
-
-    StandaloneFragInsStateTracker tracker =
-        new StandaloneFragInsStateTracker(
-            queryState,
-            Arrays.asList(mockTrackerInstance(childId, false), mockTrackerInstance(rootId, true)),
-            manager);
-    tracker.start();
-
-    childCtx.failed(
-        new IoTDBRuntimeException(
-            "standalone child boom", TSStatusCode.SEMANTIC_ERROR.getStatusCode(), true));
-
-    assertEquals(QueryState.FAILED, queryState.getState());
-    assertNotNull(queryState.getFailureStatus());
-    assertEquals(
-        TSStatusCode.SEMANTIC_ERROR.getStatusCode(), queryState.getFailureStatus().getCode());
+    return queryState;
   }
 
   private FragmentInstanceContext registerRunningContext(FragmentInstanceId id) {

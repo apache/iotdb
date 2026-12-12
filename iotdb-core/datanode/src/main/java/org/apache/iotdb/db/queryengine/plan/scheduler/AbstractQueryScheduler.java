@@ -146,7 +146,9 @@ public abstract class AbstractQueryScheduler implements IScheduler {
   protected abstract void terminateQuery(
       Throwable cause, boolean terminateImmediately, boolean firstStop, boolean inFlightDispatch);
 
-  protected void onAbortedDispatchCompleted(Throwable cause) {}
+  protected void onAbortedDispatchCompleted(Throwable cause) {
+    // default no-op
+  }
 
   private boolean needRetry(TSStatus failureStatus) {
     return failureStatus != null
@@ -158,63 +160,22 @@ public abstract class AbstractQueryScheduler implements IScheduler {
 
   @Override
   public void start() {
-    synchronized (this) {
-      if (started || stopped) {
-        return;
-      }
-      started = true;
+    if (!markStarted()) {
+      return;
     }
     stateMachine.transitionToDispatching();
     long startTime = System.nanoTime();
 
     // NOTICE: the FragmentInstance may be dispatched to another Host due to consensus redirect.
     // So we need to start the state fetcher after the dispatching stage.
-    boolean abortedDuringDispatch = false;
-    Throwable abortCause = null;
     try {
       Future<FragInstanceDispatchResult> dispatchResultFuture =
           dispatcher.dispatch(rootSubPlan, instances);
-      FragInstanceDispatchResult result = dispatchResultFuture.get();
-      synchronized (this) {
-        if (stopped) {
-          dispatchComplete = true;
-          abortedDuringDispatch = true;
-          abortCause = stopCause;
-        } else {
-          dispatchComplete = true;
-          dispatchFailed = !result.isSuccessful();
-        }
-      }
-      if (abortedDuringDispatch) {
-        onAbortedDispatchCompleted(abortCause);
-        return;
-      }
-      if (!result.isSuccessful()) {
-        if (needRetry(result.getFailureStatus())) {
-          stateMachine.transitionToPendingRetry(result.getFailureStatus());
-        } else {
-          stateMachine.transitionToFailed(
-              result.getFailureStatus(), result.isFailureCausedByInterruption());
-        }
+      if (!completeDispatch(dispatchResultFuture.get())) {
         return;
       }
     } catch (InterruptedException | ExecutionException | RuntimeException e) {
-      dispatchFailed = true;
-      synchronized (this) {
-        dispatchComplete = true;
-        if (stopped) {
-          abortedDuringDispatch = true;
-          abortCause = stopCause;
-        }
-      }
-      if (e instanceof InterruptedException) {
-        Thread.currentThread().interrupt();
-      }
-      if (abortedDuringDispatch) {
-        onAbortedDispatchCompleted(abortCause != null ? abortCause : e);
-        return;
-      }
-      stateMachine.transitionToFailed(e);
+      failDispatch(e);
       return;
     } finally {
       QUERY_EXECUTION_METRICS.recordExecutionCost(WAIT_FOR_DISPATCH, System.nanoTime() - startTime);
@@ -232,6 +193,60 @@ public abstract class AbstractQueryScheduler implements IScheduler {
 
     this.stateTracker.start();
     logger.debug(DataNodeQueryMessages.STATE_TRACKER_STARTS);
+  }
+
+  private synchronized boolean markStarted() {
+    if (started || stopped) {
+      return false;
+    }
+    started = true;
+    return true;
+  }
+
+  private boolean completeDispatch(FragInstanceDispatchResult result) {
+    boolean abortedDuringDispatch;
+    Throwable abortCause;
+    synchronized (this) {
+      dispatchComplete = true;
+      abortedDuringDispatch = stopped;
+      abortCause = stopCause;
+      if (!abortedDuringDispatch) {
+        dispatchFailed = !result.isSuccessful();
+      }
+    }
+    if (abortedDuringDispatch) {
+      onAbortedDispatchCompleted(abortCause);
+      return false;
+    }
+    if (result.isSuccessful()) {
+      return true;
+    }
+    if (needRetry(result.getFailureStatus())) {
+      stateMachine.transitionToPendingRetry(result.getFailureStatus());
+    } else {
+      stateMachine.transitionToFailed(
+          result.getFailureStatus(), result.isFailureCausedByInterruption());
+    }
+    return false;
+  }
+
+  private void failDispatch(Exception e) {
+    dispatchFailed = true;
+    boolean abortedDuringDispatch;
+    Throwable abortCause;
+    synchronized (this) {
+      dispatchComplete = true;
+      abortedDuringDispatch = stopped;
+      abortCause = stopCause;
+    }
+    if (e instanceof InterruptedException) {
+      Thread.currentThread().interrupt();
+    }
+    if (abortedDuringDispatch) {
+      onAbortedDispatchCompleted(abortCause != null ? abortCause : e);
+    } else {
+      stateMachine.transitionToFailed(e);
+    }
   }
 
   @Override

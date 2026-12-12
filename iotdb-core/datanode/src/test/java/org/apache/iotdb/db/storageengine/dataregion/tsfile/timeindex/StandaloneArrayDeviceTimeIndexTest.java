@@ -35,13 +35,19 @@ import org.junit.rules.TemporaryFolder;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.OutputStream;
+import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -67,7 +73,16 @@ public class StandaloneArrayDeviceTimeIndexTest {
   @Test
   public void testCanonicalizesDeviceIdsAndSharedSegmentsAcrossTsFilesAndDeserialization()
       throws Exception {
-    StandaloneMode.setEnabledForTest(true);
+    StandaloneMode.enable();
+    assertTrue(StandaloneMode.isEnabled());
+
+    StandaloneDeviceIdCanonicalizer canonicalizer = StandaloneDeviceIdCanonicalizer.getInstance();
+    assertNull(canonicalizer.canonicalize(null));
+
+    // Custom non-StringArrayDeviceID implementations are also deduplicated by value equality.
+    IDeviceID custom1 = new CustomDeviceId("custom_a");
+    IDeviceID custom2 = new CustomDeviceId("custom_a");
+    assertSame(canonicalizer.canonicalize(custom1), canonicalizer.canonicalize(custom2));
 
     String prefix1 = new String("root.factory_alpha.line_01");
     String prefix2 = new String("root.factory_alpha.line_01");
@@ -81,7 +96,9 @@ public class StandaloneArrayDeviceTimeIndexTest {
     assertNotSame(dev1A, dev1B);
 
     IDeviceID firstFileD1 = new StringArrayDeviceID(new String[] {prefix1, null, tagA1, dev1A});
-    IDeviceID firstFileD2 = new StringArrayDeviceID(new String[] {prefix2, null, tagA2, dev2});
+    // Share prefix1 reference directly on first segment, but pass fresh tagA2 on later segment so
+    // System.arraycopy(..., 0, i) with i > 0 is also exercised.
+    IDeviceID firstFileD2 = new StringArrayDeviceID(new String[] {prefix1, null, tagA2, dev2});
     IDeviceID secondFileD1 = new StringArrayDeviceID(new String[] {prefix2, null, tagA2, dev1B});
 
     ITimeIndex index1 = TimeIndexLevel.ARRAY_DEVICE_TIME_INDEX.getTimeIndex();
@@ -152,7 +169,7 @@ public class StandaloneArrayDeviceTimeIndexTest {
             .orElseThrow();
     assertSame(storedInIndex1D1, bufferD1);
 
-    // Map constructor also canonicalizes keys.
+    // Map constructors (HashMap, ConcurrentHashMap, null) and TimeIndexLevel factory methods.
     Map<IDeviceID, Integer> rawMap = new HashMap<>();
     rawMap.put(
         new StringArrayDeviceID(
@@ -163,9 +180,25 @@ public class StandaloneArrayDeviceTimeIndexTest {
               new String("sensor_unit_001")
             }),
         0);
-    StandaloneArrayDeviceTimeIndex fromMap =
-        new StandaloneArrayDeviceTimeIndex(rawMap, new long[] {1L}, new long[] {2L});
-    assertSame(storedInIndex1D1, fromMap.getDevices().iterator().next());
+    ArrayDeviceTimeIndex fromLevelStandalone =
+        TimeIndexLevel.createArrayDeviceTimeIndex(rawMap, new long[] {1L}, new long[] {2L});
+    assertTrue(fromLevelStandalone instanceof StandaloneArrayDeviceTimeIndex);
+    assertSame(storedInIndex1D1, fromLevelStandalone.getDevices().iterator().next());
+
+    StandaloneMode.setEnabledForTest(false);
+    ArrayDeviceTimeIndex fromLevelStandard =
+        TimeIndexLevel.createArrayDeviceTimeIndex(rawMap, new long[] {1L}, new long[] {2L});
+    assertEquals(ArrayDeviceTimeIndex.class, fromLevelStandard.getClass());
+
+    StandaloneMode.setEnabledForTest(true);
+    Map<IDeviceID, Integer> concurrentRaw = new ConcurrentHashMap<>(rawMap);
+    StandaloneArrayDeviceTimeIndex fromConcurrent =
+        new StandaloneArrayDeviceTimeIndex(concurrentRaw, new long[] {1L}, new long[] {2L});
+    assertSame(storedInIndex1D1, fromConcurrent.getDevices().iterator().next());
+
+    StandaloneArrayDeviceTimeIndex fromNullMap =
+        new StandaloneArrayDeviceTimeIndex(null, new long[0], new long[0]);
+    assertTrue(fromNullMap.getDevices().isEmpty());
   }
 
   @Test
@@ -212,6 +245,7 @@ public class StandaloneArrayDeviceTimeIndexTest {
     File tsFile = new File(tempFolder.getRoot(), "1-1-0-0.tsfile");
     assertTrue(tsFile.createNewFile());
     TsFileResource resource = new TsFileResource(tsFile);
+    resource.setTimeIndexType(ITimeIndex.ARRAY_DEVICE_TIME_INDEX_TYPE);
     assertTrue(resource.getTimeIndex() instanceof StandaloneArrayDeviceTimeIndex);
     for (int i = 0; i < 10; i++) {
       resource.updateStartTime(new StringArrayDeviceID("root.edge.gateway.dev_" + i), 100L + i);
@@ -239,7 +273,31 @@ public class StandaloneArrayDeviceTimeIndexTest {
   }
 
   @Test
-  public void testWeakCanonicalizerReclaimsUnreferencedDevicesWithoutMemoryLeak() {
+  public void testWeakCanonicalizerReclaimsUnreferencedDevicesAndHandlesHashCollisions() {
+    StandaloneDeviceIdCanonicalizer.WeakInterner<CollidingKey> interner =
+        new StandaloneDeviceIdCanonicalizer.WeakInterner<>();
+    CollidingKey k1 = new CollidingKey("alpha", 7);
+    CollidingKey k1Dup = new CollidingKey("alpha", 7);
+    CollidingKey k2SameHash = new CollidingKey("beta", 7);
+    assertSame(k1, interner.intern(k1));
+    assertSame(k1, interner.intern(k1Dup));
+    assertSame(k2SameHash, interner.intern(k2SameHash));
+
+    // Exercise WeakEntry equality edge cases (cleared referent, non-WeakEntry, different hash).
+    ReferenceQueue<String> refQueue = new ReferenceQueue<>();
+    StandaloneDeviceIdCanonicalizer.WeakEntry<String> entryA =
+        new StandaloneDeviceIdCanonicalizer.WeakEntry<>("val", 42, refQueue);
+    StandaloneDeviceIdCanonicalizer.WeakEntry<String> entryB =
+        new StandaloneDeviceIdCanonicalizer.WeakEntry<>(new String("val"), 42, refQueue);
+    StandaloneDeviceIdCanonicalizer.WeakEntry<String> entryDiffHash =
+        new StandaloneDeviceIdCanonicalizer.WeakEntry<>("other", 99, refQueue);
+    assertEquals(entryA, entryA);
+    assertEquals(entryA, entryB);
+    assertNotEquals(entryA, entryDiffHash);
+    assertFalse(entryA.equals("not_a_weak_entry"));
+    entryA.clear();
+    assertFalse(entryA.equals(entryB));
+
     StandaloneDeviceIdCanonicalizer canonicalizer = StandaloneDeviceIdCanonicalizer.getInstance();
     WeakReference<IDeviceID> weakDevice = canonicalizeTransientDevice(canonicalizer);
     assertTrue(canonicalizer.getCachedDeviceCount() >= 1);
@@ -267,5 +325,93 @@ public class StandaloneArrayDeviceTimeIndexTest {
                   new String("transient_tag_" + System.nanoTime())
                 }));
     return new WeakReference<>(transientDevice);
+  }
+
+  private static final class CollidingKey {
+    private final String name;
+    private final int fixedHash;
+
+    private CollidingKey(String name, int fixedHash) {
+      this.name = name;
+      this.fixedHash = fixedHash;
+    }
+
+    @Override
+    public int hashCode() {
+      return fixedHash;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof CollidingKey other && Objects.equals(name, other.name);
+    }
+  }
+
+  private static final class CustomDeviceId implements IDeviceID {
+    private final String id;
+
+    private CustomDeviceId(String id) {
+      this.id = id;
+    }
+
+    @Override
+    public int serialize(ByteBuffer byteBuffer) {
+      return 0;
+    }
+
+    @Override
+    public int serialize(OutputStream outputStream) {
+      return 0;
+    }
+
+    @Override
+    public byte[] getBytes() {
+      return new byte[0];
+    }
+
+    @Override
+    public boolean isEmpty() {
+      return id.isEmpty();
+    }
+
+    @Override
+    public String getTableName() {
+      return id;
+    }
+
+    @Override
+    public int segmentNum() {
+      return 1;
+    }
+
+    @Override
+    public Object segment(int i) {
+      return i == 0 ? id : null;
+    }
+
+    @Override
+    public int compareTo(IDeviceID other) {
+      return id.compareTo(other.toString());
+    }
+
+    @Override
+    public long ramBytesUsed() {
+      return 32L;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof CustomDeviceId other && Objects.equals(id, other.id);
+    }
+
+    @Override
+    public int hashCode() {
+      return id.hashCode();
+    }
+
+    @Override
+    public String toString() {
+      return id;
+    }
   }
 }
