@@ -228,7 +228,6 @@ public class ColumnHeaderConstant {
   public static final String IS_DEGRADED = "IsDegraded";
   public static final String RECENT_FAILURES = "RecentFailures";
   public static final String PROCEDURE_ID = "ProcedureId";
-  public static final String PIPE_PROCEDURE_ID = "procedureId";
 
   // column names for show repair data partition table progress
   public static final String REPAIR_DATA_PARTITION_TABLE_STATUS = "Status";
@@ -705,7 +704,7 @@ public class ColumnHeaderConstant {
   public static final List<ColumnHeader> showPipeProceduresColumnHeaders =
       ImmutableList.of(
           new ColumnHeader(ID, TSDataType.TEXT),
-          new ColumnHeader(PIPE_PROCEDURE_ID, TSDataType.TEXT),
+          new ColumnHeader(PROCEDURE_ID, TSDataType.TEXT),
           new ColumnHeader(OPERATION, TSDataType.TEXT),
           new ColumnHeader(STATE, TSDataType.TEXT),
           new ColumnHeader(PROGRESS, TSDataType.TEXT),

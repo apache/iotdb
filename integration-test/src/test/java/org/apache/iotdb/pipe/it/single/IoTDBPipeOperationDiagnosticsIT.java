@@ -55,6 +55,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.sql.Connection;
 import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collections;
@@ -101,6 +102,23 @@ public class IoTDBPipeOperationDiagnosticsIT {
           EnvFactory.getEnv().cleanClusterEnvironment();
         }
       };
+
+  @Test
+  public void testShowPipeProceduresTreeModelColumnNames() throws Exception {
+    try (final Connection connection =
+            EnvFactory.getEnv()
+                .getConnection(
+                    EnvFactory.getEnv().getDataNodeWrapper(0),
+                    SessionConfig.DEFAULT_USER,
+                    SessionConfig.DEFAULT_PASSWORD,
+                    BaseEnv.TREE_SQL_DIALECT);
+        final Statement statement = connection.createStatement();
+        final ResultSet resultSet = statement.executeQuery("SHOW PIPE PROCEDURES")) {
+      final ResultSetMetaData metadata = resultSet.getMetaData();
+      Assert.assertEquals(6, metadata.getColumnCount());
+      Assert.assertEquals("ProcedureId", metadata.getColumnLabel(2));
+    }
+  }
 
   @Test
   public void testDropPipeExposesPreDeleteAndRejectsConcurrentOperations() throws Exception {
@@ -347,11 +365,12 @@ public class IoTDBPipeOperationDiagnosticsIT {
         final ResultSet resultSet = statement.executeQuery("SHOW PIPE PROCEDURES")) {
       Long procedureId = null;
       while (resultSet.next()) {
-        if (pipeName.equals(resultSet.getString(1)) && operation.equals(resultSet.getString(3))) {
+        if (pipeName.equals(resultSet.getString("ID"))
+            && operation.equals(resultSet.getString("operation"))) {
           Assert.assertNull(pipeName + " " + operation, procedureId);
-          procedureId = Long.parseLong(resultSet.getString(2));
-          Assert.assertEquals(state, resultSet.getString(4));
-          Assert.assertEquals(progress, resultSet.getString(5));
+          procedureId = Long.parseLong(resultSet.getString("ProcedureId"));
+          Assert.assertEquals(state, resultSet.getString("State"));
+          Assert.assertEquals(progress, resultSet.getString("Progress"));
         }
       }
       Assert.assertNotNull(pipeName + " " + operation, procedureId);
