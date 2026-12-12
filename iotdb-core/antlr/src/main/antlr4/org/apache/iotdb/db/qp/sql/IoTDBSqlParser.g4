@@ -43,7 +43,7 @@ ddlStatement
     | showDevices | showTimeseries | showChildPaths | showChildNodes | countDevices | countTimeseries | countNodes
     // Device Template
     | createSchemaTemplate | createTimeseriesUsingSchemaTemplate | dropSchemaTemplate | dropTimeseriesOfSchemaTemplate
-    | showSchemaTemplates | showNodesInSchemaTemplate | showPathsUsingSchemaTemplate | showPathsSetSchemaTemplate
+    | showSchemaTemplates | showCreateSchemaTemplate | showNodesInSchemaTemplate | showPathsUsingSchemaTemplate | showPathsSetSchemaTemplate
     | setSchemaTemplate | unsetSchemaTemplate
     | alterSchemaTemplate
     // TTL
@@ -307,6 +307,10 @@ dropTimeseriesOfSchemaTemplate
 // ---- Show Device Template
 showSchemaTemplates
     : SHOW (SCHEMA | DEVICE) TEMPLATES
+    ;
+
+showCreateSchemaTemplate
+    : SHOW CREATE (SCHEMA | DEVICE) TEMPLATE templateName=identifier
     ;
 
 // ---- Show Measurements In Device Template

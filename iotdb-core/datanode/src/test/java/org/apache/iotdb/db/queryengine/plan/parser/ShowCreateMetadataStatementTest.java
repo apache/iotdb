@@ -25,6 +25,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateFunctio
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateTriggerStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowCreateTopicStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowCreateSchemaTemplateStatement;
 
 import org.antlr.v4.runtime.misc.ParseCancellationException;
 import org.junit.Test;
@@ -81,6 +82,25 @@ public class ShowCreateMetadataStatementTest {
         ParseCancellationException.class,
         () ->
             StatementGenerator.createStatement("SHOW CREATE DATABASE root.sg*", ZoneId.of("UTC")));
+  }
+
+  @Test
+  public void testParseShowCreateSchemaTemplateAliases() {
+    Statement deviceTemplate =
+        StatementGenerator.createStatement(
+            "SHOW CREATE DEVICE TEMPLATE `show-create-template`", ZoneId.of("UTC"));
+    Statement schemaTemplate =
+        StatementGenerator.createStatement(
+            "SHOW CREATE SCHEMA TEMPLATE `show-create-template`", ZoneId.of("UTC"));
+
+    assertTrue(deviceTemplate instanceof ShowCreateSchemaTemplateStatement);
+    assertEquals(
+        "show-create-template",
+        ((ShowCreateSchemaTemplateStatement) deviceTemplate).getTemplateName());
+    assertTrue(schemaTemplate instanceof ShowCreateSchemaTemplateStatement);
+    assertEquals(
+        "show-create-template",
+        ((ShowCreateSchemaTemplateStatement) schemaTemplate).getTemplateName());
   }
 
   @Test

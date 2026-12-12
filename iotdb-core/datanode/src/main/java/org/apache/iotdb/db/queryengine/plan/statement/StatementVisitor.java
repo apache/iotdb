@@ -128,6 +128,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.CreateSc
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.DeactivateTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.DropSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.SetSchemaTemplateStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowCreateSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowNodesInSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowPathSetTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowPathsUsingTemplateStatement;
@@ -632,6 +633,11 @@ public abstract class StatementVisitor<R, C> {
   public R visitShowSchemaTemplate(
       ShowSchemaTemplateStatement showSchemaTemplateStatement, C context) {
     return visitStatement(showSchemaTemplateStatement, context);
+  }
+
+  public R visitShowCreateSchemaTemplate(
+      ShowCreateSchemaTemplateStatement showCreateSchemaTemplateStatement, C context) {
+    return visitStatement(showCreateSchemaTemplateStatement, context);
   }
 
   public R visitSetSchemaTemplate(
