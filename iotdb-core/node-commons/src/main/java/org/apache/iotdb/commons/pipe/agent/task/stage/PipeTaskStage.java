@@ -88,6 +88,12 @@ public abstract class PipeTaskStage {
     status = PipeStatus.RUNNING;
   }
 
+  public void awaitFirstExecution() {}
+
+  public void awaitFirstExecutionUntil(final long deadlineNanos) {
+    awaitFirstExecution();
+  }
+
   protected abstract void startSubtask() throws PipeException;
 
   /**
