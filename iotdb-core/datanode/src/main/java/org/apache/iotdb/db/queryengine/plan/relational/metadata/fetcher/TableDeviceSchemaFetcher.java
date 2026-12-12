@@ -531,7 +531,8 @@ public class TableDeviceSchemaFetcher {
     final MPPQueryContext queryContext = fetchContext.getQueryContext();
     final AbstractDeviceEntryMaterializer materializer = fetchContext.getMaterializer();
     final IDeviceID deviceID = convertTagValuesToDeviceID(tableInstance.getTableName(), tagValues);
-    final Map<String, Binary> attributeMap = cache.getDeviceAttribute(database, deviceID);
+    final Map<String, Binary> attributeMap =
+        cache.getDeviceAttribute(database, deviceID, tableInstance.hasAttributeColumns());
 
     // 1. AttributeMap == null means cache miss
     // 2. DeviceEntryList == null means that this is update statement, shall not get from cache and

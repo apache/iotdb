@@ -237,6 +237,34 @@ public class IoTDBStagedTestInsertIT {
     }
   }
 
+  // A cold cache on an ATTRIBUTE-free table must fetch an existing device during TEST INSERT.
+  @Test
+  public void testNoAttributeTableDeviceOnColdCache() throws Exception {
+    try (ITableSession session =
+        new TableSessionBuilder()
+            .nodeUrls(
+                Collections.singletonList(
+                    EnvFactory.getEnv().getIP() + ":" + EnvFactory.getEnv().getPort()))
+            .build()) {
+      session.executeNonQueryStatement("CREATE DATABASE staged_table_no_attribute");
+      session.executeNonQueryStatement("USE staged_table_no_attribute");
+      session.executeNonQueryStatement("CREATE TABLE t(id STRING TAG, v INT64 FIELD)");
+      session.executeNonQueryStatement("INSERT INTO t(time,id,v) VALUES(1,'d',1)");
+      session.executeNonQueryStatement("CLEAR ATTRIBUTE CACHE");
+
+      Tablet tablet =
+          new Tablet(
+              "t",
+              Arrays.asList("id", "v"),
+              Arrays.asList(TSDataType.STRING, TSDataType.INT64),
+              Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD));
+      tablet.addTimestamp(0, 2);
+      tablet.addValue("id", 0, "d");
+      tablet.addValue("v", 0, 2L);
+      session.testInsert(tablet, TestInsertStage.UNTIL_ANALYZED);
+    }
+  }
+
   @Test
   public void testTableDeviceAndAttributeRemainUnchanged() throws Exception {
     try (ITableSession session =

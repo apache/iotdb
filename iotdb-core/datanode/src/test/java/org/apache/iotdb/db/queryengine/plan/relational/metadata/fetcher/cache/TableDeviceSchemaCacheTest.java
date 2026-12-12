@@ -76,6 +76,7 @@ public class TableDeviceSchemaCacheTest {
 
   private static final String database1 = "sg1";
   private static final String database2 = "sg2";
+  private static final String databaseWithoutAttributes = "sg0";
   private static final String table1 = "t1";
   private static final String table2 = "t2";
   private static final String tableNeedLastCacheDisabled = "t_need_last_cache_disabled";
@@ -128,6 +129,14 @@ public class TableDeviceSchemaCacheTest {
 
     DataNodeTableCache.getInstance().preUpdateTable(database2, testTable1, null);
     DataNodeTableCache.getInstance().commitUpdateTable(database2, table1, null, null);
+
+    final TsTable tableWithoutAttributes = new TsTable(testTable1);
+    tableWithoutAttributes.removeColumnSchema(attributeName1);
+    tableWithoutAttributes.removeColumnSchema(attributeName2);
+    DataNodeTableCache.getInstance()
+        .preUpdateTable(databaseWithoutAttributes, tableWithoutAttributes, null);
+    DataNodeTableCache.getInstance()
+        .commitUpdateTable(databaseWithoutAttributes, table1, null, null);
 
     final TsTable testTable2 = new TsTable(table2);
     columnHeaderList.forEach(
@@ -198,6 +207,7 @@ public class TableDeviceSchemaCacheTest {
   public static void clearEnvironment() {
     DataNodeTableCache.getInstance().invalid(database1);
     DataNodeTableCache.getInstance().invalid(database2);
+    DataNodeTableCache.getInstance().invalid(databaseWithoutAttributes);
   }
 
   @After
@@ -207,6 +217,130 @@ public class TableDeviceSchemaCacheTest {
 
   private TableDeviceSchemaCache createTestCache() {
     return TableDeviceSchemaCache.createForTest(1300L);
+  }
+
+  // A device in a table without ATTRIBUTE columns remains a cache hit without allocating an empty
+  // attribute map for every device.
+  @Test
+  public void testNoAttributeTableUsesSharedSchemaMarker() {
+    final IDeviceID device =
+        convertTagValuesToDeviceID(table1, new String[] {"hebei", "p_1", "d_0"});
+    final TableDeviceSchemaCache noAttributeCache = createTestCache();
+    noAttributeCache.putAttributes(databaseWithoutAttributes, device, Collections.emptyMap());
+
+    final TableDeviceSchemaCache attributeCache = createTestCache();
+    attributeCache.putAttributes(database1, device, Collections.emptyMap());
+
+    Assert.assertFalse(noAttributeCache.hasAttributeColumns(databaseWithoutAttributes, table1));
+    Assert.assertTrue(attributeCache.hasAttributeColumns(database1, table1));
+    Assert.assertEquals(
+        Collections.emptyMap(),
+        noAttributeCache.getDeviceAttribute(databaseWithoutAttributes, device));
+    Assert.assertTrue(noAttributeCache.getMemoryUsage() < attributeCache.getMemoryUsage());
+  }
+
+  // A delayed attribute cache update can reach an entry after its table has no ATTRIBUTE columns.
+  @Test
+  public void testReplacingStaleAttributeSchemaReleasesMemory() {
+    final IDeviceID device =
+        convertTagValuesToDeviceID(table1, new String[] {"hebei", "p_1", "d_0"});
+    final TableDeviceSchemaCache cache = createTestCache();
+    final TsTable tableWithoutAttributes =
+        DataNodeTableCache.getInstance().getTable(databaseWithoutAttributes, table1);
+    final TsTable tableWithAttribute = new TsTable(tableWithoutAttributes);
+    tableWithAttribute.addColumnSchema(
+        new AttributeColumnSchema(attributeName1, TSDataType.STRING));
+    DataNodeTableCache.getInstance()
+        .preUpdateTable(databaseWithoutAttributes, tableWithAttribute, null);
+    DataNodeTableCache.getInstance()
+        .commitUpdateTable(databaseWithoutAttributes, table1, null, null);
+
+    try {
+      cache.putAttributes(
+          databaseWithoutAttributes,
+          device,
+          Collections.singletonMap(
+              attributeName1, new Binary("stale", TSFileConfig.STRING_CHARSET)));
+      final long memoryWithStaleAttribute = cache.getMemoryUsage();
+
+      DataNodeTableCache.getInstance()
+          .preUpdateTable(databaseWithoutAttributes, tableWithoutAttributes, null);
+      DataNodeTableCache.getInstance()
+          .commitUpdateTable(databaseWithoutAttributes, table1, null, null);
+      cache.putNoAttributeSchema(databaseWithoutAttributes, device);
+
+      Assert.assertTrue(cache.getMemoryUsage() < memoryWithStaleAttribute);
+      Assert.assertEquals(
+          Collections.emptyMap(), cache.getDeviceAttribute(databaseWithoutAttributes, device));
+    } finally {
+      DataNodeTableCache.getInstance()
+          .preUpdateTable(databaseWithoutAttributes, tableWithoutAttributes, null);
+      DataNodeTableCache.getInstance()
+          .commitUpdateTable(databaseWithoutAttributes, table1, null, null);
+    }
+  }
+
+  // A schema marker is a miss after ATTRIBUTE columns are added, allowing a fetch to promote it.
+  @Test
+  public void testNoAttributeSchemaMarkerPromotesWhenAttributesAreFetched() {
+    final IDeviceID device =
+        convertTagValuesToDeviceID(table1, new String[] {"hebei", "p_1", "d_0"});
+    final TableDeviceSchemaCache cache = createTestCache();
+    cache.putNoAttributeSchema(databaseWithoutAttributes, device);
+
+    final TsTable oldTable =
+        new TsTable(DataNodeTableCache.getInstance().getTable(databaseWithoutAttributes, table1));
+    final TsTable tableWithAttribute = new TsTable(oldTable);
+    tableWithAttribute.addColumnSchema(
+        new AttributeColumnSchema(attributeName1, TSDataType.STRING));
+    DataNodeTableCache.getInstance()
+        .preUpdateTable(databaseWithoutAttributes, tableWithAttribute, null);
+    DataNodeTableCache.getInstance()
+        .commitUpdateTable(databaseWithoutAttributes, table1, null, null);
+
+    try {
+      Assert.assertNull(cache.getDeviceAttribute(databaseWithoutAttributes, device, true));
+      cache.updateAttributes(
+          databaseWithoutAttributes,
+          device,
+          Collections.singletonMap(
+              attributeName1, new Binary("incremental", TSFileConfig.STRING_CHARSET)));
+      Assert.assertNull(cache.getDeviceAttribute(databaseWithoutAttributes, device, true));
+
+      final Map<String, Binary> attributeMap =
+          Collections.singletonMap(attributeName1, new Binary("new", TSFileConfig.STRING_CHARSET));
+      cache.putAttributes(databaseWithoutAttributes, device, attributeMap);
+
+      Assert.assertEquals(
+          attributeMap, cache.getDeviceAttribute(databaseWithoutAttributes, device));
+    } finally {
+      DataNodeTableCache.getInstance().preUpdateTable(databaseWithoutAttributes, oldTable, null);
+      DataNodeTableCache.getInstance()
+          .commitUpdateTable(databaseWithoutAttributes, table1, null, null);
+    }
+  }
+
+  // Dropping the last ATTRIBUTE must leave a last-cache-only entry as a device-schema cache miss.
+  @Test
+  public void testDroppingLastAttributeDoesNotMarkLastCacheOnlyEntryAsExisting() {
+    final IDeviceID device =
+        convertTagValuesToDeviceID(table1, new String[] {"hebei", "p_1", "d_0"});
+    final TableDeviceSchemaCache cache = createTestCache();
+    final TsTable tableWithAttributes =
+        new TsTable(DataNodeTableCache.getInstance().getTable(database1, table1));
+
+    try {
+      cache.declareLastCache(database1, device, new String[] {measurement1}, true);
+      Assert.assertNull(cache.getDeviceAttribute(database1, device));
+
+      cache.invalidate(database1, table1, attributeName1, true);
+      cache.invalidate(database1, table1, attributeName2, true);
+
+      Assert.assertNull(cache.getDeviceAttribute(database1, device));
+    } finally {
+      DataNodeTableCache.getInstance().preUpdateTable(database1, tableWithAttributes, null);
+      DataNodeTableCache.getInstance().commitUpdateTable(database1, table1, null, null);
+    }
   }
 
   @Test

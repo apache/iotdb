@@ -1489,6 +1489,7 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
   @Override
   public void createOrUpdateTableDevice(final CreateOrUpdateTableDeviceNode node)
       throws MetadataException {
+    boolean createdDevice = false;
     for (int i = 0; i < node.getDeviceIdList().size(); i++) {
       final String databaseName = databaseFullPath;
       final String tableName = node.getTableName();
@@ -1499,19 +1500,32 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
       final List<String> attributeNameList = node.getAttributeNameList();
       final Object[] attributeValueList = node.getAttributeValueList().get(i);
 
-      mTree.createOrUpdateTableDevice(
-          tableName,
-          deviceId,
-          () ->
-              deviceAttributeStore.createAttribute(
-                  attributeNameList, attributeValueList, node.getTableName()),
-          pointer -> {
-            updateAttribute(
-                databaseName, tableName, deviceId, pointer, attributeNameList, attributeValueList);
-            deviceAttributeCacheUpdater.afterUpdate();
-          });
+      final boolean created =
+          mTree.createOrUpdateTableDevice(
+              tableName,
+              deviceId,
+              () ->
+                  deviceAttributeStore.createAttribute(
+                      attributeNameList, attributeValueList, node.getTableName()),
+              pointer -> {
+                // An empty attribute list only needs an existence check, not cache propagation.
+                if (!attributeNameList.isEmpty()) {
+                  updateAttribute(
+                      databaseName,
+                      tableName,
+                      deviceId,
+                      pointer,
+                      attributeNameList,
+                      attributeValueList);
+                  deviceAttributeCacheUpdater.afterUpdate();
+                }
+              });
+      createdDevice |= created;
     }
-    writeToMLog(node);
+    // Persist only when the request created a device or contains actual attribute updates.
+    if (createdDevice || !node.getAttributeNameList().isEmpty()) {
+      writeToMLog(node);
+    }
   }
 
   private void updateAttribute(

@@ -19,12 +19,16 @@
 
 package org.apache.iotdb.db.metadata.schemaRegion;
 
+import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.schema.filter.impl.singlechild.NotFilter;
 import org.apache.iotdb.commons.schema.filter.impl.singlechild.TagFilter;
 import org.apache.iotdb.commons.schema.filter.impl.values.InFilter;
 import org.apache.iotdb.commons.schema.filter.impl.values.LikeFilter;
 import org.apache.iotdb.commons.schema.filter.impl.values.PreciseFilter;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceNode;
 import org.apache.iotdb.db.schemaengine.schemaregion.ISchemaRegion;
+import org.apache.iotdb.db.schemaengine.schemaregion.ISchemaRegionPlan;
+import org.apache.iotdb.db.schemaengine.schemaregion.impl.SchemaRegionMemoryImpl;
 import org.apache.iotdb.db.schemaengine.schemaregion.read.resp.info.IDeviceSchemaInfo;
 
 import org.apache.tsfile.common.conf.TSFileConfig;
@@ -40,6 +44,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 public class SchemaRegionTableDeviceTest extends AbstractSchemaRegionTest {
 
@@ -126,6 +137,32 @@ public class SchemaRegionTableDeviceTest extends AbstractSchemaRegionTest {
     Assert.assertEquals(
         new Binary("daily", TSFileConfig.STRING_CHARSET),
         deviceSchemaInfoList.get(0).getAttributeValue("cycle"));
+  }
+
+  // Re-inserting an existing device without attributes must not append another schema MLog entry.
+  @Test
+  public void testExistingDeviceWithoutAttributesDoesNotWriteMLog() throws Exception {
+    if (!testParams.getTestModeName().equals("MemoryMode")) {
+      return;
+    }
+    final SchemaRegionMemoryImpl schemaRegion =
+        spy((SchemaRegionMemoryImpl) getSchemaRegion("db", 0));
+    final CreateOrUpdateTableDeviceNode node =
+        new CreateOrUpdateTableDeviceNode(
+            new PlanNodeId(""),
+            "db",
+            "t_no_attribute_mlog",
+            Collections.singletonList(new Object[] {"d0"}),
+            Collections.emptyList(),
+            Collections.singletonList(new Object[0]));
+    doNothing().when(schemaRegion).writeToMLog(any(ISchemaRegionPlan.class));
+
+    schemaRegion.createOrUpdateTableDevice(node);
+    clearInvocations(schemaRegion);
+
+    schemaRegion.createOrUpdateTableDevice(node);
+
+    verify(schemaRegion, never()).writeToMLog(any(ISchemaRegionPlan.class));
   }
 
   @Test
