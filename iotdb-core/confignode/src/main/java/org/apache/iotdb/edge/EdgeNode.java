@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.edge;
 
+import org.apache.iotdb.commons.conf.StandaloneMode;
 import org.apache.iotdb.confignode.conf.ConfigNodeDescriptor;
 import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
 import org.apache.iotdb.confignode.service.ConfigNode;
@@ -61,6 +62,7 @@ public final class EdgeNode {
   private EdgeNode() {}
 
   public static void main(String[] args) throws Exception {
+    StandaloneMode.enable();
     LOGGER.info(ConfigNodeMessages.LOG_STARTING_IOTDB_EDGE_CONFIGNODE_AND_DATANODE_IN_ONE_77F32605);
 
     final AtomicReference<Throwable> configNodeError = new AtomicReference<>();

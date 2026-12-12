@@ -23,7 +23,10 @@ import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.client.sync.SyncDataNodeInternalServiceClient;
+import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
+import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
+import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
 import org.apache.iotdb.db.queryengine.execution.QueryStateMachine;
 import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceFailureInfo;
 import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceInfo;
@@ -33,6 +36,7 @@ import org.apache.iotdb.db.queryengine.plan.planner.plan.FragmentInstance;
 import org.apache.iotdb.mpp.rpc.thrift.TFetchFragmentInstanceInfoReq;
 import org.apache.iotdb.mpp.rpc.thrift.TFragmentInstanceId;
 import org.apache.iotdb.mpp.rpc.thrift.TFragmentInstanceInfoResp;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.thrift.TException;
 
@@ -53,6 +57,11 @@ public abstract class AbstractFragInsStateTracker implements IFragInstanceStateT
       internalServiceClientManager;
 
   protected AbstractFragInsStateTracker(
+      QueryStateMachine stateMachine, List<FragmentInstance> instances) {
+    this(stateMachine, null, instances, null);
+  }
+
+  protected AbstractFragInsStateTracker(
       QueryStateMachine stateMachine,
       ScheduledExecutorService scheduledExecutor,
       List<FragmentInstance> instances,
@@ -63,6 +72,43 @@ public abstract class AbstractFragInsStateTracker implements IFragInstanceStateT
     this.internalServiceClientManager = internalServiceClientManager;
     this.localhostIpAddr = IoTDBDescriptor.getInstance().getConfig().getInternalAddress();
     this.localhostInternalPort = IoTDBDescriptor.getInstance().getConfig().getInternalPort();
+  }
+
+  protected boolean transitionToFailedIfNeeded(
+      FragmentInstanceId instanceId, FragmentInstanceInfo instanceInfo) {
+    // no such instance may be caused by DN restarting
+    if (instanceInfo.getState() == FragmentInstanceState.NO_SUCH_INSTANCE) {
+      stateMachine.transitionToFailed(
+          new IoTDBException(
+              String.format(
+                  DataNodeQueryMessages
+                      .QUERY_EXCEPTION_FRAGMENTINSTANCE_S_IS_FAILED_S_MAY_BE_CAUSED_BY_DN_RESTARTING_45D7D52A,
+                  instanceId,
+                  instanceInfo.getMessage()),
+              TSStatusCode.CANNOT_FETCH_FI_STATE.getStatusCode(),
+              true));
+      return true;
+    }
+    if (instanceInfo.getState().isFailed()) {
+      if (instanceInfo.getErrorCode().isPresent()) {
+        stateMachine.transitionToFailed(
+            new IoTDBException(
+                instanceInfo.getErrorCode().get().getMessage(),
+                instanceInfo.getErrorCode().get().getCode()));
+      } else if (instanceInfo.getFailureInfoList() == null
+          || instanceInfo.getFailureInfoList().isEmpty()) {
+        stateMachine.transitionToFailed(
+            new RuntimeException(
+                String.format(
+                    DataNodeQueryMessages.QUERY_EXCEPTION_FRAGMENTINSTANCE_S_IS_FAILED_S_566B0005,
+                    instanceId,
+                    instanceInfo.getMessage())));
+      } else {
+        stateMachine.transitionToFailed(instanceInfo.getFailureInfoList().get(0).toException());
+      }
+      return true;
+    }
+    return false;
   }
 
   protected FragmentInstanceInfo fetchInstanceInfo(FragmentInstance instance)

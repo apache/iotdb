@@ -160,6 +160,11 @@ class QueryAttemptRegistry {
   }
 
   void close(QueryAttemptId key, TQueryAdmissionToken token, boolean hasThrowable) {
+    close(key, token, hasThrowable, true);
+  }
+
+  void close(
+      QueryAttemptId key, TQueryAdmissionToken token, boolean hasThrowable, boolean retainFence) {
     // A token from before a restart must not close a new incarnation's state.
     if (!issuedHere(token)) {
       return;
@@ -170,7 +175,11 @@ class QueryAttemptRegistry {
         (ignored, existing) -> {
           long now = ticker.getAsLong();
           if (existing == null) {
-            retainClosure(key, token.getDeadlineNanos(), now);
+            if (retainFence) {
+              retainClosure(key, token.getDeadlineNanos(), now);
+            } else {
+              purgeClosedAttempt(key);
+            }
             return null;
           }
           Entry entry = existing;
@@ -178,7 +187,12 @@ class QueryAttemptRegistry {
             toCancel.addAll(entry.active.values());
           }
           entry.closed = true;
-          entry.extendFence(token.getDeadlineNanos());
+          if (retainFence) {
+            entry.extendFence(token.getDeadlineNanos());
+          } else {
+            entry.retainFenceOnRetire = false;
+            purgeClosedAttempt(key);
+          }
           return retireIfUnused(key, entry, now);
         });
     terminate(toCancel, hasThrowable, false);
@@ -235,10 +249,19 @@ class QueryAttemptRegistry {
       entry.closed = true;
       entry.context = null;
       entry.active = null;
-      retainClosure(key, entry.fenceDeadline, now);
+      if (entry.retainFenceOnRetire) {
+        retainClosure(key, entry.fenceDeadline, now);
+      }
       return null;
     }
     return entry;
+  }
+
+  private void purgeClosedAttempt(QueryAttemptId key) {
+    ClosedAttempt removed = closedAttempts.remove(key);
+    if (removed != null) {
+      closedExpirations.remove(removed);
+    }
   }
 
   private void retainClosure(QueryAttemptId key, long deadline, long now) {
@@ -313,6 +336,7 @@ class QueryAttemptRegistry {
     private boolean hasFence;
     private int remaining;
     private boolean closed;
+    private boolean retainFenceOnRetire = true;
     private DataNodeQueryContext context;
     private Map<FragmentInstanceId, Registration> active = new HashMap<>();
 
