@@ -424,6 +424,7 @@ public class PipeParameters {
       KEYS.add("ssl.key-store-pwd");
       KEYS.add("scp.password");
       KEYS.add("password");
+      KEYS.add("token");
     }
 
     static String hide(final String key, final String value) {

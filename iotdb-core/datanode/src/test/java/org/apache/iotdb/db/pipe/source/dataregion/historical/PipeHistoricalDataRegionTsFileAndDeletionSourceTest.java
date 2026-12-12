@@ -95,6 +95,25 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
 
+  @Test
+  public void testPendingCountGettersDoNotWaitForSourceMonitor() throws Exception {
+    final PipeHistoricalDataRegionTsFileAndDeletionSource source =
+        new PipeHistoricalDataRegionTsFileAndDeletionSource();
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      synchronized (source) {
+        Assert.assertEquals(
+            Integer.valueOf(0),
+            executor.submit(source::getPendingQueueSize).get(1, TimeUnit.SECONDS));
+        Assert.assertEquals(
+            Integer.valueOf(0),
+            executor.submit(source::getPendingTsFileInsertionEventCount).get(1, TimeUnit.SECONDS));
+      }
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
   @SuppressWarnings("unchecked")
   @Test
   public void testActiveUnclosedTsFileIsSelectedConservatively() throws Exception {
@@ -846,6 +865,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
           source,
           "pendingQueue",
           new ArrayDeque<PersistentResource>(Collections.singletonList(resource)));
+      setPrivateField(source, "pendingQueueSize", 1);
 
       manager.pinTsFileResource(resource, false, resourcePipeName);
       ((Set<TsFileResource>) getPrivateField(source, "resourcesWithPinnedTsFile")).add(resource);

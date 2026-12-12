@@ -199,6 +199,24 @@ public class SubscriptionSinkSubtaskManager {
     lifeCycle.start();
   }
 
+  public void awaitFirstExecutionUntil(
+      final String attributeSortedString, final long deadlineNanos) {
+    final PipeSinkSubtaskLifeCycle lifeCycle;
+    synchronized (this) {
+      if (!attributeSortedString2SubtaskLifeCycleMap.containsKey(attributeSortedString)) {
+        throw new PipeException(FAILED_TO_DEREGISTER_EXCEPTION_MESSAGE + attributeSortedString);
+      }
+      lifeCycle = attributeSortedString2SubtaskLifeCycleMap.get(attributeSortedString);
+    }
+
+    try {
+      lifeCycle.awaitFirstExecutionUntil(deadlineNanos);
+    } catch (final InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new PipeException(e.getMessage(), e);
+    }
+  }
+
   public synchronized void stop(final String attributeSortedString) {
     if (!attributeSortedString2SubtaskLifeCycleMap.containsKey(attributeSortedString)) {
       throw new PipeException(FAILED_TO_DEREGISTER_EXCEPTION_MESSAGE + attributeSortedString);

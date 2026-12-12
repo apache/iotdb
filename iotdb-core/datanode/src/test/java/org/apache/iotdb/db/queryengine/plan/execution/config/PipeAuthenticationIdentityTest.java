@@ -20,10 +20,16 @@
 package org.apache.iotdb.db.queryengine.plan.execution.config;
 
 import org.apache.iotdb.commons.audit.UserEntity;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
+import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
+import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.db.auth.AuthorityChecker;
+import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.plan.statement.StatementType;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipeStatement;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 
 import org.junit.Test;
@@ -37,6 +43,8 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.powermock.api.mockito.PowerMockito.mockStatic;
 
@@ -105,6 +113,52 @@ public class PipeAuthenticationIdentityTest {
       assertEquals("10001", sourceAttributes.get(PipeSourceConstant.SOURCE_IOTDB_USER_ID));
       assertEquals("10001", sinkAttributes.get(PipeSinkConstant.SINK_IOTDB_USER_ID));
     }
+  }
+
+  @Test
+  public void testCreatePipeVisitorRecognizesTrimmedCaseVariantUsernameKeys() {
+    mockStatic(AuthorityChecker.class);
+    when(AuthorityChecker.getUserId("source-user")).thenReturn(Optional.of(10001L));
+    when(AuthorityChecker.getUserId("sink-user")).thenReturn(Optional.of(10002L));
+
+    final Map<String, String> sourceAttributes = new HashMap<>();
+    sourceAttributes.put(" SOURCE ", BuiltinPipePlugin.IOTDB_SOURCE.getPipePluginName());
+    sourceAttributes.put(" SOURCE.USERNAME ", "source-user");
+    sourceAttributes.put(" SOURCE.PASSWORD ", "source-password");
+    final Map<String, String> sinkAttributes = new HashMap<>();
+    sinkAttributes.put(" SINK ", BuiltinPipePlugin.WRITE_BACK_SINK.getPipePluginName());
+    sinkAttributes.put(" SINK.USERNAME ", "sink-user");
+    sinkAttributes.put(" SINK.PASSWORD ", "sink-password");
+
+    final CreatePipeStatement statement = new CreatePipeStatement(StatementType.CREATE_PIPE);
+    statement.setPipeName("pipe");
+    statement.setSourceAttributes(sourceAttributes);
+    statement.setProcessorAttributes(new HashMap<>());
+    statement.setSinkAttributes(sinkAttributes);
+
+    final MPPQueryContext context = mock(MPPQueryContext.class);
+    final SessionInfo sessionInfo = mock(SessionInfo.class);
+    when(context.getUserId()).thenReturn(0L);
+    when(context.getUsername()).thenReturn("session-user");
+    when(context.getCliHostname()).thenReturn("session-host");
+    when(context.getSession()).thenReturn(sessionInfo);
+    when(sessionInfo.getUserEntity())
+        .thenReturn(new UserEntity(0L, "session-user", "session-host"));
+
+    new TreeConfigTaskVisitor().visitCreatePipe(statement, context);
+
+    assertEquals("10001", sourceAttributes.get(PipeSourceConstant.SOURCE_IOTDB_USER_ID));
+    assertEquals("10002", sinkAttributes.get(PipeSinkConstant.SINK_IOTDB_USER_ID));
+    assertFalse(sourceAttributes.containsKey(PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY));
+    assertFalse(sinkAttributes.containsKey(PipeSinkConstant.SINK_IOTDB_USERNAME_KEY));
+
+    final PipeParameters normalizedSource =
+        PipePluginAgent.normalizeSourceParameters(new PipeParameters(sourceAttributes));
+    final PipeParameters normalizedSink =
+        PipePluginAgent.normalizeSinkParameters(new PipeParameters(sinkAttributes));
+    assertEquals(
+        "source-user", normalizedSource.getString(PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY));
+    assertEquals("sink-user", normalizedSink.getString(PipeSinkConstant.SINK_IOTDB_USERNAME_KEY));
   }
 
   @Test

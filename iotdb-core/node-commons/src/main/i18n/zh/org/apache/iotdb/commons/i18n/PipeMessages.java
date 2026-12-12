@@ -378,6 +378,10 @@ public final class PipeMessages {
   public static final String PENDING_QUEUE_POLL_INTERRUPTED =
       "待处理队列 poll 操作被中断。";
 
+  public static final String
+      LOG_FIRST_EXECUTION_OF_SUBTASK_ARG_DID_NOT_START_BEFORE_THE_PIPE_TASK_STARTUP_DEADLINE_AE1C5F39 =
+          "子任务 {} 在 Pipe 任务启动等待期限内未开始首次执行。";
+
   // ===================== PipeSubtaskExecutor =====================
 
   public static final String SUBTASK_ALREADY_REGISTERED = "子任务 {} 已注册。";

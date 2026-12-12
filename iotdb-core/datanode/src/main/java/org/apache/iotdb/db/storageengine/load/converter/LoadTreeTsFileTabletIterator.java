@@ -493,9 +493,8 @@ class LoadTreeTsFileTabletIterator
         continue;
       }
       if (completedPointCount > measurementEntry.getValue()) {
-        throw new IOException(
-            StorageEngineMessages
-                .EXCEPTION_FAILED_TO_ITERATE_TABLETS_WHILE_LOADING_TSFILE_4E6289F3);
+        throw createPointCountMismatchException(
+            device, measurement, measurementEntry.getValue(), completedPointCount);
       }
       if (completedPointCount < measurementEntry.getValue()) {
         fallbackMeasurements.add(measurement);
@@ -519,14 +518,33 @@ class LoadTreeTsFileTabletIterator
       final Map<String, Long> expectedPointCounts =
           expectedPointCountsByDevice.getOrDefault(deviceEntry.getKey(), Collections.emptyMap());
       for (final Map.Entry<String, Long> measurementEntry : deviceEntry.getValue().entrySet()) {
-        if (measurementEntry.getValue()
-            > expectedPointCounts.getOrDefault(measurementEntry.getKey(), 0L)) {
-          throw new IOException(
-              StorageEngineMessages
-                  .EXCEPTION_FAILED_TO_ITERATE_TABLETS_WHILE_LOADING_TSFILE_4E6289F3);
+        final long expectedPointCount =
+            expectedPointCounts.getOrDefault(measurementEntry.getKey(), 0L);
+        if (measurementEntry.getValue() > expectedPointCount) {
+          throw createPointCountMismatchException(
+              deviceEntry.getKey(),
+              measurementEntry.getKey(),
+              expectedPointCount,
+              measurementEntry.getValue());
         }
       }
     }
+  }
+
+  private IOException createPointCountMismatchException(
+      final IDeviceID device,
+      final String measurement,
+      final long expectedPointCount,
+      final long actualPointCount) {
+    return new IOException(
+        String.format(
+            StorageEngineMessages
+                .EXCEPTION_POINT_COUNT_MISMATCH_FOR_DEVICE_ARG_MEASUREMENT_ARG_IN_TSFILE_ARG_EXPECTED_ARG_POINTS_BUT_FOUND_ARG_29CEF09B,
+            device,
+            measurement,
+            file.getAbsolutePath(),
+            expectedPointCount,
+            actualPointCount));
   }
 
   private boolean pointCountsMatch(
@@ -614,6 +632,7 @@ class LoadTreeTsFileTabletIterator
           }
 
           verifyParsedPointCounts(
+              device,
               measurements,
               parsedPointCounts,
               metadataPointCountsByDevice.getOrDefault(device, Collections.emptyMap()));
@@ -794,6 +813,7 @@ class LoadTreeTsFileTabletIterator
   }
 
   private void verifyParsedPointCounts(
+      final IDeviceID device,
       final Iterable<String> measurements,
       final Map<String, Long> parsedPointCounts,
       final Map<String, Long> metadataPointCounts)
@@ -802,9 +822,8 @@ class LoadTreeTsFileTabletIterator
       final long parsedPointCount = parsedPointCounts.getOrDefault(measurement, 0L);
       final long metadataPointCount = metadataPointCounts.getOrDefault(measurement, 0L);
       if (parsedPointCount != metadataPointCount) {
-        throw new IOException(
-            StorageEngineMessages
-                .EXCEPTION_FAILED_TO_ITERATE_TABLETS_WHILE_LOADING_TSFILE_4E6289F3);
+        throw createPointCountMismatchException(
+            device, measurement, metadataPointCount, parsedPointCount);
       }
     }
   }
@@ -941,7 +960,10 @@ class LoadTreeTsFileTabletIterator
     return e instanceof RuntimeException
         ? (RuntimeException) e
         : new IllegalStateException(
-            StorageEngineMessages.EXCEPTION_FAILED_TO_ITERATE_TABLETS_WHILE_LOADING_TSFILE_4E6289F3,
+            String.format(
+                StorageEngineMessages
+                    .EXCEPTION_FAILED_TO_ITERATE_TABLETS_WHILE_LOADING_TSFILE_ARG_5DB691BC,
+                e.getMessage()),
             e);
   }
 

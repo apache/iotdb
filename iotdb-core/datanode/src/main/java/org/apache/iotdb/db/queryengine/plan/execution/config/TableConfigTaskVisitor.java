@@ -32,6 +32,7 @@ import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.exception.auth.AccessDeniedException;
 import org.apache.iotdb.commons.executable.ExecutableManager;
 import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
@@ -1356,7 +1357,8 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
       final Map<String, String> replacedSourceAttributes,
       final UserEntity userEntity,
       final boolean isAlter) {
-    final PipeParameters sourceParameters = new PipeParameters(replacedSourceAttributes);
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(new PipeParameters(replacedSourceAttributes));
     final String pluginName =
         sourceParameters
             .getStringOrDefault(
@@ -1439,7 +1441,8 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
       final Map<String, String> connectorAttributes,
       final UserEntity userEntity,
       final boolean isAlter) {
-    final PipeParameters connectorParameters = new PipeParameters(connectorAttributes);
+    final PipeParameters connectorParameters =
+        PipePluginAgent.normalizeSinkParameters(new PipeParameters(connectorAttributes));
     final String pluginName =
         connectorParameters
             .getStringOrDefault(

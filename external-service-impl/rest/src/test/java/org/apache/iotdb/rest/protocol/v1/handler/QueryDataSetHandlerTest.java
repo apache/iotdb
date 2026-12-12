@@ -58,6 +58,21 @@ public class QueryDataSetHandlerTest {
   }
 
   @Test
+  public void showDeleteTimeSeriesProgressFillsTheQueryDataSet() throws Exception {
+    Response response =
+        QueryDataSetHandler.fillQueryDataSet(
+            new TestQueryExecution(newTsBlock(1L, 11L)),
+            new ShowDeleteTimeSeriesProgressStatement(),
+            1);
+
+    assertTrue(response.getEntity() instanceof QueryDataSet);
+    QueryDataSet dataSet = (QueryDataSet) response.getEntity();
+    assertEquals(
+        Collections.singletonList(TestQueryExecution.COLUMN_NAME), dataSet.getColumnNames());
+    assertEquals(Collections.singletonList(Collections.singletonList(11L)), dataSet.getValues());
+  }
+
+  @Test
   public void fillDataSetWithTimestampsShouldAllowResultAtExactLimit() throws Exception {
     Response response =
         QueryDataSetHandler.fillDataSetWithTimestamps(

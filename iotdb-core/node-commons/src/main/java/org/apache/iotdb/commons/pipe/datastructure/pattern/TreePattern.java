@@ -940,6 +940,9 @@ public abstract class TreePattern {
       }
 
       final String currentSegment = pathNodes[index];
+      if (IoTDBConstant.MULTI_LEVEL_PATH_WILDCARD.equals(currentSegment)) {
+        return false;
+      }
 
       // 3. Direct Match in Trie
       final TrieNode child = node.children.get(currentSegment);
@@ -1000,6 +1003,16 @@ public abstract class TreePattern {
           return checkOverlap(node.wildcardNode, pathNodes, index + 1);
         }
         return false;
+      }
+
+      if (PathPatternUtil.hasWildcard(pNode)) {
+        for (final Map.Entry<String, TrieNode> childEntry : node.children.entrySet()) {
+          if (PathPatternUtil.isNodeMatch(pNode, childEntry.getKey())
+              && checkOverlap(childEntry.getValue(), pathNodes, index + 1)) {
+            return true;
+          }
+        }
+        return node.wildcardNode != null && checkOverlap(node.wildcardNode, pathNodes, index + 1);
       }
 
       // 5. Case: Query Node is specific (e.g., "d1")

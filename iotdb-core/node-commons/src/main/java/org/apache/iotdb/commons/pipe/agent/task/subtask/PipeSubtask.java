@@ -24,7 +24,6 @@ import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.pipe.agent.task.execution.PipeSubtaskScheduler;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.pipe.api.event.Event;
-import org.apache.iotdb.pipe.api.exception.PipeException;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.FutureCallback;
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListeningExecutorService;
@@ -36,7 +35,6 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -119,27 +117,37 @@ public abstract class PipeSubtask
     firstExecutionLatch.set(new CountDownLatch(1));
   }
 
-  public final void awaitFirstExecution() throws InterruptedException {
-    awaitFirstExecution(getFirstExecutionTimeoutInMs(), TimeUnit.MILLISECONDS);
+  public final boolean awaitFirstExecution() throws InterruptedException {
+    return awaitFirstExecutionUntil(getFirstExecutionDeadlineNanos());
   }
 
-  public final void awaitFirstExecution(final long timeout, final TimeUnit timeUnit)
+  public final boolean awaitFirstExecution(final long timeout, final TimeUnit timeUnit)
       throws InterruptedException {
-    if (!firstExecutionLatch.get().await(timeout, timeUnit)) {
-      throw new PipeException(
-          String.format(
-              PipeMessages
-                  .EXCEPTION_TIMED_OUT_AFTER_ARG_MS_WAITING_FOR_THE_FIRST_EXECUTION_OF_SUBTASK_ARG_71E546A8,
-              timeUnit.toMillis(timeout),
-              getDisplayTaskID()),
-          new TimeoutException());
+    return awaitFirstExecutionUntil(System.nanoTime() + Math.max(0L, timeUnit.toNanos(timeout)));
+  }
+
+  public final boolean awaitFirstExecutionUntil(final long deadlineNanos)
+      throws InterruptedException {
+    final long remainingNanos = Math.max(0L, deadlineNanos - System.nanoTime());
+    final boolean hasStarted =
+        firstExecutionLatch.get().await(remainingNanos, TimeUnit.NANOSECONDS);
+    if (!hasStarted) {
+      LOGGER.warn(
+          PipeMessages
+              .LOG_FIRST_EXECUTION_OF_SUBTASK_ARG_DID_NOT_START_BEFORE_THE_PIPE_TASK_STARTUP_DEADLINE_AE1C5F39,
+          getDisplayTaskID());
     }
+    return hasStarted;
   }
 
   public static long getFirstExecutionTimeoutInMs() {
     return Math.min(
         MAX_FIRST_EXECUTION_TIMEOUT_IN_MS,
         Math.max(1L, CommonDescriptor.getInstance().getConfig().getDnConnectionTimeoutInMS() / 6L));
+  }
+
+  public static long getFirstExecutionDeadlineNanos() {
+    return System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(getFirstExecutionTimeoutInMs());
   }
 
   /** Should be synchronized with {@link PipeSubtask#decreaseReferenceCountAndReleaseLastEvent} */

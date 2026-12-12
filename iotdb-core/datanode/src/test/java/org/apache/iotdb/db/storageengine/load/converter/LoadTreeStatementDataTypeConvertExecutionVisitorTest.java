@@ -587,6 +587,55 @@ public class LoadTreeStatementDataTypeConvertExecutionVisitorTest {
   }
 
   @Test
+  public void testPointCountMismatchIncludesDeviceMeasurementAndCounts() throws Exception {
+    tsFile = new File("load-tree-point-count-mismatch-diagnostic.tsfile");
+    writeAlignedBooleanTsFile(tsFile);
+
+    final IDeviceID device = IDeviceID.Factory.DEFAULT_FACTORY.create(ALIGNED_DEVICE);
+    final List<IMeasurementSchema> schemas =
+        Arrays.asList(
+            new MeasurementSchema("s0", TSDataType.BOOLEAN, TSEncoding.PLAIN),
+            new MeasurementSchema("s1", TSDataType.BOOLEAN, TSEncoding.PLAIN));
+    final Tablet tablet = new Tablet(ALIGNED_DEVICE, schemas, 5);
+    for (int row = 0; row < 5; row++) {
+      tablet.addTimestamp(row, row);
+      tablet.addValue("s0", row, row % 2 == 0);
+      if (row < 4) {
+        tablet.addValue("s1", row, row % 2 != 0);
+      }
+    }
+    final TsFileInsertionEventScanParser scanParser = mock(TsFileInsertionEventScanParser.class);
+    when(scanParser.toTabletWithIsAligneds())
+        .thenReturn(Collections.singletonList(new Pair<>(tablet, true)));
+    when(scanParser.getParsedPointCounts())
+        .thenReturn(Collections.singletonMap(device, Map.of("s0", 5L, "s1", 4L)));
+    when(scanParser.getExpectedPointCounts()).thenReturn(Collections.emptyMap());
+
+    try (final LoadTreeTsFileTabletIterator tabletIterator =
+        new LoadTreeTsFileTabletIterator(
+            tsFile,
+            true,
+            ignored -> scanParser,
+            (queryFile, queryDevice, measurements, startTime, endTime, withMod) ->
+                createEmptyQueryParser())) {
+      final IllegalStateException exception =
+          Assert.assertThrows(
+              IllegalStateException.class,
+              () -> {
+                while (tabletIterator.hasNext()) {
+                  tabletIterator.next();
+                }
+              });
+
+      Assert.assertTrue(exception.getMessage().contains(ALIGNED_DEVICE));
+      Assert.assertTrue(exception.getMessage().contains("s0"));
+      Assert.assertTrue(exception.getMessage().contains(tsFile.getAbsolutePath()));
+      Assert.assertTrue(exception.getMessage().contains("4"));
+      Assert.assertTrue(exception.getMessage().contains("5"));
+    }
+  }
+
+  @Test
   public void testSplitFallbackResumesAfterAlreadyEmittedPoints() throws Exception {
     tsFile = new File("load-tree-query-fallback-split-full-range.tsfile");
     writeAlignedBooleanTsFile(tsFile);

@@ -52,16 +52,14 @@ public class PipeFunctionSupport {
       final Map<String, String> extractorAttributes,
       final String sourceKey,
       final String extractorKey) {
-    String key = sourceKey;
-    String value = extractorAttributes.get(key);
-    if (value != null) {
-      return new Pair<>(key, value);
+    Pair<String, String> pair = getAttributeByNormalizedKey(extractorAttributes, sourceKey);
+    if (pair != null) {
+      return pair;
     }
 
     // "source.".length() == 7
     try {
-      key = sourceKey.substring(7);
-      value = extractorAttributes.get(key);
+      pair = getAttributeByNormalizedKey(extractorAttributes, sourceKey.substring(7));
     } catch (Exception e) {
       LOGGER.warn(
           DataNodeQueryMessages
@@ -69,14 +67,21 @@ public class PipeFunctionSupport {
           sourceKey,
           e);
     }
-    if (value != null) {
-      return new Pair<>(key, value);
+    if (pair != null) {
+      return pair;
     }
 
-    key = extractorKey;
-    value = extractorAttributes.get(key);
-    if (value != null) {
-      return new Pair<>(key, value);
+    return getAttributeByNormalizedKey(extractorAttributes, extractorKey);
+  }
+
+  private static Pair<String, String> getAttributeByNormalizedKey(
+      final Map<String, String> extractorAttributes, final String normalizedKey) {
+    for (final Map.Entry<String, String> entry : extractorAttributes.entrySet()) {
+      if (entry.getKey() != null
+          && entry.getValue() != null
+          && normalizedKey.equalsIgnoreCase(entry.getKey().trim())) {
+        return new Pair<>(entry.getKey(), entry.getValue());
+      }
     }
     return null;
   }
