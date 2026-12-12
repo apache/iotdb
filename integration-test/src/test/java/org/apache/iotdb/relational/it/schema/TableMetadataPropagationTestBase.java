@@ -150,12 +150,7 @@ public abstract class TableMetadataPropagationTestBase {
       statement.execute(
           "INSERT INTO sensor(time,device,changing,kept,reading) VALUES(1,'d0','old-0','keep-0',10)");
     }
-    DataNodeWrapper remote = remote();
-    DataNodeWrapper owner =
-        EnvFactory.getEnv().getDataNodeWrapperList().stream()
-            .filter(wrapper -> wrapper != remote)
-            .findFirst()
-            .get();
+    DataNodeWrapper owner = schemaRegionOwner();
     // The remaining devices have never been fetched by the remote coordinator before its gate.
     try (Connection connection = connection(owner);
         Statement statement = connection.createStatement()) {
@@ -178,7 +173,7 @@ public abstract class TableMetadataPropagationTestBase {
     }
   }
 
-  protected DataNodeWrapper remote() throws SQLException {
+  protected DataNodeWrapper schemaRegionOwner() throws SQLException {
     DataNodeWrapper replica = null;
     int regions = 0;
     try (Connection connection = EnvFactory.getEnv().getTableConnection();
@@ -198,6 +193,14 @@ public abstract class TableMetadataPropagationTestBase {
     }
     assertEquals("One sole SchemaRegion replica is required", 1, regions);
     assertNotNull(replica);
+    return replica;
+  }
+
+  protected DataNodeWrapper remote() throws SQLException {
+    return otherDataNode(schemaRegionOwner());
+  }
+
+  protected static DataNodeWrapper otherDataNode(DataNodeWrapper replica) {
     for (DataNodeWrapper wrapper : EnvFactory.getEnv().getDataNodeWrapperList()) {
       if (wrapper != replica) {
         return wrapper;
