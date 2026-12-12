@@ -77,7 +77,7 @@ public final class DataNodePipeMessages {
   // ===================== CONSENSUS =====================
 
   public static final String EXCEPTION_TAG_COLUMN_OF_TABLE_IS_OF_TYPE_BUT_A_TAG_COLUMN_CAN_ONLY_BE_OF_TYPE_STRING_166AB257 =
-      "The tag column {} of table {} is of type {}, but a tag column can only be of type STRING.";
+      "The tag column %s of table %s is of type %s, but a tag column can only be of type STRING.";
 
   public static final String EXCEPTION_DELETION_RESOURCE_EXCEEDS_THE_DAL_BUFFER_SIZE_E2A17CAC =
       "Deletion resource exceeds the DAL buffer size";
@@ -414,6 +414,8 @@ public final class DataNodePipeMessages {
       "Failed to record parse end time for pipe {}";
   public static final String FAILED_TO_RECORD_TABLET_METRICS_FOR_PIPE =
       "Failed to record tablet metrics for pipe {}";
+  public static final String FAILED_TO_RECORD_PARSE_FAILURE_METRICS_FOR_PIPE_ACA61A0B =
+      "Failed to record the parse failure metrics for pipe {}";
   public static final String LOG_FAILED_TO_PRE_ALLOCATE_ARG_BYTES_OF_PARSER_MEMORY_FOR_ARG_FALLING_BACK_TO_GROWING_THE_CHUNK_MEMORY_ON_DEMAND_ARG_4713398A =
       "Failed to pre-allocate {} bytes of parser memory for {}, falling back to growing the chunk "
           + "memory on demand: {}";
@@ -2956,8 +2958,6 @@ public final class DataNodePipeMessages {
       "There are two types of PlanNode in one request: %s and SearchNode";
   public static final String COMPLETE_PAGE_BODY_EXPECTED_ACTUAL_FMT =
       "do not has a complete page body. Expected:%s. Actual:%s";
-  public static final String UNCOMPRESS_PAGE_DATA_FAILED_FMT =
-      "Uncompress error! uncompress size: %scompressed size: %spage header: %s%s";
   public static final String FAILED_TO_CLOSE_LISTENING_QUEUE_FOR_SCHEMAREGION_BECAUSE_FMT =
       "Failed to close listening queue for SchemaRegion %s, because %s";
   public static final String PIPE_SINK_HEARTBEAT_OR_TRANSFER_FAILED_FMT =
@@ -3218,4 +3218,7 @@ public final class DataNodePipeMessages {
   public static final String
       LOG_TABLET_OF_TABLE_ARG_ESTIMATED_ARG_ROWS_ARG_BYTES_FILLED_ARG_ROWS_ARG_BYTES_B6C86C00 =
           "Tablet of table {}: estimated {} rows/{} bytes, filled {} rows/{} bytes";
+
+  public static final String EXCEPTION_INVALID_TSFILE_SCAN_OFFSET_RANGE_START_ARG_END_ARG_DATA_START_ARG_FILE_SIZE_ARG_9A053996 =
+      "Invalid TsFile scan offset range: start %d, end %d, data start %d, file size %d.";
 }

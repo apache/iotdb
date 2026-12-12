@@ -27,6 +27,7 @@ import org.apache.iotdb.db.pipe.event.common.tsfile.parser.table.TsFileInsertion
 import org.apache.iotdb.db.pipe.source.dataregion.IoTDBDataRegionSource;
 import org.apache.iotdb.metrics.AbstractMetricService;
 import org.apache.iotdb.metrics.type.Counter;
+import org.apache.iotdb.metrics.type.Gauge;
 import org.apache.iotdb.metrics.type.Rate;
 import org.apache.iotdb.metrics.type.Timer;
 import org.apache.iotdb.metrics.utils.MetricLevel;
@@ -83,6 +84,30 @@ public class PipeTsFileToTabletsMetricsTest {
     {MetricType.RATE, Metric.PIPE_TSFILE_TO_TABLETS_TABLET_RATE},
     {MetricType.TIMER, Metric.PIPE_TSFILE_TO_TABLETS_TABLET_TIME},
     {MetricType.COUNTER, Metric.PIPE_TSFILE_TO_TABLETS_EMPTY_COUNT},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_EXCEPTION_COUNT},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_FAILED_BYTES},
+    {MetricType.TIMER, Metric.PIPE_TSFILE_PARSE_FAILED_TIME},
+    {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_FAILED_THROUGHPUT},
+    {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_PEAK_CHUNK_MEMORY},
+    {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_PEAK_PAGE_MEMORY},
+    {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_PEAK_TABLET_MEMORY},
+    {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_PREALLOCATED_MEMORY},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_SUBSET_COUNT},
+    {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_COLUMNS},
+    {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_CHUNK_MEMORY},
+    {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_PAGE_MEMORY},
+    {MetricType.GAUGE, Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_TABLETS},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_PAGE_COUNT},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_CHUNK_COUNT},
+  };
+
+  private static final Object[][] PIPE_METRICS_TYPED = {
+    {MetricType.TIMER, Metric.PIPE_TSFILE_TO_TABLETS_TIME},
+    {MetricType.RATE, Metric.PIPE_TSFILE_TO_TABLETS_RATE},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_FILE_COUNT},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_BYTES},
+    {MetricType.RATE, Metric.PIPE_TSFILE_PARSE_BYTES_RATE},
+    {MetricType.RATE, Metric.PIPE_TSFILE_TO_TABLETS_ROW_RATE},
   };
 
   /**
@@ -154,6 +179,22 @@ public class PipeTsFileToTabletsMetricsTest {
     final Timer fileTime = Mockito.mock(Timer.class);
     final Rate fileRate = Mockito.mock(Rate.class);
     final Counter emptyTabletCount = Mockito.mock(Counter.class);
+    final Counter exceptionCount = Mockito.mock(Counter.class);
+    final Counter exceptionTypeCount = Mockito.mock(Counter.class);
+    final Counter failedBytes = Mockito.mock(Counter.class);
+    final Timer failedTime = Mockito.mock(Timer.class);
+    final Gauge failedThroughput = Mockito.mock(Gauge.class);
+    final Gauge peakChunkMemory = Mockito.mock(Gauge.class);
+    final Gauge peakPageMemory = Mockito.mock(Gauge.class);
+    final Gauge peakTabletMemory = Mockito.mock(Gauge.class);
+    final Gauge preallocatedMemory = Mockito.mock(Gauge.class);
+    final Counter subsetCount = Mockito.mock(Counter.class);
+    final Gauge maxSubsetColumns = Mockito.mock(Gauge.class);
+    final Gauge maxSubsetChunkMemory = Mockito.mock(Gauge.class);
+    final Gauge maxSubsetPageMemory = Mockito.mock(Gauge.class);
+    final Gauge maxSubsetTablets = Mockito.mock(Gauge.class);
+    final Counter pageCount = Mockito.mock(Counter.class);
+    final Counter chunkCount = Mockito.mock(Counter.class);
 
     when(source.getPipeName()).thenReturn(pipeName);
     when(source.getCreationTime()).thenReturn(creationTime);
@@ -206,6 +247,96 @@ public class PipeTsFileToTabletsMetricsTest {
         MetricType.COUNTER,
         taskId,
         emptyTabletCount);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_EXCEPTION_COUNT,
+        MetricType.COUNTER,
+        taskId,
+        exceptionCount);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_FAILED_BYTES,
+        MetricType.COUNTER,
+        taskId,
+        failedBytes);
+    mockMetric(
+        metricService, Metric.PIPE_TSFILE_PARSE_FAILED_TIME, MetricType.TIMER, taskId, failedTime);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_FAILED_THROUGHPUT,
+        MetricType.GAUGE,
+        taskId,
+        failedThroughput);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_PEAK_CHUNK_MEMORY,
+        MetricType.GAUGE,
+        taskId,
+        peakChunkMemory);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_PEAK_PAGE_MEMORY,
+        MetricType.GAUGE,
+        taskId,
+        peakPageMemory);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_PEAK_TABLET_MEMORY,
+        MetricType.GAUGE,
+        taskId,
+        peakTabletMemory);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_PREALLOCATED_MEMORY,
+        MetricType.GAUGE,
+        taskId,
+        preallocatedMemory);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_SUBSET_COUNT,
+        MetricType.COUNTER,
+        taskId,
+        subsetCount);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_COLUMNS,
+        MetricType.GAUGE,
+        taskId,
+        maxSubsetColumns);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_CHUNK_MEMORY,
+        MetricType.GAUGE,
+        taskId,
+        maxSubsetChunkMemory);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_PAGE_MEMORY,
+        MetricType.GAUGE,
+        taskId,
+        maxSubsetPageMemory);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_MAX_SUBSET_TABLETS,
+        MetricType.GAUGE,
+        taskId,
+        maxSubsetTablets);
+    mockMetric(
+        metricService, Metric.PIPE_TSFILE_PARSE_PAGE_COUNT, MetricType.COUNTER, taskId, pageCount);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_PARSE_CHUNK_COUNT,
+        MetricType.COUNTER,
+        taskId,
+        chunkCount);
+    when(metricService.getOrCreateCounter(
+            eq(Metric.PIPE_TSFILE_PARSE_EXCEPTION_TYPE_COUNT.toString()),
+            eq(MetricLevel.IMPORTANT),
+            eq(Tag.NAME.toString()),
+            eq(taskId),
+            eq(Tag.TYPE.toString()),
+            eq("IOException")))
+        .thenReturn(exceptionTypeCount);
 
     final PipeTsFileToTabletsMetrics metrics = PipeTsFileToTabletsMetrics.getInstance();
     final Field metricServiceField =
@@ -217,6 +348,33 @@ public class PipeTsFileToTabletsMetricsTest {
     try {
       metrics.register(source);
       metrics.bindTo(metricService);
+
+      for (final String parserType : new String[] {"table", "scan", "query"}) {
+        verify(metricService)
+            .getOrCreateTimer(
+                Metric.PIPE_TSFILE_TO_TABLETS_TIME.toString(),
+                MetricLevel.IMPORTANT,
+                Tag.NAME.toString(),
+                taskId,
+                Tag.TYPE.toString(),
+                parserType);
+        verify(metricService)
+            .getOrCreateCounter(
+                Metric.PIPE_TSFILE_PARSE_BYTES.toString(),
+                MetricLevel.IMPORTANT,
+                Tag.NAME.toString(),
+                taskId,
+                Tag.TYPE.toString(),
+                parserType);
+        verify(metricService)
+            .getOrCreateRate(
+                Metric.PIPE_TSFILE_PARSE_BYTES_RATE.toString(),
+                MetricLevel.IMPORTANT,
+                Tag.NAME.toString(),
+                taskId,
+                Tag.TYPE.toString(),
+                parserType);
+      }
 
       metrics.recordTsFileParseBytes(taskId, 1_000_000L);
       verify(bytesCounter).inc(1_000_000L);
@@ -245,9 +403,41 @@ public class PipeTsFileToTabletsMetricsTest {
       verify(fileTime).updateNanos(500_000_000L);
       verify(fileCount).inc();
 
+      metrics.recordParseException(taskId, "IOException");
+      verify(exceptionCount).inc();
+      verify(exceptionTypeCount).inc();
+
+      metrics.recordParseFailure(taskId, 1_000L, 1_000_000L);
+      verify(failedBytes).inc(1_000L);
+      verify(failedTime).updateNanos(1_000_000L);
+      verify(failedThroughput).set(1_000_000L);
+
+      metrics.recordParseMemory(taskId, 100L, 200L, 300L, 400L);
+      verify(peakChunkMemory).set(100L);
+      verify(peakPageMemory).set(200L);
+      verify(peakTabletMemory).set(300L);
+      verify(preallocatedMemory).set(400L);
+
+      metrics.recordParseStructure(taskId, 10L, 20L, 3L, 7, 800L, 900L, 4);
+      verify(chunkCount).inc(10L);
+      verify(pageCount).inc(20L);
+      verify(subsetCount).inc(3L);
+      verify(maxSubsetColumns).set(7);
+      verify(maxSubsetChunkMemory).set(800L);
+      verify(maxSubsetPageMemory).set(900L);
+      verify(maxSubsetTablets).set(4);
+
       metrics.deregister(taskId);
       deregistered = true;
       verifyAllMetricsRemoved(metricService, taskId);
+      verify(metricService)
+          .remove(
+              MetricType.COUNTER,
+              Metric.PIPE_TSFILE_PARSE_EXCEPTION_TYPE_COUNT.toString(),
+              Tag.NAME.toString(),
+              taskId,
+              Tag.TYPE.toString(),
+              "IOException");
     } finally {
       if (!deregistered) {
         metrics.deregister(taskId);
@@ -353,7 +543,7 @@ public class PipeTsFileToTabletsMetricsTest {
       }
 
       assertTrue(rows > 0);
-      verify(bytesCounter).inc(tsFile.length());
+      verify(bytesCounter).inc(anyLong());
       verify(fileCount).inc();
       verify(fileTime).updateNanos(anyLong());
       verify(rowCount).inc(rows);
@@ -405,6 +595,18 @@ public class PipeTsFileToTabletsMetricsTest {
           .remove(
               (MetricType) metric[0], ((Metric) metric[1]).toString(), Tag.NAME.toString(), taskId);
     }
+    for (final String parserType : new String[] {"table", "scan", "query"}) {
+      for (final Object[] metric : PIPE_METRICS_TYPED) {
+        verify(metricService)
+            .remove(
+                (MetricType) metric[0],
+                ((Metric) metric[1]).toString(),
+                Tag.NAME.toString(),
+                taskId,
+                Tag.TYPE.toString(),
+                parserType);
+      }
+    }
   }
 
   @SuppressWarnings("unchecked")
@@ -439,6 +641,14 @@ public class PipeTsFileToTabletsMetricsTest {
                 eq(taskId)))
             .thenReturn((Timer) value);
         break;
+      case GAUGE:
+        when(metricService.getOrCreateGauge(
+                eq(metric.toString()),
+                eq(MetricLevel.IMPORTANT),
+                eq(Tag.NAME.toString()),
+                eq(taskId)))
+            .thenReturn((Gauge) value);
+        break;
       default:
         throw new IllegalArgumentException(metric.toString());
     }
@@ -461,7 +671,24 @@ public class PipeTsFileToTabletsMetricsTest {
           "pipeTabletRowRateMap",
           "pipeTabletRateMap",
           "pipeTabletTimeMap",
-          "pipeEmptyTabletCountMap"
+          "pipeEmptyTabletCountMap",
+          "pipeParseExceptionCountMap",
+          "pipeParseExceptionTypeCountMap",
+          "pipeParseExceptionTypes",
+          "pipeParseFailedBytesMap",
+          "pipeParseFailedTimeMap",
+          "pipeParseFailedThroughputMap",
+          "pipeParsePeakChunkMemoryMap",
+          "pipeParsePeakPageMemoryMap",
+          "pipeParsePeakTabletMemoryMap",
+          "pipeParsePreallocatedMemoryMap",
+          "pipeParseSubsetCountMap",
+          "pipeParseMaxSubsetColumnsMap",
+          "pipeParseMaxSubsetChunkMemoryMap",
+          "pipeParseMaxSubsetPageMemoryMap",
+          "pipeParseMaxSubsetTabletsMap",
+          "pipeParsePageCountMap",
+          "pipeParseChunkCountMap"
         }) {
       final Field field = PipeTsFileToTabletsMetrics.class.getDeclaredField(fieldName);
       field.setAccessible(true);

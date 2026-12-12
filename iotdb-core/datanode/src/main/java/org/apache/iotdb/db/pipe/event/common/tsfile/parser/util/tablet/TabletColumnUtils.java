@@ -1,0 +1,134 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet;
+
+import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils;
+
+import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.IDeviceID;
+import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.BitMap;
+import org.apache.tsfile.write.record.Tablet;
+
+import java.util.Arrays;
+import java.util.List;
+
+/** Tablet column null-marking and constant tag-column filling helpers. */
+public final class TabletColumnUtils {
+
+  private TabletColumnUtils() {}
+
+  /** Fills the device id columns once, because every row of a tablet has the same device id. */
+  public static void fillDeviceIdColumns(
+      final IDeviceID deviceID,
+      final Tablet tablet,
+      final List<TSDataType> dataTypeList,
+      final int deviceIdSize) {
+    final int maxRows = tablet.getMaxRowNumber();
+    if (maxRows <= 0 || deviceIdSize <= 0) {
+      return;
+    }
+    final Object[] segments = deviceID.getSegments();
+    int segmentIndex = 1;
+    for (int totalSegments = segments.length;
+        segmentIndex < totalSegments && segmentIndex <= deviceIdSize;
+        ++segmentIndex) {
+      fillDeviceIdColumn(
+          tablet,
+          dataTypeList,
+          segmentIndex - 1,
+          segments[segmentIndex] == null ? null : segments[segmentIndex].toString(),
+          maxRows);
+    }
+    for (; segmentIndex <= deviceIdSize; ++segmentIndex) {
+      fillDeviceIdColumn(tablet, dataTypeList, segmentIndex - 1, null, maxRows);
+    }
+  }
+
+  private static void fillDeviceIdColumn(
+      final Tablet tablet,
+      final List<TSDataType> dataTypeList,
+      final int columnIndex,
+      final String segment,
+      final int maxRows) {
+    final Object columnValues = tablet.getValues()[columnIndex];
+    final TSDataType dataType = dataTypeList.get(columnIndex);
+    if (!(columnValues instanceof Object[])) {
+      for (int rowIndex = 0; rowIndex < maxRows; ++rowIndex) {
+        putDeviceIdCell(tablet, columnIndex, dataType, segment, rowIndex);
+      }
+      return;
+    }
+
+    final Object[] values = (Object[]) columnValues;
+    if (segment == null) {
+      if (values instanceof Binary[]) {
+        Arrays.fill(values, 0, maxRows, Binary.EMPTY_VALUE);
+        nullMarks(tablet, columnIndex).markRange(0, maxRows);
+      } else {
+        for (int rowIndex = 0; rowIndex < maxRows; ++rowIndex) {
+          putDeviceIdCell(tablet, columnIndex, dataType, null, rowIndex);
+        }
+      }
+      return;
+    }
+
+    PipeTabletUtils.putValue(tablet, 0, columnIndex, dataType, segment);
+    Arrays.fill(values, 0, maxRows, values[0]);
+  }
+
+  private static void putDeviceIdCell(
+      final Tablet tablet,
+      final int columnIndex,
+      final TSDataType dataType,
+      final String segment,
+      final int rowIndex) {
+    if (segment == null) {
+      PipeTabletUtils.putValue(tablet, rowIndex, columnIndex, dataType, Binary.EMPTY_VALUE);
+      PipeTabletUtils.markNullValue(tablet, rowIndex, columnIndex);
+    } else {
+      PipeTabletUtils.putValue(tablet, rowIndex, columnIndex, dataType, segment);
+    }
+  }
+
+  static BitMap nullMarks(final Tablet tablet, final int columnIndex) {
+    BitMap[] bitMaps = tablet.getBitMaps();
+    if (bitMaps == null) {
+      bitMaps = new BitMap[tablet.getValues().length];
+      tablet.setBitMaps(bitMaps);
+    }
+    if (bitMaps[columnIndex] == null) {
+      bitMaps[columnIndex] = new BitMap(tablet.getMaxRowNumber());
+    }
+    return bitMaps[columnIndex];
+  }
+
+  static void markRangeNull(
+      final Tablet tablet,
+      final Object columnValues,
+      final int columnIndex,
+      final int rowIndex,
+      final int count) {
+    if (columnValues instanceof Binary[]) {
+      Arrays.fill((Binary[]) columnValues, rowIndex, rowIndex + count, Binary.EMPTY_VALUE);
+    }
+    nullMarks(tablet, columnIndex).markRange(rowIndex, count);
+  }
+}

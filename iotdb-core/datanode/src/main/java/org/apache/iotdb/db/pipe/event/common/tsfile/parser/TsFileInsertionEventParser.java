@@ -31,6 +31,7 @@ import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.PipeInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.table.TsFileInsertionEventTableParser;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.CountingTsFileInput;
 import org.apache.iotdb.db.pipe.metric.overview.PipeTsFileToTabletsMetrics;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryBlock;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
@@ -73,6 +74,15 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
   protected long parseStartTimeNano = -1;
   protected boolean parseStartTimeRecorded = false;
   protected boolean parseEndTimeRecorded = false;
+  protected final long parserStartTimeNano = System.nanoTime();
+  protected boolean parseFailureRecorded = false;
+  protected long parseChunkCount = 0L;
+  protected long parsePageCount = 0L;
+  protected long parseSubsetCount = 0L;
+  protected int parseMaxSubsetColumns = 0;
+  protected long parseMaxSubsetChunkMemory = 0L;
+  protected long parseMaxSubsetPageMemory = 0L;
+  protected int parseMaxSubsetTablets = 0;
 
   protected final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForTablet;
 
@@ -90,6 +100,7 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
   protected final TsFileInsertionEventParserMemoryManager memoryManager;
 
   protected TsFileSequenceReader tsFileSequenceReader;
+  protected CountingTsFileInput tsFileInput;
 
   protected Iterable<TabletInsertionEvent> tabletInsertionIterable;
 
@@ -250,6 +261,14 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
    */
   public abstract Iterable<TabletInsertionEvent> toTabletInsertionEvents();
 
+  /** The bytes that the parser has consumed from the TsFile, including metadata reads. */
+  public long getTsFileBytesRead() {
+    return tsFileInput == null ? 0L : tsFileInput.getBytesRead();
+  }
+
+  /** The parser kind that is put in the {@code type} tag of the parser metrics. */
+  protected abstract TsFileParserType getParserType();
+
   /**
    * Record parse start time when hasNext() is called for the first time and returns true. Should be
    * called in Iterator.hasNext() when it's the first call.
@@ -274,12 +293,98 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
       final long parseEndTimeNano = System.nanoTime();
       final long totalTimeNanos = parseEndTimeNano - parseStartTimeNano;
       final String taskID = pipeName + "_" + creationTime;
-      PipeTsFileToTabletsMetrics.getInstance().recordTsFileToTabletTime(taskID, totalTimeNanos);
-      PipeTsFileToTabletsMetrics.getInstance().recordTsFileParseBytes(taskID, tsFileBytes);
+      final String parserType = getParserType().getMetricTag();
+      final long bytesRead = Math.max(0L, getTsFileBytesRead());
+      PipeTsFileToTabletsMetrics.getInstance()
+          .recordTsFileToTabletTime(taskID, totalTimeNanos, parserType);
+      PipeTsFileToTabletsMetrics.getInstance()
+          .recordTsFileParseBytes(taskID, bytesRead, parserType);
+      recordParseMemory(taskID);
+      recordParseStructure(taskID);
       parseEndTimeRecorded = true;
     } catch (final Exception e) {
       LOGGER.warn(DataNodePipeMessages.FAILED_TO_RECORD_PARSE_END_TIME_FOR, pipeName, e);
     }
+  }
+
+  /** The chunk/page/tablet blocks of the parser; subclasses override the blocks they own. */
+  protected TsFileInsertionEventParserMemoryBlock getChunkMemoryBlock() {
+    return null;
+  }
+
+  protected TsFileInsertionEventParserMemoryBlock getPageMemoryBlock() {
+    return null;
+  }
+
+  protected TsFileInsertionEventParserMemoryBlock getTabletMemoryBlock() {
+    return allocatedMemoryBlockForTablet;
+  }
+
+  /** Records the chunk/page/subset decomposition of the parse; the table parser overrides it. */
+  protected void recordParseStructure(final String taskID) {
+    PipeTsFileToTabletsMetrics.getInstance()
+        .recordParseStructure(
+            taskID,
+            parseChunkCount,
+            parsePageCount,
+            parseSubsetCount,
+            parseMaxSubsetColumns,
+            parseMaxSubsetChunkMemory,
+            parseMaxSubsetPageMemory,
+            parseMaxSubsetTablets);
+  }
+
+  private void recordParseMemory(final String taskID) {
+    PipeTsFileToTabletsMetrics.getInstance()
+        .recordParseMemory(
+            taskID,
+            peakMemory(getChunkMemoryBlock()),
+            peakMemory(getPageMemoryBlock()),
+            peakMemory(getTabletMemoryBlock()),
+            tsFileParserPreAllocatedMemorySizeInBytes);
+  }
+
+  private static long peakMemory(final TsFileInsertionEventParserMemoryBlock block) {
+    return block == null ? 0L : block.getPeakMemoryUsageInBytes();
+  }
+
+  /**
+   * Records a parser failure: its exception type, the bytes that the parser had read and the time
+   * that it had spent, so that failed parses have their own exception counts and IO throughput.
+   */
+  protected void recordParseFailure(final Throwable failure) {
+    if (pipeName == null || parseFailureRecorded) {
+      return;
+    }
+    parseFailureRecorded = true;
+    try {
+      final String taskID = pipeName + "_" + creationTime;
+      final Throwable rootCause = rootCause(failure);
+      final long bytesRead =
+          tsFileSequenceReader == null ? 0L : Math.max(0L, tsFileSequenceReader.position());
+      final long startNanos = parseStartTimeRecorded ? parseStartTimeNano : parserStartTimeNano;
+      final long elapsedNanos = Math.max(0L, System.nanoTime() - startNanos);
+      recordParseMemory(taskID);
+      recordParseStructure(taskID);
+      PipeTsFileToTabletsMetrics.getInstance()
+          .recordParseException(taskID, rootCause.getClass().getSimpleName());
+      PipeTsFileToTabletsMetrics.getInstance().recordParseFailure(taskID, bytesRead, elapsedNanos);
+    } catch (final Exception e) {
+      LOGGER.warn(
+          DataNodePipeMessages.FAILED_TO_RECORD_PARSE_FAILURE_METRICS_FOR_PIPE_ACA61A0B,
+          pipeName,
+          e);
+    }
+  }
+
+  private static Throwable rootCause(final Throwable failure) {
+    Throwable cause = failure;
+    for (int depth = 0;
+        depth < 16 && cause.getCause() != null && cause.getCause() != cause;
+        ++depth) {
+      cause = cause.getCause();
+    }
+    return cause;
   }
 
   /**
@@ -307,7 +412,12 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
       final String taskID = pipeName + "_" + creationTime;
       final long tabletMemorySize = PipeMemoryWeightUtil.calculateTabletSizeInBytes(tablet);
       PipeTsFileToTabletsMetrics.getInstance()
-          .recordTabletGenerated(taskID, tabletMemorySize, tablet.getRowSize(), costTimeInNanos);
+          .recordTabletGenerated(
+              taskID,
+              tabletMemorySize,
+              tablet.getRowSize(),
+              costTimeInNanos,
+              getParserType().getMetricTag());
     } catch (final Exception e) {
       LOGGER.warn(DataNodePipeMessages.FAILED_TO_RECORD_TABLET_METRICS_FOR_PIPE, pipeName, e);
     }

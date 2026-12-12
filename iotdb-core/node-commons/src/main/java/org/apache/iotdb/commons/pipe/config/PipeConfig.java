@@ -269,6 +269,10 @@ public class PipeConfig {
     return COMMON_CONFIG.getPipeMaxReaderChunkSize();
   }
 
+  public int getPipeParserInputBufferSize() {
+    return COMMON_CONFIG.getPipeParserInputBufferSize();
+  }
+
   public long getPipeRemainingTimeCommitAutoSwitchSeconds() {
     return COMMON_CONFIG.getPipeRemainingTimeCommitRateAutoSwitchSeconds();
   }
@@ -614,9 +618,6 @@ public class PipeConfig {
         PipeMessages.CONFIG_PIPE_TSFILE_SCAN_PARSING_THRESHOLD,
         getPipeTsFileScanParsingThreshold());
     LOGGER.info(PipeMessages.CONFIG_PIPE_TRANSFER_TSFILE_SYNC, isTransferTsFileSync());
-    LOGGER.info(
-        PipeMessages.CONFIG_PIPE_CHECK_ALL_SYNC_CLIENT_LIVE_TIME_INTERVAL_MS,
-        getPipeCheckAllSyncClientLiveTimeIntervalMs());
     LOGGER.info(
         PipeMessages.CONFIG_PIPE_CHECK_ALL_SYNC_CLIENT_LIVE_TIME_INTERVAL_MS,
         getPipeCheckAllSyncClientLiveTimeIntervalMs());

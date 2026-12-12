@@ -103,19 +103,15 @@ public class ModsOperationUtil {
     }
 
     // Different logic for tree model and table model
-    if (isTableModel) {
-      // For table model: check if any modification affects the device and covers the time range
-      return mods.stream()
-          .anyMatch(
-              modification ->
-                  modification.getTimeRange().contains(startTime, endTime)
-                      && modification.affects(deviceID)
-                      && modification.affects(measurementID));
-    } else {
-      // For tree model: check if any modification covers the time range
-      return mods.stream()
-          .anyMatch(modification -> modification.getTimeRange().contains(startTime, endTime));
+    final List<ModEntry> relevant = new ArrayList<>();
+    for (final ModEntry modification : mods) {
+      if (isTableModel
+          && (!modification.affects(deviceID) || !modification.affects(measurementID))) {
+        continue;
+      }
+      relevant.add(modification);
     }
+    return coversRange(relevant, startTime, endTime);
   }
 
   /**
@@ -222,6 +218,32 @@ public class ModsOperationUtil {
   }
 
   /**
+   * Whether a modification deletes every measurement over the whole range, so the chunk can be
+   * skipped.
+   */
+  public static boolean isAllDeletedByTimeMods(
+      final IDeviceID deviceID,
+      final long startTime,
+      final long endTime,
+      final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
+      final boolean isTableModel) {
+    if (modifications == null || modifications.isEmpty()) {
+      return false;
+    }
+    final List<ModEntry> mods =
+        getOverlappedMods(deviceID, AlignedPath.VECTOR_PLACEHOLDER, modifications, isTableModel);
+    if (mods == null || mods.isEmpty()) {
+      return false;
+    }
+    for (final ModEntry mod : mods) {
+      if (mod.getTimeRange().contains(startTime, endTime) && mod.affectsAll(deviceID)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Check if data at the specified time point is deleted
    *
    * @param time time point
@@ -261,7 +283,7 @@ public class ModsOperationUtil {
       }
     } else {
       // Current index is beyond array bounds, all mods have been processed
-      clearModsAndReset(modsInfo);
+      markModsProcessed(modsInfo);
       return false;
     }
   }
@@ -279,8 +301,8 @@ public class ModsOperationUtil {
       List<ModEntry> mods, long time, int startIndex, ModsInfo modsInfo) {
     int searchIndex = binarySearchMods(mods, time, startIndex);
     if (searchIndex >= mods.size()) {
-      // All mods checked, clear mods list and reset index to 0
-      clearModsAndReset(modsInfo);
+      // All mods checked
+      markModsProcessed(modsInfo);
       return false;
     }
 
@@ -297,21 +319,43 @@ public class ModsOperationUtil {
   }
 
   /**
-   * Clear mods list and reset index to 0
-   *
-   * @param modsInfo mods information to update
-   */
-  /**
    * Sorts the modifications that were filtered for one cell by time and merges the ranges that
    * overlap or touch. {@link ModificationUtils#sortAndMerge} keeps the ranges apart when their
    * predicates differ, which leaves the maximum of the ranges non-monotonic, while the binary
    * search of {@link ModsInfo} relies on it. Once filtered, every entry deletes the same cell, so
    * the predicate does not need to be compared.
    */
-  private static List<ModEntry> sortAndMergeByTime(final List<ModEntry> modifications) {
-    if (modifications.size() <= 1) {
-      return modifications;
+  private static boolean coversRange(
+      final List<ModEntry> modifications, final long startTime, final long endTime) {
+    if (modifications.isEmpty()) {
+      return false;
     }
+    final List<ModEntry> sorted = new ArrayList<>(modifications);
+    sorted.sort(Comparator.comparing(ModEntry::getTimeRange));
+    long covered = startTime;
+    for (final ModEntry modification : sorted) {
+      final long min = modification.getTimeRange().getMin();
+      final long max = modification.getTimeRange().getMax();
+      if (max < covered) {
+        continue;
+      }
+      if (min > covered) {
+        return false;
+      }
+      if (max >= endTime) {
+        return true;
+      }
+      covered = max + 1;
+    }
+    return false;
+  }
+
+  private static List<ModEntry> sortAndMergeByTime(final List<ModEntry> source) {
+    if (source.size() <= 1) {
+      return source;
+    }
+    // The list can come from a shared PatternTreeMap cache. Never sort it in place.
+    final List<ModEntry> modifications = new ArrayList<>(source);
     modifications.sort(Comparator.comparing(ModEntry::getTimeRange));
     final List<ModEntry> merged = new ArrayList<>(modifications.size());
     ModEntry current = modifications.get(0).clone();
@@ -328,9 +372,13 @@ public class ModsOperationUtil {
     return merged;
   }
 
-  private static void clearModsAndReset(ModsInfo modsInfo) {
-    modsInfo.setMods(Collections.emptyList());
-    modsInfo.setCurrentIndex(0);
+  /**
+   * Moves the cursor past the end. The list is kept because later passes still need it.
+   *
+   * @param modsInfo mods information to update
+   */
+  private static void markModsProcessed(final ModsInfo modsInfo) {
+    modsInfo.setCurrentIndex(modsInfo.getMods().size());
   }
 
   /**

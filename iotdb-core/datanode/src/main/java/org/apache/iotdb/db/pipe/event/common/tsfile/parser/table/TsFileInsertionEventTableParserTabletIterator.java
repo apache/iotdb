@@ -28,11 +28,13 @@ import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils.TabletStringInternPool;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.ChunkDirectTabletReader;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
+import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.AbstractAlignedChunkMetadata;
@@ -46,6 +48,8 @@ import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.common.Chunk;
 import org.apache.tsfile.read.controller.IMetadataQuerier;
 import org.apache.tsfile.read.controller.MetadataQuerierByFileImpl;
+import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
@@ -55,6 +59,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -64,12 +69,8 @@ import java.util.Objects;
 import java.util.function.Predicate;
 
 /**
- * Iterates over the tablets of the tables of a TsFile, one tablet at a time.
- *
- * <p>The iterator only drives the traversal: it walks the table schemas, the devices and the chunk
- * groups, reserves the memory of the chunks and of the decoded pages, and creates a tablet whenever
- * the table, the device or the chunk group changes. Reading the pages and filling the tablets is
- * delegated to {@link TableChunkDirectTabletReader}.
+ * Streams the tablets of a table-model TsFile. It drives the table/device/chunk traversal and
+ * delegates page decoding to {@link ChunkDirectTabletReader}.
  */
 public class TsFileInsertionEventTableParserTabletIterator
     implements Iterator<Tablet>, AutoCloseable {
@@ -98,7 +99,7 @@ public class TsFileInsertionEventTableParserTabletIterator
   private final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications;
 
   // Reads the pages of the current chunk group and decodes them straight into the tablet arrays
-  private TableChunkDirectTabletReader directReader;
+  private ChunkDirectTabletReader directReader;
 
   // The time that the last tablet took to be produced, reported as the cost of one tablet
   private long lastTabletBuildTimeNanos = -1;
@@ -108,6 +109,8 @@ public class TsFileInsertionEventTableParserTabletIterator
   // cannot be allocated must stay here: otherwise the retry would start a new tablet while the
   // reader has already advanced past the rows of this one, and those rows would never be emitted
   private Tablet pendingTablet;
+  private Binary[] pendingTabletDeviceTags;
+  private long pendingTabletMemorySize;
 
   private final boolean hasMods;
 
@@ -117,6 +120,7 @@ public class TsFileInsertionEventTableParserTabletIterator
   private IDeviceID pendingDeviceID;
   private List<AbstractAlignedChunkMetadata> pendingAlignedChunkMetadataList;
   private AbstractAlignedChunkMetadata currentChunkMetadata;
+  private Binary[] encodedDeviceTags;
   private Chunk timeChunk;
   private long timeChunkSize;
   private int offset;
@@ -132,6 +136,15 @@ public class TsFileInsertionEventTableParserTabletIterator
   // Whether the pages that the reader holds are charged to the page block already. The pages are
   // decoded before the block is resized, so a retry can find rows whose reservation is still due
   private boolean pageMemoryReserved;
+
+  private long subsetCount;
+  private long pageCount;
+  private long chunkCount;
+  private int maxSubsetColumns;
+  private long maxSubsetChunkMemory;
+  private long maxSubsetPageMemory;
+  private int maxSubsetTablets;
+  private int currentSubsetTablets;
 
   // The chunk of the column that did not fit into the current subset: the next subset of the same
   // chunk group starts with that column, so the chunk is kept instead of being read from the file
@@ -240,6 +253,11 @@ public class TsFileInsertionEventTableParserTabletIterator
                 }
                 offset = 0;
               }
+              if (isTimeDeletedByMods(
+                  currentChunkMetadata.getStartTime(), currentChunkMetadata.getEndTime())) {
+                currentChunkMetadata = null;
+                break;
+              }
               initChunkReader(currentChunkMetadata);
               state = State.INIT_DATA;
               break;
@@ -280,6 +298,7 @@ public class TsFileInsertionEventTableParserTabletIterator
               }
 
               deviceID = pendingDeviceID;
+              encodedDeviceTags = encodeDeviceTags(deviceID, deviceIdSize);
               chunkMetadataList = pendingAlignedChunkMetadataList.iterator();
               pendingDeviceID = null;
               pendingAlignedChunkMetadataList = null;
@@ -373,10 +392,44 @@ public class TsFileInsertionEventTableParserTabletIterator
    * it once the tablet that this iterator built has been handed over (a size of 0 releases it).
    */
   void setBufferedTabletMemorySize(final long sizeInBytes) {
-    bufferedTabletMemorySize = sizeInBytes;
-    if (allocatedMemoryBlockForTablet.getMemoryUsageInBytes() > sizeInBytes) {
-      allocatedMemoryBlockForTablet.forceResize(sizeInBytes);
+    bufferedTabletMemorySize = Math.max(0L, sizeInBytes);
+    if (closed) {
+      return;
     }
+    // The tablet under lookahead is still owned by this iterator. Keeping it in the lower bound
+    // stops an OOM retry from shrinking the block and losing its accounting.
+    final long required = bufferedTabletMemorySize + pendingTabletMemorySize;
+    if (allocatedMemoryBlockForTablet.getMemoryUsageInBytes() > required) {
+      allocatedMemoryBlockForTablet.forceResize(required);
+    }
+  }
+
+  public long getSubsetCount() {
+    return subsetCount;
+  }
+
+  public long getPageCount() {
+    return pageCount;
+  }
+
+  public long getChunkCount() {
+    return chunkCount;
+  }
+
+  public int getMaxSubsetColumns() {
+    return maxSubsetColumns;
+  }
+
+  public long getMaxSubsetChunkMemory() {
+    return maxSubsetChunkMemory;
+  }
+
+  public long getMaxSubsetPageMemory() {
+    return maxSubsetPageMemory;
+  }
+
+  public int getMaxSubsetTablets() {
+    return maxSubsetTablets;
   }
 
   /**
@@ -397,6 +450,7 @@ public class TsFileInsertionEventTableParserTabletIterator
 
   private Tablet buildNextTabletInternal() {
     Tablet tablet = pendingTablet;
+    Binary[] tabletDeviceTags = pendingTabletDeviceTags;
     // The estimate below is only computed together with a new tablet: a tablet that is resumed
     // after memory pressure already holds its rows, so comparing it against the default 0 estimate
     // would report a bogus diagnostic on every retry
@@ -432,13 +486,14 @@ public class TsFileInsertionEventTableParserTabletIterator
                 new ArrayList<>(dataTypeList),
                 new ArrayList<>(columnTypes),
                 rowCountAndMemorySize.getLeft());
+        tabletDeviceTags = encodedDeviceTags;
         // From here on the rows of the pages that have been decoded are in the tablet, so it has to
         // survive an out of memory of the page or chunk group that the next iteration loads
         pendingTablet = tablet;
-        // The device id columns are identical for all the rows of the tablet, so they are filled
-        // once instead of row by row
-        TableChunkDirectTabletReader.fillDeviceIdColumns(
-            deviceID, tablet, dataTypeList, deviceIdSize);
+        pendingTabletDeviceTags = tabletDeviceTags;
+        pendingTabletMemorySize = PipeMemoryWeightUtil.calculateTabletSizeInBytes(tablet);
+        ++currentSubsetTablets;
+        maxSubsetTablets = Math.max(maxSubsetTablets, currentSubsetTablets);
       }
 
       final int capacity = tablet.getMaxRowNumber() - tablet.getRowSize();
@@ -461,8 +516,13 @@ public class TsFileInsertionEventTableParserTabletIterator
       checkTabletEstimate(tablet, estimatedRowCount, estimatedSize);
     }
 
+    if (tablet.getRowSize() > 0) {
+      fillEncodedDeviceTags(tablet, tabletDeviceTags, tablet.getRowSize());
+    }
     PipeTabletUtils.compactBitMaps(tablet);
     pendingTablet = null;
+    pendingTabletDeviceTags = null;
+    pendingTabletMemorySize = 0L;
     return tablet;
   }
 
@@ -494,6 +554,7 @@ public class TsFileInsertionEventTableParserTabletIterator
     if (!directReader.loadNextPage()) {
       return false;
     }
+    ++pageCount;
     reserveCurrentPageMemory();
     return true;
   }
@@ -530,6 +591,7 @@ public class TsFileInsertionEventTableParserTabletIterator
       }
       timeChunk = loadedTimeChunk;
       timeChunkSize = loadedTimeChunkSize;
+      ++chunkCount;
     }
     timeChunk.getData().rewind();
     long size = timeChunkSize;
@@ -576,7 +638,7 @@ public class TsFileInsertionEventTableParserTabletIterator
     final long maxReaderChunkSize =
         Math.max(0L, PipeConfig.getInstance().getPipeMaxReaderChunkSize());
     // The decoded time page is held next to the value pages, so it is part of the page budget
-    long estimatedPageBytes = TableChunkDirectTabletReader.estimatePageBytes(timeChunk);
+    long estimatedPageBytes = ChunkDirectTabletReader.estimateTimePageBytes(timeChunk);
     try {
       for (; offset < fieldSchemaList.size(); ++offset) {
         final IMeasurementSchema schema = fieldSchemaList.get(offset);
@@ -605,9 +667,10 @@ public class TsFileInsertionEventTableParserTabletIterator
         } else {
           closePendingSubsetBoundaryChunk();
           chunk = reader.readMemChunk((ChunkMetadata) metadata);
+          ++chunkCount;
         }
         final long chunkBytes = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk);
-        final long pageBytes = TableChunkDirectTabletReader.estimatePageBytes(chunk);
+        final long pageBytes = ChunkDirectTabletReader.estimatePageBytes(chunk);
         if (hasSelectedNonNullChunk
             && isOverReaderChunkSize(
                 size + chunkBytes, estimatedPageBytes + pageBytes, maxReaderChunkSize)) {
@@ -669,14 +732,13 @@ public class TsFileInsertionEventTableParserTabletIterator
       throw failure;
     }
 
-    if (offset >= fieldSchemaList.size()) {
-      currentChunkMetadata = null;
-    }
-
-    if (!hasSelectedField && offset < fieldSchemaList.size()) {
-      // The subset was left before every field was visited, so the rest of the chunk group is
-      // parsed by the next attempt instead of building a reader without fields
+    if (!hasSelectedField && (initialOffset > 0 || offset < fieldSchemaList.size())) {
+      // The subset has no surviving field. A later subset must not emit the tag-only rows again;
+      // only the first subset of a chunk group that has no field at all does that.
       this.directReader = null;
+      if (offset >= fieldSchemaList.size()) {
+        currentChunkMetadata = null;
+      }
       return;
     }
 
@@ -692,7 +754,10 @@ public class TsFileInsertionEventTableParserTabletIterator
       if (hasMods) {
         this.modsInfoList =
             ModsOperationUtil.initializeMeasurementMods(
-                deviceID, measurementList, modifications, true);
+                deviceID,
+                measurementList.subList(deviceIdSize, measurementList.size()),
+                modifications,
+                true);
         // The rows deleted as a whole are not emitted, matching the rows a query returns
         this.timeModsInfo = ModsOperationUtil.initializeTimeMods(deviceID, modifications, true);
       } else {
@@ -703,7 +768,7 @@ public class TsFileInsertionEventTableParserTabletIterator
       // The reader prunes the pages that do not overlap the time range before decompressing them,
       // and decodes the pages that are kept straight into the tablet arrays
       this.directReader =
-          new TableChunkDirectTabletReader(
+          new ChunkDirectTabletReader(
               retainedTimeChunk,
               valueChunkList,
               new ArrayList<>(dataTypeList.subList(deviceIdSize, dataTypeList.size())),
@@ -712,7 +777,17 @@ public class TsFileInsertionEventTableParserTabletIterator
               endTime,
               hasMods,
               modsInfoList,
-              timeModsInfo);
+              timeModsInfo,
+              ChunkDirectTabletReader.RowRetention.KEEP_ALL_NULL_ROWS,
+              false);
+      ++subsetCount;
+      currentSubsetTablets = 0;
+      maxSubsetColumns = Math.max(maxSubsetColumns, valueChunkList.size());
+      maxSubsetChunkMemory = Math.max(maxSubsetChunkMemory, size);
+      maxSubsetPageMemory = Math.max(maxSubsetPageMemory, estimatedPageBytes);
+      if (offset >= fieldSchemaList.size()) {
+        currentChunkMetadata = null;
+      }
     } catch (final RuntimeException | Error failure) {
       // The subset is not owned by a reader yet: a column type that a tablet cannot hold, or a
       // failure while the modifications are prepared, must not abandon the chunk buffers that the
@@ -778,6 +853,47 @@ public class TsFileInsertionEventTableParserTabletIterator
     return Math.max(requiredSize, budget <= 0 ? doubled : Math.min(doubled, budget));
   }
 
+  private static Binary[] encodeDeviceTags(final IDeviceID deviceID, final int deviceIdSize) {
+    final Binary[] encoded = new Binary[deviceIdSize];
+    if (deviceIdSize <= 0 || deviceID == null) {
+      return encoded;
+    }
+    final Object[] segments = deviceID.getSegments();
+    final int limit = Math.min(segments.length - 1, deviceIdSize);
+    for (int col = 0; col < limit; ++col) {
+      final Object segment = segments[col + 1];
+      encoded[col] =
+          segment == null ? null : new Binary(segment.toString(), TSFileConfig.STRING_CHARSET);
+    }
+    return encoded;
+  }
+
+  private static void fillEncodedDeviceTags(
+      final Tablet tablet, final Binary[] encodedTags, final int rowCount) {
+    if (rowCount <= 0 || encodedTags == null || encodedTags.length == 0) {
+      return;
+    }
+    final Object[] tabletValues = tablet.getValues();
+    BitMap[] bitMaps = tablet.getBitMaps();
+    for (int col = 0; col < encodedTags.length; ++col) {
+      final Binary[] values = (Binary[]) tabletValues[col];
+      final Binary tagValue = encodedTags[col];
+      if (tagValue == null) {
+        Arrays.fill(values, 0, rowCount, Binary.EMPTY_VALUE);
+        if (bitMaps == null) {
+          bitMaps = new BitMap[tabletValues.length];
+          tablet.setBitMaps(bitMaps);
+        }
+        if (bitMaps[col] == null) {
+          bitMaps[col] = new BitMap(tablet.getMaxRowNumber());
+        }
+        bitMaps[col].markRange(0, rowCount);
+      } else {
+        Arrays.fill(values, 0, rowCount, tagValue);
+      }
+    }
+  }
+
   private void closePendingSubsetBoundaryChunk() {
     if (pendingSubsetBoundaryChunk != null) {
       pendingSubsetBoundaryChunk.close();
@@ -795,10 +911,15 @@ public class TsFileInsertionEventTableParserTabletIterator
   }
 
   private void closeDirectReader() {
-    final TableChunkDirectTabletReader previous = directReader;
+    final ChunkDirectTabletReader previous = directReader;
     directReader = null;
+    pageMemoryReserved = false;
     if (previous != null) {
       previous.close();
+    }
+    final long limit = PipeConfig.getInstance().getPipeMaxReaderChunkSize();
+    if (limit > 0 && allocatedMemoryBlockForBatchData.getMemoryUsageInBytes() > limit) {
+      allocatedMemoryBlockForBatchData.forceResize(0);
     }
   }
 
@@ -806,6 +927,8 @@ public class TsFileInsertionEventTableParserTabletIterator
   public void close() {
     closed = true;
     pendingTablet = null;
+    pendingTabletDeviceTags = null;
+    pendingTabletMemorySize = 0L;
     currentChunkMetadata = null;
     chunkMetadataList = null;
     pendingAlignedChunkMetadataList = null;
@@ -828,6 +951,12 @@ public class TsFileInsertionEventTableParserTabletIterator
     return !modifications.isEmpty()
         && ModsOperationUtil.isAllDeletedByMods(
             deviceID, measurementID, startTime, endTime, modifications, true);
+  }
+
+  private boolean isTimeDeletedByMods(final long startTime, final long endTime) {
+    return hasMods
+        && ModsOperationUtil.isAllDeletedByTimeMods(
+            deviceID, startTime, endTime, modifications, true);
   }
 
   private String internMeasurementName(final IMeasurementSchema schema) {

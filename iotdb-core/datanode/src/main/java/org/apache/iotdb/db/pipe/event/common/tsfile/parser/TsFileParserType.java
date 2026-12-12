@@ -17,9 +17,21 @@
  * under the License.
  */
 
-package org.apache.iotdb.db.pipe.event.common.tsfile.parser.scan;
+package org.apache.iotdb.db.pipe.event.common.tsfile.parser;
 
-interface EstimatedMemoryChunkReader {
+/** The parser that produced a parse metric, exposed as the {@code type} tag. */
+public enum TsFileParserType {
+  TABLE("table"),
+  SCAN("scan"),
+  QUERY("query");
 
-  long getCurrentPageEstimatedMemoryUsageInBytes();
+  private final String metricTag;
+
+  TsFileParserType(final String metricTag) {
+    this.metricTag = metricTag;
+  }
+
+  public String getMetricTag() {
+    return metricTag;
+  }
 }

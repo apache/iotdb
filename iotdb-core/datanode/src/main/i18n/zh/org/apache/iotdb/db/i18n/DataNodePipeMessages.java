@@ -77,7 +77,7 @@ public final class DataNodePipeMessages {
   // ===================== CONSENSUS =====================
 
   public static final String EXCEPTION_TAG_COLUMN_OF_TABLE_IS_OF_TYPE_BUT_A_TAG_COLUMN_CAN_ONLY_BE_OF_TYPE_STRING_166AB257 =
-      "表 {} 的 tag 列 {} 类型为 {}，但 tag 列只能是 STRING 类型。";
+      "tag 列 %1$s（表 %2$s）的类型为 %3$s，但 tag 列只能是 STRING 类型。";
 
   public static final String EXCEPTION_DELETION_RESOURCE_EXCEEDS_THE_DAL_BUFFER_SIZE_E2A17CAC =
       "删除资源超过 DAL 缓冲区大小";
@@ -135,7 +135,7 @@ public final class DataNodePipeMessages {
   public static final String PERSISTTHREAD_DID_NOT_TERMINATE_WITHIN_S = "persistThread 在 {} 秒内未终止";
   public static final String READ_DELETION_FILE_MAGIC_VERSION =
       "读取 deletion file-{} magic version: {}";
-  public static final String READ_DELETION_FROM_FILE = "从 file {} 读取 deletion: {}";
+  public static final String READ_DELETION_FROM_FILE = "读取 deletion: {}，来自 file {}";
   public static final String UNABLE_TO_CREATE_IOTCONSENSUSV2_DELETION_DIR_AT =
       "无法在 {} 创建 iotConsensusV2 删除目录";
 
@@ -197,7 +197,7 @@ public final class DataNodePipeMessages {
           "从 ConfigNode 获取 pipe plugin jars 失败。插件：{}，jars：{}，状态：{}。将逐个重试每个插件。";
   public static final String
       LOG_CONFIGNODE_RETURNED_ARG_PIPE_PLUGIN_JARS_FOR_ARG_REQUESTED_PLUGINS_PLUGINS_ARG_JARS_ARG_RETRYING_EACH_PLUGIN_INDIVIDUALLY_27E32FDE =
-          "ConfigNode 为 {} 个请求的插件返回了 {} 个 pipe plugin jars。插件：{}，jars：{}。将逐个重试每个插件。";
+          "ConfigNode 返回了 {} 个 pipe plugin jars，对应 {} 个请求的插件。插件：{}，jars：{}。将逐个重试每个插件。";
   public static final String
       EXCEPTION_FAILED_TO_FETCH_PIPE_PLUGIN_JAR_FROM_CONFIGNODE_FOR_PLUGIN_ARG_JAR_ARG_STATUS_ARG_B7C7FDE5 =
           "从 ConfigNode 获取插件 %s（jar %s）的 pipe plugin jar 失败。状态：%s。";
@@ -393,6 +393,8 @@ public final class DataNodePipeMessages {
       "记录 parse end time for pipe {} 失败";
   public static final String FAILED_TO_RECORD_TABLET_METRICS_FOR_PIPE =
       "记录 tablet metrics for pipe {} 失败";
+  public static final String FAILED_TO_RECORD_PARSE_FAILURE_METRICS_FOR_PIPE_ACA61A0B =
+      "记录 pipe {} 的 parse failure metrics 失败";
   public static final String LOG_FAILED_TO_PRE_ALLOCATE_ARG_BYTES_OF_PARSER_MEMORY_FOR_ARG_FALLING_BACK_TO_GROWING_THE_CHUNK_MEMORY_ON_DEMAND_ARG_4713398A =
       "预分配 {} 字节的 parser 内存失败，对象 {}，改为按需增长 chunk 内存：{}";
   public static final String FOUND_NULL_DEVICEID_REMOVING_ENTRY =
@@ -657,7 +659,7 @@ public final class DataNodePipeMessages {
   public static final String PIPE_SNAPSHOT_MODE_IS_ENABLED_USE_HEARTBEAT =
       "Pipe：快照模式已启用，使用 heartbeat 实时 source。";
   public static final String PIPE_STARTED_HISTORICAL_SOURCE_AND_REALTIME_SOURCE =
-      "Pipe {}@{}：在 {} ms 内成功启动 historical source {} and realtime source {}。";
+      "Pipe {}@{}：成功启动 historical source {} 和 realtime source {}，耗时 {} ms。";
   public static final String PIPE_STARTING_HISTORICAL_SOURCE_AND_REALTIME_SOURCE =
       "Pipe {}@{}：Starting historical source {} and realtime source {}.";
   public static final String PIPE_START_HISTORICAL_SOURCE_AND_REALTIME_SOURCE =
@@ -719,7 +721,7 @@ public final class DataNodePipeMessages {
   public static final String BATCH_ID_CREATE_BATCH_DIR_SUCCESSFULLY_BATCH =
       "批次 id = {}：成功创建 batch dir，batch file dir = {}。";
   public static final String BATCH_ID_DELETE_THE_TSFILE_AFTER_FAILED =
-      "批次 id = {}：写入 tablet 到 {} 失败后，{} 删除 tsfile {}。{}";
+      "批次 id = {}：{} 删除 tsfile {}，因为写入 tablet 到 {} 失败。{}";
   public static final String MESSAGE_MAYBE_THE_TSFILE_NEEDS_TO_BE_DELETED_MANUALLY_342E28E2 =
       "可能需要手动删除该 tsfile。";
   public static final String BATCH_ID_FAILED_TO_BUILD_THE_TABLE =
@@ -765,7 +767,7 @@ public final class DataNodePipeMessages {
       "PipeTreeModelTsFileBuilderV2 向 tsfile 写入 tablet 时发生异常，"
           + "使用 fallback tsfile builder：{}";
   public static final String EXECUTE_STATEMENT_TO_DATABASE_SKIP_BECAUSE_NO =
-      "向数据库 {} 执行语句 {} 时因无权限而跳过。";
+      "执行语句 {} 到数据库 {} 时因无权限而跳过。";
   public static final String FAILED_TO_ACQUIRE_IOPCITEMMGT_ERROR_CODE_0X =
       "获取 IOPCItemMgt, error code: 0x 失败";
   public static final String FAILED_TO_ACQUIRE_IOPCSYNCIO_ERROR_CODE_0X =
@@ -2733,8 +2735,6 @@ public final class DataNodePipeMessages {
       "同一请求中存在两种 PlanNode 类型：%s 和 SearchNode";
   public static final String COMPLETE_PAGE_BODY_EXPECTED_ACTUAL_FMT =
       "page body 不完整。期望：%s。实际：%s";
-  public static final String UNCOMPRESS_PAGE_DATA_FAILED_FMT =
-      "解压失败！解压后大小：%s，压缩后大小：%s，page header：%s%s";
   public static final String FAILED_TO_CLOSE_LISTENING_QUEUE_FOR_SCHEMAREGION_BECAUSE_FMT =
       "关闭 SchemaRegion %s 的监听队列失败，原因：%s";
   public static final String PIPE_SINK_HEARTBEAT_OR_TRANSFER_FAILED_FMT =
@@ -2800,7 +2800,7 @@ public final class DataNodePipeMessages {
   public static final String EXCEPTION_INVALID_BINARY_REQUEST_BODY_LENGTH_ARG_REMAINING_BODY_LENGTH_ARG_5E21BBFC =
       "无效的二进制请求体长度 %s，剩余请求体长度 %s。";
   public static final String EXCEPTION_FAILED_TO_DESERIALIZE_INSERT_NODE_ARG_ARG_IN_TABLET_BATCH_AT_BODY_POSITION_ARG_WITH_REMAINING_BODY_LENGTH_ARG_EC41A1DD =
-      "在 tablet batch 的 body 位置 %s 反序列化 insert 节点 %s/%s 失败，剩余请求体长度 %s。";
+      "在 tablet batch 的 body 位置 %3$s 反序列化 insert 节点 %1$s/%2$s 失败，剩余请求体长度 %4$s。";
   public static final String EXCEPTION_FAILED_TO_DESERIALIZE_RAW_TABLET_ARG_ARG_IN_TABLET_BATCH_AT_BODY_POSITION_ARG_WITH_REMAINING_BODY_LENGTH_ARG_D36919BA =
       "在 tablet batch 的 body 位置 %s 反序列化原始 tablet %s/%s 失败，剩余请求体长度 %s。";
   public static final String EXCEPTION_INSUFFICIENT_BYTES_TO_READ_ARG_IN_TABLET_BATCH_REMAINING_BODY_LENGTH_ARG_343C1B9A =
@@ -2991,4 +2991,7 @@ public final class DataNodePipeMessages {
   public static final String
       LOG_TABLET_OF_TABLE_ARG_ESTIMATED_ARG_ROWS_ARG_BYTES_FILLED_ARG_ROWS_ARG_BYTES_B6C86C00 =
           "表 {} 的 tablet：估算 {} 行/{} 字节，实际填充 {} 行/{} 字节";
+
+  public static final String EXCEPTION_INVALID_TSFILE_SCAN_OFFSET_RANGE_START_ARG_END_ARG_DATA_START_ARG_FILE_SIZE_ARG_9A053996 =
+      "TsFile 扫描偏移范围非法：start %d，end %d，data start %d，文件大小 %d。";
 }

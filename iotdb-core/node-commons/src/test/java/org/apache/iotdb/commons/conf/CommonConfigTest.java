@@ -460,4 +460,26 @@ public class CommonConfigTest {
     Assert.assertEquals(NodeStatus.Running, config.getNodeStatus());
     Assert.assertNull(config.getStatusReason());
   }
+
+  @Test
+  public void testPipeSinkThriftCompressionCanToggleBothWays() {
+    final CommonConfig config = new CommonConfig();
+    config.setPipeSinkRPCThriftCompressionEnabled(true);
+    Assert.assertTrue(config.isPipeSinkRPCThriftCompressionEnabled());
+    config.setPipeSinkRPCThriftCompressionEnabled(false);
+    Assert.assertFalse(config.isPipeSinkRPCThriftCompressionEnabled());
+  }
+
+  @Test
+  public void testEmptyAuditableOperationTypeDoesNotThrow() {
+    final CommonConfig config = new CommonConfig();
+    config.setAuditableOperationType("");
+    Assert.assertEquals("", config.getAuditableOperationTypeInStr());
+  }
+
+  @Test
+  public void testSubscriptionIdleSafeTimeBarrierDefaultMatchesTemplate() {
+    Assert.assertEquals(
+        10_000L, new CommonConfig().getSubscriptionConsensusIdleSafeTimeBarrierIntervalMs());
+  }
 }
