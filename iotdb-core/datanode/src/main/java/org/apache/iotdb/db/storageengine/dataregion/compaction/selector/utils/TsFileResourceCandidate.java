@@ -26,6 +26,7 @@ import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResourceStatus;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.ArrayDeviceTimeIndex;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.ITimeIndex;
+import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.TimeIndexLevel;
 
 import org.apache.tsfile.file.metadata.IDeviceID;
 
@@ -84,7 +85,7 @@ public class TsFileResourceCandidate {
       if (resource.isClosed()) {
         deviceTimeIndex = (ArrayDeviceTimeIndex) timeIndex;
       } else {
-        deviceTimeIndex = new ArrayDeviceTimeIndex();
+        deviceTimeIndex = TimeIndexLevel.createArrayDeviceTimeIndex();
         for (IDeviceID device : ((ArrayDeviceTimeIndex) timeIndex).getDevices()) {
           deviceTimeIndex.updateStartTime(device, timeIndex.getStartTime(device).get());
           deviceTimeIndex.updateEndTime(device, timeIndex.getEndTime(device).get());
@@ -97,7 +98,7 @@ public class TsFileResourceCandidate {
         // deleted file with degraded time index
         if (!resource.resourceFileExists()) {
           hasDetailedDeviceInfo = false;
-          deviceTimeIndex = new ArrayDeviceTimeIndex();
+          deviceTimeIndex = TimeIndexLevel.createArrayDeviceTimeIndex();
           return;
         }
         deviceTimeIndex =
