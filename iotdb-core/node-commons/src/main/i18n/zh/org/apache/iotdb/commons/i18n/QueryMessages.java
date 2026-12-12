@@ -458,6 +458,8 @@ public final class QueryMessages {
   public static final String EXCEPTION_FILL_IS_NULL_3548C13D = "fill 不能为空";
   public static final String EXCEPTION_OFFSET_IS_NULL_82BA6093 = "offset 不能为空";
   public static final String EXCEPTION_LIMIT_IS_NULL_2EE9FA0F = "limit 不能为空";
+  public static final String EXCEPTION_TZ_IS_NULL_EFBAEC33 = "tz 不能为空";
+  public static final String EXCEPTION_INVALID_TIME_ZONE_ARG_43D4C03A = "无效的时区：%s";
   public static final String EXCEPTION_LIMIT_MUST_BE_OPTIONAL_OF_EITHER_FETCHFIRST_OR_LIMIT_TYPE_0636CAA9 = "limit 必须是 FetchFirst 或 Limit 类型之一的可选项";
   public static final String EXCEPTION_ATLEAST_IS_NULL_2FE8D701 = "atLeast 不能为空";
   public static final String EXCEPTION_ATMOST_IS_NULL_778B3B3A = "atMost 不能为空";

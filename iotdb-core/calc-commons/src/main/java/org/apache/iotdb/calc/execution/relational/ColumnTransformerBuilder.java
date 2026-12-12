@@ -400,7 +400,11 @@ public class ColumnTransformerBuilder
         ColumnTransformer child = this.process(node.getExpression(), context);
         context.cache.put(
             node,
-            new ExtractTransformer(INT64, child, node.getField(), context.sessionInfo.getZoneId()));
+            new ExtractTransformer(
+                INT64,
+                child,
+                node.getField(),
+                node.getTimeZone().orElseGet(context.sessionInfo::getZoneId)));
       }
     }
     return getColumnTransformerFromCacheAndAddReferenceCount(node, context);
@@ -697,16 +701,20 @@ public class ColumnTransformerBuilder
             context,
             columnTransformer);
       } else {
-        context.cache.put(
-            node,
-            getFunctionColumnTransformer(node.getName().getSuffix(), node.getArguments(), context));
+        context.cache.put(node, getFunctionColumnTransformer(node, context));
       }
     }
     return getColumnTransformerFromCacheAndAddReferenceCount(node, context);
   }
 
+  private static ZoneId resolveTimeZone(FunctionCall functionCall, Context context) {
+    return functionCall.getTimeZone().orElseGet(context.sessionInfo::getZoneId);
+  }
+
   private ColumnTransformer getFunctionColumnTransformer(
-      String functionName, List<Expression> children, Context context) {
+      FunctionCall functionCall, Context context) {
+    String functionName = functionCall.getName().getSuffix();
+    List<Expression> children = functionCall.getArguments();
     // builtin scalar function
     if (TableBuiltinScalarFunction.DIFF.getFunctionName().equalsIgnoreCase(functionName)) {
       boolean ignoreNull = true;
@@ -1058,7 +1066,8 @@ public class ColumnTransformerBuilder
           ((LongLiteral) children.get(1)).getParsedValue(),
           source,
           ((LongLiteral) children.get(3)).getParsedValue(),
-          context.sessionInfo.getZoneId());
+          resolveTimeZone(functionCall, context),
+          functionCall.getTimeZone().isPresent());
     } else if (TableBuiltinScalarFunction.FORMAT.getFunctionName().equalsIgnoreCase(functionName)) {
       List<ColumnTransformer> columnTransformers = new ArrayList<>();
       //      String pattern = this.process(children.get(0), context).;
@@ -1066,7 +1075,7 @@ public class ColumnTransformerBuilder
         columnTransformers.add(this.process(children.get(i), context));
       }
       return new FormatColumnTransformer(
-          STRING, columnTransformers, context.sessionInfo.getZoneId());
+          STRING, columnTransformers, resolveTimeZone(functionCall, context));
     } else if (FAIL_FUNCTION_NAME.equalsIgnoreCase(functionName)) {
       checkArgument(children.size() == 1 && children.get(0) instanceof StringLiteral);
       return new FailFunctionColumnTransformer(

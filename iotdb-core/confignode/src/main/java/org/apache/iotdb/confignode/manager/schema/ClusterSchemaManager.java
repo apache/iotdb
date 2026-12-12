@@ -432,7 +432,13 @@ public class ClusterSchemaManager {
       infoMap.put(database, databaseInfo);
     }
 
-    return new TShowDatabaseResp().setDatabaseInfoMap(infoMap).setStatus(StatusUtils.OK);
+    return new TShowDatabaseResp()
+        .setDatabaseInfoMap(infoMap)
+        .setStatus(StatusUtils.OK)
+        .setCanSetMaxSchemaRegionGroupNum(
+            CONF.getSchemaRegionGroupExtensionPolicy() == RegionGroupExtensionPolicy.CUSTOM)
+        .setCanSetMaxDataRegionGroupNum(
+            CONF.getDataRegionGroupExtensionPolicy() == RegionGroupExtensionPolicy.CUSTOM);
   }
 
   public Map<String, Long> getTTLInfoForUpgrading() {

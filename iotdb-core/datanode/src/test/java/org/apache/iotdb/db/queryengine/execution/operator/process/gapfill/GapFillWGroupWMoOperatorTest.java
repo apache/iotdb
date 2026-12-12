@@ -404,6 +404,8 @@ public class GapFillWGroupWMoOperatorTest {
             TSDataType.TIMESTAMP, TSDataType.STRING, TSDataType.STRING, TSDataType.DOUBLE),
         groupKeyIndexSet,
         1,
-        ZoneId.of("Asia/Shanghai"));
+        ZoneId.of("Asia/Shanghai"),
+        false,
+        0L);
   }
 }

@@ -35,7 +35,9 @@ import java.nio.ByteBuffer;
 import java.sql.Timestamp;
 import java.text.SimpleDateFormat;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -331,19 +333,6 @@ public class RpcUtils {
     }
   }
 
-  public static String formatDatetimeStr(String datetime, StringBuilder digits) {
-    if (datetime.contains("+")) {
-      String timeZoneStr = datetime.substring(datetime.length() - 6);
-      return datetime.substring(0, datetime.length() - 6) + "." + digits + timeZoneStr;
-    } else if (datetime.contains("Z")) {
-      String timeZoneStr = datetime.substring(datetime.length() - 1);
-      return datetime.substring(0, datetime.length() - 1) + "." + digits + timeZoneStr;
-    } else {
-      String timeZoneStr = "";
-      return datetime + "." + digits + timeZoneStr;
-    }
-  }
-
   private static String formatDatetimeWithFraction(
       ZonedDateTime dateTime, DateTimeFormatter formatter, StringBuilder digits) {
     if (formatter == DateTimeFormatter.ISO_OFFSET_DATE_TIME) {
@@ -352,7 +341,31 @@ public class RpcUtils {
           + digits
           + dateTime.getOffset().getId();
     }
-    return formatDatetimeStr(dateTime.format(formatter), digits);
+    String datetime = dateTime.format(formatter);
+    // A custom pattern that happens to end with "-HH:mm" (e.g. "yyyy-MM-dd-HH:mm") must not be
+    // mistaken for a zone offset, so only look for the offset when the formatter prints one.
+    if (formatterPrintsOffset(formatter, dateTime)) {
+      String offset = dateTime.getOffset().getId();
+      if (datetime.endsWith(offset)) {
+        return datetime.substring(0, datetime.length() - offset.length()) + "." + digits + offset;
+      }
+    }
+    return datetime + "." + digits;
+  }
+
+  private static boolean formatterPrintsOffset(
+      DateTimeFormatter formatter, ZonedDateTime dateTime) {
+    LocalDateTime localDateTime = dateTime.toLocalDateTime();
+    try {
+      // The same local date-time formatted with two different offsets differs only if the pattern
+      // contains zone-offset fields.
+      return !localDateTime
+          .atZone(ZoneOffset.UTC)
+          .format(formatter)
+          .equals(localDateTime.atZone(ZoneOffset.ofHours(5)).format(formatter));
+    } catch (RuntimeException e) {
+      return false;
+    }
   }
 
   @SuppressWarnings("squid:S3776") // Suppress high Cognitive Complexity warning

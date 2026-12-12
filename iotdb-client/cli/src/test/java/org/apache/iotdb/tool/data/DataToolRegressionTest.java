@@ -38,6 +38,7 @@ import org.apache.iotdb.tool.tsfile.ImportTsFileScanTool;
 import org.apache.commons.cli.CommandLine;
 import org.apache.commons.cli.DefaultParser;
 import org.apache.commons.csv.CSVParser;
+import org.apache.commons.csv.CSVRecord;
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.RowRecord;
@@ -48,6 +49,7 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.mockito.ArgumentCaptor;
 
 import java.io.File;
 import java.io.IOException;
@@ -806,6 +808,76 @@ public class DataToolRegressionTest extends AbstractDataTool {
   }
 
   @Test
+  public void testSqlFailureDirectoryPreservesRelativePaths() throws Exception {
+    Path source = Files.createDirectory(directory.resolve("source"));
+    Path bad = Files.createDirectory(source.resolve("bad")).resolve("data.sql");
+    Files.writeString(bad, "INVALID SQL\n");
+    Path good = Files.createDirectory(source.resolve("good")).resolve("data.sql");
+    Files.writeString(good, "FLUSH\n");
+
+    targetPath = source.toString();
+    ImportDataScanTool.setSourceFullPath(targetPath);
+    for (AbstractImportData importer : mockSqlImporters()) {
+      Path failed = temporaryFolder.newFolder().toPath();
+      failedFileDirectory = failed.toString();
+      ImportDataScanTool.traverseAndCollectFiles();
+
+      assertFalse(AbstractImportData.init(importer));
+      assertEquals(1, loadFileFailedNum.sum());
+      assertEquals(1, loadFileSuccessfulNum.sum());
+      assertEquals(
+          List.of("INVALID SQL"), Files.readAllLines(failed.resolve("bad/data.sql.failed")));
+      assertFalse(Files.exists(failed.resolve("good")));
+    }
+  }
+
+  @Test
+  public void testSqlFailureReportLocationsForQueuedFiles() throws Exception {
+    Path unrelated = Files.createDirectory(directory.resolve("unrelated"));
+    for (AbstractImportData importer : mockSqlImporters()) {
+      Path source = temporaryFolder.newFolder().toPath().resolve("data.sql");
+      List<String> statements = List.of("INVALID SQL");
+      Files.write(source, statements);
+      Path adjacentReport = source.resolveSibling("data.sql.failed");
+
+      for (String root : Arrays.asList(source.toString(), null, unrelated.toString())) {
+        targetPath = root;
+        Path failed = temporaryFolder.newFolder().toPath();
+        failedFileDirectory = failed.toString();
+        ImportDataScanTool.putToQueue(source.toString());
+        assertFalse(AbstractImportData.init(importer));
+        assertEquals(1, loadFileFailedNum.sum());
+        assertEquals(statements, Files.readAllLines(failed.resolve("data.sql.failed")));
+        assertFalse(Files.exists(adjacentReport));
+      }
+
+      targetPath = source.getParent().toString();
+      failedFileDirectory = null;
+      ImportDataScanTool.putToQueue(source.toString());
+      assertFalse(AbstractImportData.init(importer));
+      assertEquals(1, loadFileFailedNum.sum());
+      assertEquals(statements, Files.readAllLines(adjacentReport));
+    }
+  }
+
+  private static List<AbstractImportData> mockSqlImporters() throws Exception {
+    fileType = Constants.SQL_SUFFIXS;
+    SessionPool treePool = mock(SessionPool.class);
+    doThrow(new StatementExecutionException("statement failed"))
+        .when(treePool)
+        .executeNonQueryStatement("INVALID SQL");
+    set(ImportDataTree.class, "sessionPool", treePool);
+    ITableSessionPool tablePool = mock(ITableSessionPool.class);
+    ITableSession session = mock(ITableSession.class);
+    when(tablePool.getSession()).thenReturn(session);
+    doThrow(new StatementExecutionException("statement failed"))
+        .when(session)
+        .executeNonQueryStatement("INVALID SQL");
+    set(ImportDataTable.class, "sessionPool", tablePool);
+    return List.of(new ImportDataTree(), new ImportDataTable());
+  }
+
+  @Test
   public void testFailedDeviceCsvDoesNotSkipNextFile() throws Exception {
     Path bad = directory.resolve("a_bad.csv");
     Path good = directory.resolve("b_good.csv");
@@ -1355,6 +1427,33 @@ public class DataToolRegressionTest extends AbstractDataTool {
   }
 
   @Test
+  public void testCsvTextQuoteBoundaries() {
+    for (TSDataType type : Arrays.asList(TSDataType.TEXT, TSDataType.STRING)) {
+      assertEquals("\"", typeTrans("\"", type));
+      assertEquals("", typeTrans("\"\"", type));
+      assertEquals("\"", typeTrans("\"\"\"", type));
+      assertEquals("apple", typeTrans("\"apple\"", type));
+      assertEquals("\"apple", typeTrans("\"apple", type));
+      assertEquals("apple\"", typeTrans("apple\"", type));
+    }
+  }
+
+  @Test
+  public void testReadCsvFilePreservesSingleDoubleQuote() throws IOException {
+    Path csv = directory.resolve("quotes.csv");
+    Files.writeString(csv, "Time,value\n2,\"\n3,`\"`\n");
+    try (CSVParser parser = readCsvFile(csv.toString())) {
+      List<CSVRecord> records = parser.getRecords();
+      assertEquals(2, records.size());
+      for (CSVRecord record : records) {
+        for (TSDataType type : Arrays.asList(TSDataType.TEXT, TSDataType.STRING)) {
+          assertEquals("\"", typeTrans(record.get("value"), type));
+        }
+      }
+    }
+  }
+
+  @Test
   public void testTypeInferKeepsIntegersExact() {
     // FLOAT holds every integer with |v| <= 2^24, so only those get the FLOAT ("int") type.
     for (String value : new String[] {"0", "-0", "+5", "-5", "16777215", "16777216", "-16777216"}) {
@@ -1524,6 +1623,91 @@ public class DataToolRegressionTest extends AbstractDataTool {
     assertEquals(Map.of(1L, -123456789d, 2L, Double.POSITIVE_INFINITY, 3L, 8d), values.get("s3"));
     assertEquals(Map.of(1L, 16777217L, 2L, 3L, 3L, -16777217L), values.get("s4"));
     assertFalse(Files.exists(directory.resolve("numbers.csv.failed_0")));
+  }
+
+  @Test
+  public void testTableCsvKeepsRowsIntactWhenInferringFields() throws Exception {
+    ITableSession session =
+        importCsvWithDeviceAndTemperature(
+            "time,status,device_id,Alarm_Active,temperature,note\n"
+                + "1,,sensor1,true,17,\n"
+                + "2,online,sensor2,false,23,warm\n");
+
+    ArgumentCaptor<Tablet> inserts = ArgumentCaptor.forClass(Tablet.class);
+    verify(session, times(2)).insert(inserts.capture());
+    List<Tablet> tablets = inserts.getAllValues();
+    for (int i = 0; i < tablets.size(); i++) {
+      Tablet tablet = tablets.get(i);
+      assertEquals(1, tablet.getRowSize());
+      assertEquals(i + 1L, tablet.getTimestamp(0));
+      assertEquals(tablet.getSchemas().size(), tablet.getColumnTypes().size());
+    }
+    assertEquals(
+        Map.of(
+            "device_id", List.of(TSDataType.STRING, ColumnCategory.TAG, "sensor1"),
+            "temperature", List.of(TSDataType.INT32, ColumnCategory.FIELD, "17"),
+            "alarm_active", List.of(TSDataType.BOOLEAN, ColumnCategory.FIELD, "true")),
+        tableCsvColumns(tablets.get(0)));
+    assertEquals(
+        Map.of(
+            "device_id", List.of(TSDataType.STRING, ColumnCategory.TAG, "sensor2"),
+            "temperature", List.of(TSDataType.INT32, ColumnCategory.FIELD, "23"),
+            "alarm_active", List.of(TSDataType.BOOLEAN, ColumnCategory.FIELD, "false"),
+            "status", List.of(TSDataType.STRING, ColumnCategory.FIELD, "online"),
+            "note", List.of(TSDataType.STRING, ColumnCategory.FIELD, "warm")),
+        tableCsvColumns(tablets.get(1)));
+  }
+
+  @Test
+  public void testTableCsvAddsExplicitlyTypedNewField() throws Exception {
+    ITableSession session =
+        importCsvWithDeviceAndTemperature(
+            "time,device_id,temperature,Alarm_Code(INT32)\n1,sensor,17,7\n");
+
+    ArgumentCaptor<Tablet> insert = ArgumentCaptor.forClass(Tablet.class);
+    verify(session).insert(insert.capture());
+    Tablet tablet = insert.getValue();
+    assertEquals(1, tablet.getRowSize());
+    assertEquals(1L, tablet.getTimestamp(0));
+    assertEquals(tablet.getSchemas().size(), tablet.getColumnTypes().size());
+    assertEquals(
+        Map.of(
+            "device_id", List.of(TSDataType.STRING, ColumnCategory.TAG, "sensor"),
+            "temperature", List.of(TSDataType.INT32, ColumnCategory.FIELD, "17"),
+            "alarm_code", List.of(TSDataType.INT32, ColumnCategory.FIELD, "7")),
+        tableCsvColumns(tablet));
+  }
+
+  private ITableSession importCsvWithDeviceAndTemperature(String contents) throws Exception {
+    Map<String, TSDataType> types = new LinkedHashMap<>();
+    types.put("device_id", TSDataType.STRING);
+    types.put("temperature", TSDataType.INT32);
+    Map<String, ColumnCategory> categories = new LinkedHashMap<>();
+    categories.put("temperature", ColumnCategory.FIELD);
+    categories.put("device_id", ColumnCategory.TAG);
+    set(ImportDataTable.class, "dataTypes", types);
+    set(ImportDataTable.class, "columnCategory", categories);
+    ITableSession session = mock(ITableSession.class);
+    ITableSessionPool pool = mock(ITableSessionPool.class);
+    when(pool.getSession()).thenReturn(session);
+    set(ImportDataTable.class, "sessionPool", pool);
+    Path csv = directory.resolve("inferred-field.csv");
+    Files.writeString(csv, contents);
+    assertEquals(0, importTableCsv(csv));
+    return session;
+  }
+
+  private static Map<String, List<Object>> tableCsvColumns(Tablet tablet) {
+    Map<String, List<Object>> columns = new HashMap<>();
+    for (int column = 0; column < tablet.getSchemas().size(); column++) {
+      columns.put(
+          tablet.getSchemas().get(column).getMeasurementName(),
+          List.of(
+              tablet.getSchemas().get(column).getType(),
+              tablet.getColumnTypes().get(column),
+              String.valueOf(tablet.getValue(0, column))));
+    }
+    return columns;
   }
 
   @Test

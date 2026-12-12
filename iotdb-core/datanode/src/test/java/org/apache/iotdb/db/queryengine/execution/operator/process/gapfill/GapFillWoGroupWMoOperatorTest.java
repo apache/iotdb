@@ -208,7 +208,9 @@ public class GapFillWoGroupWMoOperatorTest {
             1730390400000L,
             Arrays.asList(TSDataType.TIMESTAMP, TSDataType.DOUBLE),
             1,
-            ZoneId.of("Asia/Shanghai"))) {
+            ZoneId.of("Asia/Shanghai"),
+            false,
+            0L)) {
       int count = 0;
       ListenableFuture<?> listenableFuture = gapFillOperator.isBlocked();
       listenableFuture.get();
@@ -371,7 +373,9 @@ public class GapFillWoGroupWMoOperatorTest {
             1730390400000L,
             Arrays.asList(TSDataType.TIMESTAMP, TSDataType.DOUBLE),
             1,
-            ZoneId.of("Asia/Shanghai"))) {
+            ZoneId.of("Asia/Shanghai"),
+            false,
+            0L)) {
       int count = 0;
       ListenableFuture<?> listenableFuture = gapFillOperator.isBlocked();
       listenableFuture.get();

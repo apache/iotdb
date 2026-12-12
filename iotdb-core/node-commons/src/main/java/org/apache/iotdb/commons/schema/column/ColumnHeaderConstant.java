@@ -144,6 +144,11 @@ public class ColumnHeaderConstant {
   public static final String TAG_FILTER_MESSAGE = "TagFilterMessage";
   public static final String TOPIC = "Topic";
   public static final String CREATE_TOPIC = "Create Topic";
+  public static final String CREATE_FUNCTION = "Create Function";
+  public static final String CREATE_TRIGGER = "Create Trigger";
+  public static final String CREATE_PIPE_PLUGIN = "Create PipePlugin";
+  public static final String CQ_ID = "CQId";
+  public static final String CREATE_CONTINUOUS_QUERY = "Create Continuous Query";
 
   // column names for show subscriptions statement
   public static final String CONSUMER_GROUP_NAME = "ConsumerGroupName";
@@ -920,6 +925,26 @@ public class ColumnHeaderConstant {
   public static final List<ColumnHeader> showCreateViewColumnHeaders =
       ImmutableList.of(
           new ColumnHeader(VIEW, TSDataType.TEXT), new ColumnHeader(CREATE_VIEW, TSDataType.TEXT));
+
+  public static final List<ColumnHeader> showCreateFunctionColumnHeaders =
+      ImmutableList.of(
+          new ColumnHeader(FUNCTION_NAME, TSDataType.TEXT),
+          new ColumnHeader(CREATE_FUNCTION, TSDataType.TEXT));
+
+  public static final List<ColumnHeader> showCreateTriggerColumnHeaders =
+      ImmutableList.of(
+          new ColumnHeader(TRIGGER_NAME, TSDataType.TEXT),
+          new ColumnHeader(CREATE_TRIGGER, TSDataType.TEXT));
+
+  public static final List<ColumnHeader> showCreatePipePluginColumnHeaders =
+      ImmutableList.of(
+          new ColumnHeader(PLUGIN_NAME, TSDataType.TEXT),
+          new ColumnHeader(CREATE_PIPE_PLUGIN, TSDataType.TEXT));
+
+  public static final List<ColumnHeader> showCreateContinuousQueryColumnHeaders =
+      ImmutableList.of(
+          new ColumnHeader(CQ_ID, TSDataType.TEXT),
+          new ColumnHeader(CREATE_CONTINUOUS_QUERY, TSDataType.TEXT));
 
   public static final List<ColumnHeader> showCreateTableColumnHeaders =
       ImmutableList.of(

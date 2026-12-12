@@ -74,6 +74,26 @@ public class ShowCreateTaskTest {
   }
 
   @Test
+  public void testShowCreateTreeDatabaseSQLQuotesPathAndFollowsRegionPolicies() {
+    final TDatabaseInfo databaseInfo = new TDatabaseInfo();
+    databaseInfo.setName("root.site.eu");
+    databaseInfo.setTTL(Long.MAX_VALUE);
+    databaseInfo.setTimePartitionInterval(1000L);
+    databaseInfo.setMaxSchemaRegionNum(2);
+    databaseInfo.setMaxDataRegionNum(3);
+    databaseInfo.setNeedLastCache(false);
+
+    assertEquals(
+        "CREATE DATABASE root.`site.eu` WITH TTL=9223372036854775807, TIME_PARTITION_INTERVAL=1000, NEED_LAST_CACHE=false",
+        ShowCreateDatabaseTask.getShowCreateTreeDatabaseSQL(
+            databaseInfo, java.util.Arrays.asList("root", "site.eu"), false, false));
+    assertEquals(
+        "CREATE DATABASE root.`site.eu` WITH TTL=9223372036854775807, TIME_PARTITION_INTERVAL=1000, MAX_SCHEMA_REGION_GROUP_NUM=2, MAX_DATA_REGION_GROUP_NUM=3, NEED_LAST_CACHE=false",
+        ShowCreateDatabaseTask.getShowCreateTreeDatabaseSQL(
+            databaseInfo, java.util.Arrays.asList("root", "site.eu"), true, true));
+  }
+
+  @Test
   public void testShowCreatePipeSQLShouldSanitizeInternalAndInjectedAttributes() {
     final Map<String, String> sourceAttributes = new HashMap<>();
     sourceAttributes.put(PipeSourceConstant.SOURCE_KEY, "iotdb-source");

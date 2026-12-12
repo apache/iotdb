@@ -37,7 +37,7 @@ statement
 
 ddlStatement
     // Database
-    : createDatabase | dropDatabase | dropPartition | alterDatabase | showDatabases | countDatabases
+    : createDatabase | dropDatabase | dropPartition | alterDatabase | showDatabases | showCreateDatabase | countDatabases
     // Timeseries & Path
     | createTimeseries | dropTimeseries | alterTimeseries | alterEncodingCompressor
     | showDevices | showTimeseries | showChildPaths | showChildNodes | countDevices | countTimeseries | countNodes
@@ -49,19 +49,19 @@ ddlStatement
     // TTL
     | setTTL | unsetTTL | showTTL | showAllTTL
     // Function
-    | createFunction | dropFunction | showFunctions
+    | createFunction | dropFunction | showFunctions | showCreateFunction
     // Trigger
-    | createTrigger | dropTrigger | showTriggers | startTrigger | stopTrigger
+    | createTrigger | dropTrigger | showTriggers | showCreateTrigger | startTrigger | stopTrigger
     // ExternalService
     | createService | startService | stopService | dropService | showService
     // Pipe Task
-    | createPipe | alterPipe | dropPipe | startPipe | stopPipe | showPipeMemory | showPipes | showReceivers | showPipeProcedures
+    | createPipe | alterPipe | dropPipe | startPipe | stopPipe | showPipeMemory | showPipes | showCreatePipe | showReceivers | showPipeProcedures
     // Pipe Plugin
-    | createPipePlugin | dropPipePlugin | showPipePlugins
+    | createPipePlugin | dropPipePlugin | showPipePlugins | showCreatePipePlugin
     // Subscription
-    | createTopic | alterTopic | dropTopic | showTopics | showSubscriptions | dropSubscription
+    | createTopic | alterTopic | dropTopic | showTopics | showCreateTopic | showSubscriptions | dropSubscription
     // CQ
-    | createContinuousQuery | dropContinuousQuery | showContinuousQueries
+    | createContinuousQuery | dropContinuousQuery | showContinuousQueries | showCreateContinuousQuery
     // Cluster
     | showVariables | showCluster | showRegions | showDataNodes | showAvailableUrls | showConfigNodes | showClusterId
     | getRegionId | getTimeSlotList | countTimeSlotList | getSeriesSlotList
@@ -145,6 +145,10 @@ alterDatabase
 // ---- Show Databases
 showDatabases
     : SHOW (STORAGE GROUP | DATABASES) DETAILS? prefixPath?
+    ;
+
+showCreateDatabase
+    : SHOW CREATE DATABASE fullPath
     ;
 
 // ---- Count Databases
@@ -381,6 +385,10 @@ showFunctions
     : SHOW FUNCTIONS
     ;
 
+showCreateFunction
+    : SHOW CREATE FUNCTION udfName=identifier
+    ;
+
 // Quota =========================================================================================
 // Show Space Quota
 showSpaceQuota
@@ -437,6 +445,10 @@ dropTrigger
 // ---- Show Triggers
 showTriggers
     : SHOW TRIGGERS
+    ;
+
+showCreateTrigger
+    : SHOW CREATE TRIGGER triggerName=identifier
     ;
 
 // ---- Start Trigger
@@ -502,6 +514,10 @@ dropContinuousQuery
 // ---- Show Continuous Queries
 showContinuousQueries
     : SHOW (CONTINUOUS QUERIES | CQS)
+    ;
+
+showCreateContinuousQuery
+    : SHOW CREATE (CONTINUOUS QUERY | CQ) cqId=identifier
     ;
 
 
@@ -703,6 +719,10 @@ showPipes
     : SHOW ((PIPE pipeName=identifier) | PIPES (WHERE (CONNECTOR | SINK) USED BY pipeName=identifier)?)
     ;
 
+showCreatePipe
+    : SHOW CREATE PIPE pipeName=identifier
+    ;
+
 showPipeMemory
     : SHOW PIPE MEMORY
     ;
@@ -717,7 +737,7 @@ showPipeProcedures
 
 // Pipe Plugin =========================================================================================
 createPipePlugin
-    : CREATE PIPEPLUGIN (IF NOT EXISTS)? pluginName=identifier AS className=STRING_LITERAL uriClause
+    : CREATE PIPEPLUGIN (IF NOT EXISTS)? pluginName=identifier AS className=STRING_LITERAL uriClause?
     ;
 
 dropPipePlugin
@@ -726,6 +746,10 @@ dropPipePlugin
 
 showPipePlugins
     : SHOW PIPEPLUGINS
+    ;
+
+showCreatePipePlugin
+    : SHOW CREATE PIPEPLUGIN pluginName=identifier
     ;
 
 
@@ -752,6 +776,10 @@ dropTopic
 
 showTopics
     : SHOW ((TOPIC topicName=identifier) | TOPICS )
+    ;
+
+showCreateTopic
+    : SHOW CREATE TOPIC topicName=identifier
     ;
 
 showSubscriptions

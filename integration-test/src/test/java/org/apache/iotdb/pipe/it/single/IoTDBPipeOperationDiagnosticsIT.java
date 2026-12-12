@@ -342,20 +342,19 @@ public class IoTDBPipeOperationDiagnosticsIT {
                     EnvFactory.getEnv().getDataNodeWrapper(0),
                     SessionConfig.DEFAULT_USER,
                     SessionConfig.DEFAULT_PASSWORD,
-                    BaseEnv.TABLE_SQL_DIALECT);
+                    BaseEnv.TREE_SQL_DIALECT);
         final Statement statement = connection.createStatement();
-        final ResultSet resultSet =
-            statement.executeQuery(
-                "SELECT procedure_id, state, progress FROM information_schema.pipe_procedures WHERE pipe_name = '"
-                    + pipeName
-                    + "' AND operation = '"
-                    + operation
-                    + "'")) {
-      Assert.assertTrue(pipeName + " " + operation, resultSet.next());
-      final long procedureId = resultSet.getLong("procedure_id");
-      Assert.assertEquals(state, resultSet.getString("state"));
-      Assert.assertEquals(progress, resultSet.getString("progress"));
-      Assert.assertFalse(resultSet.next());
+        final ResultSet resultSet = statement.executeQuery("SHOW PIPE PROCEDURES")) {
+      Long procedureId = null;
+      while (resultSet.next()) {
+        if (pipeName.equals(resultSet.getString(1)) && operation.equals(resultSet.getString(3))) {
+          Assert.assertNull(pipeName + " " + operation, procedureId);
+          procedureId = Long.parseLong(resultSet.getString(2));
+          Assert.assertEquals(state, resultSet.getString(4));
+          Assert.assertEquals(progress, resultSet.getString(5));
+        }
+      }
+      Assert.assertNotNull(pipeName + " " + operation, procedureId);
       return procedureId;
     }
   }

@@ -19,25 +19,13 @@
 
 @echo off
 
+setlocal
 pushd %~dp0..\..
 if NOT DEFINED IOTDB_HOME set IOTDB_HOME=%cd%
 popd
 
-IF EXIST "%IOTDB_HOME%\sbin\windows\stop-confignode.bat" (
-  SET CONFIGNODE_STOP_PATH="%IOTDB_HOME%\sbin\windows\stop-confignode.bat"
-) ELSE (
-  echo "Can't find stop-confignode.bat."
-  exit 0
-)
-
-IF EXIST "%IOTDB_HOME%\sbin\windows\stop-datanode.bat" (
-  SET DATANODE_STOP_PATH="%IOTDB_HOME%\sbin\windows\stop-datanode.bat"
-) ELSE (
-  echo "Can't find stop-datanode.bat."
-  exit 0
-)
-
-start cmd /c %CONFIGNODE_STOP_PATH%
-TIMEOUT /T 3 /NOBREAK
-start cmd /c %DATANODE_STOP_PATH%
-exit 0
+@REM The ConfigNode must remain available while the DataNode reports its shutdown.
+call "%IOTDB_HOME%\sbin\windows\stop-datanode.bat"
+if errorlevel 1 exit /b 1
+call "%IOTDB_HOME%\sbin\windows\stop-confignode.bat"
+exit /b %errorlevel%

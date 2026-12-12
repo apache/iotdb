@@ -630,13 +630,33 @@ public class ConsensusSubscriptionCommitManager {
     }
   }
 
+  /** Reads the ConfigNode frontier without changing the local commit state. */
+  ConfigNodeProgressQueryResult queryAuthoritativeProgress(
+      final String consumerGroupId, final String topicName, final ConsensusGroupId regionId) {
+    return configNodeProgressFetcher.fetch(consumerGroupId, topicName, regionId);
+  }
+
+  /** Returns whether a user seek has intentionally reset the local committed frontier. */
+  boolean isExplicitSeekReset(
+      final String consumerGroupId, final String topicName, final ConsensusGroupId regionId) {
+    return explicitSeekResetKeys.contains(generateKey(consumerGroupId, topicName, regionId));
+  }
+
   /** Refreshes the activation frontier without regressing newer locally replicated progress. */
   public ConfigNodeProgressQueryResult refreshAuthoritativeProgress(
       final String consumerGroupId, final String topicName, final ConsensusGroupId regionId) {
-    final CommitStateKey stateKey =
-        getCommitStateKey(consumerGroupId, topicName, regionId.toString());
     final ConfigNodeProgressQueryResult queryResult =
         configNodeProgressFetcher.fetch(consumerGroupId, topicName, regionId);
+    return refreshAuthoritativeProgress(consumerGroupId, topicName, regionId, queryResult);
+  }
+
+  ConfigNodeProgressQueryResult refreshAuthoritativeProgress(
+      final String consumerGroupId,
+      final String topicName,
+      final ConsensusGroupId regionId,
+      final ConfigNodeProgressQueryResult queryResult) {
+    final CommitStateKey stateKey =
+        getCommitStateKey(consumerGroupId, topicName, regionId.toString());
     if (!queryResult.isAvailable()
         && queryResult.getAvailability() != ConfigNodeProgressAvailability.ABSENT) {
       return queryResult;

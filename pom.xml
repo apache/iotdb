@@ -99,7 +99,7 @@
         <jna.version>5.14.0</jna.version>
         <jtransforms.version>3.1</jtransforms.version>
         <junit.version>4.13.2</junit.version>
-        <logback.version>1.5.34</logback.version>
+        <logback.version>1.6.8</logback.version>
         <lz4-java.version>1.11.4</lz4-java.version>
         <maven.assembly.version>3.6.0</maven.assembly.version>
         <maven.compiler.source>17</maven.compiler.source>
@@ -118,7 +118,7 @@
         <reactor-netty.version>1.2.18</reactor-netty.version>
         <reactor.version>3.7.19</reactor.version>
         <reflections.version>0.10.2</reflections.version>
-        <slf4j.version>2.0.9</slf4j.version>
+        <slf4j.version>2.0.20</slf4j.version>
         <snappy-java.version>1.1.10.9</snappy-java.version>
         <sonar.coverage.exclusions>**/generated-sources/**</sonar.coverage.exclusions>
         <sonar.coverage.jacoco.xmlReportPaths>${maven.multiModuleProjectDirectory}/code-coverage/target/jacoco-merged-reports/jacoco.xml,target/jacoco-merged-reports/jacoco.xml,target/jacoco-unit-reports/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
@@ -581,7 +581,7 @@
             <dependency>
                 <groupId>org.ow2.asm</groupId>
                 <artifactId>asm</artifactId>
-                <version>9.3</version>
+                <version>9.11.1</version>
             </dependency>
             <dependency>
                 <groupId>com.google.errorprone</groupId>

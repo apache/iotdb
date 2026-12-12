@@ -26,7 +26,6 @@ import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.isession.SessionDataSet;
 import org.apache.iotdb.isession.pool.SessionDataSetWrapper;
 import org.apache.iotdb.it.env.EnvFactory;
-import org.apache.iotdb.it.env.cluster.EnvUtils;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.rpc.IoTDBConnectionException;
@@ -126,7 +125,7 @@ public class SessionSeedNodeFallbackIT {
           new HashSet<>(Arrays.asList(endpoint(0), endpoint(1), endpoint(2)));
       for (int index = 0; index < DATA_NODE_COUNT; index++) {
         EnvFactory.getEnv().shutdownDataNode(index);
-        awaitStatus(index, EnvUtils.getNodeStatusAfterLocalStop());
+        awaitStatus(index, NodeStatus.Stopped);
         runningNodes.remove(endpoint(index));
         awaitSnapshot(sessionSupplier, runningNodes);
         awaitSnapshot(poolSupplier, runningNodes);
@@ -156,7 +155,7 @@ public class SessionSeedNodeFallbackIT {
   @Test
   public void testBusinessAndBackgroundRecoveryThroughOmittedSeed() throws Exception {
     EnvFactory.getEnv().shutdownDataNode(0);
-    awaitStatus(0, EnvUtils.getNodeStatusAfterLocalStop());
+    awaitStatus(0, NodeStatus.Stopped);
     // Control refresh timing so neither supplier learns that node 0 recovered before failover.
     ScheduledThreadPoolExecutor executor =
         new ScheduledThreadPoolExecutor(1) {
