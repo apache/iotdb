@@ -31,6 +31,10 @@ import org.apache.iotdb.session.subscription.consumer.table.SubscriptionTablePul
 public class InternalSubscriptionTablePullConsumerBuilder
     extends SubscriptionTablePullConsumerBuilder {
 
+  public InternalSubscriptionTablePullConsumerBuilder() {
+    sslProtocol(null);
+  }
+
   @Override
   protected ISubscriptionTablePullConsumer createConsumer() {
     if (host == null || host.isEmpty() || port == null || port <= 0) {

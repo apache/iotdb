@@ -1832,9 +1832,6 @@ public final class DataNodePipeMessages {
   public static final String MESSAGE_ONE_OF_ARG_ARG_ARG_AND_ARG_MUST_BE_SPECIFIED_3362153D =
       "One of '%s', '%s', '%s' and '%s' must be specified";
   public static final String
-      MESSAGE_ONLY_IOTDB_THRIFT_SSL_SINK_SUPPORTS_SSL_TRANSMISSION_CURRENTLY_DFA6F0AD =
-          "Only 'iotdb-thrift-ssl-sink' supports SSL transmission currently.";
-  public static final String
       MESSAGE_OUTDATED_POLL_REQUEST_AFTER_COMMIT_CONSUMER_ID_ARG_COMMIT_CONTEXT_ARG_OFFSET_ARG_PREFETCHING_QUEUE_ARG_AF34C3B9 =
           "outdated poll request after commit, consumer id: %s, commit context: %s, offset: %s,"
               + " prefetching queue: %s";

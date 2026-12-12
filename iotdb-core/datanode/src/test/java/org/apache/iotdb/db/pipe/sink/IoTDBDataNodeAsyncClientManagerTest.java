@@ -30,6 +30,8 @@ import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
 
+import javax.net.ssl.SSLContext;
+
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -149,6 +151,24 @@ public class IoTDBDataNodeAsyncClientManagerTest {
   }
 
   @Test
+  public void testClientResourcesShouldDifferentiateSslConfigurations() throws Exception {
+    final List<TEndPoint> endPoints = Collections.singletonList(new TEndPoint("127.0.0.1", 6667));
+    final IoTDBDataNodeAsyncClientManager firstManager =
+        createAsyncManager(endPoints, null, "ssl-config-first");
+    final IoTDBDataNodeAsyncClientManager secondManager =
+        createAsyncManager(endPoints, null, "ssl-config-second");
+
+    try {
+      Assert.assertNotEquals(
+          getReceiverAttributes(firstManager), getReceiverAttributes(secondManager));
+      Assert.assertNotSame(getEndPoint2Client(firstManager), getEndPoint2Client(secondManager));
+    } finally {
+      firstManager.close();
+      secondManager.close();
+    }
+  }
+
+  @Test
   public void testClientResourcesShouldDifferentiateEndPoints() throws Exception {
     final IoTDBDataNodeAsyncClientManager firstManager =
         new IoTDBDataNodeAsyncClientManager(
@@ -247,6 +267,11 @@ public class IoTDBDataNodeAsyncClientManagerTest {
 
   private static IoTDBDataNodeAsyncClientManager createAsyncManager(
       final List<TEndPoint> endPoints) {
+    return createAsyncManager(endPoints, null, "plain");
+  }
+
+  private static IoTDBDataNodeAsyncClientManager createAsyncManager(
+      final List<TEndPoint> endPoints, final SSLContext sslContext, final String sslResourceKey) {
     return new IoTDBDataNodeAsyncClientManager(
         endPoints,
         true,
@@ -258,7 +283,9 @@ public class IoTDBDataNodeAsyncClientManagerTest {
         true,
         true,
         false,
-        true);
+        true,
+        sslContext,
+        sslResourceKey);
   }
 
   private static String getReceiverAttributes(final IoTDBDataNodeAsyncClientManager manager)

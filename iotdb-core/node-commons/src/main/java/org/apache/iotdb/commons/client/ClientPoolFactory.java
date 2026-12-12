@@ -42,6 +42,8 @@ import org.apache.iotdb.commons.conf.CommonDescriptor;
 
 import org.apache.commons.pool2.impl.GenericKeyedObjectPool;
 
+import javax.net.ssl.SSLContext;
+
 public class ClientPoolFactory {
 
   private static final CommonConfig conf = CommonDescriptor.getInstance().getConfig();
@@ -311,6 +313,16 @@ public class ClientPoolFactory {
   public static class AsyncPipeDataTransferServiceClientPoolFactory
       implements IClientPoolFactory<TEndPoint, AsyncPipeDataTransferServiceClient> {
 
+    private final SSLContext sslContext;
+
+    public AsyncPipeDataTransferServiceClientPoolFactory() {
+      this(null);
+    }
+
+    public AsyncPipeDataTransferServiceClientPoolFactory(final SSLContext sslContext) {
+      this.sslContext = sslContext;
+    }
+
     @Override
     public GenericKeyedObjectPool<TEndPoint, AsyncPipeDataTransferServiceClient> createClientPool(
         ClientManager<TEndPoint, AsyncPipeDataTransferServiceClient> manager) {
@@ -323,7 +335,8 @@ public class ClientPoolFactory {
                       .setRpcThriftCompressionEnabled(conf.isPipeSinkRPCThriftCompressionEnabled())
                       .setSelectorNumOfAsyncClientManager(conf.getPipeAsyncSinkSelectorNumber())
                       .build(),
-                  ThreadName.PIPE_ASYNC_SINK_CLIENT_POOL.getName()),
+                  ThreadName.PIPE_ASYNC_SINK_CLIENT_POOL.getName(),
+                  sslContext),
               new ClientPoolProperty.Builder<AsyncPipeDataTransferServiceClient>()
                   .setMaxClientNumForEachNode(conf.getPipeAsyncSinkMaxClientNumber())
                   .build()
@@ -336,6 +349,17 @@ public class ClientPoolFactory {
 
   public static class AsyncPipeTsFileDataTransferServiceClientPoolFactory
       implements IClientPoolFactory<TEndPoint, AsyncPipeDataTransferServiceClient> {
+
+    private final SSLContext sslContext;
+
+    public AsyncPipeTsFileDataTransferServiceClientPoolFactory() {
+      this(null);
+    }
+
+    public AsyncPipeTsFileDataTransferServiceClientPoolFactory(final SSLContext sslContext) {
+      this.sslContext = sslContext;
+    }
+
     @Override
     public GenericKeyedObjectPool<TEndPoint, AsyncPipeDataTransferServiceClient> createClientPool(
         ClientManager<TEndPoint, AsyncPipeDataTransferServiceClient> manager) {
@@ -349,7 +373,8 @@ public class ClientPoolFactory {
                       .setSelectorNumOfAsyncClientManager(conf.getPipeAsyncSinkSelectorNumber())
                       .setPrintLogWhenEncounterException(conf.isPrintLogWhenEncounterException())
                       .build(),
-                  ThreadName.PIPE_ASYNC_SINK_CLIENT_POOL.getName()),
+                  ThreadName.PIPE_ASYNC_SINK_CLIENT_POOL.getName(),
+                  sslContext),
               new ClientPoolProperty.Builder<AsyncPipeDataTransferServiceClient>()
                   .setMaxClientNumForEachNode(conf.getPipeAsyncSinkMaxTsFileClientNumber())
                   .build()

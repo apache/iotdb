@@ -32,9 +32,12 @@ import org.apache.commons.pool2.PooledObject;
 import org.apache.commons.pool2.impl.DefaultPooledObject;
 import org.apache.thrift.async.TAsyncClientManager;
 import org.apache.thrift.transport.TNonblockingSocket;
+import org.apache.thrift.transport.TNonblockingTransport;
 import org.apache.tsfile.external.commons.lang3.exception.ExceptionUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import javax.net.ssl.SSLContext;
 
 import java.io.IOException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -65,15 +68,34 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
       final TAsyncClientManager tClientManager,
       final ClientManager<TEndPoint, AsyncPipeDataTransferServiceClient> clientManager)
       throws IOException {
+    this(property, endpoint, tClientManager, clientManager, null);
+  }
+
+  public AsyncPipeDataTransferServiceClient(
+      final ThriftClientProperty property,
+      final TEndPoint endpoint,
+      final TAsyncClientManager tClientManager,
+      final ClientManager<TEndPoint, AsyncPipeDataTransferServiceClient> clientManager,
+      final SSLContext sslContext)
+      throws IOException {
     super(
         property.getProtocolFactory(),
         tClientManager,
-        TNonblockingTransportWrapper.wrap(
-            endpoint.getIp(), endpoint.getPort(), property.getConnectionTimeoutMs()));
+        createTransport(property, endpoint, sslContext));
     setTimeout(property.getConnectionTimeoutMs());
     this.printLogWhenEncounterException = property.isPrintLogWhenEncounterException();
     this.endpoint = endpoint;
     this.clientManager = clientManager;
+  }
+
+  private static TNonblockingTransport createTransport(
+      final ThriftClientProperty property, final TEndPoint endpoint, final SSLContext sslContext)
+      throws IOException {
+    return sslContext == null
+        ? TNonblockingTransportWrapper.wrap(
+            endpoint.getIp(), endpoint.getPort(), property.getConnectionTimeoutMs())
+        : TNonblockingTransportWrapper.wrap(
+            endpoint.getIp(), endpoint.getPort(), property.getConnectionTimeoutMs(), sslContext);
   }
 
   @Override
@@ -215,11 +237,22 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
   public static class Factory
       extends AsyncThriftClientFactory<TEndPoint, AsyncPipeDataTransferServiceClient> {
 
+    private final SSLContext sslContext;
+
     public Factory(
         final ClientManager<TEndPoint, AsyncPipeDataTransferServiceClient> clientManager,
         final ThriftClientProperty thriftClientProperty,
         final String threadName) {
+      this(clientManager, thriftClientProperty, threadName, null);
+    }
+
+    public Factory(
+        final ClientManager<TEndPoint, AsyncPipeDataTransferServiceClient> clientManager,
+        final ThriftClientProperty thriftClientProperty,
+        final String threadName,
+        final SSLContext sslContext) {
       super(clientManager, thriftClientProperty, threadName);
+      this.sslContext = sslContext;
     }
 
     @Override
@@ -237,7 +270,8 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
               thriftClientProperty,
               endPoint,
               tManagers[Math.floorMod(clientCnt.incrementAndGet(), tManagers.length)],
-              clientManager));
+              clientManager,
+              sslContext));
     }
 
     @Override
