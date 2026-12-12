@@ -19,7 +19,12 @@
 
 package org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex;
 
+import org.apache.iotdb.commons.conf.StandaloneMode;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
+
+import org.apache.tsfile.file.metadata.IDeviceID;
+
+import java.util.Map;
 
 public enum TimeIndexLevel {
   /** v0.12 file to time index (small memory foot print) */
@@ -45,8 +50,21 @@ public enum TimeIndexLevel {
         return new FileTimeIndex();
       case ARRAY_DEVICE_TIME_INDEX:
       default:
-        return new ArrayDeviceTimeIndex();
+        return createArrayDeviceTimeIndex();
     }
+  }
+
+  public static ArrayDeviceTimeIndex createArrayDeviceTimeIndex() {
+    return StandaloneMode.isEnabled()
+        ? new StandaloneArrayDeviceTimeIndex()
+        : new ArrayDeviceTimeIndex();
+  }
+
+  public static ArrayDeviceTimeIndex createArrayDeviceTimeIndex(
+      Map<IDeviceID, Integer> deviceToIndex, long[] startTimes, long[] endTimes) {
+    return StandaloneMode.isEnabled()
+        ? new StandaloneArrayDeviceTimeIndex(deviceToIndex, startTimes, endTimes)
+        : new ArrayDeviceTimeIndex(deviceToIndex, startTimes, endTimes);
   }
 
   public static TimeIndexLevel valueOf(int ordinal) {
