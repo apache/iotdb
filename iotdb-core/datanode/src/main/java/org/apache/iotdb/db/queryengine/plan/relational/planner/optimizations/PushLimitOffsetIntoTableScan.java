@@ -32,6 +32,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.JoinNod
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.LimitNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.LinearFillNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.NextFillNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OffsetNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.PreviousFillNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ProjectNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SortNode;
@@ -163,6 +164,14 @@ public class PushLimitOffsetIntoTableScan implements PlanOptimizer {
         }
         return newNode;
       }
+    }
+
+    @Override
+    public PlanNode visitOffset(OffsetNode node, Context context) {
+      // Limits and sorts above OFFSET apply only after the skipped rows have been discarded.
+      node.setChild(node.getChild().accept(this, new Context()));
+      context.enablePushDown = false;
+      return node;
     }
 
     @Override

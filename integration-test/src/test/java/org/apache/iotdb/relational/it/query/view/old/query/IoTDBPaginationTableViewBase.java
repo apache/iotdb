@@ -19,11 +19,18 @@
 
 package org.apache.iotdb.relational.it.query.view.old.query;
 
+import org.apache.iotdb.it.env.EnvFactory;
+
 import org.junit.Test;
 
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.Arrays;
 import java.util.List;
 
+import static org.apache.iotdb.db.it.utils.TestUtils.assertResultSetSize;
 import static org.apache.iotdb.db.it.utils.TestUtils.defaultFormatDataTime;
 import static org.apache.iotdb.db.it.utils.TestUtils.prepareData;
 import static org.apache.iotdb.db.it.utils.TestUtils.prepareTableData;
@@ -146,6 +153,25 @@ public abstract class IoTDBPaginationTableViewBase {
           expectHeaders.get(i).toArray(new String[0]),
           retArrays.get(i),
           DATABASE_NAME);
+    }
+  }
+
+  @Test
+  public void offsetAcrossNonAlignedSeries() throws SQLException {
+    String skipped = "SELECT * FROM " + DATABASE_NAME + ".vehicle WHERE device = 'd0' OFFSET 2";
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      // The three series span 14 distinct timestamps, so skipping any two leaves 12 rows.
+      for (String query :
+          Arrays.asList(
+              skipped, "SELECT * FROM (" + skipped + ") q ORDER BY device, time LIMIT 20")) {
+        try (ResultSet rows = statement.executeQuery(query)) {
+          assertResultSetSize(rows, 12);
+        }
+      }
+      try (ResultSet rows = statement.executeQuery(skipped + " LIMIT 1")) {
+        assertResultSetSize(rows, 1);
+      }
     }
   }
 
