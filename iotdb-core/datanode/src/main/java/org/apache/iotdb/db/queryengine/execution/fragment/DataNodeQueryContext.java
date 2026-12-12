@@ -309,7 +309,9 @@ public class DataNodeQueryContext {
 
   Pair<Integer, Map<String, TimeValuePair>> getDeviceInfo(
       QualifiedObjectName tableName, DeviceEntry deviceEntry) {
-    return deviceCountAndMeasurementValues.get(tableName).get(deviceEntry);
+    Map<DeviceEntry, Pair<Integer, Map<String, TimeValuePair>>> tableInfo =
+        deviceCountAndMeasurementValues.get(tableName);
+    return tableInfo == null ? null : tableInfo.get(deviceEntry);
   }
 
   /**
