@@ -157,16 +157,12 @@ public class DatasetHeaderFactory {
     return new DatasetHeader(ColumnHeaderConstant.showPathsUsingTemplateHeaders, true);
   }
 
-  public static DatasetHeader getShowPipeSinkTypeHeader() {
-    return new DatasetHeader(ColumnHeaderConstant.showPipeSinkTypeColumnHeaders, true);
-  }
-
-  public static DatasetHeader getShowPipeSinkHeader() {
-    return new DatasetHeader(ColumnHeaderConstant.showPipeSinkColumnHeaders, true);
-  }
-
   public static DatasetHeader getShowPipeHeader() {
     return new DatasetHeader(ColumnHeaderConstant.showPipeColumnHeaders, true);
+  }
+
+  public static DatasetHeader getShowPipeProceduresHeader() {
+    return new DatasetHeader(ColumnHeaderConstant.showPipeProceduresColumnHeaders, true);
   }
 
   public static DatasetHeader getShowDeleteTimeSeriesProgressHeader() {

@@ -109,10 +109,20 @@ public class AlterPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
   }
 
   @Override
+  public String getPipeName() {
+    return alterPipeRequest.getPipeName();
+  }
+
+  @Override
   public boolean executeFromValidateTask(final ConfigNodeProcedureEnv env) throws PipeException {
     LOGGER.info(
         ProcedureMessages.ALTERPIPEPROCEDUREV2_EXECUTEFROMVALIDATETASK,
         alterPipeRequest.getPipeName());
+
+    if (alterPipeRequest.isIfExistsCondition()
+        && !pipeTaskInfo.get().isPipeExisted(getPipeName(), alterPipeRequest.isTableModel)) {
+      return false;
+    }
 
     // We should execute checkBeforeAlterPipe before checking the pipe plugin. This method will
     // update the alterPipeRequest based on the alterPipeRequest and existing pipe metadata.
@@ -370,6 +380,7 @@ public class AlterPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     if (response.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       throw new PipeException(response.getMessage());
     }
+    markPipeMetaPersisted();
   }
 
   @Override
@@ -531,6 +542,10 @@ public class AlterPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
       ReadWriteIOUtils.write(alterPipeRequest.isReplaceAllExtractorAttributes, stream);
     }
     ReadWriteIOUtils.write(alterPipeRequest.isTableModel, stream);
+    serializeClientOperation(stream);
+    if (isClientOperation()) {
+      ReadWriteIOUtils.write(alterPipeRequest.isIfExistsCondition(), stream);
+    }
   }
 
   @Override
@@ -583,6 +598,9 @@ public class AlterPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     }
     alterPipeRequest.isTableModel =
         byteBuffer.hasRemaining() && ReadWriteIOUtils.readBool(byteBuffer);
+    if (deserializeClientOperation(byteBuffer)) {
+      alterPipeRequest.setIfExistsCondition(ReadWriteIOUtils.readBool(byteBuffer));
+    }
   }
 
   @Override

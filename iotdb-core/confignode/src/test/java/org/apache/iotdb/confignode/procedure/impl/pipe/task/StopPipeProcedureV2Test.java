@@ -49,6 +49,7 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class StopPipeProcedureV2Test {
@@ -92,6 +93,7 @@ public class StopPipeProcedureV2Test {
     DataOutputStream outputStream = new DataOutputStream(byteArrayOutputStream);
 
     StopPipeProcedureV2 proc = new StopPipeProcedureV2("testPipe", true);
+    proc.markAsClientOperation();
 
     try {
       proc.serialize(outputStream);
@@ -101,6 +103,7 @@ public class StopPipeProcedureV2Test {
           (StopPipeProcedureV2) ProcedureFactory.getInstance().create(buffer);
 
       assertEquals(proc, proc2);
+      assertTrue(proc2.isClientOperation());
     } catch (Exception e) {
       fail();
     }

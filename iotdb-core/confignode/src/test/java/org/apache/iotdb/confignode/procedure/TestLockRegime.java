@@ -62,7 +62,7 @@ public class TestLockRegime extends TestProcedureBase {
     lockQueue.waitProcedure(procedure, scheduler);
     lockQueue.waitProcedure(procedure, scheduler);
 
-    Assert.assertEquals(1, lockQueue.wakeWaitingProcedures(scheduler));
+    Assert.assertEquals(1, lockQueue.wakeWaitingProcedures());
     Assert.assertEquals(1, scheduler.size());
     scheduler.stop();
   }

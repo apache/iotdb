@@ -124,6 +124,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePi
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipeMemoryStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipePluginsStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipeProceduresStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.StartPipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.StopPipeStatement;
@@ -987,6 +988,14 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
 
   @Override
   public TSStatus visitShowPipes(ShowPipesStatement statement, TreeAccessCheckContext context) {
+    // This query cannot be rejected, but will be filtered at configNode
+    // Does not need auth check here
+    return StatusUtils.OK;
+  }
+
+  @Override
+  public TSStatus visitShowPipeProcedures(
+      ShowPipeProceduresStatement statement, TreeAccessCheckContext context) {
     // This query cannot be rejected, but will be filtered at configNode
     // Does not need auth check here
     return StatusUtils.OK;

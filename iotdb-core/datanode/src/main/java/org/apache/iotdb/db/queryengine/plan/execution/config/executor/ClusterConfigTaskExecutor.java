@@ -165,6 +165,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TGetUdfTableReq;
 import org.apache.iotdb.confignode.rpc.thrift.TMigrateRegionReq;
 import org.apache.iotdb.confignode.rpc.thrift.TPipeConfigTransferReq;
 import org.apache.iotdb.confignode.rpc.thrift.TPipeConfigTransferResp;
+import org.apache.iotdb.confignode.rpc.thrift.TPipeProcedureInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TReconstructRegionReq;
 import org.apache.iotdb.confignode.rpc.thrift.TRegionInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TRemoveRegionReq;
@@ -177,6 +178,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TShowDatabaseResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowDeleteTimeSeriesProceduresResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipePluginReq;
+import org.apache.iotdb.confignode.rpc.thrift.TShowPipeProceduresReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowRegionReq;
@@ -277,6 +279,7 @@ import org.apache.iotdb.db.queryengine.plan.execution.config.sys.ShowConfigurati
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.ShowDeleteTimeSeriesProgressTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.ShowRepairDataPartitionTableProgressTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.TestConnectionTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.sys.pipe.ShowPipeProceduresTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.pipe.ShowPipeTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.quota.ShowSpaceQuotaTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.quota.ShowThrottleQuotaTask;
@@ -2538,7 +2541,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         future.setException(new IoTDBException(tsStatus));
       } else {
-        future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));
+        future.set(new ConfigTaskResult(tsStatus));
       }
     } catch (final Exception e) {
       future.setException(e);
@@ -2670,7 +2673,9 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       final TSStatus historyTsStatus = configNodeClient.createPipe(historyReq);
       // If creation fails, immediately return with exception
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != historyTsStatus.getCode()) {
-        if (TSStatusCode.SUCCESS_STATUS.getStatusCode() == realtimeTsStatus.getCode()) {
+        if (TSStatusCode.SUCCESS_STATUS.getStatusCode() == realtimeTsStatus.getCode()
+            && TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode()
+                != historyTsStatus.getCode()) {
           dropPipeIfCreated(
               configNodeClient,
               realtimePipeName,
@@ -2686,7 +2691,16 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       }
 
       // 3. Set success status only if both pipelines are created successfully
-      return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
+      final List<String> progressMessages = new ArrayList<>();
+      if (realtimeTsStatus.getMessage() != null && !realtimeTsStatus.getMessage().isEmpty()) {
+        progressMessages.add(realtimeTsStatus.getMessage());
+      }
+      if (historyTsStatus.getMessage() != null && !historyTsStatus.getMessage().isEmpty()) {
+        progressMessages.add(historyTsStatus.getMessage());
+      }
+      return progressMessages.isEmpty()
+          ? RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS)
+          : RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS, String.join(" ", progressMessages));
     }
 
     final TCreatePipeReq req =
@@ -3106,7 +3120,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         future.setException(new IoTDBException(tsStatus));
       } else {
-        future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));
+        future.set(new ConfigTaskResult(tsStatus));
       }
     } catch (final Exception e) {
       future.setException(e);
@@ -3254,7 +3268,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         future.setException(new IoTDBException(tsStatus));
       } else {
-        future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));
+        future.set(new ConfigTaskResult(tsStatus));
       }
     } catch (final Exception e) {
       future.setException(e);
@@ -3290,7 +3304,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         future.setException(new IoTDBException(tsStatus));
       } else {
-        future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));
+        future.set(new ConfigTaskResult(tsStatus));
       }
     } catch (final Exception e) {
       future.setException(e);
@@ -3326,7 +3340,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         future.setException(new IoTDBException(tsStatus));
       } else {
-        future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));
+        future.set(new ConfigTaskResult(tsStatus));
       }
     } catch (final Exception e) {
       future.setException(e);
@@ -3354,6 +3368,25 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       final List<TShowPipeInfo> tShowPipeInfoList =
           configNodeClient.showPipe(tShowPipeReq).getPipeInfoList();
       ShowPipeTask.buildTSBlock(tShowPipeInfoList, future);
+    } catch (final Exception e) {
+      future.setException(e);
+    }
+    return future;
+  }
+
+  @Override
+  public SettableFuture<ConfigTaskResult> showPipeProcedures(final String userName) {
+    final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
+    try (final ConfigNodeClient configNodeClient =
+        CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+      final TShowPipeProceduresReq tShowPipeProceduresReq = new TShowPipeProceduresReq();
+      tShowPipeProceduresReq.setIsTableModel(false);
+      if (Objects.nonNull(userName)) {
+        tShowPipeProceduresReq.setUserName(userName);
+      }
+      final List<TPipeProcedureInfo> tShowPipeInfoList =
+          configNodeClient.showPipeProcedures(tShowPipeProceduresReq).getPipeProcedureInfoList();
+      ShowPipeProceduresTask.buildTSBlock(tShowPipeInfoList, future);
     } catch (final Exception e) {
       future.setException(e);
     }

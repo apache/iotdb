@@ -166,6 +166,7 @@ public enum StatementType {
 
   SHOW_PIPES,
   SHOW_PIPE_MEMORY,
+  SHOW_PIPE_PROCEDURE,
 
   BATCH_ACTIVATE_TEMPLATE,
 

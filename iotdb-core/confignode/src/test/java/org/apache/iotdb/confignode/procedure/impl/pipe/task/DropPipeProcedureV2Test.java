@@ -79,6 +79,7 @@ public class DropPipeProcedureV2Test {
     DataOutputStream outputStream = new DataOutputStream(byteArrayOutputStream);
 
     DropPipeProcedureV2 proc = new DropPipeProcedureV2("testPipe", true);
+    proc.markAsClientOperation();
 
     try {
       proc.serialize(outputStream);
@@ -88,6 +89,7 @@ public class DropPipeProcedureV2Test {
           (DropPipeProcedureV2) ProcedureFactory.getInstance().create(buffer);
 
       assertEquals(proc, proc2);
+      assertTrue(proc2.isClientOperation());
     } catch (Exception e) {
       fail();
     }

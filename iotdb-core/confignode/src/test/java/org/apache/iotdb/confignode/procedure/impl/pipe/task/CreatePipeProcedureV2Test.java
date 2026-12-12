@@ -209,6 +209,7 @@ public class CreatePipeProcedureV2Test {
                 .setExtractorAttributes(extractorAttributes)
                 .setProcessorAttributes(processorAttributes)
                 .setConnectorAttributes(connectorAttributes));
+    proc.markAsClientOperation();
 
     try {
       proc.serialize(outputStream);
@@ -218,6 +219,7 @@ public class CreatePipeProcedureV2Test {
           (CreatePipeProcedureV2) ProcedureFactory.getInstance().create(buffer);
 
       assertEquals(proc, proc2);
+      assertTrue(proc2.isClientOperation());
     } catch (Exception e) {
       fail();
     }

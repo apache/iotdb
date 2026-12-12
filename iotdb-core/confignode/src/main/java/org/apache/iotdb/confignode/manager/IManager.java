@@ -156,6 +156,8 @@ import org.apache.iotdb.confignode.rpc.thrift.TShowDatabaseResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowDeleteTimeSeriesProceduresResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowDropTableProceduresResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipePluginReq;
+import org.apache.iotdb.confignode.rpc.thrift.TShowPipeProceduresReq;
+import org.apache.iotdb.confignode.rpc.thrift.TShowPipeProceduresResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowRepairDataPartitionTableProgressResp;
@@ -795,6 +797,8 @@ public interface IManager {
    * @return TShowPipeResp contains the TShowPipeInfo
    */
   TShowPipeResp showPipe(TShowPipeReq req);
+
+  TShowPipeProceduresResp showPipeProcedures(TShowPipeProceduresReq req);
 
   /**
    * Get all pipe information. It is used for DataNode registration and restart.

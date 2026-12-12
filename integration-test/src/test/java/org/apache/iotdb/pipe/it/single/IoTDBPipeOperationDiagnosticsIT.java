@@ -19,11 +19,12 @@
 
 package org.apache.iotdb.pipe.it.single;
 
-import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.common.rpc.thrift.TSetConfigurationReq;
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
 import org.apache.iotdb.commons.cluster.NodeStatus;
 import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
+import org.apache.iotdb.confignode.i18n.ManagerMessages;
 import org.apache.iotdb.confignode.i18n.ProcedureMessages;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
@@ -35,6 +36,9 @@ import org.apache.iotdb.it.env.cluster.node.ConfigNodeWrapper;
 import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
+import org.apache.iotdb.itbase.env.BaseEnv;
+import org.apache.iotdb.itbase.runtime.ClusterTestConnection;
+import org.apache.iotdb.jdbc.IoTDBConnection;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.awaitility.Awaitility;
@@ -49,6 +53,11 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -63,6 +72,9 @@ public class IoTDBPipeOperationDiagnosticsIT {
 
   private static final String PIPE_NAME = "pipe_operation_diagnostics";
   private static final String RECOVER_PIPE_NAME = "pipe_drop_recover";
+  private static final String QUEUED_PIPE_NAME = "pipe_operation_queued";
+  private static final String REJECTED_PIPE_NAME = "pipe_operation_rejected";
+  private static final int RPC_TIMEOUT_MS = 3000;
 
   @ClassRule
   public static final ExternalResource CLUSTER =
@@ -73,11 +85,15 @@ public class IoTDBPipeOperationDiagnosticsIT {
               .getConfig()
               .getCommonConfig()
               .setAutoCreateSchemaEnabled(true)
-              .setDnConnectionTimeoutMs(2000)
+              .setDnConnectionTimeoutMs(RPC_TIMEOUT_MS)
               .setPipeMetaSyncerSyncIntervalMinutes(1)
               .setPipeMemoryManagementEnabled(false)
               .setIsPipeEnableMemoryCheck(false)
               .setPipeAutoSplitFullEnabled(false);
+          EnvFactory.getEnv()
+              .getConfig()
+              .getDataNodeConfig()
+              .setConnectionTimeoutInMS(RPC_TIMEOUT_MS);
           EnvFactory.getEnv().initClusterEnvironment(1, 2);
         }
 
@@ -88,15 +104,32 @@ public class IoTDBPipeOperationDiagnosticsIT {
       };
 
   @Test
+  public void testShowPipeProceduresTreeModelColumnNames() throws Exception {
+    try (final Connection connection =
+            EnvFactory.getEnv()
+                .getConnection(
+                    EnvFactory.getEnv().getDataNodeWrapper(0),
+                    SessionConfig.DEFAULT_USER,
+                    SessionConfig.DEFAULT_PASSWORD,
+                    BaseEnv.TREE_SQL_DIALECT);
+        final Statement statement = connection.createStatement();
+        final ResultSet resultSet = statement.executeQuery("SHOW PIPE PROCEDURES")) {
+      final ResultSetMetaData metadata = resultSet.getMetaData();
+      Assert.assertEquals(6, metadata.getColumnCount());
+      Assert.assertEquals("ProcedureId", metadata.getColumnLabel(2));
+    }
+  }
+
+  @Test
   public void testDropPipeExposesPreDeleteAndRejectsConcurrentOperations() throws Exception {
     final DataNodeWrapper unavailableDataNode = EnvFactory.getEnv().getDataNodeWrapper(1);
     final ConfigNodeWrapper configNode = EnvFactory.getEnv().getConfigNodeWrapper(0);
     createPipe(PIPE_NAME);
-
-    final int unavailableDataNodeId;
-    try (final SyncConfigNodeIServiceClient client = getLeaderClient()) {
-      unavailableDataNodeId = findDataNodeId(client, unavailableDataNode);
-    }
+    createPipe(QUEUED_PIPE_NAME);
+    Assert.assertEquals(
+        ProcedureMessages
+            .MESSAGE_TRY_TO_START_A_RUNNING_PIPE_OR_STOP_A_STOPPED_PIPE_DO_NOTHING_EB6A38D3,
+        executePipeStatement("START PIPE " + PIPE_NAME));
 
     unavailableDataNode.stopForcibly();
     try (BlackholeServer ignored =
@@ -109,8 +142,10 @@ public class IoTDBPipeOperationDiagnosticsIT {
       awaitPipeLeaderChange(configNode, PIPE_NAME);
       try (final SyncConfigNodeIServiceClient client = getLeaderClient()) {
         final int acceptedConnectionCountBeforeDrop = ignored.getAcceptedConnectionCount();
-        final TSStatus dropStatus = client.dropPipe(PIPE_NAME);
-        assertDropTimeout(dropStatus, unavailableDataNodeId);
+        final String dropMessage = executePipeStatement("DROP PIPE " + PIPE_NAME);
+        final long dropId =
+            assertPipeProcedureProgress(PIPE_NAME, "DROP_PIPE", "RUNNING", "OPERATE_ON_DATA_NODES");
+        assertPipeSubmissionMessage(dropMessage, PIPE_NAME, dropId);
         Assert.assertTrue(ignored.getAcceptedConnectionCount() > acceptedConnectionCountBeforeDrop);
         assertPipeState(client, PIPE_NAME, "PRE_DELETE");
 
@@ -132,15 +167,57 @@ public class IoTDBPipeOperationDiagnosticsIT {
                 ConfigNodeMessages
                     .EXCEPTION_FAILED_TO_STOP_PIPE_ARG_THE_PIPE_IS_BEING_DROPPED_37AFB22B,
                 PIPE_NAME));
+        setQueueCapacity(1);
+        final SQLException queued =
+            Assert.assertThrows(
+                SQLException.class, () -> executePipeStatement("STOP PIPE " + QUEUED_PIPE_NAME));
+        Assert.assertEquals(
+            TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode(), queued.getErrorCode());
+        final long queuedId =
+            assertPipeProcedureProgress(
+                QUEUED_PIPE_NAME, "STOP_PIPE", "QUEUED", "WAITING_FOR_PROCEDURE_WORKER");
+        Assert.assertTrue(
+            queued.getMessage(),
+            queued
+                .getMessage()
+                .contains(
+                    String.format(
+                        ManagerMessages
+                            .MESSAGE_PIPE_OPERATION_ARG_TIMED_OUT_PROCEDUREID_ARG_IT_IS_WAITING_IN_THE_PIPE_OPERATION_QUEUE_QUERY_INFORMATION_SCHEMA_PIPE_PROCEDURES_TO_CHECK_ITS_PROGRESS_22134E66,
+                        "STOP_PIPE",
+                        queuedId)));
+        final SQLException rejected =
+            Assert.assertThrows(
+                SQLException.class,
+                () ->
+                    executePipeStatement(
+                        "CREATE PIPE "
+                            + REJECTED_PIPE_NAME
+                            + " WITH SINK ('sink'='do-nothing-sink')"));
+        Assert.assertEquals(
+            TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode(), rejected.getErrorCode());
+        Assert.assertTrue(
+            rejected.getMessage(),
+            rejected
+                .getMessage()
+                .contains(
+                    String.format(
+                        ManagerMessages
+                            .MESSAGE_THE_ASYNCHRONOUS_PIPE_OPERATION_QUEUE_IS_FULL_ARG_WAITING_PROCEDURES_RETRY_LATER_BAB7D2CD,
+                        1)));
       }
     } finally {
       if (!configNode.isAlive()) {
         configNode.start();
       }
       restartDataNode(unavailableDataNode);
+      setQueueCapacity(1024);
     }
 
     awaitPipeAbsent(PIPE_NAME);
+    awaitPipeState(QUEUED_PIPE_NAME, "STOPPED");
+    executePipeStatement("DROP PIPE " + QUEUED_PIPE_NAME);
+    awaitPipeAbsent(QUEUED_PIPE_NAME);
   }
 
   @Test
@@ -148,11 +225,6 @@ public class IoTDBPipeOperationDiagnosticsIT {
     final DataNodeWrapper unavailableDataNode = EnvFactory.getEnv().getDataNodeWrapper(1);
     final ConfigNodeWrapper configNode = EnvFactory.getEnv().getConfigNodeWrapper(0);
     createPipe(RECOVER_PIPE_NAME);
-
-    final int unavailableDataNodeId;
-    try (final SyncConfigNodeIServiceClient client = getLeaderClient()) {
-      unavailableDataNodeId = findDataNodeId(client, unavailableDataNode);
-    }
 
     unavailableDataNode.stopForcibly();
     try {
@@ -166,7 +238,11 @@ public class IoTDBPipeOperationDiagnosticsIT {
         awaitPipeLeaderChange(configNode, RECOVER_PIPE_NAME);
         try (final SyncConfigNodeIServiceClient client = getLeaderClient()) {
           final TSStatus dropStatus = client.dropPipe(RECOVER_PIPE_NAME);
-          assertDropTimeout(dropStatus, unavailableDataNodeId);
+          final long dropId =
+              assertPipeProcedureProgress(
+                  RECOVER_PIPE_NAME, "DROP_PIPE", "RUNNING", "OPERATE_ON_DATA_NODES");
+          Assert.assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), dropStatus.getCode());
+          assertPipeSubmissionMessage(dropStatus.getMessage(), RECOVER_PIPE_NAME, dropId);
           assertPipeState(client, RECOVER_PIPE_NAME, "PRE_DELETE");
         }
 
@@ -218,7 +294,7 @@ public class IoTDBPipeOperationDiagnosticsIT {
     }
   }
 
-  private SyncConfigNodeIServiceClient getLeaderClient() throws Exception {
+  private static SyncConfigNodeIServiceClient getLeaderClient() throws Exception {
     return (SyncConfigNodeIServiceClient) EnvFactory.getEnv().getLeaderConfigNodeConnection();
   }
 
@@ -233,26 +309,73 @@ public class IoTDBPipeOperationDiagnosticsIT {
         .setIsReplaceAllConnectorAttributes(false);
   }
 
-  private static int findDataNodeId(
-      final SyncConfigNodeIServiceClient client, final DataNodeWrapper dataNodeWrapper)
-      throws Exception {
-    for (final TDataNodeLocation dataNodeLocation : client.showCluster().getDataNodeList()) {
-      if (dataNodeLocation.getInternalEndPoint().getPort() == dataNodeWrapper.getInternalPort()) {
-        return dataNodeLocation.getDataNodeId();
-      }
+  private static String executePipeStatement(final String sql) throws Exception {
+    try (final Connection connection =
+            EnvFactory.getEnv()
+                .getWriteOnlyConnectionWithSpecifiedDataNode(
+                    EnvFactory.getEnv().getDataNodeWrapper(0), BaseEnv.TREE_SQL_DIALECT);
+        final Statement statement = connection.createStatement()) {
+      Assert.assertFalse(statement.execute(sql));
+      final IoTDBConnection jdbcConnection =
+          ((ClusterTestConnection) connection)
+              .writeConnection
+              .getUnderlyingConnection()
+              .unwrap(IoTDBConnection.class);
+      return jdbcConnection.getLastStatementMessage();
     }
-    Assert.fail("The DataNode is not registered: " + dataNodeWrapper.getInternalPort());
-    return -1;
   }
 
-  private static void assertDropTimeout(final TSStatus status, final int unavailableDataNodeId) {
-    Assert.assertEquals(TSStatusCode.PIPE_ERROR.getStatusCode(), status.getCode());
-    Assert.assertNotNull(status.getMessage());
-    Assert.assertTrue(status.getMessage(), status.getMessage().contains("DROP_PIPE"));
-    Assert.assertTrue(status.getMessage(), status.getMessage().contains("procedureId="));
-    Assert.assertTrue(status.getMessage(), status.getMessage().contains("OPERATE_ON_DATA_NODES"));
-    Assert.assertTrue(
-        status.getMessage(), status.getMessage().contains(String.valueOf(unavailableDataNodeId)));
+  private static void assertPipeSubmissionMessage(
+      final String message, final String pipeName, final long procedureId) {
+    Assert.assertEquals(
+        String.format(
+            ManagerMessages
+                .MESSAGE_PIPE_OPERATION_ARG_FOR_PIPE_ARG_HAS_BEEN_PERSISTED_BY_CONFIGNODE_DATANODES_ARE_APPLYING_IT_QUERY_INFORMATION_SCHEMA_PIPE_PROCEDURES_FOR_PROGRESS_PROCEDUREID_ARG_CE60F370,
+            "DROP_PIPE",
+            pipeName,
+            procedureId),
+        message);
+  }
+
+  private static void setQueueCapacity(final int capacity) throws Exception {
+    try (final SyncConfigNodeIServiceClient client = getLeaderClient()) {
+      final TSStatus status =
+          client.setConfiguration(
+              new TSetConfigurationReq()
+                  .setNodeId(client.showCluster().getConfigNodeList().get(0).getConfigNodeId())
+                  .setConfigs(
+                      Collections.singletonMap(
+                          "timeseries_deletion_queue_capacity", String.valueOf(capacity))));
+      Assert.assertEquals(
+          status.getMessage(), TSStatusCode.SUCCESS_STATUS.getStatusCode(), status.getCode());
+    }
+  }
+
+  private static long assertPipeProcedureProgress(
+      final String pipeName, final String operation, final String state, final String progress)
+      throws SQLException {
+    try (final Connection connection =
+            EnvFactory.getEnv()
+                .getConnection(
+                    EnvFactory.getEnv().getDataNodeWrapper(0),
+                    SessionConfig.DEFAULT_USER,
+                    SessionConfig.DEFAULT_PASSWORD,
+                    BaseEnv.TREE_SQL_DIALECT);
+        final Statement statement = connection.createStatement();
+        final ResultSet resultSet = statement.executeQuery("SHOW PIPE PROCEDURES")) {
+      Long procedureId = null;
+      while (resultSet.next()) {
+        if (pipeName.equals(resultSet.getString("ID"))
+            && operation.equals(resultSet.getString("operation"))) {
+          Assert.assertNull(pipeName + " " + operation, procedureId);
+          procedureId = Long.parseLong(resultSet.getString("ProcedureId"));
+          Assert.assertEquals(state, resultSet.getString("State"));
+          Assert.assertEquals(progress, resultSet.getString("Progress"));
+        }
+      }
+      Assert.assertNotNull(pipeName + " " + operation, procedureId);
+      return procedureId;
+    }
   }
 
   private static void assertPipeBeingDropped(final TSStatus status, final String expectedMessage) {
@@ -289,6 +412,27 @@ public class IoTDBPipeOperationDiagnosticsIT {
                 }
                 return response.getPipeInfoList().stream()
                     .noneMatch(pipeInfo -> pipeName.equals(pipeInfo.getId()));
+              } catch (final Exception e) {
+                return false;
+              }
+            });
+  }
+
+  private static void awaitPipeState(final String pipeName, final String expectedState) {
+    Awaitility.await()
+        .pollInterval(100, TimeUnit.MILLISECONDS)
+        .atMost(1, TimeUnit.MINUTES)
+        .until(
+            () -> {
+              try (final SyncConfigNodeIServiceClient client = getLeaderClientStatic()) {
+                final TShowPipeResp response =
+                    client.showPipe(new TShowPipeReq().setUserName(SessionConfig.DEFAULT_USER));
+                return response.getStatus().getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()
+                    && response.getPipeInfoList().stream()
+                        .anyMatch(
+                            pipeInfo ->
+                                pipeName.equals(pipeInfo.getId())
+                                    && expectedState.equals(pipeInfo.getState()));
               } catch (final Exception e) {
                 return false;
               }

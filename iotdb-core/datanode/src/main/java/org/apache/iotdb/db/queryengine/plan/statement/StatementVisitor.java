@@ -107,6 +107,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePi
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipeMemoryStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipePluginsStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipeProceduresStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.StartPipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.StopPipeStatement;
@@ -665,6 +666,11 @@ public abstract class StatementVisitor<R, C> {
 
   public R visitShowPipes(ShowPipesStatement showPipesStatement, C context) {
     return visitStatement(showPipesStatement, context);
+  }
+
+  public R visitShowPipeProcedures(
+      ShowPipeProceduresStatement showPipeProceduresStatement, C context) {
+    return visitStatement(showPipeProceduresStatement, context);
   }
 
   public R visitShowPipeMemory(ShowPipeMemoryStatement statement, C context) {

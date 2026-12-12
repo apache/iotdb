@@ -40,6 +40,7 @@ import org.apache.iotdb.commons.path.PathDeserializeUtil;
 import org.apache.iotdb.commons.path.PathPatternTree;
 import org.apache.iotdb.commons.pipe.agent.plugin.meta.PipePluginMeta;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
+import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
 import org.apache.iotdb.commons.schema.table.AlterOrDropTableOperationType;
 import org.apache.iotdb.commons.schema.table.TableNodeStatus;
 import org.apache.iotdb.commons.schema.table.TreeViewSchema;
@@ -57,6 +58,7 @@ import org.apache.iotdb.commons.utils.StatusUtils;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.confignode.conf.ConfigNodeConfig;
 import org.apache.iotdb.confignode.conf.ConfigNodeDescriptor;
+import org.apache.iotdb.confignode.consensus.request.read.pipe.task.ShowPipePlanV2;
 import org.apache.iotdb.confignode.consensus.request.write.ainode.RemoveAINodePlan;
 import org.apache.iotdb.confignode.consensus.request.write.auth.AuthorPlan;
 import org.apache.iotdb.confignode.consensus.request.write.confignode.RemoveConfigNodePlan;
@@ -64,6 +66,7 @@ import org.apache.iotdb.confignode.consensus.request.write.database.SetTTLPlan;
 import org.apache.iotdb.confignode.consensus.request.write.datanode.RemoveDataNodePlan;
 import org.apache.iotdb.confignode.consensus.request.write.procedure.UpdateProcedurePlan;
 import org.apache.iotdb.confignode.consensus.request.write.region.CreateRegionGroupsPlan;
+import org.apache.iotdb.confignode.consensus.response.pipe.task.PipeTableResp;
 import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
 import org.apache.iotdb.confignode.i18n.ManagerMessages;
 import org.apache.iotdb.confignode.i18n.ProcedureMessages;
@@ -177,11 +180,15 @@ import org.apache.iotdb.confignode.rpc.thrift.TDropPipePluginReq;
 import org.apache.iotdb.confignode.rpc.thrift.TDropTableProcedureInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TExtendRegionReq;
 import org.apache.iotdb.confignode.rpc.thrift.TMigrateRegionReq;
+import org.apache.iotdb.confignode.rpc.thrift.TPipeProcedureInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TReconstructRegionReq;
 import org.apache.iotdb.confignode.rpc.thrift.TRemoveRegionReq;
+import org.apache.iotdb.confignode.rpc.thrift.TShowPipeProceduresReq;
+import org.apache.iotdb.confignode.rpc.thrift.TShowPipeProceduresResp;
 import org.apache.iotdb.confignode.rpc.thrift.TSubscribeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TUnsubscribeReq;
 import org.apache.iotdb.consensus.ConsensusFactory;
+import org.apache.iotdb.consensus.exception.ConsensusException;
 import org.apache.iotdb.db.exception.BatchProcessException;
 import org.apache.iotdb.mpp.rpc.thrift.TDropTableModProgress;
 import org.apache.iotdb.rpc.RpcUtils;
@@ -202,6 +209,7 @@ import javax.annotation.Nullable;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -214,6 +222,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -228,6 +237,8 @@ public class ProcedureManager {
   private static final CommonConfig COMMON_CONFIG = CommonDescriptor.getInstance().getConfig();
 
   public static final long PROCEDURE_WAIT_TIME_OUT = COMMON_CONFIG.getDnConnectionTimeoutInMS();
+  // Leave time for the DataNode to receive the timeout status before its ConfigNode RPC times out.
+  public static final long PIPE_PROCEDURE_WAIT_TIME_OUT = PROCEDURE_WAIT_TIME_OUT * 2 / 3;
   public static final int PROCEDURE_WAIT_RETRY_TIMEOUT = 10;
   private static final String PROCEDURE_TIMEOUT_MESSAGE =
       ManagerMessages
@@ -254,6 +265,7 @@ public class ProcedureManager {
   private final PartitionTableAutoCleaner partitionTableCleaner;
 
   private final ReentrantLock tableLock = new ReentrantLock();
+  private final ReentrantLock pipeSubmissionLock = new ReentrantLock(true);
 
   public ProcedureManager(ConfigManager configManager, ProcedureInfo procedureInfo) {
     this.configManager = configManager;
@@ -1805,14 +1817,16 @@ public class ProcedureManager {
   public TSStatus createPipe(TCreatePipeReq req) {
     try {
       final CreatePipeProcedureV2 procedure = new CreatePipeProcedureV2(req);
-      executor.submitProcedure(procedure);
-      final TSStatus status = waitingProcedureFinished(procedure, PROCEDURE_WAIT_TIME_OUT << 1);
-      if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-        return status;
-      } else {
-        return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode())
-            .setMessage(wrapTimeoutMessageForPipeProcedure(status, procedure));
-      }
+      return submitPipeOperationAndWait(procedure);
+    } catch (final Exception e) {
+      return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode()).setMessage(e.getMessage());
+    }
+  }
+
+  public TSStatus createPipe(TCreatePipeReq req, long deadline) {
+    try {
+      final CreatePipeProcedureV2 procedure = new CreatePipeProcedureV2(req);
+      return submitPipeOperationAndWait(procedure, deadline);
     } catch (final Exception e) {
       return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode()).setMessage(e.getMessage());
     }
@@ -1821,14 +1835,7 @@ public class ProcedureManager {
   public TSStatus alterPipe(final TAlterPipeReq req) {
     try {
       final AlterPipeProcedureV2 procedure = new AlterPipeProcedureV2(req);
-      executor.submitProcedure(procedure);
-      final TSStatus status = waitingProcedureFinished(procedure, PROCEDURE_WAIT_TIME_OUT << 1);
-      if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-        return status;
-      } else {
-        return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode())
-            .setMessage(wrapTimeoutMessageForPipeProcedure(status, procedure));
-      }
+      return submitPipeOperationAndWait(procedure);
     } catch (final Exception e) {
       return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode()).setMessage(e.getMessage());
     }
@@ -1851,15 +1858,8 @@ public class ProcedureManager {
 
   public TSStatus startPipe(String pipeName, boolean isTableModel) {
     try {
-      StartPipeProcedureV2 procedure = new StartPipeProcedureV2(pipeName, isTableModel);
-      executor.submitProcedure(procedure);
-      TSStatus status = waitingProcedureFinished(procedure);
-      if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-        return status;
-      } else {
-        return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode())
-            .setMessage(wrapTimeoutMessageForPipeProcedure(status, procedure));
-      }
+      final StartPipeProcedureV2 procedure = new StartPipeProcedureV2(pipeName, isTableModel);
+      return submitPipeOperationAndWait(procedure);
     } catch (Exception e) {
       return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode()).setMessage(e.getMessage());
     }
@@ -1882,15 +1882,8 @@ public class ProcedureManager {
 
   public TSStatus stopPipe(String pipeName, boolean isTableModel) {
     try {
-      StopPipeProcedureV2 procedure = new StopPipeProcedureV2(pipeName, isTableModel);
-      executor.submitProcedure(procedure);
-      TSStatus status = waitingProcedureFinished(procedure);
-      if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-        return status;
-      } else {
-        return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode())
-            .setMessage(wrapTimeoutMessageForPipeProcedure(status, procedure));
-      }
+      final StopPipeProcedureV2 procedure = new StopPipeProcedureV2(pipeName, isTableModel);
+      return submitPipeOperationAndWait(procedure);
     } catch (Exception e) {
       return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode()).setMessage(e.getMessage());
     }
@@ -1930,17 +1923,156 @@ public class ProcedureManager {
   public TSStatus dropPipe(String pipeName, boolean isTableModel) {
     try {
       final DropPipeProcedureV2 procedure = new DropPipeProcedureV2(pipeName, isTableModel);
-      executor.submitProcedure(procedure);
-      final TSStatus status = waitingProcedureFinished(procedure, PROCEDURE_WAIT_TIME_OUT << 1);
-      if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-        return status;
-      } else {
-        return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode())
-            .setMessage(wrapTimeoutMessageForPipeProcedure(status, procedure));
-      }
+      return submitPipeOperationAndWait(procedure);
     } catch (Exception e) {
       return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode()).setMessage(e.getMessage());
     }
+  }
+
+  private TSStatus submitPipeOperationAndWait(final AbstractOperatePipeProcedureV2 procedure)
+      throws InterruptedException {
+    final long deadline =
+        System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(PIPE_PROCEDURE_WAIT_TIME_OUT);
+    return submitPipeOperationAndWait(procedure, deadline);
+  }
+
+  private TSStatus submitPipeOperationAndWait(
+      final AbstractOperatePipeProcedureV2 procedure, final long deadline)
+      throws InterruptedException {
+    final long remainingUntilDeadline = deadline - System.nanoTime();
+    if (remainingUntilDeadline <= 0
+        || !pipeSubmissionLock.tryLock(remainingUntilDeadline, TimeUnit.NANOSECONDS)) {
+      return RpcUtils.getStatus(
+          TSStatusCode.INTERNAL_REQUEST_TIME_OUT,
+          String.format(
+              ManagerMessages
+                  .MESSAGE_THE_PIPE_OPERATION_ARG_FOR_PIPE_ARG_TIMED_OUT_BEFORE_SUBMISSION_QUERY_INFORMATION_SCHEMA_PIPE_PROCEDURES_TO_CHECK_PROGRESS_6AC02BBF,
+              procedure.getOperationName(),
+              procedure.getPipeName()));
+    }
+    try {
+      if (!executor.isRunning()) {
+        return RpcUtils.getStatus(TSStatusCode.CONFIG_NODE_LEADER_WARMING_UP);
+      }
+      final int waitingTaskCount = executor.getPipeOperationScheduler().getWaitingTaskCount();
+      if (waitingTaskCount >= CONFIG_NODE_CONFIG.getTimeseriesDeletionQueueCapacity()) {
+        return RpcUtils.getStatus(
+            TSStatusCode.WRITE_PROCESS_REJECT,
+            String.format(
+                ManagerMessages
+                    .MESSAGE_THE_ASYNCHRONOUS_PIPE_OPERATION_QUEUE_IS_FULL_ARG_WAITING_PROCEDURES_RETRY_LATER_BAB7D2CD,
+                waitingTaskCount));
+      }
+      procedure.markAsClientOperation();
+      try {
+        executor.submitProcedureAndPersist(procedure);
+      } catch (final Exception e) {
+        return RpcUtils.getStatus(TSStatusCode.INTERNAL_SERVER_ERROR, e.getMessage());
+      }
+    } finally {
+      pipeSubmissionLock.unlock();
+    }
+
+    long remaining;
+    while (executor.isRunning()
+        && !procedure.isFailed()
+        && !procedure.isFinished()
+        && (remaining = deadline - System.nanoTime()) > 0) {
+      TimeUnit.NANOSECONDS.sleep(
+          Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(PROCEDURE_WAIT_RETRY_TIMEOUT)));
+    }
+
+    if (procedure.isFailed()) {
+      return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode())
+          .setMessage(procedure.getException().getMessage());
+    }
+    if (procedure.isSuccess()) {
+      return procedure.getResult() == null
+          ? StatusUtils.OK
+          : RpcUtils.getStatus(
+              TSStatusCode.SUCCESS_STATUS,
+              new String(procedure.getResult(), StandardCharsets.UTF_8));
+    }
+    if (procedure.isPipeMetaPersisted()) {
+      return RpcUtils.getStatus(
+          TSStatusCode.SUCCESS_STATUS,
+          String.format(
+              ManagerMessages
+                  .MESSAGE_PIPE_OPERATION_ARG_FOR_PIPE_ARG_HAS_BEEN_PERSISTED_BY_CONFIGNODE_DATANODES_ARE_APPLYING_IT_QUERY_INFORMATION_SCHEMA_PIPE_PROCEDURES_FOR_PROGRESS_PROCEDUREID_ARG_CE60F370,
+              procedure.getOperationName(),
+              procedure.getPipeName(),
+              procedure.getProcId()));
+    }
+
+    return RpcUtils.getStatus(
+        TSStatusCode.INTERNAL_REQUEST_TIME_OUT,
+        executor.getPipeOperationScheduler().isQueued(procedure.getProcId())
+            ? String.format(
+                ManagerMessages
+                    .MESSAGE_PIPE_OPERATION_ARG_TIMED_OUT_PROCEDUREID_ARG_IT_IS_WAITING_IN_THE_PIPE_OPERATION_QUEUE_QUERY_INFORMATION_SCHEMA_PIPE_PROCEDURES_TO_CHECK_ITS_PROGRESS_22134E66,
+                procedure.getOperationName(),
+                procedure.getProcId())
+            : procedure.getTimeoutDiagnosticMessage());
+  }
+
+  public TShowPipeProceduresResp getPipeProcedures(final TShowPipeProceduresReq req) {
+    final Map<Long, AbstractOperatePipeProcedureV2> procedures = new HashMap<>();
+    snapshotProcedures().stream()
+        .filter(AbstractOperatePipeProcedureV2.class::isInstance)
+        .map(AbstractOperatePipeProcedureV2.class::cast)
+        .forEach(procedure -> procedures.put(procedure.getProcId(), procedure));
+    final Set<String> availableNames;
+    try {
+      PipeTableResp pipeTableResp =
+          (PipeTableResp) configManager.getConsensusManager().read(new ShowPipePlanV2());
+      availableNames =
+          (req.isSetIsTableModel()
+                  ? pipeTableResp.filter(null, null, req.isTableModel, req.userName)
+                  : pipeTableResp.filter(null, null, req.userName))
+              .getAllPipeMeta().stream()
+                  .map(pipeMeta -> pipeMeta.getStaticMeta().getPipeName())
+                  .collect(Collectors.toSet());
+    } catch (final ConsensusException e) {
+      PipeLogger.log(
+          LOGGER::warn,
+          e,
+          ConfigNodeMessages.FAILED_IN_THE_READ_API_EXECUTING_THE_CONSENSUS_LAYER_DUE);
+      final TSStatus res = new TSStatus(TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode());
+      res.setMessage(e.getMessage());
+      return new TShowPipeProceduresResp(res);
+    }
+    final Set<Long> active = executor.getActivePipeOperationIds();
+    return new TShowPipeProceduresResp(RpcUtils.SUCCESS_STATUS)
+        .setPipeProcedureInfoList(
+            procedures.values().stream()
+                .filter(procedure -> availableNames.contains(procedure.getPipeName()))
+                .sorted(Comparator.comparingLong(Procedure::getProcId))
+                .map(
+                    procedure -> {
+                      final boolean finished = executor.isCompleted(procedure.getProcId());
+                      final String progress = procedure.getExecutionStageName();
+                      final String state;
+                      if (finished) {
+                        state = procedure.getState().name();
+                      } else if (procedure.isClientOperation()
+                          && !active.contains(procedure.getProcId())) {
+                        state = "QUEUED";
+                      } else {
+                        state = progress.startsWith("WAITING_") ? "WAITING" : "RUNNING";
+                      }
+                      final TPipeProcedureInfo info =
+                          new TPipeProcedureInfo(
+                                  procedure.getProcId(),
+                                  procedure.getOperationName(),
+                                  state,
+                                  finished ? state : progress)
+                              .setPipeName(procedure.getPipeName());
+                      if (procedure.hasException()) {
+                        info.setErrorMessage(procedure.getException().getMessage());
+                      }
+                      return info;
+                    })
+                .collect(Collectors.toList()));
   }
 
   private boolean resolveIsTableModel(String pipeName) {
@@ -2464,13 +2596,6 @@ public class ProcedureManager {
           status.getMessage());
     }
     return status.getMessage();
-  }
-
-  private static String wrapTimeoutMessageForPipeProcedure(
-      final TSStatus status, final AbstractOperatePipeProcedureV2 procedure) {
-    return isProcedureTimeout(status)
-        ? procedure.getTimeoutDiagnosticMessage()
-        : status.getMessage();
   }
 
   public static void sleepWithoutInterrupt(final long timeToSleep) {

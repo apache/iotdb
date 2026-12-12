@@ -214,6 +214,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePi
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipeMemoryStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipePluginsStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipeProceduresStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.StartPipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.StopPipeStatement;
@@ -4538,6 +4539,11 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
     showPipesStatement.setWhereClause(ctx.WHERE() != null);
 
     return showPipesStatement;
+  }
+
+  @Override
+  public Statement visitShowPipeProcedures(IoTDBSqlParser.ShowPipeProceduresContext ctx) {
+    return new ShowPipeProceduresStatement();
   }
 
   @Override
