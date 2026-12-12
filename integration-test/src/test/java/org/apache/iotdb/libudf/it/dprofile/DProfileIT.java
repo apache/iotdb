@@ -23,6 +23,7 @@ import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 
+import org.apache.commons.math3.stat.descriptive.rank.Median;
 import org.junit.AfterClass;
 import org.junit.Assert;
 import org.junit.BeforeClass;
@@ -35,6 +36,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Locale;
+import java.util.Random;
 
 import static org.apache.iotdb.db.it.utils.TestUtils.resultSetEqualTest;
 import static org.apache.iotdb.itbase.constant.TestConstant.TIMESTAMP_STR;
@@ -174,6 +176,90 @@ public class DProfileIT {
   @AfterClass
   public static void tearDown() throws Exception {
     EnvFactory.getEnv().cleanClusterEnvironment();
+  }
+
+  @Test
+  public void testMedianAndMadAgainstCommonsMathForRandomAndExtremeValues() throws Exception {
+    String database = "root.udf_profile_reference";
+    String randomDevice = database + ".random_data";
+    String largeDevice = database + ".large_data";
+    double[] randomValues = new double[132];
+    Random random = new Random(0x5A17C0DEL);
+    for (int i = 0; i < 128; i++) {
+      randomValues[i] = (random.nextDouble() - 0.5) * 2000.0;
+    }
+    randomValues[128] = -Double.MAX_VALUE;
+    randomValues[129] = Double.MAX_VALUE;
+    randomValues[130] = -Double.MIN_VALUE;
+    randomValues[131] = Double.MIN_VALUE;
+    double[] largeValues = {
+      0.80 * Double.MAX_VALUE, 0.90 * Double.MAX_VALUE, 0.95 * Double.MAX_VALUE, Double.MAX_VALUE
+    };
+    Median median = new Median();
+    double expectedRandomMedian = median.evaluate(randomValues.clone());
+    double[] randomDeviations = new double[randomValues.length];
+    for (int i = 0; i < randomValues.length; i++) {
+      randomDeviations[i] = Math.abs(randomValues[i] - expectedRandomMedian);
+    }
+    double expectedRandomMad = median.evaluate(randomDeviations);
+    double expectedLargeMedian = 0.5 * largeValues[1] + 0.5 * largeValues[2];
+    double expectedLargeMad = 0.5 * (largeValues[1] - largeValues[0]);
+
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("create database " + database);
+      try {
+        statement.execute(
+            "create timeseries "
+                + randomDevice
+                + ".value with datatype=double, encoding=plain, compression=uncompressed");
+        statement.execute(
+            "create timeseries "
+                + largeDevice
+                + ".value with datatype=double, encoding=plain, compression=uncompressed");
+
+        assertMedianAndMad(
+            statement, randomDevice, randomValues, expectedRandomMedian, expectedRandomMad);
+        assertMedianAndMad(
+            statement, largeDevice, largeValues, expectedLargeMedian, expectedLargeMad);
+      } finally {
+        statement.execute("drop database " + database);
+      }
+    }
+  }
+
+  private static void assertMedianAndMad(
+      Statement statement,
+      String device,
+      double[] values,
+      double expectedMedian,
+      double expectedMad)
+      throws SQLException {
+    for (int i = 0; i < values.length; i++) {
+      statement.addBatch(
+          "insert into "
+              + device
+              + "(timestamp,value) values("
+              + (i + 1)
+              + ","
+              + Double.toString(values[i])
+              + ")");
+    }
+    statement.addBatch(
+        "insert into " + device + "(timestamp,value) values(" + (values.length + 1) + ",null)");
+    statement.executeBatch();
+
+    try (ResultSet resultSet =
+        statement.executeQuery("select median(value), mad(value) from " + device)) {
+      Assert.assertTrue(resultSet.next());
+      double actualMedian = resultSet.getDouble(2);
+      Assert.assertFalse(resultSet.wasNull());
+      double actualMad = resultSet.getDouble(3);
+      Assert.assertFalse(resultSet.wasNull());
+      Assert.assertEquals(expectedMedian, actualMedian, Math.abs(expectedMedian) * 1e-12);
+      Assert.assertEquals(expectedMad, actualMad, Math.abs(expectedMad) * 1e-12);
+      Assert.assertFalse(resultSet.next());
+    }
   }
 
   @Test
