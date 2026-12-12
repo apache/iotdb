@@ -75,7 +75,7 @@ import static org.junit.Assert.assertTrue;
 
 public class TreeSortOperatorTest {
 
-  private static final String SORT_OPERATOR_TEST_SG = "root.TreeSortOperatorTest";
+  private static final String SORT_OPERATOR_TEST_DB = "root.TreeSortOperatorTest";
   private final List<String> deviceIds = new ArrayList<>();
   private final List<IMeasurementSchema> measurementSchemas = new ArrayList<>();
 
@@ -96,7 +96,7 @@ public class TreeSortOperatorTest {
     IoTDBDescriptor.getInstance().getConfig().setDataNodeId(0);
     TSFileDescriptor.getInstance().getConfig().setMaxTsBlockSizeInBytes(200);
     SeriesReaderTestUtil.setUp(
-        measurementSchemas, deviceIds, seqResources, unSeqResources, SORT_OPERATOR_TEST_SG);
+        measurementSchemas, deviceIds, seqResources, unSeqResources, SORT_OPERATOR_TEST_DB);
   }
 
   @After
@@ -143,11 +143,11 @@ public class TreeSortOperatorTest {
 
     NonAlignedFullPath measurementPath1 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(SORT_OPERATOR_TEST_SG + ".device0"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(SORT_OPERATOR_TEST_DB + ".device0"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     NonAlignedFullPath measurementPath2 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(SORT_OPERATOR_TEST_SG + ".device1"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(SORT_OPERATOR_TEST_DB + ".device1"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
 
     SeriesScanOperator seriesScanOperator1 =

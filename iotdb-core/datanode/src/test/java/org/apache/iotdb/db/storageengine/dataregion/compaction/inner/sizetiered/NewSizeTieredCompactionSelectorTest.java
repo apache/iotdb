@@ -118,7 +118,7 @@ public class NewSizeTieredCompactionSelectorTest extends AbstractCompactionTest 
     }
     NewSizeTieredCompactionSelector selector =
         new NewSizeTieredCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext());
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         selector.selectInnerSpaceTask(seqResources);
     Assert.assertEquals(1, innerSpaceCompactionTasks.size());
@@ -144,7 +144,7 @@ public class NewSizeTieredCompactionSelectorTest extends AbstractCompactionTest 
     }
     NewSizeTieredCompactionSelector selector =
         new NewSizeTieredCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext());
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         selector.selectInnerSpaceTask(seqResources);
     Assert.assertEquals(2, innerSpaceCompactionTasks.size());
@@ -183,7 +183,7 @@ public class NewSizeTieredCompactionSelectorTest extends AbstractCompactionTest 
     }
     NewSizeTieredCompactionSelector selector =
         new NewSizeTieredCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext());
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         selector.selectInnerSpaceTask(seqResources);
     Assert.assertTrue(innerSpaceCompactionTasks.isEmpty());
@@ -216,7 +216,7 @@ public class NewSizeTieredCompactionSelectorTest extends AbstractCompactionTest 
     }
     NewSizeTieredCompactionSelector selector =
         new NewSizeTieredCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext());
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         selector.selectInnerSpaceTask(seqResources);
     Assert.assertEquals(1, innerSpaceCompactionTasks.size());
@@ -257,7 +257,7 @@ public class NewSizeTieredCompactionSelectorTest extends AbstractCompactionTest 
 
     NewSizeTieredCompactionSelector selector =
         new NewSizeTieredCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext());
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         selector.selectInnerSpaceTask(seqResources);
     Assert.assertEquals(1, innerSpaceCompactionTasks.size());
@@ -311,7 +311,7 @@ public class NewSizeTieredCompactionSelectorTest extends AbstractCompactionTest 
             resource1.getTsFileSize() + resource3.getTsFileSize() + resource5.getTsFileSize() + 1);
     NewSizeTieredCompactionSelector selector =
         new NewSizeTieredCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext());
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         selector.selectInnerSpaceTask(seqResources);
     Assert.assertEquals(1, innerSpaceCompactionTasks.size());
@@ -362,7 +362,7 @@ public class NewSizeTieredCompactionSelectorTest extends AbstractCompactionTest 
     }
     NewSizeTieredCompactionSelector selector =
         new NewSizeTieredCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext());
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         selector.selectInnerSpaceTask(seqResources);
     Assert.assertEquals(1, innerSpaceCompactionTasks.size());
@@ -409,7 +409,7 @@ public class NewSizeTieredCompactionSelectorTest extends AbstractCompactionTest 
 
     NewSizeTieredCompactionSelector selector =
         new NewSizeTieredCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext());
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         selector.selectInnerSpaceTask(seqResources);
     Assert.assertEquals(1, innerSpaceCompactionTasks.size());
@@ -463,7 +463,7 @@ public class NewSizeTieredCompactionSelectorTest extends AbstractCompactionTest 
             resource1.getTsFileSize() + resource3.getTsFileSize() + resource5.getTsFileSize() + 1);
     NewSizeTieredCompactionSelector selector =
         new NewSizeTieredCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext());
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         selector.selectInnerSpaceTask(seqResources);
     Assert.assertEquals(1, innerSpaceCompactionTasks.size());
@@ -495,7 +495,7 @@ public class NewSizeTieredCompactionSelectorTest extends AbstractCompactionTest 
     }
     NewSizeTieredCompactionSelector selector =
         new NewSizeTieredCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext());
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         selector.selectInnerSpaceTask(seqResources);
     Assert.assertEquals(1, innerSpaceCompactionTasks.size());
@@ -532,7 +532,7 @@ public class NewSizeTieredCompactionSelectorTest extends AbstractCompactionTest 
         .setTargetCompactionFileSize(seqResources.get(0).getTsFileSize() + 1);
     NewSizeTieredCompactionSelector selector =
         new NewSizeTieredCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext());
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         selector.selectInnerSpaceTask(seqResources);
     Assert.assertEquals(1, innerSpaceCompactionTasks.size());
@@ -573,7 +573,7 @@ public class NewSizeTieredCompactionSelectorTest extends AbstractCompactionTest 
                 + seqResources.get(3).getTsFileSize());
     NewSizeTieredCompactionSelector selector =
         new NewSizeTieredCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext());
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         selector.selectInnerSpaceTask(seqResources);
     Assert.assertEquals(2, innerSpaceCompactionTasks.size());
@@ -614,7 +614,7 @@ public class NewSizeTieredCompactionSelectorTest extends AbstractCompactionTest 
                 + seqResources.get(3).getTsFileSize());
     NewSizeTieredCompactionSelector selector =
         new NewSizeTieredCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext());
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         selector.selectInnerSpaceTask(seqResources);
     Assert.assertEquals(2, innerSpaceCompactionTasks.size());
@@ -659,7 +659,7 @@ public class NewSizeTieredCompactionSelectorTest extends AbstractCompactionTest 
                 + seqResources.get(3).getTsFileSize());
     NewSizeTieredCompactionSelector selector =
         new NewSizeTieredCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext());
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         selector.selectInnerSpaceTask(seqResources);
     Assert.assertEquals(2, innerSpaceCompactionTasks.size());
@@ -703,7 +703,7 @@ public class NewSizeTieredCompactionSelectorTest extends AbstractCompactionTest 
                 + seqResources.get(3).getTsFileSize());
     NewSizeTieredCompactionSelector selector =
         new NewSizeTieredCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext());
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         selector.selectInnerSpaceTask(seqResources);
     Assert.assertEquals(2, innerSpaceCompactionTasks.size());
@@ -739,7 +739,7 @@ public class NewSizeTieredCompactionSelectorTest extends AbstractCompactionTest 
     }
     NewSizeTieredCompactionSelector selector =
         new NewSizeTieredCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext());
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         selector.selectInnerSpaceTask(seqResources);
     Assert.assertEquals(1, innerSpaceCompactionTasks.size());

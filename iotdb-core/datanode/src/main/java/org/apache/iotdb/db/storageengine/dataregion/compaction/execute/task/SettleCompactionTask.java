@@ -113,7 +113,7 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
       LOGGER.info(
           StorageEngineMessages
               .STORAGE_LOG_COMPACTION_SETTLE_COMPACTION_FILE_LIST_IS_EMPTY_END_IT_56CF079D,
-          storageGroupName,
+          databaseName,
           dataRegionId);
     }
     long startTime = System.currentTimeMillis();
@@ -121,7 +121,7 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
     LOGGER.info(
         StorageEngineMessages
             .STORAGE_LOG_COMPACTION_SETTLECOMPACTION_TASK_STARTS_WITH_FULLY_DIRTY_0962C95A,
-        storageGroupName,
+        databaseName,
         dataRegionId,
         fullyDirtyFiles.size(),
         filesView.sourceFilesInCompactionPerformer.size(),
@@ -164,7 +164,7 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
           LOGGER.info(
               StorageEngineMessages
                   .STORAGE_LOG_COMPACTION_SETTLECOMPACTION_TASK_FINISHES_SUCCESSFULLY_TIME_2BD3839A,
-              storageGroupName,
+              databaseName,
               dataRegionId,
               String.format("%.2f", costTime),
               fullyDirtyFiles.size());
@@ -172,7 +172,7 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
           LOGGER.info(
               StorageEngineMessages
                   .STORAGE_LOG_COMPACTION_SETTLECOMPACTION_TASK_FINISHES_SUCCESSFULLY_TIME_4FEB0F56,
-              storageGroupName,
+              databaseName,
               dataRegionId,
               String.format("%.2f", costTime),
               String.format("%.2f", (partiallyDirtyFileSize) / 1024.0d / 1024.0d / costTime),
@@ -183,7 +183,7 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
         LOGGER.info(
             StorageEngineMessages
                 .STORAGE_LOG_COMPACTION_SETTLECOMPACTION_TASK_FINISHES_WITH_SOME_ERROR_A8A15439,
-            storageGroupName,
+            databaseName,
             dataRegionId,
             String.format("%.2f", costTime),
             fullyDirtyFiles.size(),
@@ -247,7 +247,7 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
     LOGGER.info(
         StorageEngineMessages
             .STORAGE_LOG_COMPACTION_START_TO_SETTLE_PARTIALLY_DIRTY_FILES_TOTAL_FILE_BAC113C4,
-        storageGroupName,
+        databaseName,
         dataRegionId,
         filesView.sourceFilesInCompactionPerformer.size(),
         filesView.sequence ? "Sequence" : "Unsequence",
@@ -258,7 +258,7 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
     LOGGER.info(
         StorageEngineMessages
             .STORAGE_LOG_COMPACTION_FINISH_TO_SETTLE_PARTIALLY_DIRTY_FILES_SUCCESSFULLY_9ACFD5C0,
-        storageGroupName,
+        databaseName,
         dataRegionId,
         filesView.sourceFilesInCompactionPerformer.size(),
         filesView.sequence ? "Sequence" : "Unsequence",
@@ -273,7 +273,7 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
     LOGGER.info(
         StorageEngineMessages
             .STORAGE_LOG_COMPACTION_RECOVER_START_TO_RECOVER_SETTLE_COMPACTION_C342241D,
-        storageGroupName,
+        databaseName,
         dataRegionId);
     try {
       if (needRecoverTaskInfoFromLogFile) {
@@ -284,7 +284,7 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
       LOGGER.info(
           StorageEngineMessages
               .STORAGE_LOG_COMPACTION_RECOVER_FINISH_TO_RECOVER_SETTLE_COMPACTION_SUCCESSFULLY_714EF642,
-          storageGroupName,
+          databaseName,
           dataRegionId);
       if (needRecoverTaskInfoFromLogFile) {
         Files.deleteIfExists(logFile.toPath());
@@ -311,7 +311,7 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
   public void recoverSettleTaskInfoFromLogFile() throws IOException {
     LOGGER.info(
         StorageEngineMessages.STORAGE_LOG_COMPACTION_RECOVER_COMPACTION_LOG_IS_DF6FD183,
-        storageGroupName,
+        databaseName,
         dataRegionId,
         logFile);
     CompactionLogAnalyzer logAnalyzer = new CompactionLogAnalyzer(this.logFile);
@@ -379,7 +379,7 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
 
   @Override
   public String toString() {
-    return storageGroupName
+    return databaseName
         + "-"
         + dataRegionId
         + "-"

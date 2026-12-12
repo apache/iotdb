@@ -57,7 +57,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class CountGroupByLevelMergeOperatorTest {
-  private static final String OPERATOR_TEST_SG = "root.CountGroupByLevelMergeOperatorTest";
+  private static final String OPERATOR_TEST_DB = "root.CountGroupByLevelMergeOperatorTest";
 
   @Test
   public void testCountMergeOperator() {
@@ -84,14 +84,14 @@ public class CountGroupByLevelMergeOperatorTest {
               planNodeId,
               driverContext.getOperatorContexts().get(0),
               2,
-              mockSchemaSource(schemaRegion, new PartialPath(OPERATOR_TEST_SG + ".device2"), true));
+              mockSchemaSource(schemaRegion, new PartialPath(OPERATOR_TEST_DB + ".device2"), true));
 
       CountGroupByLevelScanOperator<ITimeSeriesSchemaInfo> timeSeriesCountOperator2 =
           new CountGroupByLevelScanOperator<>(
               planNodeId,
               driverContext.getOperatorContexts().get(0),
               2,
-              mockSchemaSource(schemaRegion, new PartialPath(OPERATOR_TEST_SG), true));
+              mockSchemaSource(schemaRegion, new PartialPath(OPERATOR_TEST_DB), true));
 
       CountGroupByLevelMergeOperator mergeOperator =
           new CountGroupByLevelMergeOperator(
@@ -116,8 +116,8 @@ public class CountGroupByLevelMergeOperatorTest {
           String path =
               tsBlock.getColumn(0).getBinary(i).getStringValue(TSFileConfig.STRING_CHARSET);
           pathSet.add(path);
-          assertTrue(path.startsWith(OPERATOR_TEST_SG));
-          if (path.equals(OPERATOR_TEST_SG + ".device2")) {
+          assertTrue(path.startsWith(OPERATOR_TEST_DB));
+          if (path.equals(OPERATOR_TEST_DB + ".device2")) {
             assertEquals(10, tsBlock.getColumn(1).getLong(i));
           } else {
             assertEquals(1, tsBlock.getColumn(1).getLong(i));
@@ -159,7 +159,7 @@ public class CountGroupByLevelMergeOperatorTest {
               planNodeId,
               driverContext.getOperatorContexts().get(0),
               2,
-              mockSchemaSource(schemaRegion, new PartialPath(OPERATOR_TEST_SG), true));
+              mockSchemaSource(schemaRegion, new PartialPath(OPERATOR_TEST_DB), true));
       TsBlock tsBlock = null;
       while (timeSeriesCountOperator.hasNext()) {
         tsBlock = timeSeriesCountOperator.next();
@@ -175,7 +175,7 @@ public class CountGroupByLevelMergeOperatorTest {
               planNodeId,
               driverContext.getOperatorContexts().get(0),
               2,
-              mockSchemaSource(schemaRegion, new PartialPath(OPERATOR_TEST_SG), false));
+              mockSchemaSource(schemaRegion, new PartialPath(OPERATOR_TEST_DB), false));
       try {
         while (timeSeriesCountOperatorFailure.hasNext()) {
           timeSeriesCountOperatorFailure.next();
@@ -194,10 +194,10 @@ public class CountGroupByLevelMergeOperatorTest {
   private ISchemaSource<ITimeSeriesSchemaInfo> mockSchemaSource(
       ISchemaRegion schemaRegion, PartialPath path, boolean success) throws Exception {
     ISchemaSource<ITimeSeriesSchemaInfo> schemaSource = Mockito.mock(ISchemaSource.class);
-    if (path.equals(new PartialPath(OPERATOR_TEST_SG + ".device2"))) {
-      mockSchemaReader(schemaSource, schemaRegion, 10, OPERATOR_TEST_SG + ".device2", success);
-    } else if (path.equals(new PartialPath(OPERATOR_TEST_SG))) {
-      mockSchemaReader(schemaSource, schemaRegion, 2000, OPERATOR_TEST_SG, success);
+    if (path.equals(new PartialPath(OPERATOR_TEST_DB + ".device2"))) {
+      mockSchemaReader(schemaSource, schemaRegion, 10, OPERATOR_TEST_DB + ".device2", success);
+    } else if (path.equals(new PartialPath(OPERATOR_TEST_DB))) {
+      mockSchemaReader(schemaSource, schemaRegion, 2000, OPERATOR_TEST_DB, success);
     }
     return schemaSource;
   }

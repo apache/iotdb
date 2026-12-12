@@ -203,10 +203,10 @@ public interface Metadata extends ITypeMetadata, ITableFunctionFactory {
    * Get data partition, used in query scenarios.
    *
    * @param database a user-provided db name, the database shall start with "root.".
-   * @param sgNameToQueryParamsMap database name -> the list of DataPartitionQueryParams
+   * @param databaseNameToQueryParamsMap database name -> the list of DataPartitionQueryParams
    */
   DataPartition getDataPartition(
-      final String database, final List<DataPartitionQueryParam> sgNameToQueryParamsMap);
+      final String database, final List<DataPartitionQueryParam> databaseNameToQueryParamsMap);
 
   DataPartition getDataPartition(
       final String database,
@@ -218,10 +218,10 @@ public interface Metadata extends ITypeMetadata, ITableFunctionFactory {
    * > XX
    *
    * @param database a user-provided db name, the database shall start with "root.".
-   * @return sgNameToQueryParamsMap database name -> the list of DataPartitionQueryParams
+   * @return databaseNameToQueryParamsMap database name -> the list of DataPartitionQueryParams
    */
   DataPartition getDataPartitionWithUnclosedTimeRange(
-      final String database, final List<DataPartitionQueryParam> sgNameToQueryParamsMap);
+      final String database, final List<DataPartitionQueryParam> databaseNameToQueryParamsMap);
 
   DataPartition getDataPartitionWithUnclosedTimeRange(
       final String database,

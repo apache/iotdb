@@ -45,7 +45,7 @@ public enum InnerUnsequenceCompactionSelector {
 
   @SuppressWarnings("squid:S1301")
   public IInnerUnseqSpaceSelector createInstance(
-      String storageGroupName,
+      String databaseName,
       String dataRegionId,
       long timePartition,
       TsFileManager tsFileManager,
@@ -53,11 +53,11 @@ public enum InnerUnsequenceCompactionSelector {
     switch (this) {
       case SIZE_TIERED_MULTI_TARGET:
         return new NewSizeTieredCompactionSelector(
-            storageGroupName, dataRegionId, timePartition, false, tsFileManager, context);
+            databaseName, dataRegionId, timePartition, false, tsFileManager, context);
       case SIZE_TIERED_SINGLE_TARGET:
       default:
         return new SizeTieredCompactionSelector(
-            storageGroupName, dataRegionId, timePartition, false, tsFileManager, context);
+            databaseName, dataRegionId, timePartition, false, tsFileManager, context);
     }
   }
 }

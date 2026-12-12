@@ -102,7 +102,7 @@ public class InsertionCrossSpaceCompactionTest extends AbstractCompactionTest {
 
     RewriteCrossSpaceCompactionSelector selector =
         new RewriteCrossSpaceCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     seqResources.add(seqResource1);
     seqResources.add(seqResource2);
     unseqResources.add(unseqResource1);
@@ -148,7 +148,7 @@ public class InsertionCrossSpaceCompactionTest extends AbstractCompactionTest {
 
     RewriteCrossSpaceCompactionSelector selector =
         new RewriteCrossSpaceCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     seqResources.add(seqResource1);
     unseqResources.add(unseqResource1);
     tsFileManager.addAll(seqResources, true);
@@ -192,7 +192,7 @@ public class InsertionCrossSpaceCompactionTest extends AbstractCompactionTest {
 
     RewriteCrossSpaceCompactionSelector selector =
         new RewriteCrossSpaceCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     seqResources.add(seqResource1);
     unseqResources.add(unseqResource1);
     tsFileManager.addAll(seqResources, true);
@@ -240,7 +240,7 @@ public class InsertionCrossSpaceCompactionTest extends AbstractCompactionTest {
 
     RewriteCrossSpaceCompactionSelector selector =
         new RewriteCrossSpaceCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     seqResources.add(seqResource1);
     seqResources.add(seqResource2);
     unseqResources.add(unseqResource1);
@@ -282,7 +282,7 @@ public class InsertionCrossSpaceCompactionTest extends AbstractCompactionTest {
 
     RewriteCrossSpaceCompactionSelector selector =
         new RewriteCrossSpaceCompactionSelector(
-            COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     unseqResources.add(unseqResource1);
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
@@ -639,7 +639,7 @@ public class InsertionCrossSpaceCompactionTest extends AbstractCompactionTest {
   }
 
   private DataRegionForCompactionTest createDataRegion() {
-    return new DataRegionForCompactionTest(COMPACTION_TEST_SG, "0");
+    return new DataRegionForCompactionTest(COMPACTION_TEST_DB, "0");
   }
 
   private static class DataRegionForCompactionTest extends DataRegion {

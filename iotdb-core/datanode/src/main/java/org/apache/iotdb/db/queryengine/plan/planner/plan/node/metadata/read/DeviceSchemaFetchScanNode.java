@@ -39,10 +39,10 @@ public class DeviceSchemaFetchScanNode extends SchemaFetchScanNode {
 
   public DeviceSchemaFetchScanNode(
       PlanNodeId id,
-      PartialPath storageGroup,
+      PartialPath database,
       PathPatternTree patternTree,
       PathPatternTree authorityScope) {
-    super(id, storageGroup, patternTree);
+    super(id, database, patternTree);
     this.authorityScope = authorityScope;
     this.authorityScope.constructTree();
   }
@@ -58,23 +58,20 @@ public class DeviceSchemaFetchScanNode extends SchemaFetchScanNode {
 
   @Override
   public PlanNode clone() {
-    return new DeviceSchemaFetchScanNode(
-        getPlanNodeId(), storageGroup, patternTree, authorityScope);
+    return new DeviceSchemaFetchScanNode(getPlanNodeId(), database, patternTree, authorityScope);
   }
 
   @Override
   public String toString() {
     return String.format(
         "DeviceSchemaFetchScanNode-%s:[StorageGroup: %s, DataRegion: %s]",
-        this.getPlanNodeId(),
-        storageGroup,
-        PlanNodeUtil.printRegionReplicaSet(getRegionReplicaSet()));
+        this.getPlanNodeId(), database, PlanNodeUtil.printRegionReplicaSet(getRegionReplicaSet()));
   }
 
   @Override
   protected void serializeAttributes(ByteBuffer byteBuffer) {
     PlanNodeType.DEVICE_SCHEMA_FETCH_SCAN.serialize(byteBuffer);
-    storageGroup.serialize(byteBuffer);
+    database.serialize(byteBuffer);
     patternTree.serialize(byteBuffer);
     authorityScope.serialize(byteBuffer);
   }
@@ -82,17 +79,17 @@ public class DeviceSchemaFetchScanNode extends SchemaFetchScanNode {
   @Override
   protected void serializeAttributes(DataOutputStream stream) throws IOException {
     PlanNodeType.DEVICE_SCHEMA_FETCH_SCAN.serialize(stream);
-    storageGroup.serialize(stream);
+    database.serialize(stream);
     patternTree.serialize(stream);
     authorityScope.serialize(stream);
   }
 
   public static DeviceSchemaFetchScanNode deserialize(ByteBuffer byteBuffer) {
-    PartialPath storageGroup = (PartialPath) PathDeserializeUtil.deserialize(byteBuffer);
+    PartialPath database = (PartialPath) PathDeserializeUtil.deserialize(byteBuffer);
     PathPatternTree patternTree = PathPatternTree.deserialize(byteBuffer);
     PathPatternTree authorityScope = PathPatternTree.deserialize(byteBuffer);
     PlanNodeId planNodeId = PlanNodeId.deserialize(byteBuffer);
-    return new DeviceSchemaFetchScanNode(planNodeId, storageGroup, patternTree, authorityScope);
+    return new DeviceSchemaFetchScanNode(planNodeId, database, patternTree, authorityScope);
   }
 
   @Override

@@ -138,7 +138,7 @@ public class SchemaConstant {
     }
   }
 
-  public static boolean isStorageGroupType(byte type) {
+  public static boolean isDatabaseType(byte type) {
     return type == DATABASE_MNODE_TYPE || type == STORAGE_GROUP_ENTITY_MNODE_TYPE;
   }
 }

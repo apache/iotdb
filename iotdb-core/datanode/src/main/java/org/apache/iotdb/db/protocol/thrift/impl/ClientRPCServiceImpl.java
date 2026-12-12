@@ -2060,7 +2060,7 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
   }
 
   @Override
-  public TSStatus setStorageGroup(long sessionId, String storageGroup) {
+  public TSStatus setStorageGroup(long sessionId, String database) {
     try {
       IClientSession clientSession = SESSION_MANAGER.getCurrSessionAndUpdateIdleTime();
       if (!SESSION_MANAGER.checkLogin(clientSession)) {
@@ -2068,7 +2068,7 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
       }
 
       // Step 1: Create SetStorageGroupStatement
-      DatabaseSchemaStatement statement = StatementGenerator.createStatement(storageGroup);
+      DatabaseSchemaStatement statement = StatementGenerator.createStatement(database);
       // permission check
       TSStatus status =
           AuthorityChecker.checkAuthority(

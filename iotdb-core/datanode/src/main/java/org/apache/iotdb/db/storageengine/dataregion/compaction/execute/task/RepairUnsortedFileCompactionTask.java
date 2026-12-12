@@ -75,7 +75,7 @@ public class RepairUnsortedFileCompactionTask extends InnerSpaceCompactionTask {
         Collections.singletonList(sourceFile),
         sequence,
         new RepairUnsortedFileCompactionPerformer(
-            EncryptDBUtils.getFirstEncryptParamFromDatabase(tsFileManager.getStorageGroupName())),
+            EncryptDBUtils.getFirstEncryptParamFromDatabase(tsFileManager.getDatabaseName())),
         serialId);
     this.sourceFile = sourceFile;
     if (this.sourceFile.getTsFileRepairStatus() != TsFileRepairStatus.NEED_TO_REPAIR_BY_MOVE) {
@@ -97,7 +97,7 @@ public class RepairUnsortedFileCompactionTask extends InnerSpaceCompactionTask {
         Collections.singletonList(sourceFile),
         sequence,
         new RepairUnsortedFileCompactionPerformer(
-            EncryptDBUtils.getFirstEncryptParamFromDatabase(tsFileManager.getStorageGroupName())),
+            EncryptDBUtils.getFirstEncryptParamFromDatabase(tsFileManager.getDatabaseName())),
         serialId);
     this.sourceFile = sourceFile;
     if (this.sourceFile.getTsFileRepairStatus() != TsFileRepairStatus.NEED_TO_REPAIR_BY_MOVE) {
@@ -162,12 +162,12 @@ public class RepairUnsortedFileCompactionTask extends InnerSpaceCompactionTask {
     CompactionUtils.moveTargetFile(
         filesView.targetFilesInPerformer,
         CompactionTaskType.REPAIR,
-        storageGroupName + "-" + dataRegionId);
+        databaseName + "-" + dataRegionId);
 
     LOGGER.info(
         StorageEngineMessages
             .STORAGE_LOG_INNERSPACECOMPACTIONTASK_START_TO_RENAME_MODS_FILE_7C036CBD,
-        storageGroupName,
+        databaseName,
         dataRegionId);
 
     if (sourceFile.getTsFileRepairStatus() == TsFileRepairStatus.NEED_TO_REPAIR_BY_REWRITE) {

@@ -90,20 +90,20 @@ import static org.mockito.Mockito.when;
 
 /** The original data and structure of this test is same as {@link MergeTreeSortOperatorTest}. */
 public class TreeTopKOperatorTest {
-  private static final String TOP_K_OPERATOR_TEST_SG = "root.TreeTopKOperatorTest";
+  private static final String TOP_K_OPERATOR_TEST_DB = "root.TreeTopKOperatorTest";
   private final List<String> deviceIds = new ArrayList<>();
   private final List<IMeasurementSchema> measurementSchemas = new ArrayList<>();
 
   private final List<TsFileResource> seqResources = new ArrayList<>();
   private final List<TsFileResource> unSeqResources = new ArrayList<>();
 
-  private static final String DEVICE0 = TOP_K_OPERATOR_TEST_SG + ".device0";
+  private static final String DEVICE0 = TOP_K_OPERATOR_TEST_DB + ".device0";
   private static final IDeviceID DEVICE0_ID = IDeviceID.Factory.DEFAULT_FACTORY.create(DEVICE0);
-  private static final String DEVICE1 = TOP_K_OPERATOR_TEST_SG + ".device1";
+  private static final String DEVICE1 = TOP_K_OPERATOR_TEST_DB + ".device1";
   private static final IDeviceID DEVICE1_ID = IDeviceID.Factory.DEFAULT_FACTORY.create(DEVICE1);
-  private static final String DEVICE2 = TOP_K_OPERATOR_TEST_SG + ".device2";
+  private static final String DEVICE2 = TOP_K_OPERATOR_TEST_DB + ".device2";
   private static final IDeviceID DEVICE2_ID = IDeviceID.Factory.DEFAULT_FACTORY.create(DEVICE2);
-  private static final String DEVICE3 = TOP_K_OPERATOR_TEST_SG + ".device3";
+  private static final String DEVICE3 = TOP_K_OPERATOR_TEST_DB + ".device3";
   private static final IDeviceID DEVICE3_ID = IDeviceID.Factory.DEFAULT_FACTORY.create(DEVICE3);
 
   private int dataNodeId;
@@ -119,7 +119,7 @@ public class TreeTopKOperatorTest {
     IoTDBDescriptor.getInstance().getConfig().setDataNodeId(0);
     TSFileDescriptor.getInstance().getConfig().setMaxTsBlockLineNumber(3);
     SeriesReaderTestUtil.setUp(
-        measurementSchemas, deviceIds, seqResources, unSeqResources, TOP_K_OPERATOR_TEST_SG);
+        measurementSchemas, deviceIds, seqResources, unSeqResources, TOP_K_OPERATOR_TEST_DB);
   }
 
   @After
@@ -192,7 +192,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath1 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device0"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device0"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator1 =
         new SeriesScanOperator(
@@ -206,7 +206,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath2 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device1"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device1"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator2 =
         new SeriesScanOperator(
@@ -220,7 +220,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath3 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device1"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device1"),
             new MeasurementSchema("sensor1", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator3 =
         new SeriesScanOperator(
@@ -234,7 +234,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath4 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device2"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device2"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator4 =
         new SeriesScanOperator(
@@ -248,7 +248,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath5 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device2"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device2"),
             new MeasurementSchema("sensor1", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator5 =
         new SeriesScanOperator(
@@ -503,7 +503,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath1 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device0"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device0"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator1 =
         new SeriesScanOperator(
@@ -519,7 +519,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath2 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device1"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device1"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator2 =
         new SeriesScanOperator(
@@ -535,7 +535,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath3 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device1"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device1"),
             new MeasurementSchema("sensor1", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator3 =
         new SeriesScanOperator(
@@ -551,7 +551,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath4 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device2"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device2"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator4 =
         new SeriesScanOperator(
@@ -567,7 +567,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath5 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device2"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device2"),
             new MeasurementSchema("sensor1", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator5 =
         new SeriesScanOperator(
@@ -583,7 +583,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath6 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device3"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device3"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator6 =
         new SeriesScanOperator(
@@ -599,7 +599,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath7 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device3"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device3"),
             new MeasurementSchema("sensor1", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator7 =
         new SeriesScanOperator(
@@ -900,7 +900,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath1 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device0"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device0"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator1 =
         new SeriesScanOperator(
@@ -914,7 +914,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath2 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device1"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device1"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator2 =
         new SeriesScanOperator(
@@ -928,7 +928,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath3 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device1"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device1"),
             new MeasurementSchema("sensor1", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator3 =
         new SeriesScanOperator(
@@ -942,7 +942,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath4 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device2"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device2"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator4 =
         new SeriesScanOperator(
@@ -956,7 +956,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath5 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device2"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device2"),
             new MeasurementSchema("sensor1", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator5 =
         new SeriesScanOperator(
@@ -970,7 +970,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath6 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device3"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device3"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator6 =
         new SeriesScanOperator(
@@ -984,7 +984,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath7 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device3"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device3"),
             new MeasurementSchema("sensor1", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator7 =
         new SeriesScanOperator(
@@ -1394,7 +1394,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath1 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device0"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device0"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator1 =
         new SeriesScanOperator(
@@ -1409,7 +1409,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath2 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device1"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device1"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator2 =
         new SeriesScanOperator(
@@ -1424,7 +1424,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath3 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device1"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device1"),
             new MeasurementSchema("sensor1", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator3 =
         new SeriesScanOperator(
@@ -1439,7 +1439,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath4 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device2"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device2"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator4 =
         new SeriesScanOperator(
@@ -1454,7 +1454,7 @@ public class TreeTopKOperatorTest {
 
     NonAlignedFullPath measurementPath5 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_SG + ".device2"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TOP_K_OPERATOR_TEST_DB + ".device2"),
             new MeasurementSchema("sensor1", TSDataType.INT32));
     SeriesScanOperator seriesScanOperator5 =
         new SeriesScanOperator(

@@ -43,7 +43,7 @@ public class ReentrantReadOnlyCachedMTreeStore implements IMTreeStore<ICachedMNo
   }
 
   @Override
-  public ICachedMNode generatePrefix(PartialPath storageGroupPath) {
+  public ICachedMNode generatePrefix(PartialPath databasePath) {
     throw new UnsupportedOperationException(DataNodeSchemaMessages.READ_ONLY_REENTRANT_MTREE_STORE);
   }
 

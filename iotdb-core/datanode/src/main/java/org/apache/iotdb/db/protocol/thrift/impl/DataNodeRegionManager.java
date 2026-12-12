@@ -108,12 +108,12 @@ public class DataNodeRegionManager {
   }
 
   public TSStatus createSchemaRegion(
-      final TRegionReplicaSet regionReplicaSet, final String storageGroup) {
+      final TRegionReplicaSet regionReplicaSet, final String database) {
     TSStatus tsStatus;
     final SchemaRegionId schemaRegionId =
         new SchemaRegionId(regionReplicaSet.getRegionId().getId());
     try {
-      schemaEngine.createSchemaRegion(storageGroup, schemaRegionId);
+      schemaEngine.createSchemaRegion(database, schemaRegionId);
       schemaRegionLockMap.put(schemaRegionId, new ReentrantReadWriteLock(false));
       final List<Peer> peers = new ArrayList<>();
       for (final TDataNodeLocation dataNodeLocation : regionReplicaSet.getDataNodeLocations()) {
@@ -126,15 +126,14 @@ public class DataNodeRegionManager {
       SchemaRegionConsensusImpl.getInstance().createLocalPeer(schemaRegionId, peers);
       tsStatus = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
     } catch (final IllegalPathException e1) {
-      LOGGER.error(DataNodeMiscMessages.CREATE_SCHEMA_REGION_FAILED_ILLEGAL_PATH, storageGroup);
+      LOGGER.error(DataNodeMiscMessages.CREATE_SCHEMA_REGION_FAILED_ILLEGAL_PATH, database);
       tsStatus = new TSStatus(TSStatusCode.ILLEGAL_PATH.getStatusCode());
       tsStatus.setMessage(DataNodeMiscMessages.CREATE_SCHEMA_REGION_FAILED_ILLEGAL_PATH_MSG);
     } catch (final MetadataException e2) {
       if (LoggerPeriodicalLogReducer.shouldLog(
           DataNodeMiscMessages.CREATE_SCHEMA_REGION_FAILED_FMT,
           e2.getClass().getName() + String.valueOf(e2.getMessage()))) {
-        LOGGER.error(
-            DataNodeMiscMessages.CREATE_SCHEMA_REGION_FAILED, storageGroup, e2.getMessage());
+        LOGGER.error(DataNodeMiscMessages.CREATE_SCHEMA_REGION_FAILED, database, e2.getMessage());
       }
       tsStatus = new TSStatus(TSStatusCode.CREATE_REGION_ERROR.getStatusCode());
       tsStatus.setMessage(
@@ -151,11 +150,11 @@ public class DataNodeRegionManager {
     return tsStatus;
   }
 
-  public TSStatus createDataRegion(TRegionReplicaSet regionReplicaSet, String storageGroup) {
+  public TSStatus createDataRegion(TRegionReplicaSet regionReplicaSet, String database) {
     TSStatus tsStatus;
     DataRegionId dataRegionId = new DataRegionId(regionReplicaSet.getRegionId().getId());
     try {
-      storageEngine.createDataRegion(dataRegionId, storageGroup);
+      storageEngine.createDataRegion(dataRegionId, database);
       dataRegionLockMap.put(dataRegionId, new ReentrantReadWriteLock(false));
       List<Peer> peers = new ArrayList<>();
       for (TDataNodeLocation dataNodeLocation : regionReplicaSet.getDataNodeLocations()) {
@@ -168,7 +167,7 @@ public class DataNodeRegionManager {
       DataRegionConsensusImpl.getInstance().createLocalPeer(dataRegionId, peers);
       tsStatus = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
     } catch (DataRegionException e) {
-      LOGGER.error(DataNodeMiscMessages.CREATE_DATA_REGION_FAILED, storageGroup, e.getMessage());
+      LOGGER.error(DataNodeMiscMessages.CREATE_DATA_REGION_FAILED, database, e.getMessage());
       tsStatus = new TSStatus(TSStatusCode.CREATE_REGION_ERROR.getStatusCode());
       tsStatus.setMessage(
           String.format(DataNodeMiscMessages.CREATE_DATA_REGION_FAILED_FMT, e.getMessage()));
@@ -183,17 +182,17 @@ public class DataNodeRegionManager {
     return tsStatus;
   }
 
-  public TSStatus createNewRegion(final ConsensusGroupId regionId, final String storageGroup) {
+  public TSStatus createNewRegion(final ConsensusGroupId regionId, final String database) {
     final TSStatus status = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
     LOGGER.info(DataNodeMiscMessages.START_CREATE_NEW_REGION, regionId);
     try {
       if (regionId instanceof DataRegionId) {
         final DataRegionId dataRegionId = (DataRegionId) regionId;
-        storageEngine.createDataRegion(dataRegionId, storageGroup);
+        storageEngine.createDataRegion(dataRegionId, database);
         dataRegionLockMap.putIfAbsent(dataRegionId, new ReentrantReadWriteLock(false));
       } else {
         SchemaRegionId schemaRegionId = (SchemaRegionId) regionId;
-        schemaEngine.createSchemaRegion(storageGroup, schemaRegionId);
+        schemaEngine.createSchemaRegion(database, schemaRegionId);
         schemaRegionLockMap.putIfAbsent(schemaRegionId, new ReentrantReadWriteLock(false));
       }
     } catch (final Exception e) {

@@ -487,7 +487,7 @@ public class BatchedAlignedSeriesCrossSpaceCompactionTest extends AbstractCompac
     performer.setSourceFiles(seqResources, unseqResources);
     performer.setTargetFiles(targetResources);
     performer.perform();
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     return targetResources;
   }
 

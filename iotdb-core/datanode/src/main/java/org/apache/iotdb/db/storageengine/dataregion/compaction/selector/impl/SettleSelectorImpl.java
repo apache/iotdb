@@ -66,7 +66,7 @@ public class SettleSelectorImpl implements ISettleSelector {
   // high-cost selection has a lower triggering frequency, while the low-cost selection has a higher
   // triggering frequency.
   private final boolean heavySelect;
-  private final String storageGroupName;
+  private final String databaseName;
   private final String dataRegionId;
   private final boolean isTableModel;
   private final long timePartition;
@@ -77,15 +77,15 @@ public class SettleSelectorImpl implements ISettleSelector {
 
   public SettleSelectorImpl(
       boolean heavySelect,
-      String storageGroupName,
+      String databaseName,
       String dataRegionId,
       long timePartition,
       TsFileManager tsFileManager,
       CompactionScheduleContext context) {
     this.heavySelect = heavySelect;
-    this.storageGroupName = storageGroupName;
+    this.databaseName = databaseName;
     this.dataRegionId = dataRegionId;
-    this.isTableModel = PathUtils.isTableModelDatabase(storageGroupName);
+    this.isTableModel = PathUtils.isTableModelDatabase(databaseName);
     this.timePartition = timePartition;
     this.tsFileManager = tsFileManager;
     this.context = context;
@@ -216,7 +216,7 @@ public class SettleSelectorImpl implements ISettleSelector {
     } catch (Exception e) {
       LOGGER.error(
           StorageEngineMessages.STORAGE_LOG_CANNOT_SELECT_FILE_FOR_SETTLE_COMPACTION_08C958D3,
-          storageGroupName,
+          databaseName,
           dataRegionId,
           e);
     }
@@ -268,7 +268,7 @@ public class SettleSelectorImpl implements ISettleSelector {
         ttl = DataNodeTTLCache.getInstance().getTTLForTree(device);
         hasSetTTL = ttl != Long.MAX_VALUE;
       } else {
-        ttl = DataNodeTTLCache.getInstance().getTTLForTable(storageGroupName, tableName);
+        ttl = DataNodeTTLCache.getInstance().getTTLForTable(databaseName, tableName);
         hasSetTTL = ttl != Long.MAX_VALUE;
         if (hasSetTTL && ttlAuditEnabled) {
           ttlTables.add(tableName);

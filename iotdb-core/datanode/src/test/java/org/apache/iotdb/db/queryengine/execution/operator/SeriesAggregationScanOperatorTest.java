@@ -73,7 +73,7 @@ import static org.junit.Assert.assertEquals;
 
 public class SeriesAggregationScanOperatorTest {
 
-  private static final String SERIES_SCAN_OPERATOR_TEST_SG = "root.SeriesScanOperatorTest";
+  private static final String SERIES_SCAN_OPERATOR_TEST_DB = "root.SeriesScanOperatorTest";
   private final List<String> deviceIds = new ArrayList<>();
   private final List<IMeasurementSchema> measurementSchemas = new ArrayList<>();
 
@@ -87,7 +87,7 @@ public class SeriesAggregationScanOperatorTest {
   @Before
   public void setUp() throws MetadataException, IOException, WriteProcessException {
     SeriesReaderTestUtil.setUp(
-        measurementSchemas, deviceIds, seqResources, unSeqResources, SERIES_SCAN_OPERATOR_TEST_SG);
+        measurementSchemas, deviceIds, seqResources, unSeqResources, SERIES_SCAN_OPERATOR_TEST_DB);
     this.instanceNotificationExecutor =
         IoTDBThreadPoolFactory.newFixedThreadPool(1, "test-instance-notification");
   }
@@ -632,7 +632,7 @@ public class SeriesAggregationScanOperatorTest {
       throws IllegalPathException {
     NonAlignedFullPath measurementPath =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_SG + ".device0"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(SERIES_SCAN_OPERATOR_TEST_DB + ".device0"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     Set<String> allSensors = Sets.newHashSet("sensor0");
     QueryId queryId = new QueryId("stub_query");

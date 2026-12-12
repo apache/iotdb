@@ -121,7 +121,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
 
     IFullPath path =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"),
             new MeasurementSchema("s1", TSDataType.INT64));
     IDataBlockReader tsBlockReader =
         new SeriesDataBlockReader(
@@ -158,7 +158,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     tsBlockReader =
         new SeriesDataBlockReader(
@@ -216,7 +216,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -273,69 +273,69 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
     for (int i = 0; i < 2; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 2; i < 4; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
 
@@ -344,12 +344,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 4; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -365,12 +365,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             if (i == 0
                 && ((450 <= iterator.currentTime() && iterator.currentTime() < 550)
@@ -434,10 +434,10 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
 
     // generate mods file
     List<String> seriesPaths = new ArrayList<>();
-    seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s0");
-    seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s1");
-    seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s4");
-    seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3" + PATH_SEPARATOR + "s4");
+    seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s0");
+    seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s1");
+    seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s4");
+    seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3" + PATH_SEPARATOR + "s4");
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
     generateModsFile(seriesPaths, unseqResources, Long.MIN_VALUE, Long.MAX_VALUE);
 
@@ -446,7 +446,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -505,69 +505,69 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
     for (int i = 0; i < 2; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 2; i < 4; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
 
@@ -575,12 +575,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 4; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -596,12 +596,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             if (i == 0
                 && ((450 <= iterator.currentTime() && iterator.currentTime() < 550)
@@ -668,8 +668,8 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     // generate mods file
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 5; i++) {
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
     generateModsFile(seriesPaths, unseqResources, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -679,7 +679,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -734,65 +734,65 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
     for (int i = 0; i < 2; i++) {
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 2; i < 4; i++) {
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
 
@@ -800,12 +800,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 4; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -821,12 +821,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             if (i == 0
                 && ((450 <= iterator.currentTime() && iterator.currentTime() < 550)
@@ -890,9 +890,9 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     // generate mods file
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 5; i++) {
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
     generateModsFile(seriesPaths, unseqResources, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -902,7 +902,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -951,38 +951,38 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     targetResources.removeIf(x -> x.isDeleted());
     Assert.assertEquals(2, targetResources.size());
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 0; i < 2; i++) {
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
 
@@ -990,12 +990,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 4; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -1011,12 +1011,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             if (i == 0
                 && ((450 <= iterator.currentTime() && iterator.currentTime() < 550)
@@ -1074,9 +1074,9 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     // generate mods file
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 5; i++) {
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
 
@@ -1085,7 +1085,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -1144,100 +1144,100 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     Assert.assertEquals(4, targetResources.size());
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
     for (int i = 0; i < 2; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 2; i < 3; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
     deviceIdList.clear();
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 3; i < 4; i++) {
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
 
@@ -1245,12 +1245,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 4; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -1266,12 +1266,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             if (i == 0
                 && ((450 <= iterator.currentTime() && iterator.currentTime() < 550)
@@ -1327,117 +1327,117 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
       performer.perform();
       Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
       Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-      CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+      CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
       Assert.assertEquals(4, targetResources.size());
       List<IDeviceID> deviceIdList = new ArrayList<>();
       deviceIdList.add(
-          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
+          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
       deviceIdList.add(
-          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
+          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
       for (int i = 0; i < 2; i++) {
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
         check(targetResources.get(i), deviceIdList);
       }
       deviceIdList.add(
-          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
+          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
       deviceIdList.add(
-          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
       for (int i = 2; i < 3; i++) {
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
         check(targetResources.get(i), deviceIdList);
       }
       deviceIdList.add(
-          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
+          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
       deviceIdList.add(
-          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
       deviceIdList.add(
-          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d4"));
+          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d4"));
       deviceIdList.add(
-          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d5"));
+          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d5"));
       for (int i = 3; i < 4; i++) {
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d4")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d4")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d5")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d5")));
         check(targetResources.get(i), deviceIdList);
       }
     } catch (MetadataException
@@ -1468,70 +1468,70 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
       performer.perform();
       Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
       Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-      CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+      CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
       Assert.assertEquals(2, targetResources.size());
       List<IDeviceID> deviceIdList = new ArrayList<>();
       deviceIdList.add(
-          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
+          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
       deviceIdList.add(
-          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
+          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
       for (int i = 0; i < 1; i++) {
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
         check(targetResources.get(i), deviceIdList);
       }
       deviceIdList.add(
-          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
+          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
       deviceIdList.add(
-          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
       for (int i = 1; i < 2; i++) {
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
         check(targetResources.get(i), deviceIdList);
       }
 
@@ -1540,7 +1540,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
           IFullPath path =
               new NonAlignedFullPath(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                   new MeasurementSchema("s" + j, TSDataType.INT64));
           IDataBlockReader tsBlockReader =
               new SeriesDataBlockReader(
@@ -1603,7 +1603,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     IFullPath path =
         new AlignedFullPath(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d10000"),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d10000"),
             Collections.singletonList("s1"),
             schemas);
     IDataBlockReader tsBlockReader =
@@ -1644,7 +1644,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     tsBlockReader =
         new SeriesDataBlockReader(
@@ -1710,7 +1710,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1774,7 +1774,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     for (int i = TsFileGeneratorUtils.getAlignDeviceOffset();
         i < TsFileGeneratorUtils.getAlignDeviceOffset() + 4;
@@ -1785,7 +1785,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1870,28 +1870,28 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     // generate mods file
     List<String> seriesPaths = new ArrayList<>();
     seriesPaths.add(
-        COMPACTION_TEST_SG
+        COMPACTION_TEST_DB
             + PATH_SEPARATOR
             + "d"
             + TsFileGeneratorUtils.getAlignDeviceOffset()
             + PATH_SEPARATOR
             + "s0");
     seriesPaths.add(
-        COMPACTION_TEST_SG
+        COMPACTION_TEST_DB
             + PATH_SEPARATOR
             + "d"
             + TsFileGeneratorUtils.getAlignDeviceOffset()
             + PATH_SEPARATOR
             + "s1");
     seriesPaths.add(
-        COMPACTION_TEST_SG
+        COMPACTION_TEST_DB
             + PATH_SEPARATOR
             + "d"
             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)
             + PATH_SEPARATOR
             + "s4");
     seriesPaths.add(
-        COMPACTION_TEST_SG
+        COMPACTION_TEST_DB
             + PATH_SEPARATOR
             + "d"
             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)
@@ -1910,7 +1910,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1979,70 +1979,70 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     Assert.assertEquals(4, targetResources.size());
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10000"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10000"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10001"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10001"));
     for (int i = 0; i < 2; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d10000")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d10000")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d10001")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d10001")));
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d10002")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d10002")));
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d10003")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d10003")));
       check(targetResources.get(i), deviceIdList);
     }
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10002"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10002"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10003"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10003"));
     for (int i = 2; i < 4; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d10000")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d10000")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d10001")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d10001")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d10002")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d10002")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d10003")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d10003")));
       check(targetResources.get(i), deviceIdList);
     }
 
@@ -2055,7 +2055,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -2146,7 +2146,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 5; i++) {
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + TsFileGeneratorUtils.getAlignDeviceOffset()
@@ -2154,7 +2154,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
               + "s"
               + i);
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1)
@@ -2162,16 +2162,16 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
               + "s"
               + i);
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)
               + PATH_SEPARATOR
               + "s"
               + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
     generateModsFile(seriesPaths, unseqResources, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -2186,7 +2186,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -2255,7 +2255,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     targetResources.removeIf(resource -> resource == null);
 
     for (int i = TsFileGeneratorUtils.getAlignDeviceOffset();
@@ -2267,7 +2267,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -2344,9 +2344,9 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     // generate mods file
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 5; i++) {
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
     generateModsFile(seriesPaths, unseqResources, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -2373,19 +2373,19 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     targetResources.removeIf(x -> x.isDeleted());
     Assert.assertEquals(2, targetResources.size());
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 0; i < 2; i++) {
       if (i == 0) {
         Assert.assertFalse(
@@ -2393,50 +2393,50 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       } else {
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       }
       check(targetResources.get(i), deviceIdList);
     }
@@ -2447,12 +2447,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
       TSDataType tsDataType = i < 2 ? TSDataType.TEXT : TSDataType.INT64;
       for (int j = 0; j < 7; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, tsDataType));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -2468,12 +2468,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             count++;
             iterator.next();
@@ -2537,19 +2537,19 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d4"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d4"));
     for (int i = 0; i < 3; i++) {
       if (i == 0) {
         Assert.assertTrue(
@@ -2557,93 +2557,93 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d4")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d4")));
       } else if (i == 1) {
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d4")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d4")));
       } else {
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d4")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d4")));
       }
       check(targetResources.get(i), deviceIdList);
     }
@@ -2653,12 +2653,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 5; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.TEXT));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -2674,12 +2674,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             count++;
             iterator.next();
@@ -2743,50 +2743,50 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d4"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d4"));
     for (int i = 0; i < 3; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d4")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d4")));
       check(targetResources.get(i), deviceIdList);
     }
 
@@ -2795,12 +2795,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 5; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.TEXT));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -2816,12 +2816,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             count++;
             iterator.next();
@@ -2888,17 +2888,17 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 0; i < 3; i++) {
       if (i < 2) {
         Assert.assertTrue(
@@ -2906,50 +2906,50 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       } else {
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       }
       check(targetResources.get(i), deviceIdList);
     }
@@ -2959,12 +2959,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 4; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.TEXT));
         IDataBlockReader tsFilesReader =
             new SeriesDataBlockReader(
@@ -2983,12 +2983,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
               readIndex++) {
             long currentTime = batchData.getTimeByIndex(readIndex);
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= currentTime) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 currentTime);
             count++;
           }
@@ -3063,17 +3063,17 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 0; i < 3; i++) {
       if (i < 2) {
         Assert.assertTrue(
@@ -3081,50 +3081,50 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       } else {
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                        COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       }
       check(targetResources.get(i), deviceIdList);
     }
@@ -3134,12 +3134,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 4; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.TEXT));
 
         IDataBlockReader tsFilesReader =
@@ -3159,12 +3159,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
               readIndex++) {
             long currentTime = batchData.getTimeByIndex(readIndex);
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= currentTime) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 currentTime);
             count++;
           }
@@ -3211,7 +3211,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 5; i++) {
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + TsFileGeneratorUtils.getAlignDeviceOffset()
@@ -3219,7 +3219,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
               + "s"
               + i);
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1)
@@ -3227,7 +3227,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
               + "s"
               + i);
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)
@@ -3261,32 +3261,32 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     targetResources.removeIf(x -> x.isDeleted());
     Assert.assertEquals(3, targetResources.size());
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
         IDeviceID.Factory.DEFAULT_FACTORY.create(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset())));
     deviceIdList.add(
         IDeviceID.Factory.DEFAULT_FACTORY.create(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1)));
     deviceIdList.add(
         IDeviceID.Factory.DEFAULT_FACTORY.create(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)));
     deviceIdList.add(
         IDeviceID.Factory.DEFAULT_FACTORY.create(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)));
@@ -3297,7 +3297,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset()))));
@@ -3306,7 +3306,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1))));
@@ -3315,7 +3315,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2))));
@@ -3324,7 +3324,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3))));
@@ -3334,7 +3334,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset()))));
@@ -3343,7 +3343,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1))));
@@ -3352,7 +3352,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2))));
@@ -3361,7 +3361,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3))));
@@ -3371,7 +3371,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset()))));
@@ -3380,7 +3380,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1))));
@@ -3389,7 +3389,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2))));
@@ -3398,7 +3398,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3))));
@@ -3412,7 +3412,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
       TSDataType tsDataType = i < 2 ? TSDataType.TEXT : TSDataType.INT64;
       for (int j = 0; j < 7; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -3425,7 +3425,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG
+                    COMPACTION_TEST_DB
                         + PATH_SEPARATOR
                         + "d"
                         + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)),
@@ -3445,7 +3445,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG
+                    COMPACTION_TEST_DB
                         + PATH_SEPARATOR
                         + "d"
                         + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -3456,7 +3456,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG
+                COMPACTION_TEST_DB
                     + PATH_SEPARATOR
                     + "d"
                     + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -3526,36 +3526,36 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
         IDeviceID.Factory.DEFAULT_FACTORY.create(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + TsFileGeneratorUtils.getAlignDeviceOffset()));
     deviceIdList.add(
         IDeviceID.Factory.DEFAULT_FACTORY.create(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1)));
     deviceIdList.add(
         IDeviceID.Factory.DEFAULT_FACTORY.create(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)));
     deviceIdList.add(
         IDeviceID.Factory.DEFAULT_FACTORY.create(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)));
     deviceIdList.add(
         IDeviceID.Factory.DEFAULT_FACTORY.create(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 4)));
@@ -3566,7 +3566,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset()))));
@@ -3575,7 +3575,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1))));
@@ -3584,7 +3584,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2))));
@@ -3593,7 +3593,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3))));
@@ -3602,7 +3602,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 4))));
@@ -3612,7 +3612,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset()))));
@@ -3621,7 +3621,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1))));
@@ -3630,7 +3630,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2))));
@@ -3639,7 +3639,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3))));
@@ -3648,7 +3648,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 4))));
@@ -3658,7 +3658,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset()))));
@@ -3667,7 +3667,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1))));
@@ -3676,7 +3676,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2))));
@@ -3685,7 +3685,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3))));
@@ -3694,7 +3694,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 4))));
@@ -3707,7 +3707,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 5; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -3720,7 +3720,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG
+                    COMPACTION_TEST_DB
                         + PATH_SEPARATOR
                         + "d"
                         + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)),
@@ -3740,7 +3740,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG
+                    COMPACTION_TEST_DB
                         + PATH_SEPARATOR
                         + "d"
                         + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -3751,7 +3751,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG
+                COMPACTION_TEST_DB
                     + PATH_SEPARATOR
                     + "d"
                     + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -3820,36 +3820,36 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
         IDeviceID.Factory.DEFAULT_FACTORY.create(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + TsFileGeneratorUtils.getAlignDeviceOffset()));
     deviceIdList.add(
         IDeviceID.Factory.DEFAULT_FACTORY.create(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1)));
     deviceIdList.add(
         IDeviceID.Factory.DEFAULT_FACTORY.create(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)));
     deviceIdList.add(
         IDeviceID.Factory.DEFAULT_FACTORY.create(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)));
     deviceIdList.add(
         IDeviceID.Factory.DEFAULT_FACTORY.create(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 4)));
@@ -3859,7 +3859,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG
+                      COMPACTION_TEST_DB
                           + PATH_SEPARATOR
                           + "d"
                           + (TsFileGeneratorUtils.getAlignDeviceOffset()))));
@@ -3868,7 +3868,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG
+                      COMPACTION_TEST_DB
                           + PATH_SEPARATOR
                           + "d"
                           + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1))));
@@ -3877,7 +3877,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG
+                      COMPACTION_TEST_DB
                           + PATH_SEPARATOR
                           + "d"
                           + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2))));
@@ -3886,7 +3886,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG
+                      COMPACTION_TEST_DB
                           + PATH_SEPARATOR
                           + "d"
                           + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3))));
@@ -3895,7 +3895,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG
+                      COMPACTION_TEST_DB
                           + PATH_SEPARATOR
                           + "d"
                           + (TsFileGeneratorUtils.getAlignDeviceOffset() + 4))));
@@ -3907,7 +3907,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 5; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -3920,7 +3920,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG
+                    COMPACTION_TEST_DB
                         + PATH_SEPARATOR
                         + "d"
                         + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)),
@@ -3940,7 +3940,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG
+                    COMPACTION_TEST_DB
                         + PATH_SEPARATOR
                         + "d"
                         + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -3951,7 +3951,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG
+                COMPACTION_TEST_DB
                     + PATH_SEPARATOR
                     + "d"
                     + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -4026,30 +4026,30 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
         IDeviceID.Factory.DEFAULT_FACTORY.create(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + TsFileGeneratorUtils.getAlignDeviceOffset()));
     deviceIdList.add(
         IDeviceID.Factory.DEFAULT_FACTORY.create(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1)));
     deviceIdList.add(
         IDeviceID.Factory.DEFAULT_FACTORY.create(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)));
     deviceIdList.add(
         IDeviceID.Factory.DEFAULT_FACTORY.create(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)));
@@ -4060,7 +4060,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset()))));
@@ -4069,7 +4069,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1))));
@@ -4078,7 +4078,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2))));
@@ -4087,7 +4087,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3))));
@@ -4097,7 +4097,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset()))));
@@ -4106,7 +4106,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1))));
@@ -4115,7 +4115,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2))));
@@ -4124,7 +4124,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     IDeviceID.Factory.DEFAULT_FACTORY.create(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3))));
@@ -4137,7 +4137,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 4; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -4150,7 +4150,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG
+                    COMPACTION_TEST_DB
                         + PATH_SEPARATOR
                         + "d"
                         + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)),
@@ -4173,7 +4173,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
               readIndex++) {
             long currentTime = batchData.getTimeByIndex(readIndex);
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG
+                    COMPACTION_TEST_DB
                         + PATH_SEPARATOR
                         + "d"
                         + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -4184,7 +4184,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG
+                COMPACTION_TEST_DB
                     + PATH_SEPARATOR
                     + "d"
                     + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -4249,7 +4249,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 5; i++) {
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + TsFileGeneratorUtils.getAlignDeviceOffset()
@@ -4257,7 +4257,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
               + "s"
               + i);
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1)
@@ -4265,7 +4265,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
               + "s"
               + i);
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)
@@ -4293,7 +4293,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -4363,7 +4363,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     targetResources.removeIf(resource -> resource == null);
 
     for (int i = TsFileGeneratorUtils.getAlignDeviceOffset();
@@ -4375,7 +4375,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -4465,7 +4465,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -4530,7 +4530,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     tsFileManager.addAll(targetResources, true);
     targetResources.get(3).degradeTimeIndex();
     targetResources.get(2).degradeTimeIndex();
@@ -4540,65 +4540,65 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
     for (int i = 0; i < 2; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertFalse(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
     deviceIdList.add(
-        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+        IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 2; i < 4; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertTrue(
           targetResources
               .get(i)
               .isDeviceIdExist(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
 
@@ -4607,12 +4607,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 4; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -4628,12 +4628,12 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             if (i == 0
                 && ((450 <= iterator.currentTime() && iterator.currentTime() < 550)

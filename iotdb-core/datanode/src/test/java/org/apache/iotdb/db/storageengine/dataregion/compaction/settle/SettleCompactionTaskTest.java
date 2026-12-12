@@ -161,7 +161,7 @@ public class SettleCompactionTaskTest extends AbstractCompactionTest {
 
     SettleSelectorImpl settleSelector =
         new SettleSelectorImpl(
-            true, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            true, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     List<SettleCompactionTask> seqTasks = settleSelector.selectSettleTask(seqResources);
     List<SettleCompactionTask> unseqTasks = settleSelector.selectSettleTask(unseqResources);
     Assert.assertEquals(1, seqTasks.size());
@@ -543,7 +543,7 @@ public class SettleCompactionTaskTest extends AbstractCompactionTest {
     for (int dIndex = 0; dIndex < deviceNum; dIndex++) {
       DataNodeTTLCache.getInstance()
           .setTTLForTree(
-              COMPACTION_TEST_SG
+              COMPACTION_TEST_DB
                   + IoTDBConstant.PATH_SEPARATOR
                   + "d"
                   + (isAligned ? 10000 + dIndex : dIndex),
@@ -573,7 +573,7 @@ public class SettleCompactionTaskTest extends AbstractCompactionTest {
     for (int dIndex = 0; dIndex < deviceNum; dIndex++) {
       for (int mIndex = 0; mIndex < measurementNum; mIndex++) {
         seriesPaths.add(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + IoTDBConstant.PATH_SEPARATOR
                 + "d"
                 + (isAligned ? 10000 + dIndex : dIndex)

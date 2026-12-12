@@ -54,7 +54,7 @@ import static org.apache.iotdb.commons.conf.IoTDBConstant.PATH_SEPARATOR;
 
 abstract class MergeTest {
 
-  static final String MERGE_TEST_SG = "root.mergeTest";
+  static final String MERGE_TEST_DB = "root.mergeTest";
 
   int seqFileNum = 5;
   int unseqFileNum = 5;
@@ -98,7 +98,7 @@ abstract class MergeTest {
     deviceIds = new IDeviceID[deviceNum];
     for (int i = 0; i < deviceNum; i++) {
       deviceIds[i] =
-          IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_TEST_SG + PATH_SEPARATOR + "device" + i);
+          IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_TEST_DB + PATH_SEPARATOR + "device" + i);
     }
   }
 

@@ -28,8 +28,8 @@ public class DefaultAggTableScanOperator extends AbstractDefaultAggTableScanOper
   }
 
   @Override
-  String getNthIdColumnValue(DeviceEntry deviceEntry, int idColumnIndex) {
+  String getNthTagColumnValue(DeviceEntry deviceEntry, int tagColumnIndex) {
     // +1 for skipping the table name segment
-    return ((String) deviceEntry.getNthSegment(idColumnIndex + 1));
+    return ((String) deviceEntry.getNthSegment(tagColumnIndex + 1));
   }
 }

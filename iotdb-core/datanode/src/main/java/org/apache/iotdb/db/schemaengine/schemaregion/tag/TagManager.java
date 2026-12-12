@@ -88,9 +88,9 @@ public class TagManager {
 
   private final MemSchemaRegionStatistics regionStatistics;
 
-  public TagManager(String sgSchemaDirPath, MemSchemaRegionStatistics regionStatistics)
+  public TagManager(String databaseSchemaDirPath, MemSchemaRegionStatistics regionStatistics)
       throws IOException {
-    tagLogFile = new TagLogFile(sgSchemaDirPath, SchemaConstant.TAG_LOG);
+    tagLogFile = new TagLogFile(databaseSchemaDirPath, SchemaConstant.TAG_LOG);
     this.regionStatistics = regionStatistics;
   }
 
@@ -136,18 +136,19 @@ public class TagManager {
   }
 
   public static TagManager loadFromSnapshot(
-      File snapshotDir, String sgSchemaDirPath, MemSchemaRegionStatistics regionStatistics)
+      File snapshotDir, String databaseSchemaDirPath, MemSchemaRegionStatistics regionStatistics)
       throws IOException {
     File tagSnapshot =
         SystemFileFactory.INSTANCE.getFile(snapshotDir, SchemaConstant.TAG_LOG_SNAPSHOT);
-    File tagFile = SystemFileFactory.INSTANCE.getFile(sgSchemaDirPath, SchemaConstant.TAG_LOG);
+    File tagFile =
+        SystemFileFactory.INSTANCE.getFile(databaseSchemaDirPath, SchemaConstant.TAG_LOG);
     if (tagFile.exists() && !FileUtils.deleteFileIfExist(tagFile)) {
       logger.warn(DataNodeSchemaMessages.FAILED_TO_DELETE_EXISTING_WHEN_LOADING, tagFile.getName());
     }
 
     try {
       org.apache.tsfile.external.commons.io.FileUtils.copyFile(tagSnapshot, tagFile);
-      return new TagManager(sgSchemaDirPath, regionStatistics);
+      return new TagManager(databaseSchemaDirPath, regionStatistics);
     } catch (IOException e) {
       if (!FileUtils.deleteFileIfExist(tagFile)) {
         logger.warn(

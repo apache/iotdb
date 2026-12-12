@@ -432,7 +432,7 @@ public class BatchedAlignedSeriesFastInnerCompactionTest extends AbstractCompact
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     return targetResource;
   }
 

@@ -32,14 +32,14 @@ public class MemTableManager {
     return InstanceHolder.INSTANCE;
   }
 
-  public IMemTable getAvailableMemTable(String storageGroup, String dataRegionId) {
-    return getAvailableMemTable(storageGroup, dataRegionId, null);
+  public IMemTable getAvailableMemTable(String database, String dataRegionId) {
+    return getAvailableMemTable(database, dataRegionId, null);
   }
 
   public synchronized IMemTable getAvailableMemTable(
-      String storageGroup, String dataRegionId, ResidentSeriesCounter counter) {
+      String database, String dataRegionId, ResidentSeriesCounter counter) {
     currentMemtableNumber++;
-    return new PrimitiveMemTable(counter, storageGroup, dataRegionId);
+    return new PrimitiveMemTable(counter, database, dataRegionId);
   }
 
   public int getCurrentMemtableNumber() {

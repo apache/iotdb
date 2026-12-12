@@ -86,21 +86,21 @@ public class SchemaPartition extends Partition {
     // A list of data region replica sets will store data in a same time partition.
     // We will insert data to the last set in the list.
     // TODO return the latest dataRegionReplicaSet for each time partition
-    final String storageGroup = getStorageGroupByDevice(deviceID);
+    final String database = getDatabaseByDevice(deviceID);
     final TSeriesPartitionSlot seriesPartitionSlot = calculateDeviceGroupId(deviceID);
-    if (schemaPartitionMap.get(storageGroup) == null) {
+    if (schemaPartitionMap.get(database) == null) {
       throw new RuntimeException(
           new IoTDBException(
               CommonMessages.EXCEPTION_PATH_DOES_NOT_EXIST_737CB95D,
               TSStatusCode.PATH_NOT_EXIST.getStatusCode()));
     }
-    return schemaPartitionMap.get(storageGroup).get(seriesPartitionSlot);
+    return schemaPartitionMap.get(database).get(seriesPartitionSlot);
   }
 
-  private String getStorageGroupByDevice(final IDeviceID deviceID) {
-    for (final String storageGroup : schemaPartitionMap.keySet()) {
-      if (PathUtils.isStartWith(deviceID, storageGroup)) {
-        return storageGroup;
+  private String getDatabaseByDevice(final IDeviceID deviceID) {
+    for (final String database : schemaPartitionMap.keySet()) {
+      if (PathUtils.isStartWith(deviceID, database)) {
+        return database;
       }
     }
     // TODO: (xingtanzjr) how to handle this exception in IoTDB
@@ -111,11 +111,11 @@ public class SchemaPartition extends Partition {
   public List<RegionReplicaSetInfo> getDistributionInfo() {
     Map<TRegionReplicaSet, RegionReplicaSetInfo> distributionMap = new HashMap<>();
     schemaPartitionMap.forEach(
-        (storageGroup, partition) -> {
+        (database, partition) -> {
           for (TRegionReplicaSet regionReplicaSet : partition.values()) {
             distributionMap
                 .computeIfAbsent(regionReplicaSet, RegionReplicaSetInfo::new)
-                .setStorageGroup(storageGroup);
+                .setDatabase(database);
           }
         });
     return new ArrayList<>(distributionMap.values());

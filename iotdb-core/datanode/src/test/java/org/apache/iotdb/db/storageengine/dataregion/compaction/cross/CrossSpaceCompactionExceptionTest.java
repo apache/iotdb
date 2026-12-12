@@ -94,7 +94,7 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
     createFiles(2, 4, 5, 300, 700, 700, 50, 50, false, true);
     createFiles(3, 3, 4, 200, 20, 10020, 30, 30, false, false);
     createFiles(2, 1, 5, 100, 450, 20450, 0, 0, false, false);
-    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", SEQ_DIRS.getPath());
+    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", SEQ_DIRS.getPath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
 
@@ -115,7 +115,7 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
     performer.perform();
     compactionLogger.close();
     CompactionExceptionHandler.handleException(
-        COMPACTION_TEST_SG,
+        COMPACTION_TEST_DB,
         compactionLogFile,
         targetResources,
         seqResources,
@@ -168,7 +168,7 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
     createFiles(2, 4, 5, 300, 700, 700, 50, 50, false, true);
     createFiles(3, 3, 4, 200, 20, 10020, 30, 30, false, false);
     createFiles(2, 1, 5, 100, 450, 20450, 0, 0, false, false);
-    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", SEQ_DIRS.getPath());
+    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", SEQ_DIRS.getPath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
 
@@ -188,9 +188,9 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
     performer.setSummary(new CompactionTaskSummary());
     performer.perform();
     compactionLogger.close();
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     CompactionExceptionHandler.handleException(
-        COMPACTION_TEST_SG,
+        COMPACTION_TEST_DB,
         compactionLogFile,
         targetResources,
         seqResources,
@@ -243,7 +243,7 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
     createFiles(2, 4, 5, 300, 700, 700, 50, 50, false, true);
     createFiles(3, 3, 4, 200, 20, 10020, 30, 30, false, false);
     createFiles(2, 1, 5, 100, 450, 20450, 0, 0, false, false);
-    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", SEQ_DIRS.getPath());
+    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", SEQ_DIRS.getPath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
 
@@ -262,7 +262,7 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
         new ReadPointCompactionPerformer(seqResources, unseqResources, targetResources);
     performer.setSummary(new CompactionTaskSummary());
     performer.perform();
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     for (TsFileResource resource : seqResources) {
       tsFileManager.getOrCreateSequenceListByTimePartition(0).remove(resource);
     }
@@ -275,7 +275,7 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
     seqResources.get(0).getTsFile().delete();
     compactionLogger.close();
     CompactionExceptionHandler.handleException(
-        COMPACTION_TEST_SG,
+        COMPACTION_TEST_DB,
         compactionLogFile,
         targetResources,
         seqResources,
@@ -328,7 +328,7 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
     createFiles(2, 4, 5, 300, 700, 700, 50, 50, false, true);
     createFiles(3, 3, 4, 200, 20, 10020, 30, 30, false, false);
     createFiles(2, 1, 5, 100, 450, 20450, 0, 0, false, false);
-    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", SEQ_DIRS.getPath());
+    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", SEQ_DIRS.getPath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
 
@@ -347,12 +347,12 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
         new ReadPointCompactionPerformer(seqResources, unseqResources, targetResources);
     performer.setSummary(new CompactionTaskSummary());
     performer.perform();
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     compactionLogger.close();
     for (int i = 0; i < seqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s0",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s0",
           new Pair(i * 10L, i * 10L + 10));
       CompactionFileGeneratorUtils.generateMods(deleteMap, seqResources.get(i), true);
       CompactionFileGeneratorUtils.generateMods(deleteMap, seqResources.get(i), false);
@@ -360,7 +360,7 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
     for (int i = 0; i < unseqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s1",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s1",
           new Pair(i * 10L, i * 10L + 10));
       CompactionFileGeneratorUtils.generateMods(deleteMap, unseqResources.get(i), true);
       CompactionFileGeneratorUtils.generateMods(deleteMap, unseqResources.get(i), false);
@@ -378,7 +378,7 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
     seqResources.get(0).remove();
 
     CompactionExceptionHandler.handleException(
-        COMPACTION_TEST_SG,
+        COMPACTION_TEST_DB,
         compactionLogFile,
         targetResources,
         seqResources,
@@ -445,7 +445,7 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
     createFiles(2, 4, 5, 300, 700, 700, 50, 50, false, true);
     createFiles(3, 3, 4, 200, 20, 10020, 30, 30, false, false);
     createFiles(2, 1, 5, 100, 450, 20450, 0, 0, false, false);
-    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", SEQ_DIRS.getPath());
+    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", SEQ_DIRS.getPath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
 
@@ -464,12 +464,12 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
         new ReadPointCompactionPerformer(seqResources, unseqResources, targetResources);
     performer.setSummary(new CompactionTaskSummary());
     performer.perform();
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     compactionLogger.close();
     for (int i = 0; i < seqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s0",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s0",
           new Pair(i * 10L, i * 10L + 10));
       CompactionFileGeneratorUtils.generateMods(deleteMap, seqResources.get(i), true);
       CompactionFileGeneratorUtils.generateMods(deleteMap, seqResources.get(i), false);
@@ -477,7 +477,7 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
     for (int i = 0; i < unseqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s1",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s1",
           new Pair(i * 10L, i * 10L + 10));
       CompactionFileGeneratorUtils.generateMods(deleteMap, unseqResources.get(i), true);
       CompactionFileGeneratorUtils.generateMods(deleteMap, unseqResources.get(i), false);
@@ -485,7 +485,7 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
     CompactionUtils.combineModsInCrossCompaction(seqResources, unseqResources, targetResources);
 
     CompactionExceptionHandler.handleException(
-        COMPACTION_TEST_SG,
+        COMPACTION_TEST_DB,
         compactionLogFile,
         targetResources,
         seqResources,
@@ -563,7 +563,7 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
     createFiles(2, 4, 5, 300, 700, 700, 50, 50, false, true);
     createFiles(3, 3, 4, 200, 20, 10020, 30, 30, false, false);
     createFiles(2, 1, 5, 100, 450, 20450, 0, 0, false, false);
-    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", SEQ_DIRS.getPath());
+    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", SEQ_DIRS.getPath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
 
@@ -572,7 +572,7 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
       for (int measurement = 0; measurement < 4; measurement++) {
         Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
         deleteMap.put(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + device + PATH_SEPARATOR + "s" + measurement,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + device + PATH_SEPARATOR + "s" + measurement,
             new Pair(0L, 300L));
         CompactionFileGeneratorUtils.generateMods(deleteMap, seqResources.get(0), false);
         CompactionFileGeneratorUtils.generateMods(deleteMap, unseqResources.get(0), false);
@@ -596,13 +596,13 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
         new FastCompactionPerformer(seqResources, unseqResources, targetResources);
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     CompactionUtils.combineModsInCrossCompaction(seqResources, unseqResources, targetResources);
     seqResources.get(0).remove();
 
     // meet errors and handle exception
     CompactionExceptionHandler.handleException(
-        COMPACTION_TEST_SG,
+        COMPACTION_TEST_DB,
         compactionLogFile,
         targetResources,
         seqResources,
@@ -650,7 +650,7 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
     createFiles(2, 4, 5, 300, 700, 700, 50, 50, false, true);
     createFiles(3, 3, 4, 200, 20, 10020, 30, 30, false, false);
     createFiles(2, 1, 5, 100, 450, 20450, 0, 0, false, false);
-    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", SEQ_DIRS.getPath());
+    TsFileManager tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", SEQ_DIRS.getPath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
 
@@ -659,7 +659,7 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
       for (int measurement = 0; measurement < 4; measurement++) {
         Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
         deleteMap.put(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + device + PATH_SEPARATOR + "s" + measurement,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + device + PATH_SEPARATOR + "s" + measurement,
             new Pair(0L, 300L));
         seqResources.forEach(
             x -> {
@@ -696,12 +696,12 @@ public class CrossSpaceCompactionExceptionTest extends AbstractCompactionTest {
         new FastCompactionPerformer(seqResources, unseqResources, targetResources);
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     CompactionUtils.combineModsInCrossCompaction(seqResources, unseqResources, targetResources);
 
     // meet errors and handle exception
     CompactionExceptionHandler.handleException(
-        COMPACTION_TEST_SG,
+        COMPACTION_TEST_DB,
         compactionLogFile,
         targetResources,
         seqResources,

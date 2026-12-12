@@ -44,7 +44,7 @@ public class CompactionTestFileWriter implements Closeable {
 
   private TsFileResource resource;
   protected TsFileIOWriter fileWriter;
-  private static final String SG_NAME = "root.testsg";
+  private static final String DB_NAME = "root.testsg";
   protected IDeviceID currentDeviceId;
   protected long currentDeviceStartTime;
   protected long currentDeviceEndTime;
@@ -58,7 +58,7 @@ public class CompactionTestFileWriter implements Closeable {
 
   public IDeviceID startChunkGroup(String deviceNameWithoutParentPath) throws IOException {
     currentDeviceId =
-        IDeviceID.Factory.DEFAULT_FACTORY.create(SG_NAME + "." + deviceNameWithoutParentPath);
+        IDeviceID.Factory.DEFAULT_FACTORY.create(DB_NAME + "." + deviceNameWithoutParentPath);
     fileWriter.startChunkGroup(currentDeviceId);
     currentDeviceStartTime = Long.MAX_VALUE;
     currentDeviceEndTime = Long.MIN_VALUE;
