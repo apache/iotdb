@@ -4397,8 +4397,6 @@ public final class DataNodeQueryMessages {
   public static final String EXCEPTION_CURRENT_THREAD_DOES_NOT_HOLD_LOCK_68FFB1D9 = "当前线程未持有锁";
   public static final String EXCEPTION_ROOT_OPERATOR_SHOULD_NOT_BE_NULL_F4890A7A = "root Operator 不能为空";
   public static final String EXCEPTION_SINK_SHOULD_NOT_BE_NULL_3CC4F006 = "Sink 不能为空";
-  public static final String EXCEPTION_INITIALCOUNT_SHOULDN_QUOTE_T_BE_NULL_HERE_8B333953 =
-      "initialCount 在此处不能为空";
   public static final String EXCEPTION_COUNT_SHOULDN_QUOTE_T_BE_NULL_HERE_1EBA9339 =
       "count 在此处不能为空";
   public static final String EXCEPTION_TASKID_IS_NULL_E1221EB2 = "taskId 不能为空";
