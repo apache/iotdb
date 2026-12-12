@@ -145,6 +145,10 @@ public class DatasetHeaderFactory {
     return new DatasetHeader(ColumnHeaderConstant.showSchemaTemplateHeaders, true);
   }
 
+  public static DatasetHeader getShowCreateDeviceTemplateHeader() {
+    return new DatasetHeader(ColumnHeaderConstant.showCreateDeviceTemplateColumnHeaders, true);
+  }
+
   public static DatasetHeader getShowNodesInSchemaTemplateHeader() {
     return new DatasetHeader(ColumnHeaderConstant.showNodesInSchemaTemplateHeaders, true);
   }
