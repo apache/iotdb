@@ -36,6 +36,9 @@ public final class LibraryUdfMessages {
   public static final String
       EXCEPTION_LOF_CALCULATION_EXCEEDS_THE_64_MI_DISTANCE_COORDINATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_551CEFC8 =
           "LOF 计算在每个访问窗口的距离坐标运算次数超过 64 Mi 限制。";
+  public static final String
+      EXCEPTION_LOF_CALCULATION_EXCEEDS_THE_128_MI_NEIGHBOR_HEAP_UPDATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_B6DF8A7C =
+          "LOF 计算在每个访问窗口的邻居堆更新操作次数超过 128 Mi 限制。";
   public static final String FAIL_TO_GET_LOF = "获取 LOF 失败 ";
 
   // TimeSeriesQuality, ValueRepair

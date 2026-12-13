@@ -522,6 +522,24 @@ public class UDFWindowAndQueueTest {
   }
 
   @Test
+  public void testLOFDefaultRejectsExcessiveNeighborHeapWork() throws Exception {
+    UDFParameters parameters =
+        createSingleDoubleSeriesParameters(Map.of("k", "500", "window", "10000"));
+    UDTFLOF lof = new UDTFLOF();
+    RecordingPointCollector collector = new RecordingPointCollector();
+    Row[] rows = new Row[10000];
+    for (int i = 0; i < rows.length; i++) {
+      rows[i] = new DoubleRow(i, i);
+    }
+
+    lof.validate(new UDFParameterValidator(parameters));
+    lof.beforeStart(parameters, new UDTFConfigurations(ZoneId.systemDefault()));
+    Assert.assertThrows(
+        UDFException.class, () -> lof.transform(new SimpleRowWindow(rows), collector));
+    Assert.assertTrue(collector.timestamps.isEmpty());
+  }
+
+  @Test
   public void testLOFSeriesTailRequiresMoreVectorsThanK() throws Exception {
     UDTFLOF lof = new UDTFLOF();
     UDFParameters parameters =
@@ -1741,6 +1759,32 @@ public class UDFWindowAndQueueTest {
 
     Assert.assertTrue(collector.timestamps.isEmpty());
     Assert.assertTrue(collector.values.isEmpty());
+  }
+
+  @Test
+  public void testSkewUsesCenteredAndScaledMoments() throws Exception {
+    UDFParameters parameters = createSingleDoubleSeriesParameters(Collections.emptyMap());
+    double[][] inputs = {
+      {1_000_000_000.0, 1_000_000_001.0, 1_000_000_002.0},
+      {1e103, 2e103, 4e103},
+      {-Double.MAX_VALUE, Double.MAX_VALUE}
+    };
+    double[] expected = {0.0, 10.0 / (7.0 * Math.sqrt(14.0)), 0.0};
+    UDAFSkew skew = new UDAFSkew();
+    skew.validate(new UDFParameterValidator(parameters));
+
+    for (int inputIndex = 0; inputIndex < inputs.length; inputIndex++) {
+      RecordingPointCollector collector = new RecordingPointCollector();
+      skew.beforeStart(parameters, new UDTFConfigurations(ZoneId.systemDefault()));
+      for (int valueIndex = 0; valueIndex < inputs[inputIndex].length; valueIndex++) {
+        skew.transform(new DoubleRow(valueIndex, inputs[inputIndex][valueIndex]), collector);
+      }
+      skew.terminate(collector);
+
+      Assert.assertEquals(1, collector.values.size());
+      Assert.assertEquals(
+          expected[inputIndex], collector.values.get(0), inputIndex == 0 ? 1e-7 : 1e-12);
+    }
   }
 
   @Test

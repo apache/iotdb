@@ -44,6 +44,8 @@ import java.util.List;
 public class UDTFLOF implements UDTF {
   private static final long MAX_LOF_WORKING_MEMORY_BYTES = 64L * 1024 * 1024;
   private static final long MAX_LOF_DISTANCE_COORDINATE_OPERATIONS_PER_ACCESS = 64L * 1024 * 1024;
+  private static final long MAX_LOF_NEIGHBOR_HEAP_UPDATE_OPERATIONS_PER_ACCESS =
+      2L * MAX_LOF_DISTANCE_COORDINATE_OPERATIONS_PER_ACCESS;
   private int multipleK;
   private int dim;
   private static final String DEFAULT_METHOD = "default";
@@ -196,8 +198,25 @@ public class UDTFLOF implements UDTF {
     return pairCount * dimensions;
   }
 
+  private long estimateNeighborHeapUpdateOperations(int length) {
+    int neighborCount = Math.min(multipleK, length - 1);
+    if (neighborCount <= 0) {
+      return 0;
+    }
+
+    long pairCount = (long) length * (length - 1L) / 2;
+    int maximumSiftLevels =
+        Math.max(1, Integer.SIZE - Integer.numberOfLeadingZeros(neighborCount - 1));
+    long operationsPerPair = 2L * maximumSiftLevels;
+    if (pairCount > Long.MAX_VALUE / operationsPerPair) {
+      return Long.MAX_VALUE;
+    }
+    return pairCount * operationsPerPair;
+  }
+
   private void validateSeriesBatchWork(List<Long> timestamps, int vectorCount) throws UDFException {
     long distanceCoordinateOperations = 0;
+    long neighborHeapUpdateOperations = 0;
     int historySize = seriesHistory.size();
     int maximumHistorySize = (int) Math.min(2L * multipleK, Integer.MAX_VALUE);
     boolean initialized = hasInitializedSeries;
@@ -236,6 +255,14 @@ public class UDTFLOF implements UDTF {
                   .EXCEPTION_LOF_SERIES_CALCULATION_EXCEEDS_THE_64_MI_DISTANCE_COORDINATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_9A1E82AD);
         }
         distanceCoordinateOperations += work;
+        long heapWork = estimateNeighborHeapUpdateOperations(candidateCount);
+        if (heapWork
+            > MAX_LOF_NEIGHBOR_HEAP_UPDATE_OPERATIONS_PER_ACCESS - neighborHeapUpdateOperations) {
+          throw new UDFException(
+              LibraryUdfMessages
+                  .EXCEPTION_LOF_CALCULATION_EXCEEDS_THE_128_MI_NEIGHBOR_HEAP_UPDATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_B6DF8A7C);
+        }
+        neighborHeapUpdateOperations += heapWork;
       }
 
       if (initialized && wasInitialized) {
@@ -399,6 +426,12 @@ public class UDTFLOF implements UDTF {
           throw new UDFException(
               LibraryUdfMessages
                   .EXCEPTION_LOF_CALCULATION_EXCEEDS_THE_64_MI_DISTANCE_COORDINATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_551CEFC8);
+        }
+        if (estimateNeighborHeapUpdateOperations(size)
+            > MAX_LOF_NEIGHBOR_HEAP_UPDATE_OPERATIONS_PER_ACCESS) {
+          throw new UDFException(
+              LibraryUdfMessages
+                  .EXCEPTION_LOF_CALCULATION_EXCEEDS_THE_128_MI_NEIGHBOR_HEAP_UPDATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_B6DF8A7C);
         }
 
         double[][] knn = new double[size][];

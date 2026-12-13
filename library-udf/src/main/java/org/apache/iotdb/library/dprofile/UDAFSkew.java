@@ -32,9 +32,10 @@ import org.apache.iotdb.udf.api.type.Type;
 /** This function calculates skew of input series. */
 public class UDAFSkew implements UDTF {
   private long count = 0;
-  private double sumX3 = 0.0;
-  private double sumX2 = 0.0;
-  private double sumX1 = 0.0;
+  private double scale = 0.0;
+  private double mean = 0.0;
+  private double secondCentralMoment = 0.0;
+  private double thirdCentralMoment = 0.0;
 
   @Override
   public void validate(UDFParameterValidator validator) throws Exception {
@@ -48,9 +49,10 @@ public class UDAFSkew implements UDTF {
       throws Exception {
     configurations.setAccessStrategy(new RowByRowAccessStrategy()).setOutputDataType(Type.DOUBLE);
     count = 0;
-    sumX1 = 0.0;
-    sumX2 = 0.0;
-    sumX3 = 0.0;
+    scale = 0.0;
+    mean = 0.0;
+    secondCentralMoment = 0.0;
+    thirdCentralMoment = 0.0;
   }
 
   @Override
@@ -60,10 +62,25 @@ public class UDAFSkew implements UDTF {
     }
     double value = Util.getValueAsDouble(row);
     if (Double.isFinite(value)) {
-      this.count++;
-      this.sumX1 += value;
-      this.sumX2 += value * value;
-      this.sumX3 += value * value * value;
+      double magnitude = Math.abs(value);
+      if (magnitude > scale) {
+        double rescaleRatio = scale == 0.0 ? 0.0 : scale / magnitude;
+        mean *= rescaleRatio;
+        secondCentralMoment *= rescaleRatio * rescaleRatio;
+        thirdCentralMoment *= rescaleRatio * rescaleRatio * rescaleRatio;
+        scale = magnitude;
+      }
+
+      double scaledValue = scale == 0.0 ? 0.0 : value / scale;
+      long nextCount = count + 1;
+      double delta = scaledValue - mean;
+      double deltaByCount = delta / nextCount;
+      double secondOrderTerm = delta * deltaByCount * count;
+      thirdCentralMoment +=
+          secondOrderTerm * deltaByCount * (nextCount - 2) - 3 * deltaByCount * secondCentralMoment;
+      secondCentralMoment += secondOrderTerm;
+      mean += deltaByCount;
+      count = nextCount;
     }
   }
 
@@ -72,14 +89,11 @@ public class UDAFSkew implements UDTF {
     if (count == 0) {
       return;
     }
-    double mean = sumX1 / count;
-    double variance = sumX2 / count - mean * mean;
+    double variance = secondCentralMoment / count;
     if (!Double.isFinite(variance) || variance <= 0) {
       return;
     }
-    double skew =
-        (sumX3 / count - 3 * mean * sumX2 / count + 2 * Math.pow(mean, 3))
-            / Math.pow(variance, 1.5);
+    double skew = (thirdCentralMoment / count) / Math.pow(variance, 1.5);
     if (Double.isFinite(skew)) {
       collector.putDouble(0, skew);
     }
