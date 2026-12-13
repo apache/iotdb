@@ -27,20 +27,24 @@ import org.apache.iotdb.db.queryengine.common.QueryAttemptId;
 import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.execution.QueryState;
 import org.apache.iotdb.db.queryengine.execution.QueryStateMachine;
+import org.apache.iotdb.db.queryengine.metric.QueryRelatedResourceMetricSet;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.FragmentInstance;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.PlanFragment;
 import org.apache.iotdb.db.queryengine.plan.scheduler.StandaloneFragInsStateTracker;
 import org.apache.iotdb.db.storageengine.dataregion.IDataRegionForQuery;
+import org.apache.iotdb.metrics.type.Histogram;
 import org.apache.iotdb.mpp.rpc.thrift.TFetchFragmentInstanceStatisticsResp;
 import org.apache.iotdb.mpp.rpc.thrift.TQueryAdmissionToken;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import io.airlift.units.Duration;
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.MoreExecutors;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
+import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -51,7 +55,10 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class StandaloneFragmentInstanceManagerTest {
@@ -99,15 +106,95 @@ public class StandaloneFragmentInstanceManagerTest {
         manager.getFragmentInstanceStatistics(childId).getState());
 
     // Once the query finishes, StandaloneFragmentInstanceManager purges both FIContexts and
-    // closed-attempt fences immediately in 0ms.
-    manager.cleanupQueryInstances(queryId, 0, token, Arrays.asList(childId, rootId), false, false);
-    // Null token / null instance list must also be handled safely.
-    manager.cleanupQueryInstances(queryId, 0, null, null, false, false);
+    // closed-attempt fences immediately in 0ms without recording a 0 driver-size sample.
+    Histogram driverHistogram = mock(Histogram.class);
+    Histogram prevDriverHistogram = swapDriverSizeHistogram(driverHistogram);
+    try {
+      manager.cleanupQueryInstances(
+          queryId, 0, token, Arrays.asList(childId, rootId), false, false);
+      // Null token / null instance list must also be handled safely.
+      manager.cleanupQueryInstances(queryId, 0, null, null, false, false);
+      verify(driverHistogram, never()).update(anyLong());
+    } finally {
+      swapDriverSizeHistogram(prevDriverHistogram);
+    }
 
     assertNull(manager.getInstanceInfo(childId));
     assertNull(manager.getInstanceInfo(rootId));
     assertEquals(0, manager.getRetainedContextCount());
     assertEquals(0, manager.getRetainedAttemptCount());
+  }
+
+  @Test
+  public void testBackgroundSweeperPreservesFinishedChildContextsWhileQueryStillHasLiveExecution()
+      throws InterruptedException {
+    StandaloneFragmentInstanceManager shortTtlManager =
+        new StandaloneFragmentInstanceManager(new Duration(20, TimeUnit.MILLISECONDS));
+    try {
+      QueryId activeQueryId = new QueryId("standalone_long_explain_analyze");
+      FragmentInstanceId childId =
+          new FragmentInstanceId(new PlanFragmentId(activeQueryId, 1), "0");
+      FragmentInstanceId rootId = new FragmentInstanceId(new PlanFragmentId(activeQueryId, 0), "0");
+
+      QueryId orphanQueryId = new QueryId("standalone_orphan_finished");
+      FragmentInstanceId orphanId =
+          new FragmentInstanceId(new PlanFragmentId(orphanQueryId, 0), "0");
+
+      FragmentInstanceContext childCtx =
+          FragmentInstanceContext.createFragmentInstanceContext(
+              childId,
+              new FragmentInstanceStateMachine(childId, MoreExecutors.directExecutor()),
+              null,
+              -1L,
+              false,
+              false);
+      TFetchFragmentInstanceStatisticsResp childStats = new TFetchFragmentInstanceStatisticsResp();
+      childStats.setState(FragmentInstanceState.FINISHED.toString());
+      childStats.setDataRegion("1");
+      childCtx.setFragmentInstanceStatistics(childStats);
+      childCtx.finished();
+
+      FragmentInstanceContext rootCtx =
+          FragmentInstanceContext.createFragmentInstanceContext(
+              rootId,
+              new FragmentInstanceStateMachine(rootId, MoreExecutors.directExecutor()),
+              null,
+              -1L,
+              false,
+              false);
+
+      FragmentInstanceContext orphanCtx =
+          FragmentInstanceContext.createFragmentInstanceContext(
+              orphanId,
+              new FragmentInstanceStateMachine(orphanId, MoreExecutors.directExecutor()),
+              null,
+              -1L,
+              false,
+              false);
+      orphanCtx.finished();
+
+      shortTtlManager.instanceContext.put(childId, childCtx);
+      shortTtlManager.instanceContext.put(rootId, rootCtx);
+      shortTtlManager.instanceContext.put(orphanId, orphanCtx);
+      // Root FI is still executing in this process.
+      shortTtlManager.instanceExecution.put(rootId, mock(FragmentInstanceExecution.class));
+
+      Thread.sleep(50L);
+      shortTtlManager.removeOldInstances();
+
+      // Orphan finished context is swept after TTL, while active query's finished child context
+      // and EXPLAIN ANALYZE statistics remain intact!
+      assertNull(shortTtlManager.getInstanceContext(orphanId));
+      assertNotNull(shortTtlManager.getInstanceContext(childId));
+      assertEquals("1", shortTtlManager.getFragmentInstanceStatistics(childId).getDataRegion());
+
+      // Once root execution finishes (or no live execution remains), background sweep can expire.
+      shortTtlManager.instanceExecution.remove(rootId);
+      shortTtlManager.removeOldInstances();
+      assertNull(shortTtlManager.getInstanceContext(childId));
+    } finally {
+      shortTtlManager.shutdown();
+    }
   }
 
   @Test
@@ -335,5 +422,20 @@ public class StandaloneFragmentInstanceManagerTest {
             new IoTDBRuntimeException(
                 "planned failure", TSStatusCode.SEMANTIC_ERROR.getStatusCode(), true));
     return instance;
+  }
+
+  private static Histogram swapDriverSizeHistogram(Histogram replacement) {
+    try {
+      Field field =
+          QueryRelatedResourceMetricSet.class.getDeclaredField(
+              "fragmentInstanceDriverSizeHistogram");
+      field.setAccessible(true);
+      QueryRelatedResourceMetricSet metrics = QueryRelatedResourceMetricSet.getInstance();
+      Histogram previous = (Histogram) field.get(metrics);
+      field.set(metrics, replacement);
+      return previous;
+    } catch (ReflectiveOperationException e) {
+      throw new AssertionError(e);
+    }
   }
 }

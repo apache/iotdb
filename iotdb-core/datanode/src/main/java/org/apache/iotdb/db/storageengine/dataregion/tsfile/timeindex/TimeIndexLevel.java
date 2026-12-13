@@ -40,6 +40,10 @@ public enum TimeIndexLevel {
   ARRAY_DEVICE_TIME_INDEX;
 
   public ITimeIndex getTimeIndex() {
+    return getTimeIndex(true);
+  }
+
+  public ITimeIndex getTimeIndex(boolean canonicalize) {
     switch (this) {
       case V012_FILE_TIME_INDEX:
         throw new IllegalStateException(
@@ -50,7 +54,7 @@ public enum TimeIndexLevel {
         return new FileTimeIndex();
       case ARRAY_DEVICE_TIME_INDEX:
       default:
-        return createArrayDeviceTimeIndex();
+        return canonicalize ? createArrayDeviceTimeIndex() : new ArrayDeviceTimeIndex();
     }
   }
 

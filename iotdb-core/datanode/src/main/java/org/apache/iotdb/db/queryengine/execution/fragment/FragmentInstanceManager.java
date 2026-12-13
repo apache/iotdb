@@ -87,10 +87,12 @@ public class FragmentInstanceManager {
   private final LocalExecutionPlanner planner = LocalExecutionPlanner.getInstance();
   private final IDriverScheduler scheduler = DriverScheduler.getInstance();
 
+  protected static final Duration DEFAULT_INFO_CACHE_TIME = new Duration(5, TimeUnit.MINUTES);
+
   protected final ScheduledExecutorService instanceManagementExecutor;
   public final ExecutorService instanceNotificationExecutor;
 
-  private final Duration infoCacheTime;
+  protected final Duration infoCacheTime;
 
   private final ExecutorService intoOperationExecutor;
   private final ExecutorService modelInferenceExecutor;
@@ -106,7 +108,7 @@ public class FragmentInstanceManager {
   }
 
   private FragmentInstanceManager() {
-    this(new Duration(5, TimeUnit.MINUTES));
+    this(DEFAULT_INFO_CACHE_TIME);
   }
 
   protected FragmentInstanceManager(Duration infoCacheTime) {
@@ -536,7 +538,7 @@ public class FragmentInstanceManager {
     return statisticsResp == null ? new TFetchFragmentInstanceStatisticsResp() : statisticsResp;
   }
 
-  private void removeOldInstances() {
+  protected void removeOldInstances() {
     long oldestAllowedInstance = System.currentTimeMillis() - infoCacheTime.toMillis();
     instanceContext
         .entrySet()

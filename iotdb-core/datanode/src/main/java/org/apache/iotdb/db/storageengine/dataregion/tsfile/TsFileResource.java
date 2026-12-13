@@ -782,7 +782,7 @@ public class TsFileResource implements PersistentResource, Cloneable {
     try (InputStream inputStream =
         FSFactoryProducer.getFSFactory().getBufferedInputStream(file.getPath() + RESOURCE_SUFFIX)) {
       ReadWriteIOUtils.readByte(inputStream);
-      return ITimeIndex.createTimeIndex(inputStream, deserializer);
+      return ITimeIndex.createTemporaryTimeIndex(inputStream, deserializer);
     }
   }
 

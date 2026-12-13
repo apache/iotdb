@@ -44,6 +44,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -231,66 +232,158 @@ public class StandaloneArrayDeviceTimeIndexTest {
     standaloneShort.close();
     standaloneLong.close();
 
-    // Standalone size excludes IDeviceID/String bytes and is independent of string lengths.
+    // Standalone per-index size excludes IDeviceID/String bytes (charged once at canonicalizer
+    // level instead of once per file) and is independent of string lengths.
     assertEquals(
         expectedDeviceIdBytes,
         standardShort.calculateRamSize() - standaloneShort.calculateRamSize());
     assertEquals(standaloneShort.calculateRamSize(), standaloneLong.calculateRamSize());
 
-    // Verify end-to-end TsFileResource serialize/deserialize & TsFileResourceManager accounting.
-    StandaloneMode.setEnabledForTest(true);
+    StandaloneDeviceIdCanonicalizer canonicalizer = StandaloneDeviceIdCanonicalizer.getInstance();
     TsFileResourceManager resourceManager = TsFileResourceManager.getInstance();
-    resourceManager.setTimeIndexMemoryThreshold(Long.MAX_VALUE);
+    assertTrue(canonicalizer.getRetainedBytes() > 0);
+    assertEquals(canonicalizer.getRetainedBytes(), resourceManager.getTotalTimeIndexMemCost());
 
+    // Reset before verifying end-to-end TsFileResource shared vs distinct accounting & degradation.
+    standardShort = null;
+    standaloneShort = null;
+    standaloneLong = null;
+    resourceManager.clear();
+    resourceManager.setTimeIndexMemoryThreshold(Long.MAX_VALUE);
+    assertEquals(0, canonicalizer.getRetainedBytes());
+    assertEquals(0, resourceManager.getTotalTimeIndexMemCost());
+
+    StandaloneMode.setEnabledForTest(true);
     File tsFile = new File(tempFolder.getRoot(), "1-1-0-0.tsfile");
     assertTrue(tsFile.createNewFile());
-    TsFileResource resource = new TsFileResource(tsFile);
-    resource.setTimeIndexType(ITimeIndex.ARRAY_DEVICE_TIME_INDEX_TYPE);
-    assertTrue(resource.getTimeIndex() instanceof StandaloneArrayDeviceTimeIndex);
+    TsFileResource writerResource = new TsFileResource(tsFile);
+    writerResource.setTimeIndexType(ITimeIndex.ARRAY_DEVICE_TIME_INDEX_TYPE);
+    assertTrue(writerResource.getTimeIndex() instanceof StandaloneArrayDeviceTimeIndex);
     for (int i = 0; i < 10; i++) {
-      resource.updateStartTime(new StringArrayDeviceID("root.edge.gateway.dev_" + i), 100L + i);
-      resource.updateEndTime(new StringArrayDeviceID("root.edge.gateway.dev_" + i), 200L + i);
+      writerResource.updateStartTime(
+          new StringArrayDeviceID("root.edge.gateway.dev_" + i), 100L + i);
+      writerResource.updateEndTime(new StringArrayDeviceID("root.edge.gateway.dev_" + i), 200L + i);
     }
-    resource.close();
-    resource.serialize();
+    writerResource.close();
+    writerResource.serialize();
+    writerResource = null;
+    canonicalizer.clear();
+    assertEquals(0, resourceManager.getTotalTimeIndexMemCost());
 
-    TsFileResource recovered = new TsFileResource(tsFile);
-    recovered.deserialize();
-    recovered.close();
-    assertTrue(recovered.getTimeIndex() instanceof StandaloneArrayDeviceTimeIndex);
+    // 1. Temporary rebuilt index (buildDeviceTimeIndex) does NOT intern or charge canonical memory.
+    TsFileResource degradedView = new TsFileResource(tsFile);
+    degradedView.setTimeIndex(new FileTimeIndex(100L, 209L));
+    ArrayDeviceTimeIndex tempRebuilt = degradedView.buildDeviceTimeIndex();
+    assertEquals(ArrayDeviceTimeIndex.class, tempRebuilt.getClass());
+    assertEquals(0, canonicalizer.getCachedDeviceCount());
+    assertEquals(0, canonicalizer.getRetainedBytes());
+    assertEquals(0, resourceManager.getTotalTimeIndexMemCost());
 
-    resourceManager.registerSealedTsFileResource(recovered);
+    // 2. Persistent deserialize charges canonical entries once across files sharing the same
+    // devices, whereas files with distinct devices charge every distinct device.
+    TsFileResource shared1 = new TsFileResource(tsFile);
+    shared1.deserialize();
+    shared1.close();
+    assertTrue(shared1.getTimeIndex() instanceof StandaloneArrayDeviceTimeIndex);
+    long canonicalBytesFor10Devices = canonicalizer.getRetainedBytes();
+    assertTrue(canonicalBytesFor10Devices > 0);
+    resourceManager.registerSealedTsFileResource(shared1);
+    long costAfterFirstShared = resourceManager.getTotalTimeIndexMemCost();
+    assertTrue(costAfterFirstShared > canonicalBytesFor10Devices);
+
+    File tsFile2 = new File(tempFolder.getRoot(), "1-2-0-0.tsfile");
+    assertTrue(tsFile2.createNewFile());
+    TsFileResource shared2 = new TsFileResource(tsFile2);
+    shared2.setTimeIndexType(ITimeIndex.ARRAY_DEVICE_TIME_INDEX_TYPE);
+    for (int i = 0; i < 10; i++) {
+      shared2.updateStartTime(new StringArrayDeviceID("root.edge.gateway.dev_" + i), 300L + i);
+      shared2.updateEndTime(new StringArrayDeviceID("root.edge.gateway.dev_" + i), 400L + i);
+    }
+    shared2.close();
+    // Canonical bytes did NOT grow when adding a second file with the exact same 10 devices!
+    assertEquals(canonicalBytesFor10Devices, canonicalizer.getRetainedBytes());
+    resourceManager.registerSealedTsFileResource(shared2);
+    long perFileRegistrationIncrement =
+        resourceManager.getTotalTimeIndexMemCost() - costAfterFirstShared;
+    assertTrue(perFileRegistrationIncrement > 0);
+
+    // Lower threshold before writing distinct devices so canonicalizer memory charge directly
+    // triggers automatic TsFileResourceManager degradation!
+    resourceManager.setTimeIndexMemoryThreshold(costAfterFirstShared);
+
+    File tsFile3 = new File(tempFolder.getRoot(), "1-3-0-0.tsfile");
+    assertTrue(tsFile3.createNewFile());
+    TsFileResource distinctFile = new TsFileResource(tsFile3);
+    distinctFile.setTimeIndexType(ITimeIndex.ARRAY_DEVICE_TIME_INDEX_TYPE);
+    for (int i = 0; i < 10; i++) {
+      distinctFile.updateStartTime(
+          new StringArrayDeviceID("root.edge.distinct_area_" + i + ".unique_dev_" + i), 500L + i);
+      distinctFile.updateEndTime(
+          new StringArrayDeviceID("root.edge.distinct_area_" + i + ".unique_dev_" + i), 600L + i);
+    }
+    distinctFile.close();
+    // Distinct devices charge additional canonical bytes and already triggered degradation!
+    assertTrue(canonicalizer.getRetainedBytes() > canonicalBytesFor10Devices);
+    assertTrue(resourceManager.getDegradedTimeIndexNum() >= 1);
+    resourceManager.setTimeIndexMemoryThreshold(Long.MAX_VALUE);
+
+    long costBeforeDistinctReg = resourceManager.getTotalTimeIndexMemCost();
+    resourceManager.registerSealedTsFileResource(distinctFile);
+    assertTrue(resourceManager.getTotalTimeIndexMemCost() > costBeforeDistinctReg);
+
+    // Degrading and removing registered resources releases per-file bytes; dropping strong refs and
+    // running GC releases the remaining canonical device ID bytes back to 0.
     long chargedBeforeDegrade = resourceManager.getTotalTimeIndexMemCost();
-    assertTrue(chargedBeforeDegrade > 0);
-
-    // Degrading to FileTimeIndex and removing releases 100% of charged memory cleanly.
-    resourceManager.forceDegradeTsFileResource(recovered);
-    assertEquals(1, resourceManager.getDegradedTimeIndexNum());
+    resourceManager.forceDegradeTsFileResource(distinctFile);
+    assertTrue(resourceManager.getDegradedTimeIndexNum() >= 1);
     assertTrue(resourceManager.getTotalTimeIndexMemCost() < chargedBeforeDegrade);
 
-    resourceManager.removeTsFileResource(recovered);
-    assertEquals(0, resourceManager.getTotalTimeIndexMemCost());
+    resourceManager.removeTsFileResource(shared1);
+    resourceManager.removeTsFileResource(shared2);
+    resourceManager.removeTsFileResource(distinctFile);
+    shared1 = null;
+    shared2 = null;
+    distinctFile = null;
+
+    // Also verify canonicalize() over a tight threshold when sealedTsFileResources is empty.
+    resourceManager.setTimeIndexMemoryThreshold(1L);
+    canonicalizer.canonicalize(new StringArrayDeviceID("root.edge.over_threshold_unregistered.d1"));
+    resourceManager.setTimeIndexMemoryThreshold(Long.MAX_VALUE);
+
+    Awaitility.await()
+        .atMost(10, TimeUnit.SECONDS)
+        .pollInterval(50, TimeUnit.MILLISECONDS)
+        .until(
+            () -> {
+              System.gc();
+              return resourceManager.getTotalTimeIndexMemCost() == 0
+                  && canonicalizer.getRetainedBytes() == 0;
+            });
   }
 
   @Test
   public void testWeakCanonicalizerReclaimsUnreferencedDevicesAndHandlesHashCollisions() {
+    AtomicLong dummyBytes = new AtomicLong();
     StandaloneDeviceIdCanonicalizer.WeakInterner<CollidingKey> interner =
-        new StandaloneDeviceIdCanonicalizer.WeakInterner<>();
+        new StandaloneDeviceIdCanonicalizer.WeakInterner<>(dummyBytes, ignored -> 64L);
     CollidingKey k1 = new CollidingKey("alpha", 7);
     CollidingKey k1Dup = new CollidingKey("alpha", 7);
     CollidingKey k2SameHash = new CollidingKey("beta", 7);
     assertSame(k1, interner.intern(k1));
     assertSame(k1, interner.intern(k1Dup));
     assertSame(k2SameHash, interner.intern(k2SameHash));
+    assertEquals(128L, dummyBytes.get());
+    assertEquals(128L, interner.clear());
+    assertEquals(0L, dummyBytes.get());
 
     // Exercise WeakEntry equality edge cases (cleared referent, non-WeakEntry, different hash).
     ReferenceQueue<String> refQueue = new ReferenceQueue<>();
     StandaloneDeviceIdCanonicalizer.WeakEntry<String> entryA =
-        new StandaloneDeviceIdCanonicalizer.WeakEntry<>("val", 42, refQueue);
+        new StandaloneDeviceIdCanonicalizer.WeakEntry<>("val", 42, 32L, refQueue);
     StandaloneDeviceIdCanonicalizer.WeakEntry<String> entryB =
-        new StandaloneDeviceIdCanonicalizer.WeakEntry<>(new String("val"), 42, refQueue);
+        new StandaloneDeviceIdCanonicalizer.WeakEntry<>(new String("val"), 42, 32L, refQueue);
     StandaloneDeviceIdCanonicalizer.WeakEntry<String> entryDiffHash =
-        new StandaloneDeviceIdCanonicalizer.WeakEntry<>("other", 99, refQueue);
+        new StandaloneDeviceIdCanonicalizer.WeakEntry<>("other", 99, 32L, refQueue);
     assertEquals(entryA, entryA);
     assertEquals(entryA, entryB);
     assertNotEquals(entryA, entryDiffHash);
@@ -299,8 +392,10 @@ public class StandaloneArrayDeviceTimeIndexTest {
     assertFalse(entryA.equals(entryB));
 
     StandaloneDeviceIdCanonicalizer canonicalizer = StandaloneDeviceIdCanonicalizer.getInstance();
+    TsFileResourceManager resourceManager = TsFileResourceManager.getInstance();
     WeakReference<IDeviceID> weakDevice = canonicalizeTransientDevice(canonicalizer);
     assertTrue(canonicalizer.getCachedDeviceCount() >= 1);
+    assertTrue(resourceManager.getTotalTimeIndexMemCost() > 0);
 
     Awaitility.await()
         .atMost(10, TimeUnit.SECONDS)
@@ -308,8 +403,8 @@ public class StandaloneArrayDeviceTimeIndexTest {
         .until(
             () -> {
               System.gc();
-              canonicalizer.expungeStaleEntries();
               return weakDevice.get() == null
+                  && resourceManager.getTotalTimeIndexMemCost() == 0
                   && canonicalizer.getCachedDeviceCount() == 0
                   && canonicalizer.getCachedSegmentCount() == 0;
             });

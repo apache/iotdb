@@ -24,7 +24,6 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.client.async.AsyncDataNodeInternalServiceClient;
 import org.apache.iotdb.commons.client.sync.SyncDataNodeInternalServiceClient;
-import org.apache.iotdb.commons.conf.StandaloneMode;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.execution.QueryStateMachine;
 import org.apache.iotdb.db.queryengine.metric.QueryPlanCostMetricSet;
@@ -158,7 +157,7 @@ public class TreeModelPlanner implements IPlanner {
               syncInternalServiceClientManager,
               partitionFetcher,
               isPipeEnrichedTsFileLoad);
-    } else if (StandaloneMode.isEnabled()) {
+    } else if (StandaloneScheduler.canScheduleLocally(distributedPlan)) {
       scheduler =
           new StandaloneScheduler(
               context,

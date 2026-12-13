@@ -24,7 +24,6 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.client.async.AsyncDataNodeInternalServiceClient;
 import org.apache.iotdb.commons.client.sync.SyncDataNodeInternalServiceClient;
-import org.apache.iotdb.commons.conf.StandaloneMode;
 import org.apache.iotdb.commons.queryengine.plan.relational.analyzer.NodeRef;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Parameter;
@@ -201,7 +200,7 @@ public class TableModelPlanner implements IPlanner {
               syncInternalServiceClientManager,
               ClusterPartitionFetcher.getInstance(),
               isPipeEnrichedTsFileLoad);
-    } else if (StandaloneMode.isEnabled()) {
+    } else if (StandaloneScheduler.canScheduleLocally(distributedPlan)) {
       scheduler =
           new StandaloneScheduler(
               context,

@@ -29,7 +29,11 @@ import org.apache.iotdb.mpp.rpc.thrift.TQueryAdmissionToken;
 import io.airlift.units.Duration;
 
 import java.util.Collection;
-import java.util.concurrent.TimeUnit;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * {@link FragmentInstanceManager} implementation for single-node standalone deployments where all
@@ -38,15 +42,20 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>Unlike distributed deployments that retain finished {@link FragmentInstanceContext} entries
  * for minutes to serve asynchronous remote RPC state/statistics fetches, standalone queries remove
- * all associated {@link FragmentInstanceContext} entries immediately once the query finishes.
+ * all associated {@link FragmentInstanceContext} entries immediately once the query finishes. While
+ * a query is still executing (for example, a long-running {@code EXPLAIN ANALYZE} query whose child
+ * fragment instances finish early), finished child contexts are protected from background TTL
+ * expiration until no live fragment executions remain for that query.
  */
 public class StandaloneFragmentInstanceManager extends FragmentInstanceManager {
 
-  private static final Duration STANDALONE_FALLBACK_INFO_CACHE_TIME =
-      new Duration(15, TimeUnit.SECONDS);
-
   public StandaloneFragmentInstanceManager() {
-    super(STANDALONE_FALLBACK_INFO_CACHE_TIME);
+    super(DEFAULT_INFO_CACHE_TIME);
+  }
+
+  @TestOnly
+  public StandaloneFragmentInstanceManager(Duration infoCacheTime) {
+    super(infoCacheTime);
   }
 
   /**
@@ -74,7 +83,38 @@ public class StandaloneFragmentInstanceManager extends FragmentInstanceManager {
       }
     }
     QueryRelatedResourceMetricSet.getInstance()
-        .updateFragmentInstanceCount(instanceContext.size(), instanceExecution.size(), 0);
+        .updateFragmentInstanceCount(instanceContext.size(), instanceExecution.size());
+  }
+
+  @Override
+  protected void removeOldInstances() {
+    long oldestAllowedInstance = System.currentTimeMillis() - infoCacheTime.toMillis();
+    Set<QueryId> activeQueries = null;
+    Iterator<Map.Entry<FragmentInstanceId, FragmentInstanceContext>> iterator =
+        instanceContext.entrySet().iterator();
+    while (iterator.hasNext()) {
+      Map.Entry<FragmentInstanceId, FragmentInstanceContext> entry = iterator.next();
+      long endTime = entry.getValue().getEndTime();
+      if (endTime != -1 && endTime <= oldestAllowedInstance) {
+        if (activeQueries == null) {
+          activeQueries = collectActiveQueryIds();
+        }
+        if (!activeQueries.contains(entry.getKey().getQueryId())) {
+          iterator.remove();
+        }
+      }
+    }
+  }
+
+  private Set<QueryId> collectActiveQueryIds() {
+    if (instanceExecution.isEmpty()) {
+      return Collections.emptySet();
+    }
+    Set<QueryId> active = new HashSet<>();
+    for (FragmentInstanceId executionId : instanceExecution.keySet()) {
+      active.add(executionId.getQueryId());
+    }
+    return active;
   }
 
   @TestOnly

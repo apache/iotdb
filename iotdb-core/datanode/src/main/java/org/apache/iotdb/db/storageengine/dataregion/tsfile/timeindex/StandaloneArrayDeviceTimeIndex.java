@@ -29,11 +29,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@link ArrayDeviceTimeIndex} variant for single-node standalone deployments (with IoTDB Edge,
  * running ConfigNode and DataNode in one JVM, being a special form of standalone deployment).
  *
- * <p>In a standalone deployment with an in-memory SchemaRegion, device segment strings are already
- * resident in memory, and {@link StandaloneDeviceIdCanonicalizer} shares canonical {@link
- * IDeviceID} instances across all {@code TsFileResource} time indexes. Per-file time-index memory
- * estimation therefore excludes shared {@link IDeviceID} and {@link String} payload bytes while
- * preserving identical {@code .resource} serialization format ({@link
+ * <p>{@link StandaloneDeviceIdCanonicalizer} deduplicates segment {@link String}s and {@link
+ * IDeviceID} instances across resident time indexes and charges each canonical entry's heap
+ * footprint (including weak-interner table overhead) once to {@code TsFileResourceManager}'s {@code
+ * TimeIndex} memory budget until the entry is garbage-collected and expunged. Per-file time-index
+ * calculation therefore excludes {@link IDeviceID} bytes so shared devices are not charged multiple
+ * times across TsFiles, while preserving identical {@code .resource} serialization format ({@link
  * #ARRAY_DEVICE_TIME_INDEX_TYPE}).
  */
 public class StandaloneArrayDeviceTimeIndex extends ArrayDeviceTimeIndex {

@@ -19,12 +19,14 @@
 
 package org.apache.iotdb.db.queryengine.plan.scheduler;
 
+import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.client.sync.SyncDataNodeInternalServiceClient;
 import org.apache.iotdb.commons.conf.StandaloneMode;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
@@ -56,6 +58,7 @@ import org.junit.After;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
+import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -70,6 +73,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.apache.ratis.thirdparty.com.google.common.util.concurrent.Futures.immediateFuture;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -461,7 +465,7 @@ public class StandaloneSchedulerTest {
         new TreeModelPlanner(mock(QueryStatement.class), null, null, null, null, null, null);
     TableModelPlanner tablePlanner =
         new TableModelPlanner(
-            mock(org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query.class),
+            mock(Query.class),
             null,
             null,
             null,
@@ -476,6 +480,7 @@ public class StandaloneSchedulerTest {
             Collections.emptyMap(),
             null);
     StandaloneMode.setEnabledForTest(false);
+    assertFalse(StandaloneScheduler.canScheduleLocally(plan));
     assertTrue(
         queryPlanner.createScheduler(mock(IAnalysis.class), plan, context, state)
             instanceof ClusterScheduler);
@@ -484,12 +489,50 @@ public class StandaloneSchedulerTest {
             instanceof ClusterScheduler);
 
     StandaloneMode.setEnabledForTest(true);
+    assertFalse(StandaloneScheduler.canScheduleLocally(null));
+    DistributedQueryPlan nullInstancesPlan = mock(DistributedQueryPlan.class);
+    when(nullInstancesPlan.getInstances()).thenReturn(null);
+    assertFalse(StandaloneScheduler.canScheduleLocally(nullInstancesPlan));
+
+    String localIp = IoTDBDescriptor.getInstance().getConfig().getInternalAddress();
+    int localPort = IoTDBDescriptor.getInstance().getConfig().getInternalPort();
+    FragmentInstance localInstance = mock(FragmentInstance.class);
+    when(localInstance.getId())
+        .thenReturn(new FragmentInstanceId(new PlanFragmentId(queryId, 0), "0"));
+    TDataNodeLocation localLocation = new TDataNodeLocation();
+    localLocation.setInternalEndPoint(new TEndPoint(localIp, localPort));
+    when(localInstance.getHostDataNode()).thenReturn(localLocation);
+    when(plan.getInstances()).thenReturn(Collections.singletonList(localInstance));
+    assertTrue(StandaloneScheduler.canScheduleLocally(plan));
     assertTrue(
         queryPlanner.createScheduler(mock(IAnalysis.class), plan, context, state)
             instanceof StandaloneScheduler);
     assertTrue(
         tablePlanner.createScheduler(mock(IAnalysis.class), plan, context, state)
             instanceof StandaloneScheduler);
+
+    // If a second DataNode joins and any FI targets a remote endpoint (or lacks host info),
+    // planners fall back to ClusterScheduler even when StandaloneMode is enabled.
+    FragmentInstance remoteInstance = mock(FragmentInstance.class);
+    when(remoteInstance.getId())
+        .thenReturn(new FragmentInstanceId(new PlanFragmentId(queryId, 1), "0"));
+    TDataNodeLocation remoteLocation = new TDataNodeLocation();
+    remoteLocation.setInternalEndPoint(new TEndPoint("127.0.0.2", localPort + 1));
+    when(remoteInstance.getHostDataNode()).thenReturn(remoteLocation);
+    when(plan.getInstances()).thenReturn(Arrays.asList(localInstance, remoteInstance));
+    assertFalse(StandaloneScheduler.canScheduleLocally(plan));
+    assertTrue(
+        queryPlanner.createScheduler(mock(IAnalysis.class), plan, context, state)
+            instanceof ClusterScheduler);
+    assertTrue(
+        tablePlanner.createScheduler(mock(IAnalysis.class), plan, context, state)
+            instanceof ClusterScheduler);
+
+    FragmentInstance unhostedInstance = mock(FragmentInstance.class);
+    when(unhostedInstance.getHostDataNode()).thenReturn(null);
+    when(plan.getInstances()).thenReturn(Collections.singletonList(unhostedInstance));
+    assertFalse(StandaloneScheduler.canScheduleLocally(plan));
+    when(plan.getInstances()).thenReturn(Collections.emptyList());
 
     // LoadTsFileStatement keeps its dedicated LoadTsFileScheduler even in standalone mode.
     LoadTsFileStatement loadStmt = mock(LoadTsFileStatement.class);
@@ -514,8 +557,7 @@ public class StandaloneSchedulerTest {
       FragmentInstanceId id,
       FragmentInstanceContext context) {
     try {
-      java.lang.reflect.Field field =
-          FragmentInstanceManager.class.getDeclaredField("instanceContext");
+      Field field = FragmentInstanceManager.class.getDeclaredField("instanceContext");
       field.setAccessible(true);
       @SuppressWarnings("unchecked")
       Map<FragmentInstanceId, FragmentInstanceContext> map =
