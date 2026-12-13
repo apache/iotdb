@@ -518,6 +518,10 @@ public class SessionConnection {
       RpcUtils.verifySuccess(execResp.getStatus());
     }
 
+    // TZ() of the query overrides the session time zone when rendering timestamp columns
+    ZoneId resultTimeZone =
+        execResp.isSetTimeZoneInSql() ? ZoneId.of(execResp.getTimeZoneInSql()) : zoneId;
+
     return new SessionDataSet(
         sql,
         execResp.getColumns(),
@@ -532,7 +536,7 @@ public class SessionConnection {
         timeout,
         execResp.moreData,
         session.fetchSize,
-        zoneId,
+        resultTimeZone,
         timeFactor,
         execResp.isSetTableModel() && execResp.isTableModel(),
         execResp.getColumnIndex2TsBlockColumnIndexList(),

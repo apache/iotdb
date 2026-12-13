@@ -21,14 +21,20 @@ package org.apache.iotdb.pipe.it.single;
 
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.client.property.ThriftClientProperty;
+import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferHandshakeConstant;
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.response.PipeTransferFilePieceResp;
+import org.apache.iotdb.commons.utils.JVMCommonUtils;
+import org.apache.iotdb.commons.utils.StatusUtils;
+import org.apache.iotdb.confignode.rpc.thrift.TShowVariablesResp;
 import org.apache.iotdb.db.pipe.sink.payload.evolvable.request.PipeTransferDataNodeHandshakeV2Req;
 import org.apache.iotdb.db.pipe.sink.payload.evolvable.request.PipeTransferTsFilePieceReq;
 import org.apache.iotdb.db.pipe.sink.payload.evolvable.request.PipeTransferTsFileSealWithModReq;
+import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
@@ -65,6 +71,7 @@ import java.time.ZoneId;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import static org.apache.iotdb.db.it.utils.TestUtils.createUser;
@@ -85,6 +92,7 @@ public class IoTDBPipeReceiverAsyncLoadAuthIT {
   private static final String WRITE_MEASUREMENT = "write";
   private static final String LOCALLY_DROPPED_MEASUREMENT = "dropped_by_operator";
   private static final String LOCALLY_DROPPED_WITH_OPTIONS_MEASUREMENT = "dropped_with_options";
+  private static final String LOW_SPACE_RETRY_MEASUREMENT = "low_space_retry";
   private static final IMeasurementSchema NO_WRITE_SCHEMA =
       new MeasurementSchema(NO_WRITE_MEASUREMENT, TSDataType.INT32, TSEncoding.RLE);
   private static final IMeasurementSchema WRITE_SCHEMA =
@@ -94,6 +102,8 @@ public class IoTDBPipeReceiverAsyncLoadAuthIT {
   private static final IMeasurementSchema LOCALLY_DROPPED_WITH_OPTIONS_SCHEMA =
       new MeasurementSchema(
           LOCALLY_DROPPED_WITH_OPTIONS_MEASUREMENT, TSDataType.INT32, TSEncoding.RLE);
+  private static final IMeasurementSchema LOW_SPACE_RETRY_SCHEMA =
+      new MeasurementSchema(LOW_SPACE_RETRY_MEASUREMENT, TSDataType.INT32, TSEncoding.RLE);
 
   private static final String NO_WRITE_USER = "pipe_receiver_no_write_user";
   private static final String WRITE_USER = "pipe_receiver_write_user";
@@ -101,6 +111,8 @@ public class IoTDBPipeReceiverAsyncLoadAuthIT {
   private static final String SENDER_CLUSTER_ID = "IT_PIPE_RECEIVER_SENDER_CLUSTER";
   private static final long TIME_PARTITION_INTERVAL = 10 * 1000L;
   private static final int POINT_COUNT = 10;
+  private static final double PIPE_ASYNC_LOAD_DISK_SPACE_SAFETY_MARGIN = 0.05;
+  private static final double TEST_DISK_SPACE_HEADROOM_RATIO = 0.005;
 
   private static File tmpDir;
 
@@ -157,6 +169,135 @@ public class IoTDBPipeReceiverAsyncLoadAuthIT {
     waitUntilActiveLoadIsIdle(TimeUnit.SECONDS.toMillis(60));
     assertCount(NO_WRITE_MEASUREMENT, 0);
     assertCount(WRITE_MEASUREMENT, POINT_COUNT);
+  }
+
+  @Test
+  public void testAsyncLoadRetriesAfterTargetDiskSpaceIsRestored() throws Exception {
+    final DataNodeWrapper dataNode = EnvFactory.getEnv().getDataNodeWrapper(0);
+    final File tsFile = new File(tmpDir, "low-space-retry.tsfile");
+    generateTsFile(tsFile, LOW_SPACE_RETRY_SCHEMA);
+
+    final File receiverBaseDir = new File(new File(dataNode.getSystemDir(), "pipe"), "receiver");
+    final double minimumFreeRatio =
+        Math.min(
+            JVMCommonUtils.getDiskFreeRatio(getActiveLoadPendingDir(dataNode).getPath()),
+            Math.min(
+                JVMCommonUtils.getDiskFreeRatio(dataNode.getDataPath()),
+                JVMCommonUtils.getDiskFreeRatio(receiverBaseDir.getPath())));
+    final double lowSpaceWarningThreshold = minimumFreeRatio - TEST_DISK_SPACE_HEADROOM_RATIO;
+    Assert.assertTrue(
+        "The test disk must have enough free space to lower the warning threshold",
+        lowSpaceWarningThreshold >= 0);
+    Assert.assertTrue(
+        "The target disk must be within the async-load safety margin",
+        JVMCommonUtils.getDiskFreeRatio(getActiveLoadPendingDir(dataNode).getPath())
+            <= lowSpaceWarningThreshold + PIPE_ASYNC_LOAD_DISK_SPACE_SAFETY_MARGIN);
+
+    final double originalWarningThreshold;
+    try (final SyncConfigNodeIServiceClient client =
+        (SyncConfigNodeIServiceClient) EnvFactory.getEnv().getLeaderConfigNodeConnection()) {
+      final TShowVariablesResp variablesResponse = client.showVariables();
+      Assert.assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(), variablesResponse.getStatus().getCode());
+      originalWarningThreshold =
+          variablesResponse.getClusterParameters().getDiskSpaceWarningThreshold();
+    }
+    final int dataNodeId;
+
+    try (final Connection connection = EnvFactory.getEnv().getConnection();
+        final Statement statement = connection.createStatement()) {
+      dataNodeId = getDataNodeId(statement);
+      boolean restoreWarningThreshold = false;
+      try {
+        restoreWarningThreshold = true;
+        setDataNodeConfiguration(statement, dataNodeId, Double.toString(lowSpaceWarningThreshold));
+
+        try (final IoTDBSyncClient client =
+            new IoTDBSyncClient(
+                new ThriftClientProperty.Builder().build(),
+                dataNode.getIp(),
+                dataNode.getPort(),
+                false,
+                null,
+                null)) {
+          final TSOpenSessionResp openSessionResp =
+              client.openSession(
+                  buildOpenSessionReq(SessionConfig.DEFAULT_USER, SessionConfig.DEFAULT_PASSWORD));
+          Assert.assertEquals(
+              "Failed to open the default session: " + openSessionResp.getStatus(),
+              TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+              openSessionResp.getStatus().getCode());
+
+          try {
+            final TPipeTransferResp handshakeResp =
+                client.pipeTransfer(
+                    buildHandshakeReq(
+                        SessionConfig.DEFAULT_USER, SessionConfig.DEFAULT_PASSWORD, true));
+            Assert.assertEquals(
+                "Handshake failed: " + handshakeResp.getStatus(),
+                TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+                handshakeResp.getStatus().getCode());
+
+            final TPipeTransferResp pieceResponse =
+                client.pipeTransfer(
+                    PipeTransferTsFilePieceReq.toTPipeTransferReq(
+                        tsFile.getName(), 0L, Files.readAllBytes(tsFile.toPath())));
+            Assert.assertEquals(
+                TSStatusCode.SUCCESS_STATUS.getStatusCode(), pieceResponse.getStatus().getCode());
+            Assert.assertEquals(
+                tsFile.length(),
+                PipeTransferFilePieceResp.fromTPipeTransferResp(pieceResponse)
+                    .getEndWritingOffset());
+
+            final TPipeTransferReq sealRequest =
+                PipeTransferTsFileSealWithModReq.toTPipeTransferReq(
+                        tsFile.getName(), tsFile.length(), DATABASE)
+                    .setConversionTaskInfo(UUID.randomUUID().toString(), true);
+            final TPipeTransferResp lowSpaceResponse = client.pipeTransfer(sealRequest);
+            Assert.assertEquals(
+                TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode(),
+                lowSpaceResponse.getStatus().getCode());
+            Assert.assertTrue(StatusUtils.needRetryHelper(lowSpaceResponse.getStatus()));
+            Assert.assertNotNull(
+                "The receiver must retain the TsFile for retry",
+                findFile(receiverBaseDir, tsFile.getName()));
+
+            setDataNodeConfiguration(
+                statement, dataNodeId, Double.toString(originalWarningThreshold));
+            restoreWarningThreshold = false;
+
+            final TPipeTransferResp resumePieceResponse =
+                client.pipeTransfer(
+                    PipeTransferTsFilePieceReq.toTPipeTransferReq(
+                        tsFile.getName(), tsFile.length(), new byte[0]));
+            Assert.assertEquals(
+                TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+                resumePieceResponse.getStatus().getCode());
+            Assert.assertEquals(
+                tsFile.length(),
+                PipeTransferFilePieceResp.fromTPipeTransferResp(resumePieceResponse)
+                    .getEndWritingOffset());
+
+            final TPipeTransferResp retrySealResponse = client.pipeTransfer(sealRequest);
+            Assert.assertEquals(
+                "The same TsFile should be accepted after disk space is restored: "
+                    + retrySealResponse.getStatus(),
+                TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+                retrySealResponse.getStatus().getCode());
+          } finally {
+            client.closeSession(new TSCloseSessionReq(openSessionResp.getSessionId()));
+          }
+        }
+      } finally {
+        if (restoreWarningThreshold) {
+          setDataNodeConfiguration(
+              statement, dataNodeId, Double.toString(originalWarningThreshold));
+        }
+      }
+    }
+
+    waitUntilActiveLoadIsIdle(TimeUnit.SECONDS.toMillis(60));
+    assertCount(LOW_SPACE_RETRY_MEASUREMENT, POINT_COUNT);
   }
 
   @Test
@@ -224,6 +365,10 @@ public class IoTDBPipeReceiverAsyncLoadAuthIT {
               DEVICE,
               LOCALLY_DROPPED_WITH_OPTIONS_MEASUREMENT,
               LOCALLY_DROPPED_WITH_OPTIONS_SCHEMA.getType()));
+      statement.execute(
+          String.format(
+              "create timeseries %s.%s %s",
+              DEVICE, LOW_SPACE_RETRY_MEASUREMENT, LOW_SPACE_RETRY_SCHEMA.getType()));
     }
   }
 
@@ -285,10 +430,14 @@ public class IoTDBPipeReceiverAsyncLoadAuthIT {
   }
 
   private static TSOpenSessionReq buildOpenSessionReq(final String user) {
+    return buildOpenSessionReq(user, PASSWORD);
+  }
+
+  private static TSOpenSessionReq buildOpenSessionReq(final String user, final String password) {
     final TSOpenSessionReq req = new TSOpenSessionReq();
     req.setClient_protocol(TSProtocolVersion.IOTDB_SERVICE_PROTOCOL_V3);
     req.setUsername(user);
-    req.setPassword(PASSWORD);
+    req.setPassword(password);
     req.setZoneId(ZoneId.systemDefault().toString());
     req.putToConfiguration("version", IoTDBConstant.ClientVersion.V_1_0.toString());
     req.putToConfiguration("sql_dialect", "tree");
@@ -297,19 +446,60 @@ public class IoTDBPipeReceiverAsyncLoadAuthIT {
 
   private static TPipeTransferReq buildHandshakeReq(
       final String user, final boolean asyncLoadStrategy) throws IOException {
+    return buildHandshakeReq(user, PASSWORD, asyncLoadStrategy);
+  }
+
+  private static TPipeTransferReq buildHandshakeReq(
+      final String user, final String password, final boolean asyncLoadStrategy)
+      throws IOException {
     final Map<String, String> params = new HashMap<>();
     params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_CLUSTER_ID, SENDER_CLUSTER_ID);
     params.put(
         PipeTransferHandshakeConstant.HANDSHAKE_KEY_TIME_PRECISION,
         CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
     params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_USERNAME, user);
-    params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_PASSWORD, PASSWORD);
+    params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_PASSWORD, password);
     params.put(
         PipeTransferHandshakeConstant.HANDSHAKE_KEY_LOAD_TSFILE_STRATEGY,
         asyncLoadStrategy
             ? PipeSinkConstant.CONNECTOR_LOAD_TSFILE_STRATEGY_ASYNC_VALUE
             : PipeSinkConstant.CONNECTOR_LOAD_TSFILE_STRATEGY_SYNC_VALUE);
     return PipeTransferDataNodeHandshakeV2Req.toTPipeTransferReq(params);
+  }
+
+  private static int getDataNodeId(final Statement statement) throws Exception {
+    try (final ResultSet resultSet = statement.executeQuery("show datanodes")) {
+      Assert.assertTrue("The test requires a running DataNode", resultSet.next());
+      return resultSet.getInt("NodeID");
+    }
+  }
+
+  private static void setDataNodeConfiguration(
+      final Statement statement, final int nodeId, final String value) throws Exception {
+    statement.execute(
+        String.format(
+            "SET CONFIGURATION \"disk_space_warning_threshold\"=\"%s\" ON %s", value, nodeId));
+  }
+
+  private static File findFile(final File root, final String fileName) {
+    if (root == null || !root.exists()) {
+      return null;
+    }
+    if (root.isFile()) {
+      return fileName.equals(root.getName()) ? root : null;
+    }
+
+    final File[] children = root.listFiles();
+    if (children == null) {
+      return null;
+    }
+    for (final File child : children) {
+      final File file = findFile(child, fileName);
+      if (file != null) {
+        return file;
+      }
+    }
+    return null;
   }
 
   private static void assertSealAccepted(

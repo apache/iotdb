@@ -53,7 +53,7 @@ abstract class AbstractGapFillOperator implements ProcessOperator {
 
   // start time(inclusive) of gapfill, already adjust according to the third parameter(origin) of
   // date_bin_gapfill
-  private final long startTime;
+  protected final long startTime;
   // end time(inclusive) of gapfill, already adjust according to the third parameter(origin) of
   // date_bin_gapfill
   private final long endTime;
@@ -139,10 +139,14 @@ abstract class AbstractGapFillOperator implements ProcessOperator {
             CommonOperatorUtils.TIME_COLUMN_TEMPLATE, resultBuilder.getPositionCount()));
   }
 
-  private void resetTimeIterator() {
+  protected void resetTimeIterator() {
     currentTime = startTime;
     timeIteratorExhausted = false;
+    resetTimeState();
   }
+
+  // subclasses that keep an unadjusted wall clock cursor reset it here as well
+  void resetTimeState() {}
 
   private void advanceTimeIterator() {
     long previousTime = currentTime;
