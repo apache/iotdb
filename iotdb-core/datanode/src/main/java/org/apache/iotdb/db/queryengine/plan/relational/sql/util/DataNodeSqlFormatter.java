@@ -64,11 +64,13 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.SetColumnProperti
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.SetProperties;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.SetTableComment;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowClusterId;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateContinuousQuery;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateDatabase;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateFunction;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipe;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipePlugin;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTopic;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTrigger;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentDatabase;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentSqlDialect;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentTimestamp;
@@ -186,6 +188,20 @@ public final class DataNodeSqlFormatter extends CommonQuerySqlFormatter
     builder
         .append("SHOW CREATE FUNCTION ")
         .append(ShowCreateTableTask.getIdentifier(node.getFunctionName()));
+    return null;
+  }
+
+  @Override
+  public Void visitShowCreateTrigger(ShowCreateTrigger node, Integer indent) {
+    builder
+        .append("SHOW CREATE TRIGGER ")
+        .append(ShowCreateTableTask.getIdentifier(node.getTriggerName()));
+    return null;
+  }
+
+  @Override
+  public Void visitShowCreateContinuousQuery(ShowCreateContinuousQuery node, Integer indent) {
+    builder.append("SHOW CREATE CQ ").append(ShowCreateTableTask.getIdentifier(node.getCqId()));
     return null;
   }
 
