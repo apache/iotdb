@@ -22,6 +22,7 @@ package org.apache.iotdb.commons.subscription.meta.topic;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.rpc.subscription.config.TopicConfig;
+import org.apache.iotdb.rpc.subscription.config.TopicProperty;
 
 import org.apache.tsfile.utils.PublicBAOS;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
@@ -143,18 +144,19 @@ public class TopicMeta {
     topicMeta.creationTime = ReadWriteIOUtils.readLong(inputStream);
 
     int size = ReadWriteIOUtils.readInt(inputStream);
+    final Map<String, String> topicAttributes = new HashMap<>();
     for (int i = 0; i < size; i++) {
       final String key = ReadWriteIOUtils.readString(inputStream);
       final String value = ReadWriteIOUtils.readString(inputStream);
-      topicMeta.config.getAttribute().put(key, value);
+      topicAttributes.put(key, value);
     }
+    topicMeta.config =
+        new TopicConfig(TopicProperty.normalizeAttributesForDeserialization(topicAttributes));
 
     size = ReadWriteIOUtils.readInt(inputStream);
     for (int i = 0; i < size; i++) {
       topicMeta.subscribedConsumerGroupIds.add(ReadWriteIOUtils.readString(inputStream));
     }
-
-    topicMeta.config = new TopicConfig(topicMeta.config.getAttribute());
     return topicMeta;
   }
 
@@ -165,18 +167,19 @@ public class TopicMeta {
     topicMeta.creationTime = ReadWriteIOUtils.readLong(byteBuffer);
 
     int size = ReadWriteIOUtils.readInt(byteBuffer);
+    final Map<String, String> topicAttributes = new HashMap<>();
     for (int i = 0; i < size; i++) {
       final String key = ReadWriteIOUtils.readString(byteBuffer);
       final String value = ReadWriteIOUtils.readString(byteBuffer);
-      topicMeta.config.getAttribute().put(key, value);
+      topicAttributes.put(key, value);
     }
+    topicMeta.config =
+        new TopicConfig(TopicProperty.normalizeAttributesForDeserialization(topicAttributes));
 
     size = ReadWriteIOUtils.readInt(byteBuffer);
     for (int i = 0; i < size; i++) {
       topicMeta.subscribedConsumerGroupIds.add(ReadWriteIOUtils.readString(byteBuffer));
     }
-
-    topicMeta.config = new TopicConfig(topicMeta.config.getAttribute());
     return topicMeta;
   }
 

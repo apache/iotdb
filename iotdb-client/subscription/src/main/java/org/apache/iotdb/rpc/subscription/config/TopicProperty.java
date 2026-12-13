@@ -73,6 +73,34 @@ public enum TopicProperty {
     return normalizedAttributes;
   }
 
+  public static Map<String, String> normalizeAttributesForDeserialization(
+      final Map<String, String> attributes) {
+    final Map<String, String> normalizedAttributes = new HashMap<>();
+    final Map<String, String> selectedSourceKeys = new HashMap<>();
+    if (attributes == null) {
+      return normalizedAttributes;
+    }
+    attributes.forEach(
+        (key, value) -> {
+          final TopicProperty property = fromKey(key);
+          if (property == null) {
+            normalizedAttributes.put(key, value);
+            return;
+          }
+
+          final String selectedSourceKey = selectedSourceKeys.get(property.key);
+          final boolean isCanonicalKey = property.key.equals(key);
+          final boolean hasSelectedCanonicalKey = property.key.equals(selectedSourceKey);
+          if (selectedSourceKey == null
+              || isCanonicalKey
+              || (!hasSelectedCanonicalKey && key.compareTo(selectedSourceKey) < 0)) {
+            selectedSourceKeys.put(property.key, key);
+            normalizedAttributes.put(property.key, trim(value));
+          }
+        });
+    return normalizedAttributes;
+  }
+
   public static void replaceNowTimeValues(
       final Map<String, String> attributes, final String currentTime) {
     attributes.replaceAll(

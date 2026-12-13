@@ -62,14 +62,40 @@ public class TopicMetaTest {
         "Root.SG.**", fromByteBuffer.getConfig().getAttribute().get(TopicConstant.PATH_KEY));
   }
 
+  @Test
+  public void testCanonicalAttributeWinsOnLegacyDeserialization() throws IOException {
+    final byte[] canonicalAttributeLast =
+        serializeLegacyTopicMeta(" PATH ", "root.alias.**", "path", "root.canonical.**");
+    final byte[] canonicalAttributeFirst =
+        serializeLegacyTopicMeta("path", "root.canonical.**", " PATH ", "root.alias.**");
+
+    for (final byte[] serialized : new byte[][] {canonicalAttributeLast, canonicalAttributeFirst}) {
+      final TopicMeta fromInputStream = TopicMeta.deserialize(new ByteArrayInputStream(serialized));
+      final TopicMeta fromByteBuffer = TopicMeta.deserialize(ByteBuffer.wrap(serialized));
+
+      Assert.assertEquals(
+          "root.canonical.**",
+          fromInputStream.getConfig().getAttribute().get(TopicConstant.PATH_KEY));
+      Assert.assertEquals(
+          "root.canonical.**",
+          fromByteBuffer.getConfig().getAttribute().get(TopicConstant.PATH_KEY));
+    }
+  }
+
   private byte[] serializeLegacyTopicMeta() throws IOException {
+    return serializeLegacyTopicMeta(" PATH ", " Root.SG.** ");
+  }
+
+  private byte[] serializeLegacyTopicMeta(final String... keyValuePairs) throws IOException {
     final ByteArrayOutputStream output = new ByteArrayOutputStream();
     final DataOutputStream dataOutput = new DataOutputStream(output);
     ReadWriteIOUtils.write("topic", dataOutput);
     ReadWriteIOUtils.write(1L, dataOutput);
-    ReadWriteIOUtils.write(1, dataOutput);
-    ReadWriteIOUtils.write(" PATH ", dataOutput);
-    ReadWriteIOUtils.write(" Root.SG.** ", dataOutput);
+    ReadWriteIOUtils.write(keyValuePairs.length / 2, dataOutput);
+    for (int i = 0; i < keyValuePairs.length; i += 2) {
+      ReadWriteIOUtils.write(keyValuePairs[i], dataOutput);
+      ReadWriteIOUtils.write(keyValuePairs[i + 1], dataOutput);
+    }
     ReadWriteIOUtils.write(0, dataOutput);
     return output.toByteArray();
   }
