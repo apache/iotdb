@@ -55,6 +55,7 @@ import org.junit.Test;
 import org.mockito.Mockito;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.net.SocketException;
 import java.util.ArrayList;
 import java.util.List;
@@ -64,6 +65,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -198,6 +200,59 @@ public class PipeSinkSubtaskTest {
         transferThread.join(30_000);
       }
       Assert.assertTrue(connectorsClosed.await(30, TimeUnit.SECONDS));
+    }
+  }
+
+  @Test
+  public void testCloseRacingWithOperationLockReleaseStillClosesConnector() throws Exception {
+    final CountDownLatch unlockStarted = new CountDownLatch(1);
+    final CountDownLatch continueUnlock = new CountDownLatch(1);
+    final CountDownLatch connectorClosed = new CountDownLatch(1);
+    final BlockingUnlockReentrantLock operationLock =
+        new BlockingUnlockReentrantLock(unlockStarted, continueUnlock);
+    final IoTDBSink connector = mock(IoTDBSink.class);
+    doAnswer(
+            invocation -> {
+              connectorClosed.countDown();
+              return null;
+            })
+        .when(connector)
+        .close();
+
+    final PipeSinkSubtask subtask =
+        new PipeSinkSubtask(
+            null,
+            "PipeSinkSubtaskCloseRaceTest" + System.nanoTime(),
+            System.nanoTime(),
+            "data_test",
+            "data_test",
+            0,
+            mock(UnboundedBlockingPendingQueue.class),
+            connector,
+            false);
+    final Field operationLockField =
+        PipeSinkSubtask.class.getDeclaredField("outputPipeSinkOperationLock");
+    operationLockField.setAccessible(true);
+    operationLockField.set(subtask, operationLock);
+
+    final FutureTask<Boolean> handshakeTask = new FutureTask<>(subtask::handshakeOutputPipeSink);
+    final Thread handshakeThread = new Thread(handshakeTask);
+    handshakeThread.setDaemon(true);
+
+    try {
+      handshakeThread.start();
+      Assert.assertTrue(unlockStarted.await(30, TimeUnit.SECONDS));
+
+      subtask.close();
+      Assert.assertEquals(1L, connectorClosed.getCount());
+
+      continueUnlock.countDown();
+      Assert.assertTrue(handshakeTask.get(30, TimeUnit.SECONDS));
+      Assert.assertTrue(connectorClosed.await(30, TimeUnit.SECONDS));
+    } finally {
+      continueUnlock.countDown();
+      subtask.close();
+      handshakeThread.join(30_000);
     }
   }
 
@@ -1200,6 +1255,28 @@ public class PipeSinkSubtaskTest {
     protected void reportResourceFailure(
         final EnrichedEvent event, final PipeResourceFailureType failureType) {
       reportedResourceFailureType = failureType;
+    }
+  }
+
+  private static class BlockingUnlockReentrantLock extends ReentrantLock {
+
+    private final CountDownLatch unlockStarted;
+    private final CountDownLatch continueUnlock;
+    private final AtomicBoolean blockNextUnlock = new AtomicBoolean(true);
+
+    private BlockingUnlockReentrantLock(
+        final CountDownLatch unlockStarted, final CountDownLatch continueUnlock) {
+      this.unlockStarted = unlockStarted;
+      this.continueUnlock = continueUnlock;
+    }
+
+    @Override
+    public void unlock() {
+      if (blockNextUnlock.compareAndSet(true, false)) {
+        unlockStarted.countDown();
+        Uninterruptibles.awaitUninterruptibly(continueUnlock);
+      }
+      super.unlock();
     }
   }
 

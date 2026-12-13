@@ -465,23 +465,43 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
   }
 
   private void unlockOutputPipeSinkOperationLock() {
-    if (isClosed.get()
-        && !outputPipeSinkCloseStarted.get()
-        && !outputPipeSinkCloseScheduled.get()) {
-      if (isExternalSink) {
-        scheduleExternalOutputPipeSinkClose();
-      } else {
-        try {
-          closeOutputPipeSinkAndReleaseLastEvent();
-        } catch (final Exception e) {
-          logOutputPipeSinkCloseFailure(e);
-        }
-      }
+    if (closeOutputPipeSinkIfNeededUnderLock()) {
       return;
     }
 
     outputPipeSinkOperationLock.unlock();
+    if (outputPipeSinkOperationLock.isHeldByCurrentThread()) {
+      if (!isClosed.get()) {
+        schedulePendingReceiverRuntimeSessionDisposals();
+      }
+      return;
+    }
+    if (isClosed.get()) {
+      if (outputPipeSinkOperationLock.tryLock()) {
+        if (!closeOutputPipeSinkIfNeededUnderLock()) {
+          outputPipeSinkOperationLock.unlock();
+        }
+      }
+      return;
+    }
     schedulePendingReceiverRuntimeSessionDisposals();
+  }
+
+  private boolean closeOutputPipeSinkIfNeededUnderLock() {
+    if (!isClosed.get() || outputPipeSinkCloseStarted.get() || outputPipeSinkCloseScheduled.get()) {
+      return false;
+    }
+
+    if (isExternalSink) {
+      scheduleExternalOutputPipeSinkClose();
+    } else {
+      try {
+        closeOutputPipeSinkAndReleaseLastEvent();
+      } catch (final Exception e) {
+        logOutputPipeSinkCloseFailure(e);
+      }
+    }
+    return true;
   }
 
   private void discardPendingEventsOfPipeUnderLock() {
@@ -757,7 +777,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
     try {
       discardPendingEventsOfPipeUnderLock();
     } finally {
-      outputPipeSinkOperationLock.unlock();
+      unlockOutputPipeSinkOperationLock();
     }
   }
 
