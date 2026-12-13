@@ -122,9 +122,23 @@ public class TElasticFramedTransport extends TTransport {
 
   @Override
   public synchronized void open() throws TTransportException {
-    underlying.open();
-    if (serverBufferPool != null) {
-      serverBufferPool.register(this);
+    final boolean wasOpen = underlying.isOpen();
+    try {
+      underlying.open();
+      if (serverBufferPool != null) {
+        serverBufferPool.register(this);
+      }
+    } catch (TTransportException | RuntimeException | Error failure) {
+      if (!wasOpen) {
+        try {
+          close();
+        } catch (RuntimeException | Error closeFailure) {
+          if (closeFailure != failure) {
+            failure.addSuppressed(closeFailure);
+          }
+        }
+      }
+      throw failure;
     }
   }
 

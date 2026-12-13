@@ -36,6 +36,9 @@ public final class DataNodeQueryMessages {
       "Failed to convert TsFile %s to tablets. Status: %s";
   public static final String EXCEPTION_FAILED_TO_CONVERT_TSFILE_ARG_TO_TABLETS_ARG_96358FDD =
       "Failed to convert TsFile %s to tablets: %s";
+  public static final String
+      EXCEPTION_LOAD_POINT_COUNT_MISMATCH_FOR_DEVICE_ARG_MEASUREMENT_ARG_EXPECTED_ARG_ACTUAL_ARG_F6331FAB =
+          "Load point count mismatch for device %s, measurement %s: expected %d, actual %d";
   public static final String MESSAGE_TABLET_CONVERSION_RETURNED_NO_STATUS_88BAB5D3 =
       "Tablet conversion returned no status";
   public static final String
