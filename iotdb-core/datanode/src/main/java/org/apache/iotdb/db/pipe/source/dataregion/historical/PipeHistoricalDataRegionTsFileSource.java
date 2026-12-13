@@ -986,13 +986,53 @@ public class PipeHistoricalDataRegionTsFileSource implements PipeHistoricalDataR
         return supplyProgressReportEvent(resource.getMaxProgressIndex());
       }
 
-      final Event event = supplyTsFileEvent(resource);
+      if (skipUnavailableTsFileResourceIfNecessary(resource)) {
+        pollPendingResource(wasPendingTsFileInsertionCandidate);
+        if (shouldUseHistoricalTsFileQueryPriorityOrder()) {
+          if (shouldReportHistoricalProgressAfterResource(resource)) {
+            return supplyHistoricalProgressReportEvent(
+                getHistoricalProgressIndexAfterResource(resource));
+          }
+          continue;
+        }
+        return supplyProgressReportEvent(resource.getMaxProgressIndex());
+      }
+
+      final Event event;
+      try {
+        event = supplyTsFileEvent(resource);
+      } catch (final PipeException e) {
+        if (!skipUnavailableTsFileResourceIfNecessary(resource)) {
+          throw e;
+        }
+        pollPendingResource(wasPendingTsFileInsertionCandidate);
+        if (shouldUseHistoricalTsFileQueryPriorityOrder()) {
+          if (shouldReportHistoricalProgressAfterResource(resource)) {
+            return supplyHistoricalProgressReportEvent(
+                getHistoricalProgressIndexAfterResource(resource));
+          }
+          continue;
+        }
+        return supplyProgressReportEvent(resource.getMaxProgressIndex());
+      }
       pollPendingResource(wasPendingTsFileInsertionCandidate);
       if (Objects.nonNull(event) && shouldReportHistoricalProgressAfterResource(resource)) {
         pendingHistoricalProgressIndexToReport = getHistoricalProgressIndexAfterResource(resource);
       }
       return event;
     }
+  }
+
+  private boolean skipUnavailableTsFileResourceIfNecessary(final TsFileResource resource) {
+    if (!filteredTsFileResources.contains(resource)
+        || resourcesWithPinnedTsFile.contains(resource)
+        || (!resource.isDeleted() && resource.getTsFile().exists())) {
+      return false;
+    }
+
+    filteredTsFileResources.remove(resource);
+    PipeTerminateEvent.markHistoricalTsFileSkipped(pipeName, creationTime, dataRegionId);
+    return true;
   }
 
   private boolean shouldReportHistoricalProgressAfterResource(final TsFileResource resource) {

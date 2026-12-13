@@ -117,6 +117,7 @@ public class PipeHistoricalDataRegionTsFileSourceTest {
       resource.getModFile().write(new Deletion(new PartialPath("root.db.d0.s1"), 0, 0, 1));
       resource.getModFile().close();
       Assert.assertTrue(manager.pinTsFileResource(resource, true, resourcePipeName));
+      ((Set<TsFileResource>) getPrivateField(source, "resourcesWithPinnedTsFile")).add(resource);
       ((Set<TsFileResource>) getPrivateField(source, "resourcesWithPinnedModFile")).add(resource);
       ((Set<TsFileResource>) getPrivateField(source, "filteredTsFileResources")).add(resource);
       setPrivateField(source, "pendingQueue", new ArrayDeque<>(Collections.singleton(resource)));
@@ -422,6 +423,98 @@ public class PipeHistoricalDataRegionTsFileSourceTest {
     } finally {
       if (event != null) {
         event.clearReferenceCount(PipeHistoricalDataRegionTsFileSource.class.getName());
+      }
+      source.close();
+      PipeDataNodeResourceManager.tsfile().cleanPipeTsFileDir(resourcePipeName);
+      FileUtils.deleteFileOrDirectory(tempDir);
+    }
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  public void testHistoricalSupplySkipsDeletedAndMissingUnpinnedTsFiles() throws Exception {
+    final File tempDir = Files.createTempDirectory("pipeHistoricalDeletedUnpinnedFiles").toFile();
+    final File dataDir = new File(tempDir, "sequence/root.db/0/0");
+    Assert.assertTrue(dataDir.mkdirs());
+    final PipeHistoricalDataRegionTsFileSource source = new PipeHistoricalDataRegionTsFileSource();
+    final String pipeName = "historical_deleted_unpinned_files";
+    final long creationTime = 1L;
+    final String resourcePipeName =
+        PipeTsFileResourceManager.getPipeTsFileResourcePipeName(pipeName, creationTime);
+    final AtomicBoolean failPathResolution = new AtomicBoolean(true);
+    ProgressReportEvent deletedProgressEvent = null;
+    ProgressReportEvent missingProgressEvent = null;
+    try {
+      final File deletedTsFile = new File(dataDir, "1-1-0-0.tsfile");
+      final File missingTsFile = new File(dataDir, "2-1-0-0.tsfile");
+      Assert.assertTrue(deletedTsFile.createNewFile());
+      Assert.assertTrue(missingTsFile.createNewFile());
+      final TsFileResource deletedResource =
+          new TsFileResource(
+              new CanonicalPathFailingFile(deletedTsFile.getPath(), failPathResolution));
+      final TsFileResource missingResource =
+          new TsFileResource(
+              new CanonicalPathFailingFile(missingTsFile.getPath(), failPathResolution));
+      deletedResource.setStatusForTest(TsFileResourceStatus.UNCLOSED);
+      deletedResource.updateProgressIndex(new SimpleProgressIndex(0, 1));
+      missingResource.setStatusForTest(TsFileResourceStatus.UNCLOSED);
+      missingResource.updateProgressIndex(new SimpleProgressIndex(0, 2));
+
+      setPrivateField(source, "isHistoricalSourceEnabled", true);
+      setPrivateField(source, "shouldExtractInsertion", true);
+      setPrivateField(source, "isDbNameCoveredByPattern", true);
+      setPrivateField(source, "pipeName", pipeName);
+      setPrivateField(source, "creationTime", creationTime);
+      setPrivateField(source, "dataRegionId", 1);
+      setPrivateField(source, "pipeTaskMeta", new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1));
+      setPrivateField(source, "pipeNameWithCreationTime", resourcePipeName);
+      setPrivateField(source, "startIndex", MinimumProgressIndex.INSTANCE);
+      setPrivateField(source, "hasBeenStarted", true);
+      setPrivateField(source, "shouldOrderHistoricalTsFileByQueryPriority", false);
+
+      final Method extractTsFiles =
+          PipeHistoricalDataRegionTsFileSource.class.getDeclaredMethod(
+              "extractTsFiles", List.class, List.class, long.class);
+      extractTsFiles.setAccessible(true);
+      extractTsFiles.invoke(
+          source,
+          Arrays.asList(deletedResource, missingResource),
+          Collections.emptyList(),
+          System.currentTimeMillis());
+
+      final Set<TsFileResource> filteredResources =
+          (Set<TsFileResource>) getPrivateField(source, "filteredTsFileResources");
+      Assert.assertEquals(2, source.getPendingQueueSize());
+      Assert.assertTrue(filteredResources.contains(deletedResource));
+      Assert.assertTrue(filteredResources.contains(missingResource));
+
+      failPathResolution.set(false);
+      deletedResource.setStatusForTest(TsFileResourceStatus.NORMAL);
+      missingResource.setStatusForTest(TsFileResourceStatus.NORMAL);
+      Assert.assertTrue(deletedResource.remove());
+      Files.delete(missingResource.getTsFile().toPath());
+      Assert.assertTrue(deletedResource.isDeleted());
+      Assert.assertFalse(missingResource.isDeleted());
+
+      deletedProgressEvent = (ProgressReportEvent) source.supply();
+      Assert.assertTrue(deletedProgressEvent instanceof ProgressReportEvent);
+      Assert.assertEquals(1, source.getPendingQueueSize());
+      Assert.assertFalse(filteredResources.contains(deletedResource));
+      Assert.assertTrue(filteredResources.contains(missingResource));
+
+      missingProgressEvent = (ProgressReportEvent) source.supply();
+      Assert.assertTrue(missingProgressEvent instanceof ProgressReportEvent);
+      Assert.assertEquals(0, source.getPendingQueueSize());
+      Assert.assertFalse(filteredResources.contains(missingResource));
+    } finally {
+      failPathResolution.set(false);
+      if (deletedProgressEvent != null) {
+        deletedProgressEvent.clearReferenceCount(
+            PipeHistoricalDataRegionTsFileSource.class.getName());
+      }
+      if (missingProgressEvent != null) {
+        missingProgressEvent.clearReferenceCount(
+            PipeHistoricalDataRegionTsFileSource.class.getName());
       }
       source.close();
       PipeDataNodeResourceManager.tsfile().cleanPipeTsFileDir(resourcePipeName);
