@@ -21,6 +21,7 @@ package org.apache.iotdb.db.utils.datastructure;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.utils.TestOnly;
+import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.queryengine.execution.fragment.QueryContext;
 import org.apache.iotdb.db.queryengine.plan.statement.component.Ordering;
@@ -151,10 +152,13 @@ public abstract class TVList implements WALEntryValue {
 
   private final TVList outer = this;
 
-  protected static int defaultArrayNum = 0;
-  protected static volatile long defaultArrayNumLastUpdatedTimeMs = 0;
-
   protected TSDataType dataType;
+
+  /** Flushed memtables required before the recent mean is trusted for pre-allocation. */
+  static final int MIN_PREALLOCATION_SAMPLES = 100;
+
+  /** Hard upper bound for the pre-allocation hint, so a dense region cannot exhaust the heap. */
+  static final int MAX_PREALLOCATED_BLOCKS = 4096;
 
   protected TVList() {
     timestamps = new ArrayList<>(getDefaultArrayNum());
@@ -1213,12 +1217,51 @@ public abstract class TVList implements WALEntryValue {
     }
   }
 
+  /** See {@link #getDefaultArrayNum(String)}. */
   protected static int getDefaultArrayNum() {
-    if (System.currentTimeMillis() - defaultArrayNumLastUpdatedTimeMs > 10_000) {
-      defaultArrayNumLastUpdatedTimeMs = System.currentTimeMillis();
-      defaultArrayNum =
-          ((int) WritingMetrics.getInstance().getGlobalAvgSeriesPointNum() / ARRAY_SIZE);
+    return getDefaultArrayNum(null);
+  }
+
+  /**
+   * Initial block capacity for a column, or {@code 0} to grow on demand. The region's decaying mean
+   * is used after {@link #MIN_PREALLOCATION_SAMPLES} flushes; the switch is read on every call.
+   *
+   * @param dataRegionId the region, or {@code null} for the node-wide mean
+   */
+  public static int getDefaultArrayNum(String dataRegionId) {
+    if (!IoTDBDescriptor.getInstance().getConfig().isEnableTVListBlockPreallocation()) {
+      return 0;
     }
-    return defaultArrayNum;
+    WritingMetrics metrics = WritingMetrics.getInstance();
+    if (metrics.getFlushedMemTableCount() < MIN_PREALLOCATION_SAMPLES) {
+      return 0;
+    }
+    int regionKey = parseDataRegionId(dataRegionId);
+    double recentPoints =
+        regionKey < 0
+            ? metrics.getRecentAvgSeriesPointNum()
+            : metrics.getRecentAvgSeriesPointNum(regionKey);
+    if (recentPoints <= 0.0d) {
+      return 0;
+    }
+    long estimatedBlocks = (long) Math.ceil(recentPoints / ARRAY_SIZE);
+    return capPreallocatedBlocks(estimatedBlocks);
+  }
+
+  /** Clamps and narrows the block estimate; also guards the cast against a huge EWMA. */
+  static int capPreallocatedBlocks(long estimatedBlocks) {
+    long blocks = Math.max(1L, estimatedBlocks);
+    return (int) Math.min(MAX_PREALLOCATED_BLOCKS, blocks);
+  }
+
+  private static int parseDataRegionId(String dataRegionId) {
+    if (dataRegionId == null) {
+      return -1;
+    }
+    try {
+      return Integer.parseInt(dataRegionId.trim());
+    } catch (NumberFormatException e) {
+      return -1;
+    }
   }
 }

@@ -22,12 +22,14 @@ package org.apache.iotdb.tool.schema;
 import org.apache.iotdb.rpc.IoTDBConnectionException;
 import org.apache.iotdb.rpc.StatementExecutionException;
 
+import java.io.IOException;
+
 public abstract class AbstractExportSchema extends AbstractSchemaTool {
 
   public abstract void init()
       throws InterruptedException, IoTDBConnectionException, StatementExecutionException;
 
-  protected abstract void exportSchemaToSqlFile();
+  protected abstract void exportSchemaToSqlFile() throws IOException;
 
   protected abstract void exportSchemaToCsvFile(String pathPattern, int index);
 }

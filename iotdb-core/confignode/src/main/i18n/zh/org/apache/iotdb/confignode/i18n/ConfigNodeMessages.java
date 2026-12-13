@@ -497,7 +497,9 @@ public final class ConfigNodeMessages {
   public static final String UNKNOWN_HOST_WHEN_CHECKING_SEED_CONFIGNODE_IP =
       "检查 seed configNode IP {} 时遇到未知主机";
   public static final String UNKNOWN_LEADER_DISTRIBUTION_POLICY =
-      "未知 leader_distribution_policy：%s，请设置为 \"GREEDY\"、\"CFS\" 或 \"HASH\"";
+      "未知 leader_distribution_policy：%s。支持的策略为 GREEDY、CFS、HASH 和 DB_FIXED_ORDER。";
+  public static final String EXCEPTION_DB_FIXED_ORDER_REQUIRES_REGION_GROUP_ALLOCATE_POLICY_DB_FIXED_ORDER_LEADER_DISTRIBUTION_POLICY_DB_FIXED_ORDER_AND_ROUTE_PRIORITY_POLICY_LEADER_EA87C6A2 =
+      "使用 DB_FIXED_ORDER 时，必须同时设置 region_group_allocate_policy=DB_FIXED_ORDER、leader_distribution_policy=DB_FIXED_ORDER 和 route_priority_policy=LEADER";
   public static final String UNKNOWN_PHYSICALPLAN_CONFIGPHYSICALPLANTYPE =
       "未知的 PhysicalPlan configPhysicalPlanType: ";
   public static final String UNKNOWN_READ_CONSISTENCY_LEVEL_PLEASE_SET_TO =

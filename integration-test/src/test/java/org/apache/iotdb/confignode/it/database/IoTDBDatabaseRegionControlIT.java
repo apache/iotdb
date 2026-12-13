@@ -122,6 +122,33 @@ public class IoTDBDatabaseRegionControlIT {
   }
 
   @Test
+  public void testShowCreateDatabaseWithCustomRegionGroupLimits() throws SQLException {
+    final String database = "root.show_create_custom_regions";
+    try (final Connection connection = EnvFactory.getEnv().getConnection();
+        final Statement statement = connection.createStatement()) {
+      statement.execute(
+          "CREATE DATABASE "
+              + database
+              + " WITH MAX_SCHEMA_REGION_GROUP_NUM=2, MAX_DATA_REGION_GROUP_NUM=3");
+      try (final ResultSet resultSet = statement.executeQuery("SHOW CREATE DATABASE " + database)) {
+        Assert.assertTrue(resultSet.next());
+        final String createSql = resultSet.getString("Create Database");
+        Assert.assertTrue(createSql, createSql.contains("MAX_SCHEMA_REGION_GROUP_NUM=2"));
+        Assert.assertTrue(createSql, createSql.contains("MAX_DATA_REGION_GROUP_NUM=3"));
+        Assert.assertFalse(resultSet.next());
+        statement.execute("DELETE DATABASE " + database);
+        statement.execute(createSql);
+      } finally {
+        try {
+          statement.execute("DELETE DATABASE " + database);
+        } catch (final SQLException ignored) {
+          // The database may already have been dropped before replay.
+        }
+      }
+    }
+  }
+
+  @Test
   public void testRegionGroupNumControlThroughCreation()
       throws SQLException, ClientManagerException, IOException, InterruptedException, TException {
     try (final Connection connection = EnvFactory.getEnv().getConnection();

@@ -640,19 +640,22 @@ public class IoTDBReadTsFileTableFunctionIT {
       statement.execute("FLUSH");
     }
 
-    // 2. Find a generated TsFile in this database's data directory
-    File databaseSequenceDir =
-        new File(
-            EnvFactory.getEnv().getDataNodeWrapper(0).getDataNodeDir()
-                + File.separator
-                + "data"
-                + File.separator
-                + "sequence"
-                + File.separator
-                + CORRUPTED_DATABASE_NAME);
-    File tsFile = findTsFileRecursively(databaseSequenceDir);
+    // 2. Find a generated TsFile in this database's data directory on any DataNode
+    List<File> databaseSequenceDirs = new ArrayList<>();
+    File tsFile = null;
+    for (DataNodeWrapper dataNodeWrapper : EnvFactory.getEnv().getDataNodeWrapperList()) {
+      File databaseSequenceDir =
+          new File(
+              dataNodeWrapper.getDataNodeDir(),
+              "data" + File.separator + "sequence" + File.separator + CORRUPTED_DATABASE_NAME);
+      databaseSequenceDirs.add(databaseSequenceDir);
+      tsFile = findTsFileRecursively(databaseSequenceDir);
+      if (tsFile != null) {
+        break;
+      }
+    }
     if (tsFile == null) {
-      fail("Could not find TsFile in data directory: " + databaseSequenceDir.getAbsolutePath());
+      fail("Could not find TsFile in any DataNode data directory: " + databaseSequenceDirs);
     }
 
     // 3. Corrupt the data section of the TsFile

@@ -142,6 +142,11 @@ public class LongLiteral extends Literal {
   }
 
   @Override
+  public String getLiteralTypeName() {
+    return parsedValue >= Integer.MIN_VALUE && parsedValue <= Integer.MAX_VALUE ? "INT32" : "INT64";
+  }
+
+  @Override
   public long ramBytesUsed() {
     return INSTANCE_SIZE
         + AstMemoryEstimationHelper.getEstimatedSizeOfNodeLocation(getLocationInternal())

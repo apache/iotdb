@@ -106,6 +106,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.metadata.Metadata;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.OperatorNotFoundException;
 import org.apache.iotdb.db.queryengine.plan.relational.security.AccessControl;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.StackableAstVisitor;
+import org.apache.iotdb.db.queryengine.plan.relational.type.TypeCoercionUtils;
 
 import org.apache.ratis.thirdparty.com.google.common.collect.HashMultimap;
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
@@ -787,6 +788,9 @@ public class ExpressionAnalyzer {
     @Override
     public Type visitNullIfExpression(
         NullIfExpression node, StackableAstVisitorContext<Context> context) {
+      // NULLIF itself has no execution operator yet, so it is rejected in the execution layer
+      // (701: NULLIF is not supported yet). Only the argument types are checked here, so that
+      // queries whose NULLIF never gets evaluated (e.g. pruned by the optimizer) keep working.
       Type firstType = process(node.getFirst(), context);
       Type secondType = process(node.getSecond(), context);
 
@@ -2388,6 +2392,11 @@ public class ExpressionAnalyzer {
 
       for (Type type : types) {
         if (superType == UNKNOWN) {
+          superType = type;
+        } else if (TypeCoercionUtils.canCoerceTo(type, superType)) {
+          // The type is coercible to the common type, keep the common type.
+        } else if (TypeCoercionUtils.canCoerceTo(superType, type)) {
+          // The type is wider (e.g. INT32 widen to INT64), take it as the common type.
           superType = type;
         } else {
           if (!isTwoTypeComparable(Arrays.asList(superType, type))) {

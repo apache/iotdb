@@ -20,6 +20,7 @@
 package org.apache.iotdb.commons.queryengine.plan.relational.function.tvf.match.model;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import static org.apache.iotdb.commons.queryengine.plan.relational.function.tvf.match.MatchConfig.SHAPE_TOLERANCE;
@@ -28,43 +29,40 @@ public class MatchState {
   private double matchValue = 0.0;
   private boolean isFinish = false;
 
-  private final List<Section> dataSectionList = new ArrayList<>();
+  // Lazily allocated only when a candidate reaches the final pattern section and is scored.
+  private List<Section> dataSectionList = null;
 
-  private Section patternSectionNow;
+  private int patternIndex = 0;
 
-  private int startSectionId = -1;
+  private final int startSectionId;
 
-  private int shapeNotMatch = 0;
+  private int shapeNotMatch;
 
-  private double dataMaxHeight = 0.0;
-  private double dataMinHeight = Double.MAX_VALUE;
-  private double dataMaxWidth = 0.0;
-  private double dataMinWidth = Double.MAX_VALUE;
-
-  private double patternMaxHeight = 0.0;
-  private double patternMinHeight = Double.MAX_VALUE;
-  private double patternMaxWidth = 0.0;
-  private double patternMinWidth = Double.MAX_VALUE;
+  private double dataMaxHeight;
+  private double dataMinHeight;
+  private double dataMaxWidth;
+  private double dataMinWidth;
 
   // this is the Gx and Gy in the paper
-  private double globalWidthRadio = 0.0;
-  private double globalHeightRadio = 0.0;
+  private double globalWidthRatio = 0.0;
+  private double globalHeightRatio = 0.0;
 
-  public MatchState(Section patternSectionNow) {
-    this.patternSectionNow = patternSectionNow;
-    updatePatternBounds(patternSectionNow);
+  /** Creates a MatchState already initialized with its first matched data section (index 0). */
+  public MatchState(Section firstDataSection, int initialShapeNotMatch) {
+    this.startSectionId = firstDataSection.getId();
+    this.shapeNotMatch = initialShapeNotMatch;
+    this.dataMaxHeight = firstDataSection.getMaxHeight();
+    this.dataMinHeight = firstDataSection.getMinHeight();
+    this.dataMaxWidth = firstDataSection.getMaxWidth();
+    this.dataMinWidth = firstDataSection.getMinWidth();
   }
 
   public List<Section> getDataSectionList() {
-    return dataSectionList;
+    return dataSectionList == null ? Collections.emptyList() : dataSectionList;
   }
 
-  public Section getPatternSectionNow() {
-    return patternSectionNow;
-  }
-
-  public void setPatternSectionNow(Section patternSectionNow) {
-    this.patternSectionNow = patternSectionNow;
+  public int getPatternIndex() {
+    return patternIndex;
   }
 
   public boolean isFinish() {
@@ -79,27 +77,20 @@ public class MatchState {
     return startSectionId;
   }
 
-  public void nextPatternSection() {
-    this.patternSectionNow = patternSectionNow.getNextSectionList().get(0);
-    updatePatternBounds(patternSectionNow);
+  public void advancePatternIndex() {
+    this.patternIndex++;
   }
 
-  // use in constant automaton, because no need to record the path
-  public boolean checkSign(Section section) {
-    if (section.getSign() == patternSectionNow.getSign()) {
-      if (startSectionId == -1) {
-        startSectionId = section.getId();
-      }
-      updateDataBounds(section);
+  // Used in constant automaton, where no path history needs to be recorded until scoring.
+  public boolean checkSign(Section dataSection, Section expectedPatternSection) {
+    if (dataSection.getSign() == expectedPatternSection.getSign()) {
+      updateDataBounds(dataSection);
       return true;
     }
 
     shapeNotMatch++;
     if (shapeNotMatch <= SHAPE_TOLERANCE) {
-      if (startSectionId == -1) {
-        startSectionId = section.getId();
-      }
-      updateDataBounds(section);
+      updateDataBounds(dataSection);
       return true;
     }
 
@@ -121,21 +112,6 @@ public class MatchState {
     }
   }
 
-  private void updatePatternBounds(Section section) {
-    if (section.getMaxHeight() > patternMaxHeight) {
-      patternMaxHeight = section.getMaxHeight();
-    }
-    if (section.getMinHeight() < patternMinHeight) {
-      patternMinHeight = section.getMinHeight();
-    }
-    if (section.getMaxWidth() > patternMaxWidth) {
-      patternMaxWidth = section.getMaxWidth();
-    }
-    if (section.getMinWidth() < patternMinWidth) {
-      patternMinWidth = section.getMinWidth();
-    }
-  }
-
   public double getDataHeightBound() {
     return dataMaxHeight - dataMinHeight;
   }
@@ -144,62 +120,64 @@ public class MatchState {
     return dataMaxWidth - dataMinWidth;
   }
 
-  public void calcGlobalRadio(double smoothValue) {
-    globalHeightRadio =
-        (dataMaxHeight - dataMinHeight) == 0
-            ? smoothValue
-            : (dataMaxHeight - dataMinHeight) / (patternMaxHeight - patternMinHeight) == 0
-                ? smoothValue
-                : (patternMaxHeight - patternMinHeight);
-    globalWidthRadio = (dataMaxWidth - dataMinWidth) / (patternMaxWidth - patternMinWidth);
+  public void calcGlobalRatio(double patternHeight, double patternWidth, double smoothValue) {
+    double dataHeight = dataMaxHeight - dataMinHeight;
+    double heightNumerator = dataHeight == 0 ? smoothValue : dataHeight;
+    double heightDenominator = patternHeight == 0 ? smoothValue : patternHeight;
+    globalHeightRatio = heightDenominator == 0 ? 1.0 : heightNumerator / heightDenominator;
+    double dataWidth = dataMaxWidth - dataMinWidth;
+    globalWidthRatio = patternWidth == 0 ? 1.0 : dataWidth / patternWidth;
   }
 
-  public boolean calcOneSectionMatchValue(Section section, double smoothValue, double threshold) {
+  public void prepareForScoring(int expectedSectionCount) {
+    this.matchValue = 0.0;
+    this.isFinish = false;
+    this.dataSectionList = new ArrayList<>(expectedSectionCount);
+  }
+
+  public boolean calcOneSectionMatchValue(
+      Section patternSection, Section section, double smoothValue, double threshold) {
 
     // calc the LED
     // this is the Rx and Ry in the paper
-    double localWidthRadio =
-        section.getWidthBound() / (patternSectionNow.getWidthBound() * globalWidthRadio);
+    double localWidthRatio =
+        section.getWidthBound() / (patternSection.getWidthBound() * globalWidthRatio);
 
     // smooth value is used to avoid the zero division
     double localHeightUp = Math.max(section.getHeightBound(), smoothValue);
     double localHeightDown =
-        Math.max(patternSectionNow.getHeightBound() * globalHeightRadio, smoothValue);
+        Math.max(patternSection.getHeightBound() * globalHeightRatio, smoothValue);
     // When both are 0 (both sections are flat with smooth=0), ratio is 1.0 (perfect match)
-    double localHeightRadio =
+    double localHeightRatio =
         (localHeightUp == 0 && localHeightDown == 0) ? 1.0 : localHeightUp / localHeightDown;
 
-    double led = Math.pow(Math.log(localWidthRadio), 2) + Math.pow(Math.log(localHeightRadio), 2);
+    double logWidth = Math.log(localWidthRatio);
+    double logHeight = Math.log(localHeightRatio);
+    double led = logWidth * logWidth + logHeight * logHeight;
 
     // calc the SE
     // align the first point or the centroid, it's same because the calculation is just an avg
     // function, no matter where the align point is
-    double alignHeightDiff =
-        patternSectionNow.getPoints().get(0).y * globalHeightRadio * localHeightRadio
-            - section.getPoints().get(0).y;
+    double heightScale = globalHeightRatio * localHeightRatio;
+    double alignHeightDiff = patternSection.getY(0) * heightScale - section.getY(0);
 
-    // different from the origin code, in this case this code use linear fill technology to align
-    // the x-axis of all point in patternSection to dataSection
-    int dataPointNum = section.getPoints().size() - 1;
-    int patternPointNum = patternSectionNow.getPoints().size() - 1;
+    // linear interpolation to align the x-axis of all points in patternSection to dataSection
+    int dataPointNum = section.getPointCount() - 1;
+    int patternPointNum = patternSection.getPointCount() - 1;
 
-    double numRadio = ((double) patternPointNum) / ((double) dataPointNum);
+    double numRatio = ((double) patternPointNum) / ((double) dataPointNum);
 
     double shapeError = 0.0;
 
     for (int i = 1; i <= dataPointNum; i++) {
-      double pointHeight = getPointHeight(i, numRadio, patternPointNum);
+      double pointHeight = getPointHeight(patternSection, i, numRatio, patternPointNum);
 
-      shapeError +=
-          Math.abs(
-              pointHeight * globalHeightRadio * localHeightRadio
-                  - alignHeightDiff
-                  - section.getPoints().get(i).y);
+      shapeError += Math.abs(pointHeight * heightScale - alignHeightDiff - section.getY(i));
     }
 
-    double heightNorm =
-        (dataMaxHeight - dataMinHeight) == 0 ? smoothValue : (dataMaxHeight - dataMinHeight);
-    double seDenominator = heightNorm * (section.getPoints().size() - 1);
+    double dataHeight = dataMaxHeight - dataMinHeight;
+    double heightNorm = dataHeight == 0 ? smoothValue : dataHeight;
+    double seDenominator = heightNorm * dataPointNum;
     shapeError = seDenominator == 0 ? 0 : shapeError / seDenominator;
 
     // calc the match value for a section
@@ -207,27 +185,22 @@ public class MatchState {
 
     dataSectionList.add(section);
 
-    if (patternSectionNow.isFinal() && matchValue <= threshold) {
+    if (patternSection.isFinal() && matchValue <= threshold) {
       isFinish = true;
-      patternSectionNow = null;
     }
 
-    if (isFinish || matchValue > threshold || Double.isNaN(matchValue)) {
-      return true;
-    } else {
-      patternSectionNow = patternSectionNow.getNextSectionList().get(0);
-      return false;
-    }
+    return isFinish || matchValue > threshold || Double.isNaN(matchValue);
   }
 
-  private double getPointHeight(int i, double numRadio, int patternPointNum) {
-    double patternIndex = i * numRadio;
-    int leftIndex = (int) Math.floor(patternIndex);
-    double leftRadio = patternIndex - leftIndex;
+  private static double getPointHeight(
+      Section patternSection, int i, double numRatio, int patternPointNum) {
+    double patternIndex = i * numRatio;
+    int leftIndex = (int) patternIndex;
+    double leftRatio = patternIndex - leftIndex;
     int rightIndex = leftIndex >= patternPointNum ? patternPointNum : leftIndex + 1;
-    double rightRadio = 1 - leftRadio;
+    double rightRatio = 1.0 - leftRatio;
     // the heightValue is a weighted avg about the index near num
-    return patternSectionNow.getPoints().get(leftIndex).y * rightRadio
-        + patternSectionNow.getPoints().get(rightIndex).y * leftRadio;
+    return patternSection.getY(leftIndex) * rightRatio
+        + patternSection.getY(rightIndex) * leftRatio;
   }
 }

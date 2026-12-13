@@ -133,7 +133,7 @@ public class ArrayDeviceTimeIndex implements ITimeIndex {
     }
 
     for (int i = 0; i < deviceNum; i++) {
-      IDeviceID deviceID = deserializer.deserializeFrom(inputStream);
+      IDeviceID deviceID = normalizeDeviceId(deserializer.deserializeFrom(inputStream));
       int index = ReadWriteIOUtils.readInt(inputStream);
       deviceToIndex.put(deviceID, index);
     }
@@ -154,7 +154,8 @@ public class ArrayDeviceTimeIndex implements ITimeIndex {
     }
 
     for (int i = 0; i < deviceNum; i++) {
-      IDeviceID deviceID = Deserializer.DEFAULT_DESERIALIZER.deserializeFrom(buffer);
+      IDeviceID deviceID =
+          normalizeDeviceId(Deserializer.DEFAULT_DESERIALIZER.deserializeFrom(buffer));
       int index = buffer.getInt();
       deviceToIndex.put(deviceID, index);
     }
@@ -239,10 +240,7 @@ public class ArrayDeviceTimeIndex implements ITimeIndex {
   @Override
   public long calculateRamSize() {
     int count = deviceToIndex.size();
-    long deviceIdBytes = 0;
-    for (IDeviceID device : deviceToIndex.keySet()) {
-      deviceIdBytes += device.ramBytesUsed();
-    }
+    long deviceIdBytes = calculateDeviceIdRamBytes();
     // Capacity is an estimate: map implementations do not expose their backing array.
     // ConcurrentHashMap grows at the threshold; HashMap grows on the next insertion.
     boolean concurrent = deviceToIndex instanceof ConcurrentHashMap;
@@ -263,6 +261,18 @@ public class ArrayDeviceTimeIndex implements ITimeIndex {
         + RamUsageEstimator.sizeOf(endTimes);
   }
 
+  protected IDeviceID normalizeDeviceId(IDeviceID deviceId) {
+    return deviceId;
+  }
+
+  protected long calculateDeviceIdRamBytes() {
+    long deviceIdBytes = 0;
+    for (IDeviceID device : deviceToIndex.keySet()) {
+      deviceIdBytes += device.ramBytesUsed();
+    }
+    return deviceIdBytes;
+  }
+
   private int getDeviceIndex(IDeviceID deviceId) {
     int index;
     if (deviceToIndex.containsKey(deviceId)) {
@@ -273,7 +283,7 @@ public class ArrayDeviceTimeIndex implements ITimeIndex {
         startTimes = enLargeArray(startTimes, Long.MAX_VALUE);
         endTimes = enLargeArray(endTimes, Long.MIN_VALUE);
       }
-      deviceToIndex.put(deviceId, index);
+      deviceToIndex.put(normalizeDeviceId(deviceId), index);
     }
     return index;
   }

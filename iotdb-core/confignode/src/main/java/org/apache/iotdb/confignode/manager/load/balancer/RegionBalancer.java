@@ -31,6 +31,7 @@ import org.apache.iotdb.confignode.exception.NotEnoughDataNodeException;
 import org.apache.iotdb.confignode.manager.IManager;
 import org.apache.iotdb.confignode.manager.ProcedureManager;
 import org.apache.iotdb.confignode.manager.load.LoadManager;
+import org.apache.iotdb.confignode.manager.load.balancer.region.FixedOrderRegionGroupAllocator;
 import org.apache.iotdb.confignode.manager.load.balancer.region.GreedyCopySetRegionGroupAllocator;
 import org.apache.iotdb.confignode.manager.load.balancer.region.GreedyRegionGroupAllocator;
 import org.apache.iotdb.confignode.manager.load.balancer.region.IRegionGroupAllocator;
@@ -39,6 +40,7 @@ import org.apache.iotdb.confignode.manager.node.NodeManager;
 import org.apache.iotdb.confignode.manager.partition.PartitionManager;
 import org.apache.iotdb.confignode.manager.schema.ClusterSchemaManager;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -58,6 +60,9 @@ public class RegionBalancer {
     this.configManager = configManager;
 
     switch (ConfigNodeDescriptor.getInstance().getConf().getRegionGroupAllocatePolicy()) {
+      case DB_FIXED_ORDER:
+        this.regionGroupAllocator = new FixedOrderRegionGroupAllocator(configManager);
+        break;
       case GREEDY:
         this.regionGroupAllocator = new GreedyRegionGroupAllocator();
         break;
@@ -98,24 +103,39 @@ public class RegionBalancer {
             .collect(Collectors.toList());
 
     // Make sure the number of available DataNodes is enough for allocating new RegionGroups
+    final Map<String, Integer> replicationFactors = new HashMap<>();
     for (final String database : allotmentMap.keySet()) {
       final int replicationFactor =
           getClusterSchemaManager().getReplicationFactor(database, consensusGroupType);
       if (availableDataNodes.size() < replicationFactor) {
         throw new NotEnoughDataNodeException(availableDataNodes, replicationFactor);
       }
+      replicationFactors.put(database, replicationFactor);
     }
 
+    final Map<String, List<TRegionReplicaSet>> fixedReplicaSets =
+        regionGroupAllocator instanceof FixedOrderRegionGroupAllocator fixedAllocator
+            ? fixedAllocator.generateFixedRegionReplicasDistribution(
+                allotmentMap, replicationFactors, availableDataNodes, consensusGroupType)
+            : Collections.emptyMap();
     final CreateRegionGroupsPlan createRegionGroupsPlan = new CreateRegionGroupsPlan();
-    // Only considering the specified ConsensusGroupType when doing allocation
+    createRegionGroupsPlan.getRegionGroupMap().putAll(fixedReplicaSets);
+    if (fixedReplicaSets.size() == allotmentMap.size()) {
+      return createRegionGroupsPlan;
+    }
+
+    // Include the prescribed replicas when placing the remaining databases by load.
     final List<TRegionReplicaSet> allocatedRegionGroups =
         getPartitionManager().getAllReplicaSets(consensusGroupType);
+    fixedReplicaSets.values().forEach(allocatedRegionGroups::addAll);
 
     for (final Map.Entry<String, Integer> entry : allotmentMap.entrySet()) {
       final String database = entry.getKey();
+      if (fixedReplicaSets.containsKey(database)) {
+        continue;
+      }
       final int allotment = entry.getValue();
-      final int replicationFactor =
-          getClusterSchemaManager().getReplicationFactor(database, consensusGroupType);
+      final int replicationFactor = replicationFactors.get(database);
       // Only considering the specified Database when doing allocation
       final List<TRegionReplicaSet> databaseAllocatedRegionGroups =
           getPartitionManager().getAllReplicaSets(database, consensusGroupType);
@@ -176,6 +196,7 @@ public class RegionBalancer {
   public enum RegionGroupAllocatePolicy {
     GREEDY,
     GCR,
-    PGP
+    PGP,
+    DB_FIXED_ORDER
   }
 }

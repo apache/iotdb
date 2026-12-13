@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.storageengine.load.disk;
 
 import org.apache.iotdb.commons.exception.DiskSpaceInsufficientException;
+import org.apache.iotdb.commons.utils.JVMCommonUtils;
 import org.apache.iotdb.db.exception.load.LoadFileException;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.metrics.utils.FileStoreUtils;
@@ -85,6 +86,17 @@ public class MinIOSelector extends InheritSystemMultiDisksStrategySelector {
       final boolean appendFileName,
       final int tierLevel)
       throws DiskSpaceInsufficientException, LoadFileException {
+    return selectTargetDirectory(sourceDirectory, fileName, appendFileName, tierLevel, 0.0);
+  }
+
+  @Override
+  public File selectTargetDirectory(
+      final File sourceDirectory,
+      final String fileName,
+      final boolean appendFileName,
+      final int tierLevel,
+      final double minimumFreeRatio)
+      throws DiskSpaceInsufficientException, LoadFileException {
     String fileDirRoot = null;
     try {
       if (sourceDirectory != null) {
@@ -101,20 +113,17 @@ public class MinIOSelector extends InheritSystemMultiDisksStrategySelector {
           e);
     }
 
-    File targetFile = null;
     if (rootDisks2DataDirsMapForLoad.containsKey(fileDirRoot)) {
-      if (appendFileName) {
-        // if there is an overlap between firDirRoot and data directories' disk roots, try to get
-        // targetFile in the same disk
-        targetFile = fsFactory.getFile(rootDisks2DataDirsMapForLoad.get(fileDirRoot), fileName);
-      } else {
-        targetFile = new File(rootDisks2DataDirsMapForLoad.get(fileDirRoot));
+      final String targetDirectory = rootDisks2DataDirsMapForLoad.get(fileDirRoot);
+      if (minimumFreeRatio <= 0
+          || JVMCommonUtils.getDiskFreeRatio(targetDirectory) > minimumFreeRatio) {
+        return appendFileName
+            ? fsFactory.getFile(targetDirectory, fileName)
+            : new File(targetDirectory);
       }
-
-      return targetFile;
     }
 
-    // if there isn't an overlap, downgrade to storage balance(sequence) strategy.
-    return super.selectTargetDirectory(sourceDirectory, fileName, appendFileName, tierLevel);
+    return super.selectTargetDirectory(
+        sourceDirectory, fileName, appendFileName, tierLevel, minimumFreeRatio);
   }
 }

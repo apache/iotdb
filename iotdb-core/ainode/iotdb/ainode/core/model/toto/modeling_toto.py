@@ -40,6 +40,18 @@ class TotoPreTrainedModel(PreTrainedModel):
     base_model_prefix = "model"
     supports_gradient_checkpointing = False
 
+    def __init__(self, config: TotoConfig):
+        # Toto's custom from_pretrained implementation rebuilds its config from
+        # JSON, so model_loader's setting on the original config is not retained.
+        # Built-in AINode models do not use grouped experts, and Transformers 5
+        # otherwise probes this frozen module's source to choose an implementation.
+        if (
+            hasattr(config, "_experts_implementation")
+            and config._experts_implementation is None
+        ):
+            config._experts_implementation = "eager"
+        super().__init__(config)
+
     def _init_weights(self, module):
         # Weights are loaded from the pretrained checkpoint; no random initialisation needed.
         pass

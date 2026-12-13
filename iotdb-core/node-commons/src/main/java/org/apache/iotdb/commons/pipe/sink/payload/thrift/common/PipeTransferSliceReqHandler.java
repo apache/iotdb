@@ -56,6 +56,7 @@ public class PipeTransferSliceReqHandler {
   private boolean outOfOrderMode;
   private int receivedSliceCount;
   private long receivedBodySize = 0;
+  private boolean allSlicesHaveCrc32 = true;
   private long lastUdpSliceTimeNanos;
   private final Map<Long, PipeTransferSliceReqHandler> pendingUdpRequests =
       new LinkedHashMap<>(16, 0.75f, true);
@@ -204,6 +205,7 @@ public class PipeTransferSliceReqHandler {
     }
     receivedSliceCount++;
     receivedBodySize = newBodySize;
+    allSlicesHaveCrc32 &= req.isSetCrc32();
     return SliceReceiveResult.ACCEPTED;
   }
 
@@ -260,6 +262,9 @@ public class PipeTransferSliceReqHandler {
     }
     body.flip();
     req.body = body;
+    if (allSlicesHaveCrc32) {
+      PipeTransferIntegrityUtils.setCrc32(req);
+    }
 
     return Optional.of(req);
   }
@@ -332,6 +337,7 @@ public class PipeTransferSliceReqHandler {
     outOfOrderSliceBodies.clear();
     receivedSliceCount = 0;
     receivedBodySize = 0;
+    allSlicesHaveCrc32 = true;
   }
 
   public enum SliceReceiveResult {

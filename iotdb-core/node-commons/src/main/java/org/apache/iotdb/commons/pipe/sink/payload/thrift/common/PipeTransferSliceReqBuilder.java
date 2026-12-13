@@ -62,14 +62,19 @@ public final class PipeTransferSliceReqBuilder {
     final int startIndexInBody = sliceIndex * bodySizeLimit;
     final int endIndexInBody =
         startIndexInBody + Math.min(bodySizeLimit, originalReq.body.limit() - startIndexInBody);
-    return PipeTransferSliceReq.toTPipeTransferReq(
-        sliceOrderId,
-        originalReq.getType(),
-        sliceIndex,
-        sliceCount,
-        originalReq.body.duplicate(),
-        startIndexInBody,
-        endIndexInBody);
+    final PipeTransferSliceReq sliceReq =
+        PipeTransferSliceReq.toTPipeTransferReq(
+            sliceOrderId,
+            originalReq.getType(),
+            sliceIndex,
+            sliceCount,
+            originalReq.body.duplicate(),
+            startIndexInBody,
+            endIndexInBody);
+    if (originalReq.isSetCrc32()) {
+      PipeTransferIntegrityUtils.setCrc32(sliceReq);
+    }
+    return sliceReq;
   }
 
   public static PipeTransferSliceReq buildSliceReq(
@@ -82,13 +87,18 @@ public final class PipeTransferSliceReqBuilder {
     final int startIndexInBody = sliceIndex * bodySizeLimit;
     final int endIndexInBody =
         startIndexInBody + Math.min(bodySizeLimit, originalReq.body.limit() - startIndexInBody);
-    return PipeTransferSliceReq.toTPipeTransferReq(
-        sliceOrderId,
-        originalReq.getType(),
-        sliceIndex,
-        sliceCount,
-        originalReq.body.duplicate(),
-        startIndexInBody,
-        endIndexInBody);
+    final PipeTransferSliceReq sliceReq =
+        PipeTransferSliceReq.toTPipeTransferReq(
+            sliceOrderId,
+            originalReq.getType(),
+            sliceIndex,
+            sliceCount,
+            originalReq.body.duplicate(),
+            startIndexInBody,
+            endIndexInBody);
+    if (originalReq.isSetCrc32()) {
+      PipeTransferIntegrityUtils.setCrc32(sliceReq);
+    }
+    return sliceReq;
   }
 }
