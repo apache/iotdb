@@ -36,7 +36,11 @@ class Field(object):
 
     @staticmethod
     def copy(field):
-        output = Field(field.get_data_type())
+        output = Field(
+            field.get_data_type(),
+            timezone=field.__timezone,
+            precision=field.__precision,
+        )
         if output.get_data_type() is not None:
             if output.get_data_type() == TSDataType.BOOLEAN:
                 output.set_bool_value(field.get_bool_value())
