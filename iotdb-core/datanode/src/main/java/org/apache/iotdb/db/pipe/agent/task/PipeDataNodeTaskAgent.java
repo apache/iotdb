@@ -124,6 +124,11 @@ import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.S
 
 public class PipeDataNodeTaskAgent extends PipeTaskAgent {
 
+  @Override
+  protected boolean shouldReleasePipeMetaWriteLockDuringTaskLifecycle() {
+    return true;
+  }
+
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeDataNodeTaskAgent.class);
 
   protected static final IoTDBConfig CONFIG = IoTDBDescriptor.getInstance().getConfig();
@@ -212,11 +217,19 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
     if (pipeMetaListFromCoordinator.isEmpty()) {
       return Collections.emptyList();
     }
-    if (!tryWriteLockWithTimeOutInMs(
-        CommonDescriptor.getInstance().getConfig().getDnConnectionTimeoutInMS() * 2L / 3)) {
+    final long timeoutInMs =
+        CommonDescriptor.getInstance().getConfig().getDnConnectionTimeoutInMS() * 2L / 3;
+    final long startTimeInNanos = System.nanoTime();
+    if (!tryWriteLockWithTimeOutInMs(timeoutInMs)) {
       return null;
     }
+    boolean writeLockHeld = true;
     try {
+      if (!tryWaitForPipeLifecycleOperationsAndReacquireWriteLock(
+          startTimeInNanos, TimeUnit.MILLISECONDS.toNanos(timeoutInMs))) {
+        writeLockHeld = false;
+        return null;
+      }
       // Reconciliation and alter-progress reuse need one complete view under the same write lock.
       // Resolve replacements using the keeper's name/visibility identity, including new versions
       // of existing pipes. Preserve the incoming old-DROPPED/new pair used by alter procedures.
@@ -245,7 +258,9 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
       }
       return handlePipeMetaChangesInternal(fullPipeMetaList);
     } finally {
-      releaseWriteLock();
+      if (writeLockHeld) {
+        releaseWriteLock();
+      }
     }
   }
 
@@ -511,6 +526,27 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
   }
 
   @Override
+  protected void afterDroppedPipeTasks(
+      final PipeStaticMeta pipeStaticMeta, final boolean hasPipeTasks) {
+    final String pipeName = pipeStaticMeta.getPipeName();
+    final long creationTime = pipeStaticMeta.getCreationTime();
+    final String taskId = pipeName + "_" + creationTime;
+    PipeTsFileToTabletsMetrics.getInstance().deregister(taskId);
+    PipeDataNodeSinglePipeMetrics.getInstance().deregister(taskId);
+    PipeDataNodeResourceManager.tsfile()
+        .cleanPipeTsFileDir(
+            PipeTsFileResourceManager.getPipeTsFileResourcePipeName(pipeName, creationTime));
+
+    if (!hasPipeTasks && PipeStaticMeta.isSubscriptionPipe(pipeName)) {
+      final String topicName =
+          pipeStaticMeta.getSinkParameters().getString(PipeSinkConstant.SINK_TOPIC_KEY);
+      final String consumerGroupId =
+          pipeStaticMeta.getSinkParameters().getString(PipeSinkConstant.SINK_CONSUMER_GROUP_KEY);
+      SubscriptionAgent.broker().updateCompletedTopicNames(consumerGroupId, topicName);
+    }
+  }
+
+  @Override
   protected boolean dropPipe(final String pipeName, final long creationTime) {
     final String pipeTsFileResourcePipeName =
         PipeTsFileResourceManager.getPipeTsFileResourcePipeName(pipeName, creationTime);
@@ -521,11 +557,6 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
           .unmarkPipeTsFileDirUnderDeletion(pipeTsFileResourcePipeName);
       return false;
     }
-
-    final String taskId = pipeName + "_" + creationTime;
-    PipeTsFileToTabletsMetrics.getInstance().deregister(taskId);
-    PipeDataNodeSinglePipeMetrics.getInstance().deregister(taskId);
-    PipeDataNodeResourceManager.tsfile().cleanPipeTsFileDir(pipeTsFileResourcePipeName);
 
     return true;
   }
@@ -544,42 +575,12 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
           .markPipeTsFileDirUnderDeletion(pipeTsFileResourcePipeName);
     }
 
-    // Record whether there are pipe tasks before dropping the pipe
-    final boolean hasPipeTasks;
-    if (Objects.nonNull(pipeMeta)) {
-      final Map<Integer, PipeTask> pipeTaskMap =
-          pipeTaskManager.getPipeTasks(pipeMeta.getStaticMeta());
-      hasPipeTasks = Objects.nonNull(pipeTaskMap) && !pipeTaskMap.isEmpty();
-    } else {
-      hasPipeTasks = false;
-    }
-
     if (!super.dropPipe(pipeName)) {
       if (Objects.nonNull(pipeTsFileResourcePipeName)) {
         PipeDataNodeResourceManager.tsfile()
             .unmarkPipeTsFileDirUnderDeletion(pipeTsFileResourcePipeName);
       }
       return false;
-    }
-
-    if (Objects.nonNull(pipeMeta)) {
-      final long creationTime = pipeMeta.getStaticMeta().getCreationTime();
-      final String taskId = pipeName + "_" + creationTime;
-      PipeTsFileToTabletsMetrics.getInstance().deregister(taskId);
-      PipeDataNodeSinglePipeMetrics.getInstance().deregister(taskId);
-      PipeDataNodeResourceManager.tsfile().cleanPipeTsFileDir(pipeTsFileResourcePipeName);
-      // When the pipe contains no pipe tasks, there is no corresponding prefetching queue for the
-      // subscribed pipe, so the subscription needs to be manually marked as completed.
-      if (!hasPipeTasks && PipeStaticMeta.isSubscriptionPipe(pipeName)) {
-        final String topicName =
-            pipeMeta.getStaticMeta().getSinkParameters().getString(PipeSinkConstant.SINK_TOPIC_KEY);
-        final String consumerGroupId =
-            pipeMeta
-                .getStaticMeta()
-                .getSinkParameters()
-                .getString(PipeSinkConstant.SINK_CONSUMER_GROUP_KEY);
-        SubscriptionAgent.broker().updateCompletedTopicNames(consumerGroupId, topicName);
-      }
     }
 
     return true;

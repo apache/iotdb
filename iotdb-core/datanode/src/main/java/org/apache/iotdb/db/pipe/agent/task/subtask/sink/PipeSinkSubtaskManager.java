@@ -54,8 +54,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
 public class PipeSinkSubtaskManager {
@@ -66,26 +68,49 @@ public class PipeSinkSubtaskManager {
       DataNodePipeMessages
           .MESSAGE_FAILED_TO_DEREGISTER_PIPECONNECTORSUBTASK_NO_SUCH_SUBTASK_6702FB4D;
 
+  private final Object pipeSinkSubtaskMapLock = new Object();
+
   private final Map<PipeSinkSubtaskKey, List<PipeSinkSubtaskLifeCycle>>
       pipeSinkSubtaskKey2SubtaskLifeCycleMap = new HashMap<>();
 
-  public synchronized String register(
+  private final Map<PipeSinkSubtaskKey, Map<Integer, Integer>>
+      pipeSinkSubtaskKey2RegionRegistrationCountMap = new HashMap<>();
+
+  private final ConcurrentHashMap<PipeSinkSubtaskKey, LockReference> pipeSinkSubtaskKey2LockMap =
+      new ConcurrentHashMap<>();
+
+  public String register(
       final Supplier<? extends PipeSinkSubtaskExecutor> executorSupplier,
       final PipeParameters pipeSinkParameters,
       final PipeTaskSinkRuntimeEnvironment environment) {
     final String connectorKey = getConnectorKey(pipeSinkParameters);
-    PipeEventCommitManager.getInstance()
-        .register(
-            environment.getPipeName(),
-            environment.getCreationTime(),
-            environment.getRegionId(),
-            connectorKey);
+    final String attributeSortedString =
+        generateAttributeSortedString(pipeSinkParameters, environment.getRegionId());
+    final PipeSinkSubtaskKey pipeSinkSubtaskKey =
+        new PipeSinkSubtaskKey(
+            environment.getPipeName(), environment.getCreationTime(), attributeSortedString);
 
+    try (final PipeSinkSubtaskKeyLock ignored = lockPipeSinkSubtaskKey(pipeSinkSubtaskKey)) {
+      return registerUnderKey(
+          executorSupplier,
+          pipeSinkParameters,
+          environment,
+          connectorKey,
+          attributeSortedString,
+          pipeSinkSubtaskKey);
+    }
+  }
+
+  private String registerUnderKey(
+      final Supplier<? extends PipeSinkSubtaskExecutor> executorSupplier,
+      final PipeParameters pipeSinkParameters,
+      final PipeTaskSinkRuntimeEnvironment environment,
+      final String connectorKey,
+      final String attributeSortedString,
+      final PipeSinkSubtaskKey pipeSinkSubtaskKey) {
     final boolean isDataRegionSink = isDataRegionSink(environment.getRegionId());
     final int sinkNum = calculateSinkSubtaskNum(pipeSinkParameters, isDataRegionSink, connectorKey);
     boolean realTimeFirst = false;
-    final String attributeSortedString =
-        generateAttributeSortedString(pipeSinkParameters, environment.getRegionId());
     final String attributeDisplayString = generateAttributeDisplayString(pipeSinkParameters);
     final Integer metricRegionId =
         isDataRegionSink && PipeSinkConstant.isSerializeByRegionEnabled(pipeSinkParameters)
@@ -106,11 +131,9 @@ public class PipeSinkSubtaskManager {
                 : "data_" + attributeDisplayString
             : "schema_" + attributeDisplayString;
     environment.setAttributeSortedString(attributeDisplayStringWithPrefix);
-    final PipeSinkSubtaskKey pipeSinkSubtaskKey =
-        new PipeSinkSubtaskKey(
-            environment.getPipeName(), environment.getCreationTime(), attributeSortedString);
 
-    if (!pipeSinkSubtaskKey2SubtaskLifeCycleMap.containsKey(pipeSinkSubtaskKey)) {
+    List<PipeSinkSubtaskLifeCycle> lifeCycles = getLifeCycles(pipeSinkSubtaskKey);
+    if (lifeCycles == null) {
       final PipeSinkSubtaskExecutor executor = executorSupplier.get();
       final List<PipeSinkSubtaskLifeCycle> pipeSinkSubtaskLifeCycleList = new ArrayList<>(sinkNum);
 
@@ -184,56 +207,64 @@ public class PipeSinkSubtaskManager {
           PipeSinkSubtask.SINK_METRIC_NAME,
           executor.getWorkingThreadName(),
           executor.getCallbackThreadName());
-      pipeSinkSubtaskKey2SubtaskLifeCycleMap.put(pipeSinkSubtaskKey, pipeSinkSubtaskLifeCycleList);
+      synchronized (pipeSinkSubtaskMapLock) {
+        pipeSinkSubtaskKey2SubtaskLifeCycleMap.put(
+            pipeSinkSubtaskKey, pipeSinkSubtaskLifeCycleList);
+      }
+      lifeCycles = pipeSinkSubtaskLifeCycleList;
     }
 
-    for (final PipeSinkSubtaskLifeCycle lifeCycle :
-        pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey)) {
+    for (final PipeSinkSubtaskLifeCycle lifeCycle : lifeCycles) {
       lifeCycle.register();
     }
+
+    registerPipeEventCommitter(pipeSinkSubtaskKey, environment.getRegionId(), connectorKey);
 
     return attributeSortedString;
   }
 
-  public synchronized void deregister(
+  public void deregister(
       final String pipeName,
       final long creationTime,
       final int regionId,
       final String attributeSortedString) {
     final PipeSinkSubtaskKey pipeSinkSubtaskKey =
         new PipeSinkSubtaskKey(pipeName, creationTime, attributeSortedString);
-    if (!pipeSinkSubtaskKey2SubtaskLifeCycleMap.containsKey(pipeSinkSubtaskKey)) {
-      throwNoSuchSubtaskException(pipeSinkSubtaskKey);
-    }
-
-    final List<PipeSinkSubtaskLifeCycle> lifeCycles =
-        pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey);
-
-    // Shall not be empty
-    final PipeSinkSubtaskExecutor executor = lifeCycles.get(0).executor;
-
-    final CommitterKey committerKey =
-        PipeEventCommitManager.getInstance().getCommitterKey(pipeName, creationTime, regionId);
-
-    lifeCycles.removeIf(o -> o.deregister(committerKey));
-
-    if (lifeCycles.isEmpty()) {
-      pipeSinkSubtaskKey2SubtaskLifeCycleMap.remove(pipeSinkSubtaskKey);
-      // The IoTConsensusV2 executor is owned by the node-wide global component container and is
-      // shared by all consensus pipes. A single pipe must not shut it down for the others.
-      if (!(executor instanceof IoTConsensusV2SubtaskExecutor)) {
-        executor.shutdown();
-        LOGGER.info(
-            DataNodePipeMessages.THE_EXECUTOR_AND_HAS_BEEN_SUCCESSFULLY_SHUTDOWN,
-            executor.getWorkingThreadName(),
-            executor.getCallbackThreadName());
+    try (final PipeSinkSubtaskKeyLock ignored = lockPipeSinkSubtaskKey(pipeSinkSubtaskKey)) {
+      final List<PipeSinkSubtaskLifeCycle> lifeCycles = getLifeCycles(pipeSinkSubtaskKey);
+      if (lifeCycles == null) {
+        throwNoSuchSubtaskException(pipeSinkSubtaskKey);
       }
-    }
 
-    PipeEventCommitManager.getInstance().deregister(pipeName, creationTime, regionId);
-    // Reset IoTV2 replicate index to prevent index jumps. Do this when a consensus pipe no longer
-    // replicates data, since extractor and processor are already dropped now.
-    ReplicateProgressDataNodeManager.resetReplicateIndexForIoTV2(pipeName);
+      // Shall not be empty
+      final PipeSinkSubtaskExecutor executor = lifeCycles.get(0).executor;
+
+      final CommitterKey committerKey =
+          PipeEventCommitManager.getInstance().getCommitterKey(pipeName, creationTime, regionId);
+
+      lifeCycles.removeIf(o -> o.deregister(committerKey));
+
+      deregisterPipeEventCommitter(pipeSinkSubtaskKey, regionId);
+
+      if (lifeCycles.isEmpty()) {
+        synchronized (pipeSinkSubtaskMapLock) {
+          pipeSinkSubtaskKey2SubtaskLifeCycleMap.remove(pipeSinkSubtaskKey);
+        }
+        // The IoTConsensusV2 executor is owned by the node-wide global component container and is
+        // shared by all consensus pipes. A single pipe must not shut it down for the others.
+        if (!(executor instanceof IoTConsensusV2SubtaskExecutor)) {
+          executor.shutdown();
+          LOGGER.info(
+              DataNodePipeMessages.THE_EXECUTOR_AND_HAS_BEEN_SUCCESSFULLY_SHUTDOWN,
+              executor.getWorkingThreadName(),
+              executor.getCallbackThreadName());
+        }
+      }
+
+      // Reset IoTV2 replicate index to prevent index jumps. Do this when a consensus pipe no longer
+      // replicates data, since extractor and processor are already dropped now.
+      ReplicateProgressDataNodeManager.resetReplicateIndexForIoTV2(pipeName);
+    }
   }
 
   public void start(
@@ -241,16 +272,17 @@ public class PipeSinkSubtaskManager {
     final PipeSinkSubtaskKey pipeSinkSubtaskKey =
         new PipeSinkSubtaskKey(pipeName, creationTime, attributeSortedString);
     final List<PipeSinkSubtaskLifeCycle> lifeCycles;
-    synchronized (this) {
-      if (!pipeSinkSubtaskKey2SubtaskLifeCycleMap.containsKey(pipeSinkSubtaskKey)) {
+    try (final PipeSinkSubtaskKeyLock ignored = lockPipeSinkSubtaskKey(pipeSinkSubtaskKey)) {
+      final List<PipeSinkSubtaskLifeCycle> registeredLifeCycles = getLifeCycles(pipeSinkSubtaskKey);
+      if (registeredLifeCycles == null) {
         throwNoSuchSubtaskException(pipeSinkSubtaskKey);
       }
 
-      lifeCycles = new ArrayList<>(pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey));
+      lifeCycles = new ArrayList<>(registeredLifeCycles);
       startLifeCycles(lifeCycles);
     }
 
-    awaitFirstExecution(lifeCycles);
+    awaitFirstExecution(pipeSinkSubtaskKey, lifeCycles);
   }
 
   private void startLifeCycles(final List<PipeSinkSubtaskLifeCycle> lifeCycles) {
@@ -266,7 +298,9 @@ public class PipeSinkSubtaskManager {
     }
   }
 
-  private void awaitFirstExecution(final List<PipeSinkSubtaskLifeCycle> lifeCycles) {
+  private void awaitFirstExecution(
+      final PipeSinkSubtaskKey pipeSinkSubtaskKey,
+      final List<PipeSinkSubtaskLifeCycle> lifeCycles) {
     try {
       final long deadlineNanos =
           System.nanoTime()
@@ -278,15 +312,31 @@ public class PipeSinkSubtaskManager {
     } catch (final InterruptedException e) {
       Thread.currentThread().interrupt();
       final PipeException failure = new PipeException(e.getMessage(), e);
-      synchronized (this) {
-        stopLifeCycles(lifeCycles, failure);
-      }
+      stopLifeCycles(pipeSinkSubtaskKey, lifeCycles, failure);
       throw failure;
     } catch (final RuntimeException | Error e) {
-      synchronized (this) {
-        stopLifeCycles(lifeCycles, e);
-      }
+      stopLifeCycles(pipeSinkSubtaskKey, lifeCycles, e);
       throw e;
+    }
+  }
+
+  private void stopLifeCycles(
+      final PipeSinkSubtaskKey pipeSinkSubtaskKey,
+      final List<PipeSinkSubtaskLifeCycle> lifeCycles,
+      final Throwable failure) {
+    try (final PipeSinkSubtaskKeyLock ignored = lockPipeSinkSubtaskKey(pipeSinkSubtaskKey)) {
+      final List<PipeSinkSubtaskLifeCycle> registeredLifeCycles = getLifeCycles(pipeSinkSubtaskKey);
+      if (registeredLifeCycles == null) {
+        return;
+      }
+
+      final List<PipeSinkSubtaskLifeCycle> activeLifeCycles = new ArrayList<>();
+      for (final PipeSinkSubtaskLifeCycle lifeCycle : lifeCycles) {
+        if (registeredLifeCycles.contains(lifeCycle)) {
+          activeLifeCycles.add(lifeCycle);
+        }
+      }
+      stopLifeCycles(activeLifeCycles, failure);
     }
   }
 
@@ -308,70 +358,6 @@ public class PipeSinkSubtaskManager {
    */
   @Deprecated
   public void start(final String attributeSortedString) {
-    final PipeSinkSubtaskKey pipeSinkSubtaskKey;
-    final List<PipeSinkSubtaskLifeCycle> lifeCycles;
-    synchronized (this) {
-      pipeSinkSubtaskKey = getUniquePipeSinkSubtaskKey(attributeSortedString);
-      if (pipeSinkSubtaskKey == null) {
-        throwNoSuchSubtaskException(
-            new PipeSinkSubtaskKey(null, Long.MIN_VALUE, attributeSortedString));
-      }
-      if (!pipeSinkSubtaskKey2SubtaskLifeCycleMap.containsKey(pipeSinkSubtaskKey)) {
-        throwNoSuchSubtaskException(pipeSinkSubtaskKey);
-      }
-      lifeCycles = new ArrayList<>(pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey));
-      startLifeCycles(lifeCycles);
-    }
-    awaitFirstExecution(lifeCycles);
-  }
-
-  public synchronized void stop(
-      final String pipeName, final long creationTime, final String attributeSortedString) {
-    final PipeSinkSubtaskKey pipeSinkSubtaskKey =
-        new PipeSinkSubtaskKey(pipeName, creationTime, attributeSortedString);
-    if (!pipeSinkSubtaskKey2SubtaskLifeCycleMap.containsKey(pipeSinkSubtaskKey)) {
-      throwNoSuchSubtaskException(pipeSinkSubtaskKey);
-    }
-
-    for (final PipeSinkSubtaskLifeCycle lifeCycle :
-        pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey)) {
-      lifeCycle.stop();
-    }
-  }
-
-  public synchronized void discardReceiverRuntimeSessions(
-      final String attributeSortedString, final String pipeName, final long creationTime) {
-    final PipeSinkSubtaskKey pipeSinkSubtaskKey =
-        new PipeSinkSubtaskKey(pipeName, creationTime, attributeSortedString);
-    if (!pipeSinkSubtaskKey2SubtaskLifeCycleMap.containsKey(pipeSinkSubtaskKey)) {
-      throwNoSuchSubtaskException(pipeSinkSubtaskKey);
-    }
-
-    for (final PipeSinkSubtaskLifeCycle lifeCycle :
-        pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey)) {
-      lifeCycle.discardReceiverRuntimeSessions(pipeName, creationTime);
-    }
-  }
-
-  public synchronized void registerReceiverRuntimeSessions(
-      final String attributeSortedString, final String pipeName, final long creationTime) {
-    final PipeSinkSubtaskKey pipeSinkSubtaskKey =
-        new PipeSinkSubtaskKey(pipeName, creationTime, attributeSortedString);
-    if (!pipeSinkSubtaskKey2SubtaskLifeCycleMap.containsKey(pipeSinkSubtaskKey)) {
-      throwNoSuchSubtaskException(pipeSinkSubtaskKey);
-    }
-
-    for (final PipeSinkSubtaskLifeCycle lifeCycle :
-        pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey)) {
-      lifeCycle.registerReceiverRuntimeSessions(pipeName, creationTime);
-    }
-  }
-
-  /**
-   * @deprecated Use {@link #stop(String, long, String)} to identify the pipe explicitly.
-   */
-  @Deprecated
-  public synchronized void stop(final String attributeSortedString) {
     final PipeSinkSubtaskKey pipeSinkSubtaskKey =
         getUniquePipeSinkSubtaskKey(attributeSortedString);
     if (pipeSinkSubtaskKey == null) {
@@ -379,24 +365,112 @@ public class PipeSinkSubtaskManager {
           new PipeSinkSubtaskKey(null, Long.MIN_VALUE, attributeSortedString));
     }
 
-    for (final PipeSinkSubtaskLifeCycle lifeCycle :
-        pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey)) {
-      lifeCycle.stop();
+    final List<PipeSinkSubtaskLifeCycle> lifeCycles;
+    try (final PipeSinkSubtaskKeyLock ignored = lockPipeSinkSubtaskKey(pipeSinkSubtaskKey)) {
+      if (!pipeSinkSubtaskKey.equals(getUniquePipeSinkSubtaskKey(attributeSortedString))) {
+        throwNoSuchSubtaskException(pipeSinkSubtaskKey);
+      }
+      final List<PipeSinkSubtaskLifeCycle> registeredLifeCycles = getLifeCycles(pipeSinkSubtaskKey);
+      if (registeredLifeCycles == null) {
+        throwNoSuchSubtaskException(pipeSinkSubtaskKey);
+      }
+
+      lifeCycles = new ArrayList<>(registeredLifeCycles);
+      startLifeCycles(lifeCycles);
     }
+    awaitFirstExecution(pipeSinkSubtaskKey, lifeCycles);
   }
 
-  public synchronized UnboundedBlockingPendingQueue<Event> getPipeSinkPendingQueue(
+  public void stop(
       final String pipeName, final long creationTime, final String attributeSortedString) {
     final PipeSinkSubtaskKey pipeSinkSubtaskKey =
         new PipeSinkSubtaskKey(pipeName, creationTime, attributeSortedString);
-    if (!pipeSinkSubtaskKey2SubtaskLifeCycleMap.containsKey(pipeSinkSubtaskKey)) {
-      throw new PipeException(
-          DataNodePipeMessages.FAILED_TO_GET_PENDINGQUEUE_NO_SUCH_SUBTASK
-              + PipeSinkSubtask.SINK_METRIC_NAME);
+    try (final PipeSinkSubtaskKeyLock ignored = lockPipeSinkSubtaskKey(pipeSinkSubtaskKey)) {
+      final List<PipeSinkSubtaskLifeCycle> lifeCycles = getLifeCycles(pipeSinkSubtaskKey);
+      if (lifeCycles == null) {
+        throwNoSuchSubtaskException(pipeSinkSubtaskKey);
+      }
+
+      for (final PipeSinkSubtaskLifeCycle lifeCycle : lifeCycles) {
+        lifeCycle.stop();
+      }
+    }
+  }
+
+  public void discardReceiverRuntimeSessions(
+      final String attributeSortedString, final String pipeName, final long creationTime) {
+    final PipeSinkSubtaskKey pipeSinkSubtaskKey =
+        new PipeSinkSubtaskKey(pipeName, creationTime, attributeSortedString);
+    try (final PipeSinkSubtaskKeyLock ignored = lockPipeSinkSubtaskKey(pipeSinkSubtaskKey)) {
+      final List<PipeSinkSubtaskLifeCycle> lifeCycles = getLifeCycles(pipeSinkSubtaskKey);
+      if (lifeCycles == null) {
+        throwNoSuchSubtaskException(pipeSinkSubtaskKey);
+      }
+
+      for (final PipeSinkSubtaskLifeCycle lifeCycle : lifeCycles) {
+        lifeCycle.discardReceiverRuntimeSessions(pipeName, creationTime);
+      }
+    }
+  }
+
+  public void registerReceiverRuntimeSessions(
+      final String attributeSortedString, final String pipeName, final long creationTime) {
+    final PipeSinkSubtaskKey pipeSinkSubtaskKey =
+        new PipeSinkSubtaskKey(pipeName, creationTime, attributeSortedString);
+    try (final PipeSinkSubtaskKeyLock ignored = lockPipeSinkSubtaskKey(pipeSinkSubtaskKey)) {
+      final List<PipeSinkSubtaskLifeCycle> lifeCycles = getLifeCycles(pipeSinkSubtaskKey);
+      if (lifeCycles == null) {
+        throwNoSuchSubtaskException(pipeSinkSubtaskKey);
+      }
+
+      for (final PipeSinkSubtaskLifeCycle lifeCycle : lifeCycles) {
+        lifeCycle.registerReceiverRuntimeSessions(pipeName, creationTime);
+      }
+    }
+  }
+
+  /**
+   * @deprecated Use {@link #stop(String, long, String)} to identify the pipe explicitly.
+   */
+  @Deprecated
+  public void stop(final String attributeSortedString) {
+    final PipeSinkSubtaskKey pipeSinkSubtaskKey =
+        getUniquePipeSinkSubtaskKey(attributeSortedString);
+    if (pipeSinkSubtaskKey == null) {
+      throwNoSuchSubtaskException(
+          new PipeSinkSubtaskKey(null, Long.MIN_VALUE, attributeSortedString));
     }
 
-    // All subtasks share the same pending queue
-    return pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey).get(0).getPendingQueue();
+    try (final PipeSinkSubtaskKeyLock ignored = lockPipeSinkSubtaskKey(pipeSinkSubtaskKey)) {
+      if (!pipeSinkSubtaskKey.equals(getUniquePipeSinkSubtaskKey(attributeSortedString))) {
+        throwNoSuchSubtaskException(pipeSinkSubtaskKey);
+      }
+      final List<PipeSinkSubtaskLifeCycle> lifeCycles = getLifeCycles(pipeSinkSubtaskKey);
+      if (lifeCycles == null) {
+        throwNoSuchSubtaskException(pipeSinkSubtaskKey);
+      }
+
+      for (final PipeSinkSubtaskLifeCycle lifeCycle : lifeCycles) {
+        lifeCycle.stop();
+      }
+    }
+  }
+
+  public UnboundedBlockingPendingQueue<Event> getPipeSinkPendingQueue(
+      final String pipeName, final long creationTime, final String attributeSortedString) {
+    final PipeSinkSubtaskKey pipeSinkSubtaskKey =
+        new PipeSinkSubtaskKey(pipeName, creationTime, attributeSortedString);
+    try (final PipeSinkSubtaskKeyLock ignored = lockPipeSinkSubtaskKey(pipeSinkSubtaskKey)) {
+      final List<PipeSinkSubtaskLifeCycle> lifeCycles = getLifeCycles(pipeSinkSubtaskKey);
+      if (lifeCycles == null) {
+        throw new PipeException(
+            DataNodePipeMessages.FAILED_TO_GET_PENDINGQUEUE_NO_SUCH_SUBTASK
+                + PipeSinkSubtask.SINK_METRIC_NAME);
+      }
+
+      // All subtasks share the same pending queue
+      return lifeCycles.get(0).getPendingQueue();
+    }
   }
 
   /**
@@ -404,7 +478,7 @@ public class PipeSinkSubtaskManager {
    *     explicitly.
    */
   @Deprecated
-  public synchronized UnboundedBlockingPendingQueue<Event> getPipeSinkPendingQueue(
+  public UnboundedBlockingPendingQueue<Event> getPipeSinkPendingQueue(
       final String attributeSortedString) {
     final PipeSinkSubtaskKey pipeSinkSubtaskKey =
         getUniquePipeSinkSubtaskKey(attributeSortedString);
@@ -414,17 +488,34 @@ public class PipeSinkSubtaskManager {
               + PipeSinkSubtask.SINK_METRIC_NAME);
     }
 
-    return pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey).get(0).getPendingQueue();
+    try (final PipeSinkSubtaskKeyLock ignored = lockPipeSinkSubtaskKey(pipeSinkSubtaskKey)) {
+      if (!pipeSinkSubtaskKey.equals(getUniquePipeSinkSubtaskKey(attributeSortedString))) {
+        throw new PipeException(
+            DataNodePipeMessages.FAILED_TO_GET_PENDINGQUEUE_NO_SUCH_SUBTASK
+                + PipeSinkSubtask.SINK_METRIC_NAME);
+      }
+      final List<PipeSinkSubtaskLifeCycle> lifeCycles = getLifeCycles(pipeSinkSubtaskKey);
+      if (lifeCycles == null) {
+        throw new PipeException(
+            DataNodePipeMessages.FAILED_TO_GET_PENDINGQUEUE_NO_SUCH_SUBTASK
+                + PipeSinkSubtask.SINK_METRIC_NAME);
+      }
+
+      return lifeCycles.get(0).getPendingQueue();
+    }
   }
 
-  public synchronized boolean hasRegisteredSubtasks(
+  public boolean hasRegisteredSubtasks(
       final String pipeName,
       final long creationTime,
       final PipeParameters pipeSinkParameters,
       final int regionId) {
-    return pipeSinkSubtaskKey2SubtaskLifeCycleMap.containsKey(
+    final PipeSinkSubtaskKey pipeSinkSubtaskKey =
         new PipeSinkSubtaskKey(
-            pipeName, creationTime, generateAttributeSortedString(pipeSinkParameters, regionId)));
+            pipeName, creationTime, generateAttributeSortedString(pipeSinkParameters, regionId));
+    try (final PipeSinkSubtaskKeyLock ignored = lockPipeSinkSubtaskKey(pipeSinkSubtaskKey)) {
+      return getLifeCycles(pipeSinkSubtaskKey) != null;
+    }
   }
 
   /**
@@ -432,10 +523,20 @@ public class PipeSinkSubtaskManager {
    *     the pipe explicitly.
    */
   @Deprecated
-  public synchronized boolean hasRegisteredSubtasks(
+  public boolean hasRegisteredSubtasks(
       final PipeParameters pipeSinkParameters, final int regionId) {
-    return getUniquePipeSinkSubtaskKey(generateAttributeSortedString(pipeSinkParameters, regionId))
-        != null;
+    final String attributeSortedString =
+        generateAttributeSortedString(pipeSinkParameters, regionId);
+    final PipeSinkSubtaskKey pipeSinkSubtaskKey =
+        getUniquePipeSinkSubtaskKey(attributeSortedString);
+    if (pipeSinkSubtaskKey == null) {
+      return false;
+    }
+
+    try (final PipeSinkSubtaskKeyLock ignored = lockPipeSinkSubtaskKey(pipeSinkSubtaskKey)) {
+      return pipeSinkSubtaskKey.equals(getUniquePipeSinkSubtaskKey(attributeSortedString))
+          && getLifeCycles(pipeSinkSubtaskKey) != null;
+    }
   }
 
   public static int calculateSinkSubtaskNum(
@@ -502,25 +603,123 @@ public class PipeSinkSubtaskManager {
     return filteredAttributes.toString();
   }
 
+  private List<PipeSinkSubtaskLifeCycle> getLifeCycles(
+      final PipeSinkSubtaskKey pipeSinkSubtaskKey) {
+    synchronized (pipeSinkSubtaskMapLock) {
+      return pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey);
+    }
+  }
+
+  private void registerPipeEventCommitter(
+      final PipeSinkSubtaskKey pipeSinkSubtaskKey, final int regionId, final String connectorKey) {
+    synchronized (pipeSinkSubtaskMapLock) {
+      final Map<Integer, Integer> regionRegistrationCounts =
+          pipeSinkSubtaskKey2RegionRegistrationCountMap.computeIfAbsent(
+              pipeSinkSubtaskKey, ignored -> new HashMap<>());
+      final int registrationCount = regionRegistrationCounts.getOrDefault(regionId, 0);
+      if (registrationCount == 0) {
+        PipeEventCommitManager.getInstance()
+            .register(
+                pipeSinkSubtaskKey.pipeName,
+                pipeSinkSubtaskKey.creationTime,
+                regionId,
+                connectorKey);
+      }
+      regionRegistrationCounts.put(regionId, registrationCount + 1);
+    }
+  }
+
+  private void deregisterPipeEventCommitter(
+      final PipeSinkSubtaskKey pipeSinkSubtaskKey, final int regionId) {
+    synchronized (pipeSinkSubtaskMapLock) {
+      final Map<Integer, Integer> regionRegistrationCounts =
+          pipeSinkSubtaskKey2RegionRegistrationCountMap.get(pipeSinkSubtaskKey);
+      final Integer registrationCount =
+          regionRegistrationCounts == null ? null : regionRegistrationCounts.get(regionId);
+      if (registrationCount == null || registrationCount <= 0) {
+        throw new IllegalStateException();
+      }
+      if (registrationCount == 1) {
+        regionRegistrationCounts.remove(regionId);
+        if (regionRegistrationCounts.isEmpty()) {
+          pipeSinkSubtaskKey2RegionRegistrationCountMap.remove(pipeSinkSubtaskKey);
+        }
+        PipeEventCommitManager.getInstance()
+            .deregister(pipeSinkSubtaskKey.pipeName, pipeSinkSubtaskKey.creationTime, regionId);
+      } else {
+        regionRegistrationCounts.put(regionId, registrationCount - 1);
+      }
+    }
+  }
+
+  private PipeSinkSubtaskKeyLock lockPipeSinkSubtaskKey(
+      final PipeSinkSubtaskKey pipeSinkSubtaskKey) {
+    final LockReference lockReference =
+        pipeSinkSubtaskKey2LockMap.compute(
+            pipeSinkSubtaskKey,
+            (ignoredKey, existingLockReference) -> {
+              final LockReference lockReferenceToUse =
+                  existingLockReference == null ? new LockReference() : existingLockReference;
+              lockReferenceToUse.referenceCount++;
+              return lockReferenceToUse;
+            });
+    lockReference.lock.lock();
+    return new PipeSinkSubtaskKeyLock(pipeSinkSubtaskKey, lockReference);
+  }
+
+  private final class PipeSinkSubtaskKeyLock implements AutoCloseable {
+
+    private final PipeSinkSubtaskKey pipeSinkSubtaskKey;
+    private final LockReference lockReference;
+
+    private PipeSinkSubtaskKeyLock(
+        final PipeSinkSubtaskKey pipeSinkSubtaskKey, final LockReference lockReference) {
+      this.pipeSinkSubtaskKey = pipeSinkSubtaskKey;
+      this.lockReference = lockReference;
+    }
+
+    @Override
+    public void close() {
+      lockReference.lock.unlock();
+      pipeSinkSubtaskKey2LockMap.computeIfPresent(
+          pipeSinkSubtaskKey,
+          (ignoredKey, currentLockReference) -> {
+            if (currentLockReference != lockReference) {
+              throw new IllegalStateException();
+            }
+            currentLockReference.referenceCount--;
+            return currentLockReference.referenceCount == 0 ? null : currentLockReference;
+          });
+    }
+  }
+
+  private static final class LockReference {
+
+    private final ReentrantLock lock = new ReentrantLock();
+    private int referenceCount;
+  }
+
   private void throwNoSuchSubtaskException(final PipeSinkSubtaskKey pipeSinkSubtaskKey) {
     throw new PipeException(
         FAILED_TO_DEREGISTER_EXCEPTION_MESSAGE + PipeSinkSubtask.SINK_METRIC_NAME);
   }
 
   private PipeSinkSubtaskKey getUniquePipeSinkSubtaskKey(final String attributeSortedString) {
-    PipeSinkSubtaskKey matchedKey = null;
-    for (final PipeSinkSubtaskKey key : pipeSinkSubtaskKey2SubtaskLifeCycleMap.keySet()) {
-      if (!Objects.equals(attributeSortedString, key.attributeSortedString)) {
-        continue;
+    synchronized (pipeSinkSubtaskMapLock) {
+      PipeSinkSubtaskKey matchedKey = null;
+      for (final PipeSinkSubtaskKey key : pipeSinkSubtaskKey2SubtaskLifeCycleMap.keySet()) {
+        if (!Objects.equals(attributeSortedString, key.attributeSortedString)) {
+          continue;
+        }
+        if (matchedKey != null) {
+          throw new PipeException(
+              DataNodePipeMessages
+                  .EXCEPTION_MULTIPLE_PIPES_MATCH_THE_REQUESTED_SINK_SUBTASK_USE_THE_PIPE_SPECIFIC_PIPESINKSUBTASKMANAGER_API_C180D94C);
+        }
+        matchedKey = key;
       }
-      if (matchedKey != null) {
-        throw new PipeException(
-            DataNodePipeMessages
-                .EXCEPTION_MULTIPLE_PIPES_MATCH_THE_REQUESTED_SINK_SUBTASK_USE_THE_PIPE_SPECIFIC_PIPESINKSUBTASKMANAGER_API_C180D94C);
-      }
-      matchedKey = key;
+      return matchedKey;
     }
-    return matchedKey;
   }
 
   private static final class PipeSinkSubtaskKey {
