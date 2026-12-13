@@ -1400,7 +1400,8 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
         final TsFileResource tsFileResource = (TsFileResource) resource;
         final boolean wasPendingTsFileInsertionCandidate =
             filteredTsFileResources2TableNames.containsKey(tsFileResource);
-        if (consumeSkippedHistoricalTsFileEventIfNecessary(tsFileResource)) {
+        if (consumeSkippedHistoricalTsFileEventIfNecessary(tsFileResource)
+            || skipUnavailableTsFileResourceIfNecessary(tsFileResource)) {
           clearReplicateIndexForResource(tsFileResource);
           pollPendingResource(wasPendingTsFileInsertionCandidate);
           if (shouldUseHistoricalTsFileQueryPriorityOrder()) {
@@ -1413,7 +1414,24 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
           return supplyProgressReportEvent(tsFileResource.getMaxProgressIndex());
         }
 
-        final Event event = supplyTsFileEvent(tsFileResource);
+        final Event event;
+        try {
+          event = supplyTsFileEvent(tsFileResource);
+        } catch (final PipeException e) {
+          if (!skipUnavailableTsFileResourceIfNecessary(tsFileResource)) {
+            throw e;
+          }
+          clearReplicateIndexForResource(tsFileResource);
+          pollPendingResource(wasPendingTsFileInsertionCandidate);
+          if (shouldUseHistoricalTsFileQueryPriorityOrder()) {
+            if (shouldReportHistoricalProgressAfterResource(tsFileResource)) {
+              return supplyHistoricalProgressReportEvent(
+                  getHistoricalProgressIndexAfterResource(tsFileResource));
+            }
+            continue;
+          }
+          return supplyProgressReportEvent(tsFileResource.getMaxProgressIndex());
+        }
         pollPendingResource(wasPendingTsFileInsertionCandidate);
         if (Objects.nonNull(event) && shouldReportHistoricalProgressAfterResource(tsFileResource)) {
           pendingHistoricalProgressIndexToReport =
@@ -1426,6 +1444,18 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
       pollPendingResource(false);
       return event;
     }
+  }
+
+  private boolean skipUnavailableTsFileResourceIfNecessary(final TsFileResource resource) {
+    if (!filteredTsFileResources2TableNames.containsKey(resource)
+        || resourcesWithPinnedTsFile.contains(resource)
+        || (!resource.isDeleted() && resource.getTsFile().exists())) {
+      return false;
+    }
+
+    filteredTsFileResources2TableNames.remove(resource);
+    PipeTerminateEvent.markHistoricalTsFileSkipped(pipeName, creationTime, dataRegionId);
+    return true;
   }
 
   private boolean shouldReportHistoricalProgressAfterResource(final PersistentResource resource) {

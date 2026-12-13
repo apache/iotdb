@@ -264,6 +264,115 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
     }
   }
 
+  @Test
+  @SuppressWarnings("unchecked")
+  public void testSupplySkipsDeletedAndMissingUnpinnedTsFiles() throws Exception {
+    final AtomicBoolean failPathResolution = new AtomicBoolean(true);
+    final File tempDir = Files.createTempDirectory("pipeHistoricalDeletedUnpinnedFiles").toFile();
+    final File partitionDir = new File(tempDir, "sequence/db/2147483645/0");
+    Assert.assertTrue(partitionDir.mkdirs());
+    final String pipeName = "historical_deleted_unpinned_files";
+    final long creationTime = System.nanoTime();
+    final String resourcePipeName =
+        PipeTsFileResourceManager.getPipeTsFileResourcePipeName(pipeName, creationTime);
+    final PipeTsFileResourceManager resourceManager = PipeDataNodeResourceManager.tsfile();
+    final PipeHistoricalDataRegionTsFileAndDeletionSource source =
+        new PipeHistoricalDataRegionTsFileAndDeletionSource();
+    ProgressReportEvent deletedProgressEvent = null;
+    ProgressReportEvent missingProgressEvent = null;
+    try {
+      final TsFileResource deletedResource = createTsFileResource(partitionDir, "1-1-0-0.tsfile");
+      final TsFileResource missingResource = createTsFileResource(partitionDir, "2-1-0-0.tsfile");
+      for (final TsFileResource resource : Arrays.asList(deletedResource, missingResource)) {
+        resource.setFile(
+            new CanonicalPathFailingFile(resource.getTsFilePath(), failPathResolution));
+        resource.setStatusForTest(TsFileResourceStatus.UNCLOSED);
+        resource.updateProgressIndex(
+            new SimpleProgressIndex(0, resource == deletedResource ? 1 : 2));
+        final TsFileProcessor processor = Mockito.mock(TsFileProcessor.class);
+        Mockito.when(processor.alreadyMarkedClosing()).thenReturn(false);
+        resource.setProcessor(processor);
+      }
+
+      setPrivateField(source, "pipeName", pipeName);
+      setPrivateField(source, "pipeNameWithCreationTime", resourcePipeName);
+      setPrivateField(source, "creationTime", creationTime);
+      setPrivateField(source, "dataRegionId", 2147483645);
+      setPrivateField(source, "historicalDataExtractionStartTime", Long.MIN_VALUE);
+      setPrivateField(source, "historicalDataExtractionEndTime", Long.MAX_VALUE);
+      setPrivateField(source, "startIndex", MinimumProgressIndex.INSTANCE);
+      setPrivateField(source, "pipeTaskMeta", new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1));
+      setPrivateField(source, "isHistoricalSourceEnabled", true);
+      setPrivateField(source, "shouldExtractInsertion", true);
+      setPrivateField(source, "isDbNameCoveredByPattern", true);
+      setPrivateField(source, "shouldOrderHistoricalTsFileByQueryPriority", false);
+
+      final Method extractTsFiles =
+          PipeHistoricalDataRegionTsFileAndDeletionSource.class.getDeclaredMethod(
+              "extractTsFiles", List.class, List.class, long.class, List.class);
+      extractTsFiles.setAccessible(true);
+      final List<PersistentResource> extractedResources = new ArrayList<>();
+      extractTsFiles.invoke(
+          source,
+          Arrays.asList(deletedResource, missingResource),
+          Collections.<TsFileResource>emptyList(),
+          System.currentTimeMillis(),
+          extractedResources);
+
+      final Map<TsFileResource, Set<String>> selectedResources =
+          (Map<TsFileResource, Set<String>>)
+              getPrivateField(source, "filteredTsFileResources2TableNames");
+      Assert.assertEquals(2, extractedResources.size());
+      Assert.assertTrue(selectedResources.containsKey(deletedResource));
+      Assert.assertTrue(selectedResources.containsKey(missingResource));
+      Assert.assertFalse(
+          ((Set<TsFileResource>) getPrivateField(source, "resourcesWithPinnedTsFile"))
+              .contains(deletedResource));
+      Assert.assertFalse(
+          ((Set<TsFileResource>) getPrivateField(source, "resourcesWithPinnedTsFile"))
+              .contains(missingResource));
+
+      setPrivateField(source, "pendingQueue", new ArrayDeque<>(extractedResources));
+      setPrivateField(source, "pendingQueueSize", extractedResources.size());
+      setPrivateField(source, "pendingTsFileInsertionEventCount", extractedResources.size());
+      setPrivateField(source, "hasBeenStarted", true);
+
+      failPathResolution.set(false);
+      deletedResource.setStatusForTest(TsFileResourceStatus.NORMAL);
+      missingResource.setStatusForTest(TsFileResourceStatus.NORMAL);
+      Assert.assertTrue(deletedResource.remove());
+      Files.delete(missingResource.getTsFile().toPath());
+      Assert.assertTrue(deletedResource.isDeleted());
+      Assert.assertFalse(missingResource.isDeleted());
+
+      deletedProgressEvent = (ProgressReportEvent) source.supply();
+      Assert.assertTrue(deletedProgressEvent instanceof ProgressReportEvent);
+      Assert.assertEquals(1, source.getPendingQueueSize());
+      Assert.assertEquals(1, source.getPendingTsFileInsertionEventCount());
+      Assert.assertFalse(selectedResources.containsKey(deletedResource));
+      Assert.assertTrue(selectedResources.containsKey(missingResource));
+
+      missingProgressEvent = (ProgressReportEvent) source.supply();
+      Assert.assertTrue(missingProgressEvent instanceof ProgressReportEvent);
+      Assert.assertEquals(0, source.getPendingQueueSize());
+      Assert.assertEquals(0, source.getPendingTsFileInsertionEventCount());
+      Assert.assertFalse(selectedResources.containsKey(missingResource));
+    } finally {
+      failPathResolution.set(false);
+      if (deletedProgressEvent != null) {
+        deletedProgressEvent.clearReferenceCount(
+            PipeHistoricalDataRegionTsFileAndDeletionSource.class.getName());
+      }
+      if (missingProgressEvent != null) {
+        missingProgressEvent.clearReferenceCount(
+            PipeHistoricalDataRegionTsFileAndDeletionSource.class.getName());
+      }
+      source.close();
+      resourceManager.cleanPipeTsFileDir(resourcePipeName);
+      FileUtils.deleteFileOrDirectory(tempDir);
+    }
+  }
+
   @SuppressWarnings("unchecked")
   @Test
   public void testMissingTsFilePinFailureRollsBackPreviouslyPinnedResources() throws Exception {
