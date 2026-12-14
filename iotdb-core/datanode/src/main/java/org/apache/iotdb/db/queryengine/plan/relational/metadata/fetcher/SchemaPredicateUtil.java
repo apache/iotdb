@@ -22,7 +22,12 @@ package org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.BetweenPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InListExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Row;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.StringLiteral;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
 import org.apache.iotdb.commons.schema.filter.SchemaFilter;
 import org.apache.iotdb.commons.schema.filter.SchemaFilterType;
 import org.apache.iotdb.commons.schema.filter.impl.StringValueFilterVisitor;
@@ -36,20 +41,65 @@ import org.apache.iotdb.db.queryengine.plan.relational.analyzer.predicate.schema
 import org.apache.iotdb.db.queryengine.plan.relational.analyzer.predicate.schema.ConvertSchemaPredicateToFilterVisitor;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.ir.IrUtils;
 
+import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.utils.Pair;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 public class SchemaPredicateUtil {
 
   private SchemaPredicateUtil() {}
+
+  // Resolve the permutation once per IN list. Separating the columns into scalar INs would
+  // introduce devices that do not occur in any of the supplied tuples.
+  static Set<IDeviceID> getTupleDeviceIds(InPredicate predicate, TsTable table) {
+    int size = table.getTagNum();
+    if (size == 0
+        || !(predicate.getValue() instanceof Row columns)
+        || columns.getItems().size() != size
+        || !(predicate.getValueList() instanceof InListExpression list)) {
+      return Collections.emptySet();
+    }
+    int[] ordinals = new int[size];
+    boolean[] seen = new boolean[size];
+    for (int i = 0; i < size; i++) {
+      if (!(columns.getItems().get(i) instanceof SymbolReference symbol)) {
+        return Collections.emptySet();
+      }
+      int ordinal = table.getTagColumnOrdinal(symbol.getName());
+      if (ordinal < 0 || ordinal >= size || seen[ordinal]) {
+        return Collections.emptySet();
+      }
+      seen[ordinal] = true;
+      ordinals[i] = ordinal;
+    }
+
+    Set<IDeviceID> devices = new LinkedHashSet<>();
+    String[] values = new String[size];
+    for (Expression item : list.getValues()) {
+      if (!(item instanceof Row row) || row.getItems().size() != size) {
+        return Collections.emptySet();
+      }
+      for (int i = 0; i < size; i++) {
+        if (!(row.getItems().get(i) instanceof StringLiteral literal)) {
+          return Collections.emptySet();
+        }
+        values[ordinals[i]] = literal.getValue();
+      }
+      devices.add(
+          TableDeviceSchemaFetcher.convertTagValuesToDeviceID(table.getTableName(), values));
+    }
+    return devices;
+  }
 
   // pair.left is expressions that only contain tag columns
   // pair.right is expressions that contain at least one attribute column
@@ -65,6 +115,11 @@ public class SchemaPredicateUtil {
         new CheckSchemaPredicateVisitor.Context(table, queryContext, isDirectDeviceQuery);
     for (final Expression expression : expressionList) {
       if (Objects.isNull(expression)) {
+        continue;
+      }
+      if (expression instanceof InPredicate in && in.getValue() instanceof Row) {
+        // Additional metadata filters, NULL literals or a changed schema require row evaluation.
+        tagFuzzyList.add(in);
         continue;
       }
       if (expression instanceof BetweenPredicate) {

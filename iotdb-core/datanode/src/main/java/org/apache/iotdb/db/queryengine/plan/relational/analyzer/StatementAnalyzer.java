@@ -2296,7 +2296,19 @@ public class StatementAnalyzer {
         }
       }
 
-      ExpressionAnalysis expressionAnalysis = analyzeExpression(predicate, scope);
+      ExpressionAnalysis expressionAnalysis =
+          ExpressionAnalyzer.analyzeExpression(
+              metadata,
+              queryContext,
+              sessionContext,
+              statementAnalyzerFactory,
+              accessControl,
+              scope,
+              analysis,
+              predicate,
+              warningCollector,
+              correlationSupport,
+              node instanceof QuerySpecification);
       analysis.recordSubqueries(node, expressionAnalysis);
 
       Type predicateType = expressionAnalysis.getType(predicate);

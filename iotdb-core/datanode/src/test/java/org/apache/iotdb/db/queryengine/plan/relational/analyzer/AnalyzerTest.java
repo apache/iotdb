@@ -183,6 +183,19 @@ public class AnalyzerTest {
   }
 
   @Test
+  public void testInvalidTupleIn() {
+    String query = "SELECT s1 FROM table1 WHERE (tag1, tag2) IN ";
+    TestUtils.assertAnalyzeSemanticException(
+        query + "(('a','b'),('a','b','c'))", "Values rows have mismatched sizes: 2 vs 3");
+    TestUtils.assertAnalyzeSemanticException(
+        query + "(('a','b'),('a',tag2))",
+        "Tuple IN requires column references on the left and rows of string literals or NULL on the right");
+    TestUtils.assertAnalyzeSemanticException(
+        query + "(SELECT tag1, tag2 FROM table1)",
+        "Subquery must return only one column for now. Row Type is not supported for now.");
+  }
+
+  @Test
   public void testLimitZeroRejected() {
     TestUtils.assertAnalyzeSemanticException(
         "SELECT * FROM table1 LIMIT 0", "LIMIT row count must be greater than 0 (actual value: 0)");
