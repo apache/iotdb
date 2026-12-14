@@ -75,6 +75,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
   private List<AbstractAlignedChunkMetadata> chunkMetadataList;
 
   private int nextChunkMetadataIndex;
+  private DirectQueryChunk[] pendingChunks;
   private ChunkDirectTabletReader currentReader;
   private boolean closed;
 
@@ -139,7 +140,8 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
         if (currentReader != null) {
           // Retry a failed reservation on the already decoded page before advancing the cursor.
           if (currentReader.hasCurrentRow()
-              || (currentReader.hasNextPage() && currentReader.loadNextPage())) {
+              || (currentReader.hasNextPage()
+                  && currentReader.loadNextPage(pageBlock::forceResize))) {
             final long bytes = currentReader.currentPageRamBytes();
             if (pageBlock.getMemoryUsageInBytes() != bytes) {
               pageBlock.forceResize(bytes);
@@ -209,10 +211,6 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     return tablet;
   }
 
-  private long estimateChunkBytes(final IChunkMetadata metadata) throws IOException {
-    return reader.readChunkHeader(metadata.getOffsetOfChunkHeader()).getDataSize();
-  }
-
   private void openNextReader() throws IOException {
     while (nextChunkMetadataIndex < chunkMetadataList.size()) {
       final AbstractAlignedChunkMetadata chunkMetadata =
@@ -225,42 +223,44 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
         continue;
       }
 
-      final Map<String, IChunkMetadata> valueMetadataMap = new HashMap<>();
-      for (final IChunkMetadata valueMetadata : chunkMetadata.getValueChunkMetadataList()) {
-        if (valueMetadata != null) {
-          valueMetadataMap.putIfAbsent(valueMetadata.getMeasurementUid(), valueMetadata);
+      if (pendingChunks == null) {
+        final Map<String, IChunkMetadata> valueMetadataMap = new HashMap<>();
+        for (final IChunkMetadata valueMetadata : chunkMetadata.getValueChunkMetadataList()) {
+          if (valueMetadata != null) {
+            valueMetadataMap.putIfAbsent(valueMetadata.getMeasurementUid(), valueMetadata);
+          }
         }
-      }
-
-      boolean hasSelectedValueChunk = false;
-      for (final String measurement : measurements) {
-        if (valueMetadataMap.containsKey(measurement)) {
-          hasSelectedValueChunk = true;
-          break;
+        if (measurements.stream().noneMatch(valueMetadataMap::containsKey)) {
+          ++nextChunkMetadataIndex;
+          continue;
         }
-      }
-      if (!hasSelectedValueChunk) {
-        // No selected column has data here: skip the time chunk as well.
-        ++nextChunkMetadataIndex;
-        continue;
+        // Slot zero is time; missing projected fields retain their null slots.
+        final DirectQueryChunk[] chunks = new DirectQueryChunk[measurements.size() + 1];
+        chunks[0] =
+            new DirectQueryChunk(reader, (ChunkMetadata) chunkMetadata.getTimeChunkMetadata());
+        for (int i = 0; i < measurements.size(); ++i) {
+          final ChunkMetadata value = (ChunkMetadata) valueMetadataMap.get(measurements.get(i));
+          if (value != null) {
+            chunks[i + 1] = new DirectQueryChunk(reader, value);
+          }
+        }
+        pendingChunks = chunks;
       }
 
       Chunk timeChunk = null;
       final List<Chunk> valueChunks = new ArrayList<>(measurements.size());
       try {
-        long estimatedBytes = estimateChunkBytes(chunkMetadata.getTimeChunkMetadata());
-        for (final String measurement : measurements) {
-          final IChunkMetadata value = valueMetadataMap.get(measurement);
-          if (value != null) {
-            estimatedBytes += estimateChunkBytes(value);
+        long estimatedBytes = 0;
+        for (final DirectQueryChunk chunk : pendingChunks) {
+          if (chunk != null) {
+            estimatedBytes += chunk.header().getDataSize();
           }
         }
         chunkBlock.forceResize(estimatedBytes);
-        timeChunk = reader.readMemChunk((ChunkMetadata) chunkMetadata.getTimeChunkMetadata());
-        for (final String measurement : measurements) {
-          final IChunkMetadata valueMetadata = valueMetadataMap.get(measurement);
-          valueChunks.add(
-              valueMetadata == null ? null : reader.readMemChunk((ChunkMetadata) valueMetadata));
+        timeChunk = pendingChunks[0].readBody(reader);
+        for (int i = 1; i < pendingChunks.length; ++i) {
+          final DirectQueryChunk value = pendingChunks[i];
+          valueChunks.add(value == null ? null : value.readBody(reader));
         }
         final boolean hasMods = modifications != null && !modifications.isEmpty();
         final List<ModsOperationUtil.ModsInfo> fieldModsInfos =
@@ -290,6 +290,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
                 timeModsInfo,
                 ChunkDirectTabletReader.RowRetention.DROP_ROWS_WITHOUT_KEPT_CELL,
                 false);
+        pendingChunks = null;
         ++nextChunkMetadataIndex;
         return;
       } catch (final IOException | RuntimeException | Error failure) {
@@ -323,6 +324,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     }
     closed = true;
     closeCurrentReader();
+    pendingChunks = null;
     chunkMetadataList = Collections.emptyList();
     metadataBlock.forceResize(0);
   }

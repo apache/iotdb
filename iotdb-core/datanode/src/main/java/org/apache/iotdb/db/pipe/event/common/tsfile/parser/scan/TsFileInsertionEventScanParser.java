@@ -802,10 +802,10 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
    */
   private boolean loadNextPageWithMemory(final TabletPageReader pageReader) throws IOException {
     while (pageReader.hasNextPage()) {
-      if (pageReader.loadNextPage()) {
+      pageMemoryReserved = false;
+      if (pageReader.loadNextPage(this::resizePageDataMemoryIfNeeded)) {
         ++parsePageCount;
-        // Reserve the page that was actually decoded, not a peek of the next header.
-        pageMemoryReserved = false;
+        // Single-page chunks may lack statistics; reconcile the decoded time array.
         resizePageDataMemoryIfNeeded(pageReader.currentPageRamBytes());
         pageMemoryReserved = true;
         return true;

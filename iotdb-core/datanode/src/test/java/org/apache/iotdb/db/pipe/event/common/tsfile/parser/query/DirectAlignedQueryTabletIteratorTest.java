@@ -28,6 +28,7 @@ import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventP
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.ChunkMetadata;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.StringArrayDeviceID;
 import org.apache.tsfile.read.TsFileSequenceReader;
@@ -51,9 +52,15 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class DirectAlignedQueryTabletIteratorTest {
@@ -250,7 +257,7 @@ public class DirectAlignedQueryTabletIteratorTest {
       final Map<String, TSDataType> types =
           Collections.singletonMap(DEVICE + ".s0", TSDataType.INT64);
       final List<String> fields = Collections.singletonList("s0");
-      try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getPath())) {
+      try (final TsFileSequenceReader reader = spy(new TsFileSequenceReader(file.getPath()))) {
         final Iterator<Tablet> iterator =
             aligned
                 ? new DirectAlignedQueryTabletIterator(
@@ -283,6 +290,9 @@ public class DirectAlignedQueryTabletIteratorTest {
           Assert.assertTrue(metadata.getMemoryUsageInBytes() > 0);
           // Reject the header reservation first, then the decoded page on the second attempt.
           assertMemoryPressure(iterator);
+          final int selectedChunks = aligned ? 2 : 1;
+          verify(reader, times(selectedChunks)).readChunkHeader(anyLong());
+          verify(reader, never()).readChunk(anyLong(), anyInt());
           Assert.assertEquals(0, chunk.getMemoryUsageInBytes());
           Assert.assertEquals(0, page.getMemoryUsageInBytes());
           assertMemoryPressure(iterator);
@@ -291,6 +301,9 @@ public class DirectAlignedQueryTabletIteratorTest {
           Assert.assertTrue(iterator.hasNext());
           final Tablet result = iterator.next();
           Assert.assertEquals(10, result.getTimestamp(0));
+          verify(reader, times(selectedChunks)).readChunkHeader(anyLong());
+          verify(reader, times(selectedChunks)).readChunk(anyLong(), anyInt());
+          verify(reader, never()).readMemChunk(any(ChunkMetadata.class));
           Assert.assertTrue(tablet.getMemoryUsageInBytes() > 0);
           tablet.forceResize(0);
           Assert.assertTrue(metadata.getMemoryUsageInBytes() > 0);

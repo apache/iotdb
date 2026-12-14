@@ -79,6 +79,7 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
 
   private final List<ChunkEntry> entries = new ArrayList<>();
   private int entryIndex;
+  private DirectQueryChunk pendingChunk;
   private SeriesChunkDirectTabletReader currentReader;
   private IMeasurementSchema currentSchema;
   private TSDataType currentDataType;
@@ -134,7 +135,8 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
         if (currentReader != null) {
           // Retry a failed reservation on the already decoded page before advancing the cursor.
           if (currentReader.hasCurrentRow()
-              || (currentReader.hasNextPage() && currentReader.loadNextPage())) {
+              || (currentReader.hasNextPage()
+                  && currentReader.loadNextPage(pageBlock::forceResize))) {
             final long bytes = currentReader.currentPageRamBytes();
             if (pageBlock.getMemoryUsageInBytes() != bytes) {
               pageBlock.forceResize(bytes);
@@ -238,13 +240,16 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
     currentDataType = entry.dataType;
     Chunk chunk = null;
     try {
-      chunkBlock.forceResize(
-          fileReader.readChunkHeader(entry.metadata.getOffsetOfChunkHeader()).getDataSize());
-      chunk = fileReader.readMemChunk(entry.metadata);
+      if (pendingChunk == null) {
+        pendingChunk = new DirectQueryChunk(fileReader, entry.metadata);
+      }
+      chunkBlock.forceResize(pendingChunk.header().getDataSize());
+      chunk = pendingChunk.readBody(fileReader);
       chunkBlock.forceResize(PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk));
       currentReader =
           new SeriesChunkDirectTabletReader(
               chunk, entry.dataType, startTime, endTime, entry.hasMods, entry.modsInfo, false);
+      pendingChunk = null;
       ++entryIndex;
       return true;
     } catch (final IOException | RuntimeException | Error failure) {
@@ -272,6 +277,7 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
     }
     closed = true;
     closeCurrentReader();
+    pendingChunk = null;
     entries.clear();
     metadataBlock.forceResize(0);
   }

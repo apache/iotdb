@@ -36,6 +36,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.LongConsumer;
 
 /**
  * Decodes an aligned chunk group straight into a {@link Tablet}. The table model fills the tag
@@ -63,6 +64,7 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
   private final ChunkHeader[] valueChunkHeaders;
   private final EncryptParameter encryptParam;
   private IDecryptor decryptor;
+  private PageHeader pendingHeader;
 
   private final TimeRangeSet timeDeletions;
   private final TimeRangeSet[] valueDeletions;
@@ -141,19 +143,21 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
 
   @Override
   public boolean hasNextPage() {
-    return timeChunk.getData().hasRemaining();
+    return pendingHeader != null || timeChunk.getData().hasRemaining();
   }
 
   /** Moves to the next page with a surviving row; fully deleted pages are skipped. */
   @Override
-  public boolean loadNextPage() throws IOException {
+  public boolean loadNextPage(final LongConsumer reserve) throws IOException {
     final ByteBuffer timeBuffer = timeChunk.getData();
     try {
-      while (timeBuffer.hasRemaining()) {
-        final int currentPageIndex = pageIndex++;
-        final PageHeader timePageHeader =
-            PageIo.readPageHeader(timeBuffer, timeChunkHeader, timeChunk.getChunkStatistic());
-        readValuePageHeaders();
+      while (hasNextPage()) {
+        if (pendingHeader == null) {
+          pendingHeader =
+              PageIo.readPageHeader(timeBuffer, timeChunkHeader, timeChunk.getChunkStatistic());
+          readValuePageHeaders();
+        }
+        final PageHeader timePageHeader = pendingHeader;
 
         if (!isTimePageNeeded(timePageHeader)) {
           if (trackPointCounts
@@ -162,10 +166,25 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
             recordSkippedTimeDeletedPageCounts();
           }
           skipPageData(timePageHeader);
+          pendingHeader = null;
+          ++pageIndex;
           clearPage();
           continue;
         }
 
+        // Keep the parsed headers, body positions and encryption index until admission succeeds.
+        long required =
+            (long) timePageHeader.getUncompressedSize()
+                + (long) Math.max(times.length, PageIo.expectedRows(timePageHeader)) * Long.BYTES;
+        for (int i = 0; i < fieldCount; ++i) {
+          final PageHeader value = valuePageHeaders[i];
+          if (value != null && !PageIo.isPageDeleted(value, valueDeletions[i])) {
+            required += value.getUncompressedSize();
+          }
+        }
+        reserve.accept(required);
+        pendingHeader = null;
+        final int currentPageIndex = pageIndex++;
         final ByteBuffer timePageData =
             PageIo.decompress(
                 timePageHeader,
@@ -186,7 +205,7 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
         }
 
         final int from = cursor;
-        long ramBytes = (long) pageRowCount * Long.BYTES;
+        long ramBytes = (long) times.length * Long.BYTES;
         for (int i = 0; i < fieldCount; ++i) {
           final ValuePageState state = pageStates[i];
           final PageHeader valuePageHeader = valuePageHeaders[i];
@@ -238,7 +257,10 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
       clearPage();
       return false;
     } catch (final IOException | RuntimeException | Error failure) {
-      clearPage();
+      if (pendingHeader == null) {
+        clearPage();
+      }
+      // A failed pre-decompression reservation leaves the header and all body positions intact.
       throw failure;
     }
   }

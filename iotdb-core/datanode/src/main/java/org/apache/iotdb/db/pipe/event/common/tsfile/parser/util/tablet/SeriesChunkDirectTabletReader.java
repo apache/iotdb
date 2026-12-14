@@ -37,6 +37,7 @@ import org.apache.tsfile.write.record.Tablet;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.function.LongConsumer;
 
 /** Reads a non-aligned series chunk of a tree-model TsFile straight into a tablet. */
 public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletReader {
@@ -48,6 +49,7 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
   private final ChunkHeader chunkHeader;
   private final EncryptParameter encryptParam;
   private IDecryptor decryptor;
+  private PageHeader pendingHeader;
 
   private final TimeRangeSet deletions;
   private final RowRuns deletionRuns = new RowRuns();
@@ -76,17 +78,18 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
 
   @Override
   public boolean hasNextPage() {
-    return chunk.getData().hasRemaining();
+    return pendingHeader != null || chunk.getData().hasRemaining();
   }
 
   @Override
-  public boolean loadNextPage() throws IOException {
+  public boolean loadNextPage(final LongConsumer reserve) throws IOException {
     final ByteBuffer buffer = chunk.getData();
     try {
-      while (buffer.hasRemaining()) {
-        final int currentPageIndex = pageIndex++;
-        final PageHeader pageHeader =
-            PageIo.readPageHeader(buffer, chunkHeader, chunk.getChunkStatistic());
+      while (hasNextPage()) {
+        if (pendingHeader == null) {
+          pendingHeader = PageIo.readPageHeader(buffer, chunkHeader, chunk.getChunkStatistic());
+        }
+        final PageHeader pageHeader = pendingHeader;
 
         if (!PageIo.isPageInRange(pageHeader, startTime, endTime)
             || PageIo.isPageDeleted(pageHeader, deletions)) {
@@ -96,10 +99,19 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
             recordSkippedDeletedFieldCount(0, PageIo.expectedRows(pageHeader));
           }
           PageIo.skipBody(pageHeader, buffer);
+          pendingHeader = null;
+          ++pageIndex;
           clearPage();
           continue;
         }
 
+        // Keep the parsed headers, body positions and encryption index until admission succeeds.
+        long required =
+            (long) pageHeader.getUncompressedSize()
+                + (long) Math.max(times.length, PageIo.expectedRows(pageHeader)) * Long.BYTES;
+        reserve.accept(required);
+        pendingHeader = null;
+        final int currentPageIndex = pageIndex++;
         final ByteBuffer pageData =
             PageIo.decompress(
                 pageHeader, buffer, chunkHeader, getDecryptor(), encryptParam, currentPageIndex);
@@ -132,7 +144,7 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
           columnKind.skip(valuePage, Math.min(cursor, valuePage.valuesLeft()));
         }
 
-        currentPageRamBytes = (long) pageRowCount * Long.BYTES + pageData.remaining();
+        currentPageRamBytes = (long) times.length * Long.BYTES + pageData.remaining();
         if (finishPageLoad()) {
           return true;
         }

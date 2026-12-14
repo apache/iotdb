@@ -22,6 +22,7 @@ package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet;
 import org.apache.tsfile.write.record.Tablet;
 
 import java.io.IOException;
+import java.util.function.LongConsumer;
 
 /**
  * Decodes the pages of a chunk (or an aligned chunk group) straight into a {@link Tablet}, with no
@@ -48,7 +49,15 @@ public interface TabletPageReader extends AutoCloseable {
   boolean hasNextPage();
 
   /** Moves to the next page with a row in the parser range. */
-  boolean loadNextPage() throws IOException;
+  default boolean loadNextPage() throws IOException {
+    return loadNextPage(bytes -> {});
+  }
+
+  /**
+   * Reserve from the parsed headers before consuming a page body. A failed reservation is
+   * retryable.
+   */
+  boolean loadNextPage(LongConsumer reserve) throws IOException;
 
   /** Decodes the current page into the tablet; {@code maxRows} is the remaining capacity. */
   void fillTablet(Tablet tablet, int maxRows);

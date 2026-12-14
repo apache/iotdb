@@ -551,7 +551,7 @@ public class TsFileInsertionEventTableParserTabletIterator
 
   private boolean loadNextPage() throws IOException {
     pageMemoryReserved = false;
-    if (!directReader.loadNextPage()) {
+    if (!directReader.loadNextPage(this::reservePageBytes)) {
       return false;
     }
     ++pageCount;
@@ -559,17 +559,15 @@ public class TsFileInsertionEventTableParserTabletIterator
     return true;
   }
 
-  /**
-   * Reserves the memory of the decoded pages. The pages are decoded before the block is resized, so
-   * the retry that finds rows without having reserved them (the resize itself ran out of memory)
-   * reserves them here instead of exposing rows that are not accounted.
-   */
   private void reserveCurrentPageMemory() {
-    final long size = directReader.currentPageRamBytes();
+    reservePageBytes(directReader.currentPageRamBytes());
+    pageMemoryReserved = true;
+  }
+
+  private void reservePageBytes(final long size) {
     if (allocatedMemoryBlockForBatchData.getMemoryUsageInBytes() < size) {
       allocatedMemoryBlockForBatchData.forceResize(size);
     }
-    pageMemoryReserved = true;
   }
 
   private void initChunkReader(final AbstractAlignedChunkMetadata alignedChunkMetadata)

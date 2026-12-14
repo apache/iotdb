@@ -393,7 +393,7 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
       }
       selectedMeasurements = filterDeviceMeasurementsMapByPattern(deviceMeasurementsMap);
       deviceMeasurementsMapIterator = selectedMeasurements.entrySet().iterator();
-      if (!isFullSelection()) {
+      if (!isWithMod && !isFullSelection()) {
         try {
           computeScanOffsetRange();
         } catch (final Exception e) {

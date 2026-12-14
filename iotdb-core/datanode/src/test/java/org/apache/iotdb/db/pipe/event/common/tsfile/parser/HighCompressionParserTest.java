@@ -25,13 +25,20 @@ import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.scan.TsFileInsertionEventScanParser;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.table.TsFileInsertionEventTableParser;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.ChunkDirectTabletReader;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.SeriesChunkDirectTabletReader;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.TabletPageReader;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.ChunkMetadata;
+import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.TableSchema;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
+import org.apache.tsfile.read.TsFileSequenceReader;
+import org.apache.tsfile.read.common.Chunk;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.write.TsFileWriter;
 import org.apache.tsfile.write.record.Tablet;
@@ -43,7 +50,9 @@ import org.junit.Test;
 import java.io.File;
 import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Decodes TsFiles whose pages are compressed with ZSTD/GZIP and whose values use the encodings that
@@ -54,6 +63,80 @@ public class HighCompressionParserTest {
 
   private static final int ROW_COUNT = 4096;
   private static final String[] TEXT_POOL = {"alpha", "beta", "gamma"};
+
+  @Test
+  public void testRejectedPageReservationDoesNotConsumeBodies() throws Exception {
+    for (final boolean aligned : new boolean[] {true, false}) {
+      final File file =
+          Files.createTempDirectory("page-reservation").resolve("data.tsfile").toFile();
+      writeTreeFile(file, aligned);
+      try (TsFileSequenceReader reader = new TsFileSequenceReader(file.getPath())) {
+        final IDeviceID device = reader.getAllDevices().get(0);
+        final Chunk time;
+        final Chunk value;
+        final TabletPageReader pages;
+        if (aligned) {
+          final var meta = reader.getAlignedChunkMetadata(device, false).get(0);
+          time = reader.readMemChunk((ChunkMetadata) meta.getTimeChunkMetadata());
+          value = reader.readMemChunk((ChunkMetadata) meta.getValueChunkMetadataList().get(0));
+          pages =
+              new ChunkDirectTabletReader(
+                  time,
+                  Collections.singletonList(value),
+                  Collections.singletonList(TSDataType.INT64),
+                  0,
+                  0,
+                  Long.MAX_VALUE,
+                  false,
+                  Collections.emptyList(),
+                  null,
+                  ChunkDirectTabletReader.RowRetention.DROP_ROWS_WITHOUT_KEPT_CELL,
+                  false);
+        } else {
+          value = reader.readMemChunk(reader.readChunkMetadataInDevice(device).get("s0").get(0));
+          time = value;
+          pages =
+              new SeriesChunkDirectTabletReader(
+                  value, TSDataType.INT64, 0, Long.MAX_VALUE, false, null, false);
+        }
+        try (pages) {
+          final AtomicLong required = new AtomicLong();
+          final IllegalStateException refusal = new IllegalStateException();
+          try {
+            pages.loadNextPage(
+                bytes -> {
+                  required.set(bytes);
+                  throw refusal;
+                });
+            Assert.fail();
+          } catch (IllegalStateException e) {
+            Assert.assertSame(refusal, e);
+          }
+          Assert.assertTrue(required.get() > 0);
+          Assert.assertTrue(time.getData().hasRemaining());
+          Assert.assertTrue(value.getData().hasRemaining());
+          final int timePosition = time.getData().position();
+          final int valuePosition = value.getData().position();
+          Assert.assertFalse(pages.hasCurrentRow());
+          Assert.assertTrue(
+              pages.loadNextPage(
+                  bytes -> {
+                    Assert.assertEquals(required.get(), bytes);
+                    Assert.assertEquals(timePosition, time.getData().position());
+                    Assert.assertEquals(valuePosition, value.getData().position());
+                  }));
+          final Tablet tablet =
+              new Tablet(
+                  device.toString(),
+                  Collections.singletonList(new MeasurementSchema("s0", TSDataType.INT64)),
+                  1);
+          pages.fillTablet(tablet, 1);
+          Assert.assertEquals(1, tablet.getRowSize());
+          Assert.assertEquals(0L, tablet.getTimestamp(0));
+        }
+      }
+    }
+  }
 
   @Test
   public void testTableModelWithCompressedEncodings() throws Exception {
