@@ -41,6 +41,7 @@ import org.apache.iotdb.confignode.procedure.impl.region.RegionMigrateProcedure;
 import org.apache.iotdb.confignode.procedure.impl.region.RegionMigrationPlan;
 import org.apache.iotdb.confignode.procedure.impl.schema.table.DropTableProcedure;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterOrDropTableReq;
+import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.Assert;
@@ -175,6 +176,17 @@ public class ProcedureManagerTest {
     Assert.assertEquals(
         TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode(),
         PROCEDURE_MANAGER.waitingProcedureFinished(procedure, 0).getCode());
+  }
+
+  @Test
+  public void testPipeCreateTimeoutBeforeSubmissionIsReportedAsNotSubmitted() {
+    final ProcedureManager.PipeOperationSubmissionResult result =
+        PROCEDURE_MANAGER.createPipeWithSubmissionResult(
+            new TCreatePipeReq("pipe", new HashMap<>()), System.nanoTime() - 1);
+
+    Assert.assertFalse(result.submitted());
+    Assert.assertEquals(
+        TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode(), result.status().getCode());
   }
 
   @Test

@@ -51,9 +51,11 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -161,29 +163,66 @@ public class PipeTaskCoordinatorTest {
   public void testDoubleLivingCleanupSharesCreateDeadline() {
     final ProcedureManager manager = mock(ProcedureManager.class);
     when(configManager.getProcedureManager()).thenReturn(manager);
+    final TSStatus success = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
     final TSStatus failure = new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode());
-    when(manager.createPipe(any(TCreatePipeReq.class), anyLong()))
-        .thenReturn(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()), failure);
-    final TCreatePipeReq request =
-        new TCreatePipeReq("dual", new HashMap<>())
-            .setExtractorAttributes(
-                Map.of(
-                    "inclusion",
-                    "schema",
-                    PipeSourceConstant.SOURCE_DOUBLE_LIVING_KEY,
-                    "true",
-                    PipeSourceConstant.SOURCE_FORWARDING_PIPE_REQUESTS_KEY,
-                    "false",
-                    SystemConstant.SQL_DIALECT_KEY,
-                    isTableModel
-                        ? SystemConstant.SQL_DIALECT_TABLE_VALUE
-                        : SystemConstant.SQL_DIALECT_TREE_VALUE));
+    when(manager.createPipe(any(TCreatePipeReq.class), anyLong())).thenReturn(success);
+    when(manager.createPipeWithSubmissionResult(any(TCreatePipeReq.class), anyLong()))
+        .thenReturn(new ProcedureManager.PipeOperationSubmissionResult(failure, true));
 
-    Assert.assertSame(failure, coordinator.createPipe(request));
-    final ArgumentCaptor<Long> deadlines = ArgumentCaptor.forClass(Long.class);
-    verify(manager, times(2)).createPipe(any(TCreatePipeReq.class), deadlines.capture());
-    Assert.assertEquals(deadlines.getAllValues().get(0), deadlines.getAllValues().get(1));
-    verify(manager).dropPipe("dual", isTableModel, deadlines.getValue());
+    Assert.assertSame(failure, coordinator.createPipe(doubleLivingRequest()));
+    final ArgumentCaptor<Long> firstDeadline = ArgumentCaptor.forClass(Long.class);
+    final ArgumentCaptor<Long> secondDeadline = ArgumentCaptor.forClass(Long.class);
+    verify(manager).createPipe(any(TCreatePipeReq.class), firstDeadline.capture());
+    verify(manager)
+        .createPipeWithSubmissionResult(any(TCreatePipeReq.class), secondDeadline.capture());
+    Assert.assertEquals(firstDeadline.getValue(), secondDeadline.getValue());
+    verify(manager).dropPipe("dual", isTableModel, secondDeadline.getValue());
+  }
+
+  @Test
+  public void testDoubleLivingNotSubmittedCreateSchedulesAsyncCleanup() {
+    final ProcedureManager manager = mock(ProcedureManager.class);
+    when(configManager.getProcedureManager()).thenReturn(manager);
+    final TSStatus success = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+    final TSStatus timeout = new TSStatus(TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode());
+    when(manager.createPipe(any(TCreatePipeReq.class), anyLong())).thenReturn(success);
+    when(manager.createPipeWithSubmissionResult(any(TCreatePipeReq.class), anyLong()))
+        .thenReturn(new ProcedureManager.PipeOperationSubmissionResult(timeout, false));
+
+    Assert.assertSame(timeout, coordinator.createPipe(doubleLivingRequest()));
+    verify(manager).dropPipeAsync("dual", isTableModel);
+    verify(manager, never()).dropPipe(anyString(), anyBoolean(), anyLong());
+  }
+
+  @Test
+  public void testDoubleLivingSubmittedTimeoutKeepsQueuedCreate() {
+    final ProcedureManager manager = mock(ProcedureManager.class);
+    when(configManager.getProcedureManager()).thenReturn(manager);
+    final TSStatus success = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+    final TSStatus timeout = new TSStatus(TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode());
+    when(manager.createPipe(any(TCreatePipeReq.class), anyLong())).thenReturn(success);
+    when(manager.createPipeWithSubmissionResult(any(TCreatePipeReq.class), anyLong()))
+        .thenReturn(new ProcedureManager.PipeOperationSubmissionResult(timeout, true));
+
+    Assert.assertSame(timeout, coordinator.createPipe(doubleLivingRequest()));
+    verify(manager, never()).dropPipeAsync(anyString(), anyBoolean());
+    verify(manager, never()).dropPipe(anyString(), anyBoolean(), anyLong());
+  }
+
+  private TCreatePipeReq doubleLivingRequest() {
+    return new TCreatePipeReq("dual", new HashMap<>())
+        .setExtractorAttributes(
+            Map.of(
+                "inclusion",
+                "schema",
+                PipeSourceConstant.SOURCE_DOUBLE_LIVING_KEY,
+                "true",
+                PipeSourceConstant.SOURCE_FORWARDING_PIPE_REQUESTS_KEY,
+                "false",
+                SystemConstant.SQL_DIALECT_KEY,
+                isTableModel
+                    ? SystemConstant.SQL_DIALECT_TABLE_VALUE
+                    : SystemConstant.SQL_DIALECT_TREE_VALUE));
   }
 
   private TAlterPipeReq alterRequest(boolean ifExists) {

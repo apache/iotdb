@@ -176,19 +176,23 @@ public class PipeTaskCoordinator {
       return firstStatus;
     }
 
-    final TSStatus secondStatus =
-        configManager.getProcedureManager().createPipe(secondReq, deadline);
+    final ProcedureManager.PipeOperationSubmissionResult secondResult =
+        configManager.getProcedureManager().createPipeWithSubmissionResult(secondReq, deadline);
+    final TSStatus secondStatus = secondResult.status();
     if (TSStatusCode.SUCCESS_STATUS.getStatusCode() == secondStatus.getCode()) {
       return combinePipeOperationSuccessStatuses(firstStatus, secondStatus);
     }
     if (shouldCreateFirstPipe
-        && secondStatus.getCode() != TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode()) {
-      configManager
-          .getProcedureManager()
-          .dropPipe(
-              firstReq.getPipeName(),
-              SystemConstant.SQL_DIALECT_TABLE_VALUE.equals(firstDialect),
-              deadline);
+        && (!secondResult.submitted()
+            || secondStatus.getCode() != TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode())) {
+      final ProcedureManager procedureManager = configManager.getProcedureManager();
+      final boolean isFirstPipeTableModel =
+          SystemConstant.SQL_DIALECT_TABLE_VALUE.equals(firstDialect);
+      if (!secondResult.submitted() || deadline - System.nanoTime() <= 0) {
+        procedureManager.dropPipeAsync(firstReq.getPipeName(), isFirstPipeTableModel);
+      } else {
+        procedureManager.dropPipe(firstReq.getPipeName(), isFirstPipeTableModel, deadline);
+      }
     }
     return secondStatus;
   }

@@ -209,6 +209,8 @@ public final class ManagerMessages {
       "为 {} 异步提交 consensus pipe 创建失败：{}";
   public static final String FAILED_TO_SUBMIT_ASYNC_CONSENSUS_PIPE_DROP_FOR =
       "为 {} 异步提交 consensus pipe 删除失败：{}";
+  public static final String LOG_FAILED_TO_SUBMIT_ASYNCHRONOUS_DOUBLE_LIVING_PIPE_CLEANUP_DROP_FOR_ARG_ARG_CE7EF5AF =
+      "异步提交双活 Pipe 清理 DROP 操作失败：{}，原因：{}";
   public static final String FAILED_TO_SYNC_CONSUMER_GROUP_META_RESULT_STATUS =
       "同步 consumer group 元数据失败。结果状态：{}。";
   public static final String FAILED_TO_SYNC_PIPE_META_RESULT_STATUS =
@@ -475,6 +477,8 @@ public final class ManagerMessages {
       "已异步提交 consensus pipe 创建：{}";
   public static final String SUBMITTED_ASYNC_CONSENSUS_PIPE_DROP =
       "已异步提交 consensus pipe 删除：{}";
+  public static final String LOG_SUBMITTED_ASYNCHRONOUS_DOUBLE_LIVING_PIPE_CLEANUP_DROP_FOR_ARG_CE428635 =
+      "已异步提交双活 Pipe 清理 DROP 操作：{}";
   public static final String SUBMIT_REMOVEAINODEPROCEDURE_SUCCESSFULLY =
       "成功提交 RemoveAINodeProcedure，{}";
   public static final String SUBMIT_REMOVECONFIGNODEPROCEDURE_SUCCESSFULLY =
