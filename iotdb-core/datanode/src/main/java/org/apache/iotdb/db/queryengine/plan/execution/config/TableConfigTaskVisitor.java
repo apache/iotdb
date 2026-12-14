@@ -320,6 +320,16 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
   private static final ColumnFilterParser COLUMN_FILTER_PARSER = new ColumnFilterParser();
   private static final TagFilterParser TAG_FILTER_PARSER = new TagFilterParser();
 
+  private static final Set<String> PIPE_AUTHENTICATION_KEYS =
+      Set.of(
+          PipeSourceConstant.SOURCE_KEY,
+          PipeSourceConstant.EXTRACTOR_KEY,
+          PipeSinkConstant.SINK_KEY,
+          PipeSinkConstant.CONNECTOR_KEY,
+          "user",
+          "username",
+          "password");
+
   private final IClientSession clientSession;
 
   private final Metadata metadata;
@@ -1536,9 +1546,30 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
     return new AlterPipeTask(node, userName);
   }
 
+  private static PipeParameters getPipeAuthenticationParameters(
+      final Map<String, String> attributes) {
+    // A partial update may omit the plugin name. Leave other keys to the executor, which knows
+    // whether the existing plugin treats them as case-sensitive.
+    if (attributes == null || attributes.isEmpty()) {
+      return new PipeParameters(attributes);
+    }
+    final Map<String, String> parameters = new HashMap<>();
+    for (final Map.Entry<String, String> entry : attributes.entrySet()) {
+      final String key = entry.getKey();
+      if (key != null
+          && PIPE_AUTHENTICATION_KEYS.contains(
+              PipeParameters.KeyReducer.reduce(key.trim().toLowerCase(Locale.ROOT)))) {
+        parameters.put(key, entry.getValue());
+      }
+    }
+    return new PipeParameters(parameters);
+  }
+
   public static void markSourceAuthenticationAsExplicitIfNecessary(
       final Map<String, String> sourceAttributes) {
-    final PipeParameters sourceParameters = new PipeParameters(sourceAttributes);
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            getPipeAuthenticationParameters(sourceAttributes));
     if (sourceParameters.hasAnyAttributes(
         PipeSourceConstant.EXTRACTOR_IOTDB_USER_KEY,
         PipeSourceConstant.SOURCE_IOTDB_USER_KEY,
@@ -1561,7 +1592,8 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
 
   public static void markSinkAuthenticationAsExplicitIfNecessary(
       final Map<String, String> sinkAttributes) {
-    final PipeParameters sinkParameters = new PipeParameters(sinkAttributes);
+    final PipeParameters sinkParameters =
+        PipePluginAgent.normalizeSinkParameters(getPipeAuthenticationParameters(sinkAttributes));
     if (sinkParameters.hasAnyAttributes(
         PipeSinkConstant.CONNECTOR_IOTDB_USER_KEY,
         PipeSinkConstant.SINK_IOTDB_USER_KEY,
