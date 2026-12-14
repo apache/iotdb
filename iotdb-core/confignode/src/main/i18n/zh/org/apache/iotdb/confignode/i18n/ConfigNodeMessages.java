@@ -88,5 +88,15 @@ public final class ConfigNodeMessages {
   public static final String UNEXPECTED_INTERRUPTION_DURING_THE_CLOSE_METHOD_OF_LOGWRITER =
       "[ConfigRegion Update] 关闭 logWriter 过程中发生意外中断";
 
+  public static final String
+      LOG_PIPEHANDLEMETACHANGEPROCEDURE_WAS_SUBMITTED_PROCEDUREID_ARG_686E011B =
+          "已提交 PipeHandleMetaChangeProcedure，procedureId 为 {}。";
+  public static final String
+      LOG_FAILED_TO_ACQUIRE_LOCK_WHEN_PARSEHEARTBEAT_FROM_NODE_ID_ARG_F15A0EE9 =
+          "解析来自节点 (id={}) 的心跳时获取锁失败。";
+  public static final String
+      LOG_FAILED_TO_PARSE_SHUTDOWN_PROGRESS_HEARTBEAT_FROM_DATANODE_ARG_3E30F09E =
+          "解析来自 DataNode {} 的停机进度心跳失败。";
+
   private ConfigNodeMessages() {}
 }
