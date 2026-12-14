@@ -46,6 +46,7 @@ env:
 jobs:
   codecov:
     runs-on: ubuntu-latest
+    timeout-minutes: 150
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'apache/iotdb' || github.event_name == 'push'
 
     steps:
@@ -76,6 +77,7 @@ jobs:
   sonar:
     needs: [codecov]
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     if: ${{ !cancelled() && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'apache/iotdb') || github.event_name == 'push') }}
     env:
       MAVEN_OPTS: -Xms2g -Xmx8g -Dhttp.keepAlive=false -Dmaven.wagon.http.pool=false -Dmaven.wagon.http.retryHandler.class=standard -Dmaven.wagon.http.retryHandler.count=3

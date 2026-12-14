@@ -83,6 +83,7 @@ statement
 
     // UDF Statement
     | showFunctionsStatement
+    | showCreateFunctionStatement
     | dropFunctionStatement
     | createFunctionStatement
 
@@ -106,6 +107,7 @@ statement
     | showPipesStatement
     | showReceiversStatement
     | showCreatePipeStatement
+    | showCreatePipePluginStatement
     | createPipePluginStatement
     | dropPipePluginStatement
     | showPipePluginsStatement
@@ -398,6 +400,10 @@ showFunctionsStatement
     : SHOW FUNCTIONS
     ;
 
+showCreateFunctionStatement
+    : SHOW CREATE FUNCTION udfName=identifier
+    ;
+
 
 // -------------------------------------------- ExternalService Statement ----------------------------------------------------------
 createServiceStatement
@@ -541,8 +547,12 @@ showCreatePipeStatement
     : SHOW CREATE PIPE pipeName=identifier
     ;
 
+showCreatePipePluginStatement
+    : SHOW CREATE PIPEPLUGIN pluginName=identifier
+    ;
+
 createPipePluginStatement
-    : CREATE PIPEPLUGIN (IF NOT EXISTS)? pluginName=identifier AS className=string uriClause
+    : CREATE PIPEPLUGIN (IF NOT EXISTS)? pluginName=identifier AS className=string uriClause?
     ;
 
 dropPipePluginStatement
@@ -1002,6 +1012,7 @@ queryNoWith
       fillClause?
       (ORDER BY sortItem (',' sortItem)*)?
       limitOffsetClause
+      tzTimeClause?
     ;
 
 fillClause
@@ -1041,6 +1052,10 @@ limitRowCount
 rowCount
     : INTEGER_VALUE
     | QUESTION_MARK
+    ;
+
+tzTimeClause
+    : TZ '(' string ')'
     ;
 
 queryTerm
@@ -1540,7 +1555,7 @@ nonReserved
     | RANGE | READ | READONLY | RECEIVERS | RECONSTRUCT | REFRESH | REGION | REGIONID | REGIONS | REMOVE | RENAME | REPAIR | REPEAT | REPEATABLE | REPLACE | RESET | RESPECT | RESTRICT | RETURN | RETURNING | RETURNS | REVOKE | ROLE | ROLES | ROLLBACK | ROOT | ROW | ROWS | RPR_FIRST | RPR_LAST | RUNNING
     | SERIESSLOTID | SERVICE | SERVICES | SCALAR | SCHEMA | SCHEMAS | SECOND | SECURITY | SEEK | SERIALIZABLE | SESSION | SET | SETS
     | SECURITY | SHOW | SINK | SOME | SOURCE | START | STATS | STOP | STREAMS | SUBSCRIPTION | SUBSCRIPTIONS | SUBSET | SUBSTRING | SYSTEM
-    | TABLES | TABLESAMPLE | TAG | TAGS | TEXT | TEXT_STRING | TIES | TIME | TIMEPARTITION | TIMER | TIMER_XL | TIMESERIES | TIMESLOTID | TIMESTAMP | TO | TOPIC | TOPICS | TRAILING | TRANSACTION | TRUNCATE | TRY_CAST | TYPE
+    | TABLES | TABLESAMPLE | TAG | TAGS | TEXT | TEXT_STRING | TIES | TIME | TIMEPARTITION | TIMER | TIMER_XL | TIMESERIES | TIMESLOTID | TIMESTAMP | TO | TOPIC | TOPICS | TRAILING | TRANSACTION | TRUNCATE | TRY_CAST | TYPE | TZ
     | UNBOUNDED | UNCOMMITTED | UNCONDITIONAL | UNIQUE | UNKNOWN | UNMATCHED | UNTIL | UPDATE | URI | URLS | USE | USED | USER | UTF16 | UTF32 | UTF8
     | VALIDATE | VALUE | VARIABLES | VARIATION | VERBOSE | VERSION | VIEW
     | WEEK | WHILE | WINDOW | WITHIN | WITHOUT | WORK | WRAPPER | WRITE
@@ -1920,6 +1935,7 @@ TRUE: 'TRUE';
 TRUNCATE: 'TRUNCATE';
 TRY_CAST: 'TRY_CAST';
 TYPE: 'TYPE';
+TZ: 'TZ';
 UESCAPE: 'UESCAPE';
 UNBOUNDED: 'UNBOUNDED';
 UNCOMMITTED: 'UNCOMMITTED';

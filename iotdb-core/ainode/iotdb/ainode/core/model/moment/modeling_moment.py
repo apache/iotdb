@@ -296,6 +296,17 @@ class MomentPreTrainedModel(PreTrainedModel):
     base_model_prefix = "moment"
     supports_gradient_checkpointing = False
 
+    def __init__(self, config: MomentConfig):
+        # Moment's custom from_pretrained rebuilds its config from JSON, so the
+        # loader's setting on the original config is not retained. Moment does
+        # not use grouped experts, and Transformers 5 otherwise probes frozen source.
+        if (
+            hasattr(config, "_experts_implementation")
+            and config._experts_implementation is None
+        ):
+            config._experts_implementation = "eager"
+        super().__init__(config)
+
     def _init_weights(self, module):
         pass
 

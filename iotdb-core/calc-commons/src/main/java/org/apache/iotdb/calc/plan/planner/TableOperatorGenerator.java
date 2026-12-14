@@ -457,7 +457,10 @@ public abstract class TableOperatorGenerator<
             node.getStartTime(),
             node.getEndTime(),
             inputDataTypes,
-            node.getNonMonthDuration());
+            node.getNonMonthDuration(),
+            node.getTimeZone().orElseGet(context::getZoneId),
+            node.getTimeZone().isPresent(),
+            node.getOrigin());
       } else { // with month interval
         CommonOperatorContext operatorContext =
             addOperatorContext(
@@ -470,7 +473,9 @@ public abstract class TableOperatorGenerator<
             node.getEndTime(),
             inputDataTypes,
             node.getMonthDuration(),
-            context.getZoneId());
+            node.getTimeZone().orElseGet(context::getZoneId),
+            node.getTimeZone().isPresent(),
+            node.getOrigin());
       }
 
     } else { // with group keys
@@ -491,7 +496,10 @@ public abstract class TableOperatorGenerator<
             groupKeyComparator,
             inputDataTypes,
             groupingKeysIndexSet,
-            node.getNonMonthDuration());
+            node.getNonMonthDuration(),
+            node.getTimeZone().orElseGet(context::getZoneId),
+            node.getTimeZone().isPresent(),
+            node.getOrigin());
       } else { // with month interval
         CommonOperatorContext operatorContext =
             addOperatorContext(
@@ -506,7 +514,9 @@ public abstract class TableOperatorGenerator<
             inputDataTypes,
             groupingKeysIndexSet,
             node.getMonthDuration(),
-            context.getZoneId());
+            node.getTimeZone().orElseGet(context::getZoneId),
+            node.getTimeZone().isPresent(),
+            node.getOrigin());
       }
     }
   }

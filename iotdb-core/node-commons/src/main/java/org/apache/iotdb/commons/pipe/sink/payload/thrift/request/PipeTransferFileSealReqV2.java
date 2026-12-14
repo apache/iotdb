@@ -122,6 +122,9 @@ public abstract class PipeTransferFileSealReqV2 extends TPipeTransferReq {
 
     version = req.version;
     type = req.type;
+    if (req.isSetCrc32()) {
+      setCrc32(req.getCrc32());
+    }
 
     return this;
   }

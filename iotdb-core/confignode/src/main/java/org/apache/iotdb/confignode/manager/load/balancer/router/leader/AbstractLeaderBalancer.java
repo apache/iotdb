@@ -127,6 +127,12 @@ public abstract class AbstractLeaderBalancer {
         && NodeStatus.Running.equals(dataNodeStatisticsMap.get(dataNodeId).getStatus());
   }
 
+  /** Evaluate node eligibility for the group without changing the default node policy. */
+  protected boolean isDataNodeAvailableForRegionGroup(
+      TConsensusGroupId regionGroupId, int dataNodeId) {
+    return isDataNodeAvailable(dataNodeId);
+  }
+
   protected boolean isRegionAvailable(TConsensusGroupId regionGroupId, int dataNodeId) {
     // Only Running Region can be selected as RegionGroup-leader
     return regionStatisticsMap.containsKey(regionGroupId)

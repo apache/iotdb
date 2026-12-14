@@ -163,6 +163,7 @@ public class ConfigNodeDescriptor {
   private void loadProperties(TrimProperties properties) throws BadNodeUrlException, IOException {
     ConfigurationFileUtils.updateAppliedProperties(properties, false);
     memoryConfig.init(properties);
+    loadAdditionalProperties(properties);
 
     conf.setClusterName(properties.getProperty(IoTDBConstant.CLUSTER_NAME, conf.getClusterName()));
 
@@ -452,6 +453,8 @@ public class ConfigNodeDescriptor {
                 String.valueOf(conf.getConfigNodeSnapshotBufferSizeMax()))));
     SnapshotStreamFactory.setBufferSizeMax(conf.getConfigNodeSnapshotBufferSizeMax());
   }
+
+  private void loadAdditionalProperties(TrimProperties properties) throws IOException {}
 
   private void loadRatisConsensusConfig(TrimProperties properties) {
     conf.setDataRegionRatisConsensusLogAppenderBufferSize(
@@ -978,6 +981,7 @@ public class ConfigNodeDescriptor {
     commonDescriptor.loadHotModifiedDiskSpaceWarningThreshold(properties);
     loadHotModifiedProcedureConfig(properties);
     loadPipeHotModifiedProp(properties);
+    loadAdditionalProperties(properties);
     ConfigurationFileUtils.updateAppliedProperties(properties, true);
   }
 
