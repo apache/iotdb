@@ -42,6 +42,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.LoadTsFileStatement;
 import org.apache.iotdb.db.storageengine.load.active.ActiveLoadPathHelper;
+import org.apache.iotdb.db.storageengine.load.active.ActiveLoadTsFileLoader;
 import org.apache.iotdb.db.storageengine.load.config.LoadTsFileConfigurator;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
@@ -62,6 +63,9 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 public class IoTDBDataNodeReceiverTest {
 
@@ -347,6 +351,45 @@ public class IoTDBDataNodeReceiverTest {
       Files.write(receiverFile, new byte[] {4, 5, 6});
       Assert.assertArrayEquals(originalContents, Files.readAllBytes(archivedFile));
     } finally {
+      config.setLoadActiveListeningFailDir(originalFailDir);
+      config.setLoadActiveListeningFailDirMaxSizeInBytes(originalFailDirMaxSize);
+      FileUtils.deleteDirectory(tempDirectory.toFile());
+    }
+  }
+
+  @Test
+  public void testStructureFailureArchivingDoesNotWaitForLoaderClassMonitor() throws Exception {
+    final var config = IoTDBDescriptor.getInstance().getConfig();
+    final String originalFailDir = config.getLoadActiveListeningFailDir();
+    final long originalFailDirMaxSize = config.getLoadActiveListeningFailDirMaxSizeInBytes();
+    final Path tempDirectory = Files.createTempDirectory("pipe-structure-lock-test");
+    final Path failDirectory = tempDirectory.resolve("failed");
+    final Path receiverDirectory = Files.createDirectory(tempDirectory.resolve("receiver"));
+    final Path receiverFile = receiverDirectory.resolve("source.tsfile");
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      config.setLoadActiveListeningFailDir(failDirectory.toString());
+      config.setLoadActiveListeningFailDirMaxSizeInBytes(0);
+      Files.write(receiverFile, new byte[] {1, 2, 3});
+
+      synchronized (ActiveLoadTsFileLoader.class) {
+        Assert.assertTrue(
+            executor
+                .submit(
+                    () ->
+                        new ExposedReceiver()
+                            .archiveStructureFailure(
+                                Collections.singletonList(receiverFile.toString()),
+                                new TSStatus(
+                                        TSStatusCode.PIPE_TRANSFER_FILE_STRUCTURE_CORRUPTION
+                                            .getStatusCode())
+                                    .setMessage(
+                                        PipeTransferIntegrityUtils.STRUCTURE_CORRUPTION_MARKER)))
+                .get(5, TimeUnit.SECONDS));
+      }
+    } finally {
+      executor.shutdownNow();
+      executor.awaitTermination(5, TimeUnit.SECONDS);
       config.setLoadActiveListeningFailDir(originalFailDir);
       config.setLoadActiveListeningFailDirMaxSizeInBytes(originalFailDirMaxSize);
       FileUtils.deleteDirectory(tempDirectory.toFile());

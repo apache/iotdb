@@ -154,6 +154,14 @@ public class LoadTsFileManager {
         .enforceFailureDirectoryMaxSizeWithIndexInvalidation(failDirectory, newestGroup);
   }
 
+  public boolean publishActiveLoadFailureDirectoryGroup(
+      final File stagingDirectory, final File failDirectory, final File targetDirectory)
+      throws IOException {
+    return activeLoadAgent
+        .loader()
+        .publishStagedFailureGroup(stagingDirectory, failDirectory, targetDirectory);
+  }
+
   private long getCleanupTaskDelayInMs() {
     return CONFIG.getLoadCleanupTaskExecutionDelayTimeSeconds() * 1000L;
   }
