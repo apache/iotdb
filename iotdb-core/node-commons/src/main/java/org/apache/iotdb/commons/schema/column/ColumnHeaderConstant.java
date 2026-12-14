@@ -704,7 +704,7 @@ public class ColumnHeaderConstant {
   public static final List<ColumnHeader> showPipeProceduresColumnHeaders =
       ImmutableList.of(
           new ColumnHeader(ID, TSDataType.TEXT),
-          new ColumnHeader(PROCEDURE_ID, TSDataType.TEXT),
+          new ColumnHeader(PROCEDURE_ID, TSDataType.INT64),
           new ColumnHeader(OPERATION, TSDataType.TEXT),
           new ColumnHeader(STATE, TSDataType.TEXT),
           new ColumnHeader(PROGRESS, TSDataType.TEXT),

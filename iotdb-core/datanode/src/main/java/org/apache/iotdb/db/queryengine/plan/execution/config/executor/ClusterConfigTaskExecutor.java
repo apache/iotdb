@@ -165,7 +165,6 @@ import org.apache.iotdb.confignode.rpc.thrift.TGetUdfTableReq;
 import org.apache.iotdb.confignode.rpc.thrift.TMigrateRegionReq;
 import org.apache.iotdb.confignode.rpc.thrift.TPipeConfigTransferReq;
 import org.apache.iotdb.confignode.rpc.thrift.TPipeConfigTransferResp;
-import org.apache.iotdb.confignode.rpc.thrift.TPipeProcedureInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TReconstructRegionReq;
 import org.apache.iotdb.confignode.rpc.thrift.TRegionInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TRemoveRegionReq;
@@ -3384,9 +3383,8 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       if (Objects.nonNull(userName)) {
         tShowPipeProceduresReq.setUserName(userName);
       }
-      final List<TPipeProcedureInfo> tShowPipeInfoList =
-          configNodeClient.showPipeProcedures(tShowPipeProceduresReq).getPipeProcedureInfoList();
-      ShowPipeProceduresTask.buildTSBlock(tShowPipeInfoList, future);
+      ShowPipeProceduresTask.buildTSBlock(
+          configNodeClient.showPipeProcedures(tShowPipeProceduresReq), future);
     } catch (final Exception e) {
       future.setException(e);
     }

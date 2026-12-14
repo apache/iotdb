@@ -19,9 +19,11 @@
 
 package org.apache.iotdb.db.queryengine.plan.execution.config.sys.pipe;
 
+import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
 import org.apache.iotdb.commons.schema.column.ColumnHeaderConstant;
 import org.apache.iotdb.confignode.rpc.thrift.TPipeProcedureInfo;
+import org.apache.iotdb.confignode.rpc.thrift.TShowPipeProceduresResp;
 import org.apache.iotdb.db.queryengine.common.header.DatasetHeader;
 import org.apache.iotdb.db.queryengine.common.header.DatasetHeaderFactory;
 import org.apache.iotdb.db.queryengine.plan.execution.config.ConfigTaskResult;
@@ -35,6 +37,7 @@ import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
 import org.apache.tsfile.utils.BytesUtils;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -52,8 +55,15 @@ public class ShowPipeProceduresTask implements IConfigTask {
   }
 
   public static void buildTSBlock(
-      final List<TPipeProcedureInfo> pipeProcedureInfoList,
-      final SettableFuture<ConfigTaskResult> future) {
+      final TShowPipeProceduresResp response, final SettableFuture<ConfigTaskResult> future) {
+    if (response.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      future.setException(new IoTDBException(response.getStatus()));
+      return;
+    }
+    final List<TPipeProcedureInfo> pipeProcedureInfoList =
+        response.isSetPipeProcedureInfoList()
+            ? response.getPipeProcedureInfoList()
+            : Collections.emptyList();
     final List<TSDataType> outputDataTypes =
         ColumnHeaderConstant.showPipeProceduresColumnHeaders.stream()
             .map(ColumnHeader::getColumnType)

@@ -58,6 +58,7 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Types;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -117,6 +118,7 @@ public class IoTDBPipeOperationDiagnosticsIT {
       final ResultSetMetaData metadata = resultSet.getMetaData();
       Assert.assertEquals(6, metadata.getColumnCount());
       Assert.assertEquals("ProcedureId", metadata.getColumnLabel(2));
+      Assert.assertEquals(Types.BIGINT, metadata.getColumnType(2));
     }
   }
 
@@ -368,7 +370,8 @@ public class IoTDBPipeOperationDiagnosticsIT {
         if (pipeName.equals(resultSet.getString("ID"))
             && operation.equals(resultSet.getString("operation"))) {
           Assert.assertNull(pipeName + " " + operation, procedureId);
-          procedureId = Long.parseLong(resultSet.getString("ProcedureId"));
+          procedureId = resultSet.getLong("ProcedureId");
+          Assert.assertFalse(resultSet.wasNull());
           Assert.assertEquals(state, resultSet.getString("State"));
           Assert.assertEquals(progress, resultSet.getString("Progress"));
         }

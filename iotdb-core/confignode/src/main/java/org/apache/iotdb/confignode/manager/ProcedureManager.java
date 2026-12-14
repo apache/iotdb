@@ -39,6 +39,8 @@ import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.path.PathDeserializeUtil;
 import org.apache.iotdb.commons.path.PathPatternTree;
 import org.apache.iotdb.commons.pipe.agent.plugin.meta.PipePluginMeta;
+import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
+import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
 import org.apache.iotdb.commons.schema.table.AlterOrDropTableOperationType;
@@ -1921,19 +1923,25 @@ public class ProcedureManager {
   }
 
   public TSStatus dropPipe(String pipeName, boolean isTableModel) {
+    return dropPipe(pipeName, isTableModel, newPipeOperationDeadline());
+  }
+
+  public TSStatus dropPipe(String pipeName, boolean isTableModel, long deadline) {
     try {
       final DropPipeProcedureV2 procedure = new DropPipeProcedureV2(pipeName, isTableModel);
-      return submitPipeOperationAndWait(procedure);
+      return submitPipeOperationAndWait(procedure, deadline);
     } catch (Exception e) {
       return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode()).setMessage(e.getMessage());
     }
   }
 
+  public static long newPipeOperationDeadline() {
+    return System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(PIPE_PROCEDURE_WAIT_TIME_OUT);
+  }
+
   private TSStatus submitPipeOperationAndWait(final AbstractOperatePipeProcedureV2 procedure)
       throws InterruptedException {
-    final long deadline =
-        System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(PIPE_PROCEDURE_WAIT_TIME_OUT);
-    return submitPipeOperationAndWait(procedure, deadline);
+    return submitPipeOperationAndWait(procedure, newPipeOperationDeadline());
   }
 
   private TSStatus submitPipeOperationAndWait(
@@ -2021,17 +2029,20 @@ public class ProcedureManager {
         .filter(AbstractOperatePipeProcedureV2.class::isInstance)
         .map(AbstractOperatePipeProcedureV2.class::cast)
         .forEach(procedure -> procedures.put(procedure.getProcId(), procedure));
-    final Set<String> availableNames;
+    final Map<String, Boolean> visibilityByName = new HashMap<>();
+    final PipeTableResp pipeTableResp;
     try {
-      PipeTableResp pipeTableResp =
+      pipeTableResp =
           (PipeTableResp) configManager.getConsensusManager().read(new ShowPipePlanV2());
-      availableNames =
-          (req.isSetIsTableModel()
-                  ? pipeTableResp.filter(null, null, req.isTableModel, req.userName)
-                  : pipeTableResp.filter(null, null, req.userName))
-              .getAllPipeMeta().stream()
-                  .map(pipeMeta -> pipeMeta.getStaticMeta().getPipeName())
-                  .collect(Collectors.toSet());
+      for (final PipeMeta pipeMeta : pipeTableResp.getAllPipeMeta()) {
+        final PipeStaticMeta meta = pipeMeta.getStaticMeta();
+        if (!req.isSetIsTableModel() || meta.visibleUnder(req.isTableModel)) {
+          visibilityByName.merge(
+              meta.getPipeName(),
+              pipeTableResp.isVisible4User(req.userName, meta),
+              Boolean::logicalOr);
+        }
+      }
     } catch (final ConsensusException e) {
       PipeLogger.log(
           LOGGER::warn,
@@ -2045,7 +2056,9 @@ public class ProcedureManager {
     return new TShowPipeProceduresResp(RpcUtils.SUCCESS_STATUS)
         .setPipeProcedureInfoList(
             procedures.values().stream()
-                .filter(procedure -> availableNames.contains(procedure.getPipeName()))
+                .filter(
+                    procedure ->
+                        isPipeProcedureVisible(procedure, req, pipeTableResp, visibilityByName))
                 .sorted(Comparator.comparingLong(Procedure::getProcId))
                 .map(
                     procedure -> {
@@ -2073,6 +2086,28 @@ public class ProcedureManager {
                       return info;
                     })
                 .collect(Collectors.toList()));
+  }
+
+  private static boolean isPipeProcedureVisible(
+      final AbstractOperatePipeProcedureV2 procedure,
+      final TShowPipeProceduresReq req,
+      final PipeTableResp pipeTableResp,
+      final Map<String, Boolean> visibilityByName) {
+    final Boolean visible = visibilityByName.get(procedure.getPipeName());
+    if (procedure instanceof CreatePipeProcedureV2
+        && procedure.isClientOperation()
+        && !procedure.isPipeMetaPersisted()
+        && !procedure.isSuccess()) {
+      // A queued or failed CREATE may have no metadata. Never bypass a hidden existing pipe.
+      if (Boolean.FALSE.equals(visible)) {
+        return false;
+      }
+      final PipeStaticMeta requested =
+          ((CreatePipeProcedureV2) procedure).getPipeStaticMetaForVisibility();
+      return (!req.isSetIsTableModel() || requested.visibleUnder(req.isTableModel))
+          && pipeTableResp.isVisible4User(req.userName, requested);
+    }
+    return Boolean.TRUE.equals(visible);
   }
 
   private boolean resolveIsTableModel(String pipeName) {

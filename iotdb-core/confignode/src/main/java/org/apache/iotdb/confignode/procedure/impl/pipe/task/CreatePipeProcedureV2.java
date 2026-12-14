@@ -83,7 +83,7 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(CreatePipeProcedureV2.class);
 
-  private TCreatePipeReq createPipeRequest;
+  private volatile TCreatePipeReq createPipeRequest;
 
   private PipeStaticMeta pipeStaticMeta;
   private PipeRuntimeMeta pipeRuntimeMeta;
@@ -126,6 +126,21 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
   @Override
   public String getPipeName() {
     return createPipeRequest.getPipeName();
+  }
+
+  /** The request determines visibility even before the procedure has calculated its metadata. */
+  public PipeStaticMeta getPipeStaticMetaForVisibility() {
+    return buildPipeStaticMeta(getSubmittedTime());
+  }
+
+  private PipeStaticMeta buildPipeStaticMeta(final long creationTime) {
+    final TCreatePipeReq request = createPipeRequest;
+    return new PipeStaticMeta(
+        request.getPipeName(),
+        creationTime,
+        request.getExtractorAttributes(),
+        request.getProcessorAttributes(),
+        request.getConnectorAttributes());
   }
 
   /**
@@ -175,8 +190,11 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
             createPipeRequest.getProcessorAttributes(),
             createPipeRequest.getConnectorAttributes());
 
-    checkAndEnrichSourceAuthentication(env, createPipeRequest.getExtractorAttributes());
-    checkAndEnrichSinkAuthentication(env, createPipeRequest.getConnectorAttributes());
+    // Progress queries can read the request while authentication updates its attribute maps.
+    final TCreatePipeReq validatedRequest = createPipeRequest.deepCopy();
+    checkAndEnrichSourceAuthentication(env, validatedRequest.getExtractorAttributes());
+    checkAndEnrichSinkAuthentication(env, validatedRequest.getConnectorAttributes());
+    createPipeRequest = validatedRequest;
 
     return pipeTaskInfo.get().checkBeforeCreatePipe(createPipeRequest);
   }
@@ -290,12 +308,7 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
         createPipeRequest.getPipeName());
 
     pipeStaticMeta =
-        new PipeStaticMeta(
-            createPipeRequest.getPipeName(),
-            pipeTaskInfo.get().generateUniqueCreationTime(createPipeRequest.getPipeName()),
-            createPipeRequest.getExtractorAttributes(),
-            createPipeRequest.getProcessorAttributes(),
-            createPipeRequest.getConnectorAttributes());
+        buildPipeStaticMeta(pipeTaskInfo.get().generateUniqueCreationTime(getPipeName()));
 
     final ConcurrentMap<Integer, PipeTaskMeta> consensusGroupIdToTaskMetaMap =
         new ConcurrentHashMap<>();

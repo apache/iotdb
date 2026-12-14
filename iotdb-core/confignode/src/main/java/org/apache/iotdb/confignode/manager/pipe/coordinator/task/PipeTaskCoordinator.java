@@ -57,7 +57,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class PipeTaskCoordinator {
@@ -135,9 +134,7 @@ public class PipeTaskCoordinator {
   }
 
   private TSStatus createDoubleLivingPipe(final TCreatePipeReq req) {
-    final long deadline =
-        System.nanoTime()
-            + TimeUnit.MILLISECONDS.toNanos(ProcedureManager.PIPE_PROCEDURE_WAIT_TIME_OUT);
+    final long deadline = ProcedureManager.newPipeOperationDeadline();
     final PipeParameters sourceParameters = new PipeParameters(req.getExtractorAttributes());
     final TSStatus validationStatus = validateDoubleLivingPipeParameters(sourceParameters);
     if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != validationStatus.getCode()) {
@@ -189,7 +186,9 @@ public class PipeTaskCoordinator {
       configManager
           .getProcedureManager()
           .dropPipe(
-              firstReq.getPipeName(), SystemConstant.SQL_DIALECT_TABLE_VALUE.equals(firstDialect));
+              firstReq.getPipeName(),
+              SystemConstant.SQL_DIALECT_TABLE_VALUE.equals(firstDialect),
+              deadline);
     }
     return secondStatus;
   }

@@ -19,16 +19,20 @@
 
 package org.apache.iotdb.confignode.manager.pipe.coordinator.task;
 
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
+import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.confignode.conf.ConfigNodeDescriptor;
 import org.apache.iotdb.confignode.consensus.request.write.pipe.task.CreatePipePlanV2;
 import org.apache.iotdb.confignode.consensus.request.write.pipe.task.DropPipePlanV2;
 import org.apache.iotdb.confignode.manager.ConfigManager;
+import org.apache.iotdb.confignode.manager.ProcedureManager;
 import org.apache.iotdb.confignode.persistence.pipe.PipeTaskInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterPipeReq;
+import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TStartPipeReq;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -39,14 +43,20 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
+import org.mockito.ArgumentCaptor;
 
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
 @RunWith(Parameterized.class)
 public class PipeTaskCoordinatorTest {
@@ -145,6 +155,35 @@ public class PipeTaskCoordinatorTest {
             .getCode());
     verifyNoMoreInteractions(configManager);
     Assert.assertFalse(pipeTaskInfo.isPipeExisted("p", isTableModel));
+  }
+
+  @Test
+  public void testDoubleLivingCleanupSharesCreateDeadline() {
+    final ProcedureManager manager = mock(ProcedureManager.class);
+    when(configManager.getProcedureManager()).thenReturn(manager);
+    final TSStatus failure = new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode());
+    when(manager.createPipe(any(TCreatePipeReq.class), anyLong()))
+        .thenReturn(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()), failure);
+    final TCreatePipeReq request =
+        new TCreatePipeReq("dual", new HashMap<>())
+            .setExtractorAttributes(
+                Map.of(
+                    "inclusion",
+                    "schema",
+                    PipeSourceConstant.SOURCE_DOUBLE_LIVING_KEY,
+                    "true",
+                    PipeSourceConstant.SOURCE_FORWARDING_PIPE_REQUESTS_KEY,
+                    "false",
+                    SystemConstant.SQL_DIALECT_KEY,
+                    isTableModel
+                        ? SystemConstant.SQL_DIALECT_TABLE_VALUE
+                        : SystemConstant.SQL_DIALECT_TREE_VALUE));
+
+    Assert.assertSame(failure, coordinator.createPipe(request));
+    final ArgumentCaptor<Long> deadlines = ArgumentCaptor.forClass(Long.class);
+    verify(manager, times(2)).createPipe(any(TCreatePipeReq.class), deadlines.capture());
+    Assert.assertEquals(deadlines.getAllValues().get(0), deadlines.getAllValues().get(1));
+    verify(manager).dropPipe("dual", isTableModel, deadlines.getValue());
   }
 
   private TAlterPipeReq alterRequest(boolean ifExists) {
