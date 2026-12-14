@@ -306,7 +306,7 @@ public class MTreeBelowDatabaseMemoryImplTest {
   // the schema region can avoid persisting a no-op update.
   @Test
   public void testCreateOrUpdateTableDeviceReportsCreationStatus() throws Exception {
-    final MTreeBelowSGMemoryImpl mtree = newMTree();
+    final MTreeBelowDatabaseMemoryImpl mtree = newMTree();
     final AtomicInteger pointerAcquisitions = new AtomicInteger();
     final AtomicInteger attributeUpdates = new AtomicInteger();
 
