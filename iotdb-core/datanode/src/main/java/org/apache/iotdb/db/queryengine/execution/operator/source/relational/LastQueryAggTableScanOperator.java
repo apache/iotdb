@@ -708,33 +708,11 @@ public class LastQueryAggTableScanOperator extends AbstractAggTableScanOperator 
         return;
       }
 
-      dataNodeQueryContext.lock(true);
-      try {
-        Pair<Integer, Map<String, TimeValuePair>> deviceInfo =
-            dataNodeQueryContext.getDeviceInfo(tableCompleteName, currentDeviceEntry);
-        Map<String, TimeValuePair> values = deviceInfo.getRight();
-
-        int size = updateMeasurementList.size();
-        for (int i = 0; i < size; i++) {
-          String measurementName = updateMeasurementList.get(i);
-          TimeValuePair timeValuePair = updateTimeValuePairList.get(i);
-          if (values.containsKey(measurementName)) {
-            TimeValuePair oldValue = values.get(measurementName);
-            if (timeValuePair.getTimestamp() > oldValue.getTimestamp()) {
-              values.put(measurementName, timeValuePair);
-            }
-          } else {
-            values.put(measurementName, timeValuePair);
-          }
-        }
-
-        deviceInfo.left--;
-        if (deviceInfo.left == 0) {
-          dataNodeQueryContext.updateLastCache(tableCompleteName, currentDeviceEntry);
-        }
-      } finally {
-        dataNodeQueryContext.unLock(true);
-      }
+      // A device already served from the cache by a sibling fragment instance is not registered
+      // for scanning, and mergeScannedValuesAndDecreaseScanCount ignores it, so the scan below
+      // only answers the query and never writes the cache back.
+      dataNodeQueryContext.mergeScannedValuesAndDecreaseScanCount(
+          tableCompleteName, currentDeviceEntry, updateMeasurementList, updateTimeValuePairList);
     }
   }
 

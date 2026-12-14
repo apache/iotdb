@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.queryengine.plan.execution.config.metadata.relational;
 
+import org.apache.iotdb.common.rpc.thrift.Model;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
@@ -30,6 +31,7 @@ import org.apache.iotdb.db.queryengine.common.header.DatasetHeaderFactory;
 import org.apache.iotdb.db.queryengine.plan.execution.config.ConfigTaskResult;
 import org.apache.iotdb.db.queryengine.plan.execution.config.IConfigTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.executor.IConfigTaskExecutor;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateFunctionTask;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.TSStatusCode;
 
@@ -52,20 +54,26 @@ public class ShowCreatePipeTask implements IConfigTask {
 
   private final String pipeName;
   private final String userName;
+  private final Model model;
 
   public ShowCreatePipeTask(final String pipeName, final String userName) {
+    this(pipeName, userName, Model.TABLE);
+  }
+
+  public ShowCreatePipeTask(final String pipeName, final String userName, final Model model) {
     this.pipeName = pipeName;
     this.userName = userName;
+    this.model = model;
   }
 
   @Override
   public ListenableFuture<ConfigTaskResult> execute(final IConfigTaskExecutor configTaskExecutor)
       throws InterruptedException {
-    return configTaskExecutor.showCreatePipe(pipeName, userName);
+    return configTaskExecutor.showCreatePipe(pipeName, userName, model);
   }
 
   public static void buildTsBlock(
-      final PipeMeta pipeMeta, final SettableFuture<ConfigTaskResult> future) {
+      final PipeMeta pipeMeta, final Model model, final SettableFuture<ConfigTaskResult> future) {
     final List<TSDataType> outputDataTypes =
         ColumnHeaderConstant.showCreatePipeColumnHeaders.stream()
             .map(ColumnHeader::getColumnType)
@@ -79,7 +87,8 @@ public class ShowCreatePipeTask implements IConfigTask {
             new Binary(pipeMeta.getStaticMeta().getPipeName(), TSFileConfig.STRING_CHARSET));
     builder
         .getColumnBuilder(1)
-        .writeBinary(new Binary(getShowCreatePipeSQL(pipeMeta), TSFileConfig.STRING_CHARSET));
+        .writeBinary(
+            new Binary(getShowCreatePipeSQL(pipeMeta, model), TSFileConfig.STRING_CHARSET));
     builder.declarePosition();
 
     final DatasetHeader datasetHeader = DatasetHeaderFactory.getShowCreatePipeColumnHeader();
@@ -87,9 +96,17 @@ public class ShowCreatePipeTask implements IConfigTask {
   }
 
   public static String getShowCreatePipeSQL(final PipeMeta pipeMeta) {
+    return getShowCreatePipeSQL(pipeMeta, Model.TABLE);
+  }
+
+  public static String getShowCreatePipeSQL(final PipeMeta pipeMeta, final Model model) {
     final StringBuilder builder =
         new StringBuilder("CREATE PIPE ")
-            .append(ShowCreateTableTask.getIdentifier(pipeMeta.getStaticMeta().getPipeName()));
+            .append(
+                Model.TREE.equals(model)
+                    ? ShowCreateFunctionTask.quoteTreeIdentifier(
+                        pipeMeta.getStaticMeta().getPipeName())
+                    : ShowCreateTableTask.getIdentifier(pipeMeta.getStaticMeta().getPipeName()));
 
     appendAttributesClause(
         builder,
@@ -99,10 +116,13 @@ public class ShowCreatePipeTask implements IConfigTask {
         builder,
         "WITH PROCESSOR",
         sanitizeCommonAttributes(pipeMeta.getStaticMeta().getProcessorParameters().getAttribute()));
-    appendAttributesClause(
-        builder,
-        "WITH SINK",
-        sanitizeSinkAttributes(pipeMeta.getStaticMeta().getSinkParameters().getAttribute()));
+    final Map<String, String> sinkAttributes =
+        sanitizeSinkAttributes(pipeMeta.getStaticMeta().getSinkParameters().getAttribute());
+    if (Model.TREE.equals(model) && sinkAttributes.isEmpty()) {
+      builder.append(" WITH SINK ()");
+    } else {
+      appendAttributesClause(builder, "WITH SINK", sinkAttributes);
+    }
 
     return builder.toString();
   }

@@ -128,6 +128,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TableSubquer
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TimeDurationLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Trim;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TypeParameter;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Tz;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Union;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.UnpivotRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Values;
@@ -226,9 +227,13 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCluster;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowClusterId;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowConfigNodes;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowConfiguration;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateContinuousQuery;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateDatabase;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateFunction;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipe;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipePlugin;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTopic;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTrigger;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentDatabase;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentSqlDialect;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentTimestamp;
@@ -920,6 +925,24 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
   }
 
   @Override
+  public Node visitShowCreateFunctionStatement(
+      RelationalSqlParser.ShowCreateFunctionStatementContext ctx) {
+    return new ShowCreateFunction(((Identifier) visit(ctx.udfName)).getValue());
+  }
+
+  @Override
+  public Node visitShowCreateTriggerStatement(
+      RelationalSqlParser.ShowCreateTriggerStatementContext ctx) {
+    return new ShowCreateTrigger(((Identifier) visit(ctx.triggerName)).getValue());
+  }
+
+  @Override
+  public Node visitShowCreateContinuousQueryStatement(
+      RelationalSqlParser.ShowCreateContinuousQueryStatementContext ctx) {
+    return new ShowCreateContinuousQuery(((Identifier) visit(ctx.cqId)).getValue());
+  }
+
+  @Override
   public Node visitCreateServiceStatement(RelationalSqlParser.CreateServiceStatementContext ctx) {
     throw new UnsupportedOperationException(SERVICE_MANAGEMENT_NOT_SUPPORTED);
   }
@@ -1147,13 +1170,19 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
   }
 
   @Override
+  public Node visitShowCreatePipePluginStatement(
+      RelationalSqlParser.ShowCreatePipePluginStatementContext ctx) {
+    return new ShowCreatePipePlugin(((Identifier) visit(ctx.pluginName)).getValue());
+  }
+
+  @Override
   public Node visitCreatePipePluginStatement(
       RelationalSqlParser.CreatePipePluginStatementContext ctx) {
     final String pluginName = ((Identifier) visit(ctx.identifier())).getValue();
     final boolean hasIfNotExistsCondition =
         ctx.IF() != null && ctx.NOT() != null && ctx.EXISTS() != null;
     final String className = ((StringLiteral) visit(ctx.className)).getValue();
-    final String uriString = parseAndValidateURI(ctx.uriClause());
+    final String uriString = ctx.uriClause() == null ? null : parseAndValidateURI(ctx.uriClause());
     return new CreatePipePlugin(pluginName, hasIfNotExistsCondition, className, uriString);
   }
 
@@ -2186,7 +2215,8 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
         body.getFill(),
         body.getOrderBy(),
         body.getOffset(),
-        body.getLimit());
+        body.getLimit(),
+        body.getTz());
   }
 
   @Override
@@ -2242,6 +2272,8 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
       limit = visitIfPresent(ctx.limitOffsetClause().limit, Node.class);
     }
 
+    Optional<Tz> tz = visitIfPresent(ctx.tzTimeClause(), Tz.class);
+
     if (term instanceof QuerySpecification) {
       // When we have a simple query specification
       // followed by order by, offset, limit or fetch,
@@ -2265,14 +2297,16 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
               query.getWindows(),
               orderBy,
               offset,
-              limit),
+              limit,
+              tz),
+          Optional.empty(),
           Optional.empty(),
           Optional.empty(),
           Optional.empty(),
           Optional.empty());
     }
 
-    return new Query(getLocation(ctx), Optional.empty(), term, fill, orderBy, offset, limit);
+    return new Query(getLocation(ctx), Optional.empty(), term, fill, orderBy, offset, limit, tz);
   }
 
   @Override
@@ -2406,6 +2440,11 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
   }
 
   @Override
+  public Node visitTzTimeClause(RelationalSqlParser.TzTimeClauseContext ctx) {
+    return new Tz(getLocation(ctx), ((StringLiteral) visit(ctx.string())).getValue());
+  }
+
+  @Override
   public Node visitQuerySpecification(RelationalSqlParser.QuerySpecificationContext ctx) {
     return buildQuerySpecification(
         ctx,
@@ -2480,6 +2519,7 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
         visitIfPresent(having, Expression.class),
         Optional.empty(),
         visit(windowDefinitions, WindowDefinition.class),
+        Optional.empty(),
         Optional.empty(),
         Optional.empty(),
         Optional.empty());

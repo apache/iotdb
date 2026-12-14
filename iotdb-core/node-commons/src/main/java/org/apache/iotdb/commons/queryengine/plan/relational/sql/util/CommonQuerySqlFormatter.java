@@ -52,6 +52,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TableFunctio
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TableFunctionInvocation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TableFunctionTableArgument;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TableSubquery;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Tz;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Union;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.UnpivotRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Values;
@@ -141,6 +142,7 @@ public class CommonQuerySqlFormatter implements CommonQueryAstVisitor<Void, Inte
     node.getOrderBy().ifPresent(orderBy -> process(orderBy, indent));
     node.getOffset().ifPresent(offset -> process(offset, indent));
     node.getLimit().ifPresent(limit -> process(limit, indent));
+    node.getTz().ifPresent(tz -> process(tz, indent));
     return null;
   }
 
@@ -199,6 +201,12 @@ public class CommonQuerySqlFormatter implements CommonQueryAstVisitor<Void, Inte
   @Override
   public Void visitLimit(Limit node, Integer indent) {
     append(indent, "LIMIT ").append(formatExpression(node.getRowCount())).append('\n');
+    return null;
+  }
+
+  @Override
+  public Void visitTz(Tz node, Integer indent) {
+    append(indent, "TZ('").append(node.getZoneId().getId()).append("')").append('\n');
     return null;
   }
 
@@ -568,6 +576,7 @@ public class CommonQuerySqlFormatter implements CommonQueryAstVisitor<Void, Inte
     node.getOrderBy().ifPresent(orderBy -> process(orderBy, indent));
     node.getOffset().ifPresent(offset -> process(offset, indent));
     node.getLimit().ifPresent(limit -> process(limit, indent));
+    node.getTz().ifPresent(tz -> process(tz, indent));
     return null;
   }
 

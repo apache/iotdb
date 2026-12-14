@@ -83,8 +83,13 @@ statement
 
     // UDF Statement
     | showFunctionsStatement
+    | showCreateFunctionStatement
     | dropFunctionStatement
     | createFunctionStatement
+
+    // Tree-model metadata
+    | showCreateTriggerStatement
+    | showCreateContinuousQueryStatement
 
     // ExternalService Statement
     | createServiceStatement
@@ -106,6 +111,7 @@ statement
     | showPipesStatement
     | showReceiversStatement
     | showCreatePipeStatement
+    | showCreatePipePluginStatement
     | createPipePluginStatement
     | dropPipePluginStatement
     | showPipePluginsStatement
@@ -196,8 +202,6 @@ statement
 
     // Copy Statement
     | copyToStatement
-
-    // View, Trigger, CQ, Quota are not supported yet
     ;
 
 
@@ -398,6 +402,18 @@ showFunctionsStatement
     : SHOW FUNCTIONS
     ;
 
+showCreateFunctionStatement
+    : SHOW CREATE FUNCTION udfName=identifier
+    ;
+
+showCreateTriggerStatement
+    : SHOW CREATE TRIGGER triggerName=identifier
+    ;
+
+showCreateContinuousQueryStatement
+    : SHOW CREATE (CQ | CONTINUOUS QUERY) cqId=identifier
+    ;
+
 
 // -------------------------------------------- ExternalService Statement ----------------------------------------------------------
 createServiceStatement
@@ -541,8 +557,12 @@ showCreatePipeStatement
     : SHOW CREATE PIPE pipeName=identifier
     ;
 
+showCreatePipePluginStatement
+    : SHOW CREATE PIPEPLUGIN pluginName=identifier
+    ;
+
 createPipePluginStatement
-    : CREATE PIPEPLUGIN (IF NOT EXISTS)? pluginName=identifier AS className=string uriClause
+    : CREATE PIPEPLUGIN (IF NOT EXISTS)? pluginName=identifier AS className=string uriClause?
     ;
 
 dropPipePluginStatement
@@ -1002,6 +1022,7 @@ queryNoWith
       fillClause?
       (ORDER BY sortItem (',' sortItem)*)?
       limitOffsetClause
+      tzTimeClause?
     ;
 
 fillClause
@@ -1041,6 +1062,10 @@ limitRowCount
 rowCount
     : INTEGER_VALUE
     | QUESTION_MARK
+    ;
+
+tzTimeClause
+    : TZ '(' string ')'
     ;
 
 queryTerm
@@ -1565,7 +1590,7 @@ nonReserved
     // IMPORTANT: this rule must only contain tokens. Nested rules are not supported. See SqlParser.exitNonReserved
     : ABSENT | ADD | ADMIN | AFTER | ALL | ANALYZE | ANY | ARRAY | ASC | AT | ATTRIBUTE | AUDIT | AUTH | AUTHORIZATION | AVAILABLE
     | BEGIN | BERNOULLI | BOTH
-    | CACHE | CALL | CALLED | CASCADE | CATALOG | CATALOGS | CHAR | CHARACTER | CHARSET | CLEAR | CLUSTER | CLUSTERID | COLUMN | COLUMNS | COMMENT | COMMIT | COMMITTED | CONDITION | CONDITIONAL | CONFIGNODES | CONFIGNODE | CONFIGURATION | CONNECTOR | CONSTANT | COPARTITION | COPY | COUNT | CURRENT
+    | CACHE | CALL | CALLED | CASCADE | CATALOG | CATALOGS | CHAR | CHARACTER | CHARSET | CLEAR | CLUSTER | CLUSTERID | COLUMN | COLUMNS | COMMENT | COMMIT | COMMITTED | CONDITION | CONDITIONAL | CONFIGNODES | CONFIGNODE | CONFIGURATION | CONNECTOR | CONSTANT | CONTINUOUS | COPARTITION | COPY | COUNT | CQ | CURRENT
     | DATA | DATABASE | DATABASES | DATANODE | DATANODES | DATASET | DATE | DAY | DEBUG | DECLARE | DEFAULT | DEFINE | DEFINER | DENY | DESC | DESCRIPTOR | DETAILS| DETERMINISTIC | DEVICES | DISTRIBUTED | DO | DOUBLE
     | ELSEIF | EMPTY | ENCODING | ERROR | EXCLUDE | EXCLUDING | EXPLAIN | EXTRACTOR
     | FETCH | FIELD | FILTER | FINAL | FIRST | FLUSH | FOLLOWING | FORCEDLY | FORMAT | FUNCTION | FUNCTIONS
@@ -1583,7 +1608,7 @@ nonReserved
     | RANGE | READ | READONLY | RECEIVERS | RECONSTRUCT | REFRESH | REGION | REGIONID | REGIONS | REMOVE | RENAME | REPAIR | REPEAT | REPEATABLE | REPLACE | RESET | RESPECT | RESTRICT | RETURN | RETURNING | RETURNS | REVOKE | ROLE | ROLES | ROLLBACK | ROOT | ROW | ROWS | RPR_FIRST | RPR_LAST | RUNNING
     | SERIESSLOTID | SERVICE | SERVICES | SCALAR | SCHEMA | SCHEMAS | SECOND | SECURITY | SEEK | SERIALIZABLE | SESSION | SET | SETS
     | SECURITY | SHOW | SINK | SOME | SOURCE | START | STATS | STOP | STREAMS | SUBSCRIPTION | SUBSCRIPTIONS | SUBSET | SUBSTRING | SYSTEM
-    | TABLES | TABLESAMPLE | TAG | TAGS | TEXT | TEXT_STRING | TIES | TIME | TIMEPARTITION | TIMER | TIMER_XL | TIMESERIES | TIMESLOTID | TIMESTAMP | TO | TOPIC | TOPICS | TRAILING | TRANSACTION | TRUNCATE | TRY_CAST | TYPE
+    | TABLES | TABLESAMPLE | TAG | TAGS | TEXT | TEXT_STRING | TIES | TIME | TIMEPARTITION | TIMER | TIMER_XL | TIMESERIES | TIMESLOTID | TIMESTAMP | TO | TOPIC | TOPICS | TRAILING | TRANSACTION | TRIGGER | TRUNCATE | TRY_CAST | TYPE | TZ
     | UNBOUNDED | UNCOMMITTED | UNCONDITIONAL | UNPIVOT | UNIQUE | UNKNOWN | UNMATCHED | UNTIL | UPDATE | URI | URLS | USE | USED | USER | UTF16 | UTF32 | UTF8
     | VALIDATE | VALUE | VARIABLES | VARIATION | VERBOSE | VERSION | VIEW
     | WEEK | WHILE | WINDOW | WITHIN | WITHOUT | WORK | WRAPPER | WRITE
@@ -1645,9 +1670,11 @@ CONFIGURATION: 'CONFIGURATION';
 CONNECTOR: 'CONNECTOR';
 CONSTANT: 'CONSTANT';
 CONSTRAINT: 'CONSTRAINT';
+CONTINUOUS: 'CONTINUOUS';
 COUNT: 'COUNT';
 COPARTITION: 'COPARTITION';
 COPY: 'COPY';
+CQ: 'CQ';
 CREATE: 'CREATE';
 CROSS: 'CROSS';
 CUBE: 'CUBE';
@@ -1962,11 +1989,13 @@ TOPICS: 'TOPICS';
 TRAILING: 'TRAILING';
 TRANSACTION: 'TRANSACTION';
 TREE: 'TREE';
+TRIGGER: 'TRIGGER';
 TRIM: 'TRIM';
 TRUE: 'TRUE';
 TRUNCATE: 'TRUNCATE';
 TRY_CAST: 'TRY_CAST';
 TYPE: 'TYPE';
+TZ: 'TZ';
 UESCAPE: 'UESCAPE';
 UNBOUNDED: 'UNBOUNDED';
 UNCOMMITTED: 'UNCOMMITTED';

@@ -145,6 +145,10 @@ public class DatasetHeaderFactory {
     return new DatasetHeader(ColumnHeaderConstant.showSchemaTemplateHeaders, true);
   }
 
+  public static DatasetHeader getShowCreateDeviceTemplateHeader() {
+    return new DatasetHeader(ColumnHeaderConstant.showCreateDeviceTemplateColumnHeaders, true);
+  }
+
   public static DatasetHeader getShowNodesInSchemaTemplateHeader() {
     return new DatasetHeader(ColumnHeaderConstant.showNodesInSchemaTemplateHeaders, true);
   }
@@ -278,6 +282,22 @@ public class DatasetHeaderFactory {
 
   public static DatasetHeader getShowCreateViewColumnHeader() {
     return new DatasetHeader(ColumnHeaderConstant.showCreateViewColumnHeaders, true);
+  }
+
+  public static DatasetHeader getShowCreateFunctionColumnHeader() {
+    return new DatasetHeader(ColumnHeaderConstant.showCreateFunctionColumnHeaders, true);
+  }
+
+  public static DatasetHeader getShowCreateTriggerColumnHeader() {
+    return new DatasetHeader(ColumnHeaderConstant.showCreateTriggerColumnHeaders, true);
+  }
+
+  public static DatasetHeader getShowCreatePipePluginColumnHeader() {
+    return new DatasetHeader(ColumnHeaderConstant.showCreatePipePluginColumnHeaders, true);
+  }
+
+  public static DatasetHeader getShowCreateContinuousQueryColumnHeader() {
+    return new DatasetHeader(ColumnHeaderConstant.showCreateContinuousQueryColumnHeaders, true);
   }
 
   public static DatasetHeader getShowCreateTableColumnHeader() {
