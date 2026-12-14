@@ -23,7 +23,8 @@ import org.apache.iotdb.calc.transformation.dag.column.leaf.IdentityColumnTransf
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
-import org.apache.tsfile.read.common.type.BooleanType;
+import org.apache.tsfile.read.common.block.TsBlock;
+import org.apache.tsfile.read.common.block.column.TimeColumn;
 import org.apache.tsfile.read.common.type.StringType;
 import org.apache.tsfile.utils.Binary;
 import org.junit.Test;
@@ -41,21 +42,28 @@ public class RowInColumnTransformerTest {
     Binary a = new Binary(new byte[] {1});
     Binary b = new Binary(new byte[] {2});
     Binary c = new Binary(new byte[] {3});
+    TsBlock input =
+        new TsBlock(
+            new TimeColumn(6, new long[6]),
+            column(a, a, b, null, c, b),
+            column(b, c, b, c, null, c));
+    IdentityColumnTransformer left = new IdentityColumnTransformer(StringType.STRING, 0);
+    IdentityColumnTransformer right = new IdentityColumnTransformer(StringType.STRING, 1);
+    for (IdentityColumnTransformer child : List.of(left, right)) {
+      child.initFromTsBlock(input);
+      child.addReferenceCount();
+    }
     RowInColumnTransformer in =
         new RowInColumnTransformer(
-            List.of(
-                new IdentityColumnTransformer(StringType.STRING, 0),
-                new IdentityColumnTransformer(StringType.STRING, 1)),
-            List.of(Arrays.asList(a, null), List.of(a, b), List.of(b, c)));
-    List<Column> columns = List.of(column(a, a, b, null, c, b), column(b, c, b, c, null, c));
+            List.of(left, right), List.of(Arrays.asList(a, null), List.of(a, b), List.of(b, c)));
+    in.addReferenceCount();
     for (boolean masked : List.of(false, true)) {
-      ColumnBuilder out = BooleanType.BOOLEAN.createColumnBuilder(6);
       if (masked) {
-        in.doTransform(columns, out, 6, new boolean[] {true, true, true, true, true, false});
+        in.evaluateWithSelection(new boolean[] {true, true, true, true, true, false});
       } else {
-        in.doTransform(columns, out, 6);
+        in.evaluate();
       }
-      Column result = out.build();
+      Column result = in.getColumn();
       assertEquals(6, result.getPositionCount());
       assertTrue(result.getBoolean(0)); // An exact match wins over UNKNOWN.
       assertTrue(result.isNull(1));

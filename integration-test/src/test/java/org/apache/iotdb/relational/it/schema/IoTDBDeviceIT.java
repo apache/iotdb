@@ -126,6 +126,19 @@ public class IoTDBDeviceIT {
       try (ResultSet rows = statement.executeQuery(select + "(" + all + ") is null")) {
         TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("5,"));
       }
+      for (String predicate :
+          List.of(
+              all + " and columns('^v$') > 1",
+              "case when v > 1 then " + all + " else false end",
+              "if(v > 1, " + all + ", false)")) {
+        try (ResultSet rows = statement.executeQuery(select + predicate)) {
+          TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("2,", "3,"));
+        }
+      }
+      try (ResultSet rows =
+          statement.executeQuery(select + "columns('^tag[12]$') <> 'b' and " + all)) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("3,"));
+      }
       try (ResultSet rows =
           statement.executeQuery(
               select
