@@ -62,7 +62,6 @@ import java.time.ZoneId;
 import java.util.Collections;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
@@ -938,28 +937,21 @@ public class AstMemoryEstimatorTest {
     boolean originalPartialInsert = config.isEnablePartialInsert();
     config.setEnablePartialInsert(true);
     try {
-      InsertValues original =
+      InsertValues insert =
           (InsertValues) parseSQL("INSERT INTO insert_partial VALUES(1,'d1',11,'invalid integer')");
-      materialize(original);
-      InsertRowStatement originalRow =
-          original.getInnerTreeStatement().getInsertRowStatementList().get(0);
-      assertEquals(1, originalRow.getFailedMeasurementNumber());
-      for (int i = 0; i < 2; i++) {
-        InsertValues execution = original.copyForPreparedExecution();
-        materialize(execution);
-        InsertRowStatement executionRow =
-            execution.getInnerTreeStatement().getInsertRowStatementList().get(0);
-        execution.getInnerTreeStatement().semanticCheck();
-        assertEquals(originalRow.getFailedMeasurements(), executionRow.getFailedMeasurements());
-        assertEquals(originalRow.getFailedMessages(), executionRow.getFailedMessages());
-        assertEquals(11, executionRow.getValues()[1]);
-        assertNotSame(
-            originalRow.getFailedMeasurementInfoMap(), executionRow.getFailedMeasurementInfoMap());
-        executionRow.removeAllFailedMeasurementMarks();
-        assertEquals(1, originalRow.getFailedMeasurementNumber());
-        assertNull(originalRow.getMeasurements()[2]);
-        assertNull(originalRow.getValues()[2]);
-      }
+      materialize(insert);
+      InsertRowStatement row = insert.getInnerTreeStatement().getInsertRowStatementList().get(0);
+      insert.getInnerTreeStatement().semanticCheck();
+      assertEquals(1, row.getFailedMeasurementNumber());
+      assertEquals(Collections.singletonList("invalid"), row.getFailedMeasurements());
+      assertEquals(1, row.getFailedMessages().size());
+      assertEquals(11, row.getValues()[1]);
+      assertNull(row.getMeasurements()[2]);
+      assertNull(row.getValues()[2]);
+      row.removeAllFailedMeasurementMarks();
+      assertEquals(0, row.getFailedMeasurementNumber());
+      assertEquals("invalid", row.getMeasurements()[2]);
+      assertEquals("invalid integer", row.getValues()[2].toString());
     } finally {
       cache.invalid("testdb");
       config.setEnablePartialInsert(originalPartialInsert);

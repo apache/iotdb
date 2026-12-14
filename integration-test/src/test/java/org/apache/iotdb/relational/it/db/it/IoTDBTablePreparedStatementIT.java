@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.relational.it.db.it;
 
+import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.itbase.runtime.ClusterTestConnection;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -459,7 +460,10 @@ public abstract class IoTDBTablePreparedStatementIT extends IoTDBFFTTableFunctio
       assertEquals(TSStatusCode.SEMANTIC_ERROR.getStatusCode(), noDbException.getErrorCode());
       assertTrue(
           noDbException.getMessage(),
-          noDbException.getMessage().contains("PREPARE only supports query statements"));
+          noDbException
+              .getMessage()
+              .contains(
+                  DataNodeQueryMessages.EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1));
 
       statement.execute("USE " + DATABASE_NAME);
       for (int i = 0; i < nonQuerySqls.length; i++) {
@@ -471,14 +475,23 @@ public abstract class IoTDBTablePreparedStatementIT extends IoTDBFFTTableFunctio
             prepareSql, TSStatusCode.SEMANTIC_ERROR.getStatusCode(), exception.getErrorCode());
         assertTrue(
             prepareSql + " -> " + exception.getMessage(),
-            exception.getMessage().contains("PREPARE only supports query statements"));
+            exception
+                .getMessage()
+                .contains(
+                    DataNodeQueryMessages
+                        .EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1));
       }
 
       SQLException executeException =
           assertThrows(SQLException.class, () -> statement.execute("EXECUTE p_non_query_0"));
       assertEquals(TSStatusCode.SEMANTIC_ERROR.getStatusCode(), executeException.getErrorCode());
       assertTrue(
-          executeException.getMessage(), executeException.getMessage().contains("does not exist"));
+          executeException.getMessage(),
+          executeException
+              .getMessage()
+              .contains(
+                  String.format(
+                      DataNodeQueryMessages.PREPARED_STATEMENT_S_DOES_NOT_EXIST, "p_non_query_0")));
     } catch (SQLException e) {
       fail("testPrepareRejectsNonQueryStatements failed: " + e.getMessage());
     }
@@ -509,7 +522,11 @@ public abstract class IoTDBTablePreparedStatementIT extends IoTDBFFTTableFunctio
       assertEquals(TSStatusCode.SEMANTIC_ERROR.getStatusCode(), noDbException.getErrorCode());
       assertTrue(
           noDbException.getMessage(),
-          noDbException.getMessage().contains("EXECUTE IMMEDIATE only supports query statements"));
+          noDbException
+              .getMessage()
+              .contains(
+                  DataNodeQueryMessages
+                      .EXCEPTION_EXECUTE_IMMEDIATE_ONLY_SUPPORTS_QUERY_STATEMENTS_8AB6F313));
 
       statement.execute("USE " + DATABASE_NAME);
       for (String targetSql : nonQuerySqls) {
@@ -525,7 +542,11 @@ public abstract class IoTDBTablePreparedStatementIT extends IoTDBFFTTableFunctio
             exception.getErrorCode());
         assertTrue(
             executeImmediateSql + " -> " + exception.getMessage(),
-            exception.getMessage().contains("EXECUTE IMMEDIATE only supports query statements"));
+            exception
+                .getMessage()
+                .contains(
+                    DataNodeQueryMessages
+                        .EXCEPTION_EXECUTE_IMMEDIATE_ONLY_SUPPORTS_QUERY_STATEMENTS_8AB6F313));
       }
     } catch (SQLException e) {
       fail("testExecuteImmediateRejectsNonQueryStatements failed: " + e.getMessage());
