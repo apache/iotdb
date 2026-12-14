@@ -77,7 +77,7 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
       long memoryCost,
       long serialId) {
     super(
-        tsFileManager.getStorageGroupName(),
+        tsFileManager.getDatabaseName(),
         tsFileManager.getDataRegionId(),
         timePartition,
         tsFileManager,
@@ -151,14 +151,14 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
       LOGGER.info(
           StorageEngineMessages
               .STORAGE_LOG_COMPACTION_CROSS_SPACE_COMPACTION_FILE_LIST_IS_EMPTY_END_B8044743,
-          storageGroupName,
+          databaseName,
           dataRegionId);
       return true;
     }
     LOGGER.info(
         StorageEngineMessages
             .STORAGE_LOG_COMPACTION_CROSSSPACECOMPACTION_TASK_STARTS_WITH_SEQ_FILES_8CDCBE0F,
-        storageGroupName,
+        databaseName,
         dataRegionId,
         selectedSequenceFiles.size(),
         selectedUnsequenceFiles.size(),
@@ -196,9 +196,7 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
         CompactionUtils.updateProgressIndexAndMark(
             targetTsfileResourceList, selectedSequenceFiles, selectedUnsequenceFiles);
         CompactionUtils.moveTargetFile(
-            targetTsfileResourceList,
-            CompactionTaskType.CROSS,
-            storageGroupName + "-" + dataRegionId);
+            targetTsfileResourceList, CompactionTaskType.CROSS, databaseName + "-" + dataRegionId);
         CompactionUtils.combineModsInCrossCompaction(
             selectedSequenceFiles, selectedUnsequenceFiles, targetTsfileResourceList);
 
@@ -245,7 +243,7 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
         LOGGER.info(
             StorageEngineMessages
                 .STORAGE_LOG_COMPACTION_CROSSSPACECOMPACTION_TASK_FINISHES_SUCCESSFULLY_D7F1B1FD,
-            storageGroupName,
+            databaseName,
             dataRegionId,
             String.format("%.2f", costTime),
             String.format(
@@ -275,14 +273,14 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
   }
 
   protected void updateTableSizeCache() {
-    if (!PathUtils.isTableModelDatabase(this.storageGroupName)) {
+    if (!PathUtils.isTableModelDatabase(this.databaseName)) {
       return;
     }
     for (TsFileResource resource : targetTsfileResourceList) {
       if (!resource.isDeleted()) {
         TableDiskUsageIndex.getInstance()
             .write(
-                storageGroupName,
+                databaseName,
                 resource.getTsFileID(),
                 summary.getTableSizeMapOfTargetResource(resource.getTsFileID()));
       }
@@ -398,7 +396,7 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
 
   @Override
   public String toString() {
-    return storageGroupName
+    return databaseName
         + "-"
         + dataRegionId
         + "-"

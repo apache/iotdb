@@ -50,7 +50,7 @@ public class AbstractCompactionAlterDataTypeTest extends AbstractCompactionTest 
 
   protected final String oldThreadName = Thread.currentThread().getName();
   protected final IDeviceID device =
-      IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + ".d1");
+      IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + ".d1");
 
   @Before
   public void setUp()

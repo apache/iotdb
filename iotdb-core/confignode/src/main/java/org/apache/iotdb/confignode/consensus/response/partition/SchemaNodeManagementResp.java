@@ -74,7 +74,7 @@ public class SchemaNodeManagementResp implements DataSet {
           new ConcurrentHashMap<>();
 
       schemaPartition.forEach(
-          (storageGroup, schemaPartitionTable) -> {
+          (database, schemaPartitionTable) -> {
             Map<TSeriesPartitionSlot, TRegionReplicaSet> seriesPartitionSlotMap =
                 new ConcurrentHashMap<>();
 
@@ -85,7 +85,7 @@ public class SchemaNodeManagementResp implements DataSet {
                         seriesPartitionSlotMap.put(
                             seriesPartitionSlot, replicaSetMap.get(consensusGroupId)));
 
-            schemaPartitionMap.put(storageGroup, seriesPartitionSlotMap);
+            schemaPartitionMap.put(database, seriesPartitionSlotMap);
           });
 
       resp.setSchemaRegionMap(schemaPartitionMap);

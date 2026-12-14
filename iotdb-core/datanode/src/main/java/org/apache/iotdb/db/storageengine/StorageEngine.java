@@ -275,15 +275,15 @@ public class StorageEngine implements IService {
     WALRecoverManager.getInstance()
         .setAllDataRegionScannedLatch(new ExceptionalCountDownLatch(recoverDataRegionNum));
     for (Map.Entry<String, List<DataRegionId>> entry : localDataRegionInfo.entrySet()) {
-      String sgName = entry.getKey();
+      String databaseName = entry.getKey();
       for (DataRegionId dataRegionId : entry.getValue()) {
         Callable<Void> recoverDataRegionTask =
             () -> {
               DataRegion dataRegion;
               try {
-                dataRegion = buildNewDataRegion(sgName, dataRegionId);
+                dataRegion = buildNewDataRegion(databaseName, dataRegionId);
               } catch (DataRegionException e) {
-                handleDataRegionRecoverFailure(sgName, dataRegionId, e);
+                handleDataRegionRecoverFailure(databaseName, dataRegionId, e);
                 return null;
               }
               dataRegionMap.put(dataRegionId, dataRegion);
@@ -300,10 +300,11 @@ public class StorageEngine implements IService {
   }
 
   void handleDataRegionRecoverFailure(
-      String sgName, DataRegionId dataRegionId, DataRegionException e) throws DataRegionException {
+      String databaseName, DataRegionId dataRegionId, DataRegionException e)
+      throws DataRegionException {
     LOGGER.error(
         StorageEngineMessages.STORAGE_LOG_FAILED_TO_RECOVER_DATA_REGION_804B162D,
-        sgName,
+        databaseName,
         dataRegionId.getId(),
         e);
     WALRecoverManager.getInstance()
@@ -317,24 +318,24 @@ public class StorageEngine implements IService {
   /** get StorageGroup -> DataRegionIdList map from data/system directory. */
   public Map<String, List<DataRegionId>> getLocalDataRegionInfo() {
     File system = SystemFileFactory.INSTANCE.getFile(systemDir);
-    File[] sgDirs = system.listFiles();
+    File[] databaseDirs = system.listFiles();
     Map<String, List<DataRegionId>> localDataRegionInfo = new HashMap<>();
-    if (sgDirs == null) {
+    if (databaseDirs == null) {
       return localDataRegionInfo;
     }
-    for (File sgDir : sgDirs) {
-      if (!sgDir.isDirectory()) {
+    for (File databaseDir : databaseDirs) {
+      if (!databaseDir.isDirectory()) {
         continue;
       }
-      String sgName = sgDir.getName();
+      String databaseName = databaseDir.getName();
       List<DataRegionId> dataRegionIdList = new ArrayList<>();
-      for (File dataRegionDir : Objects.requireNonNull(sgDir.listFiles())) {
+      for (File dataRegionDir : Objects.requireNonNull(databaseDir.listFiles())) {
         if (!dataRegionDir.isDirectory()) {
           continue;
         }
         dataRegionIdList.add(new DataRegionId(Integer.parseInt(dataRegionDir.getName())));
       }
-      localDataRegionInfo.put(sgName, dataRegionIdList);
+      localDataRegionInfo.put(databaseName, dataRegionIdList);
     }
     return localDataRegionInfo;
   }

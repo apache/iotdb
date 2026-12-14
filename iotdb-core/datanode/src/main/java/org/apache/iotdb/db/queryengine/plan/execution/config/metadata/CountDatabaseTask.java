@@ -49,10 +49,10 @@ public class CountDatabaseTask implements IConfigTask {
     return configTaskExecutor.countDatabase(countDatabaseStatement);
   }
 
-  public static void buildTSBlock(int storageGroupNum, SettableFuture<ConfigTaskResult> future) {
+  public static void buildTSBlock(int databaseNum, SettableFuture<ConfigTaskResult> future) {
     TsBlockBuilder builder = new TsBlockBuilder(Collections.singletonList(TSDataType.INT32));
     builder.getTimeColumnBuilder().writeLong(0L);
-    builder.getColumnBuilder(0).writeInt(storageGroupNum);
+    builder.getColumnBuilder(0).writeInt(databaseNum);
     builder.declarePosition();
     ColumnHeader databaseColumnHeader =
         new ColumnHeader(IoTDBConstant.COLUMN_COUNT, TSDataType.INT32);
