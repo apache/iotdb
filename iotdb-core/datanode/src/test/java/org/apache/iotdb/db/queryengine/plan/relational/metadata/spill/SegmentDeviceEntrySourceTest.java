@@ -41,6 +41,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -315,7 +316,11 @@ public class SegmentDeviceEntrySourceTest {
 
     assertThrows(IOException.class, () -> manager.deregisterQuery(queryId));
     assertEquals(1, closeCalls.get());
-    assertTrue(Files.exists(spillDirectory));
+    assertFalse(Files.exists(spillDirectory));
+    assertFalse(Files.exists(queryDirectory.resolve("device-entry").resolve(queryId)));
+    Field locksField = DeviceEntrySpillManager.class.getDeclaredField("queryDirectoryLocks");
+    locksField.setAccessible(true);
+    assertFalse(((Map<?, ?>) locksField.get(manager)).containsKey(queryId));
 
     manager.deregisterQuery(queryId);
 

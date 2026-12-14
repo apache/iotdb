@@ -120,29 +120,34 @@ public final class DeviceEntrySpillManager {
     if (!lock.tryAcquireReference()) {
       return;
     }
-    boolean closed =
+    QueryCleanupResult cleanupResult =
         withQueryDirectoryLock(
             queryId,
             lock,
             () -> {
               if (lock.isClosing()) {
-                return false;
+                return new QueryCleanupResult(false, null);
               }
               IOException failure = closeReaders(queryId, null);
               failure = mergeFailures(failure, closeSpillers(queryId, null));
-              if (failure != null) {
-                throw failure;
+              try {
+                deleteDirectoryIfExists(resolveQueryDirectory(queryId));
+              } catch (IOException e) {
+                failure = mergeFailures(failure, e);
+              } finally {
+                queryDirectories.remove(queryId);
+                lock.markClosing();
               }
-              deleteDirectoryIfExists(resolveQueryDirectory(queryId));
-              queryDirectories.remove(queryId);
-              lock.markClosing();
-              return true;
+              return new QueryCleanupResult(true, failure);
             },
             true,
             true);
-    if (closed) {
+    if (cleanupResult.closed()) {
       lock.awaitNoReferences();
       queryDirectoryLocks.remove(queryId, lock);
+    }
+    if (cleanupResult.failure() != null) {
+      throw cleanupResult.failure();
     }
   }
 
@@ -630,6 +635,8 @@ public final class DeviceEntrySpillManager {
   interface IOCallable<T> {
     T call() throws IOException;
   }
+
+  private record QueryCleanupResult(boolean closed, IOException failure) {}
 
   private static final class QueryDirectoryLock {
     private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock(true);
