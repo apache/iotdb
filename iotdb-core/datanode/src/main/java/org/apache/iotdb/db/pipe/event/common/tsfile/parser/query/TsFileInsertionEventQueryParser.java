@@ -666,23 +666,25 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
               new Iterator<TabletInsertionEvent>() {
 
                 private Iterator<Tablet> tabletIterator = null;
+                private Map.Entry<IDeviceID, List<String>> pendingEntry;
 
                 @Override
                 public boolean hasNext() {
                   throwIfDeferredException();
                   boolean hasNext = false;
                   while (tabletIterator == null || !tabletIterator.hasNext()) {
-                    if (!deviceMeasurementsMapIterator.hasNext()) {
-                      // Record end time when no more data
-                      if (parseStartTimeRecorded && !parseEndTimeRecorded) {
-                        recordParseEndTime();
+                    if (pendingEntry == null) {
+                      if (!deviceMeasurementsMapIterator.hasNext()) {
+                        // Record end time when no more data
+                        if (parseStartTimeRecorded && !parseEndTimeRecorded) {
+                          recordParseEndTime();
+                        }
+                        close();
+                        return false;
                       }
-                      close();
-                      return false;
+                      pendingEntry = deviceMeasurementsMapIterator.next();
                     }
-
-                    final Map.Entry<IDeviceID, List<String>> entry =
-                        deviceMeasurementsMapIterator.next();
+                    final Map.Entry<IDeviceID, List<String>> entry = pendingEntry;
 
                     try {
                       if (Boolean.TRUE.equals(deviceIsAlignedMap.get(entry.getKey()))) {
@@ -712,7 +714,12 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                                 tabletStringInternPool);
                         activeDirectIterator = (DirectNonalignedQueryTabletIterator) tabletIterator;
                       }
+                      pendingEntry = null;
                     } catch (final Exception e) {
+                      if (e instanceof RuntimeException
+                          && LoadTsFileDataTypeConverter.isMemoryPressureException(e)) {
+                        throw (RuntimeException) e;
+                      }
                       close();
                       throw new PipeException(
                           DataNodePipeMessages.FAILED_TO_CREATE_TSFILEINSERTIONDATATABLETITERATOR,

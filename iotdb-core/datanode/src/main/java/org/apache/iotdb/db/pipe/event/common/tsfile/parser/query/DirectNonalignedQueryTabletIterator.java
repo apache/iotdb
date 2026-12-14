@@ -165,8 +165,11 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
         allocatedBlockForTablet.forceResize(rowCountAndMemorySize.getRight());
       }
       final Tablet tablet =
-          new Tablet(deviceIdString, Collections.singletonList(currentSchema), MAX_TABLET_ROWS);
-      currentReader.fillTablet(tablet, MAX_TABLET_ROWS);
+          new Tablet(
+              deviceIdString,
+              Collections.singletonList(currentSchema),
+              rowCountAndMemorySize.getLeft());
+      currentReader.fillTablet(tablet, rowCountAndMemorySize.getLeft());
       PipeTabletUtils.compactBitMaps(tablet);
       return tablet;
     } catch (final RuntimeException e) {
