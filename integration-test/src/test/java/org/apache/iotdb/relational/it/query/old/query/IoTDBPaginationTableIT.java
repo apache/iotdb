@@ -154,6 +154,30 @@ public class IoTDBPaginationTableIT extends IoTDBPaginationTableViewBase {
   }
 
   @Test
+  public void zeroOffsetPreservesFilterAfterSort() {
+    // Only one row matches, so the outer LIMIT is deterministic without another sort.
+    tableResultSetEqualTest(
+        "select time, s1 from (select time, device, s1 from db where device = 'd1'"
+            + " order by device, time offset 0) q where s1 = 5 limit 1",
+        new String[] {"time", "s1"},
+        new String[] {defaultFormatDataTime(5) + ",5,"},
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void zeroOffsetPreservesFilterAfterFill() {
+    for (String method : Arrays.asList("previous", "constant 0")) {
+      tableResultSetEqualTest(
+          "select time, s1 from (select time, device, s1 from db where device = 'd1' fill method "
+              + method
+              + " offset 0) q where s1 >= 5 order by device, time limit 1",
+          new String[] {"time", "s1"},
+          new String[] {defaultFormatDataTime(5) + ",5,"},
+          DATABASE_NAME);
+    }
+  }
+
+  @Test
   public void nestedOffsetPreservesScanOffset() {
     String ordered = "select time, device from vehicle order by device, time offset 2";
     tableResultSetEqualTest(

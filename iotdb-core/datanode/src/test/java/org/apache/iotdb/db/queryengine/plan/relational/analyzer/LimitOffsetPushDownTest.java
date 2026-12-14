@@ -71,6 +71,7 @@ import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.TestUtils
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.TestUtils.assertTableScanWithoutEntryOrder;
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.TestUtils.getChildrenNode;
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.assertions.PlanAssert.assertPlan;
+import static org.apache.iotdb.db.queryengine.plan.relational.planner.assertions.PlanMatchPattern.filter;
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.assertions.PlanMatchPattern.limit;
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.assertions.PlanMatchPattern.offset;
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.assertions.PlanMatchPattern.output;
@@ -380,6 +381,10 @@ public class LimitOffsetPushDownTest {
     assertDistributedPlan(
         "select * from (" + device + " offset 2) q limit " + Long.MAX_VALUE,
         output(limit(Long.MAX_VALUE, scanWithPagination(0, 2))));
+    // The filter blocks the outer limit, but the scan should still enforce the inner limit.
+    assertDistributedPlan(
+        "select * from (" + device + " limit 7) q where s1 >= 5 limit 1",
+        output(limit(1, filter(scanWithPagination(7, 0)))));
   }
 
   private static void assertDistributedPlan(String query, PlanMatchPattern expected) {
