@@ -28,7 +28,7 @@ import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryBlock;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 /**
  * The data model used to record the Event and the data model of the DataRegion corresponding to the
@@ -177,7 +177,7 @@ public abstract class PipeInsertionEvent extends EnrichedEvent {
         : tableModelDatabaseName;
   }
 
-  public void renameTableModelDatabase(@NotNull final String tableModelDatabaseName) {
+  public void renameTableModelDatabase(@Nonnull final String tableModelDatabaseName) {
     // Please note that if you parse TsFile, you need to use TreeModelDatabaseName, so you need to
     // rename TreeModelDatabaseName as well.
     this.tableModelDatabaseName = tableModelDatabaseName.toLowerCase();

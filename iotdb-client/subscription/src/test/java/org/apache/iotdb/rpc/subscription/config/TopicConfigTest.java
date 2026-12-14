@@ -104,6 +104,8 @@ public class TopicConfigTest {
 
     Assert.assertTrue(topicConfigWithMode(" INITIAL ").isInitialMode());
     Assert.assertTrue(topicConfigWithMode(" INCREMENTAL ").isIncrementalMode());
+    Assert.assertTrue(
+        new TopicConfig(Collections.singletonMap(" MODE ", " SNAPSHOT ")).isSnapshotMode());
   }
 
   @Test
@@ -215,6 +217,19 @@ public class TopicConfigTest {
   }
 
   @Test
+  public void testTrueLooseRangeMapsToAllSourceLooseRanges() {
+    final TopicConfig topicConfig =
+        new TopicConfig(Collections.singletonMap(TopicConstant.LOOSE_RANGE_KEY, " TRUE "));
+    final Map<String, String> sourceAttributes =
+        topicConfig.getAttributesWithSourceLooseRangeOrStrict();
+
+    Assert.assertEquals(
+        TopicConstant.LOOSE_RANGE_ALL_VALUE, sourceAttributes.get("history.loose-range"));
+    Assert.assertEquals(
+        TopicConstant.LOOSE_RANGE_ALL_VALUE, sourceAttributes.get("realtime.loose-range"));
+  }
+
+  @Test
   public void testColumnFilterKeyIsCaseInsensitive() {
     final TopicConfig topicConfig =
         new TopicConfig(Collections.singletonMap("Column-Filter", "column_name = \"s1\""));
@@ -282,6 +297,28 @@ public class TopicConfigTest {
     Assert.assertTrue(
         new TopicConfig(Collections.singletonMap("Retain.Progress.After.Unsubscribe", " TRUE "))
             .isProgressRetainedAfterUnsubscribe());
+  }
+
+  @Test
+  public void testNowTimeValuesUseNormalizedBuiltinKeysAndValues() {
+    final Map<String, String> attributes = new HashMap<>();
+    attributes.put(" START-TIME ", " NoW ");
+    attributes.put("eNd-TiMe", "nOw");
+    attributes.put("extension.end-time", " now ");
+
+    TopicProperty.replaceNowTimeValues(attributes, "123");
+
+    Assert.assertEquals("123", attributes.get(" START-TIME "));
+    Assert.assertEquals("123", attributes.get("eNd-TiMe"));
+    Assert.assertEquals(" now ", attributes.get("extension.end-time"));
+  }
+
+  @Test
+  public void testSinkAttributesWithPaddedPrefixAreIncluded() {
+    final TopicConfig topicConfig = new TopicConfig(Map.of(" SINK.Topic ", " MixedTopic "));
+
+    Assert.assertEquals(
+        Map.of(" SINK.Topic ", " MixedTopic "), topicConfig.getAttributesWithSinkPrefix());
   }
 
   private static TopicConfig topicConfigWithMode(final String mode) {

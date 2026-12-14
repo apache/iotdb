@@ -135,12 +135,17 @@ public class AlignedWriteUtil {
       };
 
   public static void insertData() {
+    insertData("root.sg1");
+  }
+
+  /** Replays the aligned fixture under a separate database when multiple ITs share a cluster. */
+  public static void insertData(String databaseRoot) {
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {
 
       // create aligned and non-aligned time series
       for (String sql : sqls) {
-        statement.addBatch(sql);
+        statement.addBatch(sql.replace("root.sg1", databaseRoot));
       }
       statement.executeBatch();
     } catch (Exception e) {

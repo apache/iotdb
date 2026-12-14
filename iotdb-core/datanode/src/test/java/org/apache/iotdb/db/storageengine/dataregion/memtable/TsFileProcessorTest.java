@@ -112,6 +112,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static junit.framework.TestCase.assertTrue;
 import static org.apache.iotdb.db.storageengine.dataregion.DataRegionTest.buildInsertRowNodeByTSRecord;
@@ -184,26 +185,50 @@ public class TsFileProcessorTest {
 
     final AtomicInteger supplierCalls = new AtomicInteger();
     final AtomicInteger secondTableSupplierCalls = new AtomicInteger();
+    final AtomicLong tableCacheVersion = new AtomicLong(1);
     final TableSchema firstSchema = new TableSchema("table1");
     final TableSchema updatedSchema = new TableSchema("table1");
     final TableSchema secondTableSchema = new TableSchema("table2");
 
     processor.registerToTsFile(
         "table1",
-        1,
-        tableName -> supplierCalls.incrementAndGet() == 1 ? firstSchema : updatedSchema);
+        tableCacheVersion::get,
+        tableName -> {
+          if (supplierCalls.incrementAndGet() == 1) {
+            tableCacheVersion.incrementAndGet();
+            return firstSchema;
+          }
+          return updatedSchema;
+        });
     processor.registerToTsFile(
         "table1",
-        1,
+        tableCacheVersion::get,
         tableName -> supplierCalls.incrementAndGet() == 1 ? firstSchema : updatedSchema);
 
-    Assert.assertEquals(1, supplierCalls.get());
+    Assert.assertEquals(2, supplierCalls.get());
     Assert.assertSame(
-        firstSchema, processor.getWriter().getSchema().getTableSchemaMap().get("table1"));
+        updatedSchema, processor.getWriter().getSchema().getTableSchemaMap().get("table1"));
+
+    final AtomicInteger registrationVersionReads = new AtomicInteger();
+    final AtomicInteger racingSchemaCalls = new AtomicInteger();
+    final AtomicLong racingCacheVersion = new AtomicLong(10);
+    final TableSchema staleSchema = new TableSchema("race_table");
+    final TableSchema currentSchema = new TableSchema("race_table");
+    processor.registerToTsFile(
+        "race_table",
+        () ->
+            registrationVersionReads.incrementAndGet() == 4
+                ? racingCacheVersion.incrementAndGet()
+                : racingCacheVersion.get(),
+        tableName -> racingSchemaCalls.incrementAndGet() == 1 ? staleSchema : currentSchema);
+
+    Assert.assertEquals(2, racingSchemaCalls.get());
+    Assert.assertSame(
+        currentSchema, processor.getWriter().getSchema().getTableSchemaMap().get("race_table"));
 
     processor.registerToTsFile(
         "table2",
-        1,
+        tableCacheVersion::get,
         tableName -> {
           secondTableSupplierCalls.incrementAndGet();
           return secondTableSchema;
@@ -213,12 +238,13 @@ public class TsFileProcessorTest {
     Assert.assertSame(
         secondTableSchema, processor.getWriter().getSchema().getTableSchemaMap().get("table2"));
 
+    tableCacheVersion.incrementAndGet();
     processor.registerToTsFile(
         "table1",
-        2,
+        tableCacheVersion::get,
         tableName -> supplierCalls.incrementAndGet() == 1 ? firstSchema : updatedSchema);
 
-    Assert.assertEquals(2, supplierCalls.get());
+    Assert.assertEquals(3, supplierCalls.get());
     Assert.assertSame(
         updatedSchema, processor.getWriter().getSchema().getTableSchemaMap().get("table1"));
   }
@@ -821,21 +847,22 @@ public class TsFileProcessorTest {
         true,
         new long[5]);
     IMemTable memTable = processor.getWorkMemTable();
-    Assert.assertEquals(1788704, memTable.getTVListsRamCost());
+    // Pins the exact container cost: one LazyBlockList per written column plus its slot array.
+    Assert.assertEquals(1909168, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNode(100, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(1788704, memTable.getTVListsRamCost());
+    Assert.assertEquals(1909168, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNode(200, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(1788704, memTable.getTVListsRamCost());
+    Assert.assertEquals(1909168, memTable.getTVListsRamCost());
     Assert.assertEquals(90000, memTable.getTotalPointsNum());
     Assert.assertEquals(720360, memTable.memSize());
     // Test records
@@ -844,7 +871,7 @@ public class TsFileProcessorTest {
       record.addTuple(DataPoint.getDataPoint(dataType, measurementId, String.valueOf(i)));
       processor.insert(buildInsertRowNodeByTSRecord(record), new long[5]);
     }
-    Assert.assertEquals(1790320, memTable.getTVListsRamCost());
+    Assert.assertEquals(1910784, memTable.getTVListsRamCost());
     Assert.assertEquals(90100, memTable.getTotalPointsNum());
     Assert.assertEquals(721560, memTable.memSize());
   }
@@ -1084,56 +1111,57 @@ public class TsFileProcessorTest {
         true,
         new long[5]);
     IMemTable memTable = processor.getWorkMemTable();
-    Assert.assertEquals(1788704, memTable.getTVListsRamCost());
+    // The cost follows the value and bitmap containers as the device grows.
+    Assert.assertEquals(1909168, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNodeFors3000ToS6000(0, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4152744, memTable.getTVListsRamCost());
+    Assert.assertEquals(4225584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNode(100, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4152744, memTable.getTVListsRamCost());
+    Assert.assertEquals(4609584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNodeFors3000ToS6000(100, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4152744, memTable.getTVListsRamCost());
+    Assert.assertEquals(4609584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNode(200, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4152744, memTable.getTVListsRamCost());
+    Assert.assertEquals(4609584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNodeFors3000ToS6000(200, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4152744, memTable.getTVListsRamCost());
+    Assert.assertEquals(4609584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNode(300, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(5761296, memTable.getTVListsRamCost());
+    Assert.assertEquals(6194136, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNodeFors3000ToS6000(300, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(7633296, memTable.getTVListsRamCost());
+    Assert.assertEquals(7922136, memTable.getTVListsRamCost());
 
     Assert.assertEquals(240000, memTable.getTotalPointsNum());
     Assert.assertEquals(1920960, memTable.memSize());
@@ -1143,14 +1171,14 @@ public class TsFileProcessorTest {
       record.addTuple(DataPoint.getDataPoint(dataType, measurementId, String.valueOf(i)));
       processor.insert(buildInsertRowNodeByTSRecord(record), new long[5]);
     }
-    Assert.assertEquals(7634912, memTable.getTVListsRamCost());
+    Assert.assertEquals(7923752, memTable.getTVListsRamCost());
     // Test records
     for (int i = 1; i <= 100; i++) {
       TSRecord record = new TSRecord(deviceId, i);
       record.addTuple(DataPoint.getDataPoint(dataType, "s1", String.valueOf(i)));
       processor.insert(buildInsertRowNodeByTSRecord(record), new long[5]);
     }
-    Assert.assertEquals(7636528, memTable.getTVListsRamCost());
+    Assert.assertEquals(7925368, memTable.getTVListsRamCost());
     Assert.assertEquals(240200, memTable.getTotalPointsNum());
     Assert.assertEquals(1923360, memTable.memSize());
   }

@@ -44,10 +44,13 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 public abstract class AbstractOperateSubscriptionProcedure
     extends AbstractNodeProcedure<OperateSubscriptionState> {
@@ -345,6 +348,26 @@ public abstract class AbstractOperateSubscriptionProcedure
         && DataNodeTransportFailureUtils.isTransportFailure(status)
         && !hasExceptionMessages
         && env.getConfigManager().getLoadManager().getNodeStatus(dataNodeId).isOffline();
+  }
+
+  protected static <T> Map<Integer, T> filterOfflineDataNodeTransportFailures(
+      final ConfigNodeProcedureEnv env,
+      final Map<Integer, T> responseMap,
+      final int metadataPushErrorCode,
+      final Function<T, TSStatus> statusExtractor,
+      final Predicate<T> hasExceptionMessages) {
+    final Map<Integer, T> filteredResponseMap = new HashMap<>(responseMap);
+    filteredResponseMap
+        .entrySet()
+        .removeIf(
+            entry ->
+                isOfflineDataNodeTransportFailure(
+                    env,
+                    entry.getKey(),
+                    statusExtractor.apply(entry.getValue()),
+                    metadataPushErrorCode,
+                    hasExceptionMessages.test(entry.getValue())));
+    return filteredResponseMap;
   }
 
   /**

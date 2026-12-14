@@ -30,7 +30,7 @@ import org.apache.iotdb.db.utils.datastructure.FixedPriorityBlockingQueue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
@@ -137,7 +137,7 @@ public class CompactionWorker implements Runnable {
     }
 
     @Override
-    public CompactionTaskSummary get(long timeout, @NotNull TimeUnit unit)
+    public CompactionTaskSummary get(long timeout, @Nonnull TimeUnit unit)
         throws InterruptedException, ExecutionException, TimeoutException {
       long perSleepTime = timeout < 100 ? timeout : 100;
       long totalSleepTime = 0L;

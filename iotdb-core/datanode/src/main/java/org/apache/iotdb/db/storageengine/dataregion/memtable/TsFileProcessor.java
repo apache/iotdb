@@ -26,6 +26,8 @@ import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.exception.MetadataException;
+import org.apache.iotdb.commons.exception.MetadataLeaseFencedException;
+import org.apache.iotdb.commons.exception.MetadataLeaseFencedException.LeaseFencedRetryPolicy;
 import org.apache.iotdb.commons.path.AlignedPath;
 import org.apache.iotdb.commons.path.IFullPath;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
@@ -126,6 +128,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 
 import static org.apache.iotdb.calc.metric.QueryExecutionMetricSet.GET_QUERY_RESOURCE_FROM_MEM;
 import static org.apache.iotdb.db.queryengine.metric.QueryResourceMetricSet.FLUSHING_MEMTABLE;
@@ -133,6 +136,8 @@ import static org.apache.iotdb.db.queryengine.metric.QueryResourceMetricSet.WORK
 
 @SuppressWarnings("java:S1135") // ignore todos
 public class TsFileProcessor {
+
+  private static final int TABLE_SCHEMA_REGISTRATION_MAX_ATTEMPTS = 3;
 
   /** Logger fot this class. */
   private static final Logger logger = LoggerFactory.getLogger(TsFileProcessor.class);
@@ -187,6 +192,9 @@ public class TsFileProcessor {
    * and its flushingMemTables are all flushed, then the flush thread will close this file.)
    */
   private volatile boolean shouldClose;
+
+  /** Whether a failed TsFile force must leave this unsealed file available for WAL recovery. */
+  private volatile boolean keepTsFileForWalRecovery;
 
   /** Working memtable. */
   private IMemTable workMemTable;
@@ -553,7 +561,8 @@ public class TsFileProcessor {
         MemTableManager.getInstance()
             .getAvailableMemTable(
                 dataRegionInfo.getDataRegion().getDatabaseName(),
-                dataRegionInfo.getDataRegion().getDataRegionIdString());
+                dataRegionInfo.getDataRegion().getDataRegionIdString(),
+                dataRegionInfo.getDataRegion().getResidentSeriesCounter());
     workMemTable.setWriteMemoryManager(dataRegionInfo.getWriteMemoryManager());
     workMemTable.setEncryptParameter(
         EncryptUtils.getEncryptParameter(writer.getEncryptParameter()));
@@ -1829,8 +1838,8 @@ public class TsFileProcessor {
         // When invoke closing TsFile after insert data to memTable, we shouldn't flush until invoke
         // flushing memTable in System module.
         Future<?> future = addAMemtableIntoFlushingList(tmpMemTable);
-        shouldClose = true;
         closeFuture = future;
+        shouldClose = true;
         return future;
       } catch (Exception e) {
         logger.error(
@@ -2022,6 +2031,13 @@ public class TsFileProcessor {
                   dataRegionInfo.getDataRegion().getDataRegionIdString(),
                   isTableModel());
           flushTask.syncFlushMemTable();
+          // Keep the WAL checkpoint active until the flushed TsFile data is durable.
+          try {
+            writer.getTsFileOutput().force();
+          } catch (IOException e) {
+            keepTsFileForWalRecovery = true;
+            throw e;
+          }
           memTableFlushPointCount = memTableToFlush.getTotalPointsNum();
         } catch (Throwable e) {
           if (writer == null) {
@@ -2125,13 +2141,6 @@ public class TsFileProcessor {
         flushQueryLock.writeLock().unlock();
       }
     }
-    try {
-      writer.getTsFileOutput().force();
-    } catch (IOException e) {
-      logger.error(StorageEngineMessages.FSYNC_MEMTABLE_TO_DISK_ERROR, e);
-      DataNodeExceptionMetrics.getInstance().recordSuspiciousDiskException(e);
-    }
-
     // Call flushed listener after memtable is released safely
     for (FlushListener flushListener : flushListeners) {
       flushListener.onMemTableFlushed(memTableToFlush);
@@ -2323,6 +2332,10 @@ public class TsFileProcessor {
         notifyAll();
       }
     }
+  }
+
+  public boolean shouldKeepTsFileForWalRecovery() {
+    return keepTsFileForWalRecovery;
   }
 
   public void waitUntilFlushManagerReleased() throws InterruptedException {
@@ -2880,15 +2893,33 @@ public class TsFileProcessor {
   }
 
   public void registerToTsFile(
-      String tableName, long tableCacheVersion, Function<String, TableSchema> tableSchemaFunction) {
+      String tableName,
+      LongSupplier tableCacheVersionSupplier,
+      Function<String, TableSchema> tableSchemaFunction) {
     registeredTableSchemaVersions.compute(
         tableName,
         (name, registeredVersion) -> {
-          if (registeredVersion != null && registeredVersion == tableCacheVersion) {
+          final long currentVersion = tableCacheVersionSupplier.getAsLong();
+          if (registeredVersion != null
+              && registeredVersion == currentVersion
+              && currentVersion == tableCacheVersionSupplier.getAsLong()) {
             return registeredVersion;
           }
-          getWriter().getSchema().getTableSchemaMap().put(name, tableSchemaFunction.apply(name));
-          return tableCacheVersion;
+          for (int attempt = 0; attempt < TABLE_SCHEMA_REGISTRATION_MAX_ATTEMPTS; attempt++) {
+            final long tableCacheVersion = tableCacheVersionSupplier.getAsLong();
+            final TableSchema tableSchema = tableSchemaFunction.apply(name);
+            if (tableCacheVersion != tableCacheVersionSupplier.getAsLong()) {
+              continue;
+            }
+            getWriter().getSchema().getTableSchemaMap().put(name, tableSchema);
+            if (tableCacheVersion == tableCacheVersionSupplier.getAsLong()) {
+              return tableCacheVersion;
+            }
+          }
+          throw new MetadataLeaseFencedException(
+              StorageEngineMessages
+                  .EXCEPTION_FAILED_TO_OBTAIN_A_STABLE_TABLE_SCHEMA_FOR_TSFILE_REGISTRATION_24F0C44B,
+              LeaseFencedRetryPolicy.RETRY_UNTIL_SUCCESS);
         });
   }
 

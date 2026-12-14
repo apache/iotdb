@@ -27,11 +27,15 @@ import org.apache.iotdb.commons.exception.MetadataException;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.utils.FileUtils;
+import org.apache.iotdb.commons.utils.TimePartitionUtils;
 import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertRowNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertRowsNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertTabletNode;
+import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
+import org.apache.iotdb.db.storageengine.dataregion.DataRegionTest.DummyDataRegion;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionScheduleTaskManager;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.IMemTable;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.PrimitiveMemTable;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
@@ -44,7 +48,9 @@ import org.apache.iotdb.db.storageengine.dataregion.wal.recover.file.UnsealedTsF
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.TsFileUtilsForRecoverTest;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALMode;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.listener.WALRecoverListener;
+import org.apache.iotdb.db.storageengine.rescon.disk.TierManager;
 import org.apache.iotdb.db.utils.EnvironmentUtils;
+import org.apache.iotdb.db.utils.constant.TestConstant;
 
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
@@ -75,13 +81,18 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -156,6 +167,95 @@ public class WALRecoverManagerTest {
     walBuffer.close();
     bufferClosed = true;
     recoverAndCheck();
+  }
+
+  @Test
+  public void testConcurrentUnsealedTsFileRecoveryRegistersBothFiles() throws Exception {
+    List<File> expectedFiles = Arrays.asList(writeSequenceFile(0), writeSequenceFile(1));
+    ExceptionalCountDownLatch scanned = new ExceptionalCountDownLatch(1);
+    recoverManager.clear();
+    recoverManager.setAllDataRegionScannedLatch(scanned);
+    CountDownLatch readyToFinish = new CountDownLatch(2);
+    AtomicBoolean finish = new AtomicBoolean();
+    ExecutorService executor = Executors.newFixedThreadPool(3);
+    try {
+      Future<Void> registration =
+          executor.submit(
+              () -> {
+                DataRegion region =
+                    new DummyDataRegion(TestConstant.OUTPUT_DATA_DIR + "info", SG_NAME);
+                try {
+                  for (int partition = 0; partition < expectedFiles.size(); partition++) {
+                    List<TsFileResource> registered =
+                        region.getTsFileManager().getTsFileListSnapshot(partition, true);
+                    File expected = expectedFiles.get(partition);
+                    assertEquals("Expected to register " + expected, 1, registered.size());
+                    assertEquals(expected, registered.get(0).getTsFile().getAbsoluteFile());
+                  }
+                } finally {
+                  CompactionScheduleTaskManager.getInstance().unregisterDataRegion(region);
+                  region.syncDeleteDataFiles();
+                }
+                return null;
+              });
+      List<Future<Void>> completions = new ArrayList<>();
+      for (File file : expectedFiles) {
+        completions.add(
+            executor.submit(
+                () -> {
+                  scanned.await();
+                  UnsealedTsFileRecoverPerformer performer =
+                      recoverManager.removeRecoverPerformer(file);
+                  assertNotNull("No recovery submitted for " + file, performer);
+                  try (performer) {
+                    performer.startRecovery();
+                    // Release both workers at endRecovery(), where they publish to the same region.
+                    readyToFinish.countDown();
+                    while (!finish.get()) {
+                      Thread.onSpinWait();
+                    }
+                    performer.endRecovery();
+                  }
+                  performer.getRecoverListener().succeed();
+                  return null;
+                }));
+      }
+      assertTrue(
+          "Both files should be ready to finish recovery",
+          readyToFinish.await(30, TimeUnit.SECONDS));
+      finish.set(true);
+      for (Future<Void> completion : completions) {
+        completion.get(30, TimeUnit.SECONDS);
+      }
+      registration.get(30, TimeUnit.SECONDS);
+    } finally {
+      finish.set(true);
+      executor.shutdownNow();
+      assertTrue(executor.awaitTermination(30, TimeUnit.SECONDS));
+    }
+  }
+
+  private File writeSequenceFile(int partition) throws Exception {
+    String sequenceDir = TierManager.getInstance().getAllLocalSequenceFileFolders().get(0);
+    File file =
+        Paths.get(
+                sequenceDir,
+                SG_NAME,
+                "0",
+                String.valueOf(partition),
+                (partition + 1) + "-1-0-0.tsfile")
+            .toFile()
+            .getAbsoluteFile();
+    Files.createDirectories(file.toPath().getParent());
+    // A complete TsFile without a .resource sidecar follows the unsealed recovery path.
+    try (TsFileWriter writer = new TsFileWriter(file)) {
+      writer.registerTimeseries(
+          new Path(DEVICE1_NAME), new MeasurementSchema("s1", TSDataType.INT32));
+      writer.writeRecord(
+          new TSRecord(DEVICE1_NAME, partition * TimePartitionUtils.getTimePartitionInterval() + 1)
+              .addTuple(new IntDataPoint("s1", partition)));
+    }
+    return file;
   }
 
   private void prepareCheckpointAndWALFileForNormal()

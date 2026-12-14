@@ -20,6 +20,7 @@
 package org.apache.iotdb.confignode.procedure.impl.subscription.subscription;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.cluster.NodeStatus;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
@@ -28,6 +29,7 @@ import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerGroupMeta;
 import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerMeta;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
+import org.apache.iotdb.confignode.client.async.DataNodeTransportFailureUtils;
 import org.apache.iotdb.confignode.consensus.request.write.pipe.task.CreatePipePlanV2;
 import org.apache.iotdb.confignode.consensus.request.write.subscription.consumer.AlterConsumerGroupPlan;
 import org.apache.iotdb.confignode.consensus.request.write.subscription.topic.CreateTopicPlan;
@@ -46,6 +48,7 @@ import org.apache.iotdb.confignode.procedure.impl.subscription.consumer.AlterCon
 import org.apache.iotdb.confignode.procedure.store.ProcedureFactory;
 import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TSubscribeReq;
+import org.apache.iotdb.mpp.rpc.thrift.TPushPipeMetaResp;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.config.ConsumerConstant;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
@@ -399,6 +402,31 @@ public class CreateSubscriptionProcedureTest {
             existingConsumerGroupMeta, topicAddedMeta, consensusTopicNames));
   }
 
+  @Test
+  public void pipeMetaPushShouldIgnoreOnlyOfflineTransportFailures() {
+    final PipePushErrorFilterProcedure procedure = new PipePushErrorFilterProcedure();
+    final ConfigNodeProcedureEnv offlineEnv = mockEnvWithNodeStatus(NodeStatus.Unknown);
+    final Map<Integer, TPushPipeMetaResp> offlineTransportFailure =
+        Collections.singletonMap(
+            1,
+            new TPushPipeMetaResp(
+                DataNodeTransportFailureUtils.markTransportFailure(
+                    new TSStatus(TSStatusCode.PIPE_PUSH_META_ERROR.getStatusCode())
+                        .setMessage("Connection refused"))));
+    Assert.assertTrue(procedure.parsePushError(offlineEnv, offlineTransportFailure).isEmpty());
+
+    final Map<Integer, TPushPipeMetaResp> offlineBusinessFailure =
+        Collections.singletonMap(
+            1,
+            new TPushPipeMetaResp(
+                new TSStatus(TSStatusCode.PIPE_PUSH_META_ERROR.getStatusCode())
+                    .setMessage("metadata rejected")));
+    Assert.assertFalse(procedure.parsePushError(offlineEnv, offlineBusinessFailure).isEmpty());
+
+    final ConfigNodeProcedureEnv onlineEnv = mockEnvWithNodeStatus(NodeStatus.Running);
+    Assert.assertFalse(procedure.parsePushError(onlineEnv, offlineTransportFailure).isEmpty());
+  }
+
   private static ConfigNodeProcedureEnv mockConsensusFailureEnv(final TSStatus response)
       throws Exception {
     final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
@@ -432,6 +460,24 @@ public class CreateSubscriptionProcedureTest {
         .thenReturn("hashedPassword");
 
     return env;
+  }
+
+  private static ConfigNodeProcedureEnv mockEnvWithNodeStatus(final NodeStatus nodeStatus) {
+    final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
+    final ConfigManager configManager = Mockito.mock(ConfigManager.class);
+    final LoadManager loadManager = Mockito.mock(LoadManager.class);
+    Mockito.when(env.getConfigManager()).thenReturn(configManager);
+    Mockito.when(configManager.getLoadManager()).thenReturn(loadManager);
+    Mockito.when(loadManager.getNodeStatus(1)).thenReturn(nodeStatus);
+    return env;
+  }
+
+  private static class PipePushErrorFilterProcedure extends CreateSubscriptionProcedure {
+    private String parsePushError(
+        final ConfigNodeProcedureEnv env, final Map<Integer, TPushPipeMetaResp> responseMap) {
+      return parsePushPipeMetaExceptionForPipeIgnoringOfflineDataNodeTransportFailures(
+          env, null, responseMap);
+    }
   }
 
   private static void setField(final Object target, final String fieldName, final Object value)

@@ -31,6 +31,7 @@ import org.apache.iotdb.db.exception.metadata.PathNotExistException;
 import org.apache.iotdb.db.schemaengine.metric.SchemaRegionMemMetric;
 import org.apache.iotdb.db.schemaengine.rescon.MemSchemaEngineStatistics;
 import org.apache.iotdb.db.schemaengine.rescon.MemSchemaRegionStatistics;
+import org.apache.iotdb.db.schemaengine.schemaregion.attribute.DeviceAttributeStore;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.mnode.IMemMNode;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.mnode.container.MemMNodeContainer;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.mnode.impl.BasicInternalMNode;
@@ -40,6 +41,7 @@ import org.apache.iotdb.db.schemaengine.schemaregion.mtree.traverser.collector.M
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
+import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.Assert;
 import org.junit.Rule;
@@ -301,6 +303,59 @@ public class MTreeBelowSGMemoryImplTest {
   }
 
   @Test
+  public void testDeleteTableDeviceWithLiteralAsterisks() throws Exception {
+    final MemSchemaRegionStatistics statistics = newRegionStatistics();
+    final MTreeBelowSGMemoryImpl mtree = newMTree(statistics);
+    mtree.createOrUpdateTableDevice("**", new String[0], () -> 1, ignored -> {});
+    mtree.createOrUpdateTableDevice("**", new String[] {"rack"}, () -> 2, ignored -> {});
+    mtree.createOrUpdateTableDevice("other", new String[] {"rack"}, () -> 3, ignored -> {});
+    final IMemMNode table = mtree.getNodeByPath(new PartialPath(new String[] {"root", "sg", "**"}));
+    final long remainingMemory =
+        statistics.getRegionMemoryUsage()
+            - table.estimateSize()
+            - table.getChild("rack").estimateSize();
+
+    final List<Integer> deletedPointers = new ArrayList<>();
+    Assert.assertTrue(mtree.deleteTableDevice("**", deletedPointers::add));
+    Collections.sort(deletedPointers);
+    Assert.assertEquals(Arrays.asList(1, 2), deletedPointers);
+    Assert.assertEquals(0, statistics.getTableDevicesNumber("**"));
+    Assert.assertEquals(1, statistics.getTableDevicesNumber("other"));
+    Assert.assertEquals(remainingMemory, statistics.getRegionMemoryUsage());
+    Assert.assertTrue(mtree.getNodeByPath(new PartialPath("root.sg.other.rack")).isDevice());
+    Assert.assertFalse(mtree.deleteTableDevice("**", deletedPointers::add));
+  }
+
+  @Test
+  public void testDropTableAttributeWithLiteralAsterisk() throws Exception {
+    final MemSchemaRegionStatistics statistics = newRegionStatistics();
+    final MTreeBelowSGMemoryImpl mtree = newMTree(statistics);
+    final DeviceAttributeStore attributes = new DeviceAttributeStore(statistics);
+    final Binary value = new Binary(new byte[] {1});
+    final List<String> names = Collections.singletonList("label");
+    final Object[] values = {value};
+    final int tablePointer = attributes.createAttribute(names, values, "rack*");
+    final int devicePointer = attributes.createAttribute(names, values, "rack*");
+    final int siblingPointer = attributes.createAttribute(names, values, "rack1");
+    mtree.createOrUpdateTableDevice("rack*", new String[0], () -> tablePointer, ignored -> {});
+    mtree.createOrUpdateTableDevice(
+        "rack*", new String[] {"sensor"}, () -> devicePointer, ignored -> {});
+    mtree.createOrUpdateTableDevice(
+        "rack1", new String[] {"sensor"}, () -> siblingPointer, ignored -> {});
+
+    Assert.assertTrue(
+        mtree.dropTableAttribute(
+            "rack*", pointer -> attributes.removeAttribute(pointer, "label", "rack*")));
+    Assert.assertNull(attributes.getAttributes(tablePointer, "label"));
+    Assert.assertNull(attributes.getAttributes(devicePointer, "label"));
+    Assert.assertEquals(value, attributes.getAttributes(siblingPointer, "label"));
+    Assert.assertEquals(0, statistics.getTableAttributeMemory("rack*"));
+    Assert.assertEquals(value.ramBytesUsed(), statistics.getTableAttributeMemory("rack1"));
+    Assert.assertEquals(2, statistics.getTableDevicesNumber("rack*"));
+    Assert.assertEquals(1, statistics.getTableDevicesNumber("rack1"));
+  }
+
+  @Test
   public void testLeafDeviceWildcardSuffixUsesDirectMeasurementLookup() throws Exception {
     final PartialPath databasePath = PartialPath.getQualifiedDatabasePartialPath("root.sg");
     final MemSchemaRegionStatistics regionStatistics = newRegionStatistics();
@@ -352,7 +407,11 @@ public class MTreeBelowSGMemoryImplTest {
   }
 
   private static MTreeBelowSGMemoryImpl newMTree() throws Exception {
-    final MemSchemaRegionStatistics regionStatistics = newRegionStatistics();
+    return newMTree(newRegionStatistics());
+  }
+
+  private static MTreeBelowSGMemoryImpl newMTree(final MemSchemaRegionStatistics regionStatistics)
+      throws Exception {
     return new MTreeBelowSGMemoryImpl(
         PartialPath.getQualifiedDatabasePartialPath("root.sg"),
         node -> Collections.emptyMap(),

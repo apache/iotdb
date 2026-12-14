@@ -82,6 +82,7 @@ import org.apache.iotdb.db.storageengine.rescon.quotas.DataNodeSpaceQuotaManager
 import org.apache.iotdb.db.utils.SchemaUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.apache.ratis.thirdparty.com.google.common.graph.Traverser;
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
@@ -110,7 +111,6 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
@@ -2026,7 +2026,8 @@ public class MTreeBelowSGMemoryImpl {
     }
   }
 
-  public void rollbackTableDeviceBlackList(final PartialPath pattern) throws MetadataException {
+  public void rollbackTableDeviceBlackList(final String tableName, final PartialPath pattern)
+      throws MetadataException {
     try (final EntityUpdater<IMemMNode> updater =
         new EntityUpdater<IMemMNode>(
             rootNode, pattern, store, false, SchemaConstant.ALL_MATCH_SCOPE) {
@@ -2034,7 +2035,7 @@ public class MTreeBelowSGMemoryImpl {
           @Override
           protected void updateEntity(final IDeviceMNode<IMemMNode> node) {
             if (node.isPreDeactivateSelfOrTemplate()) {
-              regionStatistics.addTableDevice(pattern.getNodes()[2]);
+              regionStatistics.addTableDevice(tableName);
               node.rollbackPreDeactivateSelfOrTemplate();
             }
           }
@@ -2069,66 +2070,50 @@ public class MTreeBelowSGMemoryImpl {
 
   public boolean deleteTableDevice(final String tableName, final IntConsumer attributeDeleter)
       throws MetadataException {
-    if (!store.hasChild(databaseMNode, tableName)) {
+    final IMemMNode tableNode = store.getChild(databaseMNode, tableName);
+    if (tableNode == null) {
       return false;
     }
-    final AtomicInteger memoryReleased = new AtomicInteger(0);
-    try (final MNodeCollector<Void, IMemMNode> collector =
-        new MNodeCollector<Void, IMemMNode>(
-            databaseMNode,
-            new PartialPath(new String[] {databaseMNode.getName(), tableName}),
-            this.store,
-            true,
-            SchemaConstant.ALL_MATCH_SCOPE) {
-          @Override
-          protected boolean acceptInternalMatchedNode(final IMemMNode node) {
-            return true;
-          }
-
-          @Override
-          protected Void collectMNode(final IMemMNode node) {
-            if (node.isDevice()) {
-              attributeDeleter.accept(
-                  ((TableDeviceInfo<IMemMNode>) node.getAsDeviceMNode().getDeviceInfo())
-                      .getAttributePointer());
-            }
-            memoryReleased.addAndGet(node.estimateSize());
-            return null;
-          }
-        }) {
-      collector.traverse();
-    }
+    final long memoryReleased = processTableSubtree(tableNode, attributeDeleter, true);
     databaseMNode.deleteChild(tableName);
     refreshAncestorsHavingDeviceDescendant(databaseMNode);
     regionStatistics.resetTableDevice(tableName);
-    store.releaseMemory(memoryReleased.get());
+    regionStatistics.releaseMemory(memoryReleased);
     return true;
   }
 
   public boolean dropTableAttribute(final String tableName, final IntConsumer attributeDropper)
       throws MetadataException {
-    if (!store.hasChild(databaseMNode, tableName)) {
+    final IMemMNode tableNode = store.getChild(databaseMNode, tableName);
+    if (tableNode == null) {
       return false;
     }
-    final AtomicInteger memoryReleased = new AtomicInteger(0);
-    try (final EntityUpdater<IMemMNode> updater =
-        new EntityUpdater<IMemMNode>(
-            databaseMNode,
-            new PartialPath(new String[] {databaseMNode.getName(), tableName}),
-            this.store,
-            true,
-            SchemaConstant.ALL_MATCH_SCOPE) {
-          @Override
-          protected void updateEntity(final IDeviceMNode<IMemMNode> node) {
-            attributeDropper.accept(
-                ((TableDeviceInfo<IMemMNode>) node.getAsDeviceMNode().getDeviceInfo())
-                    .getAttributePointer());
-          }
-        }) {
-      updater.update();
-    }
-    store.releaseMemory(memoryReleased.get());
+    processTableSubtree(tableNode, attributeDropper, false);
     return true;
+  }
+
+  private long processTableSubtree(
+      final IMemMNode tableNode, final IntConsumer attributeAction, final boolean countMemory) {
+    final long startTime = System.currentTimeMillis();
+    long memory = 0;
+    try {
+      // An all-NULL device is stored on the table node itself.
+      for (final IMemMNode node :
+          Traverser.<IMemMNode>forTree(n -> n.getChildren().values())
+              .depthFirstPreOrder(tableNode)) {
+        if (node.isDevice()) {
+          attributeAction.accept(
+              ((TableDeviceInfo<IMemMNode>) node.getAsDeviceMNode().getDeviceInfo())
+                  .getAttributePointer());
+        }
+        if (countMemory) {
+          memory += node.estimateSize();
+        }
+      }
+      return memory;
+    } finally {
+      store.recordTraverserMetric(System.currentTimeMillis() - startTime);
+    }
   }
 
   // endregion

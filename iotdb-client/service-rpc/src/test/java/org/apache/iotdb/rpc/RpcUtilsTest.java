@@ -35,6 +35,7 @@ import java.io.ByteArrayOutputStream;
 import java.net.InetAddress;
 import java.security.KeyStore;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
@@ -78,6 +79,48 @@ public class RpcUtilsTest {
     Assert.assertEquals(
         "1970-01-01T07:59:59.999+08:00",
         RpcUtils.parseLongToDateWithPrecision(formatter, -1, zoneId, "ms"));
+
+    zoneId = ZoneId.of("-05:00");
+    Assert.assertEquals(
+        "2026-12-03T22:33:17.083-05:00",
+        RpcUtils.formatDatetime(RpcUtils.DEFAULT_TIME_FORMAT, "ms", 1796355197083L, zoneId));
+    Assert.assertEquals(
+        "2026-12-03T22:33:17.083",
+        RpcUtils.parseLongToDateWithPrecision(
+            DateTimeFormatter.ISO_LOCAL_DATE_TIME, 1796355197083L, zoneId, "ms"));
+    Assert.assertEquals(
+        "1969-12-31T18:59:30.000-05:00:30",
+        RpcUtils.formatDatetime("iso8601", "ms", 0, ZoneId.of("-05:00:30")));
+
+    // a negative offset must also be kept at the end of the rendered string
+    zoneId = ZoneId.of("-0600");
+    Assert.assertEquals(
+        "1969-12-31T17:59:59.999-06:00",
+        RpcUtils.parseLongToDateWithPrecision(formatter, -1, zoneId, "ms"));
+    Assert.assertEquals(
+        "1969-12-31T18:00:00.001-06:00",
+        RpcUtils.parseLongToDateWithPrecision(formatter, 1, zoneId, "ms"));
+    zoneId = ZoneId.of("America/Chicago");
+    Assert.assertEquals(
+        "2026-12-05T19:29:46.374-06:00",
+        RpcUtils.parseLongToDateWithPrecision(
+            formatter, Instant.parse("2026-12-06T01:29:46.374Z").toEpochMilli(), zoneId, "ms"));
+
+    // a whole-minute timestamp keeps its zero seconds in the rendered value
+    Assert.assertEquals(
+        "2026-12-04T00:00:00.000Z",
+        RpcUtils.parseLongToDateWithPrecision(formatter, 1796342400000L, ZoneId.of("UTC"), "ms"));
+  }
+
+  @Test
+  public void customFormatEndingInHourAndMinuteKeepsFractionAtEnd() {
+    Assert.assertEquals(
+        "2026-12-04-11:33.083",
+        RpcUtils.parseLongToDateWithPrecision(
+            DateTimeFormatter.ofPattern("yyyy-MM-dd-HH:mm"),
+            1796355197083L,
+            ZoneId.of("Asia/Shanghai"),
+            "ms"));
   }
 
   @Test

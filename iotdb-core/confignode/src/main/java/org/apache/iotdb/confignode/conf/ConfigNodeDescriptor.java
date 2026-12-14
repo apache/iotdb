@@ -32,7 +32,6 @@ import org.apache.iotdb.commons.snapshot.SnapshotStreamFactory;
 import org.apache.iotdb.commons.utils.NodeUrlUtils;
 import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
 import org.apache.iotdb.confignode.manager.load.balancer.RegionBalancer;
-import org.apache.iotdb.confignode.manager.load.balancer.router.leader.AbstractLeaderBalancer;
 import org.apache.iotdb.confignode.manager.load.balancer.router.priority.IPriorityBalancer;
 import org.apache.iotdb.confignode.manager.load.cache.IFailureDetector;
 import org.apache.iotdb.confignode.manager.partition.RegionGroupExtensionPolicy;
@@ -164,6 +163,7 @@ public class ConfigNodeDescriptor {
   private void loadProperties(TrimProperties properties) throws BadNodeUrlException, IOException {
     ConfigurationFileUtils.updateAppliedProperties(properties, false);
     memoryConfig.init(properties);
+    loadAdditionalProperties(properties);
 
     conf.setClusterName(properties.getProperty(IoTDBConstant.CLUSTER_NAME, conf.getClusterName()));
 
@@ -366,9 +366,7 @@ public class ConfigNodeDescriptor {
 
     String leaderDistributionPolicy =
         properties.getProperty("leader_distribution_policy", conf.getLeaderDistributionPolicy());
-    if (AbstractLeaderBalancer.GREEDY_POLICY.equals(leaderDistributionPolicy)
-        || AbstractLeaderBalancer.CFS_POLICY.equals(leaderDistributionPolicy)
-        || AbstractLeaderBalancer.HASH_POLICY.equals(leaderDistributionPolicy)) {
+    if (ConfigNodeConfig.isSupportedLeaderDistributionPolicy(leaderDistributionPolicy)) {
       conf.setLeaderDistributionPolicy(leaderDistributionPolicy);
     } else {
       throw new IOException(
@@ -455,6 +453,8 @@ public class ConfigNodeDescriptor {
                 String.valueOf(conf.getConfigNodeSnapshotBufferSizeMax()))));
     SnapshotStreamFactory.setBufferSizeMax(conf.getConfigNodeSnapshotBufferSizeMax());
   }
+
+  private void loadAdditionalProperties(TrimProperties properties) throws IOException {}
 
   private void loadRatisConsensusConfig(TrimProperties properties) {
     conf.setDataRegionRatisConsensusLogAppenderBufferSize(
@@ -981,6 +981,7 @@ public class ConfigNodeDescriptor {
     commonDescriptor.loadHotModifiedDiskSpaceWarningThreshold(properties);
     loadHotModifiedProcedureConfig(properties);
     loadPipeHotModifiedProp(properties);
+    loadAdditionalProperties(properties);
     ConfigurationFileUtils.updateAppliedProperties(properties, true);
   }
 
@@ -1014,12 +1015,17 @@ public class ConfigNodeDescriptor {
             properties.getProperty(
                 "timeseries_deletion_execution_interval_ms",
                 String.valueOf(conf.getTimeseriesDeletionExecutionIntervalMs())));
+    boolean enableSyncSchemaDeletion =
+        Boolean.parseBoolean(
+            properties.getProperty(
+                "enable_sync_schema_deletion", String.valueOf(conf.isEnableSyncSchemaDeletion())));
     int timeseriesDeletionQueueCapacity =
         Integer.parseInt(
             properties.getProperty(
                 "timeseries_deletion_queue_capacity",
                 String.valueOf(conf.getTimeseriesDeletionQueueCapacity())));
     conf.setTimeseriesDeletionQueueCapacity(timeseriesDeletionQueueCapacity);
+    conf.setEnableSyncSchemaDeletion(enableSyncSchemaDeletion);
     conf.setProcedureCompletedCleanInterval(procedureCompletedCleanInterval);
     conf.setProcedureCompletedEvictTTL(procedureCompletedEvictTTL);
     conf.setTimeseriesDeletionExecutionIntervalMs(timeseriesDeletionExecutionIntervalMs);

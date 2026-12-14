@@ -47,7 +47,7 @@ import org.apache.tsfile.read.common.block.column.TsBlockSerde;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -158,7 +158,7 @@ public class ConfigExecution implements IQueryExecution {
             }
 
             @Override
-            public void onFailure(@NotNull Throwable throwable) {
+            public void onFailure(@Nonnull Throwable throwable) {
               fail(throwable);
             }
           },

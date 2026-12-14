@@ -42,6 +42,7 @@ public abstract class AbstractLeaderBalancer {
   public static final String GREEDY_POLICY = "GREEDY";
   public static final String CFS_POLICY = "CFS";
   public static final String HASH_POLICY = "HASH";
+  public static final String DB_FIXED_ORDER_POLICY = "DB_FIXED_ORDER";
 
   // Set<RegionGroupId>
   protected final Set<TConsensusGroupId> regionGroupIntersection;
@@ -124,6 +125,12 @@ public abstract class AbstractLeaderBalancer {
     // RegionGroup-leader can only be placed on Running DataNode
     return dataNodeStatisticsMap.containsKey(dataNodeId)
         && NodeStatus.Running.equals(dataNodeStatisticsMap.get(dataNodeId).getStatus());
+  }
+
+  /** Evaluate node eligibility for the group without changing the default node policy. */
+  protected boolean isDataNodeAvailableForRegionGroup(
+      TConsensusGroupId regionGroupId, int dataNodeId) {
+    return isDataNodeAvailable(dataNodeId);
   }
 
   protected boolean isRegionAvailable(TConsensusGroupId regionGroupId, int dataNodeId) {

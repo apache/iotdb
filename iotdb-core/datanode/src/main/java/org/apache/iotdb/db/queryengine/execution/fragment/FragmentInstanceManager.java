@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.concurrent.IoTDBThreadPoolFactory;
 import org.apache.iotdb.commons.concurrent.ThreadName;
 import org.apache.iotdb.commons.concurrent.threadpool.ScheduledExecutorUtil;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
+import org.apache.iotdb.commons.conf.StandaloneMode;
 import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.exception.QueryTimeoutException;
@@ -80,16 +81,18 @@ public class FragmentInstanceManager {
 
   private static final Logger logger = LoggerFactory.getLogger(FragmentInstanceManager.class);
 
-  private final Map<FragmentInstanceId, FragmentInstanceContext> instanceContext;
-  private final Map<FragmentInstanceId, FragmentInstanceExecution> instanceExecution;
-  private final QueryAttemptRegistry queryAttempts = new QueryAttemptRegistry();
+  protected final Map<FragmentInstanceId, FragmentInstanceContext> instanceContext;
+  protected final Map<FragmentInstanceId, FragmentInstanceExecution> instanceExecution;
+  protected final QueryAttemptRegistry queryAttempts = new QueryAttemptRegistry();
   private final LocalExecutionPlanner planner = LocalExecutionPlanner.getInstance();
   private final IDriverScheduler scheduler = DriverScheduler.getInstance();
 
-  private final ScheduledExecutorService instanceManagementExecutor;
+  protected static final Duration DEFAULT_INFO_CACHE_TIME = new Duration(5, TimeUnit.MINUTES);
+
+  protected final ScheduledExecutorService instanceManagementExecutor;
   public final ExecutorService instanceNotificationExecutor;
 
-  private final Duration infoCacheTime;
+  protected final Duration infoCacheTime;
 
   private final ExecutorService intoOperationExecutor;
   private final ExecutorService modelInferenceExecutor;
@@ -105,6 +108,10 @@ public class FragmentInstanceManager {
   }
 
   private FragmentInstanceManager() {
+    this(DEFAULT_INFO_CACHE_TIME);
+  }
+
+  protected FragmentInstanceManager(Duration infoCacheTime) {
     this.instanceContext = new ConcurrentHashMap<>();
     this.instanceExecution = new ConcurrentHashMap<>();
     this.instanceManagementExecutor =
@@ -115,7 +122,7 @@ public class FragmentInstanceManager {
             IoTDBDescriptor.getInstance().getConfig().getFragmentInstanceNotificationThreadCount(),
             ThreadName.FRAGMENT_INSTANCE_NOTIFICATION.getName());
 
-    this.infoCacheTime = new Duration(5, TimeUnit.MINUTES);
+    this.infoCacheTime = requireNonNull(infoCacheTime);
 
     ScheduledExecutorUtil.safelyScheduleWithFixedDelay(
         instanceManagementExecutor,
@@ -487,6 +494,11 @@ public class FragmentInstanceManager {
     return queryAttempts;
   }
 
+  public FragmentInstanceContext getInstanceContext(FragmentInstanceId instanceId) {
+    requireNonNull(instanceId, DataNodeQueryMessages.EXCEPTION_INSTANCEID_IS_NULL_343234DC);
+    return instanceContext.get(instanceId);
+  }
+
   /**
    * Gets the info for the specified fragment instance.
    *
@@ -494,8 +506,7 @@ public class FragmentInstanceManager {
    * queried.
    */
   public FragmentInstanceInfo getInstanceInfo(FragmentInstanceId instanceId) {
-    requireNonNull(instanceId, DataNodeQueryMessages.EXCEPTION_INSTANCEID_IS_NULL_343234DC);
-    FragmentInstanceContext context = instanceContext.get(instanceId);
+    FragmentInstanceContext context = getInstanceContext(instanceId);
     if (context == null) {
       return null;
     }
@@ -527,7 +538,7 @@ public class FragmentInstanceManager {
     return statisticsResp == null ? new TFetchFragmentInstanceStatisticsResp() : statisticsResp;
   }
 
-  private void removeOldInstances() {
+  protected void removeOldInstances() {
     long oldestAllowedInstance = System.currentTimeMillis() - infoCacheTime.toMillis();
     instanceContext
         .entrySet()
@@ -569,6 +580,9 @@ public class FragmentInstanceManager {
 
     private InstanceHolder() {}
 
-    private static final FragmentInstanceManager INSTANCE = new FragmentInstanceManager();
+    private static final FragmentInstanceManager INSTANCE =
+        StandaloneMode.isEnabled()
+            ? new StandaloneFragmentInstanceManager()
+            : new FragmentInstanceManager();
   }
 }

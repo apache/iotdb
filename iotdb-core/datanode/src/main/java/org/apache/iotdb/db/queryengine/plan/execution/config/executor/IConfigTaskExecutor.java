@@ -65,6 +65,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.RemoveConfigNodeS
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.RemoveDataNodeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.SetTTLStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowClusterStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateDatabaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowDatabaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowRegionStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowTTLStatement;
@@ -138,11 +139,15 @@ public interface IConfigTaskExecutor {
 
   SettableFuture<ConfigTaskResult> showFunctions(Model model);
 
+  SettableFuture<ConfigTaskResult> showCreateFunction(String functionName, Model model);
+
   SettableFuture<ConfigTaskResult> createTrigger(CreateTriggerStatement createTriggerStatement);
 
   SettableFuture<ConfigTaskResult> dropTrigger(String triggerName);
 
   SettableFuture<ConfigTaskResult> showTriggers();
+
+  SettableFuture<ConfigTaskResult> showCreateTrigger(String triggerName);
 
   SettableFuture<ConfigTaskResult> createPipePlugin(CreatePipePluginStatement createPipeStatement);
 
@@ -150,6 +155,8 @@ public interface IConfigTaskExecutor {
 
   SettableFuture<ConfigTaskResult> showPipePlugins(
       ShowPipePluginsStatement showPipePluginsStatement);
+
+  SettableFuture<ConfigTaskResult> showCreatePipePlugin(String pluginName, Model model);
 
   SettableFuture<ConfigTaskResult> setTTL(SetTTLStatement setTTLStatement, String taskName);
 
@@ -241,7 +248,7 @@ public interface IConfigTaskExecutor {
   SettableFuture<ConfigTaskResult> showPipes(
       ShowPipesStatement showPipesStatement, String userName);
 
-  SettableFuture<ConfigTaskResult> showCreatePipe(String pipeName, String userName);
+  SettableFuture<ConfigTaskResult> showCreatePipe(String pipeName, String userName, Model model);
 
   SettableFuture<ConfigTaskResult> showSubscriptions(
       ShowSubscriptionsStatement showSubscriptionsStatement);
@@ -257,7 +264,7 @@ public interface IConfigTaskExecutor {
 
   SettableFuture<ConfigTaskResult> showTopics(ShowTopicsStatement showTopicsStatement);
 
-  SettableFuture<ConfigTaskResult> showCreateTopic(String topicName);
+  SettableFuture<ConfigTaskResult> showCreateTopic(String topicName, Model model);
 
   SettableFuture<ConfigTaskResult> alterEncodingCompressor(
       String queryId, AlterEncodingCompressorStatement alterEncodingCompressorStatement);
@@ -313,6 +320,8 @@ public interface IConfigTaskExecutor {
 
   SettableFuture<ConfigTaskResult> showContinuousQueries();
 
+  SettableFuture<ConfigTaskResult> showCreateContinuousQuery(String cqId);
+
   SettableFuture<ConfigTaskResult> setSpaceQuota(SetSpaceQuotaStatement setSpaceQuotaStatement);
 
   SettableFuture<ConfigTaskResult> showSpaceQuota(ShowSpaceQuotaStatement showSpaceQuotaStatement);
@@ -350,6 +359,8 @@ public interface IConfigTaskExecutor {
       final CountDB countDB, final Predicate<String> canSeeDB);
 
   SettableFuture<ConfigTaskResult> showCreateDatabase(final String database);
+
+  SettableFuture<ConfigTaskResult> showCreateDatabase(ShowCreateDatabaseStatement statement);
 
   SettableFuture<ConfigTaskResult> showCluster(ShowCluster showCluster);
 

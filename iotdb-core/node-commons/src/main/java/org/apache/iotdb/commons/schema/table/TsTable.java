@@ -140,13 +140,18 @@ public class TsTable {
   }
 
   public TsTable(TsTable origin) {
-    this.tableName = origin.tableName;
-    origin.columnSchemaMap.forEach((col, schema) -> this.columnSchemaMap.put(col, schema.copy()));
-    this.tagColumnIndexMap.putAll(origin.tagColumnIndexMap);
-    this.props = origin.props == null ? null : new HashMap<>(origin.props);
-    this.ttlValue = origin.ttlValue;
-    this.tagNums = origin.tagNums;
-    this.fieldNum = origin.fieldNum;
+    origin.readWriteLock.readLock().lock();
+    try {
+      this.tableName = origin.tableName;
+      origin.columnSchemaMap.forEach((col, schema) -> this.columnSchemaMap.put(col, schema.copy()));
+      this.tagColumnIndexMap.putAll(origin.tagColumnIndexMap);
+      this.props = origin.props == null ? null : new HashMap<>(origin.props);
+      this.ttlValue = origin.ttlValue;
+      this.tagNums = origin.tagNums;
+      this.fieldNum = origin.fieldNum;
+    } finally {
+      origin.readWriteLock.readLock().unlock();
+    }
   }
 
   public String getTableName() {

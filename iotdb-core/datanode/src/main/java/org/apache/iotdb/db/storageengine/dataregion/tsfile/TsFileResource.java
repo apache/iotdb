@@ -48,6 +48,7 @@ import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.ArrayDevice
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.FileTimeIndex;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.ITimeIndex;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.PlainDeviceTimeIndex;
+import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.TimeIndexLevel;
 import org.apache.iotdb.db.storageengine.rescon.disk.TierManager;
 import org.apache.iotdb.db.storageengine.rescon.memory.TsFileResourceManager.Registration;
 import org.apache.iotdb.db.utils.MemUtils;
@@ -781,7 +782,7 @@ public class TsFileResource implements PersistentResource, Cloneable {
     try (InputStream inputStream =
         FSFactoryProducer.getFSFactory().getBufferedInputStream(file.getPath() + RESOURCE_SUFFIX)) {
       ReadWriteIOUtils.readByte(inputStream);
-      return ITimeIndex.createTimeIndex(inputStream, deserializer);
+      return ITimeIndex.createTemporaryTimeIndex(inputStream, deserializer);
     }
   }
 
@@ -1480,7 +1481,7 @@ public class TsFileResource implements PersistentResource, Cloneable {
   public void setTimeIndexType(byte type) {
     switch (type) {
       case ITimeIndex.ARRAY_DEVICE_TIME_INDEX_TYPE:
-        setTimeIndex(new ArrayDeviceTimeIndex());
+        setTimeIndex(TimeIndexLevel.ARRAY_DEVICE_TIME_INDEX.getTimeIndex());
         break;
       case ITimeIndex.FILE_TIME_INDEX_TYPE:
         setTimeIndex(new FileTimeIndex());
@@ -1585,8 +1586,12 @@ public class TsFileResource implements PersistentResource, Cloneable {
   }
 
   public boolean isEmpty() {
-    isEmpty.compareAndSet(
-        null, getFileStartTime() == Long.MAX_VALUE && getFileEndTime() == Long.MIN_VALUE);
+    if (!isClosed()) {
+      return getFileStartTime() == Long.MAX_VALUE && getFileEndTime() == Long.MIN_VALUE;
+    }
+    final boolean isCurrentlyEmpty =
+        getFileStartTime() == Long.MAX_VALUE && getFileEndTime() == Long.MIN_VALUE;
+    isEmpty.compareAndSet(null, isCurrentlyEmpty);
     return isEmpty.get();
   }
 

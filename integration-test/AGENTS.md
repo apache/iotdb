@@ -80,9 +80,8 @@ These instructions apply to `integration-test/` and supplement the repository-le
   the test JVM's configuration singleton reflects a separately launched node's configuration.
 - Wait for each relevant layer separately. A node status reported by ConfigNode does not prove
   that an existing client has refreshed its endpoint snapshot or recovered its connection.
-- For locally stopped nodes, use `EnvUtils.getNodeStatusAfterLocalStop()` where applicable;
-  graceful process termination behaves differently on Unix and Windows. Use the appropriate
-  status expectation for forced termination.
+- Expect `NodeStatus.Stopped` after a graceful local stop with a reachable ConfigNode leader.
+  Expect `NodeStatus.Unknown` after a forced stop once heartbeats time out.
 - Keep connection/socket timeouts distinct from query timeouts and the overall assertion deadline.
   Allow for startup and election costs on CI; use deliberately short timeouts only when needed by
   the scenario. Do not retry non-idempotent setup statements just to hide a short timeout.

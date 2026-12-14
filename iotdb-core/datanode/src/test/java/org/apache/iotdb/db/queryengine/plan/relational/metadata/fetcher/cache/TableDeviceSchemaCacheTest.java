@@ -20,6 +20,10 @@
 package org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache;
 
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
+import org.apache.iotdb.commons.schema.filter.impl.DeviceFilterUtil;
+import org.apache.iotdb.commons.schema.filter.impl.singlechild.TagFilter;
+import org.apache.iotdb.commons.schema.filter.impl.values.LikeFilter;
+import org.apache.iotdb.commons.schema.filter.impl.values.PreciseFilter;
 import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.commons.schema.table.column.AttributeColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.FieldColumnSchema;
@@ -27,7 +31,11 @@ import org.apache.iotdb.commons.schema.table.column.TagColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TimeColumnSchema;
 import org.apache.iotdb.confignode.rpc.thrift.TDatabaseSchema;
 import org.apache.iotdb.db.queryengine.plan.analyze.cache.partition.PartitionCache;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.TableDeviceCacheAttributeGuard;
+import org.apache.iotdb.db.schemaengine.schemaregion.attribute.update.UpdateDetailContainer;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
+import org.apache.iotdb.mpp.rpc.thrift.TAttributeUpdateReq;
+import org.apache.iotdb.mpp.rpc.thrift.TSchemaRegionAttributeInfo;
 
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
@@ -44,6 +52,7 @@ import org.junit.Assert;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -51,9 +60,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.TableDeviceSchemaFetcher.convertTagValuesToDeviceID;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 public class TableDeviceSchemaCacheTest {
 
@@ -193,6 +210,43 @@ public class TableDeviceSchemaCacheTest {
   }
 
   @Test
+  public void testDifferentAttributeBatchesAtTheSameVersion() {
+    final TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
+    final TableDeviceCacheAttributeGuard guard = new TableDeviceCacheAttributeGuard();
+    guard.addFetchedRegion(1);
+    final String[] firstTags = {"hebei", "p_1", "d_0"};
+    final String[] secondTags = {"hebei", "p_1", "d_1"};
+    final IDeviceID first = convertTagValuesToDeviceID(table1, firstTags);
+    final IDeviceID second = convertTagValuesToDeviceID(table1, secondTags);
+    final Map<String, Binary> oldValue =
+        Collections.singletonMap(attributeName1, new Binary("old", TSFileConfig.STRING_CHARSET));
+    final Map<String, Binary> newValue =
+        Collections.singletonMap(attributeName1, new Binary("new", TSFileConfig.STRING_CHARSET));
+    cache.putAttributes(database1, first, oldValue);
+    cache.putAttributes(database1, second, oldValue);
+
+    guard.handleAttributeUpdate(attributeBatch(firstTags, newValue));
+    Assert.assertEquals(newValue, cache.getDeviceAttribute(database1, first));
+    final Set<Long> fetches = guard.addFetchQueryId(42);
+    guard.handleAttributeUpdate(attributeBatch(secondTags, newValue));
+    // A fetch already in progress can still install its old result.
+    cache.putAttributes(database1, second, oldValue);
+    fetches.remove(42L);
+    guard.tryUpdateCache();
+    Assert.assertNull(cache.getDeviceAttribute(database1, second));
+    Assert.assertEquals(newValue, cache.getDeviceAttribute(database1, first));
+  }
+
+  private static TAttributeUpdateReq attributeBatch(String[] tags, Map<String, Binary> values) {
+    final UpdateDetailContainer container = new UpdateDetailContainer();
+    container.updateAttribute(table1, tags, values);
+    final byte[] body = container.getUpdateContent(new AtomicInteger(4096), new AtomicBoolean());
+    final Map<Integer, TSchemaRegionAttributeInfo> updates = new HashMap<>();
+    updates.put(1, new TSchemaRegionAttributeInfo(3L, database1, ByteBuffer.wrap(body)));
+    return new TAttributeUpdateReq(updates);
+  }
+
+  @Test
   public void testDeviceCache() {
     final TableDeviceSchemaCache cache = createTestCache();
 
@@ -277,6 +331,65 @@ public class TableDeviceSchemaCacheTest {
   }
 
   @Test
+  public void testInvalidateAllDevicesWithoutReadingTags() {
+    final TableDeviceSchemaCache cache = createTestCache();
+    final IDeviceID device = mock(IDeviceID.class);
+    when(device.getTableName()).thenReturn(table1);
+    cache.putAttributes(database1, device, Collections.emptyMap());
+    cache.putAttributes(database2, device, Collections.emptyMap());
+    Assert.assertNotNull(cache.getDeviceAttribute(database1, device));
+
+    cache.invalidate(
+        database1,
+        table1,
+        DeviceFilterUtil.convertToDevicePattern(
+            new String[] {"root", database1, table1},
+            3,
+            Collections.singletonList(Collections.emptyList()),
+            true));
+
+    verify(device, never()).segment(anyInt());
+    Assert.assertNull(cache.getDeviceAttribute(database1, device));
+    Assert.assertNotNull(cache.getDeviceAttribute(database2, device));
+  }
+
+  @Test
+  public void testInvalidateDevicesWithSparseTagPredicates() {
+    final TableDeviceSchemaCache cache = TableDeviceSchemaCache.createForTest(10_000L);
+    final IDeviceID literalStar = mock(IDeviceID.class);
+    when(literalStar.getTableName()).thenReturn(table1);
+    when(literalStar.segment(2)).thenReturn("*");
+    final IDeviceID otherValue = convertTagValuesToDeviceID(table1, new String[] {"a", "plain"});
+    final IDeviceID nonNullTail =
+        convertTagValuesToDeviceID(table1, new String[] {"b", "*", "zone"});
+    final IDeviceID likeMatch = convertTagValuesToDeviceID(table1, new String[] {"c", "rack-1"});
+    for (final IDeviceID device : Arrays.asList(literalStar, otherValue, nonNullTail, likeMatch)) {
+      cache.putAttributes(database1, device, Collections.emptyMap());
+      Assert.assertNotNull(cache.getDeviceAttribute(database1, device));
+    }
+
+    cache.invalidate(
+        database1,
+        table1,
+        DeviceFilterUtil.convertToDevicePattern(
+            new String[] {"root", database1, table1},
+            3,
+            Arrays.asList(
+                Arrays.asList(
+                    new TagFilter(new PreciseFilter("*"), 1),
+                    new TagFilter(new PreciseFilter((String) null), 2)),
+                Collections.singletonList(
+                    new TagFilter(new LikeFilter("rack-%", Optional.empty()), 1))),
+            true));
+
+    verify(literalStar, never()).segment(1);
+    Assert.assertNull(cache.getDeviceAttribute(database1, literalStar));
+    Assert.assertNull(cache.getDeviceAttribute(database1, likeMatch));
+    Assert.assertNotNull(cache.getDeviceAttribute(database1, otherValue));
+    Assert.assertNotNull(cache.getDeviceAttribute(database1, nonNullTail));
+  }
+
+  @Test
   public void testLastCache() {
     final TableDeviceSchemaCache cache = createTestCache();
 
@@ -341,8 +454,8 @@ public class TableDeviceSchemaCacheTest {
         cache.getLastEntry(database1, convertTagValuesToDeviceID(table1, device0), "s3"));
 
     // Test null hit measurements
-    cache.initOrInvalidateLastCache(
-        database1, convertTagValuesToDeviceID(table1, device0), new String[] {"s4"}, false);
+    cache.declareLastCache(
+        database1, convertTagValuesToDeviceID(table1, device0), new String[] {"s4"}, true);
 
     // Miss if the "null" time value pair is not in cache, meaning that the
     // entry is evicted
@@ -405,8 +518,8 @@ public class TableDeviceSchemaCacheTest {
         },
         result.get().getRight());
 
-    cache.initOrInvalidateLastCache(
-        database1, convertTagValuesToDeviceID(table1, device0), new String[] {"s5"}, false);
+    cache.declareLastCache(
+        database1, convertTagValuesToDeviceID(table1, device0), new String[] {"s5"}, true);
 
     result =
         cache.getLastRow(
@@ -719,13 +832,13 @@ public class TableDeviceSchemaCacheTest {
     final IDeviceID disabledDevice =
         convertTagValuesToDeviceID(tableNeedLastCacheDisabled, device0);
 
-    cache.initOrInvalidateLastCache(database1, disabledDevice, measurements, false);
+    cache.declareLastCache(database1, disabledDevice, measurements, true);
     cache.updateLastCacheIfExists(database1, disabledDevice, measurements, values);
 
     Assert.assertNull(cache.getLastEntry(database1, disabledDevice, measurement1));
 
     final IDeviceID enabledDevice = convertTagValuesToDeviceID(table1, device0);
-    cache.initOrInvalidateLastCache(database1, enabledDevice, measurements, false);
+    cache.declareLastCache(database1, enabledDevice, measurements, true);
     cache.updateLastCacheIfExists(database1, enabledDevice, measurements, values);
 
     Assert.assertEquals(values[0], cache.getLastEntry(database1, enabledDevice, measurement1));
@@ -737,8 +850,8 @@ public class TableDeviceSchemaCacheTest {
       final IDeviceID deviceID,
       final String[] measurement,
       final TimeValuePair[] data) {
-    cache.initOrInvalidateLastCache(database, deviceID, measurement, false);
-    cache.updateLastCacheIfExists(database, deviceID, measurement, data);
+    cache.declareLastCache(database, deviceID, measurement, true);
+    cache.putBackLastCache(database, deviceID, measurement, null, data, true);
   }
 
   @Test

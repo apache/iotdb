@@ -33,11 +33,13 @@ import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collections;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -53,6 +55,151 @@ public class IoTDBDeviceIT {
   @AfterClass
   public static void tearDown() throws Exception {
     EnvFactory.getEnv().cleanClusterEnvironment();
+  }
+
+  @Test
+  public void testLiteralAsteriskInDeviceTag() throws SQLException {
+    final String database = "literal_tag_test";
+    final String selectRack = "select name, v from sensors where name = 'rack*'";
+    final String showRack = "show devices from sensors where name = 'rack*'";
+    final String deleteByName = "delete devices from sensors where name = ";
+    // A delete that returns a result set must execute only once, even in a multi-node test.
+    try (final Connection connection = EnvFactory.getEnv().getAvailableTableConnection();
+        final Statement statement = connection.createStatement()) {
+      statement.execute("create database " + database);
+      statement.execute("use " + database);
+      statement.execute("create table sensors(name string tag, v int32 field)");
+      statement.execute(
+          "insert into sensors(time, name, v) values (1, 'rack*', 10), (1, 'rack1', 20),"
+              + " (1, '*rack', 30), (1, 'xrack', 40), (1, 'demo.page.*', 50),"
+              + " (1, 'demo.page.a', 60), (1, 'demoXpageYa', 70)");
+      // Make the filtered SELECT the first lookup on non-writer DataNodes.
+      TestUtils.tableResultSetEqualTestUnordered(
+          selectRack, new String[] {"name", "v"}, new String[] {"rack*,10,"}, database);
+      TestUtils.tableResultSetEqualTestUnordered(
+          showRack, new String[] {"name"}, new String[] {"rack*,"}, database);
+
+      assertDeletedDeviceCount(statement, deleteByName + "'rack*'", 1);
+      TestUtils.tableResultSetEqualTestUnordered(
+          selectRack, new String[] {"name", "v"}, new String[0], database);
+      TestUtils.tableResultSetEqualTestUnordered(
+          showRack, new String[] {"name"}, new String[0], database);
+      assertDeletedDeviceCount(statement, deleteByName + "'rack*'", 0);
+      assertDeletedDeviceCount(statement, deleteByName + "'*'", 0);
+      assertDeletedDeviceCount(statement, deleteByName + "'**'", 0);
+      assertDeletedDeviceCount(statement, deleteByName + "'*rack'", 1);
+      assertDeletedDeviceCount(statement, deleteByName + "'demo.page.*'", 1);
+
+      TestUtils.tableResultSetEqualTestUnordered(
+          "show devices from sensors",
+          new String[] {"name"},
+          new String[] {"rack1,", "xrack,", "demo.page.a,", "demoXpageYa,"},
+          database);
+      TestUtils.tableResultSetEqualTestUnordered(
+          "select name, v from sensors",
+          new String[] {"name", "v"},
+          new String[] {"rack1,20,", "xrack,40,", "demo.page.a,60,", "demoXpageYa,70,"},
+          database);
+    }
+  }
+
+  @Test
+  public void testLiteralAsteriskInQuotedTableName() throws SQLException {
+    final String database = "literal_table_test";
+    try (final Connection connection = EnvFactory.getEnv().getAvailableTableConnection();
+        final Statement statement = connection.createStatement()) {
+      statement.execute("create database " + database);
+      statement.execute("use " + database);
+      statement.execute("create table \"**\"(name string tag, zone string tag, v int32 field)");
+      statement.execute(
+          "insert into \"**\"(time, name, zone, v) values (1, 'rack*', 'z', 10), (1, 'pump', 'z', 20)");
+      statement.execute("create table sensors(name string tag, zone string tag, v int32 field)");
+      statement.execute(
+          "insert into sensors(time, name, zone, v) values (1, 'rack*', 'other', 30)");
+
+      TestUtils.tableResultSetEqualTestUnordered(
+          "show devices from \"**\" where name = 'rack*'",
+          new String[] {"name", "zone"},
+          new String[] {"rack*,z,"},
+          database);
+      assertDeletedDeviceCount(statement, "delete devices from \"**\" where name = 'rack*'", 1);
+      TestUtils.tableResultSetEqualTestUnordered(
+          "show devices from \"**\"",
+          new String[] {"name", "zone"},
+          new String[] {"pump,z,"},
+          database);
+      TestUtils.tableResultSetEqualTestUnordered(
+          "show devices from sensors",
+          new String[] {"name", "zone"},
+          new String[] {"rack*,other,"},
+          database);
+    }
+  }
+
+  @Test
+  public void testDeleteCachedDeviceWithTrailingNullTag() throws SQLException {
+    final String database = "cached_null_tag_test";
+    try (final Connection connection = EnvFactory.getEnv().getAvailableTableConnection();
+        final Statement statement = connection.createStatement()) {
+      statement.execute("create database " + database);
+      statement.execute("use " + database);
+      statement.execute("create table sensors(name string tag, zone string tag, v int32 field)");
+      statement.execute(
+          "insert into sensors(time, name, zone, v) values (1, '*', null, 10), (1, 'plain', 'north', 20)");
+
+      // Populate the device cache on each read node with both fully specified device IDs.
+      TestUtils.tableResultSetEqualTestUnordered(
+          "select v from sensors where name = '*' and zone is null",
+          new String[] {"v"},
+          new String[] {"10,"},
+          database);
+      TestUtils.tableResultSetEqualTestUnordered(
+          "select v from sensors where name = 'plain' and zone = 'north'",
+          new String[] {"v"},
+          new String[] {"20,"},
+          database);
+      assertDeletedDeviceCount(
+          statement, "delete devices from sensors where name = '*' and zone is null", 1);
+      TestUtils.tableResultSetEqualTestUnordered(
+          "show devices from sensors",
+          new String[] {"name", "zone"},
+          new String[] {"plain,north,"},
+          database);
+    }
+  }
+
+  @Test
+  public void testDeleteCachedDeviceWithAllNullTagsInQuotedTable() throws SQLException {
+    final String database = "cached_all_null_tag_test";
+    final String select = "select model, v from \"**\" where name is null";
+    final String show = "show devices from \"**\" where name is null";
+    try (final Connection connection = EnvFactory.getEnv().getAvailableTableConnection();
+        final Statement statement = connection.createStatement()) {
+      statement.execute("create database " + database);
+      statement.execute("use " + database);
+      statement.execute(
+          "create table \"**\"(name string tag, model string attribute, v int32 field)");
+      statement.execute("insert into \"**\"(time, name, model, v) values (1, null, 'old', 10)");
+
+      TestUtils.tableResultSetEqualTestUnordered(
+          select, new String[] {"model", "v"}, new String[] {"old,10,"}, database);
+      assertDeletedDeviceCount(statement, "delete devices from \"**\" where name is null", 1);
+      TestUtils.tableResultSetEqualTestUnordered(
+          show, new String[] {"name", "model"}, new String[0], database);
+
+      statement.execute("insert into \"**\"(time, name, v) values (2, null, 20)");
+      TestUtils.tableResultSetEqualTestUnordered(
+          select, new String[] {"model", "v"}, new String[] {"null,20,"}, database);
+    }
+  }
+
+  private static void assertDeletedDeviceCount(Statement statement, String sql, int expected)
+      throws SQLException {
+    try (ResultSet deleted = statement.executeQuery(sql)) {
+      assertTrue(deleted.next());
+      assertEquals(sql, String.valueOf(expected), deleted.getString("num_of_deleted_devices"));
+      assertFalse(deleted.next());
+    }
   }
 
   @Test

@@ -225,6 +225,11 @@ public class TableVarianceAccumulator implements TableAccumulator {
   }
 
   private void updateStateByRemove(double value) {
+    if (count == 1) {
+      reset();
+      return;
+    }
+
     long newCount = count - 1;
     double newMean = (count * mean - value) / newCount;
     double delta = value - mean;

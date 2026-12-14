@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.queryengine.execution.exchange.sink;
 
+import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.execution.exchange.MPPDataExchangeManager;
@@ -202,8 +203,10 @@ public class ShuffleSinkHandle implements ISinkHandle {
     return closed;
   }
 
+  // aborted is volatile (matching isClosed()), so reading it without synchronized avoids
+  // unnecessary monitor contention or lock-order inversion with send()/isFull().
   @Override
-  public synchronized boolean isAborted() {
+  public boolean isAborted() {
     return aborted;
   }
 
@@ -229,11 +232,21 @@ public class ShuffleSinkHandle implements ISinkHandle {
       }
       boolean meetError = false;
       Exception firstException = null;
-      boolean selfAborted = true;
-      for (ISink channel : downStreamChannelList) {
+      boolean allChannelsTerminated = true;
+      for (ISinkChannel channel : downStreamChannelList) {
         try {
-          selfAborted = channel.abort();
+          // Always invoke channel.abort() on every channel (using non-short-circuiting &=) so that
+          // acquiring each channel's monitor acts as a barrier if another thread is still inside
+          // channel.close()/abort() freeing MemoryPool buffers before the fragment is deregistered.
+          // Aggregate across all channels rather than overwriting with the last channel's result:
+          // in multi-channel handles (or if abort() wins terminationClaim right after a channel
+          // closed), an already-closed channel returns false from abort() but isClosedNormally() is
+          // true, which must not mask other aborted channels or leave this handle non-terminal.
+          boolean channelTerminated =
+              channel.abort() || channel.isAborted() || channel.isClosedNormally();
+          allChannelsTerminated &= channelTerminated;
         } catch (Exception e) {
+          allChannelsTerminated = false;
           if (!meetError) {
             firstException = e;
             meetError = true;
@@ -243,7 +256,7 @@ public class ShuffleSinkHandle implements ISinkHandle {
       if (meetError) {
         LOGGER.warn(DataNodeQueryMessages.ERROR_OCCURRED_WHEN_TRY_TO_ABORT_CHANNEL, firstException);
       }
-      if (selfAborted) {
+      if (allChannelsTerminated) {
         sinkListener.onAborted(this);
         aborted = true;
         if (LOGGER.isDebugEnabled()) {
@@ -274,11 +287,24 @@ public class ShuffleSinkHandle implements ISinkHandle {
       }
       boolean meetError = false;
       Exception firstException = null;
-      boolean selfClosed = true;
-      for (ISink channel : downStreamChannelList) {
+      boolean allChannelsClosed = true;
+      for (ISinkChannel channel : downStreamChannelList) {
         try {
-          selfClosed = channel.close();
+          // 1. Always call channel.close() first (with non-short-circuiting &=) so acquiring each
+          //    channel's monitor waits for any concurrent close()/abort() on another thread to
+          //    finish freeing MemoryPool buffers before this handle transitions to FINISHED.
+          // 2. When downstream closes early or races after the final TsBlock (LocalSourceHandle
+          //    .close() -> LocalSinkChannel.close() -> onFinish -> ShuffleSinkHandle.close()),
+          //    re-entering channel.close() on the same thread returns false because the channel is
+          //    already closed; likewise, in multi-channel handles some channels may have closed
+          //    earlier. Checking channel.isClosedNormally() accepts channels that completed normal
+          //    close() while still rejecting aborted or failed channels, ensuring
+          // context.finished()
+          //    fires immediately instead of delaying operator memory release for 1000 ms.
+          boolean channelClosed = channel.close() || channel.isClosedNormally();
+          allChannelsClosed &= channelClosed;
         } catch (Exception e) {
+          allChannelsClosed = false;
           if (!meetError) {
             firstException = e;
             meetError = true;
@@ -288,7 +314,7 @@ public class ShuffleSinkHandle implements ISinkHandle {
       if (meetError) {
         LOGGER.warn(DataNodeQueryMessages.ERROR_OCCURRED_WHEN_TRY_TO_CLOSE_CHANNEL, firstException);
       }
-      if (selfClosed) {
+      if (allChannelsClosed) {
         sinkListener.onFinish(this);
         closed = true;
         if (LOGGER.isDebugEnabled()) {
@@ -330,9 +356,17 @@ public class ShuffleSinkHandle implements ISinkHandle {
   private TerminationClaim claimTermination(boolean waitForCurrentClaim) {
     TerminationClaim claim = new TerminationClaim();
     while (!aborted && !closed) {
+      onBeforeAcquireTerminationClaim();
       TerminationClaim currentClaim = terminationClaim.get();
       if (currentClaim == null) {
         if (terminationClaim.compareAndSet(null, claim)) {
+          // Re-validate terminal flags after winning the CAS: this thread may have passed the
+          // while (!aborted && !closed) check, paused while another thread completed close() or
+          // abort() and cleared terminationClaim, and then acquired a redundant claim.
+          if (aborted || closed) {
+            releaseTerminationClaim(claim);
+            return null;
+          }
           return claim;
         }
       } else {
@@ -351,6 +385,12 @@ public class ShuffleSinkHandle implements ISinkHandle {
   private void releaseTerminationClaim(TerminationClaim claim) {
     terminationClaim.compareAndSet(claim, null);
     claim.completion.complete(null);
+  }
+
+  @TestOnly
+  protected void onBeforeAcquireTerminationClaim() {
+    // Hook for deterministic concurrency testing of the TOCTOU window after checking !aborted &&
+    // !closed.
   }
 
   private void switchChannelIfNecessary() {

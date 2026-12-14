@@ -268,8 +268,8 @@ public class ReadChunkCompactionPerformer implements ISeqCompactionPerformer {
         targetResource.updateEndTime(device, chunkMetadata.getEndTime());
       }
     }
-    writer.checkMetadataSizeAndMayFlush();
     writer.endChunkGroup();
+    writer.checkMetadataSizeAndMayFlush();
   }
 
   private void checkThreadInterrupted() throws InterruptedException {
