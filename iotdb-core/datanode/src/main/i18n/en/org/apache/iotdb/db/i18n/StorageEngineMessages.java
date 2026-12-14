@@ -23,6 +23,9 @@ public final class StorageEngineMessages {
 
   private StorageEngineMessages() {}
 
+  public static final String LOG_FAILED_TO_CREATE_SNAPSHOT_FOR_DATABASE_ARG_REGION_ARG_1A7C8DEA =
+      "Failed to create snapshot for database {}, region {}";
+
   public static final String STORAGE_LOG_ASYNC_CLOSE_TSFILE_FILE_START_TIME_FILE_END_TIME_65020832 =
       "Async close tsfile: {}, file start time: {}, file end time: {}";
 
