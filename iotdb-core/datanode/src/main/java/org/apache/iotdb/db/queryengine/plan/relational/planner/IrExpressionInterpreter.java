@@ -45,6 +45,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Literal;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NotExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullLiteral;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Row;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SearchedCaseExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SimpleCaseExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
@@ -411,6 +412,10 @@ public class IrExpressionInterpreter {
 
     @Override
     public Object visitInPredicate(InPredicate node, Object context) {
+      // Keep tuple membership intact for device lookup or row evaluation, even for a single key.
+      if (optimize && node.getValue() instanceof Row) {
+        return node;
+      }
       Object value = processWithExceptionHandling(node.getValue(), context);
 
       InListExpression valueList = (InListExpression) node.getValueList();

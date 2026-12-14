@@ -2296,7 +2296,19 @@ public class StatementAnalyzer {
         }
       }
 
-      ExpressionAnalysis expressionAnalysis = analyzeExpression(predicate, scope);
+      ExpressionAnalysis expressionAnalysis =
+          ExpressionAnalyzer.analyzeExpression(
+              metadata,
+              queryContext,
+              sessionContext,
+              statementAnalyzerFactory,
+              accessControl,
+              scope,
+              analysis,
+              predicate,
+              warningCollector,
+              correlationSupport,
+              node instanceof QuerySpecification);
       analysis.recordSubqueries(node, expressionAnalysis);
 
       Type predicateType = expressionAnalysis.getType(predicate);
@@ -2825,6 +2837,10 @@ public class StatementAnalyzer {
 
       @Override
       public List<Expression> visitInPredicate(InPredicate node, Scope context) {
+        // Keep a tuple predicate intact when COLUMNS() occurs elsewhere in the expression.
+        if (node.getValue() instanceof Row && !containsColumns(node)) {
+          return Collections.singletonList(node);
+        }
         List<Expression> leftResult = process(node.getValue(), context);
         List<Expression> rightResult = process(node.getValueList(), context);
 
