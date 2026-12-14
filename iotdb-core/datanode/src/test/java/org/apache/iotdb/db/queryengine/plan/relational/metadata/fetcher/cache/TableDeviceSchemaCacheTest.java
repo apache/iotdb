@@ -237,6 +237,13 @@ public class TableDeviceSchemaCacheTest {
         Collections.emptyMap(),
         noAttributeCache.getDeviceAttribute(databaseWithoutAttributes, device));
     Assert.assertTrue(noAttributeCache.getMemoryUsage() < attributeCache.getMemoryUsage());
+
+    final long memoryUsage = noAttributeCache.getMemoryUsage();
+    noAttributeCache.putAttributes(databaseWithoutAttributes, device, Collections.emptyMap());
+    Assert.assertEquals(memoryUsage, noAttributeCache.getMemoryUsage());
+
+    noAttributeCache.invalidateAttributes(databaseWithoutAttributes, device);
+    Assert.assertNull(noAttributeCache.getDeviceAttribute(databaseWithoutAttributes, device));
   }
 
   // A delayed attribute cache update can reach an entry after its table has no ATTRIBUTE columns.
@@ -337,6 +344,35 @@ public class TableDeviceSchemaCacheTest {
       cache.invalidate(database1, table1, attributeName2, true);
 
       Assert.assertNull(cache.getDeviceAttribute(database1, device));
+    } finally {
+      DataNodeTableCache.getInstance().preUpdateTable(database1, tableWithAttributes, null);
+      DataNodeTableCache.getInstance().commitUpdateTable(database1, table1, null, null);
+    }
+  }
+
+  // Dropping the final ATTRIBUTE replaces a cached attribute snapshot with the shared empty marker.
+  @Test
+  public void testDroppingLastAttributeReleasesCachedAttributeSchema() {
+    final IDeviceID device =
+        convertTagValuesToDeviceID(table1, new String[] {"hebei", "p_1", "d_0"});
+    final TableDeviceSchemaCache cache = createTestCache();
+    final TsTable tableWithAttributes =
+        new TsTable(DataNodeTableCache.getInstance().getTable(database1, table1));
+
+    try {
+      cache.putAttributes(
+          database1,
+          device,
+          Collections.singletonMap(
+              attributeName1, new Binary("value", TSFileConfig.STRING_CHARSET)));
+      final long memoryWithAttributes = cache.getMemoryUsage();
+      Assert.assertFalse(cache.getDeviceAttribute(database1, device).isEmpty());
+
+      cache.invalidate(database1, table1, attributeName1, true);
+      cache.invalidate(database1, table1, attributeName2, true);
+
+      Assert.assertTrue(cache.getMemoryUsage() < memoryWithAttributes);
+      Assert.assertEquals(Collections.emptyMap(), cache.getDeviceAttribute(database1, device));
     } finally {
       DataNodeTableCache.getInstance().preUpdateTable(database1, tableWithAttributes, null);
       DataNodeTableCache.getInstance().commitUpdateTable(database1, table1, null, null);

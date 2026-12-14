@@ -42,7 +42,6 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -51,8 +50,6 @@ import java.util.stream.Collectors;
 import static org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.TableDeviceSchemaFetcher.convertTagValuesToDeviceID;
 
 public class TableDeviceSchemaValidator {
-  private static final Object[] EMPTY_ATTRIBUTE_VALUE_LIST = new Object[0];
-
   private final SqlParser relationSqlParser = new SqlParser();
 
   private static final Logger LOGGER = LoggerFactory.getLogger(TableDeviceSchemaValidator.class);
@@ -81,16 +78,9 @@ public class TableDeviceSchemaValidator {
     final TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
     final boolean tableHasAttributeColumns =
         cache.hasAttributeColumns(schemaValidation.getDatabase(), schemaValidation.getTableName());
-    // TEST INSERT must fetch cold devices so it can validate existence without creating schema.
-    final boolean skipDeviceSchemaFetch =
-        attributeKeyList.isEmpty()
-            && !tableHasAttributeColumns
-            && (context == null || !context.isTestInsert());
     // In normal inserts, null attributes mean no-op. Raw null is reserved for explicit clears.
     final List<Object[]> attributeValueList =
-        skipDeviceSchemaFetch
-            ? Collections.nCopies(deviceIdList.size(), EMPTY_ATTRIBUTE_VALUE_LIST)
-            : normalizeNullAttributeValuesForInsert(schemaValidation.getAttributeValueList());
+        normalizeNullAttributeValuesForInsert(schemaValidation.getAttributeValueList());
 
     if (LOGGER.isDebugEnabled()) {
       LOGGER.debug(
@@ -111,7 +101,8 @@ public class TableDeviceSchemaValidator {
           DataNodeQueryMessages.DEVICES_ARE_MISSING, validateResult.missingDeviceIndexList.size());
     }
 
-    if (!validateResult.missingDeviceIndexList.isEmpty() && !skipDeviceSchemaFetch) {
+    // Fetch cold devices to distinguish existing devices from devices that need creation.
+    if (!validateResult.missingDeviceIndexList.isEmpty()) {
       validateResult =
           fetchAndValidateDeviceSchema(
               schemaValidation,
@@ -133,7 +124,7 @@ public class TableDeviceSchemaValidator {
           attributeValueList);
     }
 
-    if (skipDeviceSchemaFetch) {
+    if (!tableHasAttributeColumns && (context == null || !context.isTestInsert())) {
       validateResult.missingDeviceIndexList.forEach(
           deviceIndex ->
               cache.putNoAttributeSchema(
