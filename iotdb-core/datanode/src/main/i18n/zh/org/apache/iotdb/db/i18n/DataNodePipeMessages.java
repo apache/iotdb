@@ -1011,18 +1011,6 @@ public final class DataNodePipeMessages {
   public static final String THE_TABLET_OF_COMMITID_CAN_T_BE =
       "commitId 为 {} 的 tablet 无法被 client 解析，将稍后重试。";
   public static final String THE_TRANSFER_THREAD_IS_INTERRUPTED = "传输线程被中断。";
-  public static final String THE_WEBSOCKET_CONNECTION_FROM_CLIENT_HAS_BEEN =
-      "来自 client 的 websocket 连接已关闭！code 为 {}，原因为 {}。是否由远端关闭？{}";
-  public static final String THE_WEBSOCKET_CONNECTION_FROM_CLIENT_HAS_BEEN_1 =
-      "来自 client {}:{} 的 websocket 连接已关闭！code 为 {}，原因为 {}。是否由远端关闭？{}";
-  public static final String THE_WEBSOCKET_CONNECTION_FROM_CLIENT_HAS_BEEN_2 =
-      "来自 client {}:{} 的 websocket 连接已打开！";
-  public static final String THE_WEBSOCKET_CONNECTION_FROM_HAS_BEEN_CLOSED =
-      "来自 {}:{} 的 websocket 连接已关闭，但收到了 commitId 为 {} 的 ack 消息。";
-  public static final String THE_WEBSOCKET_CONNECTION_FROM_HAS_BEEN_CLOSED_1 =
-      "来自 {}:{} 的 websocket 连接已关闭，但收到了 commitId 为 {} 的 error 消息。";
-  public static final String THE_WEBSOCKET_SERVER_HAS_BEEN_STARTED =
-      "websocket server {}:{} 已启动！";
   public static final String THE_WRITTEN_TABLET_TIME_MAY_OVERLAP_OR =
       "写入的 Tablet 时间可能重叠，或 Schema 可能不正确";
   public static final String THIS_CONNECTOR_ONLY_SUPPORT_PIPEINSERTNODETABLETINSERTIONEVENT_AND_PIPERAWTABLET =
@@ -1049,12 +1037,6 @@ public final class DataNodePipeMessages {
       "不支持的 event {} type {} when building transfer request";
   public static final String WAIT_FOR_RESOURCE_ENOUGH_FOR_SLICING_TSFILE =
       "等待 resource enough，已等待 slicing tsfile {} for {} 秒。";
-  public static final String WEBSOCKETCONNECTOR_FAILED_TO_INCREASE_THE_REFERENCE_COUNT =
-      "WebsocketConnector 增加事件的引用计数失败。忽略该事件。当前事件：{}。";
-  public static final String WEBSOCKETCONNECTOR_ONLY_SUPPORT_PIPEINSERTNODETABLETINSERTIONEVENT_AND_PIPERAWTA =
-      "WebsocketConnector 仅支持 PipeInsertNodeTabletInsertionEvent 和 PipeRawTabletInsertionEvent。当前事件：{}。";
-  public static final String WEBSOCKETCONNECTOR_ONLY_SUPPORT_PIPETSFILEINSERTIONEVENT_CURRENT_EVENT =
-      "WebsocketConnector 仅支持 PipeTsFileInsertionEvent。当前事件：{}。";
   public static final String WRITEBACKSINK_ONLY_SUPPORT_PIPEINSERTNODETABLETINSERTIONEVENT_AND_PIPERAWTABLETI =
       "WriteBackSink 仅支持 PipeInsertNodeTabletInsertionEvent 和 PipeRawTabletInsertionEvent。忽略 {}。";
 
@@ -2614,8 +2596,6 @@ public final class DataNodePipeMessages {
       "客户端转换数据时不支持数据类型 %s";
   public static final String PIPE_EXCEPTION_HANDSHAKE_ERROR_WITH_RECEIVER_S_S_CODE_D_MESSAGE_S_4ED82649 =
       "receiver %s:%s 握手错误，code：%d，message：%s。";
-  public static final String PIPE_EXCEPTION_THE_WEBSOCKET_SERVER_HAS_ALREADY_BEEN_CREATED_WITH_PORT_FFC420AE =
-      "WebSocket server 已使用端口 %d 创建。请将 cdc.port 选项设置为 %d。";
   public static final String PIPE_EXCEPTION_NETWORK_ERROR_WHEN_TRANSFER_TSFILE_INSERTION_EVENT_S_703A2E9E =
       "传输 tsFile insertion event 时发生网络错误：%s。";
   public static final String PIPE_EXCEPTION_CANNOT_SEND_PIPE_DATA_TO_RECEIVER_S_S_BECAUSE_S_25143D54 =

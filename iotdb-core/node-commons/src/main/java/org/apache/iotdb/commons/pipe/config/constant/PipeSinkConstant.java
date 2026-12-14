@@ -249,11 +249,6 @@ public class PipeSinkConstant {
   public static final String CONNECTOR_IOTDB_SYNC_CONNECTOR_VERSION_KEY = "connector.version";
   public static final String SINK_IOTDB_SYNC_CONNECTOR_VERSION_KEY = "sink.version";
   public static final String CONNECTOR_IOTDB_SYNC_CONNECTOR_VERSION_DEFAULT_VALUE = "1.1";
-
-  public static final String CONNECTOR_WEBSOCKET_PORT_KEY = "connector.websocket.port";
-  public static final String SINK_WEBSOCKET_PORT_KEY = "sink.websocket.port";
-  public static final int CONNECTOR_WEBSOCKET_PORT_DEFAULT_VALUE = 8080;
-
   public static final String CONNECTOR_LEADER_CACHE_ENABLE_KEY = "connector.leader-cache.enable";
   public static final String SINK_LEADER_CACHE_ENABLE_KEY = "sink.leader-cache.enable";
   public static final boolean CONNECTOR_LEADER_CACHE_ENABLE_DEFAULT_VALUE = true;

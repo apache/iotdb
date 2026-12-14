@@ -19,12 +19,12 @@
 
 package org.apache.iotdb.db.it.orderBy;
 
-import org.apache.commons.lang3.ArrayUtils;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 
+import org.apache.tsfile.external.commons.lang3.ArrayUtils;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -807,7 +807,8 @@ public class IoTDBOrderByIT {
     String sql =
         "select num,bigNum,floatNum,str,bool from root.** order by str desc, floatNum desc align by device";
     int[] ans = {3, 2, 5, 12, 0, 9, 13, 8, 4, 7, 1, 10, 6, 11, 14};
-    testNormalOrderByAlignByDevice(sql, Arrays.reverse(ans));
+    ArrayUtils.reverse(ans);
+    testNormalOrderByAlignByDevice(sql, ans);
   }
 
   private void testNormalOrderByMixAlignBy(String sql, int[] ans) {
