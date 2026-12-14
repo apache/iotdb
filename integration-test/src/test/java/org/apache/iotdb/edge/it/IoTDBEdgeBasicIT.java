@@ -346,6 +346,116 @@ public class IoTDBEdgeBasicIT {
     assertFalse(captureThreadDump("blob-after-reload").contains("BinaryAllocator-"));
   }
 
+  @Test
+  public void testStandaloneQueryCleanupAndTimeIndexInEdgeJvm() throws Exception {
+    try (Connection treeConn = openTreeConnection();
+        Statement treeStmt = treeConn.createStatement()) {
+      treeStmt.execute("CREATE DATABASE root.edge_it_standalone");
+      treeStmt.execute(
+          "CREATE TIMESERIES root.edge_it_standalone.d1.s1 WITH DATATYPE=INT64, ENCODING=PLAIN");
+      for (int batch = 0; batch < 3; batch++) {
+        treeStmt.execute(
+            "INSERT INTO root.edge_it_standalone.d1(time,s1) VALUES ("
+                + (batch * 10 + 1)
+                + ","
+                + batch
+                + ")");
+        treeStmt.execute("FLUSH root.edge_it_standalone");
+      }
+      try (ResultSet explainAnalyze =
+          treeStmt.executeQuery(
+              "EXPLAIN ANALYZE SELECT s1 FROM root.edge_it_standalone.d1 ORDER BY TIME LIMIT 1")) {
+        assertTrue(explainAnalyze.next());
+      }
+    }
+
+    try (Connection tableConn = openTableConnection();
+        Statement tableStmt = tableConn.createStatement()) {
+      tableStmt.execute("CREATE DATABASE edge_it_standalone_tbl");
+      tableStmt.execute("USE edge_it_standalone_tbl");
+      tableStmt.execute("CREATE TABLE metrics(device STRING TAG, val INT64 FIELD)");
+      for (int batch = 0; batch < 3; batch++) {
+        tableStmt.execute(
+            "INSERT INTO metrics(time,device,val) VALUES ("
+                + (batch * 10 + 1)
+                + ",'shared_dev',"
+                + batch
+                + ")");
+        tableStmt.execute("FLUSH");
+      }
+      try (ResultSet explainAnalyze =
+          tableStmt.executeQuery(
+              "EXPLAIN ANALYZE SELECT device, val FROM metrics WHERE device='shared_dev' ORDER BY time LIMIT 1")) {
+        assertTrue(explainAnalyze.next());
+      }
+    }
+
+    // Verify in the live Edge JVM that StandaloneFragmentInstanceManager and
+    // StandaloneArrayDeviceTimeIndex are active and finished FragmentInstanceContext instances are
+    // reclaimed immediately instead of lingering for 5 minutes.
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+    Map<String, Long> histogram;
+    while (true) {
+      histogram = captureLiveClassHistogram("standalone-edge-histogram");
+      long retainedFiContexts =
+          histogram.getOrDefault(
+              "org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceContext", 0L);
+      if (retainedFiContexts == 0L || System.nanoTime() >= deadline) {
+        assertEquals(
+            "Finished FragmentInstanceContext instances should be removed immediately",
+            0L,
+            retainedFiContexts);
+        break;
+      }
+      Thread.sleep(100);
+    }
+    assertEquals(
+        1L,
+        histogram
+            .getOrDefault(
+                "org.apache.iotdb.db.queryengine.execution.fragment.StandaloneFragmentInstanceManager",
+                0L)
+            .longValue());
+    assertTrue(
+        "Flushed TsFiles on Edge should use StandaloneArrayDeviceTimeIndex",
+        histogram.getOrDefault(
+                "org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.StandaloneArrayDeviceTimeIndex",
+                0L)
+            >= 6L);
+  }
+
+  private static Map<String, Long> captureLiveClassHistogram(String name) throws Exception {
+    Path output = WORK_DIR.resolve(name + ".txt");
+    Process process =
+        new ProcessBuilder(
+                Paths.get(System.getProperty("java.home"), "bin", "jcmd").toString(),
+                Long.toString(edgePid),
+                "GC.class_histogram")
+            .redirectErrorStream(true)
+            .redirectOutput(output.toFile())
+            .start();
+    try {
+      assertTrue("Class histogram timed out", process.waitFor(30, TimeUnit.SECONDS));
+      assertEquals("Failed to capture class histogram: " + output, 0, process.exitValue());
+      Map<String, Long> counts = new LinkedHashMap<>();
+      for (String line : Files.readAllLines(output, StandardCharsets.UTF_8)) {
+        String trimmed = line.trim();
+        if (trimmed.isEmpty() || !Character.isDigit(trimmed.charAt(0))) {
+          continue;
+        }
+        String[] parts = trimmed.split("\\s+");
+        if (parts.length >= 4 && parts[0].endsWith(":")) {
+          counts.put(parts[3], Long.parseLong(parts[1]));
+        }
+      }
+      return counts;
+    } finally {
+      if (process.isAlive()) {
+        process.destroyForcibly();
+      }
+    }
+  }
+
   private static String captureThreadDump(String name) throws Exception {
     Path output = WORK_DIR.resolve(name + "-threads.txt");
     Process process =

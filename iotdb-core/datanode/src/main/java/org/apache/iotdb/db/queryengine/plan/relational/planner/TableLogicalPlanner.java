@@ -397,6 +397,7 @@ public class TableLogicalPlanner {
             outputs.build());
 
     DatasetHeader respDatasetHeader = new DatasetHeader(columnHeaders, true);
+    respDatasetHeader.setTimeZoneInSql(analysis.getRootTimeZone());
     analysis.setRespDatasetHeader(respDatasetHeader);
 
     return outputNode;

@@ -52,7 +52,7 @@ public class InnerCompactionLogTest extends InnerCompactionTest {
     super.setUp();
     tempSGDir = new File(TestConstant.BASE_OUTPUT_PATH.concat("tempSG"));
     tempSGDir.mkdirs();
-    tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", tempSGDir.getAbsolutePath());
+    tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", tempSGDir.getAbsolutePath());
   }
 
   @Override
@@ -77,7 +77,7 @@ public class InnerCompactionLogTest extends InnerCompactionTest {
     }
     File logFile =
         FSFactoryProducer.getFSFactory()
-            .getFile(tempSGDir.getPath(), COMPACTION_TEST_SG + INNER_COMPACTION_LOG_NAME_SUFFIX);
+            .getFile(tempSGDir.getPath(), COMPACTION_TEST_DB + INNER_COMPACTION_LOG_NAME_SUFFIX);
     assertFalse(logFile.exists());
   }
 }

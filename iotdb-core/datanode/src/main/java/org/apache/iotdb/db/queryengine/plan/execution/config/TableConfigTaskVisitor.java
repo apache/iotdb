@@ -72,6 +72,10 @@ import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.RemoveData
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowAvailableUrlsTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowClusterIdTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowClusterTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateContinuousQueryTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateFunctionTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreatePipePluginTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateTriggerTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowFunctionsTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowPipePluginsTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowRegionTask;
@@ -221,9 +225,13 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCluster;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowClusterId;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowConfigNodes;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowConfiguration;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateContinuousQuery;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateDatabase;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateFunction;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipe;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipePlugin;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTopic;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTrigger;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentDatabase;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentSqlDialect;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentTimestamp;
@@ -1634,7 +1642,7 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
   public IConfigTask visitCreatePipePlugin(CreatePipePlugin node, MPPQueryContext context) {
     context.setQueryType(QueryType.OTHER);
     accessControl.checkUserGlobalSysPrivilege(context);
-    if (node.getUriString() != null && isUriTrusted(node.getUriString())) {
+    if (node.getUriString() == null || isUriTrusted(node.getUriString())) {
       // 1. user specified uri and that uri is trusted
       // 2. user doesn't specify uri
       return new CreatePipePluginTask(node);
@@ -1656,6 +1664,13 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
     context.setQueryType(QueryType.READ);
     accessControl.checkUserGlobalSysPrivilege(context);
     return new ShowPipePluginsTask(node);
+  }
+
+  @Override
+  public IConfigTask visitShowCreatePipePlugin(ShowCreatePipePlugin node, MPPQueryContext context) {
+    context.setQueryType(QueryType.READ);
+    accessControl.checkUserGlobalSysPrivilege(context);
+    return new ShowCreatePipePluginTask(Model.TABLE, node.getPluginName());
   }
 
   @Override
@@ -1898,6 +1913,28 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
   public IConfigTask visitShowFunctions(ShowFunctions node, MPPQueryContext context) {
     context.setQueryType(QueryType.READ);
     return new ShowFunctionsTask(Model.TABLE);
+  }
+
+  @Override
+  public IConfigTask visitShowCreateFunction(ShowCreateFunction node, MPPQueryContext context) {
+    context.setQueryType(QueryType.READ);
+    return new ShowCreateFunctionTask(Model.TABLE, node.getFunctionName());
+  }
+
+  @Override
+  public IConfigTask visitShowCreateTrigger(ShowCreateTrigger node, MPPQueryContext context) {
+    context.setQueryType(QueryType.READ);
+    accessControl.checkUserGlobalSysPrivilege(
+        context, AuditLogOperation.QUERY, node::getTriggerName);
+    return new ShowCreateTriggerTask(node.getTriggerName());
+  }
+
+  @Override
+  public IConfigTask visitShowCreateContinuousQuery(
+      ShowCreateContinuousQuery node, MPPQueryContext context) {
+    context.setQueryType(QueryType.READ);
+    accessControl.checkUserGlobalSysPrivilege(context, AuditLogOperation.QUERY, node::getCqId);
+    return new ShowCreateContinuousQueryTask(node.getCqId());
   }
 
   @Override

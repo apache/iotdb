@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.subscription.task.execution;
 
 import org.apache.iotdb.commons.concurrent.IoTDBThreadPoolFactory;
+import org.apache.iotdb.commons.concurrent.IoTThreadFactory;
 import org.apache.iotdb.commons.concurrent.ThreadName;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
@@ -33,6 +34,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -45,6 +47,10 @@ public class ConsensusSubscriptionPrefetchExecutor {
 
   private static final AtomicInteger ID_GENERATOR = new AtomicInteger(0);
 
+  private static final int PROGRESS_QUERY_THREAD_COUNT = 2;
+
+  private static final int MAX_PENDING_PROGRESS_QUERIES = 64;
+
   private final String workerThreadName;
   private final String schedulerThreadName;
   private final int workerThreadNum;
@@ -54,6 +60,7 @@ public class ConsensusSubscriptionPrefetchExecutor {
   private final AtomicBoolean shutdown = new AtomicBoolean(false);
 
   private final ExecutorService workerPool;
+  private final ExecutorService progressQueryPool;
   private final ScheduledExecutorService delayedScheduler;
 
   public ConsensusSubscriptionPrefetchExecutor() {
@@ -68,6 +75,17 @@ public class ConsensusSubscriptionPrefetchExecutor {
     this.schedulerThreadName =
         ThreadName.SUBSCRIPTION_CONSENSUS_PREFETCH_SCHEDULER.getName() + "-" + executorId;
     this.workerPool = IoTDBThreadPoolFactory.newFixedThreadPool(workerThreadNum, workerThreadName);
+    final String progressQueryThreadName =
+        ThreadName.SUBSCRIPTION_CONSENSUS_PROGRESS_QUERY_POOL.getName() + "-" + executorId;
+    this.progressQueryPool =
+        IoTDBThreadPoolFactory.newThreadPool(
+            PROGRESS_QUERY_THREAD_COUNT,
+            PROGRESS_QUERY_THREAD_COUNT,
+            0L,
+            TimeUnit.MILLISECONDS,
+            new LinkedBlockingQueue<>(MAX_PENDING_PROGRESS_QUERIES),
+            new IoTThreadFactory(progressQueryThreadName),
+            progressQueryThreadName);
     this.delayedScheduler =
         IoTDBThreadPoolFactory.newSingleThreadScheduledExecutor(schedulerThreadName);
 
@@ -121,6 +139,18 @@ public class ConsensusSubscriptionPrefetchExecutor {
     readyQueue.offer(subtask);
   }
 
+  public boolean submitProgressQuery(final Runnable query) {
+    if (shutdown.get()) {
+      return false;
+    }
+    try {
+      progressQueryPool.execute(query);
+      return true;
+    } catch (final RejectedExecutionException e) {
+      return false;
+    }
+  }
+
   public void schedule(
       final ConsensusPrefetchSubtask subtask, final long delayMs, final long delayedToken) {
     if (shutdown.get() || subtask.isClosed()) {
@@ -150,6 +180,7 @@ public class ConsensusSubscriptionPrefetchExecutor {
     readyQueue.clear();
 
     delayedScheduler.shutdownNow();
+    progressQueryPool.shutdownNow();
     workerPool.shutdownNow();
   }
 

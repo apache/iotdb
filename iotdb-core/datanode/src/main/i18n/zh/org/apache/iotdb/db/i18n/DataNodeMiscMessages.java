@@ -1493,7 +1493,7 @@ public final class DataNodeMiscMessages {
   public static final String DATA_PARTITION_TABLE_GENERATION_FAILED_FMT =
       "DataPartitionTable 生成失败：%s";
   public static final String BATCH_PROCESS_FAILED_FMT = "批处理失败：%s";
-  public static final String STORAGE_GROUP_NOT_READY_FMT =
+  public static final String DATABASE_NOT_READY_FMT =
       "存储组 %s 可能尚未就绪，请稍后重试";
   public static final String BAD_NODE_URL_FORMAT_FMT =
       "节点 url %s 格式错误，应为 {IP/DomainName}:{Port}";

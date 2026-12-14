@@ -56,16 +56,16 @@ import java.util.Set;
 
 public class SnapshotLoader {
   private Logger LOGGER = LoggerFactory.getLogger(SnapshotLoader.class);
-  private String storageGroupName;
+  private String databaseName;
   private String snapshotPath;
   private List<String> snapshotPaths;
   private String dataRegionId;
   private SnapshotLogAnalyzer logAnalyzer;
 
-  public SnapshotLoader(String snapshotPath, String storageGroupName, String dataRegionId) {
+  public SnapshotLoader(String snapshotPath, String databaseName, String dataRegionId) {
     this.snapshotPath = snapshotPath;
     this.snapshotPaths = Collections.singletonList(snapshotPath);
-    this.storageGroupName = storageGroupName;
+    this.databaseName = databaseName;
     this.dataRegionId = dataRegionId;
   }
 
@@ -75,10 +75,10 @@ public class SnapshotLoader {
    * cleared exactly once, before relinking from any folder; see {@link
    * #loadSnapshotFromMultipleDirs()}.
    */
-  public SnapshotLoader(List<String> snapshotPaths, String storageGroupName, String dataRegionId) {
+  public SnapshotLoader(List<String> snapshotPaths, String databaseName, String dataRegionId) {
     this.snapshotPaths = snapshotPaths;
     this.snapshotPath = snapshotPaths.isEmpty() ? null : snapshotPaths.get(0);
-    this.storageGroupName = storageGroupName;
+    this.databaseName = databaseName;
     this.dataRegionId = dataRegionId;
   }
 
@@ -89,10 +89,10 @@ public class SnapshotLoader {
               + File.separator
               + "databases"
               + File.separator
-              + storageGroupName,
+              + databaseName,
           dataRegionId,
           StorageEngine.getInstance().getFileFlushPolicy(),
-          storageGroupName);
+          databaseName);
     } catch (Exception e) {
       LOGGER.error(StorageEngineMessages.EXCEPTION_LOAD_SNAPSHOT, snapshotPath, e);
       return null;
@@ -124,7 +124,7 @@ public class SnapshotLoader {
     }
 
     LOGGER.info(
-        StorageEngineMessages.LOADING_SNAPSHOT_FOR, storageGroupName, dataRegionId, snapshotPath);
+        StorageEngineMessages.LOADING_SNAPSHOT_FOR, databaseName, dataRegionId, snapshotPath);
 
     File snapshotLogFile = getSnapshotLogFile();
 
@@ -145,10 +145,10 @@ public class SnapshotLoader {
    */
   private DataRegion loadSnapshotFromMultipleDirs() {
     LOGGER.info(
-        StorageEngineMessages.LOADING_SNAPSHOT_FOR, storageGroupName, dataRegionId, snapshotPaths);
+        StorageEngineMessages.LOADING_SNAPSHOT_FOR, databaseName, dataRegionId, snapshotPaths);
     try {
       deleteAllFilesInDataDirs();
-      LoadTsFileSnapshot.clear(storageGroupName, dataRegionId);
+      LoadTsFileSnapshot.clear(databaseName, dataRegionId);
       LOGGER.info(StorageEngineMessages.REMOVE_ALL_DATA_FILES_IN_ORIGINAL_DIR);
       // IoTConsensus may spread the fragments of one snapshot across several receive folders.
       // The fileTarget map must be shared across all of them so that a tsfile and its companion
@@ -161,12 +161,12 @@ public class SnapshotLoader {
         // fragment back to the same disk as its recv path, rely on fileTarget instead.
         createLinksFromSnapshotDirToDataDirWithoutLog(snapshotDir, fileTarget, false);
         loadCompressionRatio(snapshotDir);
-        LoadTsFileSnapshot.restore(storageGroupName, dataRegionId, snapshotDir);
+        LoadTsFileSnapshot.restore(databaseName, dataRegionId, snapshotDir);
       }
       return loadSnapshot();
     } catch (IOException | DiskSpaceInsufficientException e) {
       LOGGER.error(
-          StorageEngineMessages.EXCEPTION_LOADING_SNAPSHOT_FOR, storageGroupName, dataRegionId, e);
+          StorageEngineMessages.EXCEPTION_LOADING_SNAPSHOT_FOR, databaseName, dataRegionId, e);
       return null;
     }
   }
@@ -175,7 +175,7 @@ public class SnapshotLoader {
     try {
       try {
         deleteAllFilesInDataDirs();
-        LoadTsFileSnapshot.clear(storageGroupName, dataRegionId);
+        LoadTsFileSnapshot.clear(databaseName, dataRegionId);
         LOGGER.info(StorageEngineMessages.REMOVE_ALL_DATA_FILES_IN_ORIGINAL_DIR);
       } catch (IOException e) {
         LOGGER.error(StorageEngineMessages.FAILED_TO_REMOVE_ORIGIN_DATA_FILES, e);
@@ -185,11 +185,11 @@ public class SnapshotLoader {
       File snapshotDir = new File(snapshotPath);
       createLinksFromSnapshotDirToDataDirWithoutLog(snapshotDir, new HashMap<>(), true);
       loadCompressionRatio(snapshotDir);
-      LoadTsFileSnapshot.restore(storageGroupName, dataRegionId, snapshotDir);
+      LoadTsFileSnapshot.restore(databaseName, dataRegionId, snapshotDir);
       return loadSnapshot();
     } catch (IOException | DiskSpaceInsufficientException e) {
       LOGGER.error(
-          StorageEngineMessages.EXCEPTION_LOADING_SNAPSHOT_FOR, storageGroupName, dataRegionId, e);
+          StorageEngineMessages.EXCEPTION_LOADING_SNAPSHOT_FOR, databaseName, dataRegionId, e);
       return null;
     }
   }
@@ -241,11 +241,11 @@ public class SnapshotLoader {
     try {
       try {
         deleteAllFilesInDataDirs();
-        LoadTsFileSnapshot.clear(storageGroupName, dataRegionId);
+        LoadTsFileSnapshot.clear(databaseName, dataRegionId);
         LOGGER.info(StorageEngineMessages.REMOVE_ALL_DATA_FILES_IN_ORIGINAL_DIR);
         createLinksFromSnapshotDirToDataDirWithLog();
         loadCompressionRatio(new File(snapshotPath));
-        LoadTsFileSnapshot.restore(storageGroupName, dataRegionId, new File(snapshotPath));
+        LoadTsFileSnapshot.restore(databaseName, dataRegionId, new File(snapshotPath));
         return loadSnapshot();
       } catch (IOException e) {
         LOGGER.error(StorageEngineMessages.FAILED_TO_REMOVE_ORIGIN_DATA_FILES, e);
@@ -268,7 +268,7 @@ public class SnapshotLoader {
                   + File.separator
                   + IoTDBConstant.SEQUENCE_FOLDER_NAME
                   + File.separator
-                  + storageGroupName
+                  + databaseName
                   + File.separator
                   + dataRegionId);
       if (seqDataDirForThisRegion.exists()) {
@@ -284,7 +284,7 @@ public class SnapshotLoader {
                   + File.separator
                   + IoTDBConstant.UNSEQUENCE_FOLDER_NAME
                   + File.separator
-                  + storageGroupName
+                  + databaseName
                   + File.separator
                   + dataRegionId);
 
@@ -303,7 +303,7 @@ public class SnapshotLoader {
     } catch (IOException e) {
       LOGGER.error(
           StorageEngineMessages.EXCEPTION_DELETING_TIME_PARTITION_DIR,
-          storageGroupName,
+          databaseName,
           dataRegionId,
           e);
       throw e;
@@ -323,7 +323,7 @@ public class SnapshotLoader {
             sourceDir,
             IoTDBConstant.SEQUENCE_FOLDER_NAME
                 + File.separator
-                + storageGroupName
+                + databaseName
                 + File.separator
                 + dataRegionId);
     File unseqFileDir =
@@ -331,7 +331,7 @@ public class SnapshotLoader {
             sourceDir,
             IoTDBConstant.UNSEQUENCE_FOLDER_NAME
                 + File.separator
-                + storageGroupName
+                + databaseName
                 + File.separator
                 + dataRegionId);
     if (!seqFileDir.exists() && !unseqFileDir.exists()) {
@@ -353,7 +353,7 @@ public class SnapshotLoader {
         String targetSuffix =
             IoTDBConstant.SEQUENCE_FOLDER_NAME
                 + File.separator
-                + storageGroupName
+                + databaseName
                 + File.separator
                 + dataRegionId
                 + File.separator
@@ -373,7 +373,7 @@ public class SnapshotLoader {
         String targetSuffix =
             IoTDBConstant.UNSEQUENCE_FOLDER_NAME
                 + File.separator
-                + storageGroupName
+                + databaseName
                 + File.separator
                 + dataRegionId
                 + File.separator
@@ -497,7 +497,7 @@ public class SnapshotLoader {
               + File.separator
               + IoTDBConstant.SNAPSHOT_FOLDER_NAME
               + File.separator
-              + storageGroupName
+              + databaseName
               + "-"
               + dataRegionId
               + File.separator
@@ -519,7 +519,7 @@ public class SnapshotLoader {
                 + File.separator
                 + IoTDBConstant.SEQUENCE_FOLDER_NAME
                 + File.separator
-                + storageGroupName
+                + databaseName
                 + File.separator
                 + dataRegionId);
     File[] timePartitionFolders = sequenceTimePartitionFolders.listFiles();
@@ -536,7 +536,7 @@ public class SnapshotLoader {
                     + File.separator
                     + IoTDBConstant.SEQUENCE_FOLDER_NAME
                     + File.separator
-                    + storageGroupName
+                    + databaseName
                     + File.separator
                     + dataRegionId
                     + File.separator
@@ -552,7 +552,7 @@ public class SnapshotLoader {
                 + File.separator
                 + IoTDBConstant.UNSEQUENCE_FOLDER_NAME
                 + File.separator
-                + storageGroupName
+                + databaseName
                 + File.separator
                 + dataRegionId);
     timePartitionFolders = unsequenceTimePartitionFolders.listFiles();
@@ -569,7 +569,7 @@ public class SnapshotLoader {
                     + File.separator
                     + IoTDBConstant.UNSEQUENCE_FOLDER_NAME
                     + File.separator
-                    + storageGroupName
+                    + databaseName
                     + File.separator
                     + dataRegionId
                     + File.separator
@@ -636,7 +636,7 @@ public class SnapshotLoader {
                 + File.separator
                 + IoTDBConstant.SNAPSHOT_FOLDER_NAME
                 + File.separator
-                + storageGroupName
+                + databaseName
                 + "-"
                 + dataRegionId
                 + File.separator

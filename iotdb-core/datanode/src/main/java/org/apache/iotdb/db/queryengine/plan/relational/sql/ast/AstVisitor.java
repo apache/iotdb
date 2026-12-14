@@ -331,6 +331,22 @@ public interface AstVisitor<R, C> extends CommonQueryAstVisitor<R, C> {
     return visitStatement(node, context);
   }
 
+  default R visitShowCreatePipePlugin(ShowCreatePipePlugin node, C context) {
+    return visitStatement(node, context);
+  }
+
+  default R visitShowCreateFunction(ShowCreateFunction node, C context) {
+    return visitStatement(node, context);
+  }
+
+  default R visitShowCreateTrigger(ShowCreateTrigger node, C context) {
+    return visitStatement(node, context);
+  }
+
+  default R visitShowCreateContinuousQuery(ShowCreateContinuousQuery node, C context) {
+    return visitStatement(node, context);
+  }
+
   default R visitCreatePipePlugin(CreatePipePlugin node, C context) {
     return visitStatement(node, context);
   }

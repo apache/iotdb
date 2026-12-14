@@ -108,9 +108,10 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.TimeoutException;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -990,82 +991,96 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
 
   public boolean persistAllProgressIndex(final long timeoutInMs) {
     final long normalizedTimeoutInMs = Math.max(1L, timeoutInMs);
-    final long startTime = System.currentTimeMillis();
-    final AtomicBoolean isConfirmed = new AtomicBoolean(false);
-    final Thread persistThread =
-        new Thread(
-            () -> isConfirmed.set(persistAllProgressIndexInternal()),
-            ThreadName.PIPE_RUNTIME_META_SYNCER.getName() + "-Shutdown-Persist");
-    persistThread.setDaemon(true);
+    final int pipeCount = getPipeCount();
+    final long collectStartTime = System.currentTimeMillis();
+    final TPipeHeartbeatResp resp = new TPipeHeartbeatResp(new ArrayList<>());
+    try {
+      collectPipeMetaList(new TPipeHeartbeatReq(Long.MIN_VALUE), resp);
+    } catch (final Exception e) {
+      LOGGER.warn(
+          DataNodePipeMessages
+              .EXCEPTION_OCCURRED_WHILE_PERSISTING_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN,
+          e);
+      return false;
+    }
+    final int pipeMetaCount = resp.getPipeMetaList().size();
+    final int pipeMetaSizeInBytes =
+        resp.getPipeMetaList().stream()
+            .filter(Objects::nonNull)
+            .mapToInt(ByteBuffer::remaining)
+            .sum();
+    LOGGER.info(
+        DataNodePipeMessages.COLLECTED_PIPE_METAS_FOR_SHUTDOWN_PROGRESS_PERSIST,
+        pipeCount,
+        pipeMetaCount,
+        pipeMetaSizeInBytes,
+        System.currentTimeMillis() - collectStartTime);
+
+    if (resp.getPipeMetaList().isEmpty()) {
+      if (pipeCount != 0) {
+        LOGGER.info(DataNodePipeMessages.COLLECTED_EMPTY_PIPE_METAS_DURING_SHUTDOWN, pipeCount);
+        return false;
+      }
+      return true;
+    }
 
     LOGGER.info(
         DataNodePipeMessages.START_TO_PERSIST_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN,
-        getPipeCount(),
+        pipeCount,
         normalizedTimeoutInMs);
+    final FutureTask<Boolean> persistTask =
+        new FutureTask<>(
+            () ->
+                persistAllProgressIndexInternal(
+                    resp, pipeCount, pipeMetaCount, pipeMetaSizeInBytes));
+    final Thread persistThread =
+        new Thread(
+            persistTask, ThreadName.PIPE_RUNTIME_META_SYNCER.getName() + "-Shutdown-Persist");
+    persistThread.setDaemon(true);
+    final long startNanos = System.nanoTime();
     persistThread.start();
     try {
-      final long deadlineInMs = startTime + normalizedTimeoutInMs;
-      while (persistThread.isAlive()) {
-        final long remainingTimeInMs = deadlineInMs - System.currentTimeMillis();
-        if (remainingTimeInMs <= 0) {
-          break;
-        }
-        persistThread.join(remainingTimeInMs);
+      final boolean isConfirmed =
+          persistTask.get(
+              TimeUnit.MILLISECONDS.toNanos(normalizedTimeoutInMs)
+                  - (System.nanoTime() - startNanos),
+              TimeUnit.NANOSECONDS);
+      if (!isConfirmed) {
+        LOGGER.warn(
+            DataNodePipeMessages.FAILED_TO_PERSIST_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN,
+            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
       }
+      return isConfirmed;
     } catch (final InterruptedException e) {
       Thread.currentThread().interrupt();
       LOGGER.info(
           DataNodePipeMessages
               .INTERRUPTED_WHILE_PERSISTING_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN);
       return false;
-    }
-
-    if (persistThread.isAlive()) {
+    } catch (final TimeoutException e) {
       LOGGER.warn(
           DataNodePipeMessages.TIMED_OUT_WHILE_PERSISTING_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN,
-          System.currentTimeMillis() - startTime);
+          TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
+      return false;
+    } catch (final ExecutionException e) {
+      LOGGER.warn(
+          DataNodePipeMessages
+              .EXCEPTION_OCCURRED_WHILE_PERSISTING_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN,
+          e.getCause());
       return false;
     }
-
-    if (!isConfirmed.get()) {
-      LOGGER.warn(
-          DataNodePipeMessages.FAILED_TO_PERSIST_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN,
-          System.currentTimeMillis() - startTime);
-    }
-    return isConfirmed.get();
   }
 
   public void persistAllProgressIndex() {
     persistAllProgressIndex(getShutdownProgressPersistTimeoutInMs());
   }
 
-  private boolean persistAllProgressIndexInternal() {
-    final long collectStartTime = System.currentTimeMillis();
-    final int pipeCount = getPipeCount();
+  private boolean persistAllProgressIndexInternal(
+      final TPipeHeartbeatResp resp,
+      final int pipeCount,
+      final int pipeMetaCount,
+      final int pipeMetaSizeInBytes) {
     try {
-      final TPipeHeartbeatResp resp = new TPipeHeartbeatResp(new ArrayList<>());
-      collectPipeMetaList(new TPipeHeartbeatReq(Long.MIN_VALUE), resp);
-      final int pipeMetaCount = resp.getPipeMetaList().size();
-      final int pipeMetaSizeInBytes =
-          resp.getPipeMetaList().stream()
-              .filter(Objects::nonNull)
-              .mapToInt(ByteBuffer::remaining)
-              .sum();
-      LOGGER.info(
-          DataNodePipeMessages.COLLECTED_PIPE_METAS_FOR_SHUTDOWN_PROGRESS_PERSIST,
-          pipeCount,
-          pipeMetaCount,
-          pipeMetaSizeInBytes,
-          System.currentTimeMillis() - collectStartTime);
-
-      if (resp.getPipeMetaList().isEmpty()) {
-        if (pipeCount != 0) {
-          LOGGER.info(DataNodePipeMessages.COLLECTED_EMPTY_PIPE_METAS_DURING_SHUTDOWN, pipeCount);
-          return false;
-        }
-        return true;
-      }
-
       try (final ConfigNodeClient configNodeClient =
           ConfigNodeClientManager.getInstance().borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
         LOGGER.info(

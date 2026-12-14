@@ -47,13 +47,13 @@ public class SchemaRegionUtils {
       String schemaRegionDirPath, Logger logger, LongConsumer deleteRateLimiter)
       throws MetadataException {
     File schemaRegionDir = SystemFileFactory.INSTANCE.getFile(schemaRegionDirPath);
-    File[] sgFiles = schemaRegionDir.listFiles();
-    if (sgFiles == null) {
+    File[] databaseFiles = schemaRegionDir.listFiles();
+    if (databaseFiles == null) {
       throw new MetadataException(
           String.format(
               DataNodeSchemaMessages.CANNOT_GET_FILES_IN_SCHEMA_REGION_DIR, schemaRegionDirPath));
     }
-    for (File file : sgFiles) {
+    for (File file : databaseFiles) {
       try {
         if (deleteRateLimiter != null) {
           deleteRateLimiter.accept(FileUtils.estimateFileOrDirectoryRemoveCost(file));
@@ -86,17 +86,16 @@ public class SchemaRegionUtils {
               DataNodeSchemaMessages.FAILED_TO_DELETE_SCHEMA_REGION_FOLDER,
               schemaRegionDir.getAbsolutePath()));
     }
-    final File storageGroupDir = schemaRegionDir.getParentFile();
-    if (Objects.requireNonNull(storageGroupDir.listFiles()).length == 0) {
+    final File databaseDir = schemaRegionDir.getParentFile();
+    if (Objects.requireNonNull(databaseDir.listFiles()).length == 0) {
       try {
-        Files.delete(storageGroupDir.toPath());
+        Files.delete(databaseDir.toPath());
         logger.info(
-            DataNodeSchemaMessages.DELETE_DATABASE_SCHEMA_FOLDER,
-            storageGroupDir.getAbsolutePath());
+            DataNodeSchemaMessages.DELETE_DATABASE_SCHEMA_FOLDER, databaseDir.getAbsolutePath());
       } catch (IOException e) {
         logger.warn(
             DataNodeSchemaMessages.DELETE_DATABASE_SCHEMA_FOLDER_FAILED,
-            storageGroupDir.getAbsolutePath());
+            databaseDir.getAbsolutePath());
       }
     }
   }

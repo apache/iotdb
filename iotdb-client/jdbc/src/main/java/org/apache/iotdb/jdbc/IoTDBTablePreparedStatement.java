@@ -277,7 +277,7 @@ public class IoTDBTablePreparedStatement extends IoTDBStatement implements Prepa
                 resp.tracingInfo,
                 (long) queryTimeout * 1000,
                 resp.isSetMoreData() && resp.isMoreData(),
-                zoneId,
+                getResultTimeZone(resp),
                 charset,
                 resp.isSetTableModel() && resp.isTableModel(),
                 resp.getColumnIndex2TsBlockColumnIndexList() == null
