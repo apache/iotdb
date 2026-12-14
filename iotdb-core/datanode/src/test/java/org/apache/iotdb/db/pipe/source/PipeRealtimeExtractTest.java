@@ -1305,6 +1305,110 @@ public class PipeRealtimeExtractTest {
   }
 
   @Test
+  public void testProgressReportsCannotPassAnUnsealedTsFile() throws Exception {
+    final PipeEventCommitManager manager = PipeEventCommitManager.getInstance();
+    manager.register(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1, "test");
+    final PipeTaskMeta meta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1);
+    try (final PipeRealtimeDataRegionTsFileSource source = createTsFileSourceForTest(null, meta)) {
+      final TsFileResource pending = createTsFileResource(dataRegion1, "127-1-0-0.tsfile");
+      pending.updateProgressIndex(new SimpleProgressIndex(1, 2));
+      // Model the two notifications separately. The insert registers the file but has no output
+      // (and hence no commit id) until its TsFile notification arrives.
+      final PipeRealtimeEvent insert =
+          bindToTestPipe(
+              PipeRealtimeEventFactory.createRealtimeEvent(
+                  false, DATABASE, createInsertRowNode("pending", "a"), pending),
+              source,
+              meta);
+      Assert.assertTrue(insert.increaseReferenceCount(TEST_REFERENCE_HOLDER));
+      source.extract(insert);
+      Assert.assertNull(source.supply());
+      Assert.assertNull(insert.getEvent().getCommitterKey());
+
+      extractReport(source, meta, 1);
+      commitSuppliedEvent(source.supply(), manager);
+      Assert.assertEquals(new SimpleProgressIndex(1, 1), meta.getProgressIndex());
+
+      extractReport(source, meta, 2);
+      commitSuppliedEvent(source.supply(), manager);
+      Assert.assertEquals(new SimpleProgressIndex(1, 1), meta.getProgressIndex());
+
+      extractReport(source, meta, 1);
+      extractReport(source, meta, 3);
+      final ProgressReportEvent merged = (ProgressReportEvent) source.supply();
+      Assert.assertEquals(new SimpleProgressIndex(1, 3), merged.getProgressIndex());
+      Assert.assertNull(source.supply());
+      commitSuppliedEvent(merged, manager);
+      Assert.assertFalse(meta.getProgressIndex().isEqualOrAfter(pending.getMaxProgressIndex()));
+
+      extractTsFileForTest(source, meta, pending, false);
+      final PipeTsFileInsertionEvent file = (PipeTsFileInsertionEvent) source.supply();
+      file.bindTsFileDedupScopeID(source.getTsFileDedupScopeID());
+      commitSuppliedEvent(file, manager);
+      Assert.assertEquals(pending.getMaxProgressIndex(), meta.getProgressIndex());
+      extractReport(source, meta, 4);
+      commitSuppliedEvent(source.supply(), manager);
+      Assert.assertEquals(new SimpleProgressIndex(1, 4), meta.getProgressIndex());
+    } finally {
+      manager.deregister(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1);
+    }
+  }
+
+  private void extractReport(
+      final PipeRealtimeDataRegionSource source, final PipeTaskMeta meta, final long index) {
+    final ProgressReportEvent report =
+        new ProgressReportEvent(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, meta);
+    report.bindProgressIndex(new SimpleProgressIndex(1, index));
+    Assert.assertTrue(report.increaseReferenceCount(TEST_REFERENCE_HOLDER));
+    source.extract(PipeRealtimeEventFactory.createRealtimeEvent(report));
+  }
+
+  @Test
+  public void testGuardedTsFileRetiresOnlyAfterItsGeneratedTabletCommits() throws Exception {
+    final PipeEventCommitManager manager = PipeEventCommitManager.getInstance();
+    manager.register(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1, "test");
+    final PipeTaskMeta meta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1);
+    try (final PipeRealtimeDataRegionTsFileSource source = createTsFileSourceForTest(null, meta)) {
+      final PipeTsFileEpochProgressIndexKeeper keeper =
+          PipeTsFileEpochProgressIndexKeeper.getInstance();
+      final String scope = source.getTsFileDedupScopeID();
+      final TsFileResource low = createTsFileResource(dataRegion1, "128-1-0-0.tsfile");
+      low.updateProgressIndex(new SimpleProgressIndex(1, 2));
+      keeper.registerProgressIndex(dataRegion1, scope, low);
+      final TsFileResource high = createTreeTsFileResource("128-2-0-0.tsfile");
+      high.updateProgressIndex(new SimpleProgressIndex(1, 3));
+      extractTsFileForTest(source, meta, high, false);
+      final PipeTsFileInsertionEvent file = (PipeTsFileInsertionEvent) source.supply();
+      file.bindTsFileDedupScopeID(scope);
+      Assert.assertFalse(file.isShouldReportOnCommit());
+      final UnboundedBlockingPendingQueue<Event> output =
+          new UnboundedBlockingPendingQueue<>(new PipeDataRegionEventCounter());
+      final PipeEventCollector collector =
+          new PipeEventCollector(
+              output,
+              TEST_PIPE_CREATION_TIME,
+              dataRegion1,
+              source.getSourceId(),
+              true,
+              false,
+              false);
+      collector.collect(file);
+      Assert.assertEquals(1, output.size());
+      final PipeRawTabletInsertionEvent tablet = (PipeRawTabletInsertionEvent) output.directPoll();
+      Assert.assertTrue(tablet.isNeedToReport());
+      Assert.assertFalse(tablet.isShouldReportOnCommit());
+      Assert.assertTrue(file.decreaseReferenceCount(TEST_REFERENCE_HOLDER, false));
+      Assert.assertTrue(keeper.containsTsFile(dataRegion1, scope, high.getTsFilePath()));
+      Assert.assertTrue(tablet.decreaseReferenceCount(TEST_REFERENCE_HOLDER, true));
+      Assert.assertEquals(MinimumProgressIndex.INSTANCE, meta.getProgressIndex());
+      Assert.assertFalse(keeper.containsTsFile(dataRegion1, scope, high.getTsFilePath()));
+      Assert.assertTrue(keeper.containsTsFile(dataRegion1, scope, low.getTsFilePath()));
+    } finally {
+      manager.deregister(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1);
+    }
+  }
+
+  @Test
   public void testTsFileSourceRegionLevelDowngradingUsesPipeParameters() throws Exception {
     for (final String key :
         Arrays.asList(
