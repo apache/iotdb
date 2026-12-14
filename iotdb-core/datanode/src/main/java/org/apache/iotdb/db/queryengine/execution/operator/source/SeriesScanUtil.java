@@ -1208,59 +1208,77 @@ public class SeriesScanUtil implements Accountable {
     if (timeDeletes == null || timeDeletes.isEmpty()) {
       return false;
     }
-    long pageStart = pageTimeStats.getStartTime();
-    long pageEnd = pageTimeStats.getEndTime();
-    for (TimeRange valueDelete : valueDeletes) {
+    return arePageClippedRangesCovered(
+        ensureSortedByMin(valueDeletes),
+        ensureSortedByMin(timeDeletes),
+        pageTimeStats.getStartTime(),
+        pageTimeStats.getEndTime());
+  }
+
+  private static boolean arePageClippedRangesCovered(
+      List<TimeRange> sortedValueDeletes,
+      List<TimeRange> sortedTimeDeletes,
+      long pageStart,
+      long pageEnd) {
+    int timeCursor = 0;
+    long coveredEnd = Long.MIN_VALUE;
+    for (TimeRange valueDelete : sortedValueDeletes) {
       long clippedMin = Math.max(valueDelete.getMin(), pageStart);
       long clippedMax = Math.min(valueDelete.getMax(), pageEnd);
-      if (clippedMin <= clippedMax
-          && !isRangeCoveredByIntervals(clippedMin, clippedMax, timeDeletes)) {
+      if (clippedMin > clippedMax) {
+        continue;
+      }
+      if (needsNewCoveredBlock(timeCursor, coveredEnd, clippedMin)) {
+        timeCursor = skipIntervalsBefore(sortedTimeDeletes, timeCursor, clippedMin);
+        if (!startsAtOrBefore(sortedTimeDeletes, timeCursor, clippedMin)) {
+          return false;
+        }
+        coveredEnd = sortedTimeDeletes.get(timeCursor++).getMax();
+      }
+      while (canExtendToCover(sortedTimeDeletes, timeCursor, coveredEnd, clippedMax)) {
+        coveredEnd = Math.max(coveredEnd, sortedTimeDeletes.get(timeCursor++).getMax());
+      }
+      if (coveredEnd < clippedMax) {
         return false;
       }
     }
     return true;
   }
 
-  private static boolean isRangeCoveredByIntervals(
-      long targetMin, long targetMax, List<TimeRange> coveringIntervals) {
-    for (TimeRange interval : coveringIntervals) {
-      if (interval.getMin() <= targetMin && interval.getMax() >= targetMax) {
-        return true;
-      }
-    }
-    List<TimeRange> overlapping =
-        collectOverlappingIntervals(targetMin, targetMax, coveringIntervals);
-    if (overlapping.isEmpty()) {
-      return false;
-    }
-    overlapping.sort(Comparator.comparingLong(TimeRange::getMin));
-    long nextUncovered = targetMin;
-    for (TimeRange interval : overlapping) {
-      if (interval.getMin() > nextUncovered) {
-        return false;
-      }
-      if (interval.getMax() >= targetMax) {
-        return true;
-      }
-      if (interval.getMax() >= nextUncovered) {
-        nextUncovered = interval.getMax() + 1;
-      }
-    }
-    return false;
+  private static boolean needsNewCoveredBlock(int timeCursor, long coveredEnd, long targetMin) {
+    return timeCursor == 0 || coveredEnd < targetMin;
   }
 
-  private static List<TimeRange> collectOverlappingIntervals(
-      long targetMin, long targetMax, List<TimeRange> intervals) {
-    List<TimeRange> overlapping = null;
-    for (TimeRange interval : intervals) {
-      if (interval.getMax() >= targetMin && interval.getMin() <= targetMax) {
-        if (overlapping == null) {
-          overlapping = new ArrayList<>();
-        }
-        overlapping.add(interval);
+  private static int skipIntervalsBefore(
+      List<TimeRange> sortedIntervals, int cursor, long targetMin) {
+    int i = cursor;
+    while (i < sortedIntervals.size() && sortedIntervals.get(i).getMax() < targetMin) {
+      i++;
+    }
+    return i;
+  }
+
+  private static boolean startsAtOrBefore(
+      List<TimeRange> sortedIntervals, int cursor, long targetMin) {
+    return cursor < sortedIntervals.size() && sortedIntervals.get(cursor).getMin() <= targetMin;
+  }
+
+  private static boolean canExtendToCover(
+      List<TimeRange> sortedIntervals, int cursor, long coveredEnd, long targetMax) {
+    return coveredEnd < targetMax
+        && cursor < sortedIntervals.size()
+        && (coveredEnd == Long.MAX_VALUE || sortedIntervals.get(cursor).getMin() <= coveredEnd + 1);
+  }
+
+  private static List<TimeRange> ensureSortedByMin(List<TimeRange> ranges) {
+    for (int i = 1; i < ranges.size(); i++) {
+      if (ranges.get(i).getMin() < ranges.get(i - 1).getMin()) {
+        List<TimeRange> sorted = new ArrayList<>(ranges);
+        sorted.sort(Comparator.comparingLong(TimeRange::getMin));
+        return sorted;
       }
     }
-    return overlapping == null ? Collections.emptyList() : overlapping;
+    return ranges;
   }
 
   private static boolean isValuePageTypeStatisticsInvalid(

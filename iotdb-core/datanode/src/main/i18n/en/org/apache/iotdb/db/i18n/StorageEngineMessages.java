@@ -1933,10 +1933,10 @@ public final class StorageEngineMessages {
           "[TSFILE_STRUCTURE_CORRUPTION] TsFile %s is structurally corrupted at offset %d (-1 means unknown; SHA-256: %s): %s";
 
   public static final String
-      EXCEPTION_MEMCHUNKLOADER_DOES_NOT_SUPPORT_LOADCHUNK_READ_IN_MEMORY_CHUNKS_VIA_GETREADONLYMEMCHUNK_302B44CB =
-          "MemChunkLoader does not support loadChunk; read in-memory chunks via getReadOnlyMemChunk().";
+      EXCEPTION_MEMCHUNKLOADER_LOADCHUNK_UNSUPPORTED_USE_GETREADONLYMEMCHUNK_7CFAD837 =
+          "MemChunkLoader: loadChunk unsupported; use getReadOnlyMemChunk()";
 
   public static final String
-      EXCEPTION_MEMCHUNKLOADER_DOES_NOT_SUPPORT_GETCHUNKREADER_READ_IN_MEMORY_CHUNKS_VIA_GETREADONLYMEMCHUNK_STREAMING_PATH_21963BCC =
-          "MemChunkLoader does not support getChunkReader; read in-memory chunks via getReadOnlyMemChunk() streaming path.";
+      EXCEPTION_MEMCHUNKLOADER_GETCHUNKREADER_UNSUPPORTED_USE_GETREADONLYMEMCHUNK_ECAA05AB =
+          "MemChunkLoader: getChunkReader unsupported; use getReadOnlyMemChunk()";
 }

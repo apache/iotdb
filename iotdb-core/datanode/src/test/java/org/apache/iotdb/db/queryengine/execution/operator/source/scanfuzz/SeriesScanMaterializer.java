@@ -37,8 +37,11 @@ import org.apache.iotdb.db.storageengine.buffer.ChunkCache;
 import org.apache.iotdb.db.storageengine.buffer.TimeSeriesMetadataCache;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.AlignedReadOnlyMemChunk;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.ReadOnlyMemChunk;
+import org.apache.iotdb.db.storageengine.dataregion.modification.DeletionPredicate;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
+import org.apache.iotdb.db.storageengine.dataregion.modification.TableDeletionEntry;
+import org.apache.iotdb.db.storageengine.dataregion.modification.TagPredicate.FullExactMatch;
 import org.apache.iotdb.db.storageengine.dataregion.modification.TreeDeletionEntry;
 import org.apache.iotdb.db.storageengine.dataregion.read.control.FileReaderManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
@@ -78,6 +81,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -98,6 +102,9 @@ public final class SeriesScanMaterializer {
   public static final String DATABASE = "root.sg_scan";
   public static final String DEVICE = DATABASE + ".d1";
   public static final IDeviceID DEVICE_ID = IDeviceID.Factory.DEFAULT_FACTORY.create(DEVICE);
+  public static final String TABLE_NAME = "t_scan";
+  public static final IDeviceID TABLE_DEVICE_ID =
+      IDeviceID.Factory.DEFAULT_FACTORY.create(new String[] {TABLE_NAME, "d1"});
   public static final String MEASUREMENT = "s0";
 
   private static final TSEncoding[] NUMERIC_ENCODINGS = {
@@ -115,6 +122,7 @@ public final class SeriesScanMaterializer {
   public static final class Handle implements AutoCloseable {
     public final SeriesScanScenario scenario;
     public final FragmentInstanceContext context;
+    public final IDeviceID deviceId;
 
     /** The scanned path: the queried sensors, in the queried order. */
     public final IFullPath path;
@@ -142,6 +150,8 @@ public final class SeriesScanMaterializer {
         int oldMaxPointsInPage) {
       this.scenario = scenario;
       this.context = context;
+      this.deviceId =
+          scenario.model == SeriesScanScenario.Model.ALIGNED_TABLE ? TABLE_DEVICE_ID : DEVICE_ID;
       this.dir = dir;
       this.oldMaxPointsInPage = oldMaxPointsInPage;
       List<IMeasurementSchema> queriedSchemas = new ArrayList<>();
@@ -152,8 +162,8 @@ public final class SeriesScanMaterializer {
       }
       this.path =
           scenario.aligned()
-              ? new AlignedFullPath(DEVICE_ID, measurements(), queriedSchemas)
-              : new NonAlignedFullPath(DEVICE_ID, queriedSchemas.get(0));
+              ? new AlignedFullPath(deviceId, measurements(), queriedSchemas)
+              : new NonAlignedFullPath(deviceId, queriedSchemas.get(0));
       List<TSDataType> queriedTypes = new ArrayList<>();
       List<TSEncoding> plainEncodings = new ArrayList<>();
       for (int column = 0; column < scenario.columnCount(); column++) {
@@ -263,8 +273,8 @@ public final class SeriesScanMaterializer {
             return Long.compare(a.getVersion(), b.getVersion());
           }
           return Long.compare(
-              a.getStartTime(DEVICE_ID).orElse(Long.MAX_VALUE),
-              b.getStartTime(DEVICE_ID).orElse(Long.MAX_VALUE));
+              a.getStartTime(handle.deviceId).orElse(Long.MAX_VALUE),
+              b.getStartTime(handle.deviceId).orElse(Long.MAX_VALUE));
         });
     return handle;
   }
@@ -283,7 +293,7 @@ public final class SeriesScanMaterializer {
     // a file without any row for the device simply has no entry in the device index
     List<Row> rows = SeriesScanScenario.rowsOf(file);
     if (!rows.isEmpty()) {
-      updateTimes(resource, rows);
+      updateTimes(handle, resource, rows);
     }
     resource.setStatusForTest(TsFileResourceStatus.NORMAL);
     writeMods(handle, file, resource);
@@ -296,7 +306,7 @@ public final class SeriesScanMaterializer {
     if (chunks.isEmpty()) {
       return;
     }
-    writer.startChunkGroup(DEVICE_ID);
+    writer.startChunkGroup(handle.deviceId);
     boolean[] present = presentColumns(handle.scenario, chunks);
     for (Source chunk : chunks) {
       if (handle.scenario.aligned()) {
@@ -309,9 +319,9 @@ public final class SeriesScanMaterializer {
   }
 
   /** The device index of the resource spans every row it holds. */
-  private static void updateTimes(TsFileResource resource, List<Row> rows) {
-    resource.updateStartTime(DEVICE_ID, rows.get(0).time);
-    resource.updateEndTime(DEVICE_ID, rows.get(rows.size() - 1).time);
+  private static void updateTimes(Handle handle, TsFileResource resource, List<Row> rows) {
+    resource.updateStartTime(handle.deviceId, rows.get(0).time);
+    resource.updateEndTime(handle.deviceId, rows.get(rows.size() - 1).time);
   }
 
   /**
@@ -464,23 +474,47 @@ public final class SeriesScanMaterializer {
     SeriesScanScenario scenario = handle.scenario;
     boolean hasValueDeletion =
         scenario.aligned() && file.valueDeletions.stream().anyMatch(range -> !range.isEmpty());
-    if (file.timeDeletions.isEmpty() && !hasValueDeletion) {
+    if (file.timeDeletions.isEmpty() && !hasValueDeletion && file.extraMods.isEmpty()) {
       return;
     }
     try (ModificationFile modFile = resource.getModFileForWrite()) {
-      for (TimeRange range : file.timeDeletions) {
-        modFile.write(
-            new TreeDeletionEntry(
-                wholeRowDeletionPath(scenario.aligned()), range.getMin(), range.getMax()));
-      }
-      if (scenario.aligned()) {
+      if (scenario.model == SeriesScanScenario.Model.ALIGNED_TABLE) {
+        DeletionPredicate rowPredicate =
+            new DeletionPredicate(TABLE_NAME, new FullExactMatch(handle.deviceId));
+        for (TimeRange range : file.timeDeletions) {
+          modFile.write(
+              new TableDeletionEntry(rowPredicate, new TimeRange(range.getMin(), range.getMax())));
+        }
         for (int c = 0; c < scenario.storedTypes.size() && c < file.valueDeletions.size(); c++) {
+          DeletionPredicate columnPredicate =
+              new DeletionPredicate(
+                  TABLE_NAME,
+                  new FullExactMatch(handle.deviceId),
+                  Collections.singletonList(measurement(c)));
           for (TimeRange range : file.valueDeletions.get(c)) {
             modFile.write(
-                new TreeDeletionEntry(
-                    deletionPath(measurement(c)), range.getMin(), range.getMax()));
+                new TableDeletionEntry(
+                    columnPredicate, new TimeRange(range.getMin(), range.getMax())));
           }
         }
+      } else {
+        for (TimeRange range : file.timeDeletions) {
+          modFile.write(
+              new TreeDeletionEntry(
+                  wholeRowDeletionPath(scenario.aligned()), range.getMin(), range.getMax()));
+        }
+        if (scenario.aligned()) {
+          for (int c = 0; c < scenario.storedTypes.size() && c < file.valueDeletions.size(); c++) {
+            for (TimeRange range : file.valueDeletions.get(c)) {
+              modFile.write(
+                  new TreeDeletionEntry(
+                      deletionPath(measurement(c)), range.getMin(), range.getMax()));
+            }
+          }
+        }
+      }
+      for (ModEntry extraMod : file.extraMods) {
+        modFile.write(extraMod);
       }
     }
   }
@@ -511,7 +545,7 @@ public final class SeriesScanMaterializer {
 
   private static void buildOpenFile(Handle handle, FileNode file, TsFileResource origin)
       throws Exception {
-    updateTimes(origin, SeriesScanScenario.rowsOf(file));
+    updateTimes(handle, origin, SeriesScanScenario.rowsOf(file));
 
     List<IChunkMetadata> flushedChunkMetadata = new ArrayList<>();
     if (!file.diskChunks.isEmpty()) {
@@ -549,9 +583,10 @@ public final class SeriesScanMaterializer {
     if (!scenario.aligned()) {
       List<IChunkMetadata> chunkMetadataList =
           new ArrayList<>(
-              writer.getVisibleMetadataList(DEVICE_ID, MEASUREMENT, scenario.storedTypes.get(0)));
+              writer.getVisibleMetadataList(
+                  handle.deviceId, MEASUREMENT, scenario.storedTypes.get(0)));
       List<ModEntry> modifications =
-          handle.context.getPathModifications(resource, DEVICE_ID, MEASUREMENT);
+          handle.context.getPathModifications(resource, handle.deviceId, MEASUREMENT);
       ModificationUtils.modifyChunkMetaData(chunkMetadataList, modifications);
       return chunkMetadataList;
     }
@@ -561,11 +596,12 @@ public final class SeriesScanMaterializer {
       String measurement = measurement(scenario.queriedColumns.get(column));
       queriedMeasurements.add(measurement);
       valueChunkMetadataList.add(
-          writer.getVisibleMetadataList(DEVICE_ID, measurement, scenario.columnType(column)));
+          writer.getVisibleMetadataList(handle.deviceId, measurement, scenario.columnType(column)));
     }
     List<AbstractAlignedChunkMetadata> result = new ArrayList<>();
     List<ChunkMetadata> timeChunkMetadataList =
-        writer.getVisibleMetadataList(DEVICE_ID, AlignedPath.VECTOR_PLACEHOLDER, TSDataType.VECTOR);
+        writer.getVisibleMetadataList(
+            handle.deviceId, AlignedPath.VECTOR_PLACEHOLDER, TSDataType.VECTOR);
     for (int i = 0; i < timeChunkMetadataList.size(); i++) {
       List<IChunkMetadata> valueChunkMetadata = new ArrayList<>();
       // false when none of the queried sensors has a point in this chunk
@@ -584,9 +620,10 @@ public final class SeriesScanMaterializer {
       }
     }
     List<ModEntry> timeColumnModifications =
-        handle.context.getPathModifications(resource, DEVICE_ID, AlignedPath.VECTOR_PLACEHOLDER);
+        handle.context.getPathModifications(
+            resource, handle.deviceId, AlignedPath.VECTOR_PLACEHOLDER);
     List<List<ModEntry>> valueColumnsModifications =
-        handle.context.getPathModifications(resource, DEVICE_ID, queriedMeasurements);
+        handle.context.getPathModifications(resource, handle.deviceId, queriedMeasurements);
     ModificationUtils.modifyAlignedChunkMetaData(
         result, timeColumnModifications, valueColumnsModifications, scenario.ignoreAllNullRows());
     return new ArrayList<>(result);

@@ -1833,10 +1833,10 @@ public final class StorageEngineMessages {
           "[TSFILE_STRUCTURE_CORRUPTION] TsFile %s 在偏移 %d 处发生结构损坏（-1 表示未知；SHA-256: %s）：%s";
 
   public static final String
-      EXCEPTION_MEMCHUNKLOADER_DOES_NOT_SUPPORT_LOADCHUNK_READ_IN_MEMORY_CHUNKS_VIA_GETREADONLYMEMCHUNK_302B44CB =
-          "MemChunkLoader 不支持 loadChunk，请通过 getReadOnlyMemChunk() 读取内存 chunk。";
+      EXCEPTION_MEMCHUNKLOADER_LOADCHUNK_UNSUPPORTED_USE_GETREADONLYMEMCHUNK_7CFAD837 =
+          "MemChunkLoader 不支持 loadChunk，请改用 getReadOnlyMemChunk()";
 
   public static final String
-      EXCEPTION_MEMCHUNKLOADER_DOES_NOT_SUPPORT_GETCHUNKREADER_READ_IN_MEMORY_CHUNKS_VIA_GETREADONLYMEMCHUNK_STREAMING_PATH_21963BCC =
-          "MemChunkLoader 不支持 getChunkReader，请通过 getReadOnlyMemChunk() 的流式读取路径读取内存 chunk。";
+      EXCEPTION_MEMCHUNKLOADER_GETCHUNKREADER_UNSUPPORTED_USE_GETREADONLYMEMCHUNK_ECAA05AB =
+          "MemChunkLoader 不支持 getChunkReader，请改用 getReadOnlyMemChunk()";
 }

@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz;
 
 import org.apache.iotdb.db.queryengine.plan.statement.component.Ordering;
+import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
@@ -203,6 +204,9 @@ public final class SeriesScanScenario {
 
     /** Per-column value deletions of a closed file. Empty for a non-aligned series. */
     public List<List<TimeRange>> valueDeletions = new ArrayList<>();
+
+    /** Optional raw modification entries written verbatim after time/value deletions. */
+    public final List<ModEntry> extraMods = new ArrayList<>();
 
     public FileNode(boolean seq, boolean open, long version, long fileTimestamp, int ordinal) {
       this.seq = seq;

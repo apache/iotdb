@@ -20,9 +20,11 @@
 package org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz;
 
 import org.apache.iotdb.commons.path.AlignedFullPath;
+import org.apache.iotdb.commons.path.AlignedPath;
 import org.apache.iotdb.commons.path.NonAlignedFullPath;
 import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceContext;
 import org.apache.iotdb.db.queryengine.execution.operator.source.AlignedSeriesScanUtil;
+import org.apache.iotdb.db.queryengine.execution.operator.source.FileLoaderUtils;
 import org.apache.iotdb.db.queryengine.execution.operator.source.SeriesScanUtil;
 import org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.SeriesScanFuzzDriver.Agg;
 import org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.SeriesScanScenario.FileNode;
@@ -30,6 +32,10 @@ import org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.Series
 import org.apache.iotdb.db.queryengine.execution.operator.source.scanfuzz.SeriesScanScenario.Row;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.parameter.SeriesScanOptions;
 import org.apache.iotdb.db.queryengine.plan.statement.component.Ordering;
+import org.apache.iotdb.db.storageengine.dataregion.modification.DeletionPredicate;
+import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
+import org.apache.iotdb.db.storageengine.dataregion.modification.TableDeletionEntry;
+import org.apache.iotdb.db.storageengine.dataregion.modification.TagPredicate.FullExactMatch;
 import org.apache.iotdb.db.storageengine.dataregion.read.QueryDataSource;
 import org.apache.iotdb.db.storageengine.dataregion.read.reader.chunk.MemChunkLoader;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
@@ -74,6 +80,7 @@ import static org.apache.iotdb.db.queryengine.plan.statement.component.Ordering.
 import static org.apache.iotdb.db.queryengine.plan.statement.component.Ordering.DESC;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -740,7 +747,8 @@ public class SeriesScanUtilDefectTest {
   @Test
   public void tableRowDeletionKeepsPushDownFastPathWhenCoveredByTimeDeletions() throws Exception {
     int totalRows = 100;
-    // Case 1: single row-deletion range [10, 20] applied to both time and value columns.
+    // Case 1: single native row-level TableDeletionEntry [10, 20] applies to both time and all
+    // value columns and keeps the statistics fast path.
     SeriesScanScenario coveredSingle =
         create(Model.ALIGNED_TABLE, ASC, TSDataType.INT64, TSDataType.INT64);
     FileNode singleFile = coveredSingle.addFile(true, false, 1);
@@ -749,15 +757,18 @@ public class SeriesScanUtilDefectTest {
       singleChunk.addRow(row(t, (long) t, (long) (t * 10)));
     }
     singleFile.timeDeletions = ranges(10, 20);
-    singleFile.valueDeletions = coveredSingle.noValueDeletions();
-    singleFile.valueDeletions.get(0).addAll(ranges(10, 20));
-    singleFile.valueDeletions.get(1).addAll(ranges(10, 20));
 
     FragmentInstanceContext context =
         FragmentInstanceContext.createFragmentInstanceContextForCompaction(999992L);
     context.setIgnoreAllNullRows(false);
     try (SeriesScanMaterializer.Handle handle =
         SeriesScanMaterializer.materialize(coveredSingle, context)) {
+      List<ModEntry> timeMods =
+          context.getPathModifications(
+              handle.seqResources().get(0), handle.deviceId, AlignedPath.VECTOR_PLACEHOLDER);
+      assertEquals(1, timeMods.size());
+      assertTrue(timeMods.get(0) instanceof TableDeletionEntry);
+
       CountingFilter s0GtEq0 = new CountingFilter(ValueFilterApi.gtEq(0, 0L, TSDataType.INT64));
       SeriesScanOptions.Builder options = new SeriesScanOptions.Builder();
       options.withAllSensors(new HashSet<>(handle.measurements()));
@@ -771,8 +782,8 @@ public class SeriesScanUtilDefectTest {
       assertEquals(0, s0GtEq0.tsBlockEvaluations.get());
     }
 
-    // Case 2: two adjacent time-deletion ranges [10, 15] and [16, 20] covering value deletion
-    // [10, 20] still keep the statistics fast path.
+    // Case 2: two adjacent row-deletion intervals [10, 15] and [16, 20] with distinct predicates
+    // stay unmerged in time modifications while covering value deletion [10, 20].
     SeriesScanScenario coveredSplit =
         create(Model.ALIGNED_TABLE, ASC, TSDataType.INT64, TSDataType.INT64);
     FileNode splitFile = coveredSplit.addFile(true, false, 1);
@@ -780,7 +791,15 @@ public class SeriesScanUtilDefectTest {
     for (int t = 1; t <= totalRows; t++) {
       splitChunk.addRow(row(t, (long) t, (long) (t * 10)));
     }
-    splitFile.timeDeletions = ranges(10, 15, 16, 20);
+    splitFile.extraMods.add(
+        new TableDeletionEntry(
+            new DeletionPredicate(SeriesScanMaterializer.TABLE_NAME), new TimeRange(10, 15)));
+    splitFile.extraMods.add(
+        new TableDeletionEntry(
+            new DeletionPredicate(
+                SeriesScanMaterializer.TABLE_NAME,
+                new FullExactMatch(SeriesScanMaterializer.TABLE_DEVICE_ID)),
+            new TimeRange(16, 20)));
     splitFile.valueDeletions = coveredSplit.noValueDeletions();
     splitFile.valueDeletions.get(0).addAll(ranges(10, 20));
 
@@ -789,6 +808,11 @@ public class SeriesScanUtilDefectTest {
     splitContext.setIgnoreAllNullRows(false);
     try (SeriesScanMaterializer.Handle handle =
         SeriesScanMaterializer.materialize(coveredSplit, splitContext)) {
+      List<ModEntry> splitTimeMods =
+          splitContext.getPathModifications(
+              handle.seqResources().get(0), handle.deviceId, AlignedPath.VECTOR_PLACEHOLDER);
+      assertEquals(2, splitTimeMods.size());
+
       CountingFilter s0GtEq0 = new CountingFilter(ValueFilterApi.gtEq(0, 0L, TSDataType.INT64));
       SeriesScanOptions.Builder options = new SeriesScanOptions.Builder();
       options.withAllSensors(new HashSet<>(handle.measurements()));
@@ -803,9 +827,41 @@ public class SeriesScanUtilDefectTest {
       assertEquals(0, s0GtEq0.tsBlockEvaluations.get());
     }
 
-    // Case 3: partial coverage (row deletion [10, 15] + column deletion [10, 20]) leaves s0 null on
+    // Case 3: value deletions extending outside page bounds [10, 100] are clipped to the page and
+    // remain covered by in-page row deletions [10, 20] and [90, 100].
+    SeriesScanScenario clipped =
+        create(Model.ALIGNED_TABLE, ASC, TSDataType.INT64, TSDataType.INT64);
+    FileNode clippedFile = clipped.addFile(true, false, 1);
+    SeriesScanScenario.Source clippedChunk = addDiskChunk(clippedFile);
+    for (int t = 10; t <= totalRows; t++) {
+      clippedChunk.addRow(row(t, (long) t, (long) (t * 10)));
+    }
+    clippedFile.timeDeletions = ranges(10, 20, 90, 100);
+    clippedFile.valueDeletions = clipped.noValueDeletions();
+    clippedFile.valueDeletions.get(0).addAll(ranges(0, 20, 90, 120));
+
+    FragmentInstanceContext clippedContext =
+        FragmentInstanceContext.createFragmentInstanceContextForCompaction(999989L);
+    clippedContext.setIgnoreAllNullRows(false);
+    try (SeriesScanMaterializer.Handle handle =
+        SeriesScanMaterializer.materialize(clipped, clippedContext)) {
+      CountingFilter s0GtEq0 = new CountingFilter(ValueFilterApi.gtEq(0, 0L, TSDataType.INT64));
+      SeriesScanOptions.Builder options = new SeriesScanOptions.Builder();
+      options.withAllSensors(new HashSet<>(handle.measurements()));
+      options.withPushDownFilter(s0GtEq0);
+
+      AlignedSeriesScanUtil scan =
+          new AlignedSeriesScanUtil(
+              (AlignedFullPath) handle.path, ASC, options.build(), clippedContext);
+      scan.initQueryDataSource(new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> rows = SeriesScanFuzzDriver.scanLikeSeriesScanOperator(scan, 2);
+      assertEquals(69, rows.size());
+      assertEquals(0, s0GtEq0.tsBlockEvaluations.get());
+    }
+
+    // Case 4: partial coverage (row deletion [10, 15] + column deletion [10, 20]) leaves s0 null on
     // surviving rows [16, 20], so s0 != 999 must fall back and exclude rows [16, 20], whereas
-    // s1 >= 0 (unmodified s1) keeps the fast path and returns all 94 surviving rows.
+    // s1 >= 0 (covered s1) keeps the fast path and returns all 94 surviving rows.
     SeriesScanScenario partial =
         create(Model.ALIGNED_TABLE, ASC, TSDataType.INT64, TSDataType.INT64);
     FileNode partialFile = partial.addFile(true, false, 1);
@@ -850,6 +906,164 @@ public class SeriesScanUtilDefectTest {
       assertEquals(totalRows - 6, s1Rows.size());
       assertEquals(0, s1GtEq0.tsBlockEvaluations.get());
     }
+  }
+
+  @Test
+  public void manyDisjointTableRowDeletionsKeepPushDownFastPath() throws Exception {
+    int totalRows = 10_000;
+    int columnCount = 10;
+    int disjointDeletions = 4_000;
+    TSDataType[] types = new TSDataType[columnCount];
+    Arrays.fill(types, TSDataType.INT64);
+
+    SeriesScanScenario scenario = create(Model.ALIGNED_TABLE, ASC, types);
+    FileNode file = scenario.addFile(true, false, 1);
+    SeriesScanScenario.Source chunk = addDiskChunk(file);
+    for (int t = 0; t < totalRows; t++) {
+      Object[] values = new Object[columnCount];
+      for (int c = 0; c < columnCount; c++) {
+        values[c] = (long) (t * 10 + c);
+      }
+      chunk.addRow(new Row(t, values));
+    }
+    List<TimeRange> evenRowDeletes = new ArrayList<>(disjointDeletions);
+    for (int i = 0; i < disjointDeletions; i++) {
+      long evenTime = i * 2L;
+      evenRowDeletes.add(new TimeRange(evenTime, evenTime));
+    }
+    file.timeDeletions = evenRowDeletes;
+
+    FragmentInstanceContext coveredContext =
+        FragmentInstanceContext.createFragmentInstanceContextForCompaction(999988L);
+    coveredContext.setIgnoreAllNullRows(false);
+    try (SeriesScanMaterializer.Handle handle =
+        SeriesScanMaterializer.materialize(scenario, coveredContext)) {
+      TsFileResource resource = handle.seqResources().get(0);
+      assertEquals(
+          disjointDeletions,
+          coveredContext
+              .getPathModifications(resource, handle.deviceId, AlignedPath.VECTOR_PLACEHOLDER)
+              .size());
+      assertEquals(
+          disjointDeletions,
+          coveredContext.getPathModifications(resource, handle.deviceId, "s0").size());
+
+      SeriesScanOptions.Builder limitOneOptions = new SeriesScanOptions.Builder();
+      limitOneOptions.withAllSensors(new HashSet<>(handle.measurements()));
+      limitOneOptions.withPushDownFilter(ValueFilterApi.gtEq(0, 0L, TSDataType.INT64));
+      limitOneOptions.withPushDownLimit(1L);
+      AlignedSeriesScanUtil limitOneScan =
+          new AlignedSeriesScanUtil(
+              (AlignedFullPath) handle.path, ASC, limitOneOptions.build(), coveredContext);
+      limitOneScan.initQueryDataSource(
+          new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> firstRows =
+          SeriesScanFuzzDriver.scanLikeSeriesScanOperator(limitOneScan, columnCount);
+      assertEquals(1, firstRows.size());
+      assertEquals(1L, firstRows.get(0).time);
+
+      CountingFilter fullScanFilter =
+          new CountingFilter(ValueFilterApi.gtEq(0, 0L, TSDataType.INT64));
+      SeriesScanOptions.Builder fullOptions = new SeriesScanOptions.Builder();
+      fullOptions.withAllSensors(new HashSet<>(handle.measurements()));
+      fullOptions.withPushDownFilter(fullScanFilter);
+      AlignedSeriesScanUtil fullScan =
+          new AlignedSeriesScanUtil(
+              (AlignedFullPath) handle.path, ASC, fullOptions.build(), coveredContext);
+      fullScan.initQueryDataSource(
+          new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> allSurvivingRows =
+          SeriesScanFuzzDriver.scanLikeSeriesScanOperator(fullScan, columnCount);
+      assertEquals(totalRows - disjointDeletions, allSurvivingRows.size());
+      assertEquals(0, fullScanFilter.tsBlockEvaluations.get());
+    }
+
+    // Adding an uncovered single-column deletion at odd timestamp 5001 forces fallback on s0 while
+    // s1 keeps the covered fast path.
+    file.valueDeletions = scenario.noValueDeletions();
+    file.valueDeletions.get(0).add(new TimeRange(5_001L, 5_001L));
+
+    FragmentInstanceContext uncoveredContext =
+        FragmentInstanceContext.createFragmentInstanceContextForCompaction(999987L);
+    uncoveredContext.setIgnoreAllNullRows(false);
+    try (SeriesScanMaterializer.Handle handle =
+        SeriesScanMaterializer.materialize(scenario, uncoveredContext)) {
+      CountingFilter s0NotEqNeg1 =
+          new CountingFilter(ValueFilterApi.notEq(0, -1L, TSDataType.INT64));
+      SeriesScanOptions.Builder s0Options = new SeriesScanOptions.Builder();
+      s0Options.withAllSensors(new HashSet<>(handle.measurements()));
+      s0Options.withPushDownFilter(s0NotEqNeg1);
+      AlignedSeriesScanUtil s0Scan =
+          new AlignedSeriesScanUtil(
+              (AlignedFullPath) handle.path, ASC, s0Options.build(), uncoveredContext);
+      s0Scan.initQueryDataSource(
+          new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> s0Rows = SeriesScanFuzzDriver.scanLikeSeriesScanOperator(s0Scan, columnCount);
+      assertEquals(totalRows - disjointDeletions - 1, s0Rows.size());
+      assertEquals(1, s0NotEqNeg1.tsBlockEvaluations.get());
+
+      CountingFilter s1GtEq0 = new CountingFilter(ValueFilterApi.gtEq(1, 0L, TSDataType.INT64));
+      SeriesScanOptions.Builder s1Options = new SeriesScanOptions.Builder();
+      s1Options.withAllSensors(new HashSet<>(handle.measurements()));
+      s1Options.withPushDownFilter(s1GtEq0);
+      AlignedSeriesScanUtil s1Scan =
+          new AlignedSeriesScanUtil(
+              (AlignedFullPath) handle.path, ASC, s1Options.build(), uncoveredContext);
+      s1Scan.initQueryDataSource(
+          new QueryDataSource(handle.seqResources(), handle.unseqResources()));
+      List<Row> s1Rows = SeriesScanFuzzDriver.scanLikeSeriesScanOperator(s1Scan, columnCount);
+      assertEquals(totalRows - disjointDeletions, s1Rows.size());
+      assertEquals(0, s1GtEq0.tsBlockEvaluations.get());
+    }
+  }
+
+  @Test
+  public void nativeTableRowDeletionsReproduceHorizonBugsAfterChunklessFile() throws Exception {
+    // Two separate chunks at timestamps 0 and 2 deleted by two disjoint native TableDeletionEntry
+    // row deletions keep the leading seq file alive through file-level metadata filtering, so it
+    // only becomes chunkless upon chunk expansion (exercising both D3 and D7 under native table
+    // deletions).
+    SeriesScanScenario s = create(Model.ALIGNED_TABLE, ASC, TSDataType.INT64);
+    FileNode deleted = s.addFile(true, false, 1);
+    addDiskChunk(deleted, page(row(0, 0L)));
+    addDiskChunk(deleted, page(row(2, 2L)));
+    deleted.timeDeletions = ranges(0, 0, 2, 2);
+
+    FileNode unordered = s.addFile(false, false, 2);
+    addDiskChunk(unordered, page(row(2, 20L), row(3, 30L)));
+
+    FileNode later = s.addFile(true, false, 3);
+    addDiskChunk(later, page(row(3, 3L), row(4, 4L)));
+
+    FragmentInstanceContext inspectContext =
+        FragmentInstanceContext.createFragmentInstanceContextForCompaction(999986L);
+    inspectContext.setIgnoreAllNullRows(false);
+    try (SeriesScanMaterializer.Handle handle =
+        SeriesScanMaterializer.materialize(s, inspectContext)) {
+      assertEquals(SeriesScanMaterializer.TABLE_DEVICE_ID, handle.deviceId);
+      TsFileResource firstSeq = handle.seqResources().get(0);
+      List<ModEntry> timeMods =
+          inspectContext.getPathModifications(
+              firstSeq, handle.deviceId, AlignedPath.VECTOR_PLACEHOLDER);
+      List<ModEntry> valueMods =
+          inspectContext.getPathModifications(firstSeq, handle.deviceId, "s0");
+      assertEquals(2, timeMods.size());
+      assertEquals(2, valueMods.size());
+      assertTrue(timeMods.get(0) instanceof TableDeletionEntry);
+      assertTrue(timeMods.get(1) instanceof TableDeletionEntry);
+
+      AbstractAlignedTimeSeriesMetadata metadata =
+          FileLoaderUtils.loadAlignedTimeSeriesMetadata(
+              firstSeq, (AlignedFullPath) handle.path, inspectContext, null, true, false, null);
+      assertNotNull(metadata);
+      assertTrue(metadata.loadChunkMetadataList().isEmpty());
+    }
+
+    assertAggregate(s, aggregate(TSDataType.INT64, row(2, 20L), row(3, 30L), row(4, 4L)));
+
+    s.limit = 2;
+    s.offset = 2;
+    assertRows(s, row(4, 4L));
   }
 
   @Test

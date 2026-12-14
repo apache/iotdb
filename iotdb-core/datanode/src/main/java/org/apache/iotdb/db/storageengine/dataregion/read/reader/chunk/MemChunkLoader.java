@@ -44,7 +44,7 @@ public class MemChunkLoader implements IChunkLoader {
   public Chunk loadChunk(ChunkMetadata chunkMetaData) {
     throw new UnsupportedOperationException(
         StorageEngineMessages
-            .EXCEPTION_MEMCHUNKLOADER_DOES_NOT_SUPPORT_LOADCHUNK_READ_IN_MEMORY_CHUNKS_VIA_GETREADONLYMEMCHUNK_302B44CB);
+            .EXCEPTION_MEMCHUNKLOADER_LOADCHUNK_UNSUPPORTED_USE_GETREADONLYMEMCHUNK_7CFAD837);
   }
 
   @Override
@@ -56,7 +56,7 @@ public class MemChunkLoader implements IChunkLoader {
   public IChunkReader getChunkReader(IChunkMetadata chunkMetaData, Filter globalTimeFilter) {
     throw new UnsupportedOperationException(
         StorageEngineMessages
-            .EXCEPTION_MEMCHUNKLOADER_DOES_NOT_SUPPORT_GETCHUNKREADER_READ_IN_MEMORY_CHUNKS_VIA_GETREADONLYMEMCHUNK_STREAMING_PATH_21963BCC);
+            .EXCEPTION_MEMCHUNKLOADER_GETCHUNKREADER_UNSUPPORTED_USE_GETREADONLYMEMCHUNK_ECAA05AB);
   }
 
   public ReadOnlyMemChunk getReadOnlyMemChunk() {
