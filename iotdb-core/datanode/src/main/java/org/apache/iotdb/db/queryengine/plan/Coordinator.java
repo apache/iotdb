@@ -1004,8 +1004,8 @@ public class Coordinator {
       }
     }
 
-    if (statement instanceof WrappedInsertStatement) {
-      ((WrappedInsertStatement) statement).setContext(queryContext);
+    if (statement instanceof WrappedInsertStatement wrappedInsertStatement) {
+      wrappedInsertStatement.setContext(queryContext);
     }
 
     // Create QueryExecution with TableModelPlanner

@@ -4098,11 +4098,7 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
       throw new SemanticException(
           DataNodeQueryMessages.EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1);
     }
-    Statement sql = (Statement) visit(ctx.sql);
-    if (!(sql instanceof Query)) {
-      throw new SemanticException(
-          DataNodeQueryMessages.EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1);
-    }
+    Query sql = (Query) visit(ctx.sql);
     return new Prepare(getLocation(ctx), statementName, sql);
   }
 

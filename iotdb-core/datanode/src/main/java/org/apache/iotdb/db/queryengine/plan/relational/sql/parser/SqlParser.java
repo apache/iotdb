@@ -65,6 +65,8 @@ import static java.util.Objects.requireNonNull;
 
 public class SqlParser {
 
+  private static final String STATEMENT = "statement";
+
   private static final PerformanceOverviewMetrics PERFORMANCE_OVERVIEW_METRICS =
       PerformanceOverviewMetrics.getInstance();
 
@@ -111,14 +113,26 @@ public class SqlParser {
 
   public Statement createStatement(String sql, ZoneId zoneId, IClientSession clientSession) {
     return (Statement)
-        invokeParser("statement", sql, RelationalSqlParser::singleStatement, zoneId, clientSession);
+        invokeParser(STATEMENT, sql, RelationalSqlParser::singleStatement, zoneId, clientSession);
+  }
+
+  public Statement createStatement(
+      String sql, NodeLocation location, ZoneId zoneId, IClientSession clientSession) {
+    return (Statement)
+        invokeParser(
+            STATEMENT,
+            sql,
+            Optional.ofNullable(location),
+            RelationalSqlParser::singleStatement,
+            zoneId,
+            clientSession);
   }
 
   public Query createQueryStatement(
       String sql, ZoneId zoneId, IClientSession clientSession, String nonQueryErrorMessage) {
-    Node node =
+    return (Query)
         invokeParser(
-            "statement",
+            STATEMENT,
             sql,
             Optional.empty(),
             RelationalSqlParser::singleStatement,
@@ -132,22 +146,6 @@ public class SqlParser {
                 throw new SemanticException(nonQueryErrorMessage);
               }
             });
-    if (!(node instanceof Query)) {
-      throw new SemanticException(nonQueryErrorMessage);
-    }
-    return (Query) node;
-  }
-
-  public Statement createStatement(
-      String sql, NodeLocation location, ZoneId zoneId, IClientSession clientSession) {
-    return (Statement)
-        invokeParser(
-            "statement",
-            sql,
-            Optional.ofNullable(location),
-            RelationalSqlParser::singleStatement,
-            zoneId,
-            clientSession);
   }
 
   public Expression createExpression(String expression, ZoneId zoneId) {

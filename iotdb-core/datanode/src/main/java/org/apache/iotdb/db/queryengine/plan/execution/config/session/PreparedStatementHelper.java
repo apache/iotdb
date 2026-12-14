@@ -31,7 +31,12 @@ public class PreparedStatementHelper {
 
   private PreparedStatementHelper() {}
 
-  /** Validates that the statement is a supported query statement for PREPARE. */
+  /**
+   * Validates that the statement is a supported query statement for PREPARE.
+   *
+   * @param sql the statement to validate
+   * @throws SemanticException if {@code sql} is not a {@link Query}
+   */
   public static void validatePreparedStatement(Statement sql) {
     if (!(sql instanceof Query)) {
       throw new SemanticException(

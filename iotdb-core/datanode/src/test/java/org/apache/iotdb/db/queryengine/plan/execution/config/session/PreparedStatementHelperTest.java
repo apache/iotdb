@@ -32,16 +32,22 @@ import org.apache.iotdb.db.protocol.session.IClientSession;
 import org.apache.iotdb.db.protocol.session.InternalClientSession;
 import org.apache.iotdb.db.protocol.session.PreparedStatementInfo;
 import org.apache.iotdb.db.protocol.session.SessionManager;
+import org.apache.iotdb.db.protocol.thrift.impl.ClientRPCServiceImpl;
 import org.apache.iotdb.db.queryengine.plan.Coordinator;
 import org.apache.iotdb.db.queryengine.plan.execution.config.ConfigTaskResult;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Prepare;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.parser.SqlParser;
 import org.apache.iotdb.rpc.TSStatusCode;
+import org.apache.iotdb.service.rpc.thrift.TSDeallocatePreparedReq;
+import org.apache.iotdb.service.rpc.thrift.TSPrepareReq;
+import org.apache.iotdb.service.rpc.thrift.TSPrepareResp;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.Mockito;
 
+import java.net.Socket;
 import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.List;
@@ -261,6 +267,83 @@ public class PreparedStatementHelperTest {
       assertNull(session.getPreparedStatement("flush_stmt"));
     } finally {
       sessionManager.restoreSession(previous, session);
+    }
+  }
+
+  @Test
+  public void testRpcPrepareStatementAllowsOnlyQueries() {
+    IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
+    int originalDataNodeId = config.getDataNodeId();
+    config.setDataNodeId(0);
+    ClientSession session = new ClientSession(Mockito.mock(Socket.class));
+    session.setUsername("root");
+    session.setLogin(true);
+    session.setZoneId(ZoneId.systemDefault());
+    SessionManager sessionManager = SessionManager.getInstance();
+    IClientSession previous = sessionManager.getCurrSession();
+    sessionManager.setCurrSession(session);
+    try {
+      ClientRPCServiceImpl service = new ClientRPCServiceImpl();
+      IMemoryBlock memory = Coordinator.getCoordinatorMemoryBlock();
+      long initialUsage = memory.getUsedMemoryInBytes();
+
+      TSPrepareResp validResp =
+          service.prepareStatement(
+              new TSPrepareReq()
+                  .setSessionId(session.getId())
+                  .setStatementName("rpc_q1")
+                  .setSql("SELECT * FROM sensor_data WHERE device_id = ? AND temperature > ?"));
+      assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), validResp.getStatus().getCode());
+      assertEquals(2, validResp.getParameterCount());
+      assertNotNull(session.getPreparedStatement("rpc_q1"));
+      assertTrue(memory.getUsedMemoryInBytes() > initialUsage);
+      assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          service
+              .deallocatePreparedStatement(
+                  new TSDeallocatePreparedReq()
+                      .setSessionId(session.getId())
+                      .setStatementName("rpc_q1"))
+              .getCode());
+      assertEquals(initialUsage, memory.getUsedMemoryInBytes());
+
+      for (String dbName : new String[] {null, "testdb"}) {
+        session.setDatabaseName(dbName);
+        for (String nonQuerySql :
+            Arrays.asList(
+                "INSERT INTO sensor_data (time, device_id, temperature) VALUES (1, 'd1', 1.0)",
+                "FLUSH",
+                "SHOW CONFIGURATION",
+                "CREATE TABLE t2 (a INT32 FIELD)",
+                "EXPLAIN SELECT * FROM sensor_data")) {
+          TSPrepareResp rejectResp =
+              service.prepareStatement(
+                  new TSPrepareReq()
+                      .setSessionId(session.getId())
+                      .setStatementName("rpc_reject")
+                      .setSql(nonQuerySql));
+          assertEquals(
+              nonQuerySql,
+              TSStatusCode.SEMANTIC_ERROR.getStatusCode(),
+              rejectResp.getStatus().getCode());
+          assertTrue(
+              nonQuerySql + " -> " + rejectResp.getStatus().getMessage(),
+              rejectResp
+                  .getStatus()
+                  .getMessage()
+                  .contains(
+                      DataNodeQueryMessages
+                          .EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1));
+          assertNull(session.getPreparedStatement("rpc_reject"));
+          assertEquals(initialUsage, memory.getUsedMemoryInBytes());
+        }
+      }
+    } finally {
+      if (session.getPreparedStatement("rpc_q1") != null) {
+        PreparedStatementHelper.unregister(session, "rpc_q1");
+      }
+      sessionManager.restoreSession(previous, session);
+      config.setDataNodeId(originalDataNodeId);
     }
   }
 }
