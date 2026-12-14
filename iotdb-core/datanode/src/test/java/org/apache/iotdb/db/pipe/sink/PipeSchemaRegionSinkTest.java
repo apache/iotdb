@@ -353,6 +353,16 @@ public class PipeSchemaRegionSinkTest {
         final long bytesLength) {
       // Do nothing in tests.
     }
+
+    @Override
+    protected boolean rateLimitIfNeededAndCheckPipeAlive(
+        final String pipeName,
+        final long creationTime,
+        final TEndPoint endPoint,
+        final long bytesLength) {
+      // These tests use synthetic pipe names without registering them with a task agent.
+      return true;
+    }
   }
 
   private static class TestIoTDBSchemaRegionAirGapSink extends IoTDBSchemaRegionAirGapSink {
@@ -376,6 +386,16 @@ public class PipeSchemaRegionSinkTest {
         final AirGapSocket socket,
         final byte[] bytes) {
       sendCount++;
+      return true;
+    }
+
+    @Override
+    protected boolean rateLimitIfNeededAndCheckPipeAlive(
+        final String pipeName,
+        final long creationTime,
+        final TEndPoint endPoint,
+        final long bytesLength) {
+      // These tests use synthetic pipe names without registering them with a task agent.
       return true;
     }
 
