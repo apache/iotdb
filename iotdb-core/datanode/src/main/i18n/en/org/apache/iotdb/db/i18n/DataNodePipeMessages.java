@@ -999,8 +999,6 @@ public final class DataNodePipeMessages {
       "LeaderCacheManager.allocatedMemoryBlock has expanded from {} to {}.";
   public static final String LEADERCACHEMANAGER_ALLOCATEDMEMORYBLOCK_HAS_SHRUNK_FROM_TO =
       "LeaderCacheManager.allocatedMemoryBlock has shrunk from {} to {}.";
-  public static final String OPC_DA_SINK_MUST_RUN_ON_WINDOWS =
-      "opc-da-sink must run on windows system.";
   public static final String PIPETABLEMODETSFILEBUILDERV2_DOES_NOT_SUPPORT_TREE_MODEL_TABLET =
       "PipeTableModeTsFileBuilderV2 does not support tree model tablet to build TSFile";
   public static final String PIPETABLEMODETSFILEBUILDER_DOES_NOT_SUPPORT_TREE_MODEL_TABLET =

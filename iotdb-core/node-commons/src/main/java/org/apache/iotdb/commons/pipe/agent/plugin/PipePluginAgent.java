@@ -94,8 +94,6 @@ public abstract class PipePluginAgent {
           "output.series",
           "output-series",
           "new-db-name",
-          "opcda.clsid",
-          "opcda.progid",
           "consensus.pipe-name");
 
   protected PipePluginAgent(final PipePluginMetaKeeper pipePluginMetaKeeper) {
