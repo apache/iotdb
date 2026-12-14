@@ -21,6 +21,7 @@ package org.apache.iotdb.relational.it.db.it;
 
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.itbase.runtime.ClusterTestConnection;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.Test;
 
@@ -399,6 +400,135 @@ public abstract class IoTDBTablePreparedStatementIT extends IoTDBFFTTableFunctio
       statement.execute("DEALLOCATE PREPARE stmt10");
     } catch (SQLException e) {
       fail("testPrepareAndExecuteWithRepeatedProjection failed: " + e.getMessage());
+    }
+  }
+
+  @Test
+  public void testPrepareAndExecuteImmediateWithCteQuery() {
+    String[] expectedHeader = new String[] {"name"};
+    String[] retArray = new String[] {"Bob,"};
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE " + DATABASE_NAME);
+      statement.execute(
+          "PREPARE cte_stmt FROM WITH cte AS (SELECT id, name FROM test_table) "
+              + "SELECT name FROM cte WHERE id = ?");
+      executePreparedStatementAndVerify(
+          connection, statement, "EXECUTE cte_stmt USING 2", expectedHeader, retArray);
+      statement.execute("DEALLOCATE PREPARE cte_stmt");
+
+      tableResultSetEqualTest(
+          "EXECUTE IMMEDIATE 'WITH cte AS (SELECT id, name FROM test_table) "
+              + "SELECT name FROM cte WHERE id = ?' USING 2",
+          expectedHeader,
+          retArray,
+          DATABASE_NAME);
+    } catch (SQLException e) {
+      fail("testPrepareAndExecuteImmediateWithCteQuery failed: " + e.getMessage());
+    }
+  }
+
+  @Test
+  public void testPrepareRejectsNonQueryStatements() {
+    String[] nonQuerySqls =
+        new String[] {
+          "INSERT INTO test_table (time, id, name, value) VALUES (1735660950000, 10, 'd022', 1.0)",
+          "INSERT INTO test_table (time, id, name, value) VALUES (?, ?, ?, ?)",
+          "INSERT INTO test_table SELECT * FROM test_table",
+          "UPDATE test_table SET name = 'updated' WHERE id = 1",
+          "DELETE FROM test_table WHERE id = 1",
+          "CREATE TABLE non_query_t (id INT64 FIELD)",
+          "DROP TABLE test_table",
+          "SHOW TABLES",
+          "FLUSH",
+          "SHOW CONFIGURATION",
+          "EXPLAIN SELECT * FROM test_table",
+          "EXPLAIN ANALYZE SELECT * FROM test_table",
+          "PREPARE nested_stmt FROM SELECT * FROM test_table"
+        };
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      // Also verify rejection before USE database so INSERT reports the PREPARE semantic error.
+      SQLException noDbException =
+          assertThrows(
+              SQLException.class,
+              () ->
+                  statement.execute(
+                      "PREPARE p_no_db FROM INSERT INTO test_table (time, id, name, value) "
+                          + "VALUES (1735660950000, 10, 'd022', 1.0)"));
+      assertEquals(TSStatusCode.SEMANTIC_ERROR.getStatusCode(), noDbException.getErrorCode());
+      assertTrue(
+          noDbException.getMessage(),
+          noDbException.getMessage().contains("PREPARE only supports query statements"));
+
+      statement.execute("USE " + DATABASE_NAME);
+      for (int i = 0; i < nonQuerySqls.length; i++) {
+        String name = "p_non_query_" + i;
+        String prepareSql = "PREPARE " + name + " FROM " + nonQuerySqls[i];
+        SQLException exception =
+            assertThrows(prepareSql, SQLException.class, () -> statement.execute(prepareSql));
+        assertEquals(
+            prepareSql, TSStatusCode.SEMANTIC_ERROR.getStatusCode(), exception.getErrorCode());
+        assertTrue(
+            prepareSql + " -> " + exception.getMessage(),
+            exception.getMessage().contains("PREPARE only supports query statements"));
+      }
+
+      SQLException executeException =
+          assertThrows(SQLException.class, () -> statement.execute("EXECUTE p_non_query_0"));
+      assertEquals(TSStatusCode.SEMANTIC_ERROR.getStatusCode(), executeException.getErrorCode());
+      assertTrue(
+          executeException.getMessage(), executeException.getMessage().contains("does not exist"));
+    } catch (SQLException e) {
+      fail("testPrepareRejectsNonQueryStatements failed: " + e.getMessage());
+    }
+  }
+
+  @Test
+  public void testExecuteImmediateRejectsNonQueryStatements() {
+    String[] nonQuerySqls =
+        new String[] {
+          "INSERT INTO test_table (time, id, name, value) VALUES (1735660950000, 10, ''d022'', 1.0)",
+          "UPDATE test_table SET name = ''updated'' WHERE id = 1",
+          "DELETE FROM test_table WHERE id = 1",
+          "CREATE TABLE non_query_imm_t (id INT64 FIELD)",
+          "SHOW TABLES",
+          "FLUSH",
+          "SHOW CONFIGURATION",
+          "EXPLAIN SELECT * FROM test_table"
+        };
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      SQLException noDbException =
+          assertThrows(
+              SQLException.class,
+              () ->
+                  statement.execute(
+                      "EXECUTE IMMEDIATE 'INSERT INTO test_table (time, id, name, value) "
+                          + "VALUES (1735660950000, 10, ''d022'', 1.0)'"));
+      assertEquals(TSStatusCode.SEMANTIC_ERROR.getStatusCode(), noDbException.getErrorCode());
+      assertTrue(
+          noDbException.getMessage(),
+          noDbException.getMessage().contains("EXECUTE IMMEDIATE only supports query statements"));
+
+      statement.execute("USE " + DATABASE_NAME);
+      for (String targetSql : nonQuerySqls) {
+        String executeImmediateSql = "EXECUTE IMMEDIATE '" + targetSql + "'";
+        SQLException exception =
+            assertThrows(
+                executeImmediateSql,
+                SQLException.class,
+                () -> statement.execute(executeImmediateSql));
+        assertEquals(
+            executeImmediateSql,
+            TSStatusCode.SEMANTIC_ERROR.getStatusCode(),
+            exception.getErrorCode());
+        assertTrue(
+            executeImmediateSql + " -> " + exception.getMessage(),
+            exception.getMessage().contains("EXECUTE IMMEDIATE only supports query statements"));
+      }
+    } catch (SQLException e) {
+      fail("testExecuteImmediateRejectsNonQueryStatements failed: " + e.getMessage());
     }
   }
 }

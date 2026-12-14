@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.queryengine.plan.execution.config.session;
 
 import org.apache.iotdb.commons.exception.SemanticException;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.protocol.session.IClientSession;
@@ -30,15 +31,24 @@ public class PreparedStatementHelper {
 
   private PreparedStatementHelper() {}
 
+  /** Validates that the statement is a supported query statement for PREPARE. */
+  public static void validatePreparedStatement(Statement sql) {
+    if (!(sql instanceof Query)) {
+      throw new SemanticException(
+          DataNodeQueryMessages.EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1);
+    }
+  }
+
   /** Registers a prepared statement in the session. */
   public static PreparedStatementInfo register(
       IClientSession session, String statementName, Statement sql) {
+    validatePreparedStatement(sql);
     if (session.getPreparedStatement(statementName) != null) {
       throw new SemanticException(
           String.format(DataNodeQueryMessages.PREPARED_STATEMENT_S_ALREADY_EXISTS, statementName));
     }
 
-    long memorySizeInBytes = sql == null ? 0L : sql.ramBytesUsed();
+    long memorySizeInBytes = sql.ramBytesUsed();
 
     PreparedStatementMemoryManager.getInstance().allocate(statementName, memorySizeInBytes);
 

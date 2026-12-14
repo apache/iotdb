@@ -4094,7 +4094,15 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
   @Override
   public Node visitPrepareStatement(RelationalSqlParser.PrepareStatementContext ctx) {
     Identifier statementName = lowerIdentifier((Identifier) visit(ctx.statementName));
+    if (!(ctx.sql.queryStatement() instanceof RelationalSqlParser.StatementDefaultContext)) {
+      throw new SemanticException(
+          DataNodeQueryMessages.EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1);
+    }
     Statement sql = (Statement) visit(ctx.sql);
+    if (!(sql instanceof Query)) {
+      throw new SemanticException(
+          DataNodeQueryMessages.EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1);
+    }
     return new Prepare(getLocation(ctx), statementName, sql);
   }
 
