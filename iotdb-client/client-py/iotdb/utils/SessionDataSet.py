@@ -66,24 +66,10 @@ class SessionDataSet(object):
             time_precision,
             column_index_2_tsblock_column_index_list,
         )
-        if ignore_timestamp:
-            self.__field_list = [
-                (
-                    Field(data_type, timezone=zone_id, precision=time_precision)
-                    if data_type == 8
-                    else Field(data_type)
-                )
-                for data_type in self.iotdb_rpc_data_set.get_column_types()
-            ]
-        else:
-            self.__field_list = [
-                (
-                    Field(data_type, timezone=zone_id, precision=time_precision)
-                    if data_type == 8
-                    else Field(data_type)
-                )
-                for data_type in self.iotdb_rpc_data_set.get_column_types()[1:]
-            ]
+        field_start = 0 if ignore_timestamp else 1
+        self.__field_types = self.iotdb_rpc_data_set.get_column_types()[field_start:]
+        self.__zone_id = zone_id
+        self.__time_precision = time_precision
         self.row_index = 0
 
     def __enter__(self):
@@ -108,6 +94,7 @@ class SessionDataSet(object):
         return self.iotdb_rpc_data_set.next()
 
     def next(self):
+        """Return the next row, whose fields remain valid after subsequent reads."""
         if not self.has_next():
             return None
         return self._construct_row_record()
@@ -117,22 +104,14 @@ class SessionDataSet(object):
         if row is None:
             return None
         if self.iotdb_rpc_data_set.ignore_timestamp:
-            for field, value in zip(self.__field_list, row):
-                field.value = value
-
-            row_record = RowRecord(
-                0,
-                self.__field_list,
-            )
+            timestamp, values = 0, row
         else:
-            for field, value in zip(self.__field_list, row[1:]):
-                field.value = value
-
-            row_record = RowRecord(
-                row[0],
-                self.__field_list,
-            )
-        return row_record
+            timestamp, values = row[0], row[1:]
+        fields = [
+            Field(data_type, value, self.__zone_id, self.__time_precision)
+            for data_type, value in zip(self.__field_types, values)
+        ]
+        return RowRecord(timestamp, fields)
 
     def construct_row_record_from_data_frame(self):
         return self._construct_row_record()
