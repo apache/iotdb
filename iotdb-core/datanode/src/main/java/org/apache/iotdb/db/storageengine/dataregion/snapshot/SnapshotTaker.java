@@ -229,7 +229,7 @@ public class SnapshotTaker {
       return;
     }
     Files.deleteIfExists(target.toPath());
-    Files.createLink(target.toPath(), source.toPath());
+    SnapshotFileUtils.createLinkOrCopy(target.toPath(), source.toPath());
     snapshotLogger.logFile(source);
   }
 

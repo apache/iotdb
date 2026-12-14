@@ -19,6 +19,9 @@
 
 package org.apache.iotdb.db.storageengine.dataregion.snapshot;
 
+import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
+import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
+import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResourceStatus;
 import org.apache.iotdb.db.storageengine.rescon.disk.FolderManager;
 
 import org.junit.Before;
@@ -45,7 +48,7 @@ import static org.mockito.Mockito.when;
 
 @RunWith(PowerMockRunner.class)
 @PowerMockIgnore({"com.sun.org.apache.xerces.*", "javax.xml.*", "org.xml.*", "javax.management.*"})
-@PrepareForTest({SnapshotFileUtils.class, SnapshotLoader.class})
+@PrepareForTest({SnapshotFileUtils.class, SnapshotLoader.class, SnapshotTaker.class})
 public class SnapshotLinkFallbackTest {
   @Rule public TemporaryFolder folder = new TemporaryFolder();
 
@@ -56,6 +59,38 @@ public class SnapshotLinkFallbackTest {
             (proxy, method, arguments) -> {
               throw new UnsupportedOperationException("Hard links unsupported");
             });
+  }
+
+  @Test
+  public void testSnapshotCreationCopiesWhenHardLinksAreUnsupported() throws Exception {
+    File snapshot = folder.newFolder("snapshot");
+    Path source = folder.newFolder("data").toPath().resolve("sequence/root.sg/0/0/1-1-0-0.tsfile");
+    Files.createDirectories(source.getParent());
+    Files.write(source, new byte[] {1, 2, 3});
+    Path resource = source.resolveSibling(source.getFileName() + TsFileResource.RESOURCE_SUFFIX);
+    Files.write(resource, new byte[] {4, 5});
+    TsFileResource tsFile = new TsFileResource(source.toFile());
+    tsFile.setStatusForTest(TsFileResourceStatus.NORMAL);
+    DataRegion region = new DataRegion("root.sg", "0");
+    region.getTsFileManager().add(tsFile, true);
+
+    SnapshotTaker taker = new SnapshotTaker(region);
+    assertTrue(taker.takeFullSnapshot(snapshot.getAbsolutePath(), false));
+    SnapshotLogAnalyzer analyzer =
+        new SnapshotLogAnalyzer(new File(snapshot, SnapshotLogger.SNAPSHOT_LOG_NAME));
+    try {
+      assertTrue(analyzer.isSnapshotComplete());
+      assertEquals(2, analyzer.getTotalFileCountInSnapshot());
+    } finally {
+      analyzer.close();
+    }
+
+    Path target = taker.getSnapshotFilePathForTsFile(source.toFile(), snapshot.getName()).toPath();
+    Files.delete(source);
+    Files.delete(resource);
+    assertArrayEquals(new byte[] {1, 2, 3}, Files.readAllBytes(target));
+    assertArrayEquals(
+        new byte[] {4, 5}, Files.readAllBytes(target.resolveSibling(resource.getFileName())));
   }
 
   @Test
