@@ -170,6 +170,13 @@ public final class DeviceEntryDiskSpiller implements AutoCloseable {
       output.close();
     } catch (IOException e) {
       outputCloseFailed = true;
+      try {
+        fileOutput.close();
+      } catch (IOException closeFailure) {
+        if (e != closeFailure) {
+          e.addSuppressed(closeFailure);
+        }
+      }
       throw e;
     }
     if (outputCloseFailed) {

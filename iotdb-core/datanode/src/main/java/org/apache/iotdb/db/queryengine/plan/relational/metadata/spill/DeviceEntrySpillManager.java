@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,6 +36,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -144,6 +146,7 @@ public final class DeviceEntrySpillManager {
             true);
     if (cleanupResult.closed()) {
       lock.awaitNoReferences();
+      querySpillers.remove(queryId);
       queryDirectoryLocks.remove(queryId, lock);
     }
     if (cleanupResult.failure() != null) {
@@ -293,7 +296,7 @@ public final class DeviceEntrySpillManager {
   DeviceEntryFileSpillerReader createReader(
       String queryId,
       Path ownerDirectory,
-      java.util.List<Path> segments,
+      List<Path> segments,
       boolean deleteSegmentAfterRead,
       DeviceEntryIOContext ioContext,
       boolean duringFetchSchema)
@@ -333,7 +336,7 @@ public final class DeviceEntrySpillManager {
         });
   }
 
-  java.util.List<Path> finishSpiller(DeviceEntryDiskSpiller spiller) throws IOException {
+  List<Path> finishSpiller(DeviceEntryDiskSpiller spiller) throws IOException {
     return withQueryDirectoryReadLock(
         spiller.queryId(),
         () -> {
@@ -370,8 +373,7 @@ public final class DeviceEntrySpillManager {
         });
   }
 
-  org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry nextReader(
-      DeviceEntryFileSpillerReader reader) throws IOException {
+  DeviceEntry nextReader(DeviceEntryFileSpillerReader reader) throws IOException {
     return withQueryDirectoryReadLock(
         reader.queryId(),
         () -> {

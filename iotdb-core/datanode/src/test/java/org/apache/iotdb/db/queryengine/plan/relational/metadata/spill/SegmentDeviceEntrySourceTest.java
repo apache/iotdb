@@ -284,10 +284,10 @@ public class SegmentDeviceEntrySourceTest {
   }
 
   @Test
-  public void testQueryCleanupCanRetryAfterSpillerCloseFailure() throws Exception {
-    String queryId = "q-cleanup-spiller-close-retry";
+  public void testQueryCleanupClosesSpillerAfterCloseFailure() throws Exception {
+    String queryId = "q-cleanup-spiller-close-failure";
     DeviceEntrySpillManager manager = DeviceEntrySpillManager.getInstance();
-    Path ownerDirectory = manager.register(queryId, new PlanNodeId("scan-close-retry"));
+    Path ownerDirectory = manager.register(queryId, new PlanNodeId("scan-close-failure"));
     Path spillDirectory = ownerDirectory.resolve("fi");
     DeviceEntryDiskSpiller spiller =
         manager.createSpiller(queryId, ownerDirectory, spillDirectory, 1024, null, false);
@@ -312,20 +312,27 @@ public class SegmentDeviceEntrySourceTest {
           }
         };
     fileOutputField.set(spiller, fileOutput);
-    outputField.set(spiller, new DataOutputStream(new BufferedOutputStream(fileOutput)));
+    outputField.set(
+        spiller,
+        new DataOutputStream(new ByteArrayOutputStream()) {
+          @Override
+          public void close() throws IOException {
+            throw new IOException("Simulated buffered flush failure");
+          }
+        });
 
-    assertThrows(IOException.class, () -> manager.deregisterQuery(queryId));
+    IOException closeFailure =
+        assertThrows(IOException.class, () -> manager.deregisterQuery(queryId));
+    assertEquals("Simulated buffered flush failure", closeFailure.getMessage());
     assertEquals(1, closeCalls.get());
     assertFalse(Files.exists(spillDirectory));
     assertFalse(Files.exists(queryDirectory.resolve("device-entry").resolve(queryId)));
     Field locksField = DeviceEntrySpillManager.class.getDeclaredField("queryDirectoryLocks");
     locksField.setAccessible(true);
     assertFalse(((Map<?, ?>) locksField.get(manager)).containsKey(queryId));
-
-    manager.deregisterQuery(queryId);
-
-    assertEquals(2, closeCalls.get());
-    assertFalse(Files.exists(queryDirectory.resolve("device-entry").resolve(queryId)));
+    Field spillersField = DeviceEntrySpillManager.class.getDeclaredField("querySpillers");
+    spillersField.setAccessible(true);
+    assertFalse(((Map<?, ?>) spillersField.get(manager)).containsKey(queryId));
   }
 
   @Test
@@ -383,7 +390,7 @@ public class SegmentDeviceEntrySourceTest {
 
     manager.deregisterQuery(queryId);
 
-    assertEquals(2, closeCalls.get());
+    assertEquals(3, closeCalls.get());
     assertFalse(Files.exists(ownerDirectory.getParent()));
   }
 
