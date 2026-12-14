@@ -66,9 +66,9 @@ public class TsFileTableSchemaRegistrationPerformanceTest {
     Assert.assertTrue(iterations > 0);
     Assert.assertTrue(rounds > 0);
 
-    final String storageGroup = "root.vehicle";
+    final String database = "root.vehicle";
     final String systemDir = TestConstant.OUTPUT_DATA_DIR.concat("info");
-    final String filePath = TestConstant.getTestTsFilePath(storageGroup, 0, 0, 0);
+    final String filePath = TestConstant.getTestTsFilePath(database, 0, 0, 0);
     TsFileProcessor processor = null;
     EnvironmentUtils.envSetUp();
     try {
@@ -77,10 +77,10 @@ public class TsFileTableSchemaRegistrationPerformanceTest {
         Assert.assertTrue(file.getParentFile().mkdirs());
       }
       final DataRegionInfo regionInfo =
-          new DataRegionInfo(new DataRegionTest.DummyDataRegion(systemDir, storageGroup));
+          new DataRegionInfo(new DataRegionTest.DummyDataRegion(systemDir, database));
       processor =
           new TsFileProcessor(
-              storageGroup,
+              database,
               file,
               regionInfo,
               tsFileProcessor -> {},
@@ -89,7 +89,7 @@ public class TsFileTableSchemaRegistrationPerformanceTest {
       final TsFileProcessorInfo processorInfo = new TsFileProcessorInfo(regionInfo);
       processor.setTsFileProcessorInfo(processorInfo);
       regionInfo.initTsFileProcessorInfo(processor);
-      SystemInfo.getInstance().reportStorageGroupStatus(regionInfo, processor);
+      SystemInfo.getInstance().reportDatabaseStatus(regionInfo, processor);
 
       final AtomicLong legacySupplierCalls = new AtomicLong();
       final AtomicLong cachedSupplierCalls = new AtomicLong();

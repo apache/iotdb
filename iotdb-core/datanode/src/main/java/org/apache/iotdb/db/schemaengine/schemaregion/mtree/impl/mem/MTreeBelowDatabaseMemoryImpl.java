@@ -140,9 +140,9 @@ import static org.apache.iotdb.commons.schema.SchemaConstant.NON_TEMPLATE;
  *   <li>Interfaces and Implementation for Template check
  * </ol>
  */
-public class MTreeBelowSGMemoryImpl {
+public class MTreeBelowDatabaseMemoryImpl {
 
-  private static final Logger LOGGER = LoggerFactory.getLogger(MTreeBelowSGMemoryImpl.class);
+  private static final Logger LOGGER = LoggerFactory.getLogger(MTreeBelowDatabaseMemoryImpl.class);
 
   // this implementation is based on memory, thus only MTree write operation must invoke MTreeStore
   private final MemMTreeStore store;
@@ -159,7 +159,7 @@ public class MTreeBelowSGMemoryImpl {
   private final MemSchemaRegionStatistics regionStatistics;
 
   // region MTree initialization, clear and serialization
-  public MTreeBelowSGMemoryImpl(
+  public MTreeBelowDatabaseMemoryImpl(
       final PartialPath databasePath,
       final Function<IMeasurementMNode<IMemMNode>, Map<String, String>> tagGetter,
       final Function<IMeasurementMNode<IMemMNode>, Map<String, String>> attributeGetter,
@@ -174,7 +174,7 @@ public class MTreeBelowSGMemoryImpl {
     this.attributeGetter = attributeGetter;
   }
 
-  private MTreeBelowSGMemoryImpl(
+  private MTreeBelowDatabaseMemoryImpl(
       final PartialPath databasePath,
       final MemMTreeStore store,
       final Function<IMeasurementMNode<IMemMNode>, Map<String, String>> tagGetter,
@@ -251,7 +251,7 @@ public class MTreeBelowSGMemoryImpl {
     return template == null ? 0L : template.getMeasurementNumber();
   }
 
-  public static MTreeBelowSGMemoryImpl loadFromSnapshot(
+  public static MTreeBelowDatabaseMemoryImpl loadFromSnapshot(
       final File snapshotDir,
       final String databaseFullPath,
       final MemSchemaRegionStatistics regionStatistics,
@@ -262,8 +262,8 @@ public class MTreeBelowSGMemoryImpl {
       final Function<IMeasurementMNode<IMemMNode>, Map<String, String>> tagGetter,
       final Function<IMeasurementMNode<IMemMNode>, Map<String, String>> attributeGetter)
       throws IOException, IllegalPathException {
-    final MTreeBelowSGMemoryImpl mtree =
-        new MTreeBelowSGMemoryImpl(
+    final MTreeBelowDatabaseMemoryImpl mtree =
+        new MTreeBelowDatabaseMemoryImpl(
             PartialPath.getQualifiedDatabasePartialPath(databaseFullPath),
             MemMTreeStore.loadFromSnapshot(
                 snapshotDir,
@@ -1215,7 +1215,7 @@ public class MTreeBelowSGMemoryImpl {
             if (!node.isUseTemplate() || node.getSchemaTemplateId() != templateId) {
               return;
             }
-            synchronized (MTreeBelowSGMemoryImpl.this) {
+            synchronized (MTreeBelowDatabaseMemoryImpl.this) {
               applySubtreeMeasurementDelta(node.getAsMNode(), delta);
             }
           }

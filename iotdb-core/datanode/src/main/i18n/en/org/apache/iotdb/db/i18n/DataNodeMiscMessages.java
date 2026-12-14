@@ -1520,7 +1520,7 @@ public final class DataNodeMiscMessages {
   public static final String DATA_PARTITION_TABLE_GENERATION_FAILED_FMT =
       "DataPartitionTable generation failed: %s";
   public static final String BATCH_PROCESS_FAILED_FMT = "Batch process failed:%s";
-  public static final String STORAGE_GROUP_NOT_READY_FMT =
+  public static final String DATABASE_NOT_READY_FMT =
       "the sg %s may not ready now, please wait and retry later";
   public static final String BAD_NODE_URL_FORMAT_FMT =
       "Node url %s has bad format, which should be {IP/DomainName}:{Port}";

@@ -157,7 +157,7 @@ public class CompactionTaskMemCostEstimatorTest extends AbstractCompactionTest {
       }
       NewSizeTieredCompactionSelector selector =
           new NewSizeTieredCompactionSelector(
-              COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext());
+              COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext());
       List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
           selector.selectInnerSpaceTask(seqResources);
       Assert.assertEquals(1, innerSpaceCompactionTasks.size());

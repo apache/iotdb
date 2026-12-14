@@ -194,7 +194,7 @@ class Field(object):
             return self.value.decode("utf-8")
         # BLOB
         elif self.__data_type == 10:
-            return str(hex(int.from_bytes(self.value, byteorder="big")))
+            return "0x" + self.value.hex()
         # TIMESTAMP
         elif self.__data_type == 8:
             return isoformat(

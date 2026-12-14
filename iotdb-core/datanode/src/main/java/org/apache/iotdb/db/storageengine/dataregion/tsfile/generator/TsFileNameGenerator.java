@@ -63,8 +63,8 @@ public class TsFileNameGenerator {
 
   public static String generateNewTsFilePathWithMkdir(
       boolean sequence,
-      String logicalStorageGroup,
-      String virtualStorageGroup,
+      String logicalDatabase,
+      String virtualDatabase,
       long timePartitionId,
       long time,
       long version,
@@ -73,8 +73,8 @@ public class TsFileNameGenerator {
       throws DiskSpaceInsufficientException, IOException {
     return generateNewTsFilePathWithMkdir(
         sequence,
-        logicalStorageGroup,
-        virtualStorageGroup,
+        logicalDatabase,
+        virtualDatabase,
         timePartitionId,
         time,
         version,
@@ -86,8 +86,8 @@ public class TsFileNameGenerator {
 
   public static String generateNewTsFilePathWithMkdir(
       boolean sequence,
-      String logicalStorageGroup,
-      String virtualStorageGroup,
+      String logicalDatabase,
+      String virtualDatabase,
       long timePartitionId,
       long time,
       long version,
@@ -103,9 +103,9 @@ public class TsFileNameGenerator {
             String tsFileDir =
                 baseDir
                     + File.separator
-                    + logicalStorageGroup
+                    + logicalDatabase
                     + File.separator
-                    + virtualStorageGroup
+                    + virtualDatabase
                     + File.separator
                     + timePartitionId;
             File targetDir = fsFactory.getFile(tsFileDir);

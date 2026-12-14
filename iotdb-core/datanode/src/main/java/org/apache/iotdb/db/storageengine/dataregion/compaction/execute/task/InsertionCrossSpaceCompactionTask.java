@@ -59,7 +59,7 @@ public class InsertionCrossSpaceCompactionTask extends AbstractCompactionTask {
       InsertionCrossCompactionTaskResource taskResource,
       long serialId) {
     super(
-        tsFileManager.getStorageGroupName(),
+        tsFileManager.getDatabaseName(),
         tsFileManager.getDataRegionId(),
         timePartition,
         tsFileManager,
@@ -124,7 +124,7 @@ public class InsertionCrossSpaceCompactionTask extends AbstractCompactionTask {
     LOGGER.info(
         StorageEngineMessages
             .STORAGE_LOG_COMPACTION_INSERTIONCROSSSPACECOMPACTION_TASK_STARTS_WITH_A315B8C6,
-        storageGroupName,
+        databaseName,
         dataRegionId,
         unseqFileToInsert,
         selectedSeqFiles,
@@ -141,7 +141,7 @@ public class InsertionCrossSpaceCompactionTask extends AbstractCompactionTask {
       LOGGER.error(
           StorageEngineMessages
               .STORAGE_LOG_INSERTIONCROSSSPACECOMPACTIONTASK_FAILED_TO_GENERATE_TARGET_B03E4C67,
-          storageGroupName,
+          databaseName,
           dataRegionId,
           unseqFileToInsert);
       return false;
@@ -169,13 +169,13 @@ public class InsertionCrossSpaceCompactionTask extends AbstractCompactionTask {
       CompactionUtils.deleteTsFileResourceWithoutLock(unseqFileToInsert);
 
       TableDiskUsageIndex.getInstance()
-          .write(storageGroupName, unseqFileToInsert.getTsFileID(), targetFile.getTsFileID());
+          .write(databaseName, unseqFileToInsert.getTsFileID(), targetFile.getTsFileID());
 
       double costTime = (System.currentTimeMillis() - startTime) / 1000.0d;
       LOGGER.info(
           StorageEngineMessages
               .STORAGE_LOG_COMPACTION_INSERTIONCROSSSPACECOMPACTION_TASK_FINISHES_SUCCESSFULLY_69360DD0,
-          storageGroupName,
+          databaseName,
           dataRegionId,
           targetFile,
           String.format("%.2f", costTime));

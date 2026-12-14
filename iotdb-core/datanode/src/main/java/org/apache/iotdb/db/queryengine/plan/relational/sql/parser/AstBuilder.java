@@ -225,11 +225,13 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCluster;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowClusterId;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowConfigNodes;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowConfiguration;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateContinuousQuery;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateDatabase;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateFunction;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipe;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipePlugin;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTopic;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTrigger;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentDatabase;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentSqlDialect;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentTimestamp;
@@ -924,6 +926,18 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
   public Node visitShowCreateFunctionStatement(
       RelationalSqlParser.ShowCreateFunctionStatementContext ctx) {
     return new ShowCreateFunction(((Identifier) visit(ctx.udfName)).getValue());
+  }
+
+  @Override
+  public Node visitShowCreateTriggerStatement(
+      RelationalSqlParser.ShowCreateTriggerStatementContext ctx) {
+    return new ShowCreateTrigger(((Identifier) visit(ctx.triggerName)).getValue());
+  }
+
+  @Override
+  public Node visitShowCreateContinuousQueryStatement(
+      RelationalSqlParser.ShowCreateContinuousQueryStatementContext ctx) {
+    return new ShowCreateContinuousQuery(((Identifier) visit(ctx.cqId)).getValue());
   }
 
   @Override

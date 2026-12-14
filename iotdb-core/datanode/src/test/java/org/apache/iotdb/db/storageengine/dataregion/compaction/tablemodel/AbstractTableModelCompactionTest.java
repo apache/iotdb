@@ -34,42 +34,42 @@ import java.io.File;
 public abstract class AbstractTableModelCompactionTest extends AbstractCompactionTest {
 
   /** A table model database name, which must not start with "root.". */
-  public static final String TABLE_MODEL_TEST_SG = "testsg";
+  public static final String TABLE_MODEL_TEST_DB = "testsg";
 
-  public static final File TABLE_MODEL_SEQ_STORAGE_GROUP_DIR =
+  public static final File TABLE_MODEL_SEQ_DATABASE_DIR =
       new File(
           TestConstant.BASE_OUTPUT_PATH
               + "data"
               + File.separator
               + "sequence"
               + File.separator
-              + TABLE_MODEL_TEST_SG);
-  public static final File TABLE_MODEL_UNSEQ_STORAGE_GROUP_DIR =
+              + TABLE_MODEL_TEST_DB);
+  public static final File TABLE_MODEL_UNSEQ_DATABASE_DIR =
       new File(
           TestConstant.BASE_OUTPUT_PATH
               + "data"
               + File.separator
               + "unsequence"
               + File.separator
-              + TABLE_MODEL_TEST_SG);
+              + TABLE_MODEL_TEST_DB);
   public static final File TABLE_MODEL_SEQ_DIRS =
-      new File(TABLE_MODEL_SEQ_STORAGE_GROUP_DIR, "0" + File.separator + "0");
+      new File(TABLE_MODEL_SEQ_DATABASE_DIR, "0" + File.separator + "0");
   public static final File TABLE_MODEL_UNSEQ_DIRS =
-      new File(TABLE_MODEL_UNSEQ_STORAGE_GROUP_DIR, "0" + File.separator + "0");
+      new File(TABLE_MODEL_UNSEQ_DATABASE_DIR, "0" + File.separator + "0");
 
   @Override
   protected String getTestStorageGroup() {
-    return TABLE_MODEL_TEST_SG;
+    return TABLE_MODEL_TEST_DB;
   }
 
   @Override
   protected File getSeqStorageGroupDir() {
-    return TABLE_MODEL_SEQ_STORAGE_GROUP_DIR;
+    return TABLE_MODEL_SEQ_DATABASE_DIR;
   }
 
   @Override
   protected File getUnseqStorageGroupDir() {
-    return TABLE_MODEL_UNSEQ_STORAGE_GROUP_DIR;
+    return TABLE_MODEL_UNSEQ_DATABASE_DIR;
   }
 
   @Override

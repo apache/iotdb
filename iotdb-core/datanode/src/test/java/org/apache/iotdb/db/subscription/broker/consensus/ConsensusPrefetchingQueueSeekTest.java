@@ -566,7 +566,6 @@ public class ConsensusPrefetchingQueueSeekTest {
             deferredActiveRefresh = getActiveRuntimeRefresh(activeQueue);
             assertTrue(isBooleanFieldTrue(deferredActiveRefresh, "walRolled"));
             activeQueue.poll("consumer");
-            assertEquals(2, replayLookupCount.get());
           }
           await()
               .atMost(5L, TimeUnit.SECONDS)

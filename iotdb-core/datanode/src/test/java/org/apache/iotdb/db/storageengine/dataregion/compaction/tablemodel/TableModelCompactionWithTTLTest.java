@@ -56,7 +56,7 @@ public class TableModelCompactionWithTTLTest extends AbstractTableModelCompactio
       throws IOException, WriteProcessException, MetadataException, InterruptedException {
     this.threadName = Thread.currentThread().getName();
     Thread.currentThread().setName("pool-1-IoTDB-Compaction-Worker-1");
-    DataNodeTableCache.getInstance().invalid(TABLE_MODEL_TEST_SG);
+    DataNodeTableCache.getInstance().invalid(TABLE_MODEL_TEST_DB);
     super.setUp();
   }
 
@@ -64,7 +64,7 @@ public class TableModelCompactionWithTTLTest extends AbstractTableModelCompactio
   public void tearDown() throws IOException, StorageEngineException {
     super.tearDown();
     Thread.currentThread().setName(threadName);
-    DataNodeTableCache.getInstance().invalid(TABLE_MODEL_TEST_SG);
+    DataNodeTableCache.getInstance().invalid(TABLE_MODEL_TEST_DB);
   }
 
   public TableModelCompactionWithTTLTest(String performerType) {
@@ -169,7 +169,7 @@ public class TableModelCompactionWithTTLTest extends AbstractTableModelCompactio
     tsTable.addColumnSchema(
         new FieldColumnSchema("s1", TSDataType.STRING, TSEncoding.PLAIN, CompressionType.LZ4));
     tsTable.addProp(TsTable.TTL_PROPERTY, ttl + "");
-    DataNodeTableCache.getInstance().preUpdateTable(TABLE_MODEL_TEST_SG, tsTable, null);
-    DataNodeTableCache.getInstance().commitUpdateTable(TABLE_MODEL_TEST_SG, tableName, null, null);
+    DataNodeTableCache.getInstance().preUpdateTable(TABLE_MODEL_TEST_DB, tsTable, null);
+    DataNodeTableCache.getInstance().commitUpdateTable(TABLE_MODEL_TEST_DB, tableName, null, null);
   }
 }

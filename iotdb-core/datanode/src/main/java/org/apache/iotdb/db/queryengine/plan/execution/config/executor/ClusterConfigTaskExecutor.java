@@ -265,6 +265,7 @@ import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.relational
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.relational.ShowDBTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.relational.ShowTablesDetailsTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.relational.ShowTablesTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.template.ShowCreateSchemaTemplateTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.template.ShowNodesInSchemaTemplateTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.template.ShowPathSetTemplateTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.template.ShowSchemaTemplateTask;
@@ -334,6 +335,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.CreateSc
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.DeactivateTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.DropSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.SetSchemaTemplateStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowCreateSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowNodesInSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowPathSetTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowSchemaTemplateStatement;
@@ -2179,6 +2181,27 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       }
       // build TSBlock
       ShowSchemaTemplateTask.buildTSBlock(templateList, future);
+    } catch (final Exception e) {
+      future.setException(e);
+    }
+    return future;
+  }
+
+  @Override
+  public SettableFuture<ConfigTaskResult> showCreateSchemaTemplate(
+      final ShowCreateSchemaTemplateStatement showCreateSchemaTemplateStatement) {
+    final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
+    final String templateName = showCreateSchemaTemplateStatement.getTemplateName();
+    try {
+      Template template = ClusterTemplateManager.getInstance().getTemplate(templateName);
+      if (!showCreateSchemaTemplateStatement.isCanSeeAll()
+          && ClusterTemplateManager.getInstance()
+              .getPathsSetTemplate(
+                  templateName, showCreateSchemaTemplateStatement.getAuthorityScope())
+              .isEmpty()) {
+        template = null;
+      }
+      ShowCreateSchemaTemplateTask.buildTsBlock(template, future);
     } catch (final Exception e) {
       future.setException(e);
     }

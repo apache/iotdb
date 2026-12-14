@@ -23,6 +23,29 @@ from iotdb.utils.IoTDBConstants import TSDataType
 
 
 @pytest.mark.parametrize(
+    "data, expected",
+    [
+        (b"\x12", "0x12"),
+        (b"\x00\x12", "0x0012"),
+        (b"\x00\x00\x12", "0x000012"),
+        (b"\x01\x02\x03\x04", "0x01020304"),
+        (b"\x00", "0x00"),
+        (b"\x00\x00", "0x0000"),
+        (b"", "0x"),
+        (b"\xab\xcd\x00", "0xabcd00"),
+    ],
+)
+def test_blob_string_preserves_all_bytes(data, expected):
+    field = Field(TSDataType.BLOB, data)
+
+    formatted = field.get_string_value()
+    assert formatted == expected
+    assert str(field) == expected
+    assert field.get_binary_value() == data
+    assert bytes.fromhex(formatted[2:]) == data
+
+
+@pytest.mark.parametrize(
     "precision, value",
     [
         ("ms", 1700000000123),

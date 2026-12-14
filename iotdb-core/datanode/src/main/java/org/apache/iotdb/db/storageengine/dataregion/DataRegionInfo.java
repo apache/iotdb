@@ -36,7 +36,7 @@ public class DataRegionInfo {
   private final WriteMemoryManager writeMemoryManager;
 
   /** The threshold of reporting it's size to SystemInfo */
-  private final long storageGroupSizeReportThreshold =
+  private final long databaseSizeReportThreshold =
       (long)
           (IoTDBDescriptor.getInstance().getConfig().getWriteMemoryVariationReportProportion()
               * IoTDBDescriptor.getInstance()
@@ -86,7 +86,7 @@ public class DataRegionInfo {
 
   public boolean needToReportToSystem() {
     boolean needToReport =
-        getMemCost() - lastReportedSize.get() > storageGroupSizeReportThreshold
+        getMemCost() - lastReportedSize.get() > databaseSizeReportThreshold
             || needToReportToSystem.get();
     // report once and then reset flag to false
     if (needToReportToSystem.get()) {
@@ -111,6 +111,6 @@ public class DataRegionInfo {
    */
   public void closeTsFileProcessorAndReportToSystem(TsFileProcessor tsFileProcessor) {
     reportedTsps.remove(tsFileProcessor);
-    SystemInfo.getInstance().resetStorageGroupStatus(this);
+    SystemInfo.getInstance().resetDatabaseStatus(this);
   }
 }
