@@ -28,6 +28,7 @@ import org.apache.tsfile.utils.Binary;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -35,7 +36,7 @@ import java.util.Set;
 /** Evaluates string tuple IN when the predicate cannot be resolved by device lookup. */
 public class RowInColumnTransformer extends MultiColumnTransformer {
   private final Set<List<Binary>> keys = new HashSet<>();
-  private final List<List<Binary>> nullableKeys = new ArrayList<>();
+  private final Set<List<Binary>> nullableKeys = new LinkedHashSet<>();
 
   public RowInColumnTransformer(List<ColumnTransformer> inputs, List<List<Binary>> tuples) {
     super(BooleanType.BOOLEAN, inputs);
