@@ -119,7 +119,6 @@ import org.apache.iotdb.db.queryengine.plan.statement.pipe.PipeEnrichedStatement
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.db.storageengine.load.active.ActiveLoadPathHelper;
-import org.apache.iotdb.db.storageengine.load.active.ActiveLoadTsFileLoader;
 import org.apache.iotdb.db.storageengine.load.converter.PipeTsFileConversionTaskManager;
 import org.apache.iotdb.db.storageengine.load.util.LoadUtil;
 import org.apache.iotdb.db.tools.schema.SRStatementGenerator;
@@ -143,7 +142,6 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
@@ -977,9 +975,7 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
   @Override
   protected boolean onFileStructureLoadFailure(
       final List<String> fileAbsolutePaths, final TSStatus status) {
-    synchronized (ActiveLoadTsFileLoader.class) {
-      return archiveStructureCorruptedFiles(fileAbsolutePaths, status);
-    }
+    return archiveStructureCorruptedFiles(fileAbsolutePaths, status);
   }
 
   private boolean archiveStructureCorruptedFiles(
@@ -1018,15 +1014,12 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
             stagingDirectory.toPath().resolve(tsFile.getName() + ".load-failure"),
             status.getMessage(),
             StandardCharsets.UTF_8);
-        try {
-          Files.move(
-              stagingDirectory.toPath(), targetDirectory.toPath(), StandardCopyOption.ATOMIC_MOVE);
-        } catch (final AtomicMoveNotSupportedException e) {
-          Files.move(stagingDirectory.toPath(), targetDirectory.toPath());
-        }
+        final boolean sizeEnforcementSucceeded =
+            StorageEngine.getInstance()
+                .publishActiveLoadFailureDirectoryGroup(
+                    stagingDirectory, failDirectory, targetDirectory);
         stagingDirectory = null;
-        if (!StorageEngine.getInstance()
-            .enforceActiveLoadFailureDirectoryMaxSize(failDirectory, targetDirectory)) {
+        if (!sizeEnforcementSucceeded) {
           LOGGER.warn(
               DataNodePipeMessages
                   .LOG_FAILED_TO_ENFORCE_MAXIMUM_SIZE_FOR_ACTIVE_LOAD_FAILURE_DIRECTORY_ARG_D2F9631D,
