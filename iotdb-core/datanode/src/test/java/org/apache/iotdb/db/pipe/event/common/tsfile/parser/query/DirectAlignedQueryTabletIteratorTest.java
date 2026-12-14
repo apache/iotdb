@@ -21,12 +21,17 @@ package org.apache.iotdb.db.pipe.event.common.tsfile.parser.query;
 
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.PrefixTreePattern;
+import org.apache.iotdb.db.exception.load.LoadRuntimeOutOfMemoryException;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
+import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils.TabletStringInternPool;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.StringArrayDeviceID;
+import org.apache.tsfile.read.TsFileSequenceReader;
+import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.write.TsFileWriter;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
@@ -39,9 +44,17 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 public class DirectAlignedQueryTabletIteratorTest {
 
@@ -60,6 +73,7 @@ public class DirectAlignedQueryTabletIteratorTest {
     writeAlignedFile(file);
 
     final List<TabularRow> rows = read(file, true);
+    assertRowsEqual(read(file, false), rows);
     Assert.assertEquals(80, rows.size());
     for (final TabularRow row : rows) {
       Assert.assertEquals(row.time, row.s0);
@@ -69,7 +83,7 @@ public class DirectAlignedQueryTabletIteratorTest {
 
   private static List<TabularRow> read(final File file, final boolean direct) throws Exception {
     final Map<IDeviceID, Boolean> aligned = new LinkedHashMap<>();
-    aligned.put(DEVICE, direct);
+    aligned.put(DEVICE, true);
     final Map<IDeviceID, List<String>> measurements = new LinkedHashMap<>();
     measurements.put(DEVICE, Arrays.asList("s0", "s2"));
     final List<TabularRow> rows = new ArrayList<>();
@@ -87,7 +101,7 @@ public class DirectAlignedQueryTabletIteratorTest {
             false,
             aligned,
             measurements,
-            false)) {
+            direct)) {
       for (final TabletInsertionEvent event : parser.toTabletInsertionEvents()) {
         final Tablet tablet = ((PipeRawTabletInsertionEvent) event).convertToTablet();
         for (int row = 0; row < tablet.getRowSize(); ++row) {
@@ -96,9 +110,7 @@ public class DirectAlignedQueryTabletIteratorTest {
           result.time = time;
           result.s0 = ((long[]) tablet.getValues()[0])[row];
           result.s2 =
-              tablet.isNull(row, 1)
-                  ? null
-                  : ((org.apache.tsfile.utils.Binary[]) tablet.getValues()[1])[row].toString();
+              tablet.isNull(row, 1) ? null : ((Binary[]) tablet.getValues()[1])[row].toString();
           rows.add(result);
         }
       }
@@ -179,7 +191,7 @@ public class DirectAlignedQueryTabletIteratorTest {
             false,
             aligned,
             measurements,
-            false)) {
+            true)) {
       for (final TabletInsertionEvent event : parser.toTabletInsertionEvents()) {
         final Tablet tablet = ((PipeRawTabletInsertionEvent) event).convertToTablet();
         Assert.assertEquals(1, tablet.getSchemas().size());
@@ -220,6 +232,109 @@ public class DirectAlignedQueryTabletIteratorTest {
       writer.writeTree(s1);
       writer.writeTree(s2);
     }
+  }
+
+  @Test
+  public void testDirectReaderBudgets() throws Exception {
+    for (final boolean aligned : new boolean[] {true, false}) {
+      final File file = new File(Files.createTempDirectory("query-memory").toFile(), "data.tsfile");
+      if (aligned) {
+        writeAlignedFile(file);
+      } else {
+        writeNonalignedFile(file);
+      }
+      final TsFileInsertionEventParserMemoryBlock metadata = trackingBlock();
+      final TsFileInsertionEventParserMemoryBlock chunk = trackingBlock(true);
+      final TsFileInsertionEventParserMemoryBlock page = trackingBlock(true);
+      final TsFileInsertionEventParserMemoryBlock tablet = trackingBlock();
+      final Map<String, TSDataType> types =
+          Collections.singletonMap(DEVICE + ".s0", TSDataType.INT64);
+      final List<String> fields = Collections.singletonList("s0");
+      try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getPath())) {
+        final Iterator<Tablet> iterator =
+            aligned
+                ? new DirectAlignedQueryTabletIterator(
+                    reader,
+                    types,
+                    DEVICE,
+                    fields,
+                    10,
+                    50,
+                    metadata,
+                    chunk,
+                    page,
+                    tablet,
+                    null,
+                    new TabletStringInternPool())
+                : new DirectNonalignedQueryTabletIterator(
+                    reader,
+                    types,
+                    DEVICE,
+                    fields,
+                    10,
+                    50,
+                    metadata,
+                    chunk,
+                    page,
+                    tablet,
+                    null,
+                    new TabletStringInternPool());
+        try (final AutoCloseable resource = (AutoCloseable) iterator) {
+          Assert.assertTrue(metadata.getMemoryUsageInBytes() > 0);
+          // Reject the header reservation first, then the decoded page on the second attempt.
+          assertMemoryPressure(iterator);
+          Assert.assertEquals(0, chunk.getMemoryUsageInBytes());
+          Assert.assertEquals(0, page.getMemoryUsageInBytes());
+          assertMemoryPressure(iterator);
+          Assert.assertTrue(chunk.getMemoryUsageInBytes() > 0);
+          Assert.assertEquals(0, page.getMemoryUsageInBytes());
+          Assert.assertTrue(iterator.hasNext());
+          final Tablet result = iterator.next();
+          Assert.assertEquals(10, result.getTimestamp(0));
+          Assert.assertTrue(tablet.getMemoryUsageInBytes() > 0);
+          tablet.forceResize(0);
+          Assert.assertTrue(metadata.getMemoryUsageInBytes() > 0);
+          Assert.assertTrue(chunk.getMemoryUsageInBytes() > 0);
+          Assert.assertTrue(page.getMemoryUsageInBytes() > 0);
+        }
+        Assert.assertEquals(0, metadata.getMemoryUsageInBytes());
+        Assert.assertEquals(0, chunk.getMemoryUsageInBytes());
+        Assert.assertEquals(0, page.getMemoryUsageInBytes());
+      }
+    }
+  }
+
+  private static void assertMemoryPressure(final Iterator<Tablet> iterator) {
+    try {
+      iterator.hasNext();
+      Assert.fail();
+    } catch (final LoadRuntimeOutOfMemoryException expected) {
+      // The next hasNext() must retry the same reservation, not consume the data.
+    }
+  }
+
+  private static TsFileInsertionEventParserMemoryBlock trackingBlock() {
+    return trackingBlock(false);
+  }
+
+  private static TsFileInsertionEventParserMemoryBlock trackingBlock(final boolean failOnce) {
+    final AtomicBoolean reject = new AtomicBoolean(failOnce);
+    final AtomicLong usage = new AtomicLong();
+    final TsFileInsertionEventParserMemoryBlock block =
+        mock(TsFileInsertionEventParserMemoryBlock.class);
+    when(block.getMemoryUsageInBytes()).thenAnswer(call -> usage.get());
+    doAnswer(
+            call -> {
+              final long bytes = call.getArgument(0);
+              if (bytes > 0 && reject.getAndSet(false)) {
+                throw mock(LoadRuntimeOutOfMemoryException.class);
+              }
+              usage.set(bytes);
+              return null;
+            })
+        .when(block)
+        .forceResize(anyLong());
+    return block;
   }
 
   private static final class TabularRow {

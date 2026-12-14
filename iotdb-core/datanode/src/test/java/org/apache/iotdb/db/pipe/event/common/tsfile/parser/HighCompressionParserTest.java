@@ -32,6 +32,7 @@ import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.TableSchema;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
+import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.write.TsFileWriter;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
@@ -145,8 +146,7 @@ public class HighCompressionParserTest {
         break;
       case TEXT:
         Assert.assertEquals(
-            expectedText(time),
-            ((org.apache.tsfile.utils.Binary[]) tablet.getValues()[column])[row].toString());
+            expectedText(time), ((Binary[]) tablet.getValues()[column])[row].toString());
         break;
       case INT32:
         Assert.assertEquals(expectedInt(time), ((int[]) tablet.getValues()[column])[row]);
@@ -161,9 +161,7 @@ public class HighCompressionParserTest {
     for (int row = 0; row < tablet.getRowSize(); ++row) {
       final long time = tablet.getTimestamp(row);
       Assert.assertEquals(
-          "d0",
-          ((org.apache.tsfile.utils.Binary[]) tablet.getValues()[columnIndex(tablet, "tag0")])
-              [row].toString());
+          "d0", ((Binary[]) tablet.getValues()[columnIndex(tablet, "tag0")])[row].toString());
       Assert.assertEquals(
           expectedLong(time), ((long[]) tablet.getValues()[columnIndex(tablet, "s0")])[row]);
       Assert.assertEquals(
@@ -172,8 +170,7 @@ public class HighCompressionParserTest {
           0.0d);
       Assert.assertEquals(
           expectedText(time),
-          ((org.apache.tsfile.utils.Binary[]) tablet.getValues()[columnIndex(tablet, "s2")])
-              [row].toString());
+          ((Binary[]) tablet.getValues()[columnIndex(tablet, "s2")])[row].toString());
       Assert.assertEquals(
           expectedInt(time), ((int[]) tablet.getValues()[columnIndex(tablet, "s3")])[row]);
     }

@@ -856,35 +856,13 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
   private void moveToNextChunkReader()
       throws IOException, IllegalStateException, IllegalPathException {
-    if (scanEndOffset != Long.MAX_VALUE
-        && tsFileSequenceReader.position() >= scanEndOffset
-        && cachedAlignedValueChunk == null
-        && pendingAlignedChunkGroups.isEmpty()) {
-      releaseReader();
-      reader = null;
-      return;
-    }
     releaseReader();
     ChunkHeader chunkHeader;
     currentMeasurements.clear();
     modsInfos.clear();
 
-    if (lastMarker == MetaMarker.SEPARATOR) {
-      if (!useNextPendingAlignedChunk(lastMarker)) {
-        clearCachedAlignedChunkData();
-        reader = null;
-      }
-      return;
-    }
-
     byte marker;
-    while ((marker =
-            lastMarker != Byte.MIN_VALUE
-                ? lastMarker
-                : Objects.nonNull(cachedAlignedValueChunk)
-                    ? toValueChunkMarker(cachedAlignedValueChunk.chunk.getHeader())
-                    : tsFileSequenceReader.readMarker())
-        != MetaMarker.SEPARATOR) {
+    while ((marker = nextScanMarker()) != MetaMarker.SEPARATOR) {
       lastMarker = Byte.MIN_VALUE;
       switch (marker) {
         case MetaMarker.CHUNK_HEADER:
@@ -1049,6 +1027,21 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
       clearCachedAlignedChunkData();
       reader = null;
     }
+  }
+
+  private byte nextScanMarker() throws IOException {
+    // Replay input already consumed inside the range before checking the physical cursor.
+    if (lastMarker != Byte.MIN_VALUE) {
+      return lastMarker;
+    }
+    if (cachedAlignedValueChunk != null) {
+      return toValueChunkMarker(cachedAlignedValueChunk.chunk.getHeader());
+    }
+    // Treat the exclusive end as EOF so pending aligned groups drain without reading past it.
+    if (scanEndOffset != Long.MAX_VALUE && tsFileSequenceReader.position() >= scanEndOffset) {
+      return MetaMarker.SEPARATOR;
+    }
+    return tsFileSequenceReader.readMarker();
   }
 
   private long getPageDataMemoryLimitInBytes() {

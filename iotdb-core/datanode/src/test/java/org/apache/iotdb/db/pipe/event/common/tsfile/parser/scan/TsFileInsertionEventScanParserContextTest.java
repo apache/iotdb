@@ -20,6 +20,8 @@
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.scan;
 
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
+import org.apache.iotdb.commons.pipe.datastructure.pattern.PrefixTreePattern;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryManager;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.TabletPageReader;
 import org.apache.iotdb.db.utils.TestFileEncryptionParameterProvider;
 
@@ -34,6 +36,7 @@ import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.common.Chunk;
 import org.apache.tsfile.write.chunk.AlignedChunkWriterImpl;
 import org.apache.tsfile.write.record.Tablet;
+import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.apache.tsfile.write.writer.TsFileIOWriter;
 import org.junit.After;
@@ -80,6 +83,93 @@ public class TsFileInsertionEventScanParserContextTest {
     } finally {
       TestFileEncryptionParameterProvider.disable();
     }
+  }
+
+  @Test
+  public void testScanEndAfterFilteredGroup() throws Exception {
+    File file = new File(folder.getRoot(), "groups.tsfile");
+    IDeviceID second = IDeviceID.Factory.DEFAULT_FACTORY.create("root.context.d2");
+    long boundary;
+    try (EncryptParameter parameter = TestFileEncryptionParameterProvider.newParameter();
+        TsFileIOWriter writer = new TsFileIOWriter(file, parameter)) {
+      writeGroup(writer, DEVICE, Collections.singletonList(SCHEMA));
+      boundary = writer.getPos();
+      writeGroup(writer, second, Collections.singletonList(SCHEMA));
+      writer.endFile();
+    }
+    try (TsFileInsertionEventScanParser parser = scan(file, second.toString(), -1L, boundary)) {
+      assertFalse(parser.toTabletWithIsAligneds().iterator().hasNext());
+    }
+    try (TsFileInsertionEventScanParser parser =
+        scan(file, second.toString(), boundary, Long.MAX_VALUE)) {
+      var tablets = parser.toTabletWithIsAligneds().iterator();
+      Tablet tablet = tablets.next().getLeft();
+      assertEquals(second.toString(), tablet.getDeviceId());
+      assertEquals(1, tablet.getRowSize());
+      assertFalse(tablets.hasNext());
+    }
+  }
+
+  @Test
+  public void testScanEndFlushesOnlyPendingAlignedValues() throws Exception {
+    File file = new File(folder.getRoot(), "values.tsfile");
+    try (EncryptParameter parameter = TestFileEncryptionParameterProvider.newParameter();
+        TsFileIOWriter writer = new TsFileIOWriter(file, parameter)) {
+      writeGroup(
+          writer, DEVICE, Arrays.asList(SCHEMA, new MeasurementSchema("s2", TSDataType.INT64)));
+      writer.endFile();
+    }
+    long boundary;
+    try (TsFileSequenceReader reader = new TsFileSequenceReader(file.getPath())) {
+      boundary =
+          reader
+              .getAlignedChunkMetadata(DEVICE, false)
+              .get(0)
+              .getValueChunkMetadataList()
+              .get(1)
+              .getOffsetOfChunkHeader();
+    }
+    try (TsFileInsertionEventScanParser parser = scan(file, "root", -1L, boundary)) {
+      var tablets = parser.toTabletWithIsAligneds().iterator();
+      Tablet tablet = tablets.next().getLeft();
+      assertEquals(1, tablet.getSchemas().size());
+      assertEquals("s1", tablet.getSchemas().get(0).getMeasurementName());
+      assertEquals(1, tablet.getRowSize());
+      assertEquals(10L, ((long[]) tablet.getValues()[0])[0]);
+      assertFalse(tablets.hasNext());
+    }
+  }
+
+  private static void writeGroup(
+      TsFileIOWriter writer, IDeviceID device, List<IMeasurementSchema> schemas) throws Exception {
+    writer.startChunkGroup(device);
+    AlignedChunkWriterImpl chunk =
+        new AlignedChunkWriterImpl(schemas, writer.getEncryptParameter());
+    chunk.getTimeChunkWriter().write(1L);
+    for (int i = 0; i < schemas.size(); i++) {
+      chunk.getValueChunkWriterByIndex(i).write(1L, 10L + i, false);
+    }
+    chunk.writeToFileWriter(writer);
+    writer.endChunkGroup();
+  }
+
+  private static TsFileInsertionEventScanParser scan(File file, String prefix, long start, long end)
+      throws Exception {
+    return new TsFileInsertionEventScanParser(
+        null,
+        0L,
+        file,
+        new PrefixTreePattern(prefix),
+        Long.MIN_VALUE,
+        Long.MAX_VALUE,
+        start,
+        end,
+        null,
+        null,
+        false,
+        null,
+        false,
+        TsFileInsertionEventParserMemoryManager.pipe());
   }
 
   @Test

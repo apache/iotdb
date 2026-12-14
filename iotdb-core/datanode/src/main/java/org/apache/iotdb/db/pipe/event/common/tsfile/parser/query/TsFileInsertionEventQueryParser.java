@@ -94,6 +94,20 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
   private TsFileInsertionEventScanParser scanParser;
   private Iterator<Map.Entry<IDeviceID, List<String>>> deviceMeasurementsMapIterator;
   private AutoCloseable activeDirectIterator;
+  private TsFileInsertionEventParserMemoryBlock directMetadata;
+  private TsFileInsertionEventParserMemoryBlock directChunk;
+  private TsFileInsertionEventParserMemoryBlock directPage;
+
+  @Override
+  protected TsFileInsertionEventParserMemoryBlock getChunkMemoryBlock() {
+    return directChunk;
+  }
+
+  @Override
+  protected TsFileInsertionEventParserMemoryBlock getPageMemoryBlock() {
+    return directPage;
+  }
+
   private final TabletStringInternPool tabletStringInternPool = new TabletStringInternPool();
   private RuntimeException deferredException;
   private long scanStartOffset = -1L;
@@ -234,6 +248,11 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
     this.isWithMod = isWithMod;
 
     try {
+      if (isWithMod) {
+        directMetadata = allocateGenericMemory("QueryParser#metadata", 0);
+        directChunk = allocateTabletMemory("QueryParser#chunk", 0);
+        directPage = allocateTabletMemory("QueryParser#page", 0);
+      }
       currentModifications =
           isWithMod
               ? ModsOperationUtil.loadModificationsFromTsFile(tsFile)
@@ -696,6 +715,9 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                                 entry.getValue(),
                                 startTime,
                                 endTime,
+                                directMetadata,
+                                directChunk,
+                                directPage,
                                 allocatedMemoryBlockForTablet,
                                 currentModifications,
                                 tabletStringInternPool);
@@ -709,6 +731,9 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                                 entry.getValue(),
                                 startTime,
                                 endTime,
+                                directMetadata,
+                                directChunk,
+                                directPage,
                                 allocatedMemoryBlockForTablet,
                                 currentModifications,
                                 tabletStringInternPool);
@@ -908,11 +933,21 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
     } catch (final Exception e) {
       LOGGER.warn(DataNodePipeMessages.FAILED_TO_CLOSE_TSFILEREADER, e);
     }
-    super.close();
-    releaseMetadataPhaseResources();
-
-    if (allocatedMemoryBlock != null) {
-      allocatedMemoryBlock.close();
+    if (directPage != null) {
+      directPage.close();
+      directPage = null;
     }
+    if (directChunk != null) {
+      directChunk.close();
+      directChunk = null;
+    }
+    if (directMetadata != null) {
+      directMetadata.close();
+      directMetadata = null;
+    }
+    super.close();
+    tsFileSequenceReader = null;
+    allocatedMemoryBlockForModifications = null;
+    releaseMetadataPhaseResources();
   }
 }

@@ -20,7 +20,6 @@
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.query;
 
 import org.apache.iotdb.commons.path.PatternTreeMap;
-import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils.TabletStringInternPool;
@@ -64,9 +63,6 @@ import java.util.stream.Collectors;
  */
 final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, AutoCloseable {
 
-  private static final int MAX_TABLET_ROWS =
-      Math.max(1, PipeConfig.getInstance().getPipeDataStructureTabletRowSize());
-
   private final IDeviceID deviceId;
   private final String deviceIdString;
   private final List<String> measurements;
@@ -74,6 +70,9 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
   private final List<TSDataType> dataTypes;
   private final long startTime;
   private final long endTime;
+  private final TsFileInsertionEventParserMemoryBlock metadataBlock;
+  private final TsFileInsertionEventParserMemoryBlock chunkBlock;
+  private final TsFileInsertionEventParserMemoryBlock pageBlock;
   private final TsFileInsertionEventParserMemoryBlock allocatedBlockForTablet;
   private final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modificationMap;
   private final TsFileSequenceReader fileReader;
@@ -83,7 +82,6 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
   private SeriesChunkDirectTabletReader currentReader;
   private IMeasurementSchema currentSchema;
   private TSDataType currentDataType;
-  private boolean initialized;
   private boolean closed;
 
   DirectNonalignedQueryTabletIterator(
@@ -93,6 +91,9 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
       final List<String> measurements,
       final long startTime,
       final long endTime,
+      final TsFileInsertionEventParserMemoryBlock metadataBlock,
+      final TsFileInsertionEventParserMemoryBlock chunkBlock,
+      final TsFileInsertionEventParserMemoryBlock pageBlock,
       final TsFileInsertionEventParserMemoryBlock allocatedBlockForTablet,
       final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
       final TabletStringInternPool tabletStringInternPool)
@@ -114,9 +115,13 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
     }
     this.startTime = startTime;
     this.endTime = endTime;
+    this.metadataBlock = metadataBlock;
+    this.chunkBlock = chunkBlock;
+    this.pageBlock = pageBlock;
     this.allocatedBlockForTablet = Objects.requireNonNull(allocatedBlockForTablet);
     this.modificationMap = modifications;
     this.fileReader = reader;
+    initialize();
   }
 
   @Override
@@ -125,22 +130,29 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
       return false;
     }
     try {
-      initialize();
       while (true) {
         if (currentReader != null) {
-          if (currentReader.hasCurrentRow()) {
+          // Retry a failed reservation on the already decoded page before advancing the cursor.
+          if (currentReader.hasCurrentRow()
+              || (currentReader.hasNextPage() && currentReader.loadNextPage())) {
+            final long bytes = currentReader.currentPageRamBytes();
+            if (pageBlock.getMemoryUsageInBytes() != bytes) {
+              pageBlock.forceResize(bytes);
+            }
             return true;
-          }
-          if (currentReader.hasNextPage() && currentReader.loadNextPage()) {
-            continue;
           }
           closeCurrentReader();
         }
         if (!openNextChunk()) {
-          closed = true;
+          close();
           return false;
         }
       }
+    } catch (final RuntimeException | Error failure) {
+      if (!LoadTsFileDataTypeConverter.isMemoryPressureException(failure)) {
+        close();
+      }
+      throw failure;
     } catch (final IOException e) {
       close();
       throw new PipeException(DataNodePipeMessages.FAILED_TO_CHECK_NEXT, e);
@@ -182,10 +194,7 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
   }
 
   private void initialize() throws IOException {
-    if (initialized) {
-      return;
-    }
-    initialized = true;
+    long metadataBytes = 0;
     final boolean hasMods = modificationMap != null && !modificationMap.isEmpty();
     // Walk the device metadata once and pick the selected measurements out of it, instead of
     // issuing one metadata query per measurement.
@@ -204,6 +213,7 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
         if (chunkMetadata != null
             && chunkMetadata.getEndTime() >= startTime
             && chunkMetadata.getStartTime() <= endTime) {
+          metadataBytes += chunkMetadata.getRetainedSizeInBytes();
           entries.add(
               new ChunkEntry(
                   measurement,
@@ -216,6 +226,7 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
       }
     }
     entries.sort(Comparator.comparingLong(entry -> entry.metadata.getOffsetOfChunkHeader()));
+    metadataBlock.forceResize(metadataBytes);
   }
 
   private boolean openNextChunk() throws IOException {
@@ -225,19 +236,22 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
     final ChunkEntry entry = entries.get(entryIndex);
     currentSchema = entry.schema;
     currentDataType = entry.dataType;
-    final Chunk chunk = fileReader.readMemChunk(entry.metadata);
+    Chunk chunk = null;
     try {
-      final long chunkBytes = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk);
-      if (allocatedBlockForTablet.getMemoryUsageInBytes() < chunkBytes) {
-        allocatedBlockForTablet.forceResize(chunkBytes);
-      }
+      chunkBlock.forceResize(
+          fileReader.readChunkHeader(entry.metadata.getOffsetOfChunkHeader()).getDataSize());
+      chunk = fileReader.readMemChunk(entry.metadata);
+      chunkBlock.forceResize(PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk));
       currentReader =
           new SeriesChunkDirectTabletReader(
               chunk, entry.dataType, startTime, endTime, entry.hasMods, entry.modsInfo, false);
       ++entryIndex;
       return true;
-    } catch (final RuntimeException | Error failure) {
-      chunk.close();
+    } catch (final IOException | RuntimeException | Error failure) {
+      if (chunk != null) {
+        chunk.close();
+      }
+      chunkBlock.forceResize(0);
       throw failure;
     }
   }
@@ -246,13 +260,20 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
     if (currentReader != null) {
       currentReader.close();
       currentReader = null;
+      pageBlock.forceResize(0);
+      chunkBlock.forceResize(0);
     }
   }
 
   @Override
   public void close() {
+    if (closed) {
+      return;
+    }
     closed = true;
     closeCurrentReader();
+    entries.clear();
+    metadataBlock.forceResize(0);
   }
 
   private static final class ChunkEntry {
