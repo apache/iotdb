@@ -20,12 +20,18 @@
 package org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher;
 
 import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.FilterNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.BetweenPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InListExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InPredicate;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IsNotNullPredicate;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IsNullPredicate;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LikePredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Row;
@@ -39,20 +45,27 @@ import org.apache.iotdb.commons.schema.table.column.AttributeColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TagColumnSchema;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.plan.relational.analyzer.TestMetadata;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceSchemaCache;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryDataSet;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryDataSetResult;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.PlanTester;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.DeviceTableScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.FetchDevice;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowDevice;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 import org.apache.iotdb.db.schemaengine.table.ITableCache;
 
+import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
+import org.apache.tsfile.utils.Binary;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -61,6 +74,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.TableDeviceSchemaFetcher.convertTagValuesToDeviceID;
+import static org.apache.iotdb.db.queryengine.plan.relational.planner.PlanNodeSearcher.searchFrom;
 
 public class SchemaPredicateUtilTest {
 
@@ -139,7 +153,9 @@ public class SchemaPredicateUtilTest {
             });
     String query = "select s1 from testdb.table1 t where (t.tag3, t.tag1, t.tag2) in ";
     String first = "('c','a','b')";
-    tester.createPlan(query + "(" + first + ")");
+    PlanNode root = tester.createPlan(query + "(" + first + ")").getRootNode();
+    Assert.assertTrue(searchFrom(root).whereIsInstanceOfAny(DeviceTableScanNode.class).matches());
+    Assert.assertFalse(searchFrom(root).whereIsInstanceOfAny(FilterNode.class).matches());
     Assert.assertEquals(1, pushed.size());
     Assert.assertTrue(((InPredicate) pushed.get(0)).getValue() instanceof Row);
     pushed.clear();
@@ -183,6 +199,103 @@ public class SchemaPredicateUtilTest {
   }
 
   @Test
+  public void testTupleInWithAttributeFilterAndProjection() throws IOException {
+    String database = "tuple_in_attributes";
+    TsTable table = createTable();
+    table.addColumnSchema(new AttributeColumnSchema("label", TSDataType.STRING));
+    table.addColumnSchema(new AttributeColumnSchema("city", TSDataType.STRING));
+    List<String> attributes = List.of("city", "label");
+    Row columns =
+        new Row(List.of(new SymbolReference("meterinfoid"), new SymbolReference("cardno")));
+    InPredicate tuple =
+        new InPredicate(
+            columns,
+            new InListExpression(
+                List.of(
+                    new Row(List.of(new StringLiteral("a"), new StringLiteral("1"))),
+                    new Row(List.of(new StringLiteral("b"), new StringLiteral("2"))))));
+    List<Expression> filtered = List.of(equal("label", "A"), tuple);
+    IDeviceID one = convertTagValuesToDeviceID("table", new String[] {"a", "1"});
+    IDeviceID two = convertTagValuesToDeviceID("table", new String[] {"b", "2"});
+    Binary label = new Binary("A", TSFileConfig.STRING_CHARSET);
+    Binary city = new Binary("Paris", TSFileConfig.STRING_CHARSET);
+    ITableCache tables = DataNodeTableCache.getInstance();
+    TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
+    MPPQueryContext context = new MPPQueryContext(new QueryId(database));
+    tables.preUpdateTable(database, table, null);
+    tables.commitUpdateTable(database, table.getTableName(), null, null);
+    int previousId = IoTDBDescriptor.getInstance().getConfig().getDataNodeId();
+    try {
+      IoTDBDescriptor.getInstance().getConfig().setDataNodeId(1);
+      cache.putAttributes(database, two, Map.of("city", city));
+      // Reject a cached device with a missing label without fetching it again.
+      List<DeviceEntry> hits = new ArrayList<>();
+      Statement partial = prepareDeviceQuery(table, filtered, database, hits, attributes);
+      Assert.assertTrue(partial instanceof FetchDevice);
+      Assert.assertEquals(List.of(one), ((FetchDevice) partial).getPartitionKeyList());
+      Assert.assertTrue(hits.isEmpty());
+
+      cache.putAttributes(database, one, Map.of("label", label, "city", city));
+      List<DeviceEntry> entries =
+          fetchEntries(database, table, List.of(tuple), attributes, context);
+      Assert.assertEquals(2, entries.size());
+      Assert.assertArrayEquals(
+          new Binary[] {city, label}, entries.get(0).getAttributeColumnValues());
+      Assert.assertArrayEquals(
+          new Binary[] {city, null}, entries.get(1).getAttributeColumnValues());
+      List<DeviceEntry> matching = fetchEntries(database, table, filtered, attributes, context);
+      Assert.assertEquals(List.of(one), matching.stream().map(DeviceEntry::getDeviceID).toList());
+
+      SymbolReference labelColumn = new SymbolReference("label");
+      List<Expression> mixed =
+          List.of(
+              tuple,
+              LogicalExpression.or(new IsNullPredicate(labelColumn), equal("label", "other")),
+              new IsNotNullPredicate(new SymbolReference("city")),
+              new LikePredicate(new SymbolReference("city"), new StringLiteral("Pa%"), null),
+              new BetweenPredicate(
+                  new SymbolReference("cardno"), new StringLiteral("1"), new StringLiteral("2")),
+              new InPredicate(
+                  new SymbolReference("meterinfoid"),
+                  new InListExpression(List.of(new StringLiteral("a"), new StringLiteral("b")))));
+      Assert.assertNull(prepareDeviceQuery(table, mixed, database, hits, attributes));
+      Assert.assertEquals(List.of(two), hits.stream().map(DeviceEntry::getDeviceID).toList());
+
+      // Without the predicate attribute, the cache cannot distinguish NULL from an unprojected
+      // value.
+      hits.clear();
+      Assert.assertTrue(prepareDeviceQuery(table, filtered, database, hits) instanceof ShowDevice);
+      Assert.assertTrue(hits.isEmpty());
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setDataNodeId(previousId);
+      context.releaseAllMemoryReservedForFrontEnd();
+      cache.invalidate(database);
+      tables.invalid(database);
+    }
+  }
+
+  private static List<DeviceEntry> fetchEntries(
+      String database,
+      TsTable table,
+      List<Expression> predicates,
+      List<String> attributes,
+      MPPQueryContext context)
+      throws IOException {
+    try (DeviceEntryDataSet data =
+        TableDeviceSchemaFetcher.getInstance()
+            .fetchDeviceSchemaForDataQueryAsDataSet(
+                database,
+                table.getTableName(),
+                predicates,
+                attributes,
+                context,
+                context.getQueryId().genPlanNodeId())
+            .getDataSet()) {
+      return data.getInlineEntries();
+    }
+  }
+
+  @Test
   public void testTupleInRequiresCompleteTagKeys() {
     TsTable table = createTable();
     table.addColumnSchema(new AttributeColumnSchema("label", TSDataType.STRING));
@@ -211,13 +324,22 @@ public class SchemaPredicateUtilTest {
 
   private static Statement prepareDeviceQuery(
       TsTable table, List<Expression> predicates, String database, List<DeviceEntry> hits) {
+    return prepareDeviceQuery(table, predicates, database, hits, List.of());
+  }
+
+  private static Statement prepareDeviceQuery(
+      TsTable table,
+      List<Expression> predicates,
+      String database,
+      List<DeviceEntry> hits,
+      List<String> attributes) {
     return TableDeviceSchemaFetcher.getInstance()
         .prepareDeviceQuery(
             database,
             table,
             predicates,
             Map.of(database, hits),
-            List.of(),
+            attributes,
             new DeviceEntryFetchContext(null, null));
   }
 

@@ -24,6 +24,9 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonEx
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InListExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InPredicate;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IsNotNullPredicate;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IsNullPredicate;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LikePredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Row;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.StringLiteral;
@@ -101,6 +104,45 @@ public class SchemaPredicateUtil {
     return devices;
   }
 
+  // The schema filter visitor assumes simple string predicates. Keep computed expressions and
+  // predicates that need SQL three-valued logic on the normal ShowDevice path.
+  static boolean canFilterDevice(Expression predicate, TsTable table, List<String> attributes) {
+    if (predicate instanceof LogicalExpression logical) {
+      return logical.getTerms().stream().allMatch(term -> canFilterDevice(term, table, attributes));
+    }
+    Expression column;
+    if (predicate instanceof ComparisonExpression comparison
+        && comparison.getOperator() != ComparisonExpression.Operator.IS_DISTINCT_FROM
+        && (comparison.getLeft() instanceof StringLiteral
+            || comparison.getRight() instanceof StringLiteral)) {
+      column =
+          comparison.getLeft() instanceof StringLiteral
+              ? comparison.getRight()
+              : comparison.getLeft();
+    } else if (predicate instanceof IsNullPredicate isNull) {
+      column = isNull.getValue();
+    } else if (predicate instanceof IsNotNullPredicate isNotNull) {
+      column = isNotNull.getValue();
+    } else if (predicate instanceof InPredicate in
+        && in.getValueList() instanceof InListExpression list
+        && list.getValues().stream().allMatch(StringLiteral.class::isInstance)) {
+      column = in.getValue();
+    } else if (predicate instanceof LikePredicate like
+        && like.getPattern() instanceof StringLiteral
+        && like.getEscape().map(StringLiteral.class::isInstance).orElse(true)) {
+      column = like.getValue();
+    } else if (predicate instanceof BetweenPredicate between
+        && between.getMin() instanceof StringLiteral
+        && between.getMax() instanceof StringLiteral) {
+      column = between.getValue();
+    } else {
+      return false;
+    }
+    return column instanceof SymbolReference symbol
+        && (table.getTagColumnOrdinal(symbol.getName()) >= 0
+            || attributes.contains(symbol.getName()));
+  }
+
   // pair.left is expressions that only contain tag columns
   // pair.right is expressions that contain at least one attribute column
   static Pair<List<Expression>, List<Expression>> separateTagDeterminedPredicate(
@@ -118,7 +160,7 @@ public class SchemaPredicateUtil {
         continue;
       }
       if (expression instanceof InPredicate in && in.getValue() instanceof Row) {
-        // Additional metadata filters, NULL literals or a changed schema require row evaluation.
+        // Evaluate unsupported combinations and nullable tuples as rows in SchemaRegion.
         tagFuzzyList.add(in);
         continue;
       }

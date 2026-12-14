@@ -96,8 +96,33 @@ public class IoTDBDeviceIT {
                   + " and time >= 2 and v < 7")) {
         TestUtils.assertResultSetEqualUnordered(rows, "label,v,", List.of("null,2,", "star,6,"));
       }
+      statement.execute("clear attribute cache");
+      // A cold fetch must filter its results before materializing them.
+      try (ResultSet rows = statement.executeQuery(select + all + " and label='C'")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("3,"));
+      }
+      statement.execute("clear attribute cache");
+      // Only the first key is cached. Both a matching and a non-matching device must be fetched.
+      try (ResultSet rows = statement.executeQuery(select + tags + " in (" + first + ")")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,"));
+      }
+      for (int i = 0; i < 2; i++) {
+        try (ResultSet rows = statement.executeQuery(select + all + " and label in ('A','C')")) {
+          TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,", "3,"));
+        }
+      }
+      try (ResultSet rows = statement.executeQuery(select + "label is null and " + all)) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("2,"));
+      }
       try (ResultSet rows = statement.executeQuery(select + all + " and label='A'")) {
         TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,"));
+      }
+      try (ResultSet rows =
+          statement.executeQuery(select + all + " and tag1='a' and label is not null")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,"));
+      }
+      try (ResultSet rows = statement.executeQuery(select + all + " and lower(label)='c'")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("3,"));
       }
       try (ResultSet rows =
           statement.executeQuery(select + tags + " in (" + first + ",('a','b','c',null))")) {

@@ -21,7 +21,10 @@ package org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher;
 
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.AlignedDeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.AbstractDeviceEntryMaterializer;
+
+import java.util.function.Predicate;
 
 /** Query-scoped state shared while fetching and materializing DeviceEntry objects. */
 public final class DeviceEntryFetchContext {
@@ -29,6 +32,8 @@ public final class DeviceEntryFetchContext {
   private final MPPQueryContext queryContext;
   private final PlanNodeId planNodeId;
   private AbstractDeviceEntryMaterializer materializer;
+  // FetchDevice has no WHERE clause. Apply the same residual to misses as to local hits.
+  private Predicate<AlignedDeviceEntry> tupleResidualFilter = entry -> true;
   private boolean mayContainDuplicateDevice;
   private boolean containsNonAlignedDevice;
 
@@ -51,6 +56,14 @@ public final class DeviceEntryFetchContext {
 
   public void setMaterializer(final AbstractDeviceEntryMaterializer materializer) {
     this.materializer = materializer;
+  }
+
+  Predicate<AlignedDeviceEntry> getTupleResidualFilter() {
+    return tupleResidualFilter;
+  }
+
+  void setTupleResidualFilter(Predicate<AlignedDeviceEntry> tupleResidualFilter) {
+    this.tupleResidualFilter = tupleResidualFilter;
   }
 
   public boolean mayContainDuplicateDevice() {
