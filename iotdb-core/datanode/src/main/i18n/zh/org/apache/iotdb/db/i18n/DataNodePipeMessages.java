@@ -1008,9 +1008,6 @@ public final class DataNodePipeMessages {
       "The schema region air gap connector 不支持 transferring single file piece bytes.";
   public static final String THE_SCHEMA_REGION_CONNECTOR_DOES_NOT_SUPPORT =
       "The schema region connector 不支持 transferring single file piece req.";
-  public static final String THE_TABLET_OF_COMMITID_CAN_T_BE =
-      "commitId 为 {} 的 tablet 无法被 client 解析，将稍后重试。";
-  public static final String THE_TRANSFER_THREAD_IS_INTERRUPTED = "传输线程被中断。";
   public static final String THE_WRITTEN_TABLET_TIME_MAY_OVERLAP_OR =
       "写入的 Tablet 时间可能重叠，或 Schema 可能不正确";
   public static final String THIS_CONNECTOR_ONLY_SUPPORT_PIPEINSERTNODETABLETINSERTIONEVENT_AND_PIPERAWTABLET =
