@@ -21,6 +21,7 @@ package org.apache.iotdb.db.storageengine.dataregion.snapshot;
 
 import org.apache.iotdb.db.storageengine.rescon.disk.FolderManager;
 
+import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -36,6 +37,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -45,6 +48,15 @@ import static org.mockito.Mockito.when;
 @PrepareForTest({SnapshotFileUtils.class, SnapshotLoader.class})
 public class SnapshotLinkFallbackTest {
   @Rule public TemporaryFolder folder = new TemporaryFolder();
+
+  @Before
+  public void rejectHardLinks() {
+    PowerMockito.replace(PowerMockito.method(Files.class, "createLink", Path.class, Path.class))
+        .with(
+            (proxy, method, arguments) -> {
+              throw new UnsupportedOperationException("Hard links unsupported");
+            });
+  }
 
   @Test
   public void testRecoveryWithoutLogCopiesWhenHardLinksAreUnsupported() throws Exception {
@@ -56,11 +68,6 @@ public class SnapshotLinkFallbackTest {
     FolderManager manager = mock(FolderManager.class);
     when(manager.getNextFolder()).thenReturn(dataDir.getAbsolutePath());
     SnapshotLoader loader = new SnapshotLoader(folder.getRoot().toString(), "root.sg", "0");
-    PowerMockito.replace(PowerMockito.method(Files.class, "createLink", Path.class, Path.class))
-        .with(
-            (proxy, method, arguments) -> {
-              throw new UnsupportedOperationException("Hard links unsupported");
-            });
     String suffix = "sequence/root.sg/0/0";
     Whitebox.invokeMethod(
         loader,
@@ -76,5 +83,50 @@ public class SnapshotLinkFallbackTest {
     assertArrayEquals(
         new byte[] {4, 5}, Files.readAllBytes(restored.resolve(resource.getFileName())));
     verify(manager).getNextFolder();
+  }
+
+  @Test
+  public void testRecoveryWithLogCopiesWhenHardLinksAreUnsupported() throws Exception {
+    File dataDir = folder.newFolder("data");
+    File snapshot = folder.newFolder("snapshot");
+    File log = new File(snapshot, SnapshotLogger.SNAPSHOT_LOG_NAME);
+    String suffix = "root.sg/0/0/source.tsfile";
+    Path seq = snapshot.toPath().resolve("sequence").resolve(suffix);
+    Path unseq = snapshot.toPath().resolve("unsequence").resolve(suffix);
+    Files.createDirectories(seq.getParent());
+    Files.createDirectories(unseq.getParent());
+    Files.write(seq, new byte[] {1, 2, 3});
+    Files.write(unseq, new byte[] {4, 5});
+    try (SnapshotLogger logger = new SnapshotLogger(log)) {
+      logger.logSnapshotId("snapshot");
+      logger.logFile(seq.toFile());
+      logger.logFile(unseq.toFile());
+      logger.logEnd();
+    }
+
+    SnapshotLoader loader = new SnapshotLoader(snapshot.getAbsolutePath(), "root.sg", "0");
+    SnapshotLogAnalyzer analyzer = new SnapshotLogAnalyzer(log);
+    try {
+      assertTrue(analyzer.isSnapshotComplete());
+      int restored =
+          Whitebox.invokeMethod(
+              loader,
+              "takeHardLinksFromSnapshotToDataDir",
+              dataDir.getAbsolutePath(),
+              snapshot,
+              analyzer.getFileInfoSet());
+      assertEquals(analyzer.getTotalFileCountInSnapshot(), restored);
+    } finally {
+      analyzer.close();
+    }
+
+    Files.delete(seq);
+    Files.delete(unseq);
+    assertArrayEquals(
+        new byte[] {1, 2, 3},
+        Files.readAllBytes(dataDir.toPath().resolve("sequence").resolve(suffix)));
+    assertArrayEquals(
+        new byte[] {4, 5},
+        Files.readAllBytes(dataDir.toPath().resolve("unsequence").resolve(suffix)));
   }
 }
