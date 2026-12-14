@@ -5078,4 +5078,10 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_ROWLIMIT_MUST_BE_POSITIVE_BUT_WAS_ARG_E10AF0CD =
       "rowLimit must be positive, but was: %d";
+
+  public static final String EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1 =
+      "PREPARE only supports query statements";
+
+  public static final String EXCEPTION_EXECUTE_IMMEDIATE_ONLY_SUPPORTS_QUERY_STATEMENTS_8AB6F313 =
+      "EXECUTE IMMEDIATE only supports query statements";
 }
