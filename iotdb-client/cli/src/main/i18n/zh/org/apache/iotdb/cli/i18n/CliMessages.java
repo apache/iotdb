@@ -108,8 +108,10 @@ public final class CliMessages {
   public static final String EXCEPTION_SQL_FILE_READ_EXCEPTION_BECAUSE_ARG_1626B867 =
       "读取 SQL 文件异常，原因是：%s";
   public static final String EXCEPTION_UNEXPECTED_ERROR_OCCURRED_ARG_402FA331 = "发生意外错误：%s";
-  public static final String EXCEPTION_SQL_TOKEN_AT_LINE_ARG_EXCEEDS_THE_DATA_IMPORT_LOOKAHEAD_LIMIT_OF_ARG_CODE_POINTS_0BD288E0 =
-      "第 %d 行的 SQL 词元超出了数据导入预读上限（%d 个 Unicode 码点）";
+  public static final String EXCEPTION_SQL_LOOKAHEAD_AT_LINE_ARG_EXHAUSTED_THE_DATA_IMPORT_BUDGET_OF_ARG_CODE_POINTS_0DAE9C10 =
+      "第 %d 行的 SQL 预读已达到数据导入上限（%d 个 Unicode 码点）";
+  public static final String EXCEPTION_INTERNAL_WHITESPACE_AT_LINE_ARG_EXCEEDS_THE_DATA_IMPORT_LIMIT_OF_ARG_CHARACTERS_68F9E9FE =
+      "第 %d 行 SQL 语句内部的连续空白超出数据导入上限（%d 个字符）";
   public static final String EXCEPTION_CANNOT_RESUME_READING_ARG_AT_CHARACTER_ARG_REACHED_EOF_AT_CHARACTER_ARG_BF590775 =
       "无法从文件 %s 的第 %d 个字符恢复读取：文件已在第 %d 个字符处结束";
   public static final String EXCEPTION_UNTERMINATED_BLOCK_COMMENT_STARTING_AT_LINE_ARG_E08CEA95 =

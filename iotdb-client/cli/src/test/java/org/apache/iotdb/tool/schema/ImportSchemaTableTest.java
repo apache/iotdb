@@ -63,7 +63,7 @@ public class ImportSchemaTableTest {
       IOException error =
           assertThrows(
               IOException.class,
-              () -> TableSqlStatementStream.forEachSqlStatement(input, false, statements::add));
+              () -> TableSqlStatementStream.forEachSchemaStatement(input, statements::add));
       assertEquals(
           String.format(
               CliMessages.EXCEPTION_UNTERMINATED_QUOTE_ARG_AT_LINE_ARG_D26DE017,
@@ -81,7 +81,7 @@ public class ImportSchemaTableTest {
     List<String> statements = new ArrayList<>();
     assertThrows(
         IOException.class,
-        () -> TableSqlStatementStream.forEachSqlStatement(input, false, statements::add));
+        () -> TableSqlStatementStream.forEachSchemaStatement(input, statements::add));
     assertEquals(List.of(complete), statements);
   }
 
@@ -102,7 +102,7 @@ public class ImportSchemaTableTest {
     List<String> statements = new ArrayList<>();
     assertThrows(
         IOException.class,
-        () -> TableSqlStatementStream.forEachSqlStatement(input, false, statements::add));
+        () -> TableSqlStatementStream.forEachSchemaStatement(input, statements::add));
     assertEquals(List.of(), statements);
   }
 
@@ -114,7 +114,7 @@ public class ImportSchemaTableTest {
     IOException error =
         assertThrows(
             IOException.class,
-            () -> TableSqlStatementStream.forEachSqlStatement(input, false, statements::add));
+            () -> TableSqlStatementStream.forEachSchemaStatement(input, statements::add));
     assertEquals(
         String.format(
             CliMessages.EXCEPTION_UNTERMINATED_BLOCK_COMMENT_STARTING_AT_LINE_ARG_E08CEA95, 2),
@@ -148,8 +148,8 @@ public class ImportSchemaTableTest {
     String first = "insert into t(time,v) values(1,'first'';\r\nsecond\nthird')";
     String next = "insert into t(time,v) values(2,'next')";
     List<String> statements = new ArrayList<>();
-    TableSqlStatementStream.forEachSqlStatement(
-        new StringReader(first + ";\n" + next + "\r\n" + next), true, statements::add);
+    TableSqlStatementStream.forEachDataStatement(
+        new StringReader(first + ";\n" + next + "\r\n" + next), statements::add);
     assertEquals(List.of(first, next, next), statements);
   }
 
@@ -163,14 +163,14 @@ public class ImportSchemaTableTest {
       List<String> statements = new ArrayList<>();
       assertThrows(
           IOException.class,
-          () -> TableSqlStatementStream.forEachSqlStatement(input, true, statements::add));
+          () -> TableSqlStatementStream.forEachDataStatement(input, statements::add));
       assertEquals(opener, List.of(complete), statements);
     }
   }
 
   private List<String> splitStatements(String sql) throws IOException {
     List<String> statements = new ArrayList<>();
-    TableSqlStatementStream.forEachSqlStatement(new StringReader(sql), false, statements::add);
+    TableSqlStatementStream.forEachSchemaStatement(new StringReader(sql), statements::add);
     return statements;
   }
 }

@@ -21,7 +21,6 @@ package org.apache.iotdb.tool.common;
 
 import org.apache.iotdb.cli.i18n.CliMessages;
 import org.apache.iotdb.db.relational.grammar.sql.RelationalSqlLexer;
-import org.apache.iotdb.isession.SessionConfig;
 
 import org.antlr.v4.runtime.CommonTokenFactory;
 import org.antlr.v4.runtime.Token;
@@ -31,10 +30,15 @@ import java.io.IOException;
 import java.io.Reader;
 import java.util.function.Consumer;
 
+/**
+ * Streams table SQL statements using the relational lexer. Both import modes omit semicolon
+ * delimiters and skip statements consisting only of whitespace or comments.
+ */
 public class TableSqlStatementStream extends UnbufferedCharStream {
-  // Each import worker's lexer stores one int per code point in its lookahead buffer.
-  private static final int MAX_DATA_LOOKAHEAD_CODE_POINTS =
-      SessionConfig.DEFAULT_MAX_FRAME_SIZE / Integer.BYTES;
+  // Bound the memory retained while searching for a closing delimiter in a data file. ANTLR
+  // stores one int per code point, so the buffer can reach 64 MiB per worker (-tn defaults to 8).
+  // The budget includes the lookahead past the token, independently of the RPC frame size.
+  private static final int MAX_DATA_LOOKAHEAD_CODE_POINTS = 64 * 1024 * 1024 / Integer.BYTES;
 
   private final int maxLookahead;
   private int tokenLine;
@@ -50,14 +54,32 @@ public class TableSqlStatementStream extends UnbufferedCharStream {
       this.retryOffset = retryOffset;
     }
 
+    /**
+     * Returns the UTF-16 offset of the unsubmitted statement in a data file, for use with {@link
+     * Reader#skip(long)}. Schema imports do not track retry offsets and always return zero.
+     */
     public long getRetryOffset() {
       return retryOffset;
     }
   }
 
-  public static void forEachSqlStatement(
-      Reader reader, boolean lineDelimited, Consumer<String> consumer) throws IOException {
-    forEachSqlStatement(reader, lineDelimited, consumer, MAX_DATA_LOOKAHEAD_CODE_POINTS);
+  /**
+   * Reads data SQL with bounded lexer lookahead. A bare CR, LF or CRLF outside a quoted token or
+   * block comment also ends a statement. An incomplete statement or exhausted budget raises {@link
+   * IncompleteStatementException} with the offset from which to retry.
+   */
+  public static void forEachDataStatement(Reader reader, Consumer<String> consumer)
+      throws IOException {
+    forEachSqlStatement(reader, true, consumer, MAX_DATA_LOOKAHEAD_CODE_POINTS);
+  }
+
+  /**
+   * Reads semicolon-delimited schema SQL, preserving line breaks within DDL. Schema imports allow
+   * long tokens such as column comments without the data import lookahead limit or retry tracking.
+   */
+  public static void forEachSchemaStatement(Reader reader, Consumer<String> consumer)
+      throws IOException {
+    forEachSqlStatement(reader, false, consumer, MAX_DATA_LOOKAHEAD_CODE_POINTS);
   }
 
   static void forEachSqlStatement(
@@ -88,19 +110,15 @@ public class TableSqlStatementStream extends UnbufferedCharStream {
     // ANTLR keeps the current token in data[] while looking for its closing delimiter.
     // Check before it reads and grows that buffer, including when matching falls back at EOF.
     if (tokenLine != 0 && n >= maxLookahead) {
-      throw lookaheadLimitExceeded(tokenLine);
+      throw new IncompleteStatementException(
+          String.format(
+              CliMessages
+                  .EXCEPTION_SQL_LOOKAHEAD_AT_LINE_ARG_EXHAUSTED_THE_DATA_IMPORT_BUDGET_OF_ARG_CODE_POINTS_0DAE9C10,
+              tokenLine,
+              maxLookahead),
+          retryOffset);
     }
     return super.nextChar();
-  }
-
-  private IOException lookaheadLimitExceeded(int line) {
-    return new IncompleteStatementException(
-        String.format(
-            CliMessages
-                .EXCEPTION_SQL_TOKEN_AT_LINE_ARG_EXCEEDS_THE_DATA_IMPORT_LOOKAHEAD_LIMIT_OF_ARG_CODE_POINTS_0BD288E0,
-            line,
-            maxLookahead),
-        retryOffset);
   }
 
   // Stop at the first line ending so the caller can deliver a completed statement immediately.
@@ -119,27 +137,45 @@ public class TableSqlStatementStream extends UnbufferedCharStream {
       currentCharIndex = 0;
       next = LA(1);
     }
-    if (next == '\r' || next == '\n') {
+    // Discard trailing padding at every statement boundary, regardless of its length.
+    boolean lineEnd = next == '\r' || next == '\n';
+    if (lineEnd || next == ';' || next == Token.EOF) {
       sql.setLength(beforeWhitespace);
+    } else if (beforeWhitespace != 0 && consumedChars - start > maxLookahead) {
+      throw new IncompleteStatementException(
+          String.format(
+              CliMessages
+                  .EXCEPTION_INTERNAL_WHITESPACE_AT_LINE_ARG_EXCEEDS_THE_DATA_IMPORT_LIMIT_OF_ARG_CHARACTERS_68F9E9FE,
+              lexer.getLine(),
+              maxLookahead),
+          retryOffset);
+    }
+    if (lineEnd) {
       lexer.getInterpreter().consume(this);
+      if (next == '\r' && LA(1) != '\n') {
+        lexer.setLine(lexer.getLine() + 1);
+      }
       consumedChars++;
       currentCharIndex = 0;
-      return true;
     }
-    if (beforeWhitespace != 0 && consumedChars - start > maxLookahead) {
-      if (next != ';' && next != Token.EOF) {
-        throw lookaheadLimitExceeded(lexer.getLine());
+    return lineEnd;
+  }
+
+  private void trackDataToken(RelationalSqlLexer lexer, String text) {
+    consumedChars += text.length();
+    // ANTLR counts LF, including CRLF. Account for bare CR inside quotes and comments as well.
+    for (int cr = text.indexOf('\r'); cr >= 0; cr = text.indexOf('\r', cr + 1)) {
+      if (cr + 1 == text.length() || text.charAt(cr + 1) != '\n') {
+        lexer.setLine(lexer.getLine() + 1);
       }
-      // The data importer trims horizontal padding at the end of a statement.
-      sql.setLength(beforeWhitespace);
     }
-    return false;
   }
 
   protected void forEachStatement(boolean lineDelimited, Consumer<String> consumer)
       throws IOException {
     RelationalSqlLexer lexer = new RelationalSqlLexer(this);
-    // Copy token text before the streaming lexer releases its input buffer.
+    // Rebasing currentCharIndex is safe because tokens copy their text at emission and release()
+    // compacts the input buffer (p = 0) before we change its origin.
     lexer.setTokenFactory(new CommonTokenFactory(true));
     StringBuilder sql = new StringBuilder();
     boolean hasStatement = false;
@@ -161,7 +197,7 @@ public class TableSqlStatementStream extends UnbufferedCharStream {
       tokenLine = lineDelimited ? lexer.getLine() : 0;
       Token token = lexer.nextToken();
       if (lineDelimited && token.getType() != Token.EOF) {
-        consumedChars += token.getText().length();
+        trackDataToken(lexer, token.getText());
       }
       // A closed block comment is a single token. A slash followed by '*' means EOF
       // was reached without finding its closing delimiter.

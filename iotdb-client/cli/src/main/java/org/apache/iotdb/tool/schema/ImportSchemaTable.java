@@ -120,9 +120,8 @@ public class ImportSchemaTable extends AbstractImportSchema {
     boolean readFailed = false;
     try (BufferedReader br =
         new BufferedReader(new FileReader(file.getAbsolutePath(), StandardCharsets.UTF_8))) {
-      TableSqlStatementStream.forEachSqlStatement(
+      TableSqlStatementStream.forEachSchemaStatement(
           br,
-          false,
           sql -> {
             try (ITableSession session = sessionPool.getSession()) {
               session.executeNonQueryStatement(sql);

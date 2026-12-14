@@ -205,9 +205,8 @@ public class ImportDataTable extends AbstractImportData {
     boolean readFailed = false;
     long retryOffset = -1;
     try (BufferedReader reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
-      TableSqlStatementStream.forEachSqlStatement(
+      TableSqlStatementStream.forEachDataStatement(
           reader,
-          true,
           statement -> {
             String sql = statement.trim();
             try (ITableSession session = sessionPool.getSession()) {
