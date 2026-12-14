@@ -173,6 +173,9 @@ public class TsFileProcessor {
    */
   private volatile boolean shouldClose;
 
+  /** Whether a failed TsFile force must leave this unsealed file available for WAL recovery. */
+  private volatile boolean keepTsFileForWalRecovery;
+
   /** Working memtable. */
   private IMemTable workMemTable;
 
@@ -1644,6 +1647,13 @@ public class TsFileProcessor {
                   storageGroupName,
                   dataRegionInfo.getDataRegion().getDataRegionIdString());
           flushTask.syncFlushMemTable();
+          // Keep the WAL checkpoint active until the flushed TsFile data is durable.
+          try {
+            writer.getTsFileOutput().force();
+          } catch (IOException e) {
+            keepTsFileForWalRecovery = true;
+            throw e;
+          }
           memTableFlushPointCount = memTableToFlush.getTotalPointsNum();
         } catch (Throwable e) {
           if (writer == null) {
@@ -1745,12 +1755,6 @@ public class TsFileProcessor {
         flushQueryLock.writeLock().unlock();
       }
     }
-    try {
-      writer.getTsFileOutput().force();
-    } catch (IOException e) {
-      logger.error("fsync memTable data to disk error,", e);
-    }
-
     // Call flushed listener after memtable is released safely
     for (FlushListener flushListener : flushListeners) {
       flushListener.onMemTableFlushed(memTableToFlush);
@@ -1918,6 +1922,10 @@ public class TsFileProcessor {
 
   public Future<?> getCloseFuture() {
     return closeFuture;
+  }
+
+  public boolean shouldKeepTsFileForWalRecovery() {
+    return keepTsFileForWalRecovery;
   }
 
   public void waitUntilFlushManagerReleased() throws InterruptedException {

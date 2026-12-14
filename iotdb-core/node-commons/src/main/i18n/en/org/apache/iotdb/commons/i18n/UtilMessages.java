@@ -24,4 +24,8 @@ public final class UtilMessages {
 
   public static final String EXCEPTION_FILE_CHANNEL_WRITE_MADE_NO_PROGRESS_B0F24ACD =
       "File channel write made no progress";
+
+  public static final String
+      MESSAGE_SYNC_LOG_REQUEST_WITH_SYNC_INDEX_ARG_WAS_INTERRUPTED_WHILE_WAITING_81B4ABB2 =
+          "SyncLog request with SyncIndex %d was interrupted while waiting";
 }
