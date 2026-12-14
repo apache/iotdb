@@ -227,13 +227,8 @@ public class ConfigNodeDescriptor {
             oneOf(false, ConsensusFactory.SIMPLE_CONSENSUS, ConsensusFactory.RATIS_CONSENSUS),
             strictConfigValidation));
     conf.setSchemaRegionConsensusProtocolClass(
-        startupCritical(
-            properties,
-            "schema_region_consensus_protocol_class",
-            conf.getSchemaRegionConsensusProtocolClass(),
-            STRING,
-            oneOf(false, ConsensusFactory.SIMPLE_CONSENSUS, ConsensusFactory.RATIS_CONSENSUS),
-            strictConfigValidation));
+        loadSchemaRegionConsensusProtocolClass(
+            properties, conf.getSchemaRegionConsensusProtocolClass()));
 
     conf.setSchemaReplicationFactor(
         database(
@@ -963,8 +958,24 @@ public class ConfigNodeDescriptor {
     try {
       DECIMAL_INT.parser().apply(properties.getProperty(key));
     } catch (IllegalArgumentException | ArithmeticException e) {
-      throw new IOException(key + " should be an integer", e);
+      throw new IOException(
+          String.format(
+              ConfigNodeMessages.EXCEPTION_ARG_SHOULD_BE_AN_INTEGER_BUT_WAS_ARG_56B5D91B,
+              key,
+              properties.getProperty(key)),
+          e);
     }
+  }
+
+  static String loadSchemaRegionConsensusProtocolClass(
+      TrimProperties properties, String defaultValue) throws IOException {
+    return startupCritical(
+        properties,
+        "schema_region_consensus_protocol_class",
+        defaultValue,
+        STRING,
+        oneOf(false, ConsensusFactory.SIMPLE_CONSENSUS, ConsensusFactory.RATIS_CONSENSUS),
+        true);
   }
 
   private String loadReadConsistencyLevel(TrimProperties properties) throws IOException {
