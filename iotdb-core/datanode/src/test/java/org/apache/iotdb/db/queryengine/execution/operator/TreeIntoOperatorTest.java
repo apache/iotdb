@@ -77,7 +77,7 @@ import static org.junit.Assert.assertTrue;
 
 public class TreeIntoOperatorTest {
 
-  private static final String TEST_SG = "root.test";
+  private static final String TEST_DB = "root.test";
 
   private List<Pair<String, PartialPath>> sourceTargetPathPairList;
   private Map<PartialPath, Map<String, InputLocation>> targetPathToSourceInputLocationMap;
@@ -104,7 +104,7 @@ public class TreeIntoOperatorTest {
     inputColumnTypes = new ArrayList<>();
 
     SeriesReaderTestUtil.setUp(
-        measurementSchemas, deviceIds, seqResources, unSeqResources, TEST_SG);
+        measurementSchemas, deviceIds, seqResources, unSeqResources, TEST_DB);
   }
 
   @After
@@ -143,7 +143,7 @@ public class TreeIntoOperatorTest {
 
       IFullPath measurementPath =
           new NonAlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(TEST_SG + ".device0"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(TEST_DB + ".device0"),
               measurementSchemas.get(i));
 
       SeriesScanOperator seriesScanOperator =
@@ -234,8 +234,8 @@ public class TreeIntoOperatorTest {
   }
 
   private void prepareSourceTargetPairs(int sensorNum) throws Exception {
-    String sourceDevicePath = TEST_SG + ".device0";
-    String targetDevicePath = TEST_SG + ".new_device0";
+    String sourceDevicePath = TEST_DB + ".device0";
+    String targetDevicePath = TEST_DB + ".new_device0";
     targetDeviceToAlignedMap.put(targetDevicePath, false);
     PartialPath targetDevicePartialPath = new PartialPath(targetDevicePath);
 

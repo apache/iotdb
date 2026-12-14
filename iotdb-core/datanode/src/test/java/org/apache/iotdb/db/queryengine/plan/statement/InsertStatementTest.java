@@ -268,7 +268,7 @@ public class InsertStatementTest {
   }
 
   @Test
-  public void testMissingIdColumn() {
+  public void testMissingTagColumn() {
     InsertRowStatement insertRowStatement = new InsertRowStatement();
     insertRowStatement.setDevicePath(new PartialPath(new String[] {"table1"}));
 

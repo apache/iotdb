@@ -68,7 +68,7 @@ public abstract class AbstractCompactionTask {
       LoggerFactory.getLogger(IoTDBConstant.COMPACTION_LOGGER_NAME);
 
   protected String dataRegionId;
-  protected String storageGroupName;
+  protected String databaseName;
   protected long timePartition;
   protected final TsFileManager tsFileManager;
   protected ICompactionPerformer performer;
@@ -88,12 +88,12 @@ public abstract class AbstractCompactionTask {
   protected long compactionConfigVersion = Long.MAX_VALUE;
 
   protected AbstractCompactionTask(
-      String storageGroupName,
+      String databaseName,
       String dataRegionId,
       long timePartition,
       TsFileManager tsFileManager,
       long serialId) {
-    this.storageGroupName = storageGroupName;
+    this.databaseName = databaseName;
     this.dataRegionId = dataRegionId;
     this.timePartition = timePartition;
     this.tsFileManager = tsFileManager;
@@ -143,7 +143,7 @@ public abstract class AbstractCompactionTask {
         || e instanceof CompactionValidationFailedException) {
       logger.error(
           StorageEngineMessages.STORAGE_LOG_COMPACTION_TASK_MEETS_ERROR_1002C659,
-          storageGroupName,
+          databaseName,
           dataRegionId,
           getCompactionTaskType(),
           e.getMessage());
@@ -171,7 +171,7 @@ public abstract class AbstractCompactionTask {
         || CompactionTaskManager.getInstance().isStopAllCompactionWorker()) {
       logger.warn(
           StorageEngineMessages.STORAGE_LOG_COMPACTION_TASK_INTERRUPTED_E31121C0,
-          storageGroupName,
+          databaseName,
           dataRegionId,
           getCompactionTaskType());
       Thread.currentThread().interrupt();
@@ -189,7 +189,7 @@ public abstract class AbstractCompactionTask {
       DataNodeExceptionMetrics.getInstance().recordSuspiciousDiskException(e);
       logger.error(
           StorageEngineMessages.STORAGE_LOG_COMPACTION_TASK_MEETS_ERROR_1002C659,
-          storageGroupName,
+          databaseName,
           dataRegionId,
           getCompactionTaskType(),
           e);
@@ -254,8 +254,8 @@ public abstract class AbstractCompactionTask {
     return isSuccess;
   }
 
-  public String getStorageGroupName() {
-    return this.storageGroupName;
+  public String getDatabaseName() {
+    return this.databaseName;
   }
 
   public String getDataRegionId() {
@@ -321,7 +321,7 @@ public abstract class AbstractCompactionTask {
       throw new InterruptedException(
           String.format(
               StorageEngineMessages.STORAGE_EXCEPTION_S_S_COMPACTION_ABORT_7D0CB1E5,
-              storageGroupName,
+              databaseName,
               dataRegionId));
     }
   }
