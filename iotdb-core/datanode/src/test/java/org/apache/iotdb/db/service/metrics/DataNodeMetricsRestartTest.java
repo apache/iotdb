@@ -216,7 +216,10 @@ public class DataNodeMetricsRestartTest {
     service.restartService();
     metrics.recordMemoryUsage(7);
     assertEquals(5, ((AutoGauge) get(Metric.THRIFT_CONNECTIONS)).getValue(), 0);
-    assertEquals(7, ((Gauge) get(Metric.THRIFT_RPC_MEMORY_USAGE)).getValue());
+    assertEquals(
+        7,
+        ((Gauge) get(Metric.THRIFT_RPC_MEMORY_USAGE, Tag.NAME.toString(), "memoryUsage"))
+            .getValue());
   }
 
   @Test
