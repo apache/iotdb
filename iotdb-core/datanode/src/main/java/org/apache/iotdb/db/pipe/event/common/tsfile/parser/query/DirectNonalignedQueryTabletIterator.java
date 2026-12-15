@@ -25,6 +25,7 @@ import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils.TabletStringInternPool;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.ChunkDirectTabletReader;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.SeriesChunkDirectTabletReader;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
@@ -88,6 +89,8 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
   private IMeasurementSchema currentSchema;
   private TSDataType currentDataType;
   private boolean closed;
+  private final TsFileInsertionEventQueryParser.QueryStatistics statistics;
+  private int currentSubsetTablets;
 
   DirectNonalignedQueryTabletIterator(
       final TsFileSequenceReader reader,
@@ -102,6 +105,37 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
       final TsFileInsertionEventParserMemoryBlock allocatedBlockForTablet,
       final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
       final TabletStringInternPool tabletStringInternPool)
+      throws IOException {
+    this(
+        reader,
+        measurementDataTypeMap,
+        deviceId,
+        measurements,
+        startTime,
+        endTime,
+        metadataBlock,
+        chunkBlock,
+        pageBlock,
+        allocatedBlockForTablet,
+        modifications,
+        tabletStringInternPool,
+        new TsFileInsertionEventQueryParser.QueryStatistics());
+  }
+
+  DirectNonalignedQueryTabletIterator(
+      final TsFileSequenceReader reader,
+      final Map<String, TSDataType> measurementDataTypeMap,
+      final IDeviceID deviceId,
+      final List<String> measurements,
+      final long startTime,
+      final long endTime,
+      final TsFileInsertionEventParserMemoryBlock metadataBlock,
+      final TsFileInsertionEventParserMemoryBlock chunkBlock,
+      final TsFileInsertionEventParserMemoryBlock pageBlock,
+      final TsFileInsertionEventParserMemoryBlock allocatedBlockForTablet,
+      final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
+      final TabletStringInternPool tabletStringInternPool,
+      final TsFileInsertionEventQueryParser.QueryStatistics statistics)
       throws IOException {
     this.deviceId = deviceId;
     this.deviceIdString = tabletStringInternPool.intern(deviceId.toString());
@@ -126,6 +160,7 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
     this.allocatedBlockForTablet = Objects.requireNonNull(allocatedBlockForTablet);
     this.modificationMap = modifications;
     this.fileReader = reader;
+    this.statistics = statistics;
     initialize();
   }
 
@@ -138,9 +173,14 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
       while (true) {
         if (currentReader != null) {
           // Retry a failed reservation on the already decoded page before advancing the cursor.
-          if (currentReader.hasCurrentRow()
-              || (currentReader.hasNextPage()
-                  && currentReader.loadNextPage(pageBlock::forceResize))) {
+          boolean hasRow = currentReader.hasCurrentRow();
+          if (!hasRow && currentReader.hasNextPage()) {
+            hasRow = currentReader.loadNextPage(pageBlock::forceResize);
+            if (hasRow) {
+              statistics.recordPage();
+            }
+          }
+          if (hasRow) {
             final long bytes = currentReader.currentPageRamBytes();
             if (pageBlock.getMemoryUsageInBytes() != bytes) {
               pageBlock.forceResize(bytes);
@@ -189,6 +229,10 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
               rowCountAndMemorySize.getLeft());
       currentReader.fillTablet(tablet, rowCountAndMemorySize.getLeft());
       PipeTabletUtils.compactBitMaps(tablet);
+      if (tablet.getRowSize() > 0) {
+        ++currentSubsetTablets;
+        statistics.recordSubsetTablets(currentSubsetTablets);
+      }
       return tablet;
     } catch (final RuntimeException e) {
       if (LoadTsFileDataTypeConverter.isMemoryPressureException(e)) {
@@ -250,7 +294,8 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
       chunk =
           pendingChunk.readBody(
               fileReader, pendingChunk.window(fileReader, startTime, endTime, null));
-      chunkBlock.forceResize(PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk));
+      final long chunkMemory = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk);
+      chunkBlock.forceResize(chunkMemory);
       currentReader =
           new SeriesChunkDirectTabletReader(
               chunk,
@@ -260,6 +305,8 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
               entry.modsInfo != null,
               entry.modsInfo,
               false);
+      statistics.recordSubset(1, chunkMemory, ChunkDirectTabletReader.estimatePageBytes(chunk));
+      currentSubsetTablets = 0;
       pendingChunk = null;
       // Commit the heap advance only once all retryable reservations have succeeded.
       entries.remove();

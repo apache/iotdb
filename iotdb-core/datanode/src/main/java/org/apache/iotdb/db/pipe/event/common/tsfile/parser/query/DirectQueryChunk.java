@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.query;
 
+import org.apache.tsfile.encrypt.EncryptParameter;
 import org.apache.tsfile.file.MetaMarker;
 import org.apache.tsfile.file.header.ChunkHeader;
 import org.apache.tsfile.file.header.PageHeader;
@@ -52,6 +53,13 @@ record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
         || header.getDataType().isBinary()
         || (header.getChunkType() & 0x3f) != MetaMarker.CHUNK_HEADER
         || (time == null && start <= metadata.getStartTime() && end >= metadata.getEndTime())) {
+      return null;
+    }
+    final EncryptParameter encryptParam = reader.getEncryptParam();
+    if (encryptParam != null && (encryptParam.isTdePageAead() || encryptParam.getKey() != null)) {
+      // A page window starts at a non-zero page ordinal, while the direct readers start their
+      // crypto page index at 0. Keep the whole chunk for encrypted files so page authentication
+      // still uses the original page index.
       return null;
     }
     long base = metadata.getOffsetOfChunkHeader() + header.getSerializedSize();

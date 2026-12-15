@@ -102,6 +102,10 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
 
   private final TabletStringInternPool tabletStringInternPool = new TabletStringInternPool();
   private RuntimeException deferredException;
+  private final QueryStatistics queryStatistics = new QueryStatistics();
+  private long syncedQueryChunkCount;
+  private long syncedQueryPageCount;
+  private long syncedQuerySubsetCount;
 
   @TestOnly
   public TsFileInsertionEventQueryParser(
@@ -348,6 +352,7 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
       directChunk = allocateTabletMemory("QueryParser#chunk", 0);
       directPage = allocateTabletMemory("QueryParser#page", 0);
     } catch (final Exception e) {
+      recordFailureIfNotMemoryPressure(e);
       close();
       throw e;
     }
@@ -480,10 +485,34 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                 device, meta.getMeasurementId(), first, last, currentModifications, false));
   }
 
+  private void recordFailureIfNotMemoryPressure(final Throwable failure) {
+    if (failure == null || LoadTsFileDataTypeConverter.isMemoryPressureException(failure)) {
+      return;
+    }
+    syncQueryStatistics();
+    recordParseFailure(failure);
+  }
+
+  private void syncQueryStatistics() {
+    parseChunkCount += queryStatistics.chunkCount - syncedQueryChunkCount;
+    syncedQueryChunkCount = queryStatistics.chunkCount;
+    parsePageCount += queryStatistics.pageCount - syncedQueryPageCount;
+    syncedQueryPageCount = queryStatistics.pageCount;
+    parseSubsetCount += queryStatistics.subsetCount - syncedQuerySubsetCount;
+    syncedQuerySubsetCount = queryStatistics.subsetCount;
+    parseMaxSubsetColumns = Math.max(parseMaxSubsetColumns, queryStatistics.maxSubsetColumns);
+    parseMaxSubsetChunkMemory =
+        Math.max(parseMaxSubsetChunkMemory, queryStatistics.maxSubsetChunkMemory);
+    parseMaxSubsetPageMemory =
+        Math.max(parseMaxSubsetPageMemory, queryStatistics.maxSubsetPageMemory);
+    parseMaxSubsetTablets = Math.max(parseMaxSubsetTablets, queryStatistics.maxSubsetTablets);
+  }
+
   private void throwIfDeferredException() {
     if (deferredException != null) {
       final RuntimeException exception = deferredException;
       deferredException = null;
+      recordFailureIfNotMemoryPressure(exception);
       throw exception;
     }
   }
@@ -497,15 +526,25 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                 private Iterator<Tablet> tabletIterator = null;
                 private Map.Entry<IDeviceID, List<String>> pendingEntry;
 
+                private boolean hasNextTabletIterator() {
+                  try {
+                    return tabletIterator.hasNext();
+                  } catch (final RuntimeException e) {
+                    recordFailureIfNotMemoryPressure(e);
+                    throw e;
+                  }
+                }
+
                 @Override
                 public boolean hasNext() {
                   throwIfDeferredException();
                   boolean hasNext = false;
-                  while (tabletIterator == null || !tabletIterator.hasNext()) {
+                  while (tabletIterator == null || !hasNextTabletIterator()) {
                     if (pendingEntry == null) {
                       if (!deviceMeasurementsMapIterator.hasNext()) {
                         // Record end time when no more data
                         if (parseStartTimeRecorded && !parseEndTimeRecorded) {
+                          syncQueryStatistics();
                           recordParseEndTime();
                         }
                         close();
@@ -530,7 +569,8 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                                 directPage,
                                 allocatedMemoryBlockForTablet,
                                 currentModifications,
-                                tabletStringInternPool);
+                                tabletStringInternPool,
+                                queryStatistics);
                         activeDirectIterator = (DirectAlignedQueryTabletIterator) tabletIterator;
                       } else {
                         tabletIterator =
@@ -546,7 +586,8 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                                 directPage,
                                 allocatedMemoryBlockForTablet,
                                 currentModifications,
-                                tabletStringInternPool);
+                                tabletStringInternPool,
+                                queryStatistics);
                         activeDirectIterator = (DirectNonalignedQueryTabletIterator) tabletIterator;
                       }
                       pendingEntry = null;
@@ -555,6 +596,7 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                           && LoadTsFileDataTypeConverter.isMemoryPressureException(e)) {
                         throw (RuntimeException) e;
                       }
+                      recordFailureIfNotMemoryPressure(e);
                       close();
                       throw new PipeException(
                           DataNodePipeMessages.FAILED_TO_CREATE_TSFILEINSERTIONDATATABLETITERATOR,
@@ -577,7 +619,13 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                     throw new NoSuchElementException();
                   }
 
-                  final Tablet tablet = tabletIterator.next();
+                  final Tablet tablet;
+                  try {
+                    tablet = tabletIterator.next();
+                  } catch (final RuntimeException e) {
+                    recordFailureIfNotMemoryPressure(e);
+                    throw e;
+                  }
                   // Record tablet metrics
                   recordTabletMetrics(tablet);
                   releaseTabletMemoryBlock();
@@ -588,6 +636,7 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                   try {
                     isLast = !hasNext();
                   } catch (final RuntimeException e) {
+                    recordFailureIfNotMemoryPressure(e);
                     deferredException = e;
                     isLast = false;
                   }
@@ -704,5 +753,31 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
     measurementDataTypeMap = null;
     deviceIsAlignedMap = null;
     deviceMeasurementsMapIterator = Collections.emptyIterator();
+  }
+
+  static final class QueryStatistics {
+    private long chunkCount;
+    private long pageCount;
+    private long subsetCount;
+    private int maxSubsetColumns;
+    private long maxSubsetChunkMemory;
+    private long maxSubsetPageMemory;
+    private int maxSubsetTablets;
+
+    void recordSubset(final int columns, final long chunkMemory, final long pageMemory) {
+      ++chunkCount;
+      ++subsetCount;
+      maxSubsetColumns = Math.max(maxSubsetColumns, columns);
+      maxSubsetChunkMemory = Math.max(maxSubsetChunkMemory, chunkMemory);
+      maxSubsetPageMemory = Math.max(maxSubsetPageMemory, pageMemory);
+    }
+
+    void recordPage() {
+      ++pageCount;
+    }
+
+    void recordSubsetTablets(final int tablets) {
+      maxSubsetTablets = Math.max(maxSubsetTablets, tablets);
+    }
   }
 }

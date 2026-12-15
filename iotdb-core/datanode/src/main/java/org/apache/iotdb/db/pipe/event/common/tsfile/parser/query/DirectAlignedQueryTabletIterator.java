@@ -81,6 +81,8 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
   private DirectQueryChunk[] pendingChunks;
   private ChunkDirectTabletReader currentReader;
   private boolean closed;
+  private final TsFileInsertionEventQueryParser.QueryStatistics statistics;
+  private int currentSubsetTablets;
 
   DirectAlignedQueryTabletIterator(
       final TsFileSequenceReader reader,
@@ -95,6 +97,37 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
       final TsFileInsertionEventParserMemoryBlock allocatedBlockForTablet,
       final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
       final TabletStringInternPool tabletStringInternPool)
+      throws IOException {
+    this(
+        reader,
+        measurementDataTypeMap,
+        deviceId,
+        measurements,
+        startTime,
+        endTime,
+        metadataBlock,
+        chunkBlock,
+        pageBlock,
+        allocatedBlockForTablet,
+        modifications,
+        tabletStringInternPool,
+        new TsFileInsertionEventQueryParser.QueryStatistics());
+  }
+
+  DirectAlignedQueryTabletIterator(
+      final TsFileSequenceReader reader,
+      final Map<String, TSDataType> measurementDataTypeMap,
+      final IDeviceID deviceId,
+      final List<String> measurements,
+      final long startTime,
+      final long endTime,
+      final TsFileInsertionEventParserMemoryBlock metadataBlock,
+      final TsFileInsertionEventParserMemoryBlock chunkBlock,
+      final TsFileInsertionEventParserMemoryBlock pageBlock,
+      final TsFileInsertionEventParserMemoryBlock allocatedBlockForTablet,
+      final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
+      final TabletStringInternPool tabletStringInternPool,
+      final TsFileInsertionEventQueryParser.QueryStatistics statistics)
       throws IOException {
     this.reader = reader;
     this.deviceId = deviceId;
@@ -120,6 +153,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     this.pageBlock = pageBlock;
     this.allocatedBlockForTablet = Objects.requireNonNull(allocatedBlockForTablet);
     this.modifications = modifications;
+    this.statistics = statistics;
     final List<String> projection = new ArrayList<>(this.measurements.size() + 1);
     projection.addAll(this.measurements);
     projection.add("");
@@ -166,9 +200,14 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
       while (true) {
         if (currentReader != null) {
           // Retry a failed reservation on the already decoded page before advancing the cursor.
-          if (currentReader.hasCurrentRow()
-              || (currentReader.hasNextPage()
-                  && currentReader.loadNextPage(pageBlock::forceResize))) {
+          boolean hasRow = currentReader.hasCurrentRow();
+          if (!hasRow && currentReader.hasNextPage()) {
+            hasRow = currentReader.loadNextPage(pageBlock::forceResize);
+            if (hasRow) {
+              statistics.recordPage();
+            }
+          }
+          if (hasRow) {
             final long bytes = currentReader.currentPageRamBytes();
             if (pageBlock.getMemoryUsageInBytes() != bytes) {
               pageBlock.forceResize(bytes);
@@ -235,6 +274,10 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
       throw new PipeException(DataNodePipeMessages.FAILED_TO_BUILD_TABLET, e);
     }
     PipeTabletUtils.compactBitMaps(tablet);
+    if (tablet.getRowSize() > 0) {
+      ++currentSubsetTablets;
+      statistics.recordSubsetTablets(currentSubsetTablets);
+    }
     return tablet;
   }
 
@@ -327,6 +370,16 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
                 timeModsInfo,
                 ChunkDirectTabletReader.RowRetention.DROP_ROWS_WITHOUT_KEPT_CELL,
                 false);
+        int columns = 0;
+        long pageBytes = ChunkDirectTabletReader.estimateTimePageBytes(timeChunk);
+        for (final Chunk valueChunk : valueChunks) {
+          if (valueChunk != null) {
+            ++columns;
+            pageBytes += ChunkDirectTabletReader.estimatePageBytes(valueChunk);
+          }
+        }
+        statistics.recordSubset(columns, chunkBytes, pageBytes);
+        currentSubsetTablets = 0;
         pendingChunks = null;
         ++nextChunkMetadataIndex;
         return;

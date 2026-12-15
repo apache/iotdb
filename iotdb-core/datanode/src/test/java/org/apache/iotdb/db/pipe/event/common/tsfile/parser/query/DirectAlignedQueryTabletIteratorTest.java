@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.query;
 
+import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.PrefixTreePattern;
 import org.apache.iotdb.db.exception.load.LoadRuntimeOutOfMemoryException;
@@ -28,12 +29,18 @@ import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventP
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryManager;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.scan.TsFileInsertionEventScanParser;
+import org.apache.iotdb.db.utils.TestFileEncryptionParameterProvider;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 
+import org.apache.tsfile.common.conf.TSFileConfig;
+import org.apache.tsfile.common.conf.TSFileDescriptor;
+import org.apache.tsfile.encrypt.EncryptParameter;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.ChunkMetadata;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.StringArrayDeviceID;
+import org.apache.tsfile.file.metadata.enums.CompressionType;
+import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.write.TsFileWriter;
@@ -44,6 +51,8 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import java.io.File;
+import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -55,6 +64,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -210,6 +220,134 @@ public class DirectAlignedQueryTabletIteratorTest {
       Assert.assertEquals(row.time, row.s0);
       Assert.assertEquals(row.time >= 30 && row.time < 40 ? null : "v" + (row.time % 4), row.s2);
     }
+  }
+
+  @Test
+  public void testEncryptedAlignedQueryDoesNotWindowEncryptedPages() throws Exception {
+    final TSFileConfig config = TSFileDescriptor.getInstance().getConfig();
+    final int originalMaxNumberOfPointsInPage = config.getMaxNumberOfPointsInPage();
+    final int originalPageSizeInByte = config.getPageSizeInByte();
+    final String originalTimeEncoder = config.getTimeEncoder();
+    final CompressionType originalCompressor = config.getCompressor();
+    TestFileEncryptionParameterProvider.enable();
+    try {
+      config.setMaxNumberOfPointsInPage(16_384);
+      config.setPageSizeInByte(256 * 1024);
+      config.setTimeEncoder(TSEncoding.PLAIN.name());
+      config.setCompressor(CompressionType.UNCOMPRESSED.name());
+
+      final File file =
+          Files.createTempDirectory("direct-encrypted-query").resolve("encrypted.tsfile").toFile();
+      final List<IMeasurementSchema> schemas =
+          Arrays.asList(
+              new MeasurementSchema(
+                  "s0", TSDataType.INT64, TSEncoding.PLAIN, CompressionType.UNCOMPRESSED),
+              new MeasurementSchema(
+                  "s1", TSDataType.DOUBLE, TSEncoding.PLAIN, CompressionType.UNCOMPRESSED));
+      final int rows = 16_384 * 3;
+      try (final EncryptParameter parameter = TestFileEncryptionParameterProvider.newParameter();
+          final TsFileWriter writer = new TsFileWriter(file, parameter)) {
+        writer.registerAlignedTimeseries(new PartialPath("root.sg.d0"), schemas);
+        final Tablet tablet = new Tablet("root.sg.d0", schemas, rows);
+        for (int row = 0; row < rows; ++row) {
+          tablet.addTimestamp(row, row);
+          tablet.addValue(row, 0, (long) row);
+          tablet.addValue(row, 1, (double) row);
+        }
+        writer.writeAligned(tablet);
+      }
+
+      int rowCount = 0;
+      try (final TsFileInsertionEventQueryParser parser =
+          new TsFileInsertionEventQueryParser(
+              file,
+              new PrefixTreePattern("root"),
+              16_384,
+              rows - 1,
+              Collections.singletonMap(DEVICE, Collections.singletonList("s0")),
+              false)) {
+        for (final TabletInsertionEvent event : parser.toTabletInsertionEvents()) {
+          final Tablet tablet = ((PipeRawTabletInsertionEvent) event).convertToTablet();
+          for (int row = 0; row < tablet.getRowSize(); ++row) {
+            final long time = tablet.getTimestamp(row);
+            Assert.assertEquals(time, ((long[]) tablet.getValues()[0])[row]);
+            ++rowCount;
+          }
+        }
+      }
+      Assert.assertEquals(rows - 16_384, rowCount);
+    } finally {
+      config.setMaxNumberOfPointsInPage(originalMaxNumberOfPointsInPage);
+      config.setPageSizeInByte(originalPageSizeInByte);
+      config.setTimeEncoder(originalTimeEncoder);
+      config.setCompressor(originalCompressor.name());
+      TestFileEncryptionParameterProvider.disable();
+    }
+  }
+
+  @Test
+  public void testQueryParserRecordsParseStructure() throws Exception {
+    final File file = Files.createTempDirectory("query-structure").resolve("data.tsfile").toFile();
+    writeAlignedFile(file);
+    final TsFileInsertionEventQueryParser parser =
+        new TsFileInsertionEventQueryParser(
+            "structure_pipe",
+            1L,
+            file,
+            new PrefixTreePattern("root"),
+            Long.MIN_VALUE,
+            Long.MAX_VALUE,
+            null,
+            null,
+            false);
+    try (parser) {
+      for (final TabletInsertionEvent ignored : parser.toTabletInsertionEvents()) {
+        Assert.assertNotNull(ignored);
+      }
+    }
+    Assert.assertEquals(1L, longField(parser, "parseChunkCount"));
+    Assert.assertEquals(1L, longField(parser, "parseSubsetCount"));
+    Assert.assertTrue(longField(parser, "parsePageCount") > 0L);
+    Assert.assertEquals(3L, longField(parser, "parseMaxSubsetColumns"));
+    Assert.assertTrue(longField(parser, "parseMaxSubsetTablets") > 0L);
+  }
+
+  @Test
+  public void testQueryParserRecordsParseFailure() throws Exception {
+    final File missing =
+        new File(Files.createTempDirectory("query-failure").toFile(), "missing.tsfile");
+    QUERY_FAILURES.set(0);
+    Assert.assertThrows(IOException.class, () -> new RecordingQueryParser(missing));
+    Assert.assertEquals(1, QUERY_FAILURES.get());
+  }
+
+  private static final AtomicInteger QUERY_FAILURES = new AtomicInteger();
+
+  private static final class RecordingQueryParser extends TsFileInsertionEventQueryParser {
+    private RecordingQueryParser(final File file) throws IOException, IllegalPathException {
+      super(
+          "failure_pipe",
+          1L,
+          file,
+          new PrefixTreePattern("root"),
+          Long.MIN_VALUE,
+          Long.MAX_VALUE,
+          null,
+          null,
+          false);
+    }
+
+    @Override
+    protected void recordParseFailure(final Throwable failure) {
+      QUERY_FAILURES.incrementAndGet();
+      super.recordParseFailure(failure);
+    }
+  }
+
+  private static long longField(final Object object, final String name) throws Exception {
+    final Field field = TsFileInsertionEventParser.class.getDeclaredField(name);
+    field.setAccessible(true);
+    return ((Number) field.get(object)).longValue();
   }
 
   private static List<TabularRow> read(final File file, final boolean direct) throws Exception {
