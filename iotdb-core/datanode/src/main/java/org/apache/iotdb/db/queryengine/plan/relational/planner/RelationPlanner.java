@@ -62,6 +62,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Cast;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.CoalesceExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DereferenceExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DoubleLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Except;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FunctionCall;
@@ -81,6 +82,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QuerySpecification;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Relation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.RowPattern;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SearchedCaseExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SetOperation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SkipTo;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SortItem;
@@ -93,6 +95,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Union;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.UnpivotRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Values;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.VariableDefinition;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.WhenClause;
 import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
 import org.apache.iotdb.commons.queryengine.utils.cte.CteDataStore;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
@@ -199,6 +202,8 @@ import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.c
 import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList.toImmutableList;
 import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet.toImmutableSet;
 import static org.apache.tsfile.read.common.type.BooleanType.BOOLEAN;
+import static org.apache.tsfile.read.common.type.DoubleType.DOUBLE;
+import static org.apache.tsfile.read.common.type.FloatType.FLOAT;
 import static org.apache.tsfile.read.common.type.LongType.INT64;
 import static org.apache.tsfile.read.common.type.StringType.STRING;
 
@@ -490,6 +495,7 @@ public class RelationPlanner implements AstVisitor<RelationPlan, Void> {
     Map<Symbol, AggregationNode.Aggregation> aggregations = new LinkedHashMap<>();
     List<Symbol> results = new ArrayList<>();
     PlanNode source = withMasks.getRoot();
+    List<Symbol> distinctOnKeys = new ArrayList<>();
     Map<List<Symbol>, Symbol> distinctMarkers = new HashMap<>();
     Assignments.Builder maskAssignments = Assignments.builder();
     for (PivotBinding.Output output : binding.getOutputs()) {
@@ -498,21 +504,22 @@ public class RelationPlanner implements AstVisitor<RelationPlan, Void> {
       List<Symbol> arguments = call.getArguments().stream().map(withMasks::translate).toList();
       Symbol mask = withMasks.translate(output.mask());
       if (call.isDistinct()) {
-        // Include the cell masks in the key so equal arguments in different cells count separately.
-        // Share one marker per argument list regardless of the number of generated pivot columns.
+        // The ON tuple identifies a cell. Share its keys across all DISTINCT argument lists.
+        if (distinctMarkers.isEmpty()) {
+          source = preparePivotDistinctKeys(node, withMasks, distinctOnKeys);
+        }
         Symbol marker = distinctMarkers.get(arguments);
         if (marker == null) {
           marker = symbolAllocator.newSymbol("distinct", BOOLEAN);
-          ImmutableSet.Builder<Symbol> keys =
-              ImmutableSet.<Symbol>builder().addAll(grouping).addAll(arguments);
-          masks.forEach(expression -> keys.add(withMasks.translate(expression)));
+          ImmutableSet<Symbol> keys =
+              ImmutableSet.<Symbol>builder()
+                  .addAll(grouping)
+                  .addAll(arguments)
+                  .addAll(distinctOnKeys)
+                  .build();
           source =
               new MarkDistinctNode(
-                  idAllocator.genPlanNodeId(),
-                  source,
-                  marker,
-                  List.copyOf(keys.build()),
-                  Optional.empty());
+                  idAllocator.genPlanNodeId(), source, marker, keys.asList(), Optional.empty());
           distinctMarkers.put(arguments, marker);
         }
         Symbol distinctMask = symbolAllocator.newSymbol("pivot_distinct", BOOLEAN);
@@ -574,6 +581,50 @@ public class RelationPlanner implements AstVisitor<RelationPlan, Void> {
         analysis.getScope(node),
         outputSymbols,
         outerContext);
+  }
+
+  private PlanNode preparePivotDistinctKeys(
+      PivotRelation node, PlanBuilder withMasks, List<Symbol> keys) {
+    PlanNode source = withMasks.getRoot();
+    Assignments.Builder projections = Assignments.builder();
+    for (PivotRelation.OnItem item : node.getOnItems()) {
+      Symbol key = withMasks.translate(item.expression());
+      Type type = analysis.getType(item.expression());
+      if (type.equals(FLOAT) || type.equals(DOUBLE)) {
+        Expression isNegativeZero =
+            new ComparisonExpression(
+                ComparisonExpression.Operator.EQUAL,
+                key.toSymbolReference(),
+                new Cast(new DoubleLiteral(-0.0d), toSqlType(type)));
+        if (item.values().isPresent()) {
+          // Explicit IN masks distinguish signed zeros, but the grouping hash merges them.
+          // Keep the sign in the key so an unmatched zero cannot consume the DISTINCT marker.
+          Symbol negativeZero = symbolAllocator.newSymbol("pivot_negative_zero", BOOLEAN);
+          projections.put(negativeZero, isNegativeZero);
+          keys.add(negativeZero);
+        } else {
+          // Discovery and its masks treat both signs of zero as one cell.
+          Symbol normalized = symbolAllocator.newSymbol("pivot_key", type);
+          projections.put(
+              normalized,
+              new SearchedCaseExpression(
+                  List.of(
+                      new WhenClause(
+                          isNegativeZero, new Cast(new DoubleLiteral(0.0d), toSqlType(type)))),
+                  key.toSymbolReference()));
+          key = normalized;
+        }
+      }
+      keys.add(key);
+    }
+    Assignments normalized = projections.build();
+    if (normalized.getOutputs().isEmpty()) {
+      return source;
+    }
+    return new ProjectNode(
+        idAllocator.genPlanNodeId(),
+        source,
+        Assignments.builder().putIdentities(source.getOutputSymbols()).putAll(normalized).build());
   }
 
   private RelationPlan planMaterializedPivotInput(PivotRelation node, PivotInputStore input) {

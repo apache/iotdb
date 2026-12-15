@@ -64,14 +64,18 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.ByteBuffer;
 import java.time.format.DateTimeParseException;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import static org.apache.iotdb.calc.metric.QueryExecutionMetricSet.WAIT_FOR_RESULT;
 import static org.apache.iotdb.commons.utils.ErrorHandlingCommonUtils.getRootCause;
@@ -484,8 +488,32 @@ public class QueryExecution implements IQueryExecution {
     }
   }
 
+  /**
+   * One synchronous KILL ALL traversal, including children of already published retrying queries.
+   */
+  public static final class CancellationBatch implements Consumer<IQueryExecution> {
+    private final Set<IQueryExecution> cancelled =
+        Collections.newSetFromMap(new IdentityHashMap<>());
+
+    @Override
+    public void accept(IQueryExecution execution) {
+      if (!cancelled.add(execution)) {
+        return;
+      }
+      if (execution instanceof QueryExecution query) {
+        query.cancel(this);
+      } else {
+        execution.cancel();
+      }
+    }
+  }
+
   @Override
   public void cancel() {
+    cancel(IQueryExecution::cancel);
+  }
+
+  private void cancel(Consumer<IQueryExecution> cancelChild) {
     Throwable cause = new KilledByOthersException();
     boolean cancelled =
         stateMachine.transitionToCanceled(
@@ -493,7 +521,7 @@ public class QueryExecution implements IQueryExecution {
             new TSStatus(TSStatusCode.QUERY_WAS_KILLED.getStatusCode())
                 .setMessage(KilledByOthersException.MESSAGE));
     if (cancelled) {
-      context.cancelQuery(this);
+      context.cancelQuery(this, cancelChild);
     } else {
       // cancel failed, means this query has already in a done state, we can do nothing to change
       // the state but clean up the resource if needed

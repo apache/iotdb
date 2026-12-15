@@ -157,6 +157,83 @@ public class CoordinatorTest {
   }
 
   @Test
+  public void testKillAllCancelsPublishedDiscoveryChildOnce() throws Throwable {
+    long parentId = NEXT_QUERY_ID.getAndIncrement();
+    executedQueryIds.add(parentId);
+    IQueryExecution parentExecution = mock(IQueryExecution.class);
+    when(parentExecution.isQuery()).thenReturn(true);
+    execute(
+        parentId,
+        "PIVOT t ON k USING SUM(v)",
+        false,
+        (parent, start) -> {
+          Coordinator.getInstance().registerPivotDiscovery(parent);
+          when(parentExecution.getQueryId()).thenReturn(parent.getQueryId().getId());
+          assertChildCancelledOnce(parent);
+          return parentExecution;
+        });
+    verify(parentExecution).cancel();
+  }
+
+  @Test
+  public void testKillAllCancelsExecutionOnceDuringDiscoveryHandoff() throws Throwable {
+    long id = NEXT_QUERY_ID.getAndIncrement();
+    executedQueryIds.add(id);
+    IQueryExecution execution = mock(IQueryExecution.class);
+    execute(
+        id,
+        "PIVOT t ON k USING SUM(v)",
+        false,
+        (parent, start) -> {
+          Coordinator coordinator = Coordinator.getInstance();
+          coordinator.registerPivotDiscovery(parent);
+          when(execution.getQueryId()).thenReturn(parent.getQueryId().getId());
+          // At this point in Coordinator.execution the context will have its execution set.
+          // Simulate the overlap between publishing it and retiring the discovery handle.
+          when(execution.isQuery())
+              .thenAnswer(
+                  invocation -> {
+                    coordinator.registerQueryExecution(id, execution);
+                    killAll();
+                    return true;
+                  })
+              .thenReturn(true);
+          return execution;
+        });
+    verify(execution).cancel();
+  }
+
+  @Test
+  public void testKillAllCancelsPublishedDiscoveryChildOnceDuringRetry() throws Throwable {
+    QueryExecution execution = executeQuery(QUERY_TIMEOUT_IN_MS);
+    MPPQueryContext parent = execution.getContext();
+    parent.prepareForRetry();
+    assertChildCancelledOnce(parent);
+    assertEquals(TSStatusCode.QUERY_WAS_KILLED.getStatusCode(), statusCodeOf(execution));
+  }
+
+  private void assertChildCancelledOnce(MPPQueryContext parent) {
+    MPPQueryContext child = newTableQueryContext("SELECT k, v FROM t");
+    child.setParentQueryContext(parent);
+    IQueryExecution discovery = mock(IQueryExecution.class);
+    when(discovery.isQuery()).thenReturn(true);
+    when(discovery.getQueryId()).thenReturn(child.getQueryId().getId());
+    child.setQueryExecution(discovery);
+    executedQueryIds.add(child.getLocalQueryId());
+    Coordinator.getInstance().registerQueryExecution(child.getLocalQueryId(), discovery);
+    killAll();
+    verify(discovery).cancel();
+  }
+
+  private static void killAll() {
+    DataNodeInternalRPCServiceImpl service = mock(DataNodeInternalRPCServiceImpl.class);
+    when(service.killQueryInstance(any(TKillQueryInstanceReq.class))).thenCallRealMethod();
+    assertEquals(
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+        service.killQueryInstance(new TKillQueryInstanceReq()).getCode());
+  }
+
+  @Test
   public void testKillPublishedQueryDuringDiscoveryRetry() throws Throwable {
     QueryExecution execution = executeQuery(QUERY_TIMEOUT_IN_MS);
     MPPQueryContext parent = execution.getContext();

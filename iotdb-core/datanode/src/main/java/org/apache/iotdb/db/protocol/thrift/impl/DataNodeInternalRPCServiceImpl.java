@@ -155,6 +155,7 @@ import org.apache.iotdb.db.queryengine.plan.analyze.schema.ClusterSchemaFetcher;
 import org.apache.iotdb.db.queryengine.plan.analyze.schema.ISchemaFetcher;
 import org.apache.iotdb.db.queryengine.plan.execution.ExecutionResult;
 import org.apache.iotdb.db.queryengine.plan.execution.IQueryExecution;
+import org.apache.iotdb.db.queryengine.plan.execution.QueryExecution;
 import org.apache.iotdb.db.queryengine.plan.execution.TestInsertPlanValidator;
 import org.apache.iotdb.db.queryengine.plan.expression.Expression;
 import org.apache.iotdb.db.queryengine.plan.expression.binary.GreaterEqualExpression;
@@ -2898,16 +2899,21 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
     String allowedUsername = req.getAllowedUsername();
     if (queryId == null) {
       // Look up discovery first so a concurrent handoff cannot hide the query from both maps.
-      coordinator.getPivotDiscoveryContexts().stream()
+      List<MPPQueryContext> discoveries = coordinator.getPivotDiscoveryContexts();
+      List<IQueryExecution> executions = coordinator.getAllQueryExecutions();
+      // Snapshot both registries before notifying listeners. A later publication is cancelled
+      // by setQueryExecution and cannot also be in this broadcast's execution snapshot.
+      QueryExecution.CancellationBatch cancelOnce = new QueryExecution.CancellationBatch();
+      discoveries.stream()
           .filter(MPPQueryContext::isQuery)
           .filter(
               context -> allowedUsername == null || allowedUsername.equals(context.getUsername()))
-          .forEach(MPPQueryContext::cancelQuery);
-      coordinator.getAllQueryExecutions().stream()
+          .forEach(context -> context.cancelQueryWith(cancelOnce));
+      executions.stream()
           .filter(
               iQueryExecution ->
                   allowedUsername == null || allowedUsername.equals(iQueryExecution.getUser()))
-          .forEach(IQueryExecution::cancel);
+          .forEach(cancelOnce);
     } else {
       MPPQueryContext discovery = coordinator.getPivotDiscoveryContext(queryId);
       if (discovery != null && discovery.isQuery()) {

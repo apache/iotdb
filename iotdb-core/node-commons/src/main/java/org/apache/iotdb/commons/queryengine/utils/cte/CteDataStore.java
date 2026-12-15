@@ -46,6 +46,7 @@ public class CteDataStore implements Accountable {
   private final long maxBytes;
   private final int maxRows;
   private final boolean inclusiveLimit;
+  private boolean memoryReservedByOwner;
 
   public enum AddResult {
     SUCCESS,
@@ -152,6 +153,15 @@ public class CteDataStore implements Accountable {
 
   public int incrementAndGetCount() {
     return count.incrementAndGet();
+  }
+
+  /** Set before publishing a store whose owner holds the reservation across all scans. */
+  public void markMemoryReservedByOwner() {
+    memoryReservedByOwner = true;
+  }
+
+  public boolean isMemoryReservedByOwner() {
+    return memoryReservedByOwner;
   }
 
   public int decrementAndGetCount() {

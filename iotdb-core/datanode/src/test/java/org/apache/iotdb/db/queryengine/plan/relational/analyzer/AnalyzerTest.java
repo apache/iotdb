@@ -94,6 +94,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.SymbolAllocator;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.TableLogicalPlanner;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.distribute.TableDistributedPlanner;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PruneUnpivotColumns;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PruneUnpivotSourceColumns;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.AggregationTableScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.DeviceTableScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.ExchangeNode;
@@ -1880,7 +1881,10 @@ public class AnalyzerTest {
         !node.getChildren().isEmpty();
         node = node.getChildren().get(0)) {
       assertEquals(1, node.getChildren().size());
-      if (node instanceof MarkDistinctNode) {
+      if (node instanceof MarkDistinctNode distinct) {
+        assertEquals(
+            ImmutableSet.of(Symbol.of("tag2"), Symbol.of("s1"), Symbol.of("tag1")),
+            ImmutableSet.copyOf(distinct.getDistinctSymbols()));
         markers++;
       }
     }
@@ -1990,11 +1994,41 @@ public class AnalyzerTest {
               List.of(runOptimizers))
           .plan(analysis);
       assertFalse(stats.getTopRuleStats().isEmpty());
-      assertEquals(
-          sql,
-          sql.equals(unpivot),
-          stats.getTopRuleStats().stream()
-              .anyMatch(stat -> stat.rule().equals(PruneUnpivotColumns.class.getCanonicalName())));
+      for (Class<?> rule : List.of(PruneUnpivotColumns.class, PruneUnpivotSourceColumns.class)) {
+        assertEquals(
+            sql,
+            sql.equals(unpivot),
+            stats.getTopRuleStats().stream()
+                .anyMatch(stat -> stat.rule().equals(rule.getCanonicalName())));
+      }
+    }
+  }
+
+  @Test
+  public void testUnpivotPrunesUnusedSourceColumnsWithAllOutputsSelected() {
+    for (String sql :
+        List.of(
+            "SELECT * FROM table1 UNPIVOT (val FOR metric IN (s1 + 1 AS first, s2 + 1 AS second))",
+            "SELECT * FROM table1 UNPIVOT (val FOR metric IN (s1, s3))",
+            "UNPIVOT (SELECT tag1, s1 FROM table1 ORDER BY s2) ON s1 INTO NAME metric VALUE val")) {
+      Analysis analysis = analyzeSQL(sql, TEST_MATADATA, QUERY_CONTEXT);
+      PlanNode root =
+          new TableLogicalPlanner(
+                  QUERY_CONTEXT,
+                  TEST_MATADATA,
+                  SESSION_INFO,
+                  new SymbolAllocator(),
+                  DEFAULT_WARNING)
+              .plan(analysis)
+              .getRootNode();
+      UnpivotNode unpivot =
+          PlanNodeSearcher.searchFrom(root)
+              .whereIsInstanceOfAny(UnpivotNode.class)
+              .findOnlyElement();
+      ImmutableSet.Builder<Symbol> inputs = ImmutableSet.builder();
+      inputs.addAll(unpivot.getRetained());
+      unpivot.getSources().forEach(inputs::addAll);
+      assertEquals(sql, inputs.build(), ImmutableSet.copyOf(unpivot.getChild().getOutputSymbols()));
     }
   }
 

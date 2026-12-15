@@ -109,6 +109,7 @@ public final class CoordinatorPivotInputPreparer implements PivotInputPreparer {
     NotThreadSafeMemoryReservationManager reservation =
         new NotThreadSafeMemoryReservationManager(
             context.getQueryId(), PivotInputStore.class.getName());
+    reservation.setHighestPriority(context.needSetHighestPriority());
     Throwable failure = null;
     try {
       context.checkTimeOut();

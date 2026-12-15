@@ -184,12 +184,46 @@ public class IoTDBPivotIT {
           new String[] {"d1,60.0,"},
           DATABASE);
       tableResultSetEqualTest(
+          "PIVOT (SELECT device, CAST(CASE WHEN temp = 10 THEN '-0.0' ELSE '0.0' END AS "
+              + type
+              + ") AS k, status FROM readings) ON k USING COUNT(DISTINCT status) GROUP BY device",
+          new String[] {"device", "0.0"},
+          new String[] {"d1,2,"},
+          DATABASE);
+      tableResultSetEqualTest(
           "PIVOT special_values ON k_"
               + type.toLowerCase(Locale.ENGLISH)
               + " USING SUM(temp) GROUP BY device",
           new String[] {"device", "-Infinity", "Infinity", "NaN"},
           new String[] {"d1,30.0,20.0,10.0,"},
           DATABASE);
+    }
+  }
+
+  @Test
+  public void testStaticPivotDistinctSignedZeros() {
+    for (String type : List.of("FLOAT", "DOUBLE")) {
+      // The same status occurs at both signs of zero. Neither cell may consume the other's marker.
+      for (String order : List.of("ASC", "DESC")) {
+        String input =
+            "PIVOT (SELECT device, CAST(CASE WHEN temp = 10 THEN '-0.0' ELSE '0.0' END AS "
+                + type
+                + ") AS k, status, temp FROM readings ORDER BY temp "
+                + order
+                + ") ON k IN ";
+        tableResultSetEqualTest(
+            input + "(0.0 AS pos) USING COUNT(DISTINCT status) GROUP BY device",
+            new String[] {"device", "pos"},
+            new String[] {"d1,2,"},
+            DATABASE);
+        tableResultSetEqualTest(
+            input
+                + "(0.0 AS pos, '-0.0' AS neg) USING COUNT(DISTINCT status) AS uniq, "
+                + "COUNT(status) AS total GROUP BY device",
+            new String[] {"device", "pos_uniq", "pos_total", "neg_uniq", "neg_total"},
+            new String[] {"d1,2,2,1,1,"},
+            DATABASE);
+      }
     }
   }
 

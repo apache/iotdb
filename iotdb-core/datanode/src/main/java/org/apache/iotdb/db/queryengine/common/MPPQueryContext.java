@@ -80,6 +80,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 
 /**
@@ -92,7 +93,7 @@ public class MPPQueryContext implements IAuditEntity {
   private String sql;
   private String auditSqlString;
   private final QueryId queryId;
-  private List<Runnable> cancellationListeners;
+  private List<CancellationListener> cancellationListeners;
   private Runnable detachFromParent;
   private volatile boolean cancellationRequested;
   private boolean pivotDiscoveryRegistered;
@@ -442,12 +443,22 @@ public class MPPQueryContext implements IAuditEntity {
   }
 
   public void cancelQuery() {
-    cancelQuery(null);
+    cancelQueryWith(IQueryExecution::cancel);
+  }
+
+  @FunctionalInterface
+  private interface CancellationListener {
+    void onCancel(Consumer<IQueryExecution> cancel);
+  }
+
+  /** Propagate the same cancellation action to discovery children for the entire broadcast. */
+  public void cancelQueryWith(Consumer<IQueryExecution> cancel) {
+    cancelQuery(null, cancel);
   }
 
   // A KILL routed to an already published execution must also reach discovery during retry.
-  public void cancelQuery(IQueryExecution alreadyCancelled) {
-    List<Runnable> listeners;
+  public void cancelQuery(IQueryExecution alreadyCancelled, Consumer<IQueryExecution> cancel) {
+    List<CancellationListener> listeners;
     IQueryExecution execution;
     synchronized (this) {
       if (cancellationRequested) {
@@ -458,13 +469,19 @@ public class MPPQueryContext implements IAuditEntity {
       cancellationListeners = null;
       execution = queryExecution;
     }
-    listeners.forEach(Runnable::run);
+    for (CancellationListener listener : listeners) {
+      listener.onCancel(cancel);
+    }
     if (execution != null && execution != alreadyCancelled) {
-      execution.cancel();
+      cancel.accept(execution);
     }
   }
 
   public void addCancellationListener(Runnable listener) {
+    addCancellationListener(ignored -> listener.run());
+  }
+
+  private void addCancellationListener(CancellationListener listener) {
     boolean runImmediately;
     synchronized (this) {
       runImmediately = cancellationRequested;
@@ -476,18 +493,18 @@ public class MPPQueryContext implements IAuditEntity {
       }
     }
     if (runImmediately) {
-      listener.run();
+      listener.onCancel(IQueryExecution::cancel);
     }
   }
 
-  private synchronized void removeCancellationListener(Runnable listener) {
+  private synchronized void removeCancellationListener(CancellationListener listener) {
     if (cancellationListeners != null) {
       cancellationListeners.remove(listener);
     }
   }
 
   public void setParentQueryContext(MPPQueryContext parent) {
-    Runnable listener = this::cancelQuery;
+    CancellationListener listener = this::cancelQueryWith;
     detachFromParent = () -> parent.removeCancellationListener(listener);
     parent.addCancellationListener(listener);
   }

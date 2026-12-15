@@ -77,6 +77,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.Pr
 import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PruneUnionColumns;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PruneUnionSourceColumns;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PruneUnpivotColumns;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PruneUnpivotSourceColumns;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PruneWindowColumns;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PushDownFilterIntoWindow;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PushDownLimitIntoWindow;
@@ -414,6 +415,7 @@ public class LogicalOptimizeFactory {
                     new RuleStatsRecorder(),
                     ImmutableSet.<Rule<?>>builder()
                         .add(new PruneUnpivotColumns())
+                        .add(new PruneUnpivotSourceColumns())
                         .addAll(rules)
                         .build()));
     return (plan, context) ->

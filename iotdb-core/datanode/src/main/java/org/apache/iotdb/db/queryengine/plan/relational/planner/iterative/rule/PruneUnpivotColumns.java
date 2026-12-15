@@ -24,13 +24,11 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnpivotNode;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
 import static org.apache.iotdb.calc.plan.relational.utils.matching.Pattern.typeOf;
-import static org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.Util.restrictOutputs;
 
 public class PruneUnpivotColumns extends ProjectOffPushDownRule<UnpivotNode> {
   public PruneUnpivotColumns() {
@@ -42,11 +40,7 @@ public class PruneUnpivotColumns extends ProjectOffPushDownRule<UnpivotNode> {
       Context context, UnpivotNode node, Set<Symbol> referencedOutputs) {
     List<Symbol> retained =
         node.getRetained().stream().filter(referencedOutputs::contains).toList();
-    // All sources affect row multiplicity and null filtering, even when projecting just the name.
-    Set<Symbol> required = new HashSet<>(retained);
-    node.getSources().forEach(required::addAll);
-    Optional<PlanNode> child = restrictOutputs(context.getIdAllocator(), node.getChild(), required);
-    if (retained.size() == node.getRetained().size() && child.isEmpty()) {
+    if (retained.size() == node.getRetained().size()) {
       return Optional.empty();
     }
     List<Symbol> outputs = new ArrayList<>(retained);
@@ -55,7 +49,7 @@ public class PruneUnpivotColumns extends ProjectOffPushDownRule<UnpivotNode> {
     return Optional.of(
         new UnpivotNode(
             node.getPlanNodeId(),
-            child.orElse(node.getChild()),
+            node.getChild(),
             retained,
             node.getSources(),
             node.getNames(),

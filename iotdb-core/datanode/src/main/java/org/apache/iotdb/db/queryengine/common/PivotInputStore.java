@@ -45,6 +45,7 @@ public final class PivotInputStore {
     this.inputColumnNames = List.copyOf(inputColumnNames);
     this.projectedFields = List.copyOf(projectedFields);
     this.reservation = reservation;
+    data.markMemoryReservedByOwner();
   }
 
   public CteDataStore getData() {
