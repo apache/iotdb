@@ -196,7 +196,7 @@ public class PipeSinkSubtaskManagerTest {
           isSchemaSink
               ? PipeSchemaRegionSinkMetrics.getInstance()
               : PipeDataRegionSinkMetrics.getInstance();
-      final String subtaskMapName = "connectorMap";
+      final String subtaskMapName = "sinkSubtaskMap";
       final Field subtaskMapField = metrics.getClass().getDeclaredField(subtaskMapName);
       subtaskMapField.setAccessible(true);
       final PipeSinkSubtask subtask =
