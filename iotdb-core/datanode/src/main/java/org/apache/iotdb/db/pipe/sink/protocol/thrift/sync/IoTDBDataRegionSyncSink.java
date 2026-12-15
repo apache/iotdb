@@ -729,13 +729,13 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
   }
 
   @Override
-  protected void transferFilePieces(
+  protected boolean transferFilePieces(
       final Map<Pair<String, Long>, Double> pipe2WeightMap,
       final File file,
       final Pair<IoTDBSyncClient, Boolean> clientAndStatus,
       final boolean isMultiFile)
       throws PipeException, IOException {
-    transferFilePieces(pipe2WeightMap, file, clientAndStatus, isMultiFile, false);
+    return transferFilePieces(pipe2WeightMap, file, clientAndStatus, isMultiFile, false);
   }
 
   private boolean transferFilePieces(

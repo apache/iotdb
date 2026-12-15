@@ -45,6 +45,9 @@ import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+
 public class PipeTransferTsFileHandlerCleanupTest {
 
   @Test
@@ -90,8 +93,7 @@ public class PipeTransferTsFileHandlerCleanupTest {
       Assert.assertFalse(sink.hasPendingHandlers());
       Mockito.verify(event).clearReferenceCount(PipeTransferTsFileHandler.class.getName());
       Mockito.verify(client).setShouldReturnSelf(true);
-      Mockito.verify(client)
-          .returnSelf(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any());
+      Mockito.verify(client).returnSelf(anyLong(), any());
     } finally {
       if (file.exists()) {
         Assert.assertTrue(file.delete());

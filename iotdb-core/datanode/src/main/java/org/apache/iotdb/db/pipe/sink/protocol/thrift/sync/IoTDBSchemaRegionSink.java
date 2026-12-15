@@ -278,24 +278,30 @@ public class IoTDBSchemaRegionSink extends IoTDBDataNodeSyncSink {
     final TPipeTransferResp resp;
 
     // 1. Transfer mTreeSnapshotFile, and tLog file if exists
-    transferFilePieces(
+    if (!transferFilePieces(
         Collections.singletonMap(new Pair<>(pipeName, creationTime), 1.0),
         mTreeSnapshotFile,
         clientAndStatus,
-        true);
+        true)) {
+      return;
+    }
     if (Objects.nonNull(tagLogSnapshotFile)) {
-      transferFilePieces(
+      if (!transferFilePieces(
           Collections.singletonMap(new Pair<>(pipeName, creationTime), 1.0),
           tagLogSnapshotFile,
           clientAndStatus,
-          true);
+          true)) {
+        return;
+      }
     }
     if (Objects.nonNull(attributeSnapshotFile)) {
-      transferFilePieces(
+      if (!transferFilePieces(
           Collections.singletonMap(new Pair<>(pipeName, creationTime), 1.0),
           attributeSnapshotFile,
           clientAndStatus,
-          true);
+          true)) {
+        return;
+      }
     }
     // 2. Transfer file seal signal, which means the snapshots are transferred completely
     try {
