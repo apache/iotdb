@@ -173,7 +173,7 @@ public class PipeSchemaRegionSinkTest {
       when(clientManager.getClient()).thenReturn(new Pair<>(client, true));
       when(client.getEndPoint()).thenReturn(new TEndPoint("127.0.0.1", 6667));
       setField(sink, "clientManager", clientManager);
-      sink.pipeGenerationAlive = false;
+      sink.dropPipeAfterRateLimit = true;
 
       Assert.assertFalse(
           sink.transferFilePiecesForTest(
@@ -373,6 +373,7 @@ public class PipeSchemaRegionSinkTest {
   private static class TestIoTDBSchemaRegionSyncSink extends IoTDBSchemaRegionSink {
 
     private boolean pipeGenerationAlive = true;
+    private boolean dropPipeAfterRateLimit;
 
     private boolean transferFilePiecesForTest(
         final java.util.Map<Pair<String, Long>, Double> pipe2WeightMap,
@@ -395,7 +396,9 @@ public class PipeSchemaRegionSinkTest {
         final long creationTime,
         final TEndPoint endPoint,
         final long bytesLength) {
-      // Do nothing in tests.
+      if (dropPipeAfterRateLimit) {
+        pipeGenerationAlive = false;
+      }
     }
 
     @Override
@@ -405,6 +408,10 @@ public class PipeSchemaRegionSinkTest {
         final TEndPoint endPoint,
         final long bytesLength) {
       // These tests use synthetic pipe names without registering them with a task agent.
+      if (!pipeGenerationAlive) {
+        return false;
+      }
+      rateLimitIfNeeded(pipeName, creationTime, endPoint, bytesLength);
       return pipeGenerationAlive;
     }
   }
