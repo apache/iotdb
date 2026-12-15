@@ -87,7 +87,7 @@ import static org.mockito.Mockito.verify;
 
 public class ResourceManagerTest {
 
-  static final String RESOURCE_MANAGER_TEST_SG = "root.resourceManagerTest";
+  static final String RESOURCE_MANAGER_TEST_DB = "root.resourceManagerTest";
   private int seqFileNum = 10;
   private int measurementNum = 10;
   int deviceNum = 10;
@@ -139,7 +139,7 @@ public class ResourceManagerTest {
     }
     deviceIds = new String[deviceNum];
     for (int i = 0; i < deviceNum; i++) {
-      deviceIds[i] = RESOURCE_MANAGER_TEST_SG + PATH_SEPARATOR + "device" + i;
+      deviceIds[i] = RESOURCE_MANAGER_TEST_DB + PATH_SEPARATOR + "device" + i;
     }
   }
 

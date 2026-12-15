@@ -91,7 +91,7 @@ import static org.mockito.Mockito.when;
 public class MemTableFlushTaskTest {
 
   private RestorableTsFileIOWriter writer;
-  private String storageGroup = "storage_group1";
+  private String database = "storage_group1";
   private String dataRegionId = "1";
   private String filePath =
       TestConstant.OUTPUT_DATA_DIR.concat("testUnsealedTsFileProcessor.tsfile");
@@ -103,7 +103,7 @@ public class MemTableFlushTaskTest {
   public void setUp() throws Exception {
     EnvironmentUtils.envSetUp();
     writer = new RestorableTsFileIOWriter(FSFactoryProducer.getFSFactory().getFile(filePath));
-    memTable = new PrimitiveMemTable(storageGroup, dataRegionId);
+    memTable = new PrimitiveMemTable(database, dataRegionId);
   }
 
   @After
@@ -129,7 +129,7 @@ public class MemTableFlushTaskTest {
           assertThrows(
               ExecutionException.class,
               () ->
-                  new MemTableFlushTask(memTable, failing, storageGroup, dataRegionId, true)
+                  new MemTableFlushTask(memTable, failing, database, dataRegionId, true)
                       .syncFlushMemTable());
       assertSame(error, actual.getCause());
       assertEquals(before, system.getFlushMemoryManager().getMemoryUsageInBytes());
@@ -169,7 +169,7 @@ public class MemTableFlushTaskTest {
         new Thread(
             () -> {
               try {
-                new MemTableFlushTask(memTable, slow, storageGroup, dataRegionId, true)
+                new MemTableFlushTask(memTable, slow, database, dataRegionId, true)
                     .syncFlushMemTable();
                 failure.set(new AssertionError("flush should be interrupted"));
               } catch (InterruptedException expected) {
@@ -213,7 +213,7 @@ public class MemTableFlushTaskTest {
         MemTableTestUtils.measurementId0,
         MemTableTestUtils.dataType0);
     MemTableFlushTask memTableFlushTask =
-        new MemTableFlushTask(memTable, writer, storageGroup, dataRegionId, true);
+        new MemTableFlushTask(memTable, writer, database, dataRegionId, true);
     assertTrue(
         writer
             .getVisibleMetadataList(
@@ -250,7 +250,7 @@ public class MemTableFlushTaskTest {
       throws ExecutionException, InterruptedException, IllegalPathException, WriteProcessException {
     MemTableTestUtils.produceVectorData(memTable);
     MemTableFlushTask memTableFlushTask =
-        new MemTableFlushTask(memTable, writer, storageGroup, dataRegionId, true);
+        new MemTableFlushTask(memTable, writer, database, dataRegionId, true);
     assertTrue(
         writer
             .getVisibleMetadataList(MemTableTestUtils.deviceId0, "sensor0", TSDataType.BOOLEAN)
@@ -278,7 +278,7 @@ public class MemTableFlushTaskTest {
       throws ExecutionException, InterruptedException, IllegalPathException, WriteProcessException {
     MemTableTestUtils.produceNullableVectorData(memTable);
     MemTableFlushTask memTableFlushTask =
-        new MemTableFlushTask(memTable, writer, storageGroup, dataRegionId, true);
+        new MemTableFlushTask(memTable, writer, database, dataRegionId, true);
     assertTrue(
         writer
             .getVisibleMetadataList(MemTableTestUtils.deviceId0, "sensor0", TSDataType.BOOLEAN)
@@ -949,7 +949,7 @@ public class MemTableFlushTaskTest {
 
   private void assertReservationCoversQueuedBuffers(
       int seriesNumber, int rowCount, TSDataType dataType, TSEncoding encoding) throws Exception {
-    IMemTable table = new PrimitiveMemTable(storageGroup, dataRegionId);
+    IMemTable table = new PrimitiveMemTable(database, dataRegionId);
     String[] measurements = new String[seriesNumber];
     TSDataType[] dataTypes = new TSDataType[seriesNumber];
     MeasurementSchema[] schemas = new MeasurementSchema[seriesNumber];
@@ -997,7 +997,7 @@ public class MemTableFlushTaskTest {
         .startChunkGroup(any(IDeviceID.class));
     system.setEncodingFasterThanIo(true);
     MemTableFlushTask task =
-        new MemTableFlushTask(table, stalledWriter, storageGroup, dataRegionId, false);
+        new MemTableFlushTask(table, stalledWriter, database, dataRegionId, false);
     Field queueField = MemTableFlushTask.class.getDeclaredField("ioTaskQueue");
     queueField.setAccessible(true);
     BlockingQueue<?> ioQueue = (BlockingQueue<?>) queueField.get(task);

@@ -22,7 +22,7 @@ package org.apache.iotdb.db.utils;
 import org.apache.iotdb.calc.exception.QueryProcessException;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.exception.SemanticException;
-import org.apache.iotdb.db.exception.StorageGroupNotReadyException;
+import org.apache.iotdb.db.exception.DatabaseNotReadyException;
 import org.apache.iotdb.db.exception.metadata.PathNotExistException;
 import org.apache.iotdb.db.protocol.thrift.OperationType;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -67,7 +67,7 @@ public class ErrorHandlingUtilsTest {
   public void onQueryExceptionTest() {
     TSStatus status =
         onQueryException(
-            new StorageGroupNotReadyException("test-StorageGroupNotReadyException", 0),
+            new DatabaseNotReadyException("test-DatabaseNotReadyException", 0),
             OperationType.EXECUTE_STATEMENT);
     assertEquals(TSStatusCode.STORAGE_ENGINE_NOT_READY.getStatusCode(), status.getCode());
 

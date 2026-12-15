@@ -208,7 +208,7 @@ public class InsertNodeMemoryEstimator {
     size += sizeOfShallowObject(node.getDataTypes(), deduplicatedObjects);
     // columnCategories
     size += sizeOfShallowObject(node.getColumnCategories(), deduplicatedObjects);
-    // idColumnIndices
+    // column category indices
     size += sizeOfColumnIndices(node.getColumnCategories());
     // deviceID
     if (node.isDeviceIDExists()) {

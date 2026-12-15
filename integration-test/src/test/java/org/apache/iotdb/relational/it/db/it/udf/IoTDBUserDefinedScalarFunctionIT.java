@@ -40,6 +40,7 @@ import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.List;
 
+import static org.apache.iotdb.db.it.utils.TestUtils.tableResultSetEqualTest;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -221,6 +222,15 @@ public class IoTDBUserDefinedScalarFunctionIT {
     } catch (Exception e) {
       fail(e.getMessage());
     }
+  }
+
+  @Test
+  public void testDateFunctionWithSelection() {
+    tableResultSetEqualTest(
+        "select if(time > 1, date_plus(s1, 1), cast(null as date)) as shifted from t2 order by time",
+        new String[] {"shifted"},
+        new String[] {"null,", "2024-03-01,", "2024-03-02,"},
+        "test");
   }
 
   @Test

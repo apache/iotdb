@@ -491,7 +491,8 @@ trust_store_path=
 # Datatype: String
 trust_store_pwd=
 
-# SSL protocol used by server-side SSL services.
+# SSL protocol used by server-side SSL services, Pipe, and subscription clients.
+# Pipe and internal subscription clients use the sender node's configured protocol.
 # The protocol is passed to the current JSSE provider, such as TLS, TLSv1.2,
 # TLSv1.3, or another provider-specific SSL protocol name.
 # effectiveMode: restart

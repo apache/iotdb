@@ -22,12 +22,14 @@ package org.apache.iotdb.relational.it.schema;
 import org.apache.iotdb.commons.schema.table.InformationSchema;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnSchema;
 import org.apache.iotdb.db.it.utils.TestUtils;
+import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.itbase.env.BaseEnv;
 import org.apache.iotdb.jdbc.IoTDBSQLException;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.After;
 import org.junit.AfterClass;
@@ -51,9 +53,12 @@ import java.util.Set;
 
 import static org.apache.iotdb.commons.schema.column.ColumnHeaderConstant.showDBColumnHeaders;
 import static org.apache.iotdb.commons.schema.column.ColumnHeaderConstant.showDBDetailsColumnHeaders;
+import static org.apache.iotdb.db.it.trigger.IoTDBTriggerManagementIT.TRIGGER_FILE_TIMES_COUNTER;
+import static org.apache.iotdb.db.it.trigger.IoTDBTriggerManagementIT.TRIGGER_JAR_PREFIX;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -141,6 +146,20 @@ public class IoTDBDatabaseIT {
       }
       if (databaseExists) {
         treeStatement.execute("DELETE DATABASE root.test");
+      }
+    }
+  }
+
+  @Test
+  public void testDatabaseScanOffset() throws SQLException {
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      String scan = "select * from information_schema.databases";
+      try (ResultSet rows = statement.executeQuery(scan)) {
+        assertTrue("The catalog includes information_schema", rows.next());
+      }
+      try (ResultSet rows = statement.executeQuery(scan + " offset 1000")) {
+        assertFalse("The offset should exhaust this catalog", rows.next());
       }
     }
   }
@@ -445,6 +464,93 @@ public class IoTDBDatabaseIT {
           Collections.singleton(
               "test_show_create_pipe,CREATE PIPE \"test_show_create_pipe\" WITH SINK ('sink'='do-nothing-sink'),"));
     }
+  }
+
+  @Test
+  public void testShowCreateTrigger() throws SQLException {
+    // The installed JAR URI is local to the DataNode that handles the query.
+    final BaseEnv env = EnvFactory.getEnv();
+    try (Connection treeConnection = env.getConnection(env.getDataNodeWrapper(0));
+        Statement tree = treeConnection.createStatement();
+        Connection tableConnection =
+            env.getConnection(
+                env.getDataNodeWrapper(0),
+                SessionConfig.DEFAULT_USER,
+                SessionConfig.DEFAULT_PASSWORD,
+                BaseEnv.TABLE_SQL_DIALECT);
+        Statement table = tableConnection.createStatement()) {
+      tree.execute(
+          String.format(
+              "CREATE STATELESS TRIGGER ShowTrigger BEFORE INSERT ON root.showTrigger.d.s AS '%s' USING URI '%s'"
+                  + " WITH (name='table-show', UserName='sample-user')",
+              TRIGGER_FILE_TIMES_COUNTER, TRIGGER_JAR_PREFIX + "TriggerFireTimesCounter.jar"));
+      final String sql = "SHOW CREATE TRIGGER ShowTrigger";
+      try (ResultSet expected = tree.executeQuery(sql);
+          ResultSet actual = table.executeQuery(sql)) {
+        assertTrue(expected.next());
+        assertTrue(actual.next());
+        assertEquals("ShowTrigger", actual.getString("TriggerName"));
+        final String ddl = actual.getString("Create Trigger");
+        assertEquals(expected.getString(2), ddl);
+        assertTrue(ddl, ddl.contains("`UserName`='******'"));
+        assertFalse(actual.next());
+      } finally {
+        tree.execute("DROP TRIGGER ShowTrigger");
+      }
+      assertShowCreateFails(table, sql, TSStatusCode.EXECUTE_STATEMENT_ERROR);
+    }
+  }
+
+  @Test
+  public void testShowCreateContinuousQuery() throws SQLException {
+    final String ddl =
+        "CREATE CQ `Show-CQ` BEGIN SELECT count(s) INTO root.showCq.d(total) "
+            + "FROM root.showCq.d GROUP BY(10m) END";
+    try (Connection treeConnection = EnvFactory.getEnv().getConnection();
+        Statement tree = treeConnection.createStatement();
+        Connection tableConnection = EnvFactory.getEnv().getTableConnection();
+        Statement table = tableConnection.createStatement()) {
+      tree.execute(ddl);
+      try {
+        for (String sql :
+            new String[] {
+              "SHOW CREATE CQ \"Show-CQ\"", "SHOW CREATE CONTINUOUS QUERY \"Show-CQ\""
+            }) {
+          try (ResultSet result = table.executeQuery(sql)) {
+            assertTrue(result.next());
+            assertEquals("Show-CQ", result.getString("CQId"));
+            assertEquals(ddl, result.getString("Create Continuous Query"));
+            assertFalse(result.next());
+          }
+        }
+      } finally {
+        tree.execute("DROP CQ `Show-CQ`");
+      }
+      assertShowCreateFails(table, "SHOW CREATE CQ \"Show-CQ\"", TSStatusCode.NO_SUCH_CQ);
+    }
+  }
+
+  @Test
+  public void testShowCreateTreeMetadataPrivileges() throws SQLException {
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement admin = connection.createStatement()) {
+      admin.execute("CREATE USER metadata_reader 'IoTDB!Test2024'");
+      try (Connection reader =
+              EnvFactory.getEnv()
+                  .getConnection("metadata_reader", "IoTDB!Test2024", BaseEnv.TABLE_SQL_DIALECT);
+          Statement statement = reader.createStatement()) {
+        assertShowCreateFails(
+            statement, "SHOW CREATE TRIGGER missing_trigger", TSStatusCode.NO_PERMISSION);
+        assertShowCreateFails(statement, "SHOW CREATE CQ missing_cq", TSStatusCode.NO_PERMISSION);
+      } finally {
+        admin.execute("DROP USER metadata_reader");
+      }
+    }
+  }
+
+  private static void assertShowCreateFails(Statement statement, String sql, TSStatusCode code) {
+    final SQLException error = assertThrows(SQLException.class, () -> statement.executeQuery(sql));
+    assertTrue(error.getMessage(), error.getMessage().startsWith(code.getStatusCode() + ":"));
   }
 
   /**

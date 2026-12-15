@@ -4397,8 +4397,6 @@ public final class DataNodeQueryMessages {
   public static final String EXCEPTION_CURRENT_THREAD_DOES_NOT_HOLD_LOCK_68FFB1D9 = "当前线程未持有锁";
   public static final String EXCEPTION_ROOT_OPERATOR_SHOULD_NOT_BE_NULL_F4890A7A = "root Operator 不能为空";
   public static final String EXCEPTION_SINK_SHOULD_NOT_BE_NULL_3CC4F006 = "Sink 不能为空";
-  public static final String EXCEPTION_INITIALCOUNT_SHOULDN_QUOTE_T_BE_NULL_HERE_8B333953 =
-      "initialCount 在此处不能为空";
   public static final String EXCEPTION_COUNT_SHOULDN_QUOTE_T_BE_NULL_HERE_1EBA9339 =
       "count 在此处不能为空";
   public static final String EXCEPTION_TASKID_IS_NULL_E1221EB2 = "taskId 不能为空";
@@ -5517,6 +5515,9 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_ALL_COALESCE_OPERANDS_A5374A6A = "所有 COALESCE 操作数";
 
+  public static final String EXCEPTION_TUPLE_IN_REQUIRES_COLUMN_REFERENCES_ON_THE_LEFT_AND_ROWS_OF_STRING_LITERALS_OR_NULL_ON_THE_RIGHT_C27A8F43 =
+      "元组 IN 左侧必须是列引用，右侧必须是由字符串字面量或 NULL 组成的元组列表";
+
   public static final String EXCEPTION_IN_VALUE_AND_LIST_ITEMS_5D5CF98A = "IN 的值和列表项";
 
   public static final String EXCEPTION_CONSTANT_EXPRESSION_CANNOT_CONTAIN_A_SUBQUERY_60319D92 =
@@ -5775,4 +5776,10 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_ROWLIMIT_MUST_BE_POSITIVE_BUT_WAS_ARG_E10AF0CD =
       "rowLimit 必须为正数，但实际值为：%d";
+
+  public static final String EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1 =
+      "PREPARE 仅支持查询语句";
+
+  public static final String EXCEPTION_EXECUTE_IMMEDIATE_ONLY_SUPPORTS_QUERY_STATEMENTS_8AB6F313 =
+      "EXECUTE IMMEDIATE 仅支持查询语句";
 }

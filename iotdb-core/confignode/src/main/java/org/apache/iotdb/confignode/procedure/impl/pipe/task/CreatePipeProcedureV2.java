@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.consensus.ConsensusGroupId;
 import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.RecoverProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.SimpleProgressIndex;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
@@ -181,17 +182,27 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
         ProcedureMessages.CREATEPIPEPROCEDUREV2_EXECUTEFROMVALIDATETASK,
         createPipeRequest.getPipeName());
 
+    // Progress queries can read client requests while normalization and authentication run.
+    final TCreatePipeReq validatedRequest =
+        isClientOperation() ? createPipeRequest.deepCopy() : createPipeRequest;
+    validatedRequest.setExtractorAttributes(
+        PipePluginAgent.normalizeSourceParameters(
+                new PipeParameters(validatedRequest.getExtractorAttributes()))
+            .getAttribute());
+    validatedRequest.setConnectorAttributes(
+        PipePluginAgent.normalizeSinkParameters(
+                new PipeParameters(validatedRequest.getConnectorAttributes()))
+            .getAttribute());
+
     final PipeManager pipeManager = env.getConfigManager().getPipeManager();
     pipeManager
         .getPipePluginCoordinator()
         .getPipePluginInfo()
         .checkPipePluginExistence(
-            createPipeRequest.getExtractorAttributes(),
-            createPipeRequest.getProcessorAttributes(),
-            createPipeRequest.getConnectorAttributes());
+            validatedRequest.getExtractorAttributes(),
+            validatedRequest.getProcessorAttributes(),
+            validatedRequest.getConnectorAttributes());
 
-    // Progress queries can read the request while authentication updates its attribute maps.
-    final TCreatePipeReq validatedRequest = createPipeRequest.deepCopy();
     checkAndEnrichSourceAuthentication(env, validatedRequest.getExtractorAttributes());
     checkAndEnrichSinkAuthentication(env, validatedRequest.getConnectorAttributes());
     createPipeRequest = validatedRequest;

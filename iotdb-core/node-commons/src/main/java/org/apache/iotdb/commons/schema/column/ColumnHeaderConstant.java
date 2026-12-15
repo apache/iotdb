@@ -143,6 +143,7 @@ public class ColumnHeaderConstant {
   public static final String TAG_FILTER_STATUS = "TagFilterStatus";
   public static final String TAG_FILTER_MESSAGE = "TagFilterMessage";
   public static final String TOPIC = "Topic";
+  public static final String CREATE_DEVICE_TEMPLATE = "Create Device Template";
   public static final String CREATE_TOPIC = "Create Topic";
   public static final String CREATE_FUNCTION = "Create Function";
   public static final String CREATE_TRIGGER = "Create Trigger";
@@ -556,7 +557,7 @@ public class ColumnHeaderConstant {
   public static final List<ColumnHeader> countTimeSeriesColumnHeaders =
       ImmutableList.of(new ColumnHeader(COUNT_TIMESERIES, TSDataType.INT64));
 
-  public static final List<ColumnHeader> countStorageGroupColumnHeaders =
+  public static final List<ColumnHeader> countDatabaseColumnHeaders =
       ImmutableList.of(new ColumnHeader(COUNT_DATABASE, TSDataType.INT32));
 
   public static final List<ColumnHeader> showRegionColumnHeaders =
@@ -677,6 +678,11 @@ public class ColumnHeaderConstant {
 
   public static final List<ColumnHeader> showSchemaTemplateHeaders =
       ImmutableList.of(new ColumnHeader(TEMPLATE_NAME, TSDataType.TEXT));
+
+  public static final List<ColumnHeader> showCreateDeviceTemplateColumnHeaders =
+      ImmutableList.of(
+          new ColumnHeader(TEMPLATE_NAME, TSDataType.TEXT),
+          new ColumnHeader(CREATE_DEVICE_TEMPLATE, TSDataType.TEXT));
 
   public static final List<ColumnHeader> showPipeSinkTypeColumnHeaders =
       ImmutableList.of(new ColumnHeader(TYPE, TSDataType.TEXT));
