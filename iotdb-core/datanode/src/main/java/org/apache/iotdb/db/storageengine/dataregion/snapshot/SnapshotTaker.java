@@ -32,6 +32,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.Arrays;
@@ -193,6 +194,16 @@ public class SnapshotTaker {
   }
 
   private boolean createSnapshot(List<TsFileResource> resources, String snapshotId) {
+    // Closing empty files can delete resources after readLockTheFile() captured them.
+    // Remove them from subsequent snapshot processing and balance their captured read locks.
+    resources.removeIf(
+        resource -> {
+          if (resource.isDeleted()) {
+            resource.readUnlock();
+            return true;
+          }
+          return false;
+        });
     try {
       for (TsFileResource resource : resources) {
         if (!resource.isClosed()) {
@@ -226,7 +237,7 @@ public class SnapshotTaker {
       LOGGER.error("Hard link target dir {} doesn't exist", target.getParentFile());
     }
     if (!checkHardLinkSourceFile(source)) {
-      return;
+      throw new FileNotFoundException(source.getAbsolutePath());
     }
     Files.deleteIfExists(target.toPath());
     Files.createLink(target.toPath(), source.toPath());
@@ -248,7 +259,7 @@ public class SnapshotTaker {
     }
     if (!source.exists()) {
       File parent = source.getParentFile();
-      LOGGER.error("Hard link source file {} doesn't exist, this file will be ignored.", source);
+      LOGGER.error("Hard link source file {} doesn't exist.", source);
       String tryMsg = "Try to show all files in parent dir...";
       if (parent == null) {
         tryMsg += "Cannot show files because parent dir is null";
