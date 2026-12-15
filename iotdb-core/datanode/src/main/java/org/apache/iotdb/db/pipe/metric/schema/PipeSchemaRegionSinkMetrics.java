@@ -65,13 +65,13 @@ public class PipeSchemaRegionSinkMetrics implements IMetricSet {
     return connector.getPipeName() == null
         ? new String[] {
           Tag.NAME.toString(),
-          connector.getAttributeSortedString(),
+          connector.getMetricName(),
           Tag.CREATION_TIME.toString(),
           String.valueOf(connector.getCreationTime())
         }
         : new String[] {
           Tag.NAME.toString(),
-          connector.getAttributeSortedString(),
+          connector.getMetricName(),
           Tag.PIPE.toString(),
           connector.getPipeName(),
           Tag.CREATION_TIME.toString(),
@@ -80,16 +80,20 @@ public class PipeSchemaRegionSinkMetrics implements IMetricSet {
   }
 
   private static String[] getNameTags(final PipeSinkSubtask connector) {
-    return connector.getPipeName() == null
-        ? new String[] {Tag.NAME.toString(), connector.getAttributeSortedString()}
-        : new String[] {
-          Tag.NAME.toString(),
-          connector.getAttributeSortedString(),
-          Tag.PIPE.toString(),
-          connector.getPipeName(),
-          Tag.CREATION_TIME.toString(),
-          String.valueOf(connector.getCreationTime())
-        };
+    return new String[] {
+      Tag.NAME.toString(),
+      connector.getMetricName(),
+      Tag.TYPE.toString(),
+      "schema_region_sink",
+      Tag.PIPE.toString(),
+      connector.getPipeName() == null
+          ? PipeSinkSubtask.METRIC_TAG_NO_PIPE
+          : connector.getPipeName(),
+      Tag.REGION.toString(),
+      PipeSinkSubtask.METRIC_TAG_SHARED_REGION,
+      Tag.CREATION_TIME.toString(),
+      String.valueOf(connector.getCreationTime())
+    };
   }
 
   private void createRate(final String taskID) {
@@ -180,7 +184,7 @@ public class PipeSchemaRegionSinkMetrics implements IMetricSet {
     if (!connectorMap.containsKey(taskID)) {
       LOGGER.warn(
           "Failed to deregister pipe schema region connector metrics, PipeConnectorSubtask({}) does not exist",
-          taskID);
+          PipeSinkSubtask.SINK_METRIC_NAME);
       return;
     }
     if (Objects.nonNull(metricService)) {
@@ -197,7 +201,7 @@ public class PipeSchemaRegionSinkMetrics implements IMetricSet {
     if (rate == null) {
       LOGGER.info(
           "Failed to mark pipe schema region write plan event, PipeConnectorSubtask({}) does not exist",
-          taskID);
+          PipeSinkSubtask.SINK_METRIC_NAME);
       return;
     }
     rate.mark();
