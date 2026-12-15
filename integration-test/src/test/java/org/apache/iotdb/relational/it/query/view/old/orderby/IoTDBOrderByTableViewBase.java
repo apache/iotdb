@@ -329,7 +329,8 @@ public abstract class IoTDBOrderByTableViewBase {
     String sql =
         "select Time,num,bigNum,floatNum,str,bool from table0 where device='d1' order by str desc, floatNum desc";
     int[] ans = {3, 2, 5, 12, 0, 9, 13, 8, 4, 7, 1, 10, 6, 11, 14};
-    testNormalOrderBy(sql, org.bouncycastle.util.Arrays.reverse(ans));
+    ArrayUtils.reverse(ans);
+    testNormalOrderBy(sql, ans);
   }
 
   @Test
@@ -409,7 +410,8 @@ public abstract class IoTDBOrderByTableViewBase {
     String sql =
         "select Time,num,bigNum,floatNum,str,bool from table0 where device='d1' order by str desc, str asc";
     int[] ans = {3, 2, 5, 12, 0, 9, 13, 8, 4, 7, 1, 10, 6, 11, 14};
-    testNormalOrderBy(sql, org.bouncycastle.util.Arrays.reverse(ans));
+    ArrayUtils.reverse(ans);
+    testNormalOrderBy(sql, ans);
   }
 
   @Test
@@ -798,7 +800,8 @@ public abstract class IoTDBOrderByTableViewBase {
     String sql =
         "select Time,device,num,bigNum,floatNum,str,bool from table0 order by num desc, device asc";
     int[] ans = {2, 1, 0, 7, 8, 5, 9, 4, 3, 6, 10, 11, 13, 12, 14};
-    testNormalOrderByAlignByDevice(sql, org.bouncycastle.util.Arrays.reverse(ans));
+    ArrayUtils.reverse(ans);
+    testNormalOrderByAlignByDevice(sql, ans);
   }
 
   @Test
@@ -806,7 +809,8 @@ public abstract class IoTDBOrderByTableViewBase {
     String sql =
         "select Time,device,num,bigNum,floatNum,str,bool from table0 order by str desc, device asc";
     int[] ans = {3, 2, 5, 12, 0, 9, 13, 8, 4, 7, 1, 10, 6, 11, 14};
-    testNormalOrderByAlignByDevice(sql, org.bouncycastle.util.Arrays.reverse(ans));
+    ArrayUtils.reverse(ans);
+    testNormalOrderByAlignByDevice(sql, ans);
   }
 
   @Test
@@ -830,7 +834,8 @@ public abstract class IoTDBOrderByTableViewBase {
     String sql =
         "select Time,device,num,bigNum,floatNum,str,bool from table0 order by str desc, floatNum desc, device asc";
     int[] ans = {3, 2, 5, 12, 0, 9, 13, 8, 4, 7, 1, 10, 6, 11, 14};
-    testNormalOrderByAlignByDevice(sql, org.bouncycastle.util.Arrays.reverse(ans));
+    ArrayUtils.reverse(ans);
+    testNormalOrderByAlignByDevice(sql, ans);
   }
 
   private void testNormalOrderByMixAlignBy(String sql, int[] ans) {

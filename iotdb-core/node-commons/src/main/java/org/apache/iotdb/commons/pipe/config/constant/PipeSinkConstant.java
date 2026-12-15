@@ -68,11 +68,7 @@ public class PipeSinkConstant {
   public static final String SINK_IOTDB_PARALLEL_TASKS_KEY = "sink.parallel.tasks";
   public static final int CONNECTOR_IOTDB_PARALLEL_TASKS_DEFAULT_VALUE =
       PipeConfig.getInstance().getPipeSubtaskExecutorMaxThreadNum();
-  public static final Set<String> SINGLE_THREAD_DEFAULT_SINK =
-      new HashSet<>(
-          Arrays.asList(
-              BuiltinPipePlugin.OPC_DA_SINK.getPipePluginName(),
-              BuiltinPipePlugin.OPC_DA_CONNECTOR.getPipePluginName()));
+  public static final Set<String> SINGLE_THREAD_DEFAULT_SINK = Collections.emptySet();
 
   public static final String CONNECTOR_REALTIME_FIRST_KEY = "connector.realtime-first";
   public static final String SINK_REALTIME_FIRST_KEY = "sink.realtime-first";
@@ -253,11 +249,6 @@ public class PipeSinkConstant {
   public static final String CONNECTOR_IOTDB_SYNC_CONNECTOR_VERSION_KEY = "connector.version";
   public static final String SINK_IOTDB_SYNC_CONNECTOR_VERSION_KEY = "sink.version";
   public static final String CONNECTOR_IOTDB_SYNC_CONNECTOR_VERSION_DEFAULT_VALUE = "1.1";
-
-  public static final String CONNECTOR_WEBSOCKET_PORT_KEY = "connector.websocket.port";
-  public static final String SINK_WEBSOCKET_PORT_KEY = "sink.websocket.port";
-  public static final int CONNECTOR_WEBSOCKET_PORT_DEFAULT_VALUE = 8080;
-
   public static final String CONNECTOR_LEADER_CACHE_ENABLE_KEY = "connector.leader-cache.enable";
   public static final String SINK_LEADER_CACHE_ENABLE_KEY = "sink.leader-cache.enable";
   public static final boolean CONNECTOR_LEADER_CACHE_ENABLE_DEFAULT_VALUE = true;
@@ -355,12 +346,6 @@ public class PipeSinkConstant {
   public static final String WRITE_BACK_CONNECTOR_SKIP_IF_DEFAULT_VALUE =
       CONNECTOR_IOTDB_SKIP_IF_NO_PRIVILEGES;
   public static final String IOTDB_CONNECTOR_SKIP_IF_DEFAULT_VALUE = "";
-
-  public static final String CONNECTOR_OPC_DA_CLSID_KEY = "connector.opcda.clsid";
-  public static final String SINK_OPC_DA_CLSID_KEY = "sink.opcda.clsid";
-
-  public static final String CONNECTOR_OPC_DA_PROGID_KEY = "connector.opcda.progid";
-  public static final String SINK_OPC_DA_PROGID_KEY = "sink.opcda.progid";
 
   public static final String CONNECTOR_USE_EVENT_USER_NAME_KEY = "connector.use-event-user-name";
   public static final String SINK_USE_EVENT_USER_NAME_KEY = "sink.use-event-user-name";
