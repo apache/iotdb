@@ -19,6 +19,9 @@
 
 package org.apache.iotdb.commons.queryengine.utils.cte;
 
+import org.apache.iotdb.commons.conf.CommonConfig;
+import org.apache.iotdb.commons.conf.CommonDescriptor;
+
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
@@ -39,6 +42,34 @@ public class CteDataStoreBudgetTest {
       builder.declarePosition();
     }
     return builder.build();
+  }
+
+  @Test
+  public void testOrdinaryCteReloadsExclusiveLimitsBetweenAppends() {
+    CommonConfig config = CommonDescriptor.getInstance().getConfig();
+    long previousBytes = config.getCteBufferSize();
+    int previousRows = config.getMaxRowsInCteBuffer();
+    TsBlock one = block(1);
+    long bytes = one.getRetainedSizeInBytes();
+    try {
+      config.setCteBufferSize(bytes * 4);
+      config.setMaxRowsInCteBuffer(4);
+      CteDataStore cte = new CteDataStore(null, List.of(0));
+      CteDataStore pivot = new CteDataStore(null, List.of(0), bytes * 2, 2);
+      assertTrue(cte.addTsBlock(one));
+      assertTrue(pivot.addTsBlock(one));
+      config.setMaxRowsInCteBuffer(2);
+      assertEquals(CteDataStore.AddResult.ROWS_EXCEEDED, cte.tryAddTsBlock(one));
+      config.setCteBufferSize(bytes * 2);
+      assertTrue(pivot.addTsBlock(one));
+      config.setMaxRowsInCteBuffer(3);
+      assertEquals(CteDataStore.AddResult.BYTES_EXCEEDED, cte.tryAddTsBlock(one));
+      config.setCteBufferSize(bytes * 2 + 1);
+      assertTrue(cte.addTsBlock(one));
+    } finally {
+      config.setCteBufferSize(previousBytes);
+      config.setMaxRowsInCteBuffer(previousRows);
+    }
   }
 
   @Test

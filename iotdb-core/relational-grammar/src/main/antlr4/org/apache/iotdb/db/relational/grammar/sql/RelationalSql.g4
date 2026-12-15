@@ -1080,8 +1080,8 @@ queryPrimary
     | VALUES expression (',' expression)*  #inlineTable
     | '(' queryNoWith ')'                  #subquery
     | fromFirstQuerySpecification          #fromFirstQueryPrimary
-    | PIVOT pivotInputRelation ON pivotOnItem (',' pivotOnItem)* USING pivotUsingItem (',' pivotUsingItem)* (GROUP BY pivotGroupItem (',' pivotGroupItem)*)? #pivotQueryBody
-    | UNPIVOT pivotInputRelation ON unpivotItem (',' unpivotItem)* (INCLUDE NULLS)? (INTO NAME identifier (VALUE | VALUES) identifier (',' identifier)*)? #unpivotQueryBody
+    | PIVOT aliasedRelation ON pivotOnItem (',' pivotOnItem)* USING pivotUsingItem (',' pivotUsingItem)* (GROUP BY pivotGroupItem (',' pivotGroupItem)*)? #pivotQueryBody
+    | UNPIVOT aliasedRelation ON unpivotItem (',' unpivotItem)* (INCLUDE NULLS)? (INTO NAME identifier (VALUE | VALUES) identifier (',' identifier)*)? #unpivotQueryBody
     ;
 
 sortItem
@@ -1164,8 +1164,8 @@ relation
       | NATURAL joinType JOIN right=aliasedRelation
       | ASOF ('(' TOLERANCE timeDuration ')')? joinType JOIN rightRelation=relation joinCriteria
       )                                                     #joinRelation
-    | left=relation PIVOT '(' pivotUsingItem (',' pivotUsingItem)* FOR pivotStaticOnItem pivotStaticOnItem* (GROUP BY pivotGroupItem (',' pivotGroupItem)*)? ')' (AS identifier)? #pivotClauseRelation
-    | left=relation UNPIVOT (INCLUDE NULLS)? '(' unpivotValueSpec FOR identifier IN '(' unpivotItem (',' unpivotItem)* ')' ')' (AS identifier)? #unpivotClauseRelation
+    | left=relation PIVOT '(' pivotUsingItem (',' pivotUsingItem)* FOR pivotStaticOnItem pivotStaticOnItem* (GROUP BY pivotGroupItem (',' pivotGroupItem)*)? ')' (AS? alias=identifier columnAliases?)? #pivotClauseRelation
+    | left=relation UNPIVOT (INCLUDE NULLS)? '(' unpivotValueSpec FOR identifier IN '(' unpivotItem (',' unpivotItem)* ')' ')' (AS? alias=identifier columnAliases?)? #unpivotClauseRelation
     | aliasedRelation                                       #relationDefault
     | patternRecognition                                    #patternRecognitionRelation
     ;
@@ -1228,10 +1228,6 @@ subsetDefinition
 
 variableDefinition
     : identifier AS expression
-    ;
-
-pivotInputRelation
-    : relationPrimary (AS identifier)?
     ;
 
 pivotOnItem

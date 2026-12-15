@@ -144,6 +144,7 @@ public class CteMaterializer {
                   table.getName()),
               LocalExecutionPlanner.getInstance().metadata,
               context.getCteQueries(),
+              context.getPivotInputStores(),
               context.getExplainType(),
               context.getExplainOutputFormat(),
               context.getTimeOut(),

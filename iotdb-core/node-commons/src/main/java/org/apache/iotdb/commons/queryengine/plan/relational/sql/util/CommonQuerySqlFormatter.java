@@ -283,7 +283,13 @@ public class CommonQuerySqlFormatter implements CommonQueryAstVisitor<Void, Inte
   public Void visitAliasedRelation(AliasedRelation node, Integer indent) {
     processRelationSuffix(node.getRelation(), indent);
 
-    builder.append(' ').append(formatName(node.getAlias()));
+    builder
+        .append(
+            node.getRelation() instanceof PivotRelation
+                    || node.getRelation() instanceof UnpivotRelation
+                ? " AS "
+                : " ")
+        .append(formatName(node.getAlias()));
     appendAliasColumns(builder, node.getColumnNames());
 
     return null;
@@ -398,11 +404,21 @@ public class CommonQuerySqlFormatter implements CommonQueryAstVisitor<Void, Inte
     return null;
   }
 
+  private void formatPivotInput(Relation relation, Integer indent) {
+    if (relation instanceof AliasedRelation aliased) {
+      processRelationSuffix(aliased.getRelation(), indent);
+      builder.append(" AS ").append(formatName(aliased.getAlias()));
+      appendAliasColumns(builder, aliased.getColumnNames());
+    } else {
+      process(relation, indent);
+    }
+  }
+
   @Override
   public Void visitPivotRelation(PivotRelation node, Integer indent) {
     if (node.isSimplified()) {
       builder.append("PIVOT ");
-      process(node.getInput(), indent);
+      formatPivotInput(node.getInput(), indent);
       builder.append(" ON ");
     } else {
       process(node.getInput(), indent);
@@ -448,7 +464,9 @@ public class CommonQuerySqlFormatter implements CommonQueryAstVisitor<Void, Inte
                 builder.append(formatExpression(groups.get(i)));
               }
             });
-    if (!node.isSimplified()) {
+    if (node.isSimplified()) {
+      builder.append('\n');
+    } else {
       builder.append(')');
     }
     return null;
@@ -469,7 +487,7 @@ public class CommonQuerySqlFormatter implements CommonQueryAstVisitor<Void, Inte
   public Void visitUnpivotRelation(UnpivotRelation node, Integer indent) {
     if (node.isSimplified()) {
       builder.append("UNPIVOT ");
-      process(node.getInput(), indent);
+      formatPivotInput(node.getInput(), indent);
       builder.append(" ON ");
     } else {
       process(node.getInput(), indent);
@@ -521,6 +539,7 @@ public class CommonQuerySqlFormatter implements CommonQueryAstVisitor<Void, Inte
         builder.append(node.getValueColumns().size() > 1 ? " VALUES " : " VALUE ");
         appendIdentifiers(node.getValueColumns());
       }
+      builder.append('\n');
     } else {
       builder.append("))");
     }

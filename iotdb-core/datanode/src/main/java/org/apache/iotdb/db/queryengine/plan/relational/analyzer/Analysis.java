@@ -22,6 +22,7 @@ package org.apache.iotdb.db.queryengine.plan.relational.analyzer;
 import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.i18n.QueryMessages;
 import org.apache.iotdb.commons.partition.DataPartition;
 import org.apache.iotdb.commons.partition.SchemaPartition;
@@ -149,9 +150,40 @@ public class Analysis implements IAnalysis {
   // We need to track this separately because there's no node we can attach it to.
   private final Map<NodeRef<QuerySpecification>, Scope> implicitFromScopes = new LinkedHashMap<>();
   private final Map<NodeRef<Node>, Scope> scopes = new LinkedHashMap<>();
-  private final Map<NodeRef<PivotRelation>, PivotBinding> pivotBindings = new LinkedHashMap<>();
+  private Map<NodeRef<PivotRelation>, PivotBinding> pivotBindings = Map.of();
+  private PivotInputPreparer pivotInputPreparer = PivotInputPreparer.NOOP;
+  private List<Expression> pivotParameters = List.of();
+  private int dynamicPivotDepth;
+
+  void setPivotInputPreparer(PivotInputPreparer preparer, List<Expression> parameters) {
+    pivotInputPreparer = preparer;
+    pivotParameters = parameters;
+  }
+
+  PivotInputPreparer getPivotInputPreparer() {
+    return pivotInputPreparer;
+  }
+
+  List<Expression> getPivotParameters() {
+    return pivotParameters;
+  }
+
+  void enterDynamicPivot() {
+    if (dynamicPivotDepth >= 8) {
+      throw new SemanticException(
+          DataNodeQueryMessages.EXCEPTION_DYNAMIC_PIVOT_NESTING_DEPTH_EXCEEDS_EIGHT_A3F4F166);
+    }
+    dynamicPivotDepth++;
+  }
+
+  void exitDynamicPivot() {
+    dynamicPivotDepth--;
+  }
 
   public void setPivotBinding(PivotRelation relation, PivotBinding binding) {
+    if (pivotBindings.isEmpty()) {
+      pivotBindings = new LinkedHashMap<>();
+    }
     pivotBindings.put(NodeRef.of(relation), binding);
   }
 
@@ -159,15 +191,21 @@ public class Analysis implements IAnalysis {
     return pivotBindings.get(NodeRef.of(relation));
   }
 
-  private final Map<NodeRef<UnpivotRelation>, UnpivotBinding> unpivotBindings =
-      new LinkedHashMap<>();
+  private Map<NodeRef<UnpivotRelation>, UnpivotBinding> unpivotBindings = Map.of();
 
   public void setUnpivotBinding(UnpivotRelation relation, UnpivotBinding binding) {
+    if (unpivotBindings.isEmpty()) {
+      unpivotBindings = new LinkedHashMap<>();
+    }
     unpivotBindings.put(NodeRef.of(relation), binding);
   }
 
   public UnpivotBinding getUnpivotBinding(UnpivotRelation relation) {
     return unpivotBindings.get(NodeRef.of(relation));
+  }
+
+  public boolean hasUnpivot() {
+    return !unpivotBindings.isEmpty();
   }
 
   private final Map<NodeRef<Expression>, ResolvedField> columnReferences = new LinkedHashMap<>();

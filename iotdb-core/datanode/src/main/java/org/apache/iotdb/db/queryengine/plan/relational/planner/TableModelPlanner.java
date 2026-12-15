@@ -141,7 +141,7 @@ public class TableModelPlanner implements IPlanner {
             parameterLookup,
             statementRewrite,
             warningCollector,
-            new CoordinatorPivotInputPreparer())
+            CoordinatorPivotInputPreparer.INSTANCE)
         .analyze(statement);
   }
 

@@ -45,7 +45,9 @@ public class PivotUnpivotTypeAndLimitTest {
     assertEquals(BigInteger.valueOf(13), PivotLimitValidator.validate(1, 3, List.of(2, 2), 13));
     assertThrows(
         SemanticException.class, () -> PivotLimitValidator.validate(1, 3, List.of(2, 2), 12));
-    assertEquals(BigInteger.ONE, PivotLimitValidator.validate(1, 3, List.of(1000, 0), 1));
+    List<Integer> emptyLast = List.of(10000, 10000, 0);
+    assertEquals(BigInteger.ONE, PivotLimitValidator.validate(1, 3, emptyLast, 1));
+    assertThrows(SemanticException.class, () -> PivotLimitValidator.validate(2, 3, emptyLast, 1));
     List<Integer> huge = List.of(Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE);
     assertThrows(
         SemanticException.class, () -> PivotLimitValidator.validate(1, 2, huge, Integer.MAX_VALUE));

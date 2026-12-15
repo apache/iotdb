@@ -27,6 +27,7 @@ import org.apache.iotdb.commons.queryengine.execution.MemoryEstimationHelper;
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.common.conf.TSFileConfig;
+import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
@@ -48,7 +49,7 @@ public final class UnpivotOperator implements ProcessOperator {
   private final int[][] sources;
   private final Binary[] names;
   private final boolean includeNulls;
-  private final List<TSDataType> outputTypes;
+  private final TsBlockBuilder output;
   private TsBlock input;
   private int row;
   private int source;
@@ -84,7 +85,7 @@ public final class UnpivotOperator implements ProcessOperator {
             .map(name -> new Binary(name, TSFileConfig.STRING_CHARSET))
             .toArray(Binary[]::new);
     this.includeNulls = includeNulls;
-    this.outputTypes = List.copyOf(outputTypes);
+    this.output = new TsBlockBuilder(outputTypes);
   }
 
   @Override
@@ -99,7 +100,7 @@ public final class UnpivotOperator implements ProcessOperator {
 
   @Override
   public TsBlock next() throws Exception {
-    TsBlockBuilder output = new TsBlockBuilder(outputTypes);
+    output.reset();
     long startTime = System.nanoTime();
     long maxRuntime = context.getMaxRunTime().roundTo(TimeUnit.NANOSECONDS);
     boolean processed = false;
@@ -183,12 +184,15 @@ public final class UnpivotOperator implements ProcessOperator {
 
   @Override
   public long calculateMaxPeekMemory() {
-    return child.calculateMaxPeekMemoryWithCounter() + child.calculateMaxReturnSize();
+    // The output can already be partially full while fetching another child block.
+    return calculateMaxReturnSize()
+        + Math.max(
+            child.calculateMaxPeekMemoryWithCounter(), calculateRetainedSizeAfterCallingNext());
   }
 
   @Override
   public long calculateMaxReturnSize() {
-    return child.calculateMaxReturnSize();
+    return TSFileDescriptor.getInstance().getConfig().getMaxTsBlockSizeInBytes();
   }
 
   @Override
@@ -198,7 +202,19 @@ public final class UnpivotOperator implements ProcessOperator {
 
   @Override
   public long ramBytesUsed() {
+    long arrays =
+        RamUsageEstimator.sizeOf(retained)
+            + RamUsageEstimator.shallowSizeOf(sources)
+            + RamUsageEstimator.shallowSizeOf(names);
+    for (int[] group : sources) {
+      arrays += RamUsageEstimator.sizeOf(group);
+    }
+    for (Binary name : names) {
+      arrays += name.ramBytesUsed();
+    }
     return INSTANCE_SIZE
+        + arrays
+        + output.getRetainedSizeInBytes()
         + MemoryEstimationHelper.getEstimatedSizeOfAccountableObject(child)
         + MemoryEstimationHelper.getEstimatedSizeOfAccountableObject(context);
   }

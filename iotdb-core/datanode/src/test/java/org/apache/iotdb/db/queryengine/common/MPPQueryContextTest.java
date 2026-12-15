@@ -36,9 +36,18 @@ import org.junit.Assert;
 import org.junit.Assume;
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 public class MPPQueryContextTest {
 
@@ -61,16 +70,75 @@ public class MPPQueryContextTest {
     Assert.assertEquals(TSStatusCode.QUERY_WAS_KILLED.getStatusCode(), exception.getErrorCode());
   }
 
+  private static void race(Runnable first, Runnable second) throws Exception {
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    CountDownLatch ready = new CountDownLatch(2);
+    try {
+      List<Future<?>> tasks = new ArrayList<>();
+      for (Runnable action : List.of(first, second)) {
+        tasks.add(
+            pool.submit(
+                () -> {
+                  ready.countDown();
+                  Assert.assertTrue(ready.await(10, TimeUnit.SECONDS));
+                  action.run();
+                  return null;
+                }));
+      }
+      for (Future<?> task : tasks) {
+        task.get(15, TimeUnit.SECONDS);
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
   @Test
-  public void cancellationListenerIsInvokedOnceWhenRacingWithRegistration() {
+  public void cancellationListenerIsInvokedOnceWhenRacingWithRegistration() throws Exception {
     MPPQueryContext context = new MPPQueryContext(new QueryId("pivot_cancel_listener"));
     AtomicInteger listenerCalls = new AtomicInteger();
-
-    context.addCancellationListener(listenerCalls::incrementAndGet);
+    race(
+        () -> context.addCancellationListener(listenerCalls::incrementAndGet),
+        context::cancelQuery);
     context.cancelQuery();
-    context.cancelQuery();
-
     Assert.assertEquals(1, listenerCalls.get());
+  }
+
+  @Test
+  public void onlyActiveDiscoveryReceivesParentCancellation() {
+    MPPQueryContext parent = new MPPQueryContext(new QueryId("pivot_parent"));
+    MPPQueryContext finished = new MPPQueryContext(new QueryId("pivot_finished"));
+    MPPQueryContext retrying = new MPPQueryContext(new QueryId("pivot_retrying"));
+    finished.setParentQueryContext(parent);
+    finished.releasePivotInputStores();
+    retrying.setParentQueryContext(parent);
+    retrying.releaseOwnedPivotInputStores();
+
+    parent.cancelQuery();
+    Assert.assertFalse(finished.isCancellationRequested());
+    Assert.assertTrue(retrying.isCancellationRequested());
+  }
+
+  @Test
+  public void concurrentCleanupReleasesOwnedReservationOnce() throws Exception {
+    MPPQueryContext owner = new MPPQueryContext(new QueryId("pivot_cleanup"));
+    PivotRelation pivot =
+        new PivotRelation(
+            null,
+            new Table(QualifiedName.of("readings")),
+            List.of(new PivotRelation.OnItem(new Identifier("region"), Optional.empty())),
+            List.of(),
+            Optional.empty(),
+            true);
+    NotThreadSafeMemoryReservationManager reservation =
+        mock(NotThreadSafeMemoryReservationManager.class);
+    CteDataStore data = mock(CteDataStore.class);
+    PivotInputStore store = new PivotInputStore(data, List.of(), List.of(), List.of(), reservation);
+    owner.addPivotInputStore(pivot, store);
+    race(owner::releasePivotInputStores, owner::releasePivotInputStores);
+    Assert.assertNull(owner.getPivotInputStore(pivot));
+    verify(reservation).releaseAllReservedMemory();
+    verify(data).clear();
   }
 
   @Test
@@ -92,9 +160,15 @@ public class MPPQueryContextTest {
     reservation.reserveMemoryImmediately();
     PivotInputStore store =
         new PivotInputStore(
-            new CteDataStore(null, List.of(), 1024, 1), List.of(), List.of(), 0, reservation);
+            new CteDataStore(null, List.of(), 1024, 1),
+            List.of(),
+            List.of(),
+            List.of(),
+            reservation);
     owner.addPivotInputStore(pivot, store);
     child.borrowPivotInputStores(owner.getPivotInputStores());
+    Assert.assertSame(store, child.getPivotInputStore(pivot));
+    child.releaseOwnedPivotInputStores();
     Assert.assertSame(store, child.getPivotInputStore(pivot));
     child.releasePivotInputStores();
     Assert.assertNull(child.getPivotInputStore(pivot));
@@ -115,7 +189,11 @@ public class MPPQueryContextTest {
     reservation.reserveMemoryImmediately();
     PivotInputStore store =
         new PivotInputStore(
-            new CteDataStore(null, List.of(), 1024, 1), List.of(), List.of(), 0, reservation);
+            new CteDataStore(null, List.of(), 1024, 1),
+            List.of(),
+            List.of(),
+            List.of(),
+            reservation);
     try {
       owner.releaseAllMemoryReservedForFrontEnd();
       Assert.assertEquals(128, reservation.getReservedBytesInTotalForTest());

@@ -19,12 +19,16 @@
 
 package org.apache.iotdb.relational.it.query.recent;
 
+import org.apache.iotdb.isession.ITableSession;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.itbase.runtime.ClusterTestConnection;
 
+import org.apache.tsfile.enums.ColumnCategory;
+import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.write.record.Tablet;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -36,6 +40,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
 import java.util.Locale;
 
 import static org.apache.iotdb.db.it.utils.TestUtils.tableResultSetEqualTest;
@@ -105,6 +110,108 @@ public class IoTDBPivotIT {
   @AfterClass
   public static void tearDown() {
     EnvFactory.getEnv().cleanClusterEnvironment();
+  }
+
+  @Test
+  public void testDynamicProjectionWithAnonymousAndRepeatedFields() {
+    tableResultSetEqualTest(
+        "PIVOT (SELECT temp + 1, device, region, temp FROM readings) "
+            + "ON region USING SUM(temp) GROUP BY device",
+        new String[] {"device", "north", "south"},
+        new String[] {"d1,10.0,20.0,"},
+        DATABASE);
+    tableResultSetEqualTest(
+        "WITH source AS (SELECT temp + 1, device, region, temp FROM readings) "
+            + "PIVOT source ON region USING SUM(temp) GROUP BY device",
+        new String[] {"device", "north", "south"},
+        new String[] {"d1,10.0,20.0,"},
+        DATABASE);
+    tableResultSetEqualTest(
+        "PIVOT readings ON CAST(region AS STRING) USING COUNT(REGION) GROUP BY device",
+        new String[] {"device", "north", "south"},
+        new String[] {"d1,1,1,"},
+        DATABASE);
+  }
+
+  @Test
+  public void testMaterializedDynamicPivot() {
+    tableResultSetEqualTest(
+        "WITH p AS MATERIALIZED (PIVOT readings ON region USING SUM(temp) GROUP BY device) SELECT * FROM p",
+        new String[] {"device", "north", "south"},
+        new String[] {"d1,10.0,20.0,"},
+        DATABASE);
+  }
+
+  @Test
+  public void testDynamicDateAndFloatingPointValues() throws Exception {
+    // Text-to-float casts reject infinity. Supply the native values as stored by the write API.
+    try (ITableSession session = EnvFactory.getEnv().getTableSessionConnectionWithDB(DATABASE)) {
+      session.executeNonQueryStatement(
+          "CREATE TABLE special_values (device STRING TAG, k_float FLOAT FIELD, k_double DOUBLE FIELD, temp INT32 FIELD)");
+      Tablet tablet =
+          new Tablet(
+              "special_values",
+              List.of("device", "k_float", "k_double", "temp"),
+              List.of(TSDataType.STRING, TSDataType.FLOAT, TSDataType.DOUBLE, TSDataType.INT32),
+              List.of(
+                  ColumnCategory.TAG,
+                  ColumnCategory.FIELD,
+                  ColumnCategory.FIELD,
+                  ColumnCategory.FIELD),
+              3);
+      double[] keys = {Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY};
+      for (int row = 0; row < keys.length; row++) {
+        tablet.addTimestamp(row, row);
+        tablet.addValue("device", row, "d1");
+        tablet.addValue("k_float", row, (float) keys[row]);
+        tablet.addValue("k_double", row, keys[row]);
+        tablet.addValue("temp", row, (row + 1) * 10);
+      }
+      session.insert(tablet);
+    }
+    tableResultSetEqualTest(
+        "PIVOT (SELECT device, CAST('2026-10-28' AS DATE) AS day_key, temp FROM readings) "
+            + "ON day_key USING SUM(temp) GROUP BY device",
+        new String[] {"device", "2026-10-28"},
+        new String[] {"d1,60.0,"},
+        DATABASE);
+    for (String type : new String[] {"FLOAT", "DOUBLE"}) {
+      tableResultSetEqualTest(
+          "PIVOT (SELECT device, CAST(CASE WHEN temp = 10 THEN '-0.0' ELSE '0.0' END AS "
+              + type
+              + ") AS k, temp FROM readings) ON k USING SUM(temp) GROUP BY device",
+          new String[] {"device", "0.0"},
+          new String[] {"d1,60.0,"},
+          DATABASE);
+      tableResultSetEqualTest(
+          "PIVOT special_values ON k_"
+              + type.toLowerCase(Locale.ENGLISH)
+              + " USING SUM(temp) GROUP BY device",
+          new String[] {"device", "-Infinity", "Infinity", "NaN"},
+          new String[] {"d1,30.0,20.0,10.0,"},
+          DATABASE);
+    }
+  }
+
+  @Test
+  public void testPivotAliasesAndFoldedNull() {
+    tableResultSetEqualTest(
+        "PIVOT readings ON region IN ('north',CAST(NULL AS STRING)) USING SUM(temp) GROUP BY device",
+        new String[] {"device", "north", "NULL"},
+        new String[] {"d1,10.0,30.0,"},
+        DATABASE);
+    tableResultSetEqualTest(
+        "PIVOT (SELECT device, region, temp FROM readings) t(d,k,v) "
+            + "ON k IN (CAST(NULL AS STRING) AS missing) USING SUM(v) GROUP BY d",
+        new String[] {"d", "missing"},
+        new String[] {"d1,30.0,"},
+        DATABASE);
+    tableResultSetEqualTest(
+        "SELECT p.d, p.n, p.s FROM readings PIVOT "
+            + "(SUM(temp) FOR region IN ('north','south') GROUP BY device) p(d,n,s)",
+        new String[] {"d", "n", "s"},
+        new String[] {"d1,10.0,20.0,"},
+        DATABASE);
   }
 
   @Test
@@ -323,6 +430,7 @@ public class IoTDBPivotIT {
           DATABASE);
 
       statement.execute("SET CONFIGURATION pivot_limit='2'");
+      statement.execute("SET CONFIGURATION pivot_limit='0'");
       SQLException error =
           assertThrows(
               SQLException.class,
@@ -331,6 +439,17 @@ public class IoTDBPivotIT {
                       "PIVOT readings ON region IN ('north','south') "
                           + "USING SUM(temp) GROUP BY device"));
       assertTrue(error.getMessage().contains("exceeds pivot_limit 2"));
+
+      statement.execute("SET CONFIGURATION pivot_limit='1'");
+      SQLException groupsOnly =
+          assertThrows(
+              SQLException.class,
+              () ->
+                  statement.executeQuery(
+                      "PIVOT readings ON region, status, CAST(NULL AS STRING) "
+                          + "USING SUM(temp) GROUP BY device, time"));
+      assertTrue(
+          groupsOnly.getMessage(), groupsOnly.getMessage().contains("exceeds pivot_limit 1"));
     } finally {
       try (Connection connection = EnvFactory.getEnv().getTableConnection();
           Statement statement = connection.createStatement()) {
@@ -385,7 +504,10 @@ public class IoTDBPivotIT {
         "PIVOT readings ON region IN ('north','north') USING COUNT(temp) GROUP BY device",
         "PIVOT readings ON region IN ('north' AS n1,'north' AS n2) "
             + "USING COUNT(temp) GROUP BY device",
-        "PIVOT readings ON region IN (NULL AS n1,NULL AS n2) " + "USING COUNT(temp) GROUP BY device"
+        "PIVOT readings ON region IN (NULL AS n1,NULL AS n2) "
+            + "USING COUNT(temp) GROUP BY device",
+        "PIVOT readings ON region IN (NULL,CAST(NULL AS STRING) AS n) "
+            + "USING COUNT(temp) GROUP BY device"
       };
       for (String sql : sqls) {
         SQLException error =
@@ -544,6 +666,38 @@ public class IoTDBPivotIT {
   }
 
   @Test
+  public void testDistinctAggregatesPerPivotCell() {
+    tableResultSetEqualTest(
+        "PIVOT readings ON region USING COUNT(DISTINCT temp) GROUP BY device",
+        new String[] {"device", "north", "south"},
+        new String[] {"d1,1,1,"},
+        DATABASE);
+    tableResultSetEqualTest(
+        "PIVOT device_metrics ON region IN ('north','south',NULL) "
+            + "USING COUNT(DISTINCT status) AS uniq, COUNT(status) AS total "
+            + "GROUP BY device_id ORDER BY device_id",
+        new String[] {
+          "device_id",
+          "north_uniq",
+          "north_total",
+          "south_uniq",
+          "south_total",
+          "NULL_uniq",
+          "NULL_total"
+        },
+        new String[] {"device_1,1,2,1,2,1,1,", "device_2,1,2,1,2,1,1,"},
+        DATABASE);
+    tableResultSetEqualTest(
+        "PIVOT (SELECT device_id, region, temperature FROM device_metrics "
+            + "UNION ALL SELECT device_id, region, temperature FROM device_metrics WHERE time = 0) "
+            + "ON region USING AVG(DISTINCT temperature) * 2 AS doubled, "
+            + "COUNT(DISTINCT temperature) AS uniq GROUP BY device_id ORDER BY device_id",
+        new String[] {"device_id", "north_doubled", "north_uniq", "south_doubled", "south_uniq"},
+        new String[] {"device_1,42.0,2,64.0,2,", "device_2,34.0,2,60.0,2,"},
+        DATABASE);
+  }
+
+  @Test
   public void testAnalysisFailureAfterDiscoveryReleasesResources() throws Exception {
     try (Connection connection = EnvFactory.getEnv().getTableConnection();
         Statement statement = connection.createStatement()) {
@@ -553,8 +707,8 @@ public class IoTDBPivotIT {
               SQLException.class,
               () ->
                   statement.executeQuery(
-                      "PIVOT readings ON region USING COUNT(DISTINCT temp) GROUP BY device"));
-      assertTrue(error.getMessage().contains("DISTINCT"));
+                      "PIVOT readings ON region, status IN ('on','on') USING COUNT(temp) GROUP BY device"));
+      assertTrue(error.getMessage().contains("Duplicate value in PIVOT IN list"));
     }
     tableResultSetEqualTest(
         "PIVOT readings ON region USING SUM(temp) GROUP BY device",
@@ -698,7 +852,7 @@ public class IoTDBPivotIT {
     tableResultSetEqualTest(
         "PIVOT (SELECT device_id,region,CAST(NULL AS STRING) AS empty_status,temperature "
             + "FROM device_metrics WHERE region IS NOT NULL) "
-            + "ON region, empty_status USING AVG(temperature) AS avg_temp "
+            + "ON region, temperature, empty_status USING AVG(temperature) AS avg_temp "
             + "GROUP BY device_id ORDER BY device_id",
         new String[] {"device_id"},
         new String[] {"device_1,", "device_2,"},

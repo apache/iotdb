@@ -1902,18 +1902,13 @@ public class ConfigManager implements IManager {
 
   static TSStatus validatePivotConfiguration(Map<String, String> configs) {
     // Reject malformed and overflowing limits before modifying the file or broadcasting.
-    for (String key :
-        new String[] {"pivot_limit", "pivot_input_max_rows", "pivot_input_buffer_size_in_bytes"}) {
+    for (String key : ConfigurationFileUtils.PIVOT_LIMIT_KEYS) {
       String value = configs.get(key);
       if (value == null) {
         continue;
       }
       try {
-        if ("pivot_input_buffer_size_in_bytes".equals(key)) {
-          Long.parseLong(value.trim());
-        } else {
-          Integer.parseInt(value.trim());
-        }
+        ConfigurationFileUtils.parsePivotLimit(key, value);
       } catch (NumberFormatException e) {
         return RpcUtils.getStatus(
             TSStatusCode.EXECUTE_STATEMENT_ERROR,

@@ -19,15 +19,19 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.sql.parser;
 
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.AliasedRelation;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Identifier;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PivotRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QuerySpecification;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.UnpivotRelation;
 import org.apache.iotdb.db.protocol.session.InternalClientSession;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.util.DataNodeSqlFormatter;
 
 import org.junit.Test;
 
 import java.time.ZoneId;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -39,6 +43,25 @@ public class PivotUnpivotParserTest {
 
   private Query parse(String sql) {
     return (Query) parser.createStatement(sql, ZoneId.systemDefault(), session);
+  }
+
+  @Test
+  public void testFormatterRoundTrip() {
+    for (String sql :
+        List.of(
+            "PIVOT metrics AS m ON region USING SUM(v) GROUP BY device ORDER BY device LIMIT 2",
+            "UNPIVOT metrics AS m ON temperature, humidity LIMIT 3",
+            "PIVOT metrics ON region IN ('a') USING SUM(v) GROUP BY device UNION ALL PIVOT metrics ON region IN ('a') USING SUM(v) GROUP BY device",
+            "SELECT * FROM metrics PIVOT (SUM(v) FOR region IN ('a')) AS p",
+            "SELECT * FROM metrics PIVOT (SUM(v) FOR region IN ('a')) p(c1, c2)",
+            "SELECT * FROM metrics UNPIVOT (v FOR m IN (temperature, humidity)) u",
+            "PIVOT metrics t(k, v) ON k IN ('a') USING SUM(v)",
+            "UNPIVOT metrics AS t(a, b) ON a, b",
+            "SELECT * FROM metrics UNPIVOT (v FOR m IN (temperature, humidity)) AS u")) {
+      Query query = parse(sql);
+      String formatted = DataNodeSqlFormatter.formatDataNodeSql(query);
+      assertEquals(sql, formatted, DataNodeSqlFormatter.formatDataNodeSql(parse(formatted)));
+    }
   }
 
   @Test
@@ -96,8 +119,38 @@ public class PivotUnpivotParserTest {
     assertTrue(query.getLimit().isPresent());
   }
 
+  private AliasedRelation fromAlias(String sql) {
+    return (AliasedRelation)
+        ((QuerySpecification) parse(sql).getQueryBody()).getFrom().orElseThrow();
+  }
+
+  @Test
+  public void testRelationAliases() {
+    for (String prefix : List.of("", "AS ")) {
+      AliasedRelation pivot =
+          fromAlias("SELECT * FROM t PIVOT (SUM(v) FOR k IN ('n')) " + prefix + "p(c1, c2)");
+      assertTrue(pivot.getRelation() instanceof PivotRelation);
+      assertEquals("p", pivot.getAlias().getValue());
+      assertEquals(
+          List.of("c1", "c2"), pivot.getColumnNames().stream().map(Identifier::getValue).toList());
+      AliasedRelation unpivot =
+          fromAlias("SELECT * FROM t UNPIVOT (v FOR m IN (a,b)) " + prefix + "u(c1, c2)");
+      assertTrue(unpivot.getRelation() instanceof UnpivotRelation);
+      assertEquals("u", unpivot.getAlias().getValue());
+      assertEquals(
+          List.of("c1", "c2"),
+          unpivot.getColumnNames().stream().map(Identifier::getValue).toList());
+    }
+  }
+
   @Test
   public void testNonReservedIdentifiers() {
+    for (String name : List.of("pivot", "unpivot", "PiVoT", "UnPiVoT")) {
+      AliasedRelation alias = fromAlias("SELECT * FROM (VALUES (1, 2)) " + name + "(a, b)");
+      assertTrue(name.equalsIgnoreCase(alias.getAlias().getValue()));
+      assertEquals(
+          List.of("a", "b"), alias.getColumnNames().stream().map(Identifier::getValue).toList());
+    }
     parse("SELECT pivot, unpivot, include, exclude, name FROM pivot");
     parse("SELECT PiVoT, UnPiVoT, InClUdE, ExClUdE, NaMe FROM PiVoT");
     parse("SELECT * FROM metrics pivot");

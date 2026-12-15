@@ -25,6 +25,7 @@ import org.apache.iotdb.calc.plan.planner.memory.MemoryReservationManager;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
+import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
@@ -190,6 +191,20 @@ public class UnpivotOperatorTest {
     assertNull(empty.next());
     assertTrue(empty.isFinished());
     empty.close();
+  }
+
+  @Test
+  public void testExpansionMemoryAndBuilderReuse() throws Exception {
+    UnpivotOperator operator = operator(new Input(input(), null, input()), false);
+    long blockSize = TSFileDescriptor.getInstance().getConfig().getMaxTsBlockSizeInBytes();
+    assertEquals(blockSize, operator.calculateMaxReturnSize());
+    assertTrue(operator.calculateMaxPeekMemory() >= blockSize);
+    assertTrue(operator.ramBytesUsed() > 0);
+    TsBlock first = operator.next();
+    assertEquals(3, first.getPositionCount());
+    assertEquals(3, operator.next().getPositionCount());
+    assertEquals(41, first.getColumn(3).getInt(2));
+    operator.close();
   }
 
   @Test

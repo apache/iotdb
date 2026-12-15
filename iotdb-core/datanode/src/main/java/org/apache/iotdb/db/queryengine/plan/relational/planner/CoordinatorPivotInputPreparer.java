@@ -26,25 +26,19 @@ import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.plan.relational.analyzer.NodeRef;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.AllColumns;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.BooleanLiteral;
-import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DereferenceExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DoubleLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
-import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.GenericLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Identifier;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LongLiteral;
-import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Node;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Parameter;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PivotRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Select;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SelectItem;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SingleColumn;
-import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.StringLiteral;
-import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SubqueryExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Table;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.With;
-import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.WithQuery;
 import org.apache.iotdb.commons.queryengine.utils.cte.CteDataStore;
 import org.apache.iotdb.db.exception.query.QueryTimeoutRuntimeException;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
@@ -52,14 +46,13 @@ import org.apache.iotdb.db.protocol.session.SessionManager;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.common.PivotInputStore;
 import org.apache.iotdb.db.queryengine.common.header.DatasetHeader;
-import org.apache.iotdb.db.queryengine.execution.warnings.WarningCollector;
 import org.apache.iotdb.db.queryengine.plan.Coordinator;
 import org.apache.iotdb.db.queryengine.plan.execution.ExecutionResult;
 import org.apache.iotdb.db.queryengine.plan.execution.QueryExecution;
 import org.apache.iotdb.db.queryengine.plan.planner.LocalExecutionPlanner;
 import org.apache.iotdb.db.queryengine.plan.planner.memory.NotThreadSafeMemoryReservationManager;
 import org.apache.iotdb.db.queryengine.plan.relational.analyzer.PivotInputPreparer;
-import org.apache.iotdb.db.queryengine.plan.relational.analyzer.StatementAnalyzerFactory;
+import org.apache.iotdb.db.queryengine.plan.relational.analyzer.RelationType;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.util.QueryUtil;
 import org.apache.iotdb.rpc.TSStatusCode;
 
@@ -70,14 +63,10 @@ import org.apache.tsfile.utils.DateUtils;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.stream.IntStream;
 
 /** Discovers dynamic ON values while buffering the *same* input used by the final aggregation. */
@@ -85,113 +74,19 @@ public final class CoordinatorPivotInputPreparer implements PivotInputPreparer {
   private static final long PIVOT_VALUE_MAP_ENTRY_OVERHEAD = 64L;
   private static final long PIVOT_VALUE_EXPRESSION_OVERHEAD = 128L;
 
-  private final SessionManager sessions = SessionManager.getInstance();
+  public static final CoordinatorPivotInputPreparer INSTANCE = new CoordinatorPivotInputPreparer();
 
   @Override
   public void prepare(
-      Statement statement,
-      StatementAnalyzerFactory factory,
-      MPPQueryContext context,
-      SessionInfo session,
-      List<Expression> parameters,
-      Map<NodeRef<Parameter>, Expression> lookup,
-      WarningCollector warnings) {
-    prepareNode(statement, null, 0, context, session, parameters, lookup);
-  }
-
-  private void prepareNode(
-      Node node,
-      With inheritedWith,
-      int depth,
-      MPPQueryContext context,
-      SessionInfo session,
-      List<Expression> parameters,
-      Map<NodeRef<Parameter>, Expression> lookup) {
-    // A CTE definition can only reference definitions preceding it; a nested query can also
-    // reference outer WITH definitions. Reattaching the entire WITH clause to a discovery query
-    // would include the pivot being discovered and recurse, so merge only the visible definitions.
-    if (node instanceof Query) {
-      Query query = (Query) node;
-      With ownWith = query.getWith().orElse(null);
-      if (ownWith != null && ownWith.isRecursive()) {
-        // Recursive CTEs are rejected by the analyzer; fail before a discovery query reports a
-        // misleading missing-table error for the CTE being defined.
-        throw new SemanticException(DataNodeQueryMessages.RECURSIVE_CTE_IS_NOT_SUPPORTED_YET);
-      }
-      if (ownWith != null) {
-        List<WithQuery> preceding = new ArrayList<>();
-        for (WithQuery definition : ownWith.getQueries()) {
-          With visible = mergeVisibleWith(inheritedWith, preceding, ownWith.isRecursive());
-          prepareNode(definition.getQuery(), visible, depth, context, session, parameters, lookup);
-          preceding.add(definition);
-        }
-      }
-      With visible =
-          ownWith == null
-              ? inheritedWith
-              : mergeVisibleWith(inheritedWith, ownWith.getQueries(), ownWith.isRecursive());
-      for (Node child : query.getChildren()) {
-        if (child != ownWith) {
-          prepareNode(child, visible, depth, context, session, parameters, lookup);
-        }
-      }
-      return;
-    }
-    With with = inheritedWith;
-    int nextDepth =
-        depth + (node instanceof PivotRelation && ((PivotRelation) node).isDynamic() ? 1 : 0);
-    if (nextDepth > 8) {
-      throw new SemanticException(
-          DataNodeQueryMessages.EXCEPTION_DYNAMIC_PIVOT_NESTING_DEPTH_EXCEEDS_EIGHT_A3F4F166);
-    }
-    List<? extends Node> children = node.getChildren();
-    if (children != null) {
-      for (Node child : children) {
-        prepareNode(child, with, nextDepth, context, session, parameters, lookup);
-      }
-    }
-    if (node instanceof PivotRelation
-        && ((PivotRelation) node).isDynamic()
-        && context.getPivotInputStore((PivotRelation) node) == null) {
-      materialize((PivotRelation) node, with, context, session, parameters, lookup);
-    }
-  }
-
-  /**
-   * Combines an outer WITH with the definitions visible at the current nesting level. Definitions
-   * from the current level shadow outer definitions with the same (case-insensitive) name.
-   */
-  static With mergeVisibleWith(
-      With inheritedWith, List<WithQuery> localQueries, boolean recursive) {
-    boolean effectiveRecursive =
-        recursive || (inheritedWith != null && inheritedWith.isRecursive());
-    if (localQueries.isEmpty()) {
-      return inheritedWith;
-    }
-    List<WithQuery> visible = new ArrayList<>();
-    if (inheritedWith != null) {
-      Set<String> shadowed = new HashSet<>();
-      for (WithQuery query : localQueries) {
-        shadowed.add(query.getName().getValue().toLowerCase(Locale.ENGLISH));
-      }
-      for (WithQuery query : inheritedWith.getQueries()) {
-        if (!shadowed.contains(query.getName().getValue().toLowerCase(Locale.ENGLISH))) {
-          visible.add(query);
-        }
-      }
-    }
-    visible.addAll(localQueries);
-    return new With(effectiveRecursive, visible);
-  }
-
-  private void materialize(
       PivotRelation pivot,
       With with,
+      List<Integer> projection,
+      RelationType inputType,
       MPPQueryContext context,
       SessionInfo session,
       List<Expression> parameters,
       Map<NodeRef<Parameter>, Expression> lookup) {
-    List<SelectItem> items = buildDiscoverySelectItems(pivot);
+    List<SelectItem> items = buildDiscoverySelectItems(pivot, projection, inputType);
     Query source = QueryUtil.simpleQuery(new Select(false, items), pivot.getInput());
     Query query =
         with == null
@@ -202,8 +97,11 @@ public final class CoordinatorPivotInputPreparer implements PivotInputPreparer {
                 Optional.empty(),
                 Optional.empty(),
                 Optional.empty(),
-                Optional.empty());
+                Optional.empty(),
+                source.getTz());
     Coordinator coordinator = Coordinator.getInstance();
+    coordinator.registerPivotDiscovery(context);
+    SessionManager sessions = SessionManager.getInstance();
     long queryId = sessions.requestQueryId();
     CteDataStore store = null;
     // Front-end reservations are automatically released when Coordinator returns. Keep the
@@ -247,7 +145,7 @@ public final class CoordinatorPivotInputPreparer implements PivotInputPreparer {
       DatasetHeader header = execution.getDatasetHeader();
       List<String> columns = header.getRespColumns();
       int originalCount = columns.size() - pivot.getOnItems().size();
-      if (originalCount < 0) {
+      if (originalCount != projection.size()) {
         throw new SemanticException(
             DataNodeQueryMessages.EXCEPTION_DYNAMIC_PIVOT_INPUT_SCHEMA_CHANGED_6A26E6B0);
       }
@@ -332,8 +230,7 @@ public final class CoordinatorPivotInputPreparer implements PivotInputPreparer {
       }
       reservation.reserveMemoryImmediately();
       context.addPivotInputStore(
-          pivot,
-          new PivotInputStore(store, discovered, inputColumnNames, originalCount, reservation));
+          pivot, new PivotInputStore(store, discovered, inputColumnNames, projection, reservation));
     } catch (RuntimeException | Error t) {
       failure = t;
       if (store != null) {
@@ -346,31 +243,15 @@ public final class CoordinatorPivotInputPreparer implements PivotInputPreparer {
     }
   }
 
-  /**
-   * Builds the discovery query projection. For an explicit GROUP BY, only the columns referenced by
-   * grouping, ON and USING expressions are needed; materializing the whole input can otherwise make
-   * a legal query exceed the PIVOT input budget. Implicit grouping still needs all columns because
-   * every unconsumed column becomes a grouping column.
-   */
-  List<SelectItem> buildDiscoverySelectItems(PivotRelation pivot) {
-    LinkedHashSet<String> inputColumns = new LinkedHashSet<>();
-    boolean canProject = pivot.getGroupBy().isPresent() && pivot.getInput() instanceof Table;
-    if (canProject) {
-      boolean[] unsupported = {false};
-      pivot.getGroupBy().get().forEach(e -> collectDiscoveryColumns(e, inputColumns, unsupported));
-      for (PivotRelation.OnItem item : pivot.getOnItems()) {
-        collectDiscoveryColumns(item.expression(), inputColumns, unsupported);
-      }
-      for (PivotRelation.UsingItem item : pivot.getUsingItems()) {
-        collectDiscoveryColumns(item.expression(), inputColumns, unsupported);
-      }
-      canProject = !unsupported[0] && !inputColumns.isEmpty();
-    }
-
+  // Resolved ordinals keep anonymous columns and avoid projecting type names from CAST.
+  static List<SelectItem> buildDiscoverySelectItems(
+      PivotRelation pivot, List<Integer> projection, RelationType inputType) {
     List<SelectItem> items = new ArrayList<>();
-    if (canProject) {
-      for (String column : inputColumns) {
-        items.add(new SingleColumn(new Identifier(column)));
+    if (pivot.getGroupBy().isPresent() && pivot.getInput() instanceof Table) {
+      for (int fieldIndex : projection) {
+        items.add(
+            new SingleColumn(
+                new Identifier(inputType.getFieldByIndex(fieldIndex).getName().orElseThrow())));
       }
     } else {
       items.add(new AllColumns());
@@ -381,30 +262,6 @@ public final class CoordinatorPivotInputPreparer implements PivotInputPreparer {
               pivot.getOnItems().get(i).expression(), new Identifier("__pivot_on_" + i)));
     }
     return items;
-  }
-
-  private void collectDiscoveryColumns(Node node, Set<String> inputColumns, boolean[] unsupported) {
-    if (unsupported[0]) {
-      return;
-    }
-    // Qualified references, parameters and subqueries need the original input shape to resolve;
-    // fall back to SELECT * instead of risking an ambiguous discovery projection.
-    if (node instanceof DereferenceExpression
-        || node instanceof Parameter
-        || node instanceof SubqueryExpression) {
-      unsupported[0] = true;
-      return;
-    }
-    if (node instanceof Identifier) {
-      inputColumns.add(((Identifier) node).getValue());
-      return;
-    }
-    List<? extends Node> children = node.getChildren();
-    if (children != null) {
-      for (Node child : children) {
-        collectDiscoveryColumns(child, inputColumns, unsupported);
-      }
-    }
   }
 
   static PivotRelation.Value valueOf(Column column, int row, TSDataType type) {
@@ -424,16 +281,18 @@ public final class CoordinatorPivotInputPreparer implements PivotInputPreparer {
         literal = new LongLiteral(name);
         break;
       case FLOAT:
-        name = Float.toString(column.getFloat(row));
-        literal = new DoubleLiteral(name);
+        float floatValue = column.getFloat(row);
+        name = Float.toString(floatValue == 0 ? 0f : floatValue);
+        literal = Float.isFinite(floatValue) ? new DoubleLiteral(name) : new StringLiteral(name);
         break;
       case DOUBLE:
-        name = Double.toString(column.getDouble(row));
-        literal = new DoubleLiteral(name);
+        double doubleValue = column.getDouble(row);
+        name = Double.toString(doubleValue == 0 ? 0d : doubleValue);
+        literal = Double.isFinite(doubleValue) ? new DoubleLiteral(name) : new StringLiteral(name);
         break;
       case DATE:
         name = DateUtils.parseIntToLocalDate(column.getInt(row)).toString();
-        literal = new GenericLiteral("DATE", name);
+        literal = new StringLiteral(name);
         break;
       case TIMESTAMP:
         name = Long.toString(column.getLong(row));

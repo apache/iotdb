@@ -24,12 +24,17 @@ import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.udf.service.UDFClassLoaderManager;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
+import org.apache.iotdb.db.protocol.thrift.impl.DataNodeInternalRPCServiceImpl;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.plan.analyze.IAnalysis;
 import org.apache.iotdb.db.queryengine.plan.analyze.QueryType;
+import org.apache.iotdb.db.queryengine.plan.execution.ExecutionResult;
 import org.apache.iotdb.db.queryengine.plan.execution.IQueryExecution;
 import org.apache.iotdb.db.queryengine.plan.execution.QueryExecution;
 import org.apache.iotdb.db.queryengine.plan.planner.IPlanner;
+import org.apache.iotdb.mpp.rpc.thrift.TKillQueryInstanceReq;
+import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.read.common.block.TsBlock;
@@ -56,6 +61,8 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class CoordinatorTest {
@@ -92,6 +99,92 @@ public class CoordinatorTest {
   public void releaseExecutedQueries() {
     // a query that had to be left alone is still registered
     executedQueryIds.forEach(Coordinator.getInstance()::cleanupQueryExecution);
+  }
+
+  @Test
+  public void testKillAllExcludesConfigurationAndCancelsDiscovery() throws Throwable {
+    Coordinator coordinator = Coordinator.getInstance();
+    DataNodeInternalRPCServiceImpl service = mock(DataNodeInternalRPCServiceImpl.class);
+    when(service.killQueryInstance(any(TKillQueryInstanceReq.class))).thenCallRealMethod();
+    IQueryExecution config = mock(IQueryExecution.class);
+    IQueryExecution discovery = mock(IQueryExecution.class);
+    when(discovery.isQuery()).thenReturn(true);
+    when(config.getStatus())
+        .thenReturn(new ExecutionResult(null, RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS)));
+    long id = NEXT_QUERY_ID.getAndIncrement();
+    executedQueryIds.add(id);
+    execute(
+        id,
+        "PIVOT t ON k USING SUM(v)",
+        false,
+        (context, start) -> {
+          String globalId = context.getQueryId().getId();
+          when(discovery.getQueryId()).thenReturn(globalId);
+          assertNull(coordinator.getPivotDiscoveryContext(globalId));
+          coordinator.registerPivotDiscovery(context);
+          assertSame(context, coordinator.getPivotDiscoveryContext(globalId));
+          try {
+            execute(
+                QUERY_ID,
+                "KILL ALL QUERIES",
+                false,
+                (other, ignored) -> {
+                  other.setQueryType(QueryType.OTHER);
+                  assertNull(coordinator.getPivotDiscoveryContext(other.getQueryId().getId()));
+                  assertEquals(
+                      TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+                      service.killQueryInstance(new TKillQueryInstanceReq()).getCode());
+                  return config;
+                });
+          } catch (Throwable failure) {
+            throw new AssertionError(failure);
+          }
+          return discovery;
+        });
+    verify(config, never()).cancel();
+    verify(discovery).cancel();
+    assertSame(discovery, coordinator.getQueryExecution(id));
+    assertEquals(0, coordinator.getPivotDiscoveryContexts().size());
+  }
+
+  @Test
+  public void testKillPublishedQueryDuringDiscoveryRetry() throws Throwable {
+    QueryExecution execution = executeQuery(QUERY_TIMEOUT_IN_MS);
+    MPPQueryContext parent = execution.getContext();
+    parent.prepareForRetry();
+    Coordinator coordinator = Coordinator.getInstance();
+    coordinator.registerPivotDiscovery(parent);
+    assertNull(coordinator.getPivotDiscoveryContext(execution.getQueryId()));
+    MPPQueryContext child = new MPPQueryContext(new QueryId("retry_discovery"));
+    child.setParentQueryContext(parent);
+    IQueryExecution discovery = mock(IQueryExecution.class);
+    child.setQueryExecution(discovery);
+    DataNodeInternalRPCServiceImpl service = mock(DataNodeInternalRPCServiceImpl.class);
+    when(service.killQueryInstance(any(TKillQueryInstanceReq.class))).thenCallRealMethod();
+    TKillQueryInstanceReq request = new TKillQueryInstanceReq().setQueryId(execution.getQueryId());
+    assertEquals(
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(), service.killQueryInstance(request).getCode());
+    verify(discovery).cancel();
+    assertEquals(TSStatusCode.QUERY_WAS_KILLED.getStatusCode(), statusCodeOf(execution));
+  }
+
+  @Test
+  public void testFailedDiscoveryRemovesCancellationHandle() {
+    Coordinator coordinator = Coordinator.getInstance();
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            execute(
+                QUERY_ID,
+                "PIVOT t ON k USING SUM(v)",
+                false,
+                (context, start) -> {
+                  coordinator.registerPivotDiscovery(context);
+                  assertSame(
+                      context, coordinator.getPivotDiscoveryContext(context.getQueryId().getId()));
+                  throw new IllegalStateException("discovery failed");
+                }));
+    assertEquals(0, coordinator.getPivotDiscoveryContexts().size());
   }
 
   @Test

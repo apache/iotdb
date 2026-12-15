@@ -5073,8 +5073,8 @@ public final class DataNodeQueryMessages {
       "Dynamic PIVOT requires input materialization before analysis";
   public static final String EXCEPTION_PIVOT_ON_EXPRESSIONS_MUST_NOT_CONTAIN_AGGREGATES_WINDOW_FUNCTIONS_OR_SUBQUERIES_7871DB04 =
       "PIVOT ON expressions must not contain aggregates, window functions or subqueries";
-  public static final String EXCEPTION_PIVOT_USING_MUST_CONTAIN_EXACTLY_ONE_AGGREGATE_WITHOUT_DISTINCT_WINDOW_FUNCTIONS_OR_SUBQUERIES_C8F1E226 =
-      "PIVOT USING must contain exactly one aggregate without DISTINCT, window functions or subqueries";
+  public static final String EXCEPTION_PIVOT_USING_MUST_CONTAIN_EXACTLY_ONE_AGGREGATE_WITHOUT_WINDOW_FUNCTIONS_OR_SUBQUERIES_FCBE60F2 =
+      "PIVOT USING must contain exactly one aggregate without window functions or subqueries";
   public static final String EXCEPTION_PIVOT_GROUP_BY_ACCEPTS_ONLY_INPUT_COLUMN_REFERENCES_4C143F37 =
       "PIVOT GROUP BY accepts only input column references";
   public static final String EXCEPTION_PIVOT_IN_VALUES_MUST_BE_CONSTANT_AND_CONVERTIBLE_TO_THE_ON_EXPRESSION_TYPE_760875BC =

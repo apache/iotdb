@@ -261,7 +261,7 @@ public class Coordinator {
   private static final IMemoryBlock coordinatorMemoryBlock;
 
   private final ConcurrentHashMap<Long, IQueryExecution> queryExecutionMap;
-  private final ConcurrentHashMap<String, MPPQueryContext> queryContextMap;
+  private final ConcurrentHashMap<String, MPPQueryContext> pivotDiscoveryContexts;
 
   private final BlockingDeque<QueryInfo> currentQueriesInfo = new LinkedBlockingDeque<>();
   private final AtomicInteger[] currentQueriesCostHistogram = new AtomicInteger[61];
@@ -415,7 +415,7 @@ public class Coordinator {
 
   private Coordinator() {
     this.queryExecutionMap = new ConcurrentHashMap<>();
-    this.queryContextMap = new ConcurrentHashMap<>();
+    this.pivotDiscoveryContexts = new ConcurrentHashMap<>();
     this.typeManager = new InternalTypeManager();
     this.executor = getQueryExecutor();
     this.scheduledExecutor = getScheduledExecutor();
@@ -498,10 +498,13 @@ public class Coordinator {
               DataNodeEndPoints.LOCAL_HOST_INTERNAL_ENDPOINT);
       queryContext.setUserQuery(userQuery);
       queryContext.setDebug(debug);
-      queryContext.setParentQueryContext(parentQueryContext);
-      queryContextMap.put(globalQueryId.getId(), queryContext);
+      if (parentQueryContext != null) {
+        queryContext.setParentQueryContext(parentQueryContext);
+      }
       IQueryExecution execution = iQueryExecutionFactory.apply(queryContext, startTime);
-      queryContext.setQueryExecution(execution);
+      if (parentQueryContext != null || queryContext.isPivotDiscoveryRegistered()) {
+        queryContext.setQueryExecution(execution);
+      }
       if (readOnlyInternalQuery) {
         try {
           InternalQueryExecutor.validateReadOnlyQuery(execution);
@@ -514,6 +517,10 @@ public class Coordinator {
       }
       if (execution.isQuery()) {
         queryExecutionMap.put(queryId, execution);
+        // Publish the execution before retiring its early cancellation handle.
+        if (queryContext.isPivotDiscoveryRegistered()) {
+          unregisterPivotDiscovery(queryContext);
+        }
       } else {
         // we won't limit write operation's execution time
         queryContext.setTimeOut(Long.MAX_VALUE);
@@ -534,7 +541,9 @@ public class Coordinator {
       throw e;
     } finally {
       if (queryContext != null) {
-        queryContextMap.remove(globalQueryId.getId(), queryContext);
+        if (queryContext.isPivotDiscoveryRegistered()) {
+          unregisterPivotDiscovery(queryContext);
+        }
         queryContext.releaseAllMemoryReservedForFrontEnd();
       }
       DataNodeSchemaLockManager.getInstance().releaseReadLock(queryContext);
@@ -1196,12 +1205,27 @@ public class Coordinator {
     return queryExecutionMap.get(queryId);
   }
 
-  public MPPQueryContext getQueryContext(String queryId) {
-    return queryContextMap.get(queryId);
+  public void registerPivotDiscovery(MPPQueryContext context) {
+    // Retry already has a queryExecutionMap entry.
+    if (!context.isPivotDiscoveryRegistered()
+        && context.getQueryAttemptId() == 0
+        && context.isQuery()) {
+      pivotDiscoveryContexts.put(context.getQueryId().getId(), context);
+      context.setPivotDiscoveryRegistered(true);
+    }
   }
 
-  public List<MPPQueryContext> getAllQueryContexts() {
-    return new ArrayList<>(queryContextMap.values());
+  private void unregisterPivotDiscovery(MPPQueryContext context) {
+    pivotDiscoveryContexts.remove(context.getQueryId().getId(), context);
+    context.setPivotDiscoveryRegistered(false);
+  }
+
+  public MPPQueryContext getPivotDiscoveryContext(String queryId) {
+    return pivotDiscoveryContexts.get(queryId);
+  }
+
+  public List<MPPQueryContext> getPivotDiscoveryContexts() {
+    return new ArrayList<>(pivotDiscoveryContexts.values());
   }
 
   public List<IQueryExecution> getAllQueryExecutions() {

@@ -63,12 +63,7 @@ public class CteDataStore implements Accountable {
   private long actualReservedBytes;
 
   public CteDataStore(TableSchema tableSchema, List<Integer> columnIndex2TsBlockColumnIndexList) {
-    this(
-        tableSchema,
-        columnIndex2TsBlockColumnIndexList,
-        CommonDescriptor.getInstance().getConfig().getCteBufferSize(),
-        CommonDescriptor.getInstance().getConfig().getMaxRowsInCteBuffer(),
-        false);
+    this(tableSchema, columnIndex2TsBlockColumnIndexList, 0, 0, false);
   }
 
   /** A query-level PIVOT input store uses independent, inclusive budgets fixed at creation. */
@@ -95,14 +90,23 @@ public class CteDataStore implements Accountable {
     this.count = new AtomicInteger(0);
   }
 
+  // Ordinary CTEs use the current exclusive limits, even if they changed between appends.
+  private boolean exceedsByteLimit(long bytes) {
+    return inclusiveLimit
+        ? bytes > maxBytes - cachedBytes
+        : bytes >= CommonDescriptor.getInstance().getConfig().getCteBufferSize() - cachedBytes;
+  }
+
   public AddResult tryAddTsBlock(TsBlock tsBlock) {
     long bytes = tsBlock.getRetainedSizeInBytes();
     int rows = tsBlock.getPositionCount();
     // Compare against the remaining budget rather than adding counters, to avoid overflow.
-    if (bytes > maxBytes - cachedBytes || (!inclusiveLimit && bytes == maxBytes - cachedBytes)) {
+    if (exceedsByteLimit(bytes)) {
       return AddResult.BYTES_EXCEEDED;
     }
-    if (rows > maxRows - cachedRows || (!inclusiveLimit && rows == maxRows - cachedRows)) {
+    if (inclusiveLimit
+        ? rows > maxRows - cachedRows
+        : rows >= CommonDescriptor.getInstance().getConfig().getMaxRowsInCteBuffer() - cachedRows) {
       return AddResult.ROWS_EXCEEDED;
     }
     cachedData.add(tsBlock);
@@ -117,7 +121,7 @@ public class CteDataStore implements Accountable {
    */
   public boolean tryReserveExtraBytes(long bytes) {
     // Compare against the remaining budget rather than adding counters, to avoid overflow.
-    if (bytes > maxBytes - cachedBytes || (!inclusiveLimit && bytes == maxBytes - cachedBytes)) {
+    if (exceedsByteLimit(bytes)) {
       return false;
     }
     cachedBytes += bytes;

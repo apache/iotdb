@@ -38,6 +38,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.Project
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SemiJoinNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnionNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnpivotNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FunctionCall;
@@ -239,6 +240,25 @@ public class PushPredicateIntoTableScan implements PlanOptimizer {
       } else {
         return rewrittenNode;
       }
+    }
+
+    @Override
+    public PlanNode visitUnpivot(UnpivotNode node, RewriteContext context) {
+      Set<Symbol> retained = new HashSet<>(node.getRetained());
+      List<Expression> push = new ArrayList<>();
+      List<Expression> residual = new ArrayList<>();
+      for (Expression conjunct : extractConjuncts(context.inheritedPredicate)) {
+        if (isDeterministic(conjunct) && retained.containsAll(extractUnique(conjunct))) {
+          push.add(conjunct);
+        } else {
+          residual.add(conjunct);
+        }
+      }
+      PlanNode child = node.getChild().accept(this, new RewriteContext(combineConjuncts(push)));
+      PlanNode result = node.replaceChildren(List.of(child));
+      return residual.isEmpty()
+          ? result
+          : new FilterNode(queryId.genPlanNodeId(), result, combineConjuncts(residual));
     }
 
     @Override

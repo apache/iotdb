@@ -38,12 +38,15 @@ import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchem
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.TableSchema;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.AggregationNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.CollectNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.FilterNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.LimitNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.MarkDistinctNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OffsetNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OutputNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ProjectNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnpivotNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PivotRelation;
@@ -54,7 +57,9 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.StringLitera
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Table;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.UnpivotRelation;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.WithQuery;
 import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
+import org.apache.iotdb.commons.queryengine.utils.cte.CteDataStore;
 import org.apache.iotdb.commons.schema.filter.SchemaFilter;
 import org.apache.iotdb.commons.schema.table.InsertNodeMeasurementInfo;
 import org.apache.iotdb.commons.schema.table.TsTable;
@@ -62,28 +67,38 @@ import org.apache.iotdb.commons.schema.table.column.AttributeColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.FieldColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TagColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TimeColumnSchema;
+import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.protocol.session.InternalClientSession;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.common.PivotInputStore;
 import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.execution.warnings.WarningCollector;
+import org.apache.iotdb.db.queryengine.plan.planner.memory.NotThreadSafeMemoryReservationManager;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.DistributedQueryPlan;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.LogicalQueryPlan;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.PlanFragment;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.sink.IdentitySinkNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.RelationalInsertRowNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.RelationalInsertTabletNode;
+import org.apache.iotdb.db.queryengine.plan.relational.execution.querystats.PlanOptimizersStatsCollector;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.ColumnHandle;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.ITableDeviceSchemaValidation;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.Metadata;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.OperatorNotFoundException;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.TableHeaderSchemaValidator;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.PlanNodeSearcher;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.PlanTester;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.PlannerContext;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.SymbolAllocator;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.TableLogicalPlanner;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.distribute.TableDistributedPlanner;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PruneUnpivotColumns;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.AggregationTableScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.DeviceTableScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.ExchangeNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations.LogicalOptimizeFactory;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations.PlanOptimizer;
 import org.apache.iotdb.db.queryengine.plan.relational.security.AccessControl;
 import org.apache.iotdb.db.queryengine.plan.relational.security.AllowAllAccessControl;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.AbstractQueryDeviceWithCache;
@@ -117,6 +132,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -1684,6 +1700,72 @@ public class AnalyzerTest {
   }
 
   @Test
+  public void testScopeCopiesNamedQueriesInDeclarationOrder() {
+    Query query =
+        (Query)
+            new SqlParser()
+                .createStatement(
+                    "WITH z AS (SELECT s1 FROM table1), a AS (SELECT s1 FROM z) SELECT * FROM a",
+                    ZoneId.systemDefault(),
+                    new InternalClientSession("scope"));
+    List<WithQuery> queries = query.getWith().orElseThrow().getQueries();
+    Scope.Builder builder = Scope.builder().like(Scope.create());
+    Scope empty = builder.build();
+    Scope first = builder.withNamedQuery("z", queries.get(0)).build();
+    Scope.Builder copy = Scope.builder().like(first);
+    copy.withNamedQuery("a", queries.get(1));
+    assertTrue(empty.getVisibleWithQueries().isEmpty());
+    assertEquals(List.of(queries.get(0)), first.getVisibleWithQueries());
+    assertEquals(queries, copy.build().getVisibleWithQueries());
+    assertThrows(IllegalArgumentException.class, () -> copy.withNamedQuery("z", queries.get(0)));
+  }
+
+  @Test
+  public void testPivotDiscoveryOnlyAtDynamicRelation() {
+    SqlParser parser = new SqlParser();
+    List<String> calls = new ArrayList<>();
+    Analyzer analyzer =
+        new Analyzer(
+            QUERY_CONTEXT,
+            SESSION_INFO,
+            new StatementAnalyzerFactory(
+                TEST_MATADATA, parser, nopAccessControl, new InternalTypeManager()),
+            Collections.emptyList(),
+            Collections.emptyMap(),
+            new StatementRewriteFactory().getStatementRewrite(),
+            NOOP,
+            (pivot, with, projection, inputType, context, session, parameters, lookup) -> {
+              calls.addAll(with.getQueries().stream().map(q -> q.getName().getValue()).toList());
+              assertEquals(
+                  Arrays.asList("tag1", "s1"),
+                  projection.stream()
+                      .map(i -> inputType.getFieldByIndex(i).getName().orElseThrow())
+                      .toList());
+              throw new IllegalStateException("discovery reached");
+            });
+    for (String sql :
+        Arrays.asList(
+            "SELECT avg(s1) FROM table1 WHERE time > 123 GROUP BY tag1",
+            "SELECT a.s1 FROM table1 a JOIN table1 b ON a.tag1=b.tag1",
+            "WITH a AS (SELECT s1 FROM table1) SELECT * FROM a",
+            "PIVOT table1 ON tag1 IN ('a') USING SUM(s1) GROUP BY tag2")) {
+      analyzer.analyze(
+          parser.createStatement(
+              sql, ZoneId.systemDefault(), new InternalClientSession("no-discovery")));
+    }
+    assertTrue(calls.isEmpty());
+    Statement dynamic =
+        parser.createStatement(
+            "WITH x AS (SELECT s1 FROM table1), y AS (SELECT s1 FROM x), "
+                + "p AS (WITH x AS (SELECT s1 FROM table1) PIVOT table1 ON CAST(tag1 AS STRING) USING COUNT(TAG1),SUM(s1) GROUP BY tag1), "
+                + "later AS (SELECT s1 FROM table1) SELECT * FROM p",
+            ZoneId.systemDefault(),
+            new InternalClientSession("discovery"));
+    assertThrows(IllegalStateException.class, () -> analyzer.analyze(dynamic));
+    assertEquals(Arrays.asList("y", "x"), calls);
+  }
+
+  @Test
   public void staticPivotAnalysisAndPlanningTest() {
     Analysis analysis =
         analyzeSQL(
@@ -1706,6 +1788,18 @@ public class AnalyzerTest {
                 QUERY_CONTEXT, TEST_MATADATA, SESSION_INFO, allocator, DEFAULT_WARNING)
             .plan(analysis);
     assertTrue(plan.getRootNode() instanceof OutputNode);
+    AggregationNode aggregation =
+        PlanNodeSearcher.searchFrom(plan.getRootNode())
+            .whereIsInstanceOfAny(AggregationNode.class)
+            .findOnlyElement();
+    assertEquals(4, aggregation.getAggregations().size());
+    assertTrue(
+        aggregation.getAggregations().values().stream()
+            .allMatch(AggregationNode.Aggregation::hasMask));
+    assertFalse(
+        PlanNodeSearcher.searchFrom(plan.getRootNode())
+            .whereIsInstanceOfAny(AggregationTableScanNode.class)
+            .matches());
     DistributedQueryPlan distributed =
         new TableDistributedPlanner(analysis, allocator, plan, TEST_MATADATA, null).plan();
     assertFalse(distributed.getFragments().isEmpty());
@@ -1750,9 +1844,173 @@ public class AnalyzerTest {
         SemanticException.class,
         () ->
             analyzeSQL(
-                "PIVOT table1 ON tag1 IN ('a') USING COUNT(DISTINCT s1) GROUP BY tag2",
+                "PIVOT table1 ON tag1 IN (CAST(tag2 AS STRING)) USING COUNT(s1) GROUP BY tag2",
                 TEST_MATADATA,
                 QUERY_CONTEXT));
+  }
+
+  @Test
+  public void testDistinctPivotPlan() {
+    Analysis analysis =
+        analyzeSQL(
+            "PIVOT table1 ON tag1 IN ('a','b','c') USING COUNT(DISTINCT s1), AVG(DISTINCT s1) GROUP BY tag2",
+            TEST_MATADATA,
+            QUERY_CONTEXT);
+    PivotRelation pivot = (PivotRelation) ((Query) analysis.getStatement()).getQueryBody();
+    assertEquals(6, analysis.getPivotBinding(pivot).getOutputs().size());
+    LogicalQueryPlan plan =
+        new TableLogicalPlanner(
+                QUERY_CONTEXT, TEST_MATADATA, SESSION_INFO, new SymbolAllocator(), DEFAULT_WARNING)
+            .plan(analysis);
+    int markers = 0;
+    for (PlanNode node = plan.getRootNode();
+        !node.getChildren().isEmpty();
+        node = node.getChildren().get(0)) {
+      assertEquals(1, node.getChildren().size());
+      if (node instanceof MarkDistinctNode) {
+        markers++;
+      }
+    }
+    assertEquals(1, markers);
+  }
+
+  @Test
+  public void testMaterializedCteReusesDynamicDiscovery() {
+    SqlParser parser = new SqlParser();
+    Statement statement =
+        parser.createStatement(
+            "WITH p AS MATERIALIZED (PIVOT table1 ON tag1 USING SUM(s1) GROUP BY tag2) SELECT * FROM p",
+            ZoneId.systemDefault(),
+            new InternalClientSession("pivot-cte"));
+    MPPQueryContext owner =
+        new MPPQueryContext("pivot", new QueryId("pivot_owner"), SESSION_INFO, null, null);
+    MPPQueryContext child =
+        new MPPQueryContext("cte", new QueryId("pivot_cte"), SESSION_INFO, null, null);
+    AtomicInteger discoveries = new AtomicInteger();
+    PivotInputPreparer preparer =
+        (pivot, with, projection, inputType, context, session, parameters, lookup) -> {
+          discoveries.incrementAndGet();
+          List<ColumnSchema> columns = new ArrayList<>();
+          List<String> names = new ArrayList<>();
+          List<Integer> mapping = new ArrayList<>();
+          for (int index : projection) {
+            Field field = inputType.getFieldByIndex(index);
+            names.add(field.getName().orElseThrow());
+            mapping.add(columns.size());
+            columns.add(
+                new ColumnSchema(
+                    field.getName().orElseThrow(),
+                    field.getType(),
+                    false,
+                    TsTableColumnCategory.FIELD));
+          }
+          CteDataStore data = new CteDataStore(new TableSchema("tbl", columns), mapping, 4096, 100);
+          context.addPivotInputStore(
+              pivot,
+              new PivotInputStore(
+                  data,
+                  List.of(List.of()),
+                  names,
+                  projection,
+                  Mockito.mock(NotThreadSafeMemoryReservationManager.class)));
+        };
+    StatementAnalyzerFactory factory =
+        new StatementAnalyzerFactory(
+            TEST_MATADATA, parser, nopAccessControl, new InternalTypeManager());
+    try {
+      Analysis parent =
+          new Analyzer(
+                  owner,
+                  SESSION_INFO,
+                  factory,
+                  List.of(),
+                  Map.of(),
+                  new StatementRewriteFactory().getStatementRewrite(),
+                  NOOP,
+                  preparer)
+              .analyze(statement);
+      Query query =
+          ((Query) parent.getStatement()).getWith().orElseThrow().getQueries().get(0).getQuery();
+      child.borrowPivotInputStores(owner.getPivotInputStores());
+      new Analyzer(
+              child,
+              SESSION_INFO,
+              factory,
+              List.of(),
+              Map.of(),
+              new StatementRewriteFactory().getStatementRewrite(),
+              NOOP,
+              preparer)
+          .analyze(query);
+      assertEquals(1, discoveries.get());
+    } finally {
+      child.releasePivotInputStores();
+      owner.releasePivotInputStores();
+    }
+  }
+
+  @Test
+  public void testUnpivotPruningIsQueryLocal() {
+    List<PlanOptimizer> optimizers =
+        new LogicalOptimizeFactory(new PlannerContext(TEST_MATADATA, new InternalTypeManager()))
+            .getPlanOptimizers();
+    String ordinary = "SELECT s1 + 1 FROM table1";
+    String unpivot = "SELECT metric FROM table1 UNPIVOT (val FOR metric IN (s1,s2))";
+    for (String sql : List.of(ordinary, unpivot, ordinary)) {
+      Analysis analysis = analyzeSQL(sql, TEST_MATADATA, QUERY_CONTEXT);
+      PlanOptimizersStatsCollector stats =
+          PlanOptimizersStatsCollector.createPlanOptimizersStatsCollector();
+      PlanOptimizer runOptimizers =
+          (plan, context) -> {
+            for (PlanOptimizer optimizer : optimizers) {
+              plan = optimizer.optimize(plan, context);
+            }
+            stats.add(context.planOptimizersStatsCollector());
+            return plan;
+          };
+      new TableLogicalPlanner(
+              QUERY_CONTEXT,
+              TEST_MATADATA,
+              SESSION_INFO,
+              new SymbolAllocator(),
+              DEFAULT_WARNING,
+              List.of(runOptimizers))
+          .plan(analysis);
+      assertFalse(stats.getTopRuleStats().isEmpty());
+      assertEquals(
+          sql,
+          sql.equals(unpivot),
+          stats.getTopRuleStats().stream()
+              .anyMatch(stat -> stat.rule().equals(PruneUnpivotColumns.class.getCanonicalName())));
+    }
+  }
+
+  @Test
+  public void unpivotPushesRetainedPredicatesAndPrunesInputs() {
+    Analysis analysis =
+        analyzeSQL(
+            "SELECT metric, val FROM table1 UNPIVOT (val FOR metric IN (s1,s2)) "
+                + "WHERE time > 123 AND tag1 = 'a' AND metric = 's1'",
+            TEST_MATADATA,
+            QUERY_CONTEXT);
+    PlanNode node =
+        new TableLogicalPlanner(
+                QUERY_CONTEXT, TEST_MATADATA, SESSION_INFO, new SymbolAllocator(), DEFAULT_WARNING)
+            .plan(analysis)
+            .getRootNode();
+    boolean seenUnpivot = false;
+    while (!(node instanceof DeviceTableScanNode)) {
+      if (node instanceof UnpivotNode unpivot) {
+        seenUnpivot = true;
+        assertTrue(unpivot.getRetained().isEmpty());
+      }
+      assertEquals(1, node.getChildren().size());
+      node = node.getChildren().get(0);
+    }
+    assertTrue(seenUnpivot);
+    DeviceTableScanNode scan = (DeviceTableScanNode) node;
+    assertTrue(scan.getTimePredicate().isPresent());
+    assertEquals(ImmutableSet.of("s1", "s2"), ImmutableSet.copyOf(scan.getOutputColumnNames()));
   }
 
   @Test

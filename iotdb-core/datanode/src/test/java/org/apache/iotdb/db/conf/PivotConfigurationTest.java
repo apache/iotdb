@@ -24,11 +24,58 @@ import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.conf.ConfigurationFileUtils;
 import org.apache.iotdb.commons.conf.TrimProperties;
 
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.File;
+import java.io.InputStream;
+import java.nio.file.Files;
 
 import static org.junit.Assert.assertEquals;
 
 public class PivotConfigurationTest {
+  @Rule public TemporaryFolder temporaryFolder = new TemporaryFolder();
+
+  @Test
+  public void testNonPositiveLimitsPreservePersistedValues() throws Exception {
+    File file = temporaryFolder.newFile(CommonConfig.SYSTEM_CONFIG_NAME);
+    TrimProperties initial = new TrimProperties();
+    initial.setProperty("pivot_limit", "50000");
+    initial.setProperty("pivot_input_max_rows", "35");
+    initial.setProperty("pivot_input_buffer_size_in_bytes", "4294967296");
+    ConfigurationFileUtils.updateConfiguration(file, initial, null);
+    String saved = Files.readString(file.toPath());
+
+    TrimProperties ignored = new TrimProperties();
+    ignored.setProperty("pivot_limit", "0");
+    ignored.setProperty("pivot_input_max_rows", "-1");
+    ignored.setProperty("pivot_input_buffer_size_in_bytes", "0");
+    ConfigurationFileUtils.updateConfiguration(file, ignored, null);
+    assertEquals(saved, Files.readString(file.toPath()));
+
+    TrimProperties mixed = new TrimProperties();
+    mixed.setProperty("pivot_limit", "-2");
+    mixed.setProperty("pivot_input_buffer_size_in_bytes", "-4294967296");
+    mixed.setProperty("pivot_input_max_rows", "36");
+    ConfigurationFileUtils.updateConfiguration(
+        file,
+        mixed,
+        merged -> {
+          assertEquals("50000", merged.getProperty("pivot_limit"));
+          assertEquals("4294967296", merged.getProperty("pivot_input_buffer_size_in_bytes"));
+          assertEquals("36", merged.getProperty("pivot_input_max_rows"));
+        });
+
+    TrimProperties persisted = new TrimProperties();
+    try (InputStream input = Files.newInputStream(file.toPath())) {
+      persisted.load(input);
+    }
+    assertEquals("50000", persisted.getProperty("pivot_limit"));
+    assertEquals("4294967296", persisted.getProperty("pivot_input_buffer_size_in_bytes"));
+    assertEquals("36", persisted.getProperty("pivot_input_max_rows"));
+  }
+
   @Test
   public void testStartupAndReloadRetainEffectiveValues() throws Exception {
     CommonConfig config = CommonDescriptor.getInstance().getConfig();

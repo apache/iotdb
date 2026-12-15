@@ -30,7 +30,7 @@ public final class PivotInputStore {
   private final CteDataStore data;
   private final List<List<PivotRelation.Value>> values;
   private final List<String> inputColumnNames;
-  private final int inputColumnCount;
+  private final List<Integer> projectedFields;
   private final NotThreadSafeMemoryReservationManager reservation;
   private boolean cleared;
 
@@ -38,12 +38,12 @@ public final class PivotInputStore {
       CteDataStore data,
       List<List<PivotRelation.Value>> values,
       List<String> inputColumnNames,
-      int inputColumnCount,
+      List<Integer> projectedFields,
       NotThreadSafeMemoryReservationManager reservation) {
     this.data = data;
     this.values = values.stream().map(List::copyOf).toList();
     this.inputColumnNames = List.copyOf(inputColumnNames);
-    this.inputColumnCount = inputColumnCount;
+    this.projectedFields = List.copyOf(projectedFields);
     this.reservation = reservation;
   }
 
@@ -60,14 +60,22 @@ public final class PivotInputStore {
   }
 
   public int getInputColumnCount() {
-    return inputColumnCount;
+    return inputColumnNames.size();
   }
 
-  public void clear() {
+  /** Original relation field index for each projected discovery column, in SELECT order. */
+  public List<Integer> getProjectedFields() {
+    return projectedFields;
+  }
+
+  public synchronized void clear() {
     if (!cleared) {
       cleared = true;
-      data.clear();
-      reservation.releaseAllReservedMemory();
+      try {
+        data.clear();
+      } finally {
+        reservation.releaseAllReservedMemory();
+      }
     }
   }
 }

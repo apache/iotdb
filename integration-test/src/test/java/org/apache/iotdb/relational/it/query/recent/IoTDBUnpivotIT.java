@@ -99,6 +99,51 @@ public class IoTDBUnpivotIT {
   }
 
   @Test
+  public void testUnpivotColumnAliases() {
+    tableResultSetEqualTestUnordered(
+        "SELECT u.metric, u.val FROM (SELECT a, b FROM readings) "
+            + "UNPIVOT (v FOR m IN (a,b)) u(metric,val)",
+        new String[] {"metric", "val"},
+        new String[] {"a,10,", "a,20,", "b,21,"},
+        DATABASE);
+    tableResultSetEqualTestUnordered(
+        "UNPIVOT (SELECT a, b FROM readings) t(x,y) ON x,y",
+        new String[] {"name", "value"},
+        new String[] {"x,10,", "x,20,", "y,21,"},
+        DATABASE);
+  }
+
+  @Test
+  public void testAnonymousRetainedAndExpandedFields() {
+    tableResultSetEqualTestUnordered(
+        "UNPIVOT (SELECT a + 1, a FROM readings) ON a",
+        new String[] {"_col0", "name", "value"},
+        new String[] {"11,a,10,", "21,a,20,"},
+        DATABASE);
+    tableResultSetEqualTestUnordered(
+        "UNPIVOT (SELECT a + 1, a FROM readings) ON COLUMNS(*)",
+        new String[] {"name", "value"},
+        new String[] {"_col0,11,", "_col0,21,", "a,10,", "a,20,"},
+        DATABASE);
+  }
+
+  @Test
+  public void testRepeatedRetainedSymbolAndMixedPredicates() {
+    tableResultSetEqualTest(
+        "SELECT * FROM (SELECT device AS d1, device AS d2, a, b FROM readings) "
+            + "UNPIVOT (v FOR m IN (a,b)) ORDER BY d1, m, v",
+        new String[] {"d1", "d2", "m", "v"},
+        new String[] {"d1,d1,a,10,", "d1,d1,a,20,", "d1,d1,b,21,"},
+        DATABASE);
+    tableResultSetEqualTest(
+        "SELECT m, v FROM readings UNPIVOT (v FOR m IN (a,b)) "
+            + "WHERE device = 'd1' AND time >= 2 AND m = 'a' AND v > 10",
+        new String[] {"m", "v"},
+        new String[] {"a,20,"},
+        DATABASE);
+  }
+
+  @Test
   public void testSqlStyleNullFilterAndPostTransformLimit() {
     tableResultSetEqualTestUnordered(
         "SELECT time, device, metric, val FROM readings UNPIVOT "

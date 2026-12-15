@@ -109,21 +109,8 @@ public class Analyzer {
             warningCollector);
 
     try {
-      pivotInputPreparer.prepare(
-          rewrittenStatement,
-          statementAnalyzerFactory,
-          context,
-          session,
-          parameters,
-          parameterLookup,
-          warningCollector);
-    } catch (RuntimeException | Error failure) {
-      context.releasePivotInputStores();
-      throw failure;
-    }
-
-    try {
       Analysis analysis = new Analysis(rewrittenStatement, parameterLookup);
+      analysis.setPivotInputPreparer(pivotInputPreparer, parameters);
       analysis.setInternalRpcSession(context.isInternalRpcSession());
       analysis.setSqlParser(statementAnalyzerFactory.getSqlParser());
       // Register CTE passed by parent query.

@@ -453,10 +453,10 @@ public class UnaliasSymbolReferences implements PlanOptimizer {
           new UnpivotNode(
               node.getPlanNodeId(),
               rewritten.getRoot(),
-              mapper.map(node.getRetained()),
+              mapper.mapAndDistinct(node.getRetained()),
               sources,
               node.getNames(),
-              mapper.map(node.getOutputSymbols()),
+              mapper.mapAndDistinct(node.getOutputSymbols()),
               node.isIncludeNulls()),
           mapping);
     }

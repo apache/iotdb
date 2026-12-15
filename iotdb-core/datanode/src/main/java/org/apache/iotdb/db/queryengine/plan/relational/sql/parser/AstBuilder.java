@@ -2751,13 +2751,6 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
   }
 
   // PIVOT and UNPIVOT use the same relation AST in both query-body and FROM forms.
-  private Relation pivotInput(RelationalSqlParser.PivotInputRelationContext ctx) {
-    Relation input = (Relation) visit(ctx.relationPrimary());
-    return ctx.identifier() == null
-        ? input
-        : new AliasedRelation(getLocation(ctx), input, (Identifier) visit(ctx.identifier()), null);
-  }
-
   private PivotRelation.Value pivotValue(RelationalSqlParser.PivotValueContext ctx) {
     return new PivotRelation.Value(
         (Expression) visit(ctx.valueExpression()),
@@ -2796,7 +2789,7 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
   public Node visitPivotQueryBody(RelationalSqlParser.PivotQueryBodyContext ctx) {
     return new PivotRelation(
         getLocation(ctx),
-        pivotInput(ctx.pivotInputRelation()),
+        (Relation) visit(ctx.aliasedRelation()),
         ctx.pivotOnItem().stream().map(this::pivotOnItem).collect(toList()),
         ctx.pivotUsingItem().stream().map(this::pivotUsingItem).collect(toList()),
         pivotGroupBy(ctx.pivotGroupItem()),
@@ -2813,9 +2806,7 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
             ctx.pivotUsingItem().stream().map(this::pivotUsingItem).collect(toList()),
             pivotGroupBy(ctx.pivotGroupItem()),
             false);
-    return ctx.identifier() == null
-        ? pivot
-        : new AliasedRelation(getLocation(ctx), pivot, (Identifier) visit(ctx.identifier()), null);
+    return aliasRelation(pivot, ctx.alias, ctx.columnAliases());
   }
 
   private UnpivotRelation.Item unpivotItem(RelationalSqlParser.UnpivotItemContext ctx) {
@@ -2836,7 +2827,7 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
     boolean explicitInto = ctx.INTO() != null;
     return new UnpivotRelation(
         getLocation(ctx),
-        pivotInput(ctx.pivotInputRelation()),
+        (Relation) visit(ctx.aliasedRelation()),
         explicitInto
             ? columns.subList(1, columns.size())
             : ImmutableList.of(new Identifier("value")),
@@ -2859,10 +2850,7 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
             ctx.INCLUDE() != null,
             false,
             true);
-    return ctx.identifier().size() == 1
-        ? unpivot
-        : new AliasedRelation(
-            getLocation(ctx), unpivot, (Identifier) visit(ctx.identifier(1)), null);
+    return aliasRelation(unpivot, ctx.alias, ctx.columnAliases());
   }
 
   // *************** from clause *****************
@@ -3041,19 +3029,22 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
 
   @Override
   public Node visitAliasedRelation(RelationalSqlParser.AliasedRelationContext ctx) {
-    Relation child = (Relation) visit(ctx.relationPrimary());
+    return aliasRelation(
+        (Relation) visit(ctx.relationPrimary()), ctx.identifier(), ctx.columnAliases());
+  }
 
-    if (ctx.identifier() == null) {
+  private Relation aliasRelation(
+      Relation child,
+      RelationalSqlParser.IdentifierContext alias,
+      RelationalSqlParser.ColumnAliasesContext columns) {
+    if (alias == null) {
       return child;
     }
-
-    List<Identifier> aliases = null;
-    if (ctx.columnAliases() != null) {
-      aliases = visit(ctx.columnAliases().identifier(), Identifier.class);
-    }
-
     return new AliasedRelation(
-        getLocation(ctx), child, (Identifier) visit(ctx.identifier()), aliases);
+        getLocation(alias.getParent()),
+        child,
+        (Identifier) visit(alias),
+        columns == null ? null : visit(columns.identifier(), Identifier.class));
   }
 
   @Override

@@ -23,25 +23,26 @@ import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.plan.relational.analyzer.NodeRef;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Parameter;
-import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PivotRelation;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.With;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
-import org.apache.iotdb.db.queryengine.execution.warnings.WarningCollector;
 
 import java.util.List;
 import java.util.Map;
 
-/** Prepare data-dependent PIVOT schemas before ordinary statement analysis. */
+/** Discover values only after the dynamic PIVOT input and referenced fields have been resolved. */
 @FunctionalInterface
 public interface PivotInputPreparer {
   PivotInputPreparer NOOP =
-      (statement, factory, context, session, parameters, lookup, warnings) -> {};
+      (pivot, with, projection, inputType, context, session, parameters, lookup) -> {};
 
   void prepare(
-      Statement statement,
-      StatementAnalyzerFactory factory,
+      PivotRelation pivot,
+      With with,
+      List<Integer> projection,
+      RelationType inputType,
       MPPQueryContext context,
       SessionInfo session,
       List<Expression> parameters,
-      Map<NodeRef<Parameter>, Expression> lookup,
-      WarningCollector warnings);
+      Map<NodeRef<Parameter>, Expression> lookup);
 }

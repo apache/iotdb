@@ -45,6 +45,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.CoalesceExpr
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Columns;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DereferenceExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DoubleLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Except;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ExistsPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
@@ -4610,22 +4611,21 @@ public class StatementAnalyzer {
 
     @Override
     public Scope visitPivotRelation(PivotRelation node, Optional<Scope> scope) {
-      Scope inputScope = process(node.getInput(), scope);
+      Scope inputScope;
+      if (node.isDynamic()) {
+        analysis.enterDynamicPivot();
+        try {
+          inputScope = process(node.getInput(), scope);
+        } finally {
+          analysis.exitDynamicPivot();
+        }
+      } else {
+        inputScope = process(node.getInput(), scope);
+      }
       RelationType inputType = inputScope.getRelationType();
-      PivotInputStore dynamicInput =
-          node.isDynamic() ? queryContext.getPivotInputStore(node) : null;
-      if (node.isDynamic() && dynamicInput == null) {
-        throw new SemanticException(
-            DataNodeQueryMessages
-                .EXCEPTION_DYNAMIC_PIVOT_REQUIRES_INPUT_MATERIALIZATION_BEFORE_ANALYSIS_7867520A);
-      }
-      if (dynamicInput != null) {
-        validateDynamicPivotInput(dynamicInput, inputType);
-      }
       List<Expression> onExpressions = new ArrayList<>();
       List<List<PivotRelation.Value>> valueSets = new ArrayList<>();
       Set<Integer> consumed = new HashSet<>();
-      int onIndex = 0;
       for (PivotRelation.OnItem item : node.getOnItems()) {
         Expression expression = item.expression();
         if (!extractAggregateFunctions(ImmutableList.of(expression)).isEmpty()
@@ -4637,48 +4637,7 @@ public class StatementAnalyzer {
         }
         analyzeExpression(expression, inputScope, CorrelationSupport.DISALLOWED);
         consumed.addAll(pivotReferencedFields(expression));
-        Set<Object> distinct = new HashSet<>();
-        List<PivotRelation.Value> selectedValues =
-            item.values().isPresent() ? item.values().get() : dynamicInput.getValues().get(onIndex);
-        for (PivotRelation.Value value : selectedValues) {
-          Expression constant = value.expression();
-          if (preOrder(constant)
-              .filter(Expression.class::isInstance)
-              .map(Expression.class::cast)
-              .anyMatch(
-                  ref ->
-                      ref instanceof Identifier
-                          || ref instanceof DereferenceExpression
-                          || ref instanceof SubqueryExpression
-                          || ref instanceof Parameter)) {
-            throw new SemanticException(
-                DataNodeQueryMessages
-                    .EXCEPTION_PIVOT_IN_VALUES_MUST_BE_CONSTANT_AND_CONVERTIBLE_TO_THE_ON_EXPRESSION_TYPE_760875BC);
-          }
-          Object typed;
-          try {
-            typed =
-                evaluateConstantExpression(
-                    constant instanceof NullLiteral
-                        ? constant
-                        : new Cast(constant, toSqlType(analysis.getType(expression))),
-                    new PlannerContext(metadata, typeManager),
-                    sessionContext);
-          } catch (RuntimeException e) {
-            throw new SemanticException(
-                DataNodeQueryMessages
-                    .EXCEPTION_PIVOT_IN_VALUES_MUST_BE_CONSTANT_AND_CONVERTIBLE_TO_THE_ON_EXPRESSION_TYPE_760875BC);
-          }
-          if (!distinct.add(typed)) {
-            throw new SemanticException(
-                String.format(
-                    DataNodeQueryMessages.EXCEPTION_DUPLICATE_VALUE_IN_PIVOT_IN_LIST_ARG_9051FEC2,
-                    constant));
-          }
-        }
         onExpressions.add(expression);
-        valueSets.add(selectedValues);
-        onIndex++;
       }
       List<FunctionCall> aggregates = new ArrayList<>();
       List<Expression> finalExpressions = new ArrayList<>();
@@ -4686,12 +4645,11 @@ public class StatementAnalyzer {
         Expression expression = item.expression();
         List<FunctionCall> found = extractAggregateFunctions(ImmutableList.of(expression));
         if (found.size() != 1
-            || found.get(0).isDistinct()
             || !extractWindowFunctions(ImmutableList.of(expression)).isEmpty()
             || preOrder(expression).anyMatch(SubqueryExpression.class::isInstance)) {
           throw new SemanticException(
               DataNodeQueryMessages
-                  .EXCEPTION_PIVOT_USING_MUST_CONTAIN_EXACTLY_ONE_AGGREGATE_WITHOUT_DISTINCT_WINDOW_FUNCTIONS_OR_SUBQUERIES_C8F1E226);
+                  .EXCEPTION_PIVOT_USING_MUST_CONTAIN_EXACTLY_ONE_AGGREGATE_WITHOUT_WINDOW_FUNCTIONS_OR_SUBQUERIES_FCBE60F2);
         }
         FunctionCall aggregate = found.get(0);
         analyzeExpression(expression, inputScope, CorrelationSupport.DISALLOWED);
@@ -4733,13 +4691,78 @@ public class StatementAnalyzer {
           }
         }
       }
-      if (dynamicInput != null) {
-        ensureDynamicPivotInputProjects(dynamicInput, inputType, consumed);
-        ensureDynamicPivotInputProjects(dynamicInput, inputType, grouping);
+      PivotInputStore dynamicInput = null;
+      if (node.isDynamic()) {
+        List<Integer> projection = pivotProjection(node, inputType, consumed, grouping);
+        dynamicInput = queryContext.getPivotInputStore(node);
+        if (dynamicInput == null) {
+          List<WithQuery> visible = inputScope.getVisibleWithQueries();
+          analysis
+              .getPivotInputPreparer()
+              .prepare(
+                  node,
+                  visible.isEmpty() ? null : new With(false, visible),
+                  projection,
+                  inputType,
+                  queryContext,
+                  sessionContext,
+                  analysis.getPivotParameters(),
+                  analysis.getParameters());
+          dynamicInput = queryContext.getPivotInputStore(node);
+        }
+        if (dynamicInput == null) {
+          throw new SemanticException(
+              DataNodeQueryMessages
+                  .EXCEPTION_DYNAMIC_PIVOT_REQUIRES_INPUT_MATERIALIZATION_BEFORE_ANALYSIS_7867520A);
+        }
+        validateDynamicPivotInput(dynamicInput, inputType, projection);
       }
-      if (dynamicInput != null
-          && grouping.isEmpty()
-          && valueSets.stream().anyMatch(List::isEmpty)) {
+      int onIndex = 0;
+      for (PivotRelation.OnItem item : node.getOnItems()) {
+        Expression expression = item.expression();
+        // Discovery already deduplicated these values in the native ON type.
+        if (item.values().isEmpty()) {
+          valueSets.add(dynamicInput.getValues().get(onIndex++));
+          continue;
+        }
+        Set<Object> distinct = new HashSet<>();
+        List<PivotRelation.Value> selectedValues = new ArrayList<>();
+        for (PivotRelation.Value value : item.values().get()) {
+          Expression constant = value.expression();
+          if (hasPivotValueReference(constant)) {
+            throw new SemanticException(
+                DataNodeQueryMessages
+                    .EXCEPTION_PIVOT_IN_VALUES_MUST_BE_CONSTANT_AND_CONVERTIBLE_TO_THE_ON_EXPRESSION_TYPE_760875BC);
+          }
+          Object typed;
+          try {
+            typed =
+                evaluateConstantExpression(
+                    constant instanceof NullLiteral
+                        ? constant
+                        : new Cast(constant, toSqlType(analysis.getType(expression))),
+                    new PlannerContext(metadata, typeManager),
+                    sessionContext);
+          } catch (RuntimeException e) {
+            throw new SemanticException(
+                DataNodeQueryMessages
+                    .EXCEPTION_PIVOT_IN_VALUES_MUST_BE_CONSTANT_AND_CONVERTIBLE_TO_THE_ON_EXPRESSION_TYPE_760875BC);
+          }
+          if (!distinct.add(typed)) {
+            throw new SemanticException(
+                String.format(
+                    DataNodeQueryMessages.EXCEPTION_DUPLICATE_VALUE_IN_PIVOT_IN_LIST_ARG_9051FEC2,
+                    constant));
+          }
+          // A folded NULL uses the same IS NULL mask and default name as a literal NULL.
+          selectedValues.add(
+              typed == null ? new PivotRelation.Value(new NullLiteral(), value.alias()) : value);
+        }
+        valueSets.add(selectedValues);
+        onIndex++;
+      }
+      boolean emptyDimension = valueSets.stream().anyMatch(List::isEmpty);
+      if (emptyDimension && grouping.isEmpty()) {
         throw new SemanticException(
             DataNodeQueryMessages
                 .EXCEPTION_DYNAMIC_PIVOT_PRODUCED_NO_COLUMNS_AND_NO_ROW_DIMENSION_COLUMNS_ARE_AVAILABLE_25DD42E0);
@@ -4758,94 +4781,61 @@ public class StatementAnalyzer {
         field.getName().ifPresent(name -> usedNames.add(name.toLowerCase(Locale.ENGLISH)));
       }
       List<PivotBinding.Output> outputs = new ArrayList<>();
-      buildPivotOutputs(
-          node,
-          inputScope,
-          valueSets,
-          0,
-          new ArrayList<>(),
-          aggregates,
-          finalExpressions,
-          usedNames,
-          fields,
-          outputs);
+      if (!emptyDimension) {
+        buildPivotOutputs(
+            node,
+            inputScope,
+            valueSets,
+            0,
+            new ArrayList<>(),
+            aggregates,
+            finalExpressions,
+            usedNames,
+            fields,
+            outputs);
+      }
       analysis.setPivotBinding(
           node, new PivotBinding(grouping, onExpressions, aggregates, finalExpressions, outputs));
       return createAndAssignScope(node, scope, fields);
     }
 
-    private void validateDynamicPivotInput(PivotInputStore input, RelationType inputType) {
-      if (input.getInputColumnNames().size() != input.getInputColumnCount()) {
+    private boolean hasPivotValueReference(Node node) {
+      if (node instanceof Cast cast) {
+        // The target type may contain identifiers that are not column references.
+        return hasPivotValueReference(cast.getExpression());
+      }
+      return node instanceof Identifier
+          || node instanceof DereferenceExpression
+          || node instanceof SubqueryExpression
+          || node instanceof Parameter
+          || node.getChildren().stream().anyMatch(this::hasPivotValueReference);
+    }
+
+    private List<Integer> pivotProjection(
+        PivotRelation node, RelationType inputType, Set<Integer> consumed, List<Integer> grouping) {
+      if (node.getGroupBy().isPresent() && node.getInput() instanceof Table) {
+        Set<Integer> required = new LinkedHashSet<>(grouping);
+        required.addAll(consumed);
+        return required.stream().sorted().toList();
+      }
+      return inputType.getVisibleFields().stream().map(inputType::indexOf).toList();
+    }
+
+    private void validateDynamicPivotInput(
+        PivotInputStore input, RelationType inputType, List<Integer> projection) {
+      if (!input.getProjectedFields().equals(projection)
+          || projection.size() != input.getInputColumnCount()) {
         throw new SemanticException(
             DataNodeQueryMessages.EXCEPTION_DYNAMIC_PIVOT_INPUT_SCHEMA_CHANGED_6A26E6B0);
       }
-      if (hasSameInputColumns(input, inputType)) {
-        if (input.getInputColumnCount() != inputType.getVisibleFields().size()) {
-          throw new SemanticException(
-              DataNodeQueryMessages.EXCEPTION_DYNAMIC_PIVOT_INPUT_SCHEMA_CHANGED_6A26E6B0);
-        }
-        for (int i = 0; i < input.getInputColumnCount(); i++) {
-          int physical = input.getData().getColumnIndex2TsBlockColumnIndexList().get(i);
-          if (!inputType
-              .getFieldByIndex(i)
-              .getType()
-              .equals(input.getData().getTableSchema().getColumns().get(physical).getType())) {
-            throw new SemanticException(
-                DataNodeQueryMessages.EXCEPTION_DYNAMIC_PIVOT_INPUT_SCHEMA_CHANGED_6A26E6B0);
-          }
-        }
-        return;
-      }
-
-      // A projected discovery input intentionally omits columns that the PIVOT cannot read. Match
-      // the materialized columns to the freshly analyzed input by name instead of by position.
-      for (int i = 0; i < input.getInputColumnCount(); i++) {
-        String name = input.getInputColumnNames().get(i);
-        List<Field> matches =
-            inputType.getVisibleFields().stream()
-                .filter(
-                    field ->
-                        field.getName().isPresent() && field.getName().get().equalsIgnoreCase(name))
-                .collect(Collectors.toList());
-        if (matches.size() != 1) {
-          throw new SemanticException(
-              DataNodeQueryMessages.EXCEPTION_DYNAMIC_PIVOT_INPUT_SCHEMA_CHANGED_6A26E6B0);
-        }
+      for (int i = 0; i < projection.size(); i++) {
+        Field field = inputType.getFieldByIndex(projection.get(i));
         int physical = input.getData().getColumnIndex2TsBlockColumnIndexList().get(i);
-        if (!matches
-            .get(0)
-            .getType()
-            .equals(input.getData().getTableSchema().getColumns().get(physical).getType())) {
-          throw new SemanticException(
-              DataNodeQueryMessages.EXCEPTION_DYNAMIC_PIVOT_INPUT_SCHEMA_CHANGED_6A26E6B0);
-        }
-      }
-    }
-
-    private boolean hasSameInputColumns(PivotInputStore input, RelationType inputType) {
-      if (input.getInputColumnCount() != inputType.getVisibleFields().size()
-          || input.getInputColumnNames().size() != input.getInputColumnCount()) {
-        return false;
-      }
-      for (int i = 0; i < input.getInputColumnCount(); i++) {
-        Optional<String> name = inputType.getFieldByIndex(i).getName();
-        if (!name.isPresent() || !name.get().equals(input.getInputColumnNames().get(i))) {
-          return false;
-        }
-      }
-      return true;
-    }
-
-    private void ensureDynamicPivotInputProjects(
-        PivotInputStore input, RelationType inputType, Iterable<Integer> fieldIndexes) {
-      if (hasSameInputColumns(input, inputType)) {
-        return;
-      }
-      for (int fieldIndex : fieldIndexes) {
-        Optional<String> name = inputType.getFieldByIndex(fieldIndex).getName();
-        if (!name.isPresent()
-            || input.getInputColumnNames().stream()
-                .noneMatch(column -> column.equalsIgnoreCase(name.get()))) {
+        if ((field.getName().isPresent()
+                && !field.getName().get().equalsIgnoreCase(input.getInputColumnNames().get(i)))
+            || !field
+                .getType()
+                .equals(input.getData().getTableSchema().getColumns().get(physical).getType())) {
           throw new SemanticException(
               DataNodeQueryMessages.EXCEPTION_DYNAMIC_PIVOT_INPUT_SCHEMA_CHANGED_6A26E6B0);
         }
@@ -4915,15 +4905,42 @@ public class StatementAnalyzer {
       for (int i = 0; i < values.size(); i++) {
         PivotRelation.Value value = values.get(i);
         Expression constant = value.expression();
-        terms.add(
-            constant instanceof NullLiteral
-                ? new IsNullPredicate(node.getOnItems().get(i).expression())
-                : new ComparisonExpression(
-                    ComparisonExpression.Operator.EQUAL,
-                    node.getOnItems().get(i).expression(),
-                    new Cast(
-                        constant,
-                        toSqlType(analysis.getType(node.getOnItems().get(i).expression())))));
+        PivotRelation.OnItem item = node.getOnItems().get(i);
+        Expression on = item.expression();
+        Type type = analysis.getType(on);
+        if (constant instanceof NullLiteral) {
+          terms.add(new IsNullPredicate(on));
+        } else if (item.values().isEmpty()
+            && constant instanceof DoubleLiteral number
+            && number.getValue() == 0.0) {
+          // Numeric column comparisons distinguish the signs of zero. Discovery uses a single key.
+          terms.add(
+              new LogicalExpression(
+                  LogicalExpression.Operator.OR,
+                  List.of(
+                      new ComparisonExpression(
+                          ComparisonExpression.Operator.EQUAL,
+                          on,
+                          new Cast(number, toSqlType(type))),
+                      new ComparisonExpression(
+                          ComparisonExpression.Operator.EQUAL,
+                          on,
+                          new Cast(new DoubleLiteral(-0.0d), toSqlType(type))))));
+        } else if (item.values().isEmpty()
+            && constant instanceof StringLiteral
+            && (getTSDataType(type) == TSDataType.FLOAT
+                || getTSDataType(type) == TSDataType.DOUBLE)) {
+          // Non-finite values use their canonical spelling. In particular NaN never equals itself.
+          terms.add(
+              new ComparisonExpression(
+                  ComparisonExpression.Operator.EQUAL,
+                  new Cast(on, toSqlType(StringType.STRING)),
+                  constant));
+        } else {
+          terms.add(
+              new ComparisonExpression(
+                  ComparisonExpression.Operator.EQUAL, on, new Cast(constant, toSqlType(type))));
+        }
         names.add(
             value.alias().map(Identifier::getValue).orElseGet(() -> pivotValueName(constant)));
       }
@@ -5003,7 +5020,7 @@ public class StatementAnalyzer {
         for (Field field : inputType.getVisibleFields()) {
           int index = inputType.indexOf(field);
           if (!excluded.contains(index)) {
-            Expression source = new Identifier(field.getName().orElseThrow());
+            Expression source = new Identifier(field.getName().orElse("_col" + index));
             expandedFieldIndexes.put(NodeRef.of(source), index);
             items.add(
                 new UnpivotRelation.Item(
@@ -5093,7 +5110,8 @@ public class StatementAnalyzer {
           }
           groupFieldIndexes.add(expandedFieldIndex == null ? -1 : expandedFieldIndex);
           consumed.add(fieldIndex);
-          sourceNames.add(inputType.getFieldByIndex(fieldIndex).getName().orElseThrow());
+          sourceNames.add(
+              inputType.getFieldByIndex(fieldIndex).getName().orElse("_col" + fieldIndex));
           if (valueTypes.size() <= i) {
             valueTypes.add(type);
           } else {
@@ -5119,7 +5137,7 @@ public class StatementAnalyzer {
           retained.add(index);
           output.add(
               Field.newUnqualified(
-                  field.getName(),
+                  Optional.of(field.getName().orElse("_col" + index)),
                   field.getType(),
                   field.getColumnCategory(),
                   field.getOriginTable(),

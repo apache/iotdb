@@ -37,6 +37,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ExceptN
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.FilterNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.IntersectNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.JoinNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.MarkDistinctNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.Measure;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.PatternRecognitionNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ProjectNode;
@@ -197,6 +198,7 @@ import static org.apache.iotdb.db.queryengine.plan.relational.utils.NodeUtils.ge
 import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
 import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList.toImmutableList;
 import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet.toImmutableSet;
+import static org.apache.tsfile.read.common.type.BooleanType.BOOLEAN;
 import static org.apache.tsfile.read.common.type.LongType.INT64;
 import static org.apache.tsfile.read.common.type.StringType.STRING;
 
@@ -487,27 +489,59 @@ public class RelationPlanner implements AstVisitor<RelationPlan, Void> {
         binding.getGroupingFields().stream().map(input::getSymbol).collect(Collectors.toList());
     Map<Symbol, AggregationNode.Aggregation> aggregations = new LinkedHashMap<>();
     List<Symbol> results = new ArrayList<>();
+    PlanNode source = withMasks.getRoot();
+    Map<List<Symbol>, Symbol> distinctMarkers = new HashMap<>();
+    Assignments.Builder maskAssignments = Assignments.builder();
     for (PivotBinding.Output output : binding.getOutputs()) {
       FunctionCall call = binding.getAggregates().get(output.aggregateIndex());
       Symbol result = symbolAllocator.newSymbol(call, analysis.getType(call));
+      List<Symbol> arguments = call.getArguments().stream().map(withMasks::translate).toList();
+      Symbol mask = withMasks.translate(output.mask());
+      if (call.isDistinct()) {
+        // Include the cell masks in the key so equal arguments in different cells count separately.
+        // Share one marker per argument list regardless of the number of generated pivot columns.
+        Symbol marker = distinctMarkers.get(arguments);
+        if (marker == null) {
+          marker = symbolAllocator.newSymbol("distinct", BOOLEAN);
+          ImmutableSet.Builder<Symbol> keys =
+              ImmutableSet.<Symbol>builder().addAll(grouping).addAll(arguments);
+          masks.forEach(expression -> keys.add(withMasks.translate(expression)));
+          source =
+              new MarkDistinctNode(
+                  idAllocator.genPlanNodeId(),
+                  source,
+                  marker,
+                  List.copyOf(keys.build()),
+                  Optional.empty());
+          distinctMarkers.put(arguments, marker);
+        }
+        Symbol distinctMask = symbolAllocator.newSymbol("pivot_distinct", BOOLEAN);
+        maskAssignments.put(
+            distinctMask,
+            new LogicalExpression(
+                LogicalExpression.Operator.AND,
+                List.of(mask.toSymbolReference(), marker.toSymbolReference())));
+        mask = distinctMask;
+      }
       aggregations.put(
           result,
           new AggregationNode.Aggregation(
               analysis.getResolvedFunction(call),
-              call.getArguments().stream()
-                  .map(withMasks::translate)
-                  .map(Symbol::toSymbolReference)
-                  .collect(Collectors.toList()),
+              arguments.stream().map(Symbol::toSymbolReference).collect(Collectors.toList()),
               false,
               Optional.empty(),
               Optional.empty(),
-              Optional.of(withMasks.translate(output.mask()))));
+              Optional.of(mask)));
       results.add(result);
+    }
+    if (!distinctMarkers.isEmpty()) {
+      maskAssignments.putIdentities(withMasks.getRoot().getOutputSymbols());
+      source = new ProjectNode(idAllocator.genPlanNodeId(), source, maskAssignments.build());
     }
     PlanNode aggregate =
         AggregationNode.singleAggregation(
             idAllocator.genPlanNodeId(),
-            withMasks.getRoot(),
+            source,
             aggregations,
             AggregationNode.singleGroupingSet(grouping));
     Assignments.Builder assignments = Assignments.builder();
@@ -553,58 +587,20 @@ public class RelationPlanner implements AstVisitor<RelationPlan, Void> {
             idAllocator.genPlanNodeId(), QualifiedName.of("__pivot_input"), symbols, data);
     RelationType inputType = analysis.getScope(node.getInput()).getRelationType();
     List<Symbol> fields = new ArrayList<>();
-    if (hasSameInputColumns(input, inputType)) {
-      for (int i = 0; i < input.getInputColumnCount(); i++) {
-        fields.add(symbols.get(data.getColumnIndex2TsBlockColumnIndexList().get(i)));
-      }
-    } else {
-      // The discovery query projected only the columns the PIVOT can read. Keep the field mapping
-      // indexed by the original input relation so the analyzer's grouping/ON/USING indexes still
-      // translate correctly; unused fields get symbols that never appear in the scan.
-      for (int i = 0; i < inputType.getAllFieldCount(); i++) {
+    // The same field can have several aliases or no name. Use the validated input ordinals.
+    int projected = 0;
+    for (int i = 0; i < inputType.getAllFieldCount(); i++) {
+      if (projected < input.getInputColumnCount()
+          && input.getProjectedFields().get(projected) == i) {
+        fields.add(symbols.get(data.getColumnIndex2TsBlockColumnIndexList().get(projected++)));
+      } else {
         Field field = inputType.getFieldByIndex(i);
-        int logicalIndex =
-            findInputColumn(input.getInputColumnNames(), field.getName().orElse(null));
-        if (logicalIndex >= 0) {
-          fields.add(symbols.get(data.getColumnIndex2TsBlockColumnIndexList().get(logicalIndex)));
-        } else {
-          fields.add(
-              symbolAllocator.newSymbol(
-                  field.getName().orElse("__pivot_unused_" + i), field.getType()));
-        }
+        fields.add(
+            symbolAllocator.newSymbol(
+                field.getName().orElse("__pivot_unused_" + i), field.getType()));
       }
     }
     return new RelationPlan(scan, analysis.getScope(node.getInput()), fields, outerContext);
-  }
-
-  private boolean hasSameInputColumns(PivotInputStore input, RelationType inputType) {
-    if (input.getInputColumnCount() != inputType.getVisibleFields().size()
-        || input.getInputColumnNames().size() != input.getInputColumnCount()) {
-      return false;
-    }
-    for (int i = 0; i < input.getInputColumnCount(); i++) {
-      Optional<String> name = inputType.getFieldByIndex(i).getName();
-      if (!name.isPresent() || !name.get().equals(input.getInputColumnNames().get(i))) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private int findInputColumn(List<String> inputColumnNames, String name) {
-    if (name == null) {
-      return -1;
-    }
-    int found = -1;
-    for (int i = 0; i < inputColumnNames.size(); i++) {
-      if (inputColumnNames.get(i).equalsIgnoreCase(name)) {
-        if (found >= 0) {
-          return -1;
-        }
-        found = i;
-      }
-    }
-    return found;
   }
 
   @Override

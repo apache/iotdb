@@ -133,6 +133,7 @@ import org.apache.iotdb.db.protocol.session.InternalClientSession;
 import org.apache.iotdb.db.protocol.session.SessionManager;
 import org.apache.iotdb.db.protocol.thrift.OperationType;
 import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
+import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.execution.executor.RegionExecutionResult;
 import org.apache.iotdb.db.queryengine.execution.executor.RegionReadExecutor;
@@ -2896,36 +2897,35 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
     String queryId = req.getQueryId();
     String allowedUsername = req.getAllowedUsername();
     if (queryId == null) {
+      // Look up discovery first so a concurrent handoff cannot hide the query from both maps.
+      coordinator.getPivotDiscoveryContexts().stream()
+          .filter(MPPQueryContext::isQuery)
+          .filter(
+              context -> allowedUsername == null || allowedUsername.equals(context.getUsername()))
+          .forEach(MPPQueryContext::cancelQuery);
       coordinator.getAllQueryExecutions().stream()
           .filter(
               iQueryExecution ->
                   allowedUsername == null || allowedUsername.equals(iQueryExecution.getUser()))
           .forEach(IQueryExecution::cancel);
-      coordinator.getAllQueryContexts().stream()
-          .filter(
-              queryContext ->
-                  allowedUsername == null || allowedUsername.equals(queryContext.getUsername()))
-          .forEach(org.apache.iotdb.db.queryengine.common.MPPQueryContext::cancelQuery);
     } else {
-      Optional<IQueryExecution> queryExecution =
-          coordinator.getAllQueryExecutions().stream()
-              .filter(iQueryExecution -> iQueryExecution.getQueryId().equals(queryId))
-              .findAny();
-      org.apache.iotdb.db.queryengine.common.MPPQueryContext queryContext =
-          coordinator.getQueryContext(queryId);
-      if (queryExecution.isPresent() || queryContext != null) {
-        String queryUser =
-            queryExecution.isPresent()
-                ? queryExecution.get().getUser()
-                : queryContext.getUsername();
-        if (allowedUsername != null && !allowedUsername.equals(queryUser)) {
+      MPPQueryContext discovery = coordinator.getPivotDiscoveryContext(queryId);
+      if (discovery != null && discovery.isQuery()) {
+        if (allowedUsername != null && !allowedUsername.equals(discovery.getUsername())) {
           return new TSStatus(TSStatusCode.NO_PERMISSION.getStatusCode());
         }
-        if (queryContext != null) {
-          queryContext.cancelQuery();
-        } else {
-          queryExecution.ifPresent(IQueryExecution::cancel);
+        discovery.cancelQuery();
+        return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+      }
+      Optional<IQueryExecution> queryExecution =
+          coordinator.getAllQueryExecutions().stream()
+              .filter(execution -> execution.getQueryId().equals(queryId))
+              .findAny();
+      if (queryExecution.isPresent()) {
+        if (allowedUsername != null && !allowedUsername.equals(queryExecution.get().getUser())) {
+          return new TSStatus(TSStatusCode.NO_PERMISSION.getStatusCode());
         }
+        queryExecution.get().cancel();
       } else {
         return new TSStatus(TSStatusCode.NO_SUCH_QUERY.getStatusCode())
             .setMessage(DataNodeMiscMessages.NO_SUCH_QUERY);

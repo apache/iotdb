@@ -492,7 +492,9 @@ public class QueryExecution implements IQueryExecution {
             cause,
             new TSStatus(TSStatusCode.QUERY_WAS_KILLED.getStatusCode())
                 .setMessage(KilledByOthersException.MESSAGE));
-    if (!cancelled) {
+    if (cancelled) {
+      context.cancelQuery(this);
+    } else {
       // cancel failed, means this query has already in a done state, we can do nothing to change
       // the state but clean up the resource if needed
       // we don't need to do cleanUpCoordinatorContextMapIfNeeded if cancel succeed, because it will
@@ -554,7 +556,11 @@ public class QueryExecution implements IQueryExecution {
    * @param isRetry whether cleanup is for retry; the UDF query scope remains reusable in this case
    */
   private void releaseResource(Throwable t, boolean isRetry) {
-    context.releasePivotInputStores();
+    if (isRetry) {
+      context.releaseOwnedPivotInputStores();
+    } else {
+      context.releasePivotInputStores();
+    }
     context.recordDeviceEntryDiskIOMetricsOnRelease();
     // release the pending fragment, so that a retried execution does not continue a stale one
     pendingResultFragment.clear();
