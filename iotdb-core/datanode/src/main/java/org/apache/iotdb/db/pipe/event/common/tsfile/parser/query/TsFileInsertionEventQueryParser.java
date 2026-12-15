@@ -251,9 +251,7 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
       final Map<IDeviceID, List<String>> deviceMeasurementsMap;
 
       final int fileInputBufferSize =
-          Math.max(
-              8 * 1024,
-              Math.min(16 * 1024 * 1024, PipeConfig.getInstance().getPipeParserInputBufferSize()));
+          resolveFileInputBufferSize(PipeConfig.getInstance().getPipeParserInputBufferSize());
       inputBlock = allocateTabletMemory("QueryParser#tsFileInput", fileInputBufferSize);
       long memoryRequiredInBytes = 0;
       tsFileInput =

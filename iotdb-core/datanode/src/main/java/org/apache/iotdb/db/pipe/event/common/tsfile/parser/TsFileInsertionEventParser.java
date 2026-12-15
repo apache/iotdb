@@ -266,6 +266,17 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
     return tsFileInput == null ? 0L : tsFileInput.getBytesRead();
   }
 
+  private static final int MIN_FILE_INPUT_BUFFER_SIZE = 8 * 1024;
+  private static final int MAX_FILE_INPUT_BUFFER_SIZE = 16 * 1024 * 1024;
+  private static final int DEFAULT_FILE_INPUT_BUFFER_SIZE = 256 * 1024;
+
+  protected static int resolveFileInputBufferSize(final int configured) {
+    if (configured <= 0) {
+      return DEFAULT_FILE_INPUT_BUFFER_SIZE;
+    }
+    return Math.max(MIN_FILE_INPUT_BUFFER_SIZE, Math.min(MAX_FILE_INPUT_BUFFER_SIZE, configured));
+  }
+
   /** The parser kind that is put in the {@code type} tag of the parser metrics. */
   protected abstract TsFileParserType getParserType();
 
@@ -360,8 +371,7 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
     try {
       final String taskID = pipeName + "_" + creationTime;
       final Throwable rootCause = rootCause(failure);
-      final long bytesRead =
-          tsFileSequenceReader == null ? 0L : Math.max(0L, tsFileSequenceReader.position());
+      final long bytesRead = Math.max(0L, getTsFileBytesRead());
       final long startNanos = parseStartTimeRecorded ? parseStartTimeNano : parserStartTimeNano;
       final long elapsedNanos = Math.max(0L, System.nanoTime() - startNanos);
       recordParseMemory(taskID);

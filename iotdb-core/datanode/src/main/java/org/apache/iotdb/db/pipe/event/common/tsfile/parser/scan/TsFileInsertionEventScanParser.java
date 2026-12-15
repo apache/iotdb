@@ -89,10 +89,6 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private static final Logger LOGGER =
       LoggerFactory.getLogger(TsFileInsertionEventScanParser.class);
 
-  private static final int MIN_FILE_INPUT_BUFFER_SIZE = 8 * 1024;
-  private static final int MAX_FILE_INPUT_BUFFER_SIZE = 16 * 1024 * 1024;
-  private static final int DEFAULT_FILE_INPUT_BUFFER_SIZE = 256 * 1024;
-
   private record ParserContext(
       String pipeName,
       long creationTime,
@@ -422,13 +418,6 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         isWithMod,
         memoryManager,
         new ScanOptions(pattern, startTime, endTime, false, -1L, Long.MAX_VALUE));
-  }
-
-  private static int resolveFileInputBufferSize(final int configured) {
-    if (configured <= 0) {
-      return DEFAULT_FILE_INPUT_BUFFER_SIZE;
-    }
-    return Math.max(MIN_FILE_INPUT_BUFFER_SIZE, Math.min(MAX_FILE_INPUT_BUFFER_SIZE, configured));
   }
 
   private TsFileSequenceReader createTsFileSequenceReader(
