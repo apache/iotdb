@@ -41,6 +41,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BinaryOperator;
 
 public class TopicMeta {
 
@@ -414,9 +415,21 @@ public class TopicMeta {
   }
 
   private static void canonicalizeTopicAttributesInPlace(final Map<String, String> attributes) {
-    final Map<String, String> canonicalAttributes = canonicalizeTopicAttributes(attributes);
+    // Legacy lookups used exact keys. When only aliases exist, choose one independently of map
+    // order.
+    final Map<String, String> selected = new HashMap<>();
+    final Map<String, String> aliases = new HashMap<>();
+    for (final String key : attributes.keySet()) {
+      final String canonicalKey = canonicalizeTopicAttributeKey(key);
+      if (Objects.equals(key, canonicalKey)) {
+        selected.put(key, attributes.get(key));
+      } else if (!attributes.containsKey(canonicalKey)) {
+        aliases.merge(canonicalKey, key, BinaryOperator.minBy(String::compareTo));
+      }
+    }
+    aliases.forEach((canonicalKey, key) -> selected.put(canonicalKey, attributes.get(key)));
     attributes.clear();
-    attributes.putAll(canonicalAttributes);
+    attributes.putAll(canonicalizeTopicAttributes(selected));
   }
 
   private static String canonicalizeTopicAttributeKey(final String key) {

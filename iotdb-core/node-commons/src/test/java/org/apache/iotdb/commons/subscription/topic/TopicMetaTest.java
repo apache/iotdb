@@ -22,11 +22,14 @@ package org.apache.iotdb.commons.subscription.topic;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 
+import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.junit.Assert;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.nio.ByteBuffer;
 import java.util.Map;
 
 public class TopicMetaTest {
@@ -59,6 +62,49 @@ public class TopicMetaTest {
     updated.serialize(output);
     Assert.assertEquals(
         updated, TopicMeta.deserialize(new ByteArrayInputStream(output.toByteArray())));
+  }
+
+  @Test
+  public void testLegacyDuplicateAttributesAreIndependentOfSerializedOrder() throws Exception {
+    for (final boolean reversed : new boolean[] {false, true}) {
+      final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+      final DataOutputStream out = new DataOutputStream(bytes);
+      ReadWriteIOUtils.write("topic", out);
+      ReadWriteIOUtils.write(1L, out);
+      final String[][] attributes = {
+        {"path", " root.Canonical.** "},
+        {" PATH ", "root.ignored.**"},
+        {" TAG-FILTER ", " region = 'North' "},
+        {"Tag-Filter", "region = 'South'"},
+        {"custom.Option", " Mixed Case "}
+      };
+      ReadWriteIOUtils.write(attributes.length, out);
+      for (int i = 0; i < attributes.length; i++) {
+        final String[] entry = attributes[reversed ? attributes.length - 1 - i : i];
+        ReadWriteIOUtils.write(entry[0], out);
+        ReadWriteIOUtils.write(entry[1], out);
+      }
+      ReadWriteIOUtils.write(1, out);
+      ReadWriteIOUtils.write("group", out);
+
+      final byte[] serialized = bytes.toByteArray();
+      for (final TopicMeta restored :
+          new TopicMeta[] {
+            TopicMeta.deserialize(ByteBuffer.wrap(serialized)),
+            TopicMeta.deserialize(new ByteArrayInputStream(serialized))
+          }) {
+        Assert.assertEquals(
+            Map.of(
+                TopicConstant.PATH_KEY,
+                "root.Canonical.**",
+                TopicConstant.TAG_FILTER_KEY,
+                "region = 'North'",
+                "custom.Option",
+                " Mixed Case "),
+            restored.getConfig().getAttribute());
+        Assert.assertTrue(restored.isSubscribedByConsumerGroup("group"));
+      }
+    }
   }
 
   @Test
