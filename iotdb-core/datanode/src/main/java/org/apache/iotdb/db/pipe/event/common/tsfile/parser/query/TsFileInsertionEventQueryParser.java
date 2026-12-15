@@ -27,7 +27,6 @@ import org.apache.iotdb.commons.exception.auth.AccessDeniedException;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
-import org.apache.iotdb.commons.pipe.datastructure.pattern.PrefixTreePattern;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TreePattern;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.auth.AuthorityChecker;
@@ -39,7 +38,6 @@ import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventP
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryManager;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileParserType;
-import org.apache.iotdb.db.pipe.event.common.tsfile.parser.scan.TsFileInsertionEventScanParser;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.CountingTsFileInput;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 import org.apache.iotdb.db.pipe.resource.PipeDataNodeResourceManager;
@@ -52,10 +50,6 @@ import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.enums.TSDataType;
-import org.apache.tsfile.file.header.ChunkHeader;
-import org.apache.tsfile.file.metadata.AbstractAlignedChunkMetadata;
-import org.apache.tsfile.file.metadata.ChunkMetadata;
-import org.apache.tsfile.file.metadata.IChunkMetadata;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.TimeseriesMetadata;
 import org.apache.tsfile.read.TsFileDeviceIterator;
@@ -73,6 +67,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
@@ -85,13 +80,10 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
       LoggerFactory.getLogger(TsFileInsertionEventQueryParser.class);
 
   private TsFileInsertionEventParserMemoryBlock allocatedMemoryBlock;
+  private TsFileInsertionEventParserMemoryBlock inputBlock;
   private Map<IDeviceID, Boolean> deviceIsAlignedMap;
   private Map<String, TSDataType> measurementDataTypeMap;
 
-  private final File tsFile;
-  private final boolean isWithMod;
-  private Map<IDeviceID, List<String>> selectedMeasurements;
-  private TsFileInsertionEventScanParser scanParser;
   private Iterator<Map.Entry<IDeviceID, List<String>>> deviceMeasurementsMapIterator;
   private AutoCloseable activeDirectIterator;
   private TsFileInsertionEventParserMemoryBlock directMetadata;
@@ -110,9 +102,6 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
 
   private final TabletStringInternPool tabletStringInternPool = new TabletStringInternPool();
   private RuntimeException deferredException;
-  private long scanStartOffset = -1L;
-  private long scanEndOffset = Long.MAX_VALUE;
-  private Map<IDeviceID, Integer> allMeasurementCounts;
 
   @TestOnly
   public TsFileInsertionEventQueryParser(
@@ -244,15 +233,7 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
         sourceEvent,
         isWithMod,
         memoryManager);
-    this.tsFile = tsFile;
-    this.isWithMod = isWithMod;
-
     try {
-      if (isWithMod) {
-        directMetadata = allocateGenericMemory("QueryParser#metadata", 0);
-        directChunk = allocateTabletMemory("QueryParser#chunk", 0);
-        directPage = allocateTabletMemory("QueryParser#page", 0);
-      }
       currentModifications =
           isWithMod
               ? ModsOperationUtil.loadModificationsFromTsFile(tsFile)
@@ -269,11 +250,13 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
           Math.max(
               8 * 1024,
               Math.min(16 * 1024 * 1024, PipeConfig.getInstance().getPipeParserInputBufferSize()));
-      long memoryRequiredInBytes = fileInputBufferSize;
+      inputBlock = allocateTabletMemory("QueryParser#tsFileInput", fileInputBufferSize);
+      long memoryRequiredInBytes = 0;
       tsFileInput =
           new CountingTsFileInput(new BufferedTsFileInput(tsFile.toPath(), fileInputBufferSize));
       tsFileSequenceReader = new TsFileSequenceReader(tsFileInput, true, true, null);
 
+      boolean cached = false;
       if (Objects.nonNull(deviceMeasurementsMapOverride)) {
         this.deviceIsAlignedMap =
             Objects.nonNull(deviceIsAlignedMap)
@@ -284,23 +267,17 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                 ? 0
                 : PipeMemoryWeightUtil.memoryOfIDeviceId2Bool(this.deviceIsAlignedMap);
 
-        measurementDataTypeMap =
-            readFilteredFullPathDataTypeMap(deviceMeasurementsMapOverride.keySet());
-        memoryRequiredInBytes +=
-            PipeMemoryWeightUtil.memoryOfStr2TSDataType(measurementDataTypeMap);
-
-        deviceMeasurementsMap = copyDeviceMeasurements(deviceMeasurementsMapOverride);
-        memoryRequiredInBytes +=
-            PipeMemoryWeightUtil.memoryOfIDeviceID2StrList(deviceMeasurementsMap);
+        deviceMeasurementsMap = deviceMeasurementsMapOverride;
+        measurementDataTypeMap = new LinkedHashMap<>();
       } else if (tsFileResourceManager.cacheObjectsIfAbsent(tsFile)) {
+        cached = true;
         // These read-only objects can be found in cache.
         this.deviceIsAlignedMap =
             Objects.nonNull(deviceIsAlignedMap)
                 ? deviceIsAlignedMap
                 : tsFileResourceManager.getDeviceIsAlignedMapFromCache(tsFile, true);
         measurementDataTypeMap = tsFileResourceManager.getMeasurementDataTypeMapFromCache(tsFile);
-        deviceMeasurementsMap =
-            copyDeviceMeasurements(tsFileResourceManager.getDeviceMeasurementsMapFromCache(tsFile));
+        deviceMeasurementsMap = tsFileResourceManager.getDeviceMeasurementsMapFromCache(tsFile);
       } else {
         // We need to create these objects here and remove them later.
         final Set<IDeviceID> devices;
@@ -317,101 +294,59 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
           devices = deviceIsAlignedMap.keySet();
         }
 
-        measurementDataTypeMap = readFilteredFullPathDataTypeMap(devices);
+        measurementDataTypeMap = new LinkedHashMap<>();
+        deviceMeasurementsMap = new LinkedHashMap<>();
+        for (final IDeviceID device : devices) {
+          final List<String> names = new ArrayList<>();
+          for (final TimeseriesMetadata meta :
+              tsFileSequenceReader.getDeviceTimeseriesMetadataWithoutChunkMetadata(device)) {
+            if (matchesMetadata(device, meta)) {
+              names.add(meta.getMeasurementId());
+              measurementDataTypeMap.put(
+                  device + "." + meta.getMeasurementId(), meta.getTsDataType());
+            }
+          }
+          if (!names.isEmpty()) {
+            deviceMeasurementsMap.put(device, names);
+          }
+        }
+      }
+      final Map<IDeviceID, List<String>> selected =
+          filterDeviceMeasurementsMapByPattern(deviceMeasurementsMap);
+      final boolean override = deviceMeasurementsMapOverride != null;
+      if (override
+          || (cached
+              && (startTime != Long.MIN_VALUE
+                  || endTime != Long.MAX_VALUE
+                  || !currentModifications.isEmpty()))) {
+        // Read only the requested paths, not the full schema of every projected device.
+        for (final Map.Entry<IDeviceID, List<String>> entry : selected.entrySet()) {
+          final IDeviceID device = entry.getKey();
+          final Map<String, TimeseriesMetadata> metadata =
+              tsFileSequenceReader.readTimeseriesMetadataForMeasurements(
+                  device, entry.getValue(), false);
+          entry.getValue().removeIf(name -> !matchesMetadata(device, metadata.get(name)));
+          if (override) {
+            for (final String name : entry.getValue()) {
+              measurementDataTypeMap.put(device + "." + name, metadata.get(name).getTsDataType());
+            }
+          }
+        }
+        selected.values().removeIf(List::isEmpty);
+      }
+      if (!cached) {
         memoryRequiredInBytes +=
             PipeMemoryWeightUtil.memoryOfStr2TSDataType(measurementDataTypeMap);
-
-        deviceMeasurementsMap = copyDeviceMeasurements(readFilteredDeviceMeasurementsMap(devices));
-        memoryRequiredInBytes +=
-            PipeMemoryWeightUtil.memoryOfIDeviceID2StrList(deviceMeasurementsMap);
       }
+      memoryRequiredInBytes += PipeMemoryWeightUtil.memoryOfIDeviceID2StrList(selected);
       allocatedMemoryBlock =
           allocateGenericMemory(
               TsFileInsertionEventQueryParser.class.getSimpleName() + "#metadata",
               memoryRequiredInBytes);
-
-      final Iterator<Map.Entry<IDeviceID, List<String>>> iterator =
-          deviceMeasurementsMap.entrySet().iterator();
-      while (isWithMod && iterator.hasNext()) {
-        final Map.Entry<IDeviceID, List<String>> entry = iterator.next();
-        final IDeviceID deviceId = entry.getKey();
-        final List<String> measurements = entry.getValue();
-
-        // Check if deviceId is deleted
-        if (deviceId == null) {
-          LOGGER.warn(DataNodePipeMessages.FOUND_NULL_DEVICEID_REMOVING_ENTRY);
-          iterator.remove();
-          continue;
-        }
-
-        // Check if measurements list is deleted or empty
-        if (measurements == null || measurements.isEmpty()) {
-          iterator.remove();
-          continue;
-        }
-
-        if (!currentModifications.isEmpty()) {
-          // Safely filter measurements, remove non-existent measurements
-          measurements.removeIf(
-              measurement -> {
-                if (measurement == null) {
-                  return true;
-                }
-
-                try {
-                  TimeseriesMetadata meta =
-                      tsFileSequenceReader.readTimeseriesMetadata(deviceId, measurement, true);
-                  return ModsOperationUtil.isAllDeletedByMods(
-                      deviceId,
-                      measurement,
-                      meta.getStatistics().getStartTime(),
-                      meta.getStatistics().getEndTime(),
-                      currentModifications,
-                      false);
-                } catch (IOException e) {
-                  LOGGER.warn(
-                      DataNodePipeMessages.FAILED_TO_READ_METADATA_FOR_DEVICEID_MEASUREMENT,
-                      deviceId,
-                      measurement,
-                      e);
-                  return true;
-                }
-              });
-        }
-
-        // If measurements list is empty after filtering, remove the entire entry
-        if (measurements.isEmpty()) {
-          iterator.remove();
-        }
-      }
-
-      // Filter again to get the final deviceMeasurementsMap that exactly matches the pattern.
-      allMeasurementCounts = new LinkedHashMap<>();
-      for (final Map.Entry<IDeviceID, List<String>> entry : deviceMeasurementsMap.entrySet()) {
-        allMeasurementCounts.put(
-            entry.getKey(), entry.getValue() == null ? 0 : entry.getValue().size());
-      }
-      selectedMeasurements = filterDeviceMeasurementsMapByPattern(deviceMeasurementsMap);
-      deviceMeasurementsMapIterator = selectedMeasurements.entrySet().iterator();
-      if (!isWithMod && !isFullSelection()) {
-        try {
-          computeScanOffsetRange();
-        } catch (final Exception e) {
-          if (LoadTsFileDataTypeConverter.isMemoryPressureException(e)) {
-            throw e;
-          }
-          // The range hint is optional. A corrupted tail must still be handed to the scan parser,
-          // which will fail at the corruption and let Load switch to its query fallback.
-          scanStartOffset = -1L;
-          scanEndOffset = Long.MAX_VALUE;
-        }
-      }
-
-      // The scan parser opens its own reader. For a pure scan release the metadata-phase reader
-      // before parsing. Load keeps it so a corrupted scan can fall back to direct metadata reads.
-      if (!isWithMod) {
-        releaseMetadataPhaseResources();
-      }
+      deviceMeasurementsMapIterator = selected.entrySet().iterator();
+      directMetadata = allocateGenericMemory("QueryParser#metadata", 0);
+      directChunk = allocateTabletMemory("QueryParser#chunk", 0);
+      directPage = allocateTabletMemory("QueryParser#page", 0);
     } catch (final Exception e) {
       close();
       throw e;
@@ -469,47 +404,40 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
     for (Map.Entry<IDeviceID, List<String>> entry : originalDeviceMeasurementsMap.entrySet()) {
       final IDeviceID deviceId = entry.getKey();
 
-      // case 1: for example, pattern is root.a.b or pattern is null and device is root.a.b.c
-      // in this case, all data can be matched without checking the measurements
-      if (Objects.isNull(treePattern)
-          || treePattern.isRoot()
-          || treePattern.coversDevice(deviceId)) {
-        if (!entry.getValue().isEmpty()) {
-          filteredDeviceMeasurementsMap.put(deviceId, entry.getValue());
+      if (deviceId == null || entry.getValue() == null) {
+        continue;
+      }
+      final boolean covered =
+          treePattern == null || treePattern.isRoot() || treePattern.coversDevice(deviceId);
+      if (!covered && !treePattern.mayOverlapWithDevice(deviceId)) {
+        continue;
+      }
+      final List<String> filteredMeasurements = new ArrayList<>();
+      for (final String measurement : new LinkedHashSet<>(entry.getValue())) {
+        if (measurement != null
+            && !measurement.isEmpty()
+            && (covered || treePattern.matchesMeasurement(deviceId, measurement))) {
+          if (Objects.nonNull(entity)) {
+            final TSStatus status =
+                AuthorityChecker.getAccessControl()
+                    .checkSeriesPrivilege4Pipe(
+                        entity,
+                        Collections.singletonList(new MeasurementPath(deviceId, measurement)),
+                        PrivilegeType.READ_DATA);
+            if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+              if (skipIfNoPrivileges) {
+                continue;
+              }
+              throw new AccessDeniedException(status.getMessage());
+            }
+          }
+          filteredMeasurements.add(measurement);
         }
       }
-
-      // case 2: for example, pattern is root.a.b.c and device is root.a.b
-      // in this case, we need to check the full path
-      else if (treePattern.mayOverlapWithDevice(deviceId)) {
-        final List<String> filteredMeasurements = new ArrayList<>();
-
-        for (final String measurement : entry.getValue()) {
-          if (treePattern.matchesMeasurement(deviceId, measurement)) {
-            if (Objects.nonNull(entity)) {
-              final TSStatus status =
-                  AuthorityChecker.getAccessControl()
-                      .checkSeriesPrivilege4Pipe(
-                          entity,
-                          Collections.singletonList(new MeasurementPath(deviceId, measurement)),
-                          PrivilegeType.READ_DATA);
-              if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-                if (skipIfNoPrivileges) {
-                  continue;
-                }
-                throw new AccessDeniedException(status.getMessage());
-              }
-            }
-            filteredMeasurements.add(measurement);
-          }
-        }
-
-        if (!filteredMeasurements.isEmpty()) {
-          filteredDeviceMeasurementsMap.put(deviceId, filteredMeasurements);
-        }
+      if (!filteredMeasurements.isEmpty()) {
+        filteredDeviceMeasurementsMap.put(deviceId, filteredMeasurements);
       }
     }
-
     return filteredDeviceMeasurementsMap;
   }
 
@@ -538,136 +466,18 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
     return filteredDevices;
   }
 
-  /**
-   * This method is similar to {@link TsFileSequenceReader#getFullPathDataTypeMap()}, but only reads
-   * the given devices.
-   */
-  private Map<String, TSDataType> readFilteredFullPathDataTypeMap(final Set<IDeviceID> devices)
-      throws IOException {
-    final Map<String, TSDataType> result = new LinkedHashMap<>();
-
-    for (final IDeviceID device : devices) {
-      tsFileSequenceReader
-          .readDeviceMetadata(device)
-          .values()
-          .forEach(
-              timeseriesMetadata ->
-                  result.put(
-                      device.toString() + "." + timeseriesMetadata.getMeasurementId(),
-                      timeseriesMetadata.getTsDataType()));
+  private boolean matchesMetadata(final IDeviceID device, final TimeseriesMetadata meta) {
+    if (meta == null || meta.getMeasurementId().isEmpty() || startTime > endTime) {
+      return false;
     }
-
-    return result;
-  }
-
-  /**
-   * This method is similar to {@link TsFileSequenceReader#getDeviceMeasurementsMap()}, but only
-   * reads the given devices.
-   */
-  private Map<IDeviceID, List<String>> readFilteredDeviceMeasurementsMap(
-      final Set<IDeviceID> devices) throws IOException {
-    final Map<IDeviceID, List<String>> result = new LinkedHashMap<>();
-
-    for (final IDeviceID device : devices) {
-      tsFileSequenceReader
-          .readDeviceMetadata(device)
-          .values()
-          .forEach(
-              timeseriesMetadata ->
-                  result
-                      .computeIfAbsent(device, d -> new ArrayList<>())
-                      .add(timeseriesMetadata.getMeasurementId()));
-    }
-
-    return result;
-  }
-
-  private boolean isFullSelection() {
-    for (final Map.Entry<IDeviceID, List<String>> entry : selectedMeasurements.entrySet()) {
-      final Integer allCount = allMeasurementCounts.get(entry.getKey());
-      if (allCount == null || entry.getValue().size() < allCount) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private void computeScanOffsetRange() throws IOException {
-    final long start = tsFileSequenceReader.getDataStartOffset();
-    long maxOffset = Long.MIN_VALUE;
-    for (final Map.Entry<IDeviceID, List<String>> entry : selectedMeasurements.entrySet()) {
-      final IDeviceID device = entry.getKey();
-      if (Boolean.TRUE.equals(deviceIsAlignedMap.get(device))) {
-        for (final AbstractAlignedChunkMetadata metadata :
-            tsFileSequenceReader.getAlignedChunkMetadata(device, false)) {
-          final ChunkMetadata timeMetadata = (ChunkMetadata) metadata.getTimeChunkMetadata();
-          if (timeMetadata == null) {
-            continue;
-          }
-          maxOffset = Math.max(maxOffset, timeMetadata.getOffsetOfChunkHeader());
-          for (final IChunkMetadata valueMetadata : metadata.getValueChunkMetadataList()) {
-            if (valueMetadata != null) {
-              maxOffset = Math.max(maxOffset, valueMetadata.getOffsetOfChunkHeader());
-            }
-          }
-        }
-      } else {
-        final Map<String, List<ChunkMetadata>> chunks =
-            tsFileSequenceReader.readChunkMetadataInDevice(device);
-        for (final String measurement : entry.getValue()) {
-          for (final ChunkMetadata metadata :
-              chunks.getOrDefault(measurement, Collections.emptyList())) {
-            if (metadata == null) {
-              continue;
-            }
-            maxOffset = Math.max(maxOffset, metadata.getOffsetOfChunkHeader());
-          }
-        }
-      }
-    }
-    if (maxOffset != Long.MIN_VALUE) {
-      scanStartOffset = start;
-      scanEndOffset = chunkEndOffset(maxOffset);
-    }
-  }
-
-  private long chunkEndOffset(final long offset) throws IOException {
-    final ChunkHeader header = tsFileSequenceReader.readChunkHeader(offset);
-    return offset + header.getSerializedSize() + header.getDataSize();
-  }
-
-  private static Map<IDeviceID, List<String>> copyDeviceMeasurements(
-      final Map<IDeviceID, List<String>> source) {
-    final Map<IDeviceID, List<String>> copy = new LinkedHashMap<>();
-    for (final Map.Entry<IDeviceID, List<String>> entry : source.entrySet()) {
-      copy.put(entry.getKey(), entry.getValue() == null ? null : new ArrayList<>(entry.getValue()));
-    }
-    return copy;
-  }
-
-  private void releaseMetadataPhaseResources() {
-    if (tsFileSequenceReader != null) {
-      try {
-        tsFileSequenceReader.close();
-      } catch (final IOException e) {
-        LOGGER.warn(DataNodePipeMessages.FAILED_TO_CLOSE_TSFILEREADER, e);
-      } finally {
-        tsFileSequenceReader = null;
-      }
-    }
-    if (allocatedMemoryBlock != null) {
-      allocatedMemoryBlock.close();
-      allocatedMemoryBlock = null;
-    }
-    if (allocatedMemoryBlockForModifications != null) {
-      allocatedMemoryBlockForModifications.close();
-      allocatedMemoryBlockForModifications = null;
-    }
-    currentModifications = null;
-    if (!isWithMod) {
-      deviceIsAlignedMap = null;
-      measurementDataTypeMap = null;
-    }
+    final long first = meta.getStatistics().getStartTime();
+    final long last = meta.getStatistics().getEndTime();
+    return meta.getStatistics().getCount() > 0
+        && last >= startTime
+        && first <= endTime
+        && (currentModifications.isEmpty()
+            || !ModsOperationUtil.isAllDeletedByMods(
+                device, meta.getMeasurementId(), first, last, currentModifications, false));
   }
 
   private void throwIfDeferredException() {
@@ -678,7 +488,7 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
     }
   }
 
-  private Iterable<TabletInsertionEvent> directFallbackTabletInsertionEvents() {
+  private Iterable<TabletInsertionEvent> directTabletInsertionEvents() {
     if (tabletInsertionIterable == null) {
       tabletInsertionIterable =
           () ->
@@ -848,84 +658,18 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
   }
 
   @Override
-  public long getTsFileBytesRead() {
-    return scanParser == null ? super.getTsFileBytesRead() : scanParser.getTsFileBytesRead();
-  }
-
-  @Override
-  public long getCurrentOffset() {
-    return scanParser == null ? super.getCurrentOffset() : scanParser.getCurrentOffset();
-  }
-
-  @Override
   protected TsFileParserType getParserType() {
     return TsFileParserType.QUERY;
   }
 
   @Override
   public Iterable<TabletInsertionEvent> toTabletInsertionEvents() {
-    if (selectedMeasurements == null || selectedMeasurements.isEmpty()) {
-      close();
-      return Collections.emptyList();
-    }
-    // Load's query fallback is device-oriented and may run after a corruption. Reading the
-    // selected chunks directly from metadata avoids re-scanning the whole file once per device.
-    if (isWithMod && tsFileSequenceReader != null && deviceMeasurementsMapIterator.hasNext()) {
-      return directFallbackTabletInsertionEvents();
-    }
-    if (scanParser == null) {
-      final Map<IDeviceID, Set<String>> allowedMeasurements = new LinkedHashMap<>();
-      for (final Map.Entry<IDeviceID, List<String>> entry : selectedMeasurements.entrySet()) {
-        final Set<String> allowed = new HashSet<>();
-        for (final String measurement : entry.getValue()) {
-          if (measurement != null && !measurement.isEmpty()) {
-            allowed.add(measurement);
-          }
-        }
-        if (!allowed.isEmpty()) {
-          allowedMeasurements.put(entry.getKey(), allowed);
-        }
-      }
-      // A root pattern plus the O(1) allowed-measurement map avoids the O(N) scan of a
-      // UnionTreePattern with one entry per selected measurement.
-      final TreePattern selectedPattern = new PrefixTreePattern("root");
-      try {
-        scanParser =
-            new TsFileInsertionEventScanParser(
-                pipeName,
-                creationTime,
-                tsFile,
-                selectedPattern,
-                startTime,
-                endTime,
-                scanStartOffset,
-                scanEndOffset,
-                pipeTaskMeta,
-                entity,
-                skipIfNoPrivileges,
-                sourceEvent,
-                isWithMod,
-                memoryManager,
-                allowedMeasurements);
-      } catch (final Exception e) {
-        if (isWithMod && tsFileSequenceReader != null) {
-          return directFallbackTabletInsertionEvents();
-        }
-        throw new PipeException(
-            DataNodePipeMessages.FAILED_TO_CREATE_TSFILEINSERTIONDATATABLETITERATOR, e);
-      }
-      scanParser.setParserType(TsFileParserType.QUERY);
-    }
-    return scanParser.toTabletInsertionEvents();
+    return directTabletInsertionEvents();
   }
 
   @Override
   public void close() {
     try {
-      if (scanParser != null) {
-        scanParser.close();
-        scanParser = null;
-      }
       if (activeDirectIterator != null) {
         activeDirectIterator.close();
         activeDirectIterator = null;
@@ -946,8 +690,19 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
       directMetadata = null;
     }
     super.close();
+    if (inputBlock != null) {
+      inputBlock.close();
+      inputBlock = null;
+    }
     tsFileSequenceReader = null;
     allocatedMemoryBlockForModifications = null;
-    releaseMetadataPhaseResources();
+    if (allocatedMemoryBlock != null) {
+      allocatedMemoryBlock.close();
+      allocatedMemoryBlock = null;
+    }
+    currentModifications = null;
+    measurementDataTypeMap = null;
+    deviceIsAlignedMap = null;
+    deviceMeasurementsMapIterator = Collections.emptyIterator();
   }
 }

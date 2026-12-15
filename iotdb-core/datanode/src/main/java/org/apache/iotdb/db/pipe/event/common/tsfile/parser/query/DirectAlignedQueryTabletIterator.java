@@ -34,9 +34,11 @@ import org.apache.iotdb.pipe.api.exception.PipeException;
 
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.AbstractAlignedChunkMetadata;
+import org.apache.tsfile.file.metadata.AlignedTimeSeriesMetadata;
 import org.apache.tsfile.file.metadata.ChunkMetadata;
 import org.apache.tsfile.file.metadata.IChunkMetadata;
 import org.apache.tsfile.file.metadata.IDeviceID;
+import org.apache.tsfile.file.metadata.TimeseriesMetadata;
 import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.common.Chunk;
 import org.apache.tsfile.utils.Pair;
@@ -63,6 +65,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
   private final IDeviceID deviceId;
   private final String deviceIdString;
   private final List<String> measurements;
+  private final Map<String, Integer> fieldIndexes = new HashMap<>();
   private final List<IMeasurementSchema> schemas;
   private final List<TSDataType> dataTypes;
   private final long startTime;
@@ -106,6 +109,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     this.dataTypes = new ArrayList<>(this.measurements.size());
     for (final String measurement : this.measurements) {
       final TSDataType dataType = measurementDataTypeMap.get(deviceIdString + "." + measurement);
+      fieldIndexes.put(measurement, schemas.size());
       schemas.add(new MeasurementSchema(measurement, dataType));
       dataTypes.add(dataType);
     }
@@ -116,7 +120,30 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     this.pageBlock = pageBlock;
     this.allocatedBlockForTablet = Objects.requireNonNull(allocatedBlockForTablet);
     this.modifications = modifications;
-    this.chunkMetadataList = reader.getAlignedChunkMetadata(deviceId, false);
+    final List<String> projection = new ArrayList<>(this.measurements.size() + 1);
+    projection.addAll(this.measurements);
+    projection.add("");
+    final Map<String, TimeseriesMetadata> selected =
+        reader.readTimeseriesMetadataForMeasurements(deviceId, projection, true);
+    final TimeseriesMetadata time = selected.get("");
+    final List<TimeseriesMetadata> values = new ArrayList<>(this.measurements.size());
+    for (final String name : this.measurements) {
+      final TimeseriesMetadata value = selected.get(name);
+      if (value != null
+          && value.getStatistics().getCount() > 0
+          && value.getStatistics().getEndTime() >= startTime
+          && value.getStatistics().getStartTime() <= endTime) {
+        values.add(value);
+      }
+    }
+    this.chunkMetadataList =
+        time == null || values.isEmpty()
+            ? new ArrayList<>()
+            : new AlignedTimeSeriesMetadata(time, values).getChunkMetadataList();
+    chunkMetadataList.removeIf(
+        group ->
+            group.getTimeChunkMetadata().getEndTime() < startTime
+                || group.getTimeChunkMetadata().getStartTime() > endTime);
     long metadataBytes = 0;
     for (final AbstractAlignedChunkMetadata metadata : chunkMetadataList) {
       metadataBytes += PipeMemoryWeightUtil.calculateAlignedChunkMetaBytesUsed(metadata);
@@ -224,25 +251,32 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
       }
 
       if (pendingChunks == null) {
-        final Map<String, IChunkMetadata> valueMetadataMap = new HashMap<>();
-        for (final IChunkMetadata valueMetadata : chunkMetadata.getValueChunkMetadataList()) {
-          if (valueMetadata != null) {
-            valueMetadataMap.putIfAbsent(valueMetadata.getMeasurementUid(), valueMetadata);
+        // The time metadata can overlap even when none of the projected values do. Check
+        // the selected fields before opening any header, including the shared time header.
+        DirectQueryChunk[] chunks = null;
+        for (final IChunkMetadata value : chunkMetadata.getValueChunkMetadataList()) {
+          if (value == null
+              || value.getStatistics().getCount() == 0
+              || value.getEndTime() < startTime
+              || value.getStartTime() > endTime) {
+            continue;
+          }
+          final int field = fieldIndexes.getOrDefault(value.getMeasurementUid(), -1);
+          if (field < 0) {
+            continue;
+          }
+          if (chunks == null) {
+            chunks = new DirectQueryChunk[measurements.size() + 1];
+            chunks[0] =
+                new DirectQueryChunk(reader, (ChunkMetadata) chunkMetadata.getTimeChunkMetadata());
+          }
+          if (chunks[field + 1] == null) {
+            chunks[field + 1] = new DirectQueryChunk(reader, (ChunkMetadata) value);
           }
         }
-        if (measurements.stream().noneMatch(valueMetadataMap::containsKey)) {
+        if (chunks == null) {
           ++nextChunkMetadataIndex;
           continue;
-        }
-        // Slot zero is time; missing projected fields retain their null slots.
-        final DirectQueryChunk[] chunks = new DirectQueryChunk[measurements.size() + 1];
-        chunks[0] =
-            new DirectQueryChunk(reader, (ChunkMetadata) chunkMetadata.getTimeChunkMetadata());
-        for (int i = 0; i < measurements.size(); ++i) {
-          final ChunkMetadata value = (ChunkMetadata) valueMetadataMap.get(measurements.get(i));
-          if (value != null) {
-            chunks[i + 1] = new DirectQueryChunk(reader, value);
-          }
         }
         pendingChunks = chunks;
       }
@@ -257,10 +291,13 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
           }
         }
         chunkBlock.forceResize(estimatedBytes);
-        timeChunk = pendingChunks[0].readBody(reader);
+        final DirectQueryChunk.Window[] windows =
+            DirectQueryChunk.windows(reader, pendingChunks, startTime, endTime);
+        timeChunk = pendingChunks[0].readBody(reader, windows == null ? null : windows[0]);
         for (int i = 1; i < pendingChunks.length; ++i) {
           final DirectQueryChunk value = pendingChunks[i];
-          valueChunks.add(value == null ? null : value.readBody(reader));
+          valueChunks.add(
+              value == null ? null : value.readBody(reader, windows == null ? null : windows[i]));
         }
         final boolean hasMods = modifications != null && !modifications.isEmpty();
         final List<ModsOperationUtil.ModsInfo> fieldModsInfos =
@@ -326,6 +363,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     closeCurrentReader();
     pendingChunks = null;
     chunkMetadataList = Collections.emptyList();
+    fieldIndexes.clear();
     metadataBlock.forceResize(0);
   }
 }

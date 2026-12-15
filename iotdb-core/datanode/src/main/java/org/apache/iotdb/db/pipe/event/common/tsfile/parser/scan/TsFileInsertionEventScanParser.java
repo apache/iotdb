@@ -155,7 +155,6 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private IDeviceID currentDevice;
   private String currentDeviceString;
   private boolean currentIsAligned;
-  private TsFileParserType parserType = TsFileParserType.SCAN;
   private final List<IMeasurementSchema> currentMeasurements = new ArrayList<>();
   private final TabletStringInternPool tabletStringInternPool = new TabletStringInternPool();
   private Exception deferredException;
@@ -443,13 +442,9 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     return new TsFileSequenceReader(tsFileInput, hasModifications, hasModifications, null);
   }
 
-  public void setParserType(final TsFileParserType parserType) {
-    this.parserType = parserType;
-  }
-
   @Override
   protected TsFileParserType getParserType() {
-    return parserType;
+    return TsFileParserType.SCAN;
   }
 
   @Override

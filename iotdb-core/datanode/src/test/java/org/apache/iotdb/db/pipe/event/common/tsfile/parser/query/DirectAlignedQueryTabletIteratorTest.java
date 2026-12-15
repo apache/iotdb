@@ -24,7 +24,10 @@ import org.apache.iotdb.commons.pipe.datastructure.pattern.PrefixTreePattern;
 import org.apache.iotdb.db.exception.load.LoadRuntimeOutOfMemoryException;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils.TabletStringInternPool;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParser;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryManager;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.scan.TsFileInsertionEventScanParser;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 
 import org.apache.tsfile.enums.TSDataType;
@@ -45,10 +48,12 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -74,6 +79,125 @@ public class DirectAlignedQueryTabletIteratorTest {
           new MeasurementSchema("s2", TSDataType.STRING));
 
   @Test
+  public void testNonalignedMergePreservesPhysicalOrderAcrossFlushes() throws Exception {
+    final File file = Files.createTempDirectory("query-order").resolve("data.tsfile").toFile();
+    final List<IMeasurementSchema> fields = SCHEMAS.subList(0, 2);
+    try (final TsFileWriter writer = new TsFileWriter(file)) {
+      writer.registerTimeseries(new PartialPath("root.sg.d0"), fields);
+      for (int row = 0; row < 6; row++) {
+        final int field = (row + 1) % 2;
+        final Tablet input =
+            new Tablet("root.sg.d0", Collections.singletonList(fields.get(field)), 1);
+        input.addTimestamp(0, row);
+        if (field == 0) {
+          input.addValue(0, 0, (long) row);
+        } else {
+          input.addValue(0, 0, (double) row);
+        }
+        writer.writeTree(input);
+        writer.flush();
+      }
+    }
+    try (final TsFileInsertionEventQueryParser parser =
+        new TsFileInsertionEventQueryParser(
+            file,
+            new PrefixTreePattern("root"),
+            1,
+            4,
+            Collections.singletonMap(DEVICE, Arrays.asList("s1", "s0")),
+            false)) {
+      int row = 1;
+      for (TabletInsertionEvent event : parser.toTabletInsertionEvents()) {
+        final Tablet tablet = ((PipeRawTabletInsertionEvent) event).convertToTablet();
+        Assert.assertEquals(1, tablet.getRowSize());
+        Assert.assertEquals(row, tablet.getTimestamp(0));
+        Assert.assertEquals("s" + ((row + 1) % 2), tablet.getSchemas().get(0).getMeasurementName());
+        Assert.assertEquals(row, ((Number) tablet.getValue(0, 0)).intValue());
+        row++;
+      }
+      Assert.assertEquals(5, row);
+    }
+  }
+
+  @Test
+  public void testExplicitQueryKeepsDirectReaderForAllSelections() throws Exception {
+    final File file = Files.createTempDirectory("query-routing").resolve("data.tsfile").toFile();
+    writeAlignedFile(file);
+    assertDirectRoute(file, "root", Long.MIN_VALUE, null, true);
+    assertDirectRoute(file, "root.sg.d0", Long.MIN_VALUE, null, true);
+    try (final TsFileInsertionEventQueryParser fallback =
+        new TsFileInsertionEventQueryParser(
+            file,
+            new PrefixTreePattern("root"),
+            Long.MIN_VALUE,
+            Long.MAX_VALUE,
+            Collections.singletonMap(DEVICE, Arrays.asList("s0", "s1", "s2")),
+            true)) {
+      Assert.assertNotNull(fallback.getChunkMemoryBlock());
+    }
+    assertDirectRoute(file, "root.sg.d0.s0", Long.MIN_VALUE, null, true);
+    assertDirectRoute(file, "root.sg.d0", 10, null, true);
+    assertDirectRoute(file, "root.sg.unknown", Long.MIN_VALUE, null, false);
+  }
+
+  @Test
+  public void testSelectingAllMeasurementsOfOneDeviceDoesNotScanOtherDevices() throws Exception {
+    final List<IMeasurementSchema> fields = SCHEMAS.subList(0, 2);
+    final File multi = Files.createTempDirectory("query-routing").resolve("multi.tsfile").toFile();
+    try (final TsFileWriter writer = new TsFileWriter(multi)) {
+      for (final String name : Arrays.asList("root.sg.d0", "root.sg.d1")) {
+        writer.registerTimeseries(new PartialPath(name), fields);
+        final Tablet input = new Tablet(name, fields, 1);
+        input.addTimestamp(0, 1);
+        input.addValue(0, 0, 1L);
+        input.addValue(0, 1, 2.0D);
+        writer.writeTree(input);
+      }
+    }
+    try (final TsFileInsertionEventQueryParser parser =
+        new TsFileInsertionEventQueryParser(
+            multi, new PrefixTreePattern("root.sg.d0"), Long.MIN_VALUE, Long.MAX_VALUE, null)) {
+      Assert.assertNotNull(parser.getChunkMemoryBlock());
+      final Set<String> measurements = new HashSet<>();
+      for (final TabletInsertionEvent event : parser.toTabletInsertionEvents()) {
+        final Tablet tablet = ((PipeRawTabletInsertionEvent) event).convertToTablet();
+        Assert.assertEquals("root.sg.d0", tablet.getDeviceId());
+        Assert.assertEquals(1, tablet.getRowSize());
+        Assert.assertTrue(measurements.add(tablet.getSchemas().get(0).getMeasurementName()));
+      }
+      Assert.assertEquals(new HashSet<>(Arrays.asList("s0", "s1")), measurements);
+    }
+    assertDirectRoute(
+        multi, "root.sg.d0", Long.MIN_VALUE, Collections.singletonMap(DEVICE, false), true);
+  }
+
+  private static void assertDirectRoute(
+      final File file,
+      final String prefix,
+      final long start,
+      final Map<IDeviceID, Boolean> devices,
+      final boolean hasRows)
+      throws Exception {
+    try (final TsFileInsertionEventQueryParser parser =
+        new TsFileInsertionEventQueryParser(
+            null,
+            0,
+            file,
+            new PrefixTreePattern(prefix),
+            start,
+            Long.MAX_VALUE,
+            null,
+            null,
+            null,
+            false,
+            devices,
+            false)) {
+      Assert.assertNotNull(parser.getChunkMemoryBlock());
+      Assert.assertEquals(hasRows, parser.toTabletInsertionEvents().iterator().hasNext());
+    }
+  }
+
+  @Test
   public void testDirectAlignedMatchesRowRecordPath() throws Exception {
     final File file =
         new File(Files.createTempDirectory("direct-query").toFile(), "aligned.tsfile");
@@ -89,40 +213,87 @@ public class DirectAlignedQueryTabletIteratorTest {
   }
 
   private static List<TabularRow> read(final File file, final boolean direct) throws Exception {
-    final Map<IDeviceID, Boolean> aligned = new LinkedHashMap<>();
-    aligned.put(DEVICE, true);
-    final Map<IDeviceID, List<String>> measurements = new LinkedHashMap<>();
-    measurements.put(DEVICE, Arrays.asList("s0", "s2"));
     final List<TabularRow> rows = new ArrayList<>();
-    try (final TsFileInsertionEventQueryParser parser =
-        new TsFileInsertionEventQueryParser(
+    if (direct) {
+      try (final TsFileInsertionEventParser parser = newSelectiveQuery(file, true)) {
+        collectRows(parser, rows);
+      }
+      return rows;
+    }
+    final Map<IDeviceID, Set<String>> allowed = new LinkedHashMap<>();
+    allowed.put(DEVICE, new HashSet<>(Arrays.asList("s0", "s2")));
+    try (final TsFileInsertionEventParser parser =
+        new TsFileInsertionEventScanParser(
             null,
             0,
             file,
             new PrefixTreePattern("root"),
             20,
             99,
-            null,
+            -1L,
+            Long.MAX_VALUE,
             null,
             null,
             false,
-            aligned,
-            measurements,
-            direct)) {
-      for (final TabletInsertionEvent event : parser.toTabletInsertionEvents()) {
-        final Tablet tablet = ((PipeRawTabletInsertionEvent) event).convertToTablet();
-        for (int row = 0; row < tablet.getRowSize(); ++row) {
-          final long time = tablet.getTimestamp(row);
-          final TabularRow result = new TabularRow();
-          result.time = time;
-          result.s0 = ((long[]) tablet.getValues()[0])[row];
-          result.s2 =
-              tablet.isNull(row, 1) ? null : ((Binary[]) tablet.getValues()[1])[row].toString();
-          rows.add(result);
-        }
-      }
+            null,
+            false,
+            TsFileInsertionEventParserMemoryManager.pipe(),
+            allowed)) {
+      collectRows(parser, rows);
     }
     return rows;
+  }
+
+  private static TsFileInsertionEventParser newSelectiveQuery(
+      final File file, final boolean isWithMod) throws Exception {
+    final Map<IDeviceID, Boolean> aligned = new LinkedHashMap<>();
+    aligned.put(DEVICE, true);
+    final Map<IDeviceID, List<String>> measurements = new LinkedHashMap<>();
+    measurements.put(DEVICE, Arrays.asList("s0", "s2"));
+    return new TsFileInsertionEventQueryParser(
+        null,
+        0,
+        file,
+        new PrefixTreePattern("root"),
+        20,
+        99,
+        null,
+        null,
+        null,
+        false,
+        aligned,
+        measurements,
+        isWithMod);
+  }
+
+  private static void collectRows(
+      final TsFileInsertionEventParser parser, final List<TabularRow> rows) {
+    for (final TabletInsertionEvent event : parser.toTabletInsertionEvents()) {
+      final Tablet tablet = ((PipeRawTabletInsertionEvent) event).convertToTablet();
+      for (int row = 0; row < tablet.getRowSize(); ++row) {
+        final long time = tablet.getTimestamp(row);
+        final TabularRow result = new TabularRow();
+        result.time = time;
+        result.s0 = ((long[]) tablet.getValues()[0])[row];
+        result.s2 =
+            tablet.isNull(row, 1) ? null : ((Binary[]) tablet.getValues()[1])[row].toString();
+        rows.add(result);
+      }
+    }
+  }
+
+  @Test
+  public void testSelectiveQueryWithoutModsUsesDirectReader() throws Exception {
+    final File file =
+        new File(Files.createTempDirectory("selective-query").toFile(), "aligned.tsfile");
+    writeAlignedFile(file);
+    final List<TabularRow> rows = new ArrayList<>();
+    // isWithMod=false; a measurement subset plus a time range must use the metadata-driven reader.
+    try (final TsFileInsertionEventParser parser = newSelectiveQuery(file, false)) {
+      collectRows(parser, rows);
+    }
+    assertRowsEqual(read(file, true), rows);
+    Assert.assertEquals(80, rows.size());
   }
 
   private static void assertRowsEqual(
@@ -134,6 +305,45 @@ public class DirectAlignedQueryTabletIteratorTest {
       Assert.assertEquals(oldRow.time, directRow.time);
       Assert.assertEquals(oldRow.s0, directRow.s0);
       Assert.assertEquals(oldRow.s2, directRow.s2);
+    }
+  }
+
+  @Test
+  public void testProjectedColumnOutsideWindowSkipsTimeAndValueHeaders() throws Exception {
+    final File file = Files.createTempDirectory("projected-window").resolve("data.tsfile").toFile();
+    try (final TsFileWriter writer = new TsFileWriter(file)) {
+      writer.registerAlignedTimeseries(new PartialPath("root.sg.d0"), SCHEMAS);
+      final Tablet tablet = new Tablet("root.sg.d0", SCHEMAS, 3);
+      tablet.initBitMaps();
+      for (int row = 0; row < 3; row++) {
+        tablet.addTimestamp(row, row);
+        tablet.addValue(row, 0, (long) row);
+        tablet.addValue(row, 1, row * 0.5D);
+        tablet.addValue(row, 2, "v");
+        if (row != 0) {
+          tablet.getBitMaps()[2].mark(row);
+        }
+      }
+      writer.writeAligned(tablet);
+    }
+    try (final TsFileSequenceReader reader = spy(new TsFileSequenceReader(file.getPath()));
+        final DirectAlignedQueryTabletIterator iterator =
+            new DirectAlignedQueryTabletIterator(
+                reader,
+                Collections.singletonMap("root.sg.d0.s2", TSDataType.STRING),
+                DEVICE,
+                Collections.singletonList("s2"),
+                1,
+                2,
+                mock(TsFileInsertionEventParserMemoryBlock.class),
+                mock(TsFileInsertionEventParserMemoryBlock.class),
+                mock(TsFileInsertionEventParserMemoryBlock.class),
+                mock(TsFileInsertionEventParserMemoryBlock.class),
+                null,
+                new TabletStringInternPool())) {
+      Assert.assertFalse(iterator.hasNext());
+      verify(reader, never()).readChunkHeader(anyLong());
+      verify(reader, never()).readChunk(anyLong(), anyInt());
     }
   }
 
@@ -242,6 +452,81 @@ public class DirectAlignedQueryTabletIteratorTest {
   }
 
   @Test
+  public void testOnlyProjectedChunksOverlappingClosedWindowAreRead() throws Exception {
+    for (final boolean aligned : new boolean[] {true, false}) {
+      final File file =
+          Files.createTempDirectory("query-statistics").resolve("data.tsfile").toFile();
+      try (final TsFileWriter writer = new TsFileWriter(file)) {
+        if (aligned) {
+          writer.registerAlignedTimeseries(new PartialPath("root.sg.d0"), SCHEMAS);
+        } else {
+          writer.registerTimeseries(new PartialPath("root.sg.d0"), SCHEMAS);
+        }
+        for (int group = 0; group < 3; ++group) {
+          final Tablet input = new Tablet("root.sg.d0", SCHEMAS, 2);
+          for (int row = 0; row < 2; ++row) {
+            final long time = group * 10L + row;
+            input.addTimestamp(row, time);
+            input.addValue(row, 0, time);
+            input.addValue(row, 1, time * 0.5D);
+            input.addValue(row, 2, "v");
+          }
+          if (aligned) {
+            writer.writeAligned(input);
+          } else {
+            writer.writeTree(input);
+          }
+          writer.flush();
+        }
+      }
+      final Map<String, TSDataType> types =
+          Collections.singletonMap(DEVICE + ".s0", TSDataType.INT64);
+      final List<String> fields = Collections.singletonList("s0");
+      try (final TsFileSequenceReader reader = spy(new TsFileSequenceReader(file.getPath()))) {
+        final Iterator<Tablet> iterator =
+            aligned
+                ? new DirectAlignedQueryTabletIterator(
+                    reader,
+                    types,
+                    DEVICE,
+                    fields,
+                    11,
+                    11,
+                    trackingBlock(),
+                    trackingBlock(),
+                    trackingBlock(),
+                    trackingBlock(),
+                    null,
+                    new TabletStringInternPool())
+                : new DirectNonalignedQueryTabletIterator(
+                    reader,
+                    types,
+                    DEVICE,
+                    fields,
+                    11,
+                    11,
+                    trackingBlock(),
+                    trackingBlock(),
+                    trackingBlock(),
+                    trackingBlock(),
+                    null,
+                    new TabletStringInternPool());
+        try (final AutoCloseable resource = (AutoCloseable) iterator) {
+          final Tablet result = iterator.next();
+          Assert.assertEquals(1, result.getRowSize());
+          Assert.assertEquals(11, result.getTimestamp(0));
+          Assert.assertEquals(11L, result.getValue(0, 0));
+          Assert.assertFalse(iterator.hasNext());
+          verify(reader, never()).readChunkMetadataInDevice(DEVICE);
+          verify(reader, never()).getAlignedChunkMetadata(DEVICE, false);
+          verify(reader, times(aligned ? 2 : 1)).readChunkHeader(anyLong());
+          verify(reader, times(aligned ? 2 : 1)).readChunk(anyLong(), anyInt());
+        }
+      }
+    }
+  }
+
+  @Test
   public void testDirectReaderBudgets() throws Exception {
     for (final boolean aligned : new boolean[] {true, false}) {
       final File file = new File(Files.createTempDirectory("query-memory").toFile(), "data.tsfile");
@@ -309,6 +594,22 @@ public class DirectAlignedQueryTabletIteratorTest {
           Assert.assertTrue(metadata.getMemoryUsageInBytes() > 0);
           Assert.assertTrue(chunk.getMemoryUsageInBytes() > 0);
           Assert.assertTrue(page.getMemoryUsageInBytes() > 0);
+
+          // A single selected series must resume at the same row after both reservation failures.
+          long expected = 10;
+          Tablet batch = result;
+          while (true) {
+            for (int row = 0; row < batch.getRowSize(); ++row) {
+              Assert.assertEquals(expected, batch.getTimestamp(row));
+              Assert.assertEquals(expected, batch.getValue(row, 0));
+              ++expected;
+            }
+            if (!iterator.hasNext()) {
+              break;
+            }
+            batch = iterator.next();
+          }
+          Assert.assertEquals(51, expected);
         }
         Assert.assertEquals(0, metadata.getMemoryUsageInBytes());
         Assert.assertEquals(0, chunk.getMemoryUsageInBytes());
@@ -354,5 +655,40 @@ public class DirectAlignedQueryTabletIteratorTest {
     private long time;
     private long s0;
     private String s2;
+  }
+
+  @Test
+  public void testClippedPageWindowAndWholeChunkFallback() throws Exception {
+    for (boolean aligned : new boolean[] {true, false}) {
+      File file = Files.createTempDirectory("page-window").resolve("data.tsfile").toFile();
+      try (TsFileWriter writer = new TsFileWriter(file)) {
+        if (aligned) writer.registerAlignedTimeseries(new PartialPath("root.sg.d0"), SCHEMAS);
+        else writer.registerTimeseries(new PartialPath("root.sg.d0"), SCHEMAS);
+        Tablet input = new Tablet("root.sg.d0", SCHEMAS, 40000);
+        for (int row = 0; row < 40000; row++) {
+          input.addTimestamp(row, row);
+          input.addValue(row, 0, (long) row);
+          input.addValue(row, 1, row * 0.5D);
+          input.addValue(row, 2, "x");
+        }
+        if (aligned) writer.writeAligned(input);
+        else writer.writeTree(input);
+      }
+      try (TsFileSequenceReader reader = new TsFileSequenceReader(file.getPath())) {
+        var meta =
+            reader
+                .readTimeseriesMetadataForMeasurements(
+                    DEVICE, Collections.singletonList(aligned ? "" : "s0"), true)
+                .get(aligned ? "" : "s0");
+        DirectQueryChunk chunk =
+            new DirectQueryChunk(reader, (ChunkMetadata) meta.getChunkMetadataList().get(0));
+        Assert.assertNull(chunk.window(reader, Long.MIN_VALUE, Long.MAX_VALUE, null));
+        if (aligned) {
+          var window = chunk.window(reader, 12000, 12000, null);
+          Assert.assertNotNull(window);
+          Assert.assertTrue(window.length() < chunk.header().getDataSize());
+        }
+      }
+    }
   }
 }

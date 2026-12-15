@@ -19,12 +19,16 @@
 
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.query;
 
+import org.apache.tsfile.file.MetaMarker;
 import org.apache.tsfile.file.header.ChunkHeader;
+import org.apache.tsfile.file.header.PageHeader;
 import org.apache.tsfile.file.metadata.ChunkMetadata;
 import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.common.Chunk;
 
 import java.io.IOException;
+import java.nio.BufferUnderflowException;
+import java.nio.ByteBuffer;
 
 /** Keeps the authenticated header across reservation retries without retaining a chunk body. */
 record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
@@ -33,12 +37,102 @@ record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
     this(metadata, reader.readChunkHeader(metadata.getOffsetOfChunkHeader()));
   }
 
-  // Match TsFileSequenceReader.readMemChunk(ChunkMetadata), but reuse the header used for sizing.
-  Chunk readBody(final TsFileSequenceReader reader) throws IOException {
+  private static final int MAX_HEADER_PROBES = 64;
+  private static final int PROBE_BYTES = 128;
+  private static final int MIN_PAGE_BYTES = 128 * 1024;
+
+  // Sorted page times make the overlap a contiguous range. Value chunks use the time
+  // chunk's page ordinals (including empty pages), never their own sparse statistics.
+  record Window(int first, int last, int count, int from, int length) {}
+
+  Window window(TsFileSequenceReader reader, long start, long end, Window time) throws IOException {
+    int size = header.getDataSize();
+    if (size <= 0
+        || (time != null && size / time.count < MIN_PAGE_BYTES)
+        || header.getDataType().isBinary()
+        || (header.getChunkType() & 0x3f) != MetaMarker.CHUNK_HEADER
+        || (time == null && start <= metadata.getStartTime() && end >= metadata.getEndTime())) {
+      return null;
+    }
+    long base = metadata.getOffsetOfChunkHeader() + header.getSerializedSize();
+    int first = -1, last = -1, from = 0, to = 0, ordinal = 0;
+    for (int pos = 0; pos < size; ordinal++) {
+      // Bounded probe; fall back for longer variable-size statistics or tiny pages.
+      if (ordinal >= (time == null ? MAX_HEADER_PROBES : time.count)
+          || (ordinal == 1
+              && time == null
+              && (header.getChunkType() & 0x80) == 0
+              && pos < MIN_PAGE_BYTES)) {
+        return null;
+      }
+      ByteBuffer probe = reader.readChunk(base + pos, Math.min(PROBE_BYTES, size - pos));
+      int initial = probe.position();
+      PageHeader page;
+      try {
+        page = PageHeader.deserializeFrom(probe, header.getDataType());
+      } catch (BufferUnderflowException | IndexOutOfBoundsException e) {
+        return null;
+      }
+      long next = (long) pos + probe.position() - initial + page.getCompressedSize();
+      if (next <= pos || next > size || page.getCompressedSize() < 0) return null;
+      if (time == null && (page.getStatistics() == null || page.getStartTime() > page.getEndTime()))
+        return null;
+      if (time == null
+          ? page.getStartTime() <= end && page.getEndTime() >= start
+          : ordinal >= time.first && ordinal <= time.last) {
+        if (first < 0) {
+          first = ordinal;
+          from = pos;
+        }
+        last = ordinal;
+        to = (int) next;
+      }
+      pos = (int) next;
+    }
+    if (first < 0 || to - from == size || (time != null && time.count != ordinal)) return null;
+    return new Window(first, last, ordinal, from, to - from);
+  }
+
+  static Window[] windows(
+      TsFileSequenceReader reader, DirectQueryChunk[] chunks, long start, long end)
+      throws IOException {
+    if (chunks[0].header.getDataSize() <= 0
+        || (start <= chunks[0].metadata.getStartTime() && end >= chunks[0].metadata.getEndTime())) {
+      return null;
+    }
+    // Reject ineligible groups before probing even the shared time column.
+    int columns = 0;
+    for (DirectQueryChunk chunk : chunks) {
+      if (chunk != null && chunk.header.getDataSize() > 0) {
+        if (chunk.header.getDataType().isBinary()
+            || (chunk.header.getChunkType() & 0x3f) != MetaMarker.CHUNK_HEADER
+            || ++columns > MAX_HEADER_PROBES) {
+          return null;
+        }
+      }
+    }
+    Window[] result = new Window[chunks.length];
+    for (int i = 0; i < chunks.length; i++) {
+      if (chunks[i] == null || chunks[i].header.getDataSize() == 0) {
+        continue;
+      }
+      result[i] = chunks[i].window(reader, start, end, result[0]);
+      if (result[i] == null || (i == 0 && result[0].count > MAX_HEADER_PROBES / columns)) {
+        return null;
+      }
+    }
+    return result;
+  }
+
+  Chunk readBody(final TsFileSequenceReader reader, Window window) throws IOException {
+    long offset = metadata.getOffsetOfChunkHeader() + header.getSerializedSize();
+    ByteBuffer body =
+        window == null
+            ? reader.readChunk(offset, header.getDataSize())
+            : reader.readChunk(offset + window.from, window.length);
     return new Chunk(
         header,
-        reader.readChunk(
-            metadata.getOffsetOfChunkHeader() + header.getSerializedSize(), header.getDataSize()),
+        body,
         metadata.getDeleteIntervalList(),
         metadata.getStatistics(),
         reader.getEncryptParam());
