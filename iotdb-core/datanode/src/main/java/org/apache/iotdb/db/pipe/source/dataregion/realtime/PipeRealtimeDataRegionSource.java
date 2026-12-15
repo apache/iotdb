@@ -39,6 +39,7 @@ import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.consensus.ReplicateProgressDataNodeManager;
 import org.apache.iotdb.db.pipe.event.common.PipeInsertionEvent;
+import org.apache.iotdb.db.pipe.event.common.deletion.PipeDeleteDataNodeEvent;
 import org.apache.iotdb.db.pipe.event.common.heartbeat.PipeHeartbeatEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.event.realtime.PipeRealtimeEvent;
@@ -539,6 +540,7 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
 
   protected void maySkipIndex4Event(final PipeRealtimeEvent event) {
     if (event.getEvent() instanceof PipeInsertionEvent
+        || event.getEvent() instanceof PipeDeleteDataNodeEvent
         || event.getEvent() instanceof ProgressReportEvent) {
       maySkipProgressIndexForRealtimeEvent(event);
     }
@@ -724,7 +726,8 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
   }
 
   private void maySkipProgressIndexForRealtimeEvent(final PipeRealtimeEvent event) {
-    // Standalone reports have no epoch and must be checked against every pending TsFile.
+    // A filtered delete can commit its original index just like a standalone report.
+    // Neither has an epoch, so both must be checked against every pending TsFile.
     final TsFileEpoch epoch = event.getTsFileEpoch();
     if (PipeTsFileEpochProgressIndexKeeper.getInstance()
         .isProgressIndexAfterOrEquals(
