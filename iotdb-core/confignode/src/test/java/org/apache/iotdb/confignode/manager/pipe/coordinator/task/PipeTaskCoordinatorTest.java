@@ -23,6 +23,7 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
+import org.apache.iotdb.commons.pipe.config.constant.PipeRPCMessageConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.confignode.conf.ConfigNodeDescriptor;
@@ -180,6 +181,23 @@ public class PipeTaskCoordinatorTest {
 
   @Test
   public void testDoubleLivingCleanupSharesCreateDeadline() {
+    assertDoubleLivingCleanup(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()), false);
+  }
+
+  @Test
+  public void testDoubleLivingCleanupRetriesOnlyUnsubmittedDrops() {
+    assertDoubleLivingCleanup(
+        new TSStatus(TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode()), true);
+    assertDoubleLivingCleanup(
+        new TSStatus(TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode())
+            .setResponseData(new byte[] {PipeRPCMessageConstant.PIPE_OPERATION_NOT_SUBMITTED}),
+        true);
+    assertDoubleLivingCleanup(
+        new TSStatus(TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode()), false);
+    assertDoubleLivingCleanup(new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode()), false);
+  }
+
+  private void assertDoubleLivingCleanup(TSStatus cleanupStatus, boolean expectAsync) {
     final ProcedureManager manager = mock(ProcedureManager.class);
     when(configManager.getProcedureManager()).thenReturn(manager);
     final TSStatus success = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
@@ -187,6 +205,8 @@ public class PipeTaskCoordinatorTest {
     when(manager.createPipe(any(TCreatePipeReq.class), anyLong())).thenReturn(success);
     when(manager.createPipeWithSubmissionResult(any(TCreatePipeReq.class), anyLong()))
         .thenReturn(new ProcedureManager.PipeOperationSubmissionResult(failure, true));
+    when(manager.dropPipe(anyString(), anyBoolean(), anyLong())).thenReturn(cleanupStatus);
+    when(manager.dropPipeAsync("dual", isTableModel)).thenReturn(success);
 
     Assert.assertSame(failure, coordinator.createPipe(doubleLivingRequest()));
     final ArgumentCaptor<Long> firstDeadline = ArgumentCaptor.forClass(Long.class);
@@ -196,6 +216,11 @@ public class PipeTaskCoordinatorTest {
         .createPipeWithSubmissionResult(any(TCreatePipeReq.class), secondDeadline.capture());
     Assert.assertEquals(firstDeadline.getValue(), secondDeadline.getValue());
     verify(manager).dropPipe("dual", isTableModel, secondDeadline.getValue());
+    if (expectAsync) {
+      verify(manager).dropPipeAsync("dual", isTableModel);
+    } else {
+      verify(manager, never()).dropPipeAsync(anyString(), anyBoolean());
+    }
   }
 
   @Test

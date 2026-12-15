@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStatus;
+import org.apache.iotdb.commons.pipe.config.constant.PipeRPCMessageConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
@@ -53,6 +54,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -185,16 +187,36 @@ public class PipeTaskCoordinator {
     if (shouldCreateFirstPipe
         && (!secondResult.submitted()
             || secondStatus.getCode() != TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode())) {
-      final ProcedureManager procedureManager = configManager.getProcedureManager();
-      final boolean isFirstPipeTableModel =
-          SystemConstant.SQL_DIALECT_TABLE_VALUE.equals(firstDialect);
-      if (!secondResult.submitted() || deadline - System.nanoTime() <= 0) {
-        procedureManager.dropPipeAsync(firstReq.getPipeName(), isFirstPipeTableModel);
-      } else {
-        procedureManager.dropPipe(firstReq.getPipeName(), isFirstPipeTableModel, deadline);
-      }
+      cleanupFirstPipe(
+          firstReq.getPipeName(),
+          SystemConstant.SQL_DIALECT_TABLE_VALUE.equals(firstDialect),
+          secondResult.submitted(),
+          deadline);
     }
     return secondStatus;
+  }
+
+  private void cleanupFirstPipe(
+      String pipeName, boolean isTableModel, boolean secondSubmitted, long deadline) {
+    final ProcedureManager manager = configManager.getProcedureManager();
+    if (!secondSubmitted || deadline - System.nanoTime() <= 0) {
+      manager.dropPipeAsync(pipeName, isTableModel);
+      return;
+    }
+
+    final TSStatus status = manager.dropPipe(pipeName, isTableModel, deadline);
+    final boolean timedOut =
+        status.getCode() == TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode();
+    // An unmarked timeout may already have a queued or running DROP.
+    if (status.getCode() == TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode()
+        || (timedOut
+            && Arrays.equals(
+                status.getResponseData(),
+                new byte[] {PipeRPCMessageConstant.PIPE_OPERATION_NOT_SUBMITTED}))) {
+      manager.dropPipeAsync(pipeName, isTableModel);
+    } else if (!timedOut && status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      LOGGER.warn(ManagerMessages.FAILED_TO_DROP_PIPE_RESULT_STATUS, pipeName, status);
+    }
   }
 
   private TSStatus combinePipeOperationSuccessStatuses(final TSStatus... statuses) {

@@ -2149,16 +2149,23 @@ public class ProcedureManager {
       final PipeTableResp pipeTableResp,
       final Map<String, Boolean> visibilityByName) {
     final Boolean visible = visibilityByName.get(procedure.getPipeName());
-    if (procedure instanceof CreatePipeProcedureV2
-        && procedure.isClientOperation()
-        && !procedure.isPipeMetaPersisted()
-        && !procedure.isSuccess()) {
-      // A queued or failed CREATE may have no metadata. Never bypass a hidden existing pipe.
-      if (Boolean.FALSE.equals(visible)) {
-        return false;
+    if (Boolean.FALSE.equals(visible)) {
+      return false;
+    }
+    if (procedure instanceof DropPipeProcedureV2 drop && procedure.isClientOperation()) {
+      // The DROP retains the original metadata even after the pipe disappears or is recreated.
+      final PipeMeta dropped = drop.getPipeMetaToDrop();
+      if (dropped != null) {
+        final PipeStaticMeta original = dropped.getStaticMeta();
+        return (!req.isSetIsTableModel() || original.visibleUnder(req.isTableModel))
+            && pipeTableResp.isVisible4User(req.userName, original);
       }
-      final PipeStaticMeta requested =
-          ((CreatePipeProcedureV2) procedure).getPipeStaticMetaForVisibility();
+    }
+    if (procedure instanceof CreatePipeProcedureV2 create
+        && procedure.isClientOperation()
+        && !procedure.isSuccess()) {
+      // A queued CREATE may not have metadata yet, and rollback can remove persisted metadata.
+      final PipeStaticMeta requested = create.getPipeStaticMetaForVisibility();
       return (!req.isSetIsTableModel() || requested.visibleUnder(req.isTableModel))
           && pipeTableResp.isVisible4User(req.userName, requested);
     }

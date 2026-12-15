@@ -54,7 +54,7 @@ public class DropPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
   private String pipeName;
   private boolean isTableModel;
   private boolean isTableModelSet;
-  private PipeMeta pipeMetaToDrop;
+  private volatile PipeMeta pipeMetaToDrop;
 
   public DropPipeProcedureV2() {
     super();

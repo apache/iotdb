@@ -128,6 +128,7 @@ public class IoTDBPipeOperationDiagnosticsIT {
     final ConfigNodeWrapper configNode = EnvFactory.getEnv().getConfigNodeWrapper(0);
     createPipe(PIPE_NAME);
     createPipe(QUEUED_PIPE_NAME);
+    final long dropId;
     Assert.assertEquals(
         ProcedureMessages
             .MESSAGE_TRY_TO_START_A_RUNNING_PIPE_OR_STOP_A_STOPPED_PIPE_DO_NOTHING_EB6A38D3,
@@ -145,7 +146,7 @@ public class IoTDBPipeOperationDiagnosticsIT {
       try (final SyncConfigNodeIServiceClient client = getLeaderClient()) {
         final int acceptedConnectionCountBeforeDrop = ignored.getAcceptedConnectionCount();
         final String dropMessage = executePipeStatement("DROP PIPE " + PIPE_NAME);
-        final long dropId =
+        dropId =
             assertPipeProcedureProgress(PIPE_NAME, "DROP_PIPE", "RUNNING", "OPERATE_ON_DATA_NODES");
         assertPipeSubmissionMessage(dropMessage, PIPE_NAME, dropId);
         Assert.assertTrue(ignored.getAcceptedConnectionCount() > acceptedConnectionCountBeforeDrop);
@@ -217,6 +218,13 @@ public class IoTDBPipeOperationDiagnosticsIT {
     }
 
     awaitPipeAbsent(PIPE_NAME);
+    Awaitility.await()
+        .atMost(10, TimeUnit.SECONDS)
+        .untilAsserted(
+            () ->
+                Assert.assertEquals(
+                    dropId,
+                    assertPipeProcedureProgress(PIPE_NAME, "DROP_PIPE", "SUCCESS", "SUCCESS")));
     awaitPipeState(QUEUED_PIPE_NAME, "STOPPED");
     executePipeStatement("DROP PIPE " + QUEUED_PIPE_NAME);
     awaitPipeAbsent(QUEUED_PIPE_NAME);
