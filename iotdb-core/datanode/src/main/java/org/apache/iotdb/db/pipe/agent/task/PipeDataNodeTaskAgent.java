@@ -610,20 +610,21 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
   private volatile StartupView startupView;
 
   @Override
-  protected void startPipe(final String pipeName, final long creationTime) {
+  protected void startPipe(
+      final String pipeName, final long creationTime, final long firstExecutionDeadlineNanos) {
     final PipeMeta starting = pipeMetaKeeper.getPipeMeta(pipeName, creationTime);
     if (starting == null
         || starting.getRuntimeMeta().getStatus().get() != PipeStatus.STOPPED
         || starting.isTaskInstallationIncomplete()
         || pipeTaskManager.getPipeTasks(starting.getStaticMeta()) == null) {
-      super.startPipe(pipeName, creationTime);
+      super.startPipe(pipeName, creationTime, firstExecutionDeadlineNanos);
       return;
     }
     final List<PipeMeta> installed = new ArrayList<>();
     pipeMetaKeeper.getPipeMetaList().forEach(installed::add);
     startupView = new StartupView(starting, installed);
     try {
-      super.startPipe(pipeName, creationTime);
+      super.startPipe(pipeName, creationTime, firstExecutionDeadlineNanos);
     } finally {
       startupView = null;
     }
@@ -687,6 +688,7 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
             return false;
           }
         } else if (!desired.equals(actual)) {
+          // Compare runtime metadata only: temporary agent state is not part of the push.
           return false;
         }
       }

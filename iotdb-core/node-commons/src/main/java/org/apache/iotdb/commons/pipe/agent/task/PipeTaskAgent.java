@@ -832,7 +832,7 @@ public abstract class PipeTaskAgent {
     startPipe(pipeName, creationTime, PipeSubtask.getFirstExecutionDeadlineNanos());
   }
 
-  private void startPipe(
+  protected void startPipe(
       final String pipeName, final long creationTime, final long firstExecutionDeadlineNanos) {
     final PipeMeta existedPipeMeta = pipeMetaKeeper.getPipeMeta(pipeName, creationTime);
 
