@@ -1700,9 +1700,6 @@ public final class DataNodePipeMessages {
   public static final String MESSAGE_ONE_OF_ARG_ARG_ARG_AND_ARG_MUST_BE_SPECIFIED_3362153D =
       "必须指定 '%s'、'%s'、'%s' 和 '%s' 中的一个";
   public static final String
-      MESSAGE_ONLY_IOTDB_THRIFT_SSL_SINK_SUPPORTS_SSL_TRANSMISSION_CURRENTLY_DFA6F0AD =
-          "目前仅 'iotdb-thrift-ssl-sink' 支持 SSL 传输。";
-  public static final String
       MESSAGE_OUTDATED_POLL_REQUEST_AFTER_COMMIT_CONSUMER_ID_ARG_COMMIT_CONTEXT_ARG_OFFSET_ARG_PREFETCHING_QUEUE_ARG_AF34C3B9 =
           "提交后收到过期的轮询请求，消费者 ID：%s，提交上下文：%s，偏移量：%s，预取队列：%s";
   public static final String
