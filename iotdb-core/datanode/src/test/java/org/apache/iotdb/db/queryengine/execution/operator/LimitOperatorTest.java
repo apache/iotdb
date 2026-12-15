@@ -70,7 +70,7 @@ import static org.junit.Assert.fail;
 
 public class LimitOperatorTest {
 
-  private static final String TIME_JOIN_OPERATOR_TEST_SG = "root.LimitOperatorTest";
+  private static final String TIME_JOIN_OPERATOR_TEST_DB = "root.LimitOperatorTest";
   private final List<String> deviceIds = new ArrayList<>();
   private final List<IMeasurementSchema> measurementSchemas = new ArrayList<>();
 
@@ -80,7 +80,7 @@ public class LimitOperatorTest {
   @Before
   public void setUp() throws MetadataException, IOException, WriteProcessException {
     SeriesReaderTestUtil.setUp(
-        measurementSchemas, deviceIds, seqResources, unSeqResources, TIME_JOIN_OPERATOR_TEST_SG);
+        measurementSchemas, deviceIds, seqResources, unSeqResources, TIME_JOIN_OPERATOR_TEST_DB);
   }
 
   @After
@@ -95,7 +95,7 @@ public class LimitOperatorTest {
     try {
       IFullPath measurementPath1 =
           new NonAlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(TIME_JOIN_OPERATOR_TEST_SG + ".device0"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(TIME_JOIN_OPERATOR_TEST_DB + ".device0"),
               new MeasurementSchema("sensor0", TSDataType.INT32));
       Set<String> allSensors = new HashSet<>();
       allSensors.add("sensor0");
@@ -132,7 +132,7 @@ public class LimitOperatorTest {
 
       IFullPath measurementPath2 =
           new NonAlignedFullPath(
-              IDeviceID.Factory.DEFAULT_FACTORY.create(TIME_JOIN_OPERATOR_TEST_SG + ".device0"),
+              IDeviceID.Factory.DEFAULT_FACTORY.create(TIME_JOIN_OPERATOR_TEST_DB + ".device0"),
               new MeasurementSchema("sensor1", TSDataType.INT32));
       SeriesScanOperator seriesScanOperator2 =
           new SeriesScanOperator(

@@ -129,6 +129,8 @@ public final class ManagerMessages {
       "执行共识层读写 API 失败：";
   public static final String FAILED_TO_ACQUIRE_LOCK_WHEN_PARSEHEARTBEAT_FROM_NODE_ID =
       "解析来自节点 (id={}) 的心跳时获取锁失败。";
+  public static final String LOG_FAILED_TO_PARSE_SHUTDOWN_PROGRESS_HEARTBEAT_FROM_DATANODE_ARG_3E30F09E =
+      "解析来自 DataNode {} 的停机进度心跳失败。";
   public static final String FAILED_TO_ACQUIRE_PIPE_LOCK_FOR_AUTO_RESTART_PIPE_TASK =
       "为自动重启 pipe task 获取 pipe 锁失败。";
   public static final String FAILED_TO_ACQUIRE_PIPE_LOCK_FOR_HANDLING_SUCCESSFUL_RESTART =

@@ -72,4 +72,3 @@ To install Timestral:
 
 Until then, `timestral` is listed as inactive, and `LOAD MODEL timestral` and forecasts with it
 fail with these instructions.
-

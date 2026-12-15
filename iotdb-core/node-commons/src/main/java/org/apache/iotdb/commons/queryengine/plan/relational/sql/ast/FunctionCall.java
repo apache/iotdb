@@ -28,6 +28,7 @@ import org.apache.tsfile.utils.ReadWriteIOUtils;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -47,36 +48,21 @@ public class FunctionCall extends Expression {
   private final List<Expression> arguments;
   private final Optional<NullTreatment> nullTreatment;
 
+  // The effective time zone of the query layer this call belongs to; only time zone sensitive
+  // functions are bound by the planner. Empty means the session time zone applies.
+  private final Optional<ZoneId> timeZone;
+
   public FunctionCall(QualifiedName name, List<Expression> arguments) {
-    super(null);
-    this.name = requireNonNull(name, QueryMessages.EXCEPTION_NAME_IS_NULL_C8B35959);
-    this.window = Optional.empty();
-    this.nullTreatment = Optional.empty();
-    this.distinct = false;
-    this.processingMode = Optional.empty();
-    this.arguments = requireNonNull(arguments, QueryMessages.EXCEPTION_ARGUMENTS_IS_NULL_B1F6D4F2);
+    this(name, false, Optional.empty(), arguments, Optional.empty());
   }
 
   public FunctionCall(QualifiedName name, boolean distinct, List<Expression> arguments) {
-    super(null);
-    this.name = requireNonNull(name, QueryMessages.EXCEPTION_NAME_IS_NULL_C8B35959);
-    this.window = Optional.empty();
-    this.nullTreatment = Optional.empty();
-    this.distinct = distinct;
-    this.processingMode = Optional.empty();
-    this.arguments = requireNonNull(arguments, QueryMessages.EXCEPTION_ARGUMENTS_IS_NULL_B1F6D4F2);
+    this(name, distinct, Optional.empty(), arguments, Optional.empty());
   }
 
   public FunctionCall(
       QualifiedName name, Optional<ProcessingMode> processingMode, List<Expression> arguments) {
-    super(null);
-    this.name = requireNonNull(name, QueryMessages.EXCEPTION_NAME_IS_NULL_C8B35959);
-    this.window = Optional.empty();
-    this.nullTreatment = Optional.empty();
-    this.distinct = false;
-    this.processingMode =
-        requireNonNull(processingMode, QueryMessages.EXCEPTION_PROCESSINGMODE_IS_NULL_F4D8AE91);
-    this.arguments = requireNonNull(arguments, QueryMessages.EXCEPTION_ARGUMENTS_IS_NULL_B1F6D4F2);
+    this(name, false, processingMode, arguments, Optional.empty());
   }
 
   public FunctionCall(
@@ -84,6 +70,20 @@ public class FunctionCall extends Expression {
       boolean distinct,
       Optional<ProcessingMode> processingMode,
       List<Expression> arguments) {
+    this(name, distinct, processingMode, arguments, Optional.empty());
+  }
+
+  public FunctionCall(
+      QualifiedName name, boolean distinct, List<Expression> arguments, Optional<ZoneId> timeZone) {
+    this(name, distinct, Optional.empty(), arguments, timeZone);
+  }
+
+  public FunctionCall(
+      QualifiedName name,
+      boolean distinct,
+      Optional<ProcessingMode> processingMode,
+      List<Expression> arguments,
+      Optional<ZoneId> timeZone) {
     super(null);
     this.name = requireNonNull(name, QueryMessages.EXCEPTION_NAME_IS_NULL_C8B35959);
     this.window = Optional.empty();
@@ -92,6 +92,7 @@ public class FunctionCall extends Expression {
     this.processingMode =
         requireNonNull(processingMode, QueryMessages.EXCEPTION_PROCESSINGMODE_IS_NULL_F4D8AE91);
     this.arguments = requireNonNull(arguments, QueryMessages.EXCEPTION_ARGUMENTS_IS_NULL_B1F6D4F2);
+    this.timeZone = requireNonNull(timeZone, QueryMessages.EXCEPTION_TZ_IS_NULL_EFBAEC33);
   }
 
   public FunctionCall(NodeLocation location, QualifiedName name, List<Expression> arguments) {
@@ -112,6 +113,7 @@ public class FunctionCall extends Expression {
     this.processingMode =
         requireNonNull(processingMode, QueryMessages.EXCEPTION_PROCESSINGMODE_IS_NULL_F4D8AE91);
     this.arguments = requireNonNull(arguments, QueryMessages.EXCEPTION_ARGUMENTS_IS_NULL_B1F6D4F2);
+    this.timeZone = Optional.empty();
   }
 
   public FunctionCall(
@@ -129,6 +131,7 @@ public class FunctionCall extends Expression {
     this.distinct = distinct;
     this.processingMode = Optional.empty();
     this.arguments = arguments;
+    this.timeZone = Optional.empty();
   }
 
   public FunctionCall(
@@ -148,6 +151,7 @@ public class FunctionCall extends Expression {
     this.processingMode =
         requireNonNull(processingMode, QueryMessages.EXCEPTION_PROCESSINGMODE_IS_NULL_F4D8AE91);
     this.arguments = arguments;
+    this.timeZone = Optional.empty();
   }
 
   public QualifiedName getName() {
@@ -172,6 +176,10 @@ public class FunctionCall extends Expression {
 
   public Optional<NullTreatment> getNullTreatment() {
     return nullTreatment;
+  }
+
+  public Optional<ZoneId> getTimeZone() {
+    return timeZone;
   }
 
   @Override
@@ -201,12 +209,13 @@ public class FunctionCall extends Expression {
         && Objects.equals(nullTreatment, o.nullTreatment)
         && Objects.equals(distinct, o.distinct)
         && Objects.equals(processingMode, o.processingMode)
-        && Objects.equals(arguments, o.arguments);
+        && Objects.equals(arguments, o.arguments)
+        && Objects.equals(timeZone, o.timeZone);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(name, window, nullTreatment, distinct, processingMode, arguments);
+    return Objects.hash(name, window, nullTreatment, distinct, processingMode, arguments, timeZone);
   }
 
   public enum NullTreatment {
@@ -226,7 +235,8 @@ public class FunctionCall extends Expression {
         && window.isPresent() == otherFunction.window.isPresent()
         && nullTreatment.equals(otherFunction.nullTreatment)
         && distinct == otherFunction.distinct
-        && processingMode.equals(otherFunction.processingMode);
+        && processingMode.equals(otherFunction.processingMode)
+        && Objects.equals(timeZone, otherFunction.timeZone);
   }
 
   // =============== serialize =================
@@ -271,6 +281,13 @@ public class FunctionCall extends Expression {
     } else {
       ReadWriteIOUtils.write(false, buffer);
     }
+
+    if (timeZone.isPresent()) {
+      ReadWriteIOUtils.write(true, buffer);
+      ReadWriteIOUtils.write(timeZone.get().getId(), buffer);
+    } else {
+      ReadWriteIOUtils.write(false, buffer);
+    }
   }
 
   @Override
@@ -306,6 +323,13 @@ public class FunctionCall extends Expression {
       ReadWriteIOUtils.write(true, stream);
       ProcessingMode mode = processingMode.get();
       ReadWriteIOUtils.write(mode.getMode().name(), stream);
+    } else {
+      ReadWriteIOUtils.write(false, stream);
+    }
+
+    if (timeZone.isPresent()) {
+      ReadWriteIOUtils.write(true, stream);
+      ReadWriteIOUtils.write(timeZone.get().getId(), stream);
     } else {
       ReadWriteIOUtils.write(false, stream);
     }
@@ -347,6 +371,11 @@ public class FunctionCall extends Expression {
     } else {
       this.processingMode = Optional.empty();
     }
+
+    this.timeZone =
+        ReadWriteIOUtils.readBool(byteBuffer)
+            ? Optional.of(ZoneId.of(ReadWriteIOUtils.readString(byteBuffer)))
+            : Optional.empty();
   }
 
   @Override
@@ -364,6 +393,9 @@ public class FunctionCall extends Expression {
     }
     size +=
         AstMemoryEstimationHelper.getEstimatedSizeOfAccountableObject(processingMode.orElse(null));
+    if (timeZone.isPresent()) {
+      size += RamUsageEstimator.sizeOf(timeZone.get().getId());
+    }
     return size;
   }
 }

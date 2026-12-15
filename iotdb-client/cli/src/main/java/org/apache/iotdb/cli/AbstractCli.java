@@ -706,7 +706,6 @@ public abstract class AbstractCli {
     int executeStatus = CODE_OK;
     long startTime = System.currentTimeMillis();
     try (Statement statement = connection.createStatement()) {
-      ZoneId zoneId = ZoneId.of(connection.getTimeZone());
       statement.setFetchSize(fetchSize);
       boolean hasResultSet = statement.execute(cmd.trim());
       long costTime = System.currentTimeMillis() - startTime;
@@ -714,6 +713,11 @@ public abstract class AbstractCli {
         // print the result
         try (ResultSet resultSet = statement.getResultSet()) {
           ResultSetMetaData resultSetMetaData = resultSet.getMetaData();
+          // TZ() of the query, if any, overrides the session time zone when rendering timestamps
+          ZoneId zoneId =
+              resultSet instanceof IoTDBJDBCResultSet
+                  ? ((IoTDBJDBCResultSet) resultSet).getTimeZone()
+                  : ZoneId.of(connection.getTimeZone());
           int columnLength = resultSetMetaData.getColumnCount();
           List<Integer> maxSizeList = new ArrayList<>(columnLength);
           List<List<String>> lists =

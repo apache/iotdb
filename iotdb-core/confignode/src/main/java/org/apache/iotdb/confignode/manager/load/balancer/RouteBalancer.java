@@ -44,6 +44,8 @@ import org.apache.iotdb.confignode.manager.load.balancer.router.priority.GreedyP
 import org.apache.iotdb.confignode.manager.load.balancer.router.priority.IPriorityBalancer;
 import org.apache.iotdb.confignode.manager.load.balancer.router.priority.LeaderPriorityBalancer;
 import org.apache.iotdb.confignode.manager.load.cache.consensus.ConsensusGroupHeartbeatSample;
+import org.apache.iotdb.confignode.manager.load.cache.node.NodeStatistics;
+import org.apache.iotdb.confignode.manager.load.cache.region.RegionStatistics;
 import org.apache.iotdb.confignode.manager.load.subscriber.ConsensusGroupStatisticsChangeEvent;
 import org.apache.iotdb.confignode.manager.load.subscriber.IClusterStatusSubscriber;
 import org.apache.iotdb.confignode.manager.load.subscriber.NodeStatisticsChangeEvent;
@@ -343,20 +345,31 @@ public class RouteBalancer implements IClusterStatusSubscriber {
     // Collect the latest data and generate the optimal leader distribution
     Map<TConsensusGroupId, Integer> currentLeaderMap =
         getLoadManager().getLoadCache().getRegionLeaderMap(leaderBalanceContext.regionGroupType);
+    Map<String, List<TConsensusGroupId>> databaseRegionGroupMap =
+        getLoadManager()
+            .getLoadCache()
+            .getCurrentDatabaseRegionGroupMap(leaderBalanceContext.regionGroupType);
+    Map<TConsensusGroupId, Set<Integer>> regionLocationMap =
+        getLoadManager()
+            .getLoadCache()
+            .getCurrentRegionLocationMap(leaderBalanceContext.regionGroupType);
+    Map<Integer, NodeStatistics> nodeStatisticsMap =
+        getLoadManager().getLoadCache().getCurrentDataNodeStatisticsMap();
+    Map<TConsensusGroupId, Map<Integer, RegionStatistics>> regionStatisticsMap =
+        getLoadManager()
+            .getLoadCache()
+            .getCurrentRegionStatisticsMap(leaderBalanceContext.regionGroupType);
     Map<TConsensusGroupId, Integer> optimalLeaderMap =
-        leaderBalanceContext.leaderBalancer.generateOptimalLeaderDistribution(
-            getLoadManager()
-                .getLoadCache()
-                .getCurrentDatabaseRegionGroupMap(leaderBalanceContext.regionGroupType),
-            getLoadManager()
-                .getLoadCache()
-                .getCurrentRegionLocationMap(leaderBalanceContext.regionGroupType),
+        calculateLeaderDistribution(
+            leaderBalanceContext,
+            databaseRegionGroupMap,
+            regionLocationMap,
             currentLeaderMap,
-            getLoadManager().getLoadCache().getCurrentDataNodeStatisticsMap(),
-            getLoadManager()
-                .getLoadCache()
-                .getCurrentRegionStatisticsMap(leaderBalanceContext.regionGroupType));
-
+            nodeStatisticsMap,
+            regionStatisticsMap);
+    if (optimalLeaderMap == null) {
+      return DataRegionLeaderBalanceResult.empty();
+    }
     LeaderTransferContext leaderTransferContext = new LeaderTransferContext(System.nanoTime());
     optimalLeaderMap.forEach(
         (regionGroupId, newLeaderId) ->
@@ -377,6 +390,26 @@ public class RouteBalancer implements IClusterStatusSubscriber {
             new HashSet<>(leaderTransferContext.successTransferMap.keySet()),
             leaderTransferContext.balancedOldLeaderId2RegionMap)
         : DataRegionLeaderBalanceResult.empty();
+  }
+
+  /**
+   * Calculate the distribution under the RegionGroup type's balance lock. A null result skips
+   * application entirely; an empty map is a normal result and still follows the application path.
+   * Input maps retain their existing ownership and are passed through without copying.
+   */
+  private Map<TConsensusGroupId, Integer> calculateLeaderDistribution(
+      LeaderBalanceContext leaderBalanceContext,
+      Map<String, List<TConsensusGroupId>> databaseRegionGroupMap,
+      Map<TConsensusGroupId, Set<Integer>> regionLocationMap,
+      Map<TConsensusGroupId, Integer> currentLeaderMap,
+      Map<Integer, NodeStatistics> nodeStatisticsMap,
+      Map<TConsensusGroupId, Map<Integer, RegionStatistics>> regionStatisticsMap) {
+    return leaderBalanceContext.leaderBalancer.generateOptimalLeaderDistribution(
+        databaseRegionGroupMap,
+        regionLocationMap,
+        currentLeaderMap,
+        nodeStatisticsMap,
+        regionStatisticsMap);
   }
 
   /** Collect one leader transfer into either an immediate cache update or a Ratis transfer RPC. */

@@ -52,6 +52,7 @@ import org.apache.iotdb.confignode.manager.load.cache.region.RegionGroupStatisti
 import org.apache.iotdb.confignode.manager.load.cache.region.RegionHeartbeatSample;
 import org.apache.iotdb.confignode.manager.load.cache.region.RegionStatistics;
 import org.apache.iotdb.confignode.manager.partition.RegionGroupStatus;
+import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.consensus.exception.ConsensusException;
 import org.apache.iotdb.rpc.TSStatusCode;
 
@@ -846,12 +847,16 @@ public class LoadCache {
    * @param regionGroupIds Specified RegionGroupIds
    */
   public void waitForLeaderElection(List<TConsensusGroupId> regionGroupIds) {
+    List<TConsensusGroupId> regionGroupIdsToWaitForElection =
+        getRegionGroupsToWaitForLeaderElection(
+            regionGroupIds, CONF.getDataRegionConsensusProtocolClass());
     long startTime = System.currentTimeMillis();
     LOGGER.info(
-        ManagerMessages.REGIONELECTION_WAIT_FOR_LEADER_ELECTION_OF_REGIONGROUPS, regionGroupIds);
+        ManagerMessages.REGIONELECTION_WAIT_FOR_LEADER_ELECTION_OF_REGIONGROUPS,
+        regionGroupIdsToWaitForElection);
     while (System.currentTimeMillis() - startTime <= LEADER_ELECTION_WAITING_TIMEOUT) {
       AtomicBoolean allRegionLeaderElected = new AtomicBoolean(true);
-      regionGroupIds.forEach(
+      regionGroupIdsToWaitForElection.forEach(
           regionGroupId -> {
             if (!consensusGroupCacheMap.containsKey(regionGroupId)
                 || consensusGroupCacheMap.get(regionGroupId).isLeaderUnSelected()) {
@@ -860,7 +865,8 @@ public class LoadCache {
           });
       if (allRegionLeaderElected.get()) {
         LOGGER.info(
-            ManagerMessages.REGIONELECTION_THE_LEADER_OF_REGIONGROUPS_IS_ELECTED, regionGroupIds);
+            ManagerMessages.REGIONELECTION_THE_LEADER_OF_REGIONGROUPS_IS_ELECTED,
+            regionGroupIdsToWaitForElection);
         return;
       }
       try {
@@ -874,7 +880,20 @@ public class LoadCache {
 
     LOGGER.warn(
         ManagerMessages.REGIONELECTION_THE_LEADER_OF_REGIONGROUPS_IS_NOT_DETERMINED_AFTER_10,
-        regionGroupIds);
+        regionGroupIdsToWaitForElection);
+  }
+
+  static List<TConsensusGroupId> getRegionGroupsToWaitForLeaderElection(
+      List<TConsensusGroupId> regionGroupIds, String dataRegionConsensusProtocolClass) {
+    if (!ConsensusFactory.IOT_CONSENSUS_V2.equals(
+        ConsensusFactory.normalizeConsensusProtocolClass(dataRegionConsensusProtocolClass))) {
+      return regionGroupIds;
+    }
+
+    // IoTConsensusV2 does not publish leader-election samples, while SchemaRegions still do.
+    return regionGroupIds.stream()
+        .filter(regionGroupId -> !TConsensusGroupType.DataRegion.equals(regionGroupId.getType()))
+        .collect(Collectors.toList());
   }
 
   public void updateTopology(Map<Integer, Set<Integer>> latestTopology) {

@@ -215,6 +215,9 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
         || Boolean.parseBoolean(extractorRealtimeLooseRangeValue)) {
       sloppyTimeRange = true;
       sloppyPattern = true;
+    } else if (Boolean.FALSE.toString().equalsIgnoreCase(extractorRealtimeLooseRangeValue)) {
+      sloppyTimeRange = false;
+      sloppyPattern = false;
     } else {
       final Set<String> sloppyOptionSet =
           Arrays.stream(extractorRealtimeLooseRangeValue.split(","))

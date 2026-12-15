@@ -148,6 +148,7 @@ public class PipeSinkSubtaskManagerTest {
     final Map<String, String> attributes = new HashMap<>();
     attributes.put("sink.password", "plain-text-password");
     attributes.put("connector.password", "plain-text-connector-password");
+    attributes.put("sink.token", "plain-text-token");
     attributes.put("sink.ssl.key-store-pwd", "plain-text-key-store-password");
     attributes.put("sink.user", "root");
 
@@ -156,9 +157,11 @@ public class PipeSinkSubtaskManagerTest {
 
     Assert.assertFalse(displayString.contains("plain-text-password"));
     Assert.assertFalse(displayString.contains("plain-text-connector-password"));
+    Assert.assertFalse(displayString.contains("plain-text-token"));
     Assert.assertFalse(displayString.contains("plain-text-key-store-password"));
     Assert.assertFalse(displayString.contains("sink.password"));
     Assert.assertFalse(displayString.contains("connector.password"));
+    Assert.assertFalse(displayString.contains("sink.token"));
     Assert.assertFalse(displayString.contains("sink.ssl.key-store-pwd"));
     Assert.assertTrue(displayString.contains("sink.user=root"));
   }

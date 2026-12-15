@@ -17,13 +17,18 @@
  * under the License.
  */
 
-package org.apache.iotdb.db.exception;
+package org.apache.iotdb.commons.queryengine.plan.relational.function.tvf;
 
-import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
+/**
+ * Optional internal contract for {@code TableFunctionDataProcessor} implementations whose
+ * pass-through row index references never move below a monotonically non-decreasing lower bound.
+ * Allows {@code TableFunctionOperator} to evict expired slices from {@code PartitionCache} early.
+ */
+public interface PassThroughWatermarkProvider {
 
-public class StorageGroupNotReadyException extends StorageEngineException {
-
-  public StorageGroupNotReadyException(String storageGroup, int errorCode) {
-    super(String.format(DataNodeMiscMessages.STORAGE_GROUP_NOT_READY_FMT, storageGroup), errorCode);
-  }
+  /**
+   * Returns the minimum 0-based partition row index that this processor may still emit into {@code
+   * passThroughIndexBuilder} in subsequent {@code process} or {@code finish} calls.
+   */
+  long getMinRetainedPassThroughIndex();
 }

@@ -64,7 +64,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class SchemaQueryScanOperatorTest {
-  private static final String META_SCAN_OPERATOR_TEST_SG = "root.MetaScanOperatorTest";
+  private static final String META_SCAN_OPERATOR_TEST_DB = "root.MetaScanOperatorTest";
 
   @Test
   public void testDeviceSchemaScan() throws Exception {
@@ -83,12 +83,12 @@ public class SchemaQueryScanOperatorTest {
       OperatorContext operatorContext =
           driverContext.addOperatorContext(
               1, planNodeId, SchemaQueryScanOperator.class.getSimpleName());
-      PartialPath partialPath = new PartialPath(META_SCAN_OPERATOR_TEST_SG + ".device0");
+      PartialPath partialPath = new PartialPath(META_SCAN_OPERATOR_TEST_DB + ".device0");
       ISchemaRegion schemaRegion = Mockito.mock(ISchemaRegion.class);
-      Mockito.when(schemaRegion.getDatabaseFullPath()).thenReturn(META_SCAN_OPERATOR_TEST_SG);
+      Mockito.when(schemaRegion.getDatabaseFullPath()).thenReturn(META_SCAN_OPERATOR_TEST_DB);
       IDeviceSchemaInfo deviceSchemaInfo = Mockito.mock(IDeviceSchemaInfo.class);
       Mockito.when(deviceSchemaInfo.getFullPath())
-          .thenReturn(META_SCAN_OPERATOR_TEST_SG + ".device0");
+          .thenReturn(META_SCAN_OPERATOR_TEST_DB + ".device0");
       Mockito.when(deviceSchemaInfo.isAligned()).thenReturn(false);
       Mockito.when(deviceSchemaInfo.getTemplateId()).thenReturn(-1);
       Mockito.when(deviceSchemaInfo.getPartialPath()).thenReturn(partialPath);
@@ -121,11 +121,11 @@ public class SchemaQueryScanOperatorTest {
               case 0:
                 assertEquals(
                     tsBlock.getColumn(j).getBinary(i).toString(),
-                    META_SCAN_OPERATOR_TEST_SG + ".device0");
+                    META_SCAN_OPERATOR_TEST_DB + ".device0");
                 break;
               case 1:
                 assertEquals(
-                    tsBlock.getColumn(j).getBinary(i).toString(), META_SCAN_OPERATOR_TEST_SG);
+                    tsBlock.getColumn(j).getBinary(i).toString(), META_SCAN_OPERATOR_TEST_DB);
                 break;
               case 2:
                 assertEquals("false", tsBlock.getColumn(j).getBinary(i).toString());
@@ -185,13 +185,13 @@ public class SchemaQueryScanOperatorTest {
       OperatorContext operatorContext =
           driverContext.addOperatorContext(
               1, planNodeId, SchemaQueryScanOperator.class.getSimpleName());
-      PartialPath partialPath = new PartialPath(META_SCAN_OPERATOR_TEST_SG + ".device0.*");
+      PartialPath partialPath = new PartialPath(META_SCAN_OPERATOR_TEST_DB + ".device0.*");
 
       List<ITimeSeriesSchemaInfo> showTimeSeriesResults = new ArrayList<>();
       for (int i = 0; i < 10; i++) {
         ITimeSeriesSchemaInfo timeSeriesSchemaInfo = Mockito.mock(ITimeSeriesSchemaInfo.class);
         Mockito.when(timeSeriesSchemaInfo.getFullPath())
-            .thenReturn(META_SCAN_OPERATOR_TEST_SG + ".device0." + "s" + i);
+            .thenReturn(META_SCAN_OPERATOR_TEST_DB + ".device0." + "s" + i);
         Mockito.when(timeSeriesSchemaInfo.getAlias()).thenReturn(null);
         Mockito.when(timeSeriesSchemaInfo.getSchema())
             .thenReturn(
@@ -203,7 +203,7 @@ public class SchemaQueryScanOperatorTest {
       }
 
       ISchemaRegion schemaRegion = Mockito.mock(ISchemaRegion.class);
-      Mockito.when(schemaRegion.getDatabaseFullPath()).thenReturn(META_SCAN_OPERATOR_TEST_SG);
+      Mockito.when(schemaRegion.getDatabaseFullPath()).thenReturn(META_SCAN_OPERATOR_TEST_DB);
 
       operatorContext.setDriverContext(
           new SchemaDriverContext(fragmentInstanceContext, schemaRegion, 0));
@@ -237,13 +237,13 @@ public class SchemaQueryScanOperatorTest {
             String value = binary == null ? "null" : binary.toString();
             switch (j) {
               case 0:
-                Assert.assertTrue(value.startsWith(META_SCAN_OPERATOR_TEST_SG + ".device0"));
+                Assert.assertTrue(value.startsWith(META_SCAN_OPERATOR_TEST_DB + ".device0"));
                 break;
               case 1:
                 assertEquals("null", value);
                 break;
               case 2:
-                assertEquals(META_SCAN_OPERATOR_TEST_SG, value);
+                assertEquals(META_SCAN_OPERATOR_TEST_DB, value);
                 break;
               case 3:
                 assertEquals(TSDataType.INT32.toString(), value);

@@ -38,7 +38,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -228,9 +228,9 @@ public class PipeStaticMeta {
     pipeStaticMeta.pipeName = ReadWriteIOUtils.readString(inputStream);
     pipeStaticMeta.creationTime = ReadWriteIOUtils.readLong(inputStream);
 
-    pipeStaticMeta.sourceParameters = new PipeParameters(new HashMap<>());
-    pipeStaticMeta.processorParameters = new PipeParameters(new HashMap<>());
-    pipeStaticMeta.sinkParameters = new PipeParameters(new HashMap<>());
+    pipeStaticMeta.sourceParameters = new PipeParameters(new LinkedHashMap<>());
+    pipeStaticMeta.processorParameters = new PipeParameters(new LinkedHashMap<>());
+    pipeStaticMeta.sinkParameters = new PipeParameters(new LinkedHashMap<>());
 
     int size = ReadWriteIOUtils.readInt(inputStream);
     for (int i = 0; i < size; ++i) {
@@ -251,7 +251,7 @@ public class PipeStaticMeta {
       pipeStaticMeta.sinkParameters.getAttribute().put(key, value);
     }
 
-    pipeStaticMeta.normalizePluginParameters();
+    pipeStaticMeta.normalizePluginParametersForDeserialization();
     pipeStaticMeta.updateCompletionSupport();
     return pipeStaticMeta;
   }
@@ -262,9 +262,9 @@ public class PipeStaticMeta {
     pipeStaticMeta.pipeName = ReadWriteIOUtils.readString(byteBuffer);
     pipeStaticMeta.creationTime = ReadWriteIOUtils.readLong(byteBuffer);
 
-    pipeStaticMeta.sourceParameters = new PipeParameters(new HashMap<>());
-    pipeStaticMeta.processorParameters = new PipeParameters(new HashMap<>());
-    pipeStaticMeta.sinkParameters = new PipeParameters(new HashMap<>());
+    pipeStaticMeta.sourceParameters = new PipeParameters(new LinkedHashMap<>());
+    pipeStaticMeta.processorParameters = new PipeParameters(new LinkedHashMap<>());
+    pipeStaticMeta.sinkParameters = new PipeParameters(new LinkedHashMap<>());
 
     int size = ReadWriteIOUtils.readInt(byteBuffer);
     for (int i = 0; i < size; ++i) {
@@ -285,7 +285,7 @@ public class PipeStaticMeta {
       pipeStaticMeta.sinkParameters.getAttribute().put(key, value);
     }
 
-    pipeStaticMeta.normalizePluginParameters();
+    pipeStaticMeta.normalizePluginParametersForDeserialization();
     pipeStaticMeta.updateCompletionSupport();
     return pipeStaticMeta;
   }
@@ -294,6 +294,14 @@ public class PipeStaticMeta {
     sourceParameters = PipePluginAgent.normalizeSourceParameters(sourceParameters);
     processorParameters = PipePluginAgent.normalizeProcessorParameters(processorParameters);
     sinkParameters = PipePluginAgent.normalizeSinkParameters(sinkParameters);
+  }
+
+  private void normalizePluginParametersForDeserialization() {
+    sourceParameters =
+        PipePluginAgent.normalizeSourceParametersForDeserialization(sourceParameters);
+    processorParameters =
+        PipePluginAgent.normalizeProcessorParametersForDeserialization(processorParameters);
+    sinkParameters = PipePluginAgent.normalizeSinkParametersForDeserialization(sinkParameters);
   }
 
   @Override
