@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.consensus.ConsensusGroupId;
 import org.apache.iotdb.commons.consensus.index.ComparableConsensusRequest;
 import org.apache.iotdb.commons.consensus.index.impl.IoTProgressIndex;
+import org.apache.iotdb.commons.i18n.UtilMessages;
 import org.apache.iotdb.commons.service.metric.MetricService;
 import org.apache.iotdb.commons.service.metric.PerformanceOverviewMetrics;
 import org.apache.iotdb.commons.utils.CommonDateTimeUtils;
@@ -284,7 +285,12 @@ public class IoTConsensusServerImpl {
             String.format("%s: cannot mkdir for snapshot", thisNode.getGroupId()));
       }
       if (!stateMachine.takeSnapshot(snapshotDir)) {
-        throw new ConsensusGroupModifyPeerException("unknown error when taking snapshot");
+        throw new ConsensusGroupModifyPeerException(
+            String.format(
+                UtilMessages
+                    .EXCEPTION_FAILED_TO_TAKE_SNAPSHOT_FOR_CONSENSUS_GROUP_ARG_IN_ARG_CHECK_STATE_MACHINE_LOGS_FOR_THE_UNDERLYING_CAUSE_74663D2D,
+                thisNode.getGroupId(),
+                snapshotDir));
       }
       clearOldSnapshot();
     } catch (IOException e) {
@@ -1032,8 +1038,19 @@ public class IoTConsensusServerImpl {
                 "current waiting is interrupted. SyncIndex: {}. Exception: ",
                 request.getStartSyncIndex(),
                 e);
+            requestCache.remove(request);
+            queueSortCondition.signalAll();
             Thread.currentThread().interrupt();
-            break;
+            return new TSStatus()
+                .setSubStatus(
+                    Collections.nCopies(
+                        request.getInsertNodes().size(),
+                        RpcUtils.getStatus(
+                            TSStatusCode.INTERNAL_SERVER_ERROR,
+                            String.format(
+                                UtilMessages
+                                    .MESSAGE_SYNC_LOG_REQUEST_WITH_SYNC_INDEX_ARG_WAS_INTERRUPTED_WHILE_WAITING_81B4ABB2,
+                                request.getStartSyncIndex()))));
           }
         }
         long sortTime = System.nanoTime();

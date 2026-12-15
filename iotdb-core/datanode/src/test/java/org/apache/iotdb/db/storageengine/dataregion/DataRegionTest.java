@@ -29,6 +29,7 @@ import org.apache.iotdb.commons.exception.ShutdownException;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.utils.CommonDateTimeUtils;
+import org.apache.iotdb.commons.utils.FileUtils;
 import org.apache.iotdb.commons.utils.TimePartitionUtils;
 import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
@@ -65,9 +66,17 @@ import org.apache.iotdb.db.storageengine.dataregion.memtable.TsFileProcessor;
 import org.apache.iotdb.db.storageengine.dataregion.modification.Deletion;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
 import org.apache.iotdb.db.storageengine.dataregion.read.QueryDataSource;
+import org.apache.iotdb.db.storageengine.dataregion.snapshot.SnapshotLoader;
+import org.apache.iotdb.db.storageengine.dataregion.snapshot.SnapshotTaker;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResourceStatus;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.generator.TsFileNameGenerator;
+import org.apache.iotdb.db.storageengine.dataregion.wal.node.WALNode;
+import org.apache.iotdb.db.storageengine.dataregion.wal.recover.WALNodeRecoverTask;
+import org.apache.iotdb.db.storageengine.dataregion.wal.recover.WALRecoverManager;
+import org.apache.iotdb.db.storageengine.dataregion.wal.recover.file.UnsealedTsFileRecoverPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALMode;
+import org.apache.iotdb.db.storageengine.dataregion.wal.utils.listener.WALRecoverListener;
 import org.apache.iotdb.db.storageengine.load.metrics.LoadTsFileCostMetricsSet;
 import org.apache.iotdb.db.storageengine.rescon.memory.MemTableManager;
 import org.apache.iotdb.db.storageengine.rescon.memory.SystemInfo;
@@ -95,6 +104,9 @@ import org.apache.tsfile.write.record.TSRecord;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.record.datapoint.DataPoint;
 import org.apache.tsfile.write.schema.MeasurementSchema;
+import org.apache.tsfile.write.writer.RestorableTsFileIOWriter;
+import org.apache.tsfile.write.writer.TsFileIOWriter;
+import org.apache.tsfile.write.writer.TsFileOutput;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -202,6 +214,36 @@ public class DataRegionTest {
             false);
     insertRowNode.setMeasurementSchemas(measurementSchemas);
     return insertRowNode;
+  }
+
+  @Test
+  public void testSnapshotAfterDeletingUnflushedData() throws Exception {
+    dataRegion.setAllowCompaction(false);
+    TSRecord record = new TSRecord(1, deviceId);
+    record.addTuple(DataPoint.getDataPoint(TSDataType.INT32, measurementId, "10"));
+    dataRegion.insert(buildInsertRowNodeByTSRecord(record));
+    TsFileResource resource = dataRegion.getTsFileManager().getTsFileList(true).get(0);
+    Assert.assertFalse(resource.isClosed());
+    dataRegion.deleteByDevice(
+        new PartialPath(deviceId, measurementId), Long.MIN_VALUE, Long.MAX_VALUE, -1);
+
+    File snapshotDir = new File(TestConstant.OUTPUT_DATA_DIR, "snapshot-deleted-unflushed");
+    try {
+      Assert.assertTrue(
+          new SnapshotTaker(dataRegion).takeFullSnapshot(snapshotDir.getAbsolutePath(), true));
+      Assert.assertTrue(resource.isDeleted());
+      Assert.assertFalse(resource.tsFileExists());
+      Assert.assertTrue(resource.tryWriteLock());
+      resource.writeUnlock();
+      DataRegion loaded =
+          new SnapshotLoader(snapshotDir.getAbsolutePath(), storageGroup, "0")
+              .loadSnapshotForStateMachine();
+      Assert.assertNotNull(loaded);
+      Assert.assertTrue(loaded.getTsFileManager().getTsFileList(true).isEmpty());
+      Assert.assertTrue(loaded.getTsFileManager().getTsFileList(false).isEmpty());
+    } finally {
+      FileUtils.recursivelyDeleteFolder(snapshotDir.getAbsolutePath());
+    }
   }
 
   @Test
@@ -528,6 +570,70 @@ public class DataRegionTest {
     final Field field = SystemInfo.class.getDeclaredField(name);
     field.setAccessible(true);
     field.set(SystemInfo.getInstance(), value);
+  }
+
+  // A force failure must retain the unsealed file path so restart can replay its active WAL.
+  @Test
+  public void testTsFileForceFailurePreservesFileForWalRecovery() throws Exception {
+    WALMode originalWalMode = config.getWalMode();
+    config.setWalMode(WALMode.SYNC);
+    try {
+      TSRecord record = new TSRecord(1, deviceId);
+      record.addTuple(DataPoint.getDataPoint(TSDataType.INT32, measurementId, "1"));
+      dataRegion.insert(buildInsertRowNodeByTSRecord(record));
+      TsFileProcessor processor = dataRegion.getWorkSequenceTsFileProcessors().iterator().next();
+      TsFileResource resource = processor.getTsFileResource();
+      File tsFile = resource.getTsFile();
+
+      Field processorWriterField = TsFileProcessor.class.getDeclaredField("writer");
+      processorWriterField.setAccessible(true);
+      RestorableTsFileIOWriter processorWriter =
+          (RestorableTsFileIOWriter) processorWriterField.get(processor);
+      TsFileOutput failingOutput = Mockito.spy(processorWriter.getTsFileOutput());
+      Mockito.doThrow(new IOException("injected TsFile force failure")).when(failingOutput).force();
+      Field outputField = TsFileIOWriter.class.getDeclaredField("out");
+      outputField.setAccessible(true);
+      outputField.set(processorWriter, failingOutput);
+
+      dataRegion.asyncCloseOneTsFileProcessor(true, processor).get(30, TimeUnit.SECONDS);
+
+      Assert.assertTrue(processor.shouldKeepTsFileForWalRecovery());
+      Assert.assertTrue(tsFile.exists());
+      Assert.assertFalse(resource.resourceFileExists());
+      Assert.assertFalse(new File(tsFile.getAbsolutePath() + ".broken").exists());
+      Assert.assertTrue(dataRegion.getTsFileManager().getTsFileList(true).isEmpty());
+
+      Field walNodeField = TsFileProcessor.class.getDeclaredField("walNode");
+      walNodeField.setAccessible(true);
+      WALNode walNode = (WALNode) walNodeField.get(processor);
+      walNode.rollWALFile();
+
+      UnsealedTsFileRecoverPerformer recoverPerformer =
+          new UnsealedTsFileRecoverPerformer(new TsFileResource(tsFile), true, ignored -> {});
+      WALRecoverManager.getInstance().clear();
+      WALRecoverListener recoverListener =
+          WALRecoverManager.getInstance().addRecoverPerformer(recoverPerformer);
+      Assert.assertNotNull(recoverListener);
+      CountDownLatch recoveryLatch = new CountDownLatch(1);
+      new WALNodeRecoverTask(walNode.getLogDirectory(), recoveryLatch).run();
+      Assert.assertEquals(0, recoveryLatch.getCount());
+      Assert.assertEquals(WALRecoverListener.Status.SUCCESS, recoverListener.waitForResult());
+
+      try (TsFileSequenceReader reader = new TsFileSequenceReader(tsFile.getAbsolutePath());
+          TsFileReader readTsFile = new TsFileReader(reader)) {
+        QueryDataSet queryDataSet =
+            readTsFile.query(
+                QueryExpression.create(
+                    Collections.singletonList(new Path(deviceId, measurementId, false)), null));
+        Assert.assertTrue(queryDataSet.hasNext());
+        RowRecord rowRecord = queryDataSet.next();
+        Assert.assertEquals(1, rowRecord.getTimestamp());
+        Assert.assertEquals(1, rowRecord.getFields().get(0).getIntV());
+        Assert.assertFalse(queryDataSet.hasNext());
+      }
+    } finally {
+      config.setWalMode(originalWalMode);
+    }
   }
 
   @Test
@@ -2334,6 +2440,45 @@ public class DataRegionTest {
       synchronized (closeStorageGroupCondition) {
         closeStorageGroupCondition.notifyAll();
       }
+      if (syncCloseTask != null) {
+        syncCloseTask.get(10, TimeUnit.SECONDS);
+      }
+    }
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  public void testSyncCloseWaitsForAlreadyClosingProcessor() throws Exception {
+    TsFileProcessor processor = Mockito.mock(TsFileProcessor.class);
+    Future<?> closeFuture = Mockito.mock(Future.class);
+    CountDownLatch waitStarted = new CountDownLatch(1);
+    CountDownLatch allowClose = new CountDownLatch(1);
+    Mockito.doReturn(closeFuture).when(processor).getCloseFuture();
+    Mockito.when(closeFuture.get())
+        .thenAnswer(
+            invocation -> {
+              waitStarted.countDown();
+              Assert.assertTrue(allowClose.await(10, TimeUnit.SECONDS));
+              return null;
+            });
+
+    Field closingProcessorsField =
+        DataRegion.class.getDeclaredField("closingSequenceTsFileProcessor");
+    closingProcessorsField.setAccessible(true);
+    Set<TsFileProcessor> closingProcessors =
+        (Set<TsFileProcessor>) closingProcessorsField.get(dataRegion);
+    closingProcessors.add(processor);
+
+    CompletableFuture<Void> syncCloseTask = null;
+    try {
+      syncCloseTask = CompletableFuture.runAsync(dataRegion::syncCloseAllWorkingTsFileProcessors);
+      Assert.assertTrue(waitStarted.await(10, TimeUnit.SECONDS));
+      Assert.assertFalse(syncCloseTask.isDone());
+      allowClose.countDown();
+      syncCloseTask.get(10, TimeUnit.SECONDS);
+    } finally {
+      allowClose.countDown();
+      closingProcessors.remove(processor);
       if (syncCloseTask != null) {
         syncCloseTask.get(10, TimeUnit.SECONDS);
       }
