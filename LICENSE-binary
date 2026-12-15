@@ -295,7 +295,6 @@ com.github.luben:zstd-jni:1.5.6-3
 MIT License
 ------------
 io.github.classgraph:classgraph:4.8.184
-org.java-websocket:Java-WebSocket:1.5.4
 org.slf4j:slf4j-api:2.0.20
 
 
