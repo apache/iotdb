@@ -412,6 +412,7 @@ public class TableDeviceSchemaFetcher {
       if (!tryGetTableDeviceInCache(
           entries,
           database,
+          table.hasAttributeColumns(),
           id,
           context.getTupleResidualFilter(),
           attributes,
@@ -584,6 +585,7 @@ public class TableDeviceSchemaFetcher {
         ? tryGetTableDeviceInCache(
             Objects.nonNull(deviceEntryMap) ? deviceEntryMap.get(database) : null,
             database,
+            tableInstance.hasAttributeColumns(),
             convertTagValuesToDeviceID(tableInstance.getTableName(), tagValues),
             check,
             attributeColumns,
@@ -597,6 +599,7 @@ public class TableDeviceSchemaFetcher {
   private boolean tryGetTableDeviceInCache(
       final List<DeviceEntry> deviceEntryList,
       final String database,
+      final boolean tableHasAttributeColumns,
       final IDeviceID deviceID,
       final Predicate<AlignedDeviceEntry> check,
       final List<String> attributeColumns,
@@ -605,7 +608,8 @@ public class TableDeviceSchemaFetcher {
       final DeviceEntryFetchContext fetchContext) {
     final MPPQueryContext queryContext = fetchContext.getQueryContext();
     final AbstractDeviceEntryMaterializer materializer = fetchContext.getMaterializer();
-    final Map<String, Binary> attributeMap = cache.getDeviceAttribute(database, deviceID);
+    final Map<String, Binary> attributeMap =
+        cache.getDeviceAttribute(database, deviceID, tableHasAttributeColumns);
 
     // 1. AttributeMap == null means cache miss
     // 2. DeviceEntryList == null means that this is update statement, shall not get from cache and
