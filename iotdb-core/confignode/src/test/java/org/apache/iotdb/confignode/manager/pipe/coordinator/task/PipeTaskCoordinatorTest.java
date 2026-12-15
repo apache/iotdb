@@ -58,6 +58,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -180,6 +181,93 @@ public class PipeTaskCoordinatorTest {
   }
 
   @Test
+  public void testAsyncCleanupFollowsCreateBeforeMetadataIsVisible() {
+    final ProcedureManager manager = mock(ProcedureManager.class);
+    when(configManager.getProcedureManager()).thenReturn(manager);
+    final TSStatus success = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+    when(manager.dropPipeAsync("queued", isTableModel)).thenReturn(success);
+    final TDropPipeReq request =
+        new TDropPipeReq("queued").setIfExistsCondition(true).setIsTableModel(isTableModel);
+    Assert.assertEquals(success.getCode(), coordinator.dropPipe(request).getCode());
+    verifyNoMoreInteractions(manager);
+    Assert.assertSame(success, coordinator.dropPipe(request.setAsyncCleanup(true)));
+    verify(manager).dropPipeAsync("queued", isTableModel);
+  }
+
+  @Test
+  public void testDoubleLivingFirstCreateTimeoutBeforeSubmissionStops() {
+    final ProcedureManager manager = mock(ProcedureManager.class);
+    when(configManager.getProcedureManager()).thenReturn(manager);
+    final TSStatus timeout = new TSStatus(TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode());
+    when(manager.createPipeWithSubmissionResult(any(TCreatePipeReq.class), anyLong()))
+        .thenReturn(new ProcedureManager.PipeOperationSubmissionResult(timeout, false));
+    Assert.assertSame(timeout, coordinator.createPipe(doubleLivingRequest()));
+    verify(manager).createPipeWithSubmissionResult(any(TCreatePipeReq.class), anyLong());
+    verifyNoMoreInteractions(manager);
+  }
+
+  @Test
+  public void testDoubleLivingQueuedFirstCreateCleansUpIfSecondMissesDeadline() {
+    final ProcedureManager manager = mock(ProcedureManager.class);
+    when(configManager.getProcedureManager()).thenReturn(manager);
+    final TSStatus timeout = new TSStatus(TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode());
+    final TSStatus notSubmitted =
+        timeout
+            .deepCopy()
+            .setResponseData(new byte[] {PipeRPCMessageConstant.PIPE_OPERATION_NOT_SUBMITTED});
+    when(manager.createPipeWithSubmissionResult(any(TCreatePipeReq.class), anyLong()))
+        .thenReturn(
+            new ProcedureManager.PipeOperationSubmissionResult(timeout, true),
+            new ProcedureManager.PipeOperationSubmissionResult(notSubmitted, false));
+    Assert.assertSame(notSubmitted, coordinator.createPipe(doubleLivingRequest()));
+    verifySharedCreateDeadline(manager);
+    verify(manager).dropPipeAsync("dual", isTableModel);
+    verifyNoMoreInteractions(manager);
+  }
+
+  @Test
+  public void testDoubleLivingQueuedFirstCreateKeepsTimeoutWhenSecondSucceeds() {
+    final ProcedureManager manager = mock(ProcedureManager.class);
+    when(configManager.getProcedureManager()).thenReturn(manager);
+    final TSStatus timeout = new TSStatus(TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode());
+    final TSStatus success = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+    when(manager.createPipeWithSubmissionResult(any(TCreatePipeReq.class), anyLong()))
+        .thenReturn(
+            new ProcedureManager.PipeOperationSubmissionResult(timeout, true),
+            new ProcedureManager.PipeOperationSubmissionResult(success, true));
+    Assert.assertSame(timeout, coordinator.createPipe(doubleLivingRequest()));
+    verifySharedCreateDeadline(manager);
+    verifyNoMoreInteractions(manager);
+  }
+
+  private long verifySharedCreateDeadline(ProcedureManager manager) {
+    final ArgumentCaptor<Long> deadlines = ArgumentCaptor.forClass(Long.class);
+    final ArgumentCaptor<TCreatePipeReq> requests = ArgumentCaptor.forClass(TCreatePipeReq.class);
+    verify(manager, times(2))
+        .createPipeWithSubmissionResult(requests.capture(), deadlines.capture());
+    Assert.assertEquals(deadlines.getAllValues().get(0), deadlines.getAllValues().get(1));
+    Assert.assertEquals(
+        isTableModel
+            ? SystemConstant.SQL_DIALECT_TABLE_VALUE
+            : SystemConstant.SQL_DIALECT_TREE_VALUE,
+        requests
+            .getAllValues()
+            .get(0)
+            .getExtractorAttributes()
+            .get(SystemConstant.SQL_DIALECT_KEY));
+    Assert.assertEquals(
+        isTableModel
+            ? SystemConstant.SQL_DIALECT_TREE_VALUE
+            : SystemConstant.SQL_DIALECT_TABLE_VALUE,
+        requests
+            .getAllValues()
+            .get(1)
+            .getExtractorAttributes()
+            .get(SystemConstant.SQL_DIALECT_KEY));
+    return deadlines.getValue();
+  }
+
+  @Test
   public void testDoubleLivingCleanupSharesCreateDeadline() {
     assertDoubleLivingCleanup(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()), false);
   }
@@ -202,20 +290,16 @@ public class PipeTaskCoordinatorTest {
     when(configManager.getProcedureManager()).thenReturn(manager);
     final TSStatus success = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
     final TSStatus failure = new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode());
-    when(manager.createPipe(any(TCreatePipeReq.class), anyLong())).thenReturn(success);
     when(manager.createPipeWithSubmissionResult(any(TCreatePipeReq.class), anyLong()))
-        .thenReturn(new ProcedureManager.PipeOperationSubmissionResult(failure, true));
+        .thenReturn(
+            new ProcedureManager.PipeOperationSubmissionResult(success, true),
+            new ProcedureManager.PipeOperationSubmissionResult(failure, true));
     when(manager.dropPipe(anyString(), anyBoolean(), anyLong())).thenReturn(cleanupStatus);
     when(manager.dropPipeAsync("dual", isTableModel)).thenReturn(success);
 
     Assert.assertSame(failure, coordinator.createPipe(doubleLivingRequest()));
-    final ArgumentCaptor<Long> firstDeadline = ArgumentCaptor.forClass(Long.class);
-    final ArgumentCaptor<Long> secondDeadline = ArgumentCaptor.forClass(Long.class);
-    verify(manager).createPipe(any(TCreatePipeReq.class), firstDeadline.capture());
-    verify(manager)
-        .createPipeWithSubmissionResult(any(TCreatePipeReq.class), secondDeadline.capture());
-    Assert.assertEquals(firstDeadline.getValue(), secondDeadline.getValue());
-    verify(manager).dropPipe("dual", isTableModel, secondDeadline.getValue());
+    final long deadline = verifySharedCreateDeadline(manager);
+    verify(manager).dropPipe("dual", isTableModel, deadline);
     if (expectAsync) {
       verify(manager).dropPipeAsync("dual", isTableModel);
     } else {
@@ -229,9 +313,10 @@ public class PipeTaskCoordinatorTest {
     when(configManager.getProcedureManager()).thenReturn(manager);
     final TSStatus success = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
     final TSStatus timeout = new TSStatus(TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode());
-    when(manager.createPipe(any(TCreatePipeReq.class), anyLong())).thenReturn(success);
     when(manager.createPipeWithSubmissionResult(any(TCreatePipeReq.class), anyLong()))
-        .thenReturn(new ProcedureManager.PipeOperationSubmissionResult(timeout, false));
+        .thenReturn(
+            new ProcedureManager.PipeOperationSubmissionResult(success, true),
+            new ProcedureManager.PipeOperationSubmissionResult(timeout, false));
 
     Assert.assertSame(timeout, coordinator.createPipe(doubleLivingRequest()));
     verify(manager).dropPipeAsync("dual", isTableModel);
@@ -244,9 +329,10 @@ public class PipeTaskCoordinatorTest {
     when(configManager.getProcedureManager()).thenReturn(manager);
     final TSStatus success = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
     final TSStatus timeout = new TSStatus(TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode());
-    when(manager.createPipe(any(TCreatePipeReq.class), anyLong())).thenReturn(success);
     when(manager.createPipeWithSubmissionResult(any(TCreatePipeReq.class), anyLong()))
-        .thenReturn(new ProcedureManager.PipeOperationSubmissionResult(timeout, true));
+        .thenReturn(
+            new ProcedureManager.PipeOperationSubmissionResult(success, true),
+            new ProcedureManager.PipeOperationSubmissionResult(timeout, true));
 
     Assert.assertSame(timeout, coordinator.createPipe(doubleLivingRequest()));
     verify(manager, never()).dropPipeAsync(anyString(), anyBoolean());

@@ -39,6 +39,7 @@ import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.thrift.TException;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.util.HashMap;
 import java.util.List;
@@ -53,10 +54,66 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class ClusterConfigTaskExecutorTest {
+
+  @Test
+  public void testFullSyncQueuedRealtimeStillSubmitsHistoryAndPreservesTimeout() throws Exception {
+    final TSStatus timeout =
+        new TSStatus(TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode()).setMessage("queued");
+    for (final TSStatus history :
+        List.of(
+            new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()),
+            new TSStatus(TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode()))) {
+      final ConfigNodeClient client = mock(ConfigNodeClient.class);
+      when(client.createPipe(any(TCreatePipeReq.class))).thenReturn(timeout, history);
+      assertSame(
+          history.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode() ? timeout : history,
+          createFullSync(client, false, false, false));
+      final ArgumentCaptor<TCreatePipeReq> requests = ArgumentCaptor.forClass(TCreatePipeReq.class);
+      verify(client, times(2)).createPipe(requests.capture());
+      assertEquals("p_realtime", requests.getAllValues().get(0).getPipeName());
+      assertEquals("p_history", requests.getAllValues().get(1).getPipeName());
+      verify(client, never()).dropPipeExtended(any(TDropPipeReq.class));
+    }
+  }
+
+  @Test
+  public void testFullSyncUnsubmittedRealtimeSkipsHistory() throws Exception {
+    for (final TSStatus failure :
+        List.of(
+            new TSStatus(TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode())
+                .setResponseData(new byte[] {PipeRPCMessageConstant.PIPE_OPERATION_NOT_SUBMITTED}),
+            new TSStatus(TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode()))) {
+      final ConfigNodeClient client = mock(ConfigNodeClient.class);
+      when(client.createPipe(any(TCreatePipeReq.class))).thenReturn(failure);
+      assertSame(failure, createFullSync(client, false, false, false));
+      verify(client).createPipe(any(TCreatePipeReq.class));
+      verify(client, never()).dropPipeExtended(any(TDropPipeReq.class));
+    }
+  }
+
+  @Test
+  public void testFullSyncRejectedHistoryCleansUpOnlyNewQueuedRealtimeModel() throws Exception {
+    final ConfigNodeClient client = mock(ConfigNodeClient.class);
+    final TSStatus rejected = new TSStatus(TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode());
+    when(client.createPipe(any(TCreatePipeReq.class)))
+        .thenReturn(new TSStatus(TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode()), rejected);
+    when(client.dropPipeExtended(any(TDropPipeReq.class)))
+        .thenReturn(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()));
+    assertSame(rejected, createFullSync(client, true, true, true));
+    final ArgumentCaptor<TDropPipeReq> cleanup = ArgumentCaptor.forClass(TDropPipeReq.class);
+    verify(client).dropPipeExtended(cleanup.capture());
+    assertEquals(
+        new TDropPipeReq("p_realtime")
+            .setIfExistsCondition(true)
+            .setIsTableModel(true)
+            .setAsyncCleanup(true),
+        cleanup.getValue());
+  }
 
   @Test
   public void testFullSyncHistoryTimeoutBeforeSubmissionCleansUpNewRealtimePipe() throws Exception {
@@ -129,6 +186,14 @@ public class ClusterConfigTaskExecutorTest {
       boolean doubleLiving,
       boolean existingTree)
       throws Exception {
+    when(client.createPipe(any(TCreatePipeReq.class)))
+        .thenReturn(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()), failure);
+    assertSame(failure, createFullSync(client, table, doubleLiving, existingTree));
+  }
+
+  private static TSStatus createFullSync(
+      ConfigNodeClient client, boolean table, boolean doubleLiving, boolean existingTree)
+      throws Exception {
     final TSStatus success = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
     when(client.showPipe(any(TShowPipeReq.class)))
         .thenAnswer(
@@ -140,7 +205,6 @@ public class ClusterConfigTaskExecutorTest {
               }
               return response;
             });
-    when(client.createPipe(any(TCreatePipeReq.class))).thenReturn(success, failure);
     final CreatePipeStatement statement = mock(CreatePipeStatement.class);
     when(statement.getPipeName()).thenReturn("p");
     final Map<String, String> source = new HashMap<>();
@@ -153,14 +217,9 @@ public class ClusterConfigTaskExecutorTest {
         CommonDescriptor.getInstance().getConfig().getPipeAutoSplitFullEnabled();
     try {
       CommonDescriptor.getInstance().getConfig().setPipeAutoSplitFullEnabled(true);
-      assertSame(
-          failure,
-          ClusterConfigTaskExecutor.getInstance()
-              .createPipeInternal(
-                  client,
-                  statement,
-                  new PipeParameters(source),
-                  new PipeParameters(new HashMap<>())));
+      return ClusterConfigTaskExecutor.getInstance()
+          .createPipeInternal(
+              client, statement, new PipeParameters(source), new PipeParameters(new HashMap<>()));
     } finally {
       CommonDescriptor.getInstance().getConfig().setPipeAutoSplitFullEnabled(original);
     }

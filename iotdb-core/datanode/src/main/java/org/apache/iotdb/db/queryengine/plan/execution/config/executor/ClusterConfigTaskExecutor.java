@@ -2658,13 +2658,11 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
               .setConnectorAttributes(createPipeStatement.getSinkAttributes());
 
       final TSStatus realtimeTsStatus = configNodeClient.createPipe(realtimeReq);
-      // If creation fails, immediately return with exception
-      // If the procedure is still running, it's probably stuck on DataNode
-      // The pipe creation can ignore this situation and succeed, thus we do not need to skip in
-      // this case
+      // A queued realtime CREATE still needs its history counterpart.
+      final boolean realtimePending = isPendingPipeCreate(realtimeTsStatus);
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != realtimeTsStatus.getCode()
-          && TSStatusCode.OVERLAP_WITH_EXISTING_TASK.getStatusCode()
-              != realtimeTsStatus.getCode()) {
+          && TSStatusCode.OVERLAP_WITH_EXISTING_TASK.getStatusCode() != realtimeTsStatus.getCode()
+          && !realtimePending) {
         return realtimeTsStatus;
       }
 
@@ -2695,31 +2693,32 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
               .setConnectorAttributes(historySinkAttributes);
 
       final TSStatus historyTsStatus = configNodeClient.createPipe(historyReq);
-      // If creation fails, immediately return with exception
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != historyTsStatus.getCode()) {
-        final boolean timedOut =
-            historyTsStatus.getCode() == TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode();
-        // A queued or running history create may still succeed. Only a confirmed pre-submission
-        // timeout permits cleanup without waiting for another procedure to finish.
-        if (TSStatusCode.SUCCESS_STATUS.getStatusCode() == realtimeTsStatus.getCode()
-            && (!timedOut
-                || Arrays.equals(
-                    historyTsStatus.getResponseData(),
-                    new byte[] {PipeRPCMessageConstant.PIPE_OPERATION_NOT_SUBMITTED}))) {
+        if ((realtimePending
+                || TSStatusCode.SUCCESS_STATUS.getStatusCode() == realtimeTsStatus.getCode())
+            && !isPendingPipeCreate(historyTsStatus)) {
+          final boolean asyncCleanup =
+              realtimePending
+                  || historyTsStatus.getCode()
+                      == TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode()
+                  || historyTsStatus.getCode() == TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode();
           dropPipeIfCreated(
               configNodeClient,
               realtimePipeName,
               false,
               !realtimeTreePipeExistedBeforeCreation,
-              timedOut);
+              asyncCleanup);
           dropPipeIfCreated(
               configNodeClient,
               realtimePipeName,
               true,
               !realtimeTablePipeExistedBeforeCreation,
-              timedOut);
+              asyncCleanup);
         }
         return historyTsStatus;
+      }
+      if (realtimePending) {
+        return realtimeTsStatus;
       }
 
       // 3. Set success status only if both pipelines are created successfully
@@ -2743,6 +2742,13 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
             .setProcessorAttributes(createPipeStatement.getProcessorAttributes())
             .setConnectorAttributes(createPipeStatement.getSinkAttributes());
     return configNodeClient.createPipe(req);
+  }
+
+  private static boolean isPendingPipeCreate(final TSStatus status) {
+    return status.getCode() == TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode()
+        && !Arrays.equals(
+            status.getResponseData(),
+            new byte[] {PipeRPCMessageConstant.PIPE_OPERATION_NOT_SUBMITTED});
   }
 
   private static final class SourceParameterEntry {
