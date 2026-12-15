@@ -36,7 +36,9 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Instant;
 
+import static org.apache.iotdb.db.it.utils.TestUtils.tableAssertTestFail;
 import static org.junit.Assert.fail;
 
 @RunWith(IoTDBTestRunner.class)
@@ -125,6 +127,43 @@ public class IoTDBDatetimeFormatTableIT {
       e.printStackTrace();
       fail();
     }
+  }
+
+  @Test
+  public void testDatetimeLiteralsAndCastInDstZone() throws SQLException {
+    try (Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+        Statement statement = connection.createStatement()) {
+      connection.setClientInfo("time_zone", "America/New_York");
+      statement.execute("USE " + DATABASE_NAME);
+      statement.execute("CREATE TABLE dst (local_time STRING FIELD)");
+      try {
+        statement.execute(
+            "INSERT INTO dst(time, local_time) VALUES"
+                + " (2026-01-01T12:00:00, '2026-01-01T12:00:00'),"
+                + " (2026-07-01T12:00:00, '2026-07-01T12:00:00')");
+        try (ResultSet rows =
+            statement.executeQuery(
+                "SELECT time, CAST(local_time AS TIMESTAMP) FROM dst ORDER BY time")) {
+          for (String instant : new String[] {"2026-01-01T17:00:00Z", "2026-07-01T16:00:00Z"}) {
+            Assert.assertTrue(rows.next());
+            long expected = Instant.parse(instant).toEpochMilli();
+            Assert.assertEquals(expected, rows.getLong(1));
+            Assert.assertEquals(expected, rows.getLong(2));
+          }
+          Assert.assertFalse(rows.next());
+        }
+      } finally {
+        statement.execute("DROP TABLE IF EXISTS dst");
+      }
+    }
+  }
+
+  @Test
+  public void testCastRejectsTrailingTextAfterOffset() {
+    tableAssertTestFail(
+        "SELECT CAST('2026-12-04T03:33:17.083Zjunk' AS TIMESTAMP)",
+        "Cannot cast 2026-12-04T03:33:17.083Zjunk to TIMESTAMP type",
+        DATABASE_NAME);
   }
 
   @Test

@@ -214,11 +214,8 @@ public class IoTDBLoadTsFileIT {
 
   private void deleteDatabaseIfExists(final Statement statement, final String database)
       throws SQLException {
-    try (final ResultSet resultSet = statement.executeQuery("show databases " + database)) {
-      if (resultSet.next()) {
-        statement.execute("delete database " + database);
-      }
-    }
+    TestUtils.deleteDatabaseWithRetry(statement, database);
+    TestUtils.waitForDatabasesAbsent(statement, Collections.singletonList(database));
   }
 
   private boolean deleteDir() {
@@ -331,7 +328,9 @@ public class IoTDBLoadTsFileIT {
                             + "'auto-create-schema'='false','tablet-conversion-threshold'='-1',"
                             + "'on-success'='delete')"));
         Assert.assertEquals(TSStatusCode.LOAD_FILE_ERROR.getStatusCode(), failure.getErrorCode());
-        Assert.assertTrue(failure.getMessage(), failure.getMessage().contains(source.getName()));
+        final String diagnostic = failure.getMessage();
+        Assert.assertTrue(diagnostic, diagnostic.contains(source.getName()));
+        Assert.assertTrue(diagnostic, diagnostic.contains("does not exist"));
         final String fallbackMessage =
             String.format(
                 StorageEngineMessages
@@ -364,7 +363,7 @@ public class IoTDBLoadTsFileIT {
               Files.readAllBytes(entry.getKey().toPath()));
         }
       } finally {
-        statement.execute("delete database " + database);
+        deleteDatabaseIfExists(statement, database);
       }
     }
   }
@@ -431,10 +430,10 @@ public class IoTDBLoadTsFileIT {
       try (final ResultSet resultSet =
           statement.executeQuery("select count(*) from root.sg.** group by level=1,2")) {
         if (resultSet.next()) {
-          long sg1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
-          Assert.assertEquals(writtenPoint1, sg1Count);
-          long sg2Count = resultSet.getLong("count(root.sg.test_1.*.*)");
-          Assert.assertEquals(writtenPoint2, sg2Count);
+          long database1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
+          Assert.assertEquals(writtenPoint1, database1Count);
+          long database2Count = resultSet.getLong("count(root.sg.test_1.*.*)");
+          Assert.assertEquals(writtenPoint2, database2Count);
         } else {
           Assert.fail("This ResultSet is empty.");
         }
@@ -534,10 +533,10 @@ public class IoTDBLoadTsFileIT {
       try (final ResultSet resultSet =
           statement.executeQuery("select count(*) from root.sg.** group by level=1,2")) {
         if (resultSet.next()) {
-          long sg1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
-          Assert.assertEquals(writtenPoint1, sg1Count);
-          long sg2Count = resultSet.getLong("count(root.sg.test_1.*.*)");
-          Assert.assertEquals(writtenPoint2, sg2Count);
+          long database1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
+          Assert.assertEquals(writtenPoint1, database1Count);
+          long database2Count = resultSet.getLong("count(root.sg.test_1.*.*)");
+          Assert.assertEquals(writtenPoint2, database2Count);
         } else {
           Assert.fail("This ResultSet is empty.");
         }
@@ -624,10 +623,10 @@ public class IoTDBLoadTsFileIT {
       try (final ResultSet resultSet =
           statement.executeQuery("select count(*) from root.sg.** group by level=1,2")) {
         if (resultSet.next()) {
-          long sg1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
-          Assert.assertEquals(writtenPoint1, sg1Count);
-          long sg2Count = resultSet.getLong("count(root.sg.test_1.*.*)");
-          Assert.assertEquals(writtenPoint2, sg2Count);
+          long database1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
+          Assert.assertEquals(writtenPoint1, database1Count);
+          long database2Count = resultSet.getLong("count(root.sg.test_1.*.*)");
+          Assert.assertEquals(writtenPoint2, database2Count);
         } else {
           Assert.fail("This ResultSet is empty.");
         }
@@ -851,8 +850,8 @@ public class IoTDBLoadTsFileIT {
       try (final ResultSet resultSet =
           statement.executeQuery("select count(*) from root.sg.** group by level=1,2")) {
         if (resultSet.next()) {
-          final long sg1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
-          Assert.assertEquals(writtenPoint1, sg1Count);
+          final long database1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
+          Assert.assertEquals(writtenPoint1, database1Count);
         } else {
           Assert.fail("This ResultSet is empty.");
         }
@@ -941,10 +940,10 @@ public class IoTDBLoadTsFileIT {
       try (final ResultSet resultSet =
           statement.executeQuery("select count(*) from root.sg.** group by level=1,2")) {
         if (resultSet.next()) {
-          final long sg1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
-          Assert.assertEquals(writtenPoint1, sg1Count);
-          final long sg2Count = resultSet.getLong("count(root.sg.test_1.*.*)");
-          Assert.assertEquals(writtenPoint2, sg2Count);
+          final long database1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
+          Assert.assertEquals(writtenPoint1, database1Count);
+          final long database2Count = resultSet.getLong("count(root.sg.test_1.*.*)");
+          Assert.assertEquals(writtenPoint2, database2Count);
         } else {
           Assert.fail("This ResultSet is empty.");
         }
@@ -1109,8 +1108,8 @@ public class IoTDBLoadTsFileIT {
       try (final ResultSet resultSet =
           statement.executeQuery("select count(*) from root.sg.** group by level=1,2")) {
         if (resultSet.next()) {
-          final long sg1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
-          Assert.assertEquals(writtenPoint1, sg1Count);
+          final long database1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
+          Assert.assertEquals(writtenPoint1, database1Count);
         } else {
           Assert.fail("This ResultSet is empty.");
         }
@@ -1129,10 +1128,10 @@ public class IoTDBLoadTsFileIT {
       try (final ResultSet resultSet =
           statement.executeQuery("select count(*) from root.sg.** group by level=1,2")) {
         if (resultSet.next()) {
-          long sg1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
-          Assert.assertEquals(writtenPoint1, sg1Count);
-          long sg2Count = resultSet.getLong("count(root.sg.test_1.*.*)");
-          Assert.assertEquals(writtenPoint2, sg2Count);
+          long database1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
+          Assert.assertEquals(writtenPoint1, database1Count);
+          long database2Count = resultSet.getLong("count(root.sg.test_1.*.*)");
+          Assert.assertEquals(writtenPoint2, database2Count);
         } else {
           Assert.fail("This ResultSet is empty.");
         }
@@ -1198,10 +1197,10 @@ public class IoTDBLoadTsFileIT {
       try (final ResultSet resultSet =
           statement.executeQuery("select count(*) from root.sg.** group by level=1,2")) {
         if (resultSet.next()) {
-          final long sg1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
-          Assert.assertEquals(writtenPoint1, sg1Count);
-          final long sg2Count = resultSet.getLong("count(root.sg.test_1.*.*)");
-          Assert.assertEquals(writtenPoint2, sg2Count);
+          final long database1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
+          Assert.assertEquals(writtenPoint1, database1Count);
+          final long database2Count = resultSet.getLong("count(root.sg.test_1.*.*)");
+          Assert.assertEquals(writtenPoint2, database2Count);
         } else {
           Assert.fail("This ResultSet is empty.");
         }
@@ -1235,8 +1234,8 @@ public class IoTDBLoadTsFileIT {
         try (final ResultSet resultSet =
             statement.executeQuery("select count(*) from root.sg.** group by level=1,2")) {
           if (resultSet.next()) {
-            final long sg1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
-            Assert.assertEquals(writtenPoint1, sg1Count);
+            final long database1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
+            Assert.assertEquals(writtenPoint1, database1Count);
           } else {
             Assert.fail("This ResultSet is empty.");
           }
@@ -1340,10 +1339,10 @@ public class IoTDBLoadTsFileIT {
       try (final ResultSet resultSet =
           statement.executeQuery("select count(*) from root.sg.** group by level=1,2")) {
         if (resultSet.next()) {
-          final long sg1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
-          Assert.assertEquals(writtenPoint1, sg1Count);
-          final long sg2Count = resultSet.getLong("count(root.sg.test_1.*.*)");
-          Assert.assertEquals(writtenPoint2, sg2Count);
+          final long database1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
+          Assert.assertEquals(writtenPoint1, database1Count);
+          final long database2Count = resultSet.getLong("count(root.sg.test_1.*.*)");
+          Assert.assertEquals(writtenPoint2, database2Count);
         } else {
           Assert.fail("This ResultSet is empty.");
         }
@@ -1515,8 +1514,8 @@ public class IoTDBLoadTsFileIT {
       try (final ResultSet resultSet =
           statement.executeQuery("select count(*) from root.sg.** group by level=1,2")) {
         if (resultSet.next()) {
-          final long sg1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
-          Assert.assertEquals(writtenPoint1, sg1Count);
+          final long database1Count = resultSet.getLong("count(root.sg.test_0.*.*)");
+          Assert.assertEquals(writtenPoint1, database1Count);
         } else {
           Assert.fail("This ResultSet is empty.");
         }
@@ -1554,8 +1553,9 @@ public class IoTDBLoadTsFileIT {
 
       try (final ResultSet resultSet = statement.executeQuery("select count(**) from root.sg.**")) {
         if (resultSet.next()) {
-          final long sg1Count = resultSet.getLong("count(root.sg.test_0.device_1.temperature)");
-          Assert.assertEquals(writtenPoint1 + writtenPoint2, sg1Count);
+          final long database1Count =
+              resultSet.getLong("count(root.sg.test_0.device_1.temperature)");
+          Assert.assertEquals(writtenPoint1 + writtenPoint2, database1Count);
         } else {
           Assert.fail("This ResultSet is empty.");
         }
@@ -1612,8 +1612,8 @@ public class IoTDBLoadTsFileIT {
       try (final ResultSet resultSet =
           statement.executeQuery("select count(*) from root.sg.** group by level=1,2")) {
         if (resultSet.next()) {
-          final long sgCount = resultSet.getLong("count(root.sg.test_0.*.*)");
-          Assert.assertEquals(writtenPoint, sgCount);
+          final long databaseCount = resultSet.getLong("count(root.sg.test_0.*.*)");
+          Assert.assertEquals(writtenPoint, databaseCount);
         } else {
           Assert.fail("This ResultSet is empty.");
         }

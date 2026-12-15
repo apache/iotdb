@@ -429,9 +429,9 @@ public class SchemaFileTest {
   @Test
   public void testVerticalTree() throws MetadataException, IOException {
     ISchemaFile sf = SchemaFile.initSchemaFile("root.sgvt.vt", TEST_SCHEMA_REGION_ID);
-    IDatabaseMNode<ICachedMNode> sgNode =
+    IDatabaseMNode<ICachedMNode> databaseNode =
         nodeFactory.createDatabaseDeviceMNode(null, "sg").getAsDatabaseMNode();
-    sf.updateDatabaseNode(sgNode);
+    sf.updateDatabaseNode(databaseNode);
 
     ICachedMNode root = getVerticalTree(100, "VT");
     Iterator<ICachedMNode> ite = getTreeBFT(root);
@@ -579,17 +579,17 @@ public class SchemaFileTest {
   @Test
   public void testFlushUpdatedChildWithNegativeSegmentAddress() throws Exception {
     ISchemaFile sf = SchemaFile.initSchemaFile("root.sg", TEST_SCHEMA_REGION_ID);
-    ICachedMNode sgNode = nodeFactory.createDatabaseDeviceMNode(null, "sg").getAsMNode();
-    ICachedMNode device = nodeFactory.createDeviceMNode(sgNode, "d1").getAsMNode();
-    sgNode.addChild(device);
+    ICachedMNode databaseNode = nodeFactory.createDatabaseDeviceMNode(null, "sg").getAsMNode();
+    ICachedMNode device = nodeFactory.createDeviceMNode(databaseNode, "d1").getAsMNode();
+    databaseNode.addChild(device);
 
-    writeMNodeInTest(sf, sgNode);
+    writeMNodeInTest(sf, databaseNode);
 
     // Typical flush order: the parent already has this child record on disk, while the updated
     // child object in memory may still have no valid segment address.
     ICachedMNodeContainer.getCachedMNodeContainer(device).setSegmentAddress(-1L);
-    addNodeToUpdateBuffer(sgNode, device);
-    writeMNodeInTest(sf, sgNode);
+    addNodeToUpdateBuffer(databaseNode, device);
+    writeMNodeInTest(sf, databaseNode);
 
     Assert.assertTrue(getSegAddrInContainer(device) >= 0);
 
@@ -602,7 +602,7 @@ public class SchemaFileTest {
     sf.close();
 
     sf = SchemaFile.loadSchemaFile("root.sg", TEST_SCHEMA_REGION_ID);
-    ICachedMNode loadedDevice = sf.getChildNode(sgNode, "d1");
+    ICachedMNode loadedDevice = sf.getChildNode(databaseNode, "d1");
     Assert.assertEquals(deviceSegmentAddress, getSegAddrInContainer(loadedDevice));
     Assert.assertEquals(
         "alias_s1", sf.getChildNode(loadedDevice, "s1").getAsMeasurementMNode().getAlias());
@@ -864,23 +864,23 @@ public class SchemaFileTest {
      * ,{@linkplain
      * org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.pbtree.schemafile.pagemgr.PageManager#reEstimateSegSize}
      */
-    ICachedMNode sgNode = nodeFactory.createDatabaseMNode(null, "mma").getAsMNode();
-    ICachedMNode d1 = fillChildren(sgNode, 300, "d", this::supplyEntity);
+    ICachedMNode databaseNode = nodeFactory.createDatabaseMNode(null, "mma").getAsMNode();
+    ICachedMNode d1 = fillChildren(databaseNode, 300, "d", this::supplyEntity);
     ISchemaFile sf = SchemaFile.initSchemaFile("root.sg", TEST_SCHEMA_REGION_ID);
     try {
-      writeMNodeInTest(sf, sgNode);
+      writeMNodeInTest(sf, databaseNode);
 
       fillChildren(d1, 46, "s", this::supplyMeasurement);
       writeMNodeInTest(sf, d1);
 
       moveAllToBuffer(d1);
-      moveAllToBuffer(sgNode);
+      moveAllToBuffer(databaseNode);
 
       // it's an edge case where a wrapped segment need to extend to another page while its expected
       // size
       // measured by insertion batch and existed size at same time.
-      fillChildren(sgNode, 350, "sd", this::supplyEntity);
-      writeMNodeInTest(sf, sgNode);
+      fillChildren(databaseNode, 350, "sd", this::supplyEntity);
+      writeMNodeInTest(sf, databaseNode);
       fillChildren(d1, 20, "ss", this::supplyMeasurement);
       writeMNodeInTest(sf, d1);
 
@@ -899,7 +899,7 @@ public class SchemaFileTest {
   @Test
   public void test2KAlias() throws Exception {
     ISchemaFile sf = SchemaFile.initSchemaFile("root.sg", TEST_SCHEMA_REGION_ID);
-    ICachedMNode sgNode = nodeFactory.createDatabaseMNode(null, "mma").getAsMNode();
+    ICachedMNode databaseNode = nodeFactory.createDatabaseMNode(null, "mma").getAsMNode();
     // 5 devices, each for 200k measurements
     int factor2K = 2000;
     List<ICachedMNode> devs = new ArrayList<>();
@@ -908,8 +908,8 @@ public class SchemaFileTest {
 
     try {
       for (int i = 0; i < 5; i++) {
-        devs.add(nodeFactory.createDeviceMNode(sgNode, "d_" + i).getAsMNode());
-        sgNode.addChild(devs.get(i));
+        devs.add(nodeFactory.createDeviceMNode(databaseNode, "d_" + i).getAsMNode());
+        databaseNode.addChild(devs.get(i));
       }
 
       for (ICachedMNode dev : devs) {
@@ -925,7 +925,7 @@ public class SchemaFileTest {
         senList.add(sens);
       }
 
-      Iterator<ICachedMNode> ite = getTreeBFT(sgNode);
+      Iterator<ICachedMNode> ite = getTreeBFT(databaseNode);
 
       ICachedMNode curNode;
       while (ite.hasNext()) {
@@ -1103,7 +1103,7 @@ public class SchemaFileTest {
   public void basicTest() throws IOException, MetadataException {
     SchemaFileConfig.INTERNAL_SPLIT_VALVE = 16000;
     int i = 10000;
-    ICachedMNode sgNode = nodeFactory.createDatabaseDeviceMNode(null, "sgRoot");
+    ICachedMNode databaseNode = nodeFactory.createDatabaseDeviceMNode(null, "sgRoot");
     Set<String> checkSet = new HashSet<>();
     // write with empty entitiy
     while (i >= 0) {
@@ -1113,17 +1113,17 @@ public class SchemaFileTest {
       } else if (i < 100) {
         name = "0" + name;
       }
-      ICachedMNode aMeas = getMeasurementNode(sgNode, "s_" + name, null);
+      ICachedMNode aMeas = getMeasurementNode(databaseNode, "s_" + name, null);
       checkSet.add(aMeas.getName());
-      sgNode.addChild(aMeas);
+      databaseNode.addChild(aMeas);
       i--;
     }
 
-    Iterator<ICachedMNode> orderedTree = getTreeBFT(sgNode);
-    ISchemaFile sf = SchemaFile.initSchemaFile(sgNode.getName(), TEST_SCHEMA_REGION_ID);
-    writeMNodeInTest(sf, sgNode);
+    Iterator<ICachedMNode> orderedTree = getTreeBFT(databaseNode);
+    ISchemaFile sf = SchemaFile.initSchemaFile(databaseNode.getName(), TEST_SCHEMA_REGION_ID);
+    writeMNodeInTest(sf, databaseNode);
 
-    Iterator<ICachedMNode> res = sf.getChildren(sgNode);
+    Iterator<ICachedMNode> res = sf.getChildren(databaseNode);
     while (res.hasNext()) {
       checkSet.remove(res.next().getName());
     }
@@ -1137,7 +1137,7 @@ public class SchemaFileTest {
     SchemaFileConfig.INTERNAL_SPLIT_VALVE = 16230;
     SchemaFileConfig.DETAIL_SKETCH = true;
     int i = 999;
-    ICachedMNode sgNode = nodeFactory.createDatabaseDeviceMNode(null, "sgRoot");
+    ICachedMNode databaseNode = nodeFactory.createDatabaseDeviceMNode(null, "sgRoot");
     Set<String> checkSet = new HashSet<>();
     // write with empty entitiy
     while (i >= 0) {
@@ -1147,23 +1147,23 @@ public class SchemaFileTest {
       } else if (i < 100) {
         name = "0" + name;
       }
-      ICachedMNode aMeas = getMeasurementNode(sgNode, "s_" + name, null);
+      ICachedMNode aMeas = getMeasurementNode(databaseNode, "s_" + name, null);
       checkSet.add(aMeas.getName());
-      sgNode.addChild(aMeas);
+      databaseNode.addChild(aMeas);
       i--;
     }
 
-    ISchemaFile sf = SchemaFile.initSchemaFile(sgNode.getName(), TEST_SCHEMA_REGION_ID);
-    writeMNodeInTest(sf, sgNode);
+    ISchemaFile sf = SchemaFile.initSchemaFile(databaseNode.getName(), TEST_SCHEMA_REGION_ID);
+    writeMNodeInTest(sf, databaseNode);
 
-    Iterator<ICachedMNode> res = sf.getChildren(sgNode);
+    Iterator<ICachedMNode> res = sf.getChildren(databaseNode);
 
     while (res.hasNext()) {
       checkSet.remove(res.next().getName());
     }
     Assert.assertTrue(checkSet.isEmpty());
 
-    sgNode.getChildren().clear();
+    databaseNode.getChildren().clear();
 
     for (int j = 50; j >= 0; j--) {
       String name = Integer.toString(j);
@@ -1172,8 +1172,8 @@ public class SchemaFileTest {
       } else if (j < 100) {
         name = "0" + name;
       }
-      ICachedMNode aMeas = nodeFactory.createInternalMNode(sgNode, "d_" + name);
-      sgNode.addChild(aMeas);
+      ICachedMNode aMeas = nodeFactory.createInternalMNode(databaseNode, "d_" + name);
+      databaseNode.addChild(aMeas);
     }
 
     for (int j = 560; j >= 0; j--) {
@@ -1183,20 +1183,20 @@ public class SchemaFileTest {
       } else if (j < 100) {
         name = "0" + name;
       }
-      ICachedMNode aMeas = nodeFactory.createInternalMNode(sgNode, "dd2_" + name);
+      ICachedMNode aMeas = nodeFactory.createInternalMNode(databaseNode, "dd2_" + name);
       checkSet.add(aMeas.getName());
-      sgNode.getChildren().get("d_010").addChild(aMeas);
+      databaseNode.getChildren().get("d_010").addChild(aMeas);
     }
 
-    ICachedMNode d010 = sgNode.getChildren().get("d_010");
+    ICachedMNode d010 = databaseNode.getChildren().get("d_010");
     MNodeUtils.setToEntity(d010);
     ICachedMNode ano = getMeasurementNode(d010, "splitover", "aliaslasialsai");
 
     d010.addChild(ano);
-    sgNode.addChild(d010);
+    databaseNode.addChild(d010);
 
-    writeMNodeInTest(sf, sgNode);
-    writeMNodeInTest(sf, sgNode.getChildren().get("d_010"));
+    writeMNodeInTest(sf, databaseNode);
+    writeMNodeInTest(sf, databaseNode.getChildren().get("d_010"));
 
     ano.getAsMeasurementMNode().setAlias("aliaslasialsaialiaslasialsai");
     d010.getChildren().clear();
@@ -1375,10 +1375,10 @@ public class SchemaFileTest {
 
   // region Tree Constructor
 
-  static ICachedMNode virtualTriangleMTree(int size, String sgPath) throws MetadataException {
-    String[] sgPathNodes = PathUtils.splitPathToDetachedNodes(sgPath);
+  static ICachedMNode virtualTriangleMTree(int size, String databasePath) throws MetadataException {
+    String[] databasePathNodes = PathUtils.splitPathToDetachedNodes(databasePath);
     ICachedMNode upperNode = null;
-    for (String name : sgPathNodes) {
+    for (String name : databasePathNodes) {
       upperNode = nodeFactory.createInternalMNode(upperNode, name);
     }
     ICachedMNode internalNode = nodeFactory.createDatabaseDeviceMNode(upperNode, "vRoot1");

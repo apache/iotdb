@@ -27,6 +27,7 @@ import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.consensus.ConfigRegionId;
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
+import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.partition.DataPartition;
 import org.apache.iotdb.commons.partition.DataPartitionQueryParam;
 import org.apache.iotdb.commons.partition.SchemaNodeManagementPartition;
@@ -106,9 +107,9 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
       final PathPatternTree patternTree, String userName, boolean needAuditDB) {
     patternTree.constructTree();
     final List<IDeviceID> deviceIDs = patternTree.getAllDevicePatterns();
-    final Map<String, List<IDeviceID>> storageGroupToDeviceMap =
+    final Map<String, List<IDeviceID>> databaseToDeviceMap =
         partitionCache.getDatabaseToDevice(deviceIDs, true, false, userName);
-    SchemaPartition schemaPartition = partitionCache.getSchemaPartition(storageGroupToDeviceMap);
+    SchemaPartition schemaPartition = partitionCache.getSchemaPartition(databaseToDeviceMap);
     if (null == schemaPartition) {
       try (final ConfigNodeClient client =
           configNodeClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
@@ -153,9 +154,9 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
       final PathPatternTree patternTree, final String userName) {
     patternTree.constructTree();
     final List<IDeviceID> deviceIDs = patternTree.getAllDevicePatterns();
-    final Map<String, List<IDeviceID>> storageGroupToDeviceMap =
+    final Map<String, List<IDeviceID>> databaseToDeviceMap =
         partitionCache.getDatabaseToDevice(deviceIDs, true, true, userName);
-    SchemaPartition schemaPartition = partitionCache.getSchemaPartition(storageGroupToDeviceMap);
+    SchemaPartition schemaPartition = partitionCache.getSchemaPartition(databaseToDeviceMap);
     if (null == schemaPartition) {
       try (final ConfigNodeClient client =
           configNodeClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
@@ -207,11 +208,11 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
 
   @Override
   public DataPartition getDataPartition(
-      final Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap) {
-    DataPartition dataPartition = partitionCache.getDataPartition(sgNameToQueryParamsMap);
+      final Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
+    DataPartition dataPartition = partitionCache.getDataPartition(databaseNameToQueryParamsMap);
     if (null == dataPartition) {
       dataPartition =
-          fetchDataPartition(constructDataPartitionReqForQuery(sgNameToQueryParamsMap), true);
+          fetchDataPartition(constructDataPartitionReqForQuery(databaseNameToQueryParamsMap), true);
     }
     return dataPartition;
   }
@@ -236,11 +237,12 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
 
   @Override
   public DataPartition getDataPartitionWithUnclosedTimeRange(
-      final Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap) {
+      final Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
     // In this method, we must fetch from config node because it contains -oo or +oo
     // and there is no need to update cache because since we will never fetch it from cache, the
     // update operation will be only time waste
-    return fetchDataPartition(constructDataPartitionReqForQuery(sgNameToQueryParamsMap), false);
+    return fetchDataPartition(
+        constructDataPartitionReqForQuery(databaseNameToQueryParamsMap), false);
   }
 
   @Override
@@ -286,14 +288,15 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
 
   @Override
   public DataPartition getOrCreateDataPartition(
-      final Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap) {
-    DataPartition dataPartition = partitionCache.getDataPartition(sgNameToQueryParamsMap);
+      final Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
+    DataPartition dataPartition = partitionCache.getDataPartition(databaseNameToQueryParamsMap);
     if (null == dataPartition) {
       // Do not use data partition cache
       try (final ConfigNodeClient client =
           configNodeClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
         final TDataPartitionTableResp dataPartitionTableResp =
-            client.getOrCreateDataPartitionTable(constructDataPartitionReq(sgNameToQueryParamsMap));
+            client.getOrCreateDataPartitionTable(
+                constructDataPartitionReq(databaseNameToQueryParamsMap));
         if (dataPartitionTableResp.getStatus().getCode()
             == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
           dataPartition = parseDataPartitionResp(dataPartitionTableResp);
@@ -314,6 +317,39 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
       }
     }
     return dataPartition;
+  }
+
+  public DataPartition getDataPartitionForTestInsert(
+      final List<DataPartitionQueryParam> params, final String userName) {
+    final Map<String, List<DataPartitionQueryParam>> byDatabase =
+        splitDataPartitionQueryParam(params, false, userName);
+    if (byDatabase.values().stream().mapToInt(List::size).sum() != params.size()) {
+      throw new SemanticException(
+          DataNodeQueryMessages
+              .EXCEPTION_TEST_INSERTION_REQUIRES_AN_EXISTING_DATABASE_FOR_EVERY_DEVICE_22548137);
+    }
+    final DataPartition partition = getDataPartition(byDatabase);
+    for (Map.Entry<String, List<DataPartitionQueryParam>> entry : byDatabase.entrySet()) {
+      for (DataPartitionQueryParam param : entry.getValue()) {
+        final Map<TTimePartitionSlot, List<TRegionReplicaSet>> slots =
+            partition
+                .getDataPartitionMap()
+                .getOrDefault(entry.getKey(), Collections.emptyMap())
+                .getOrDefault(
+                    partition.calculateDeviceGroupId(param.getDeviceID()), Collections.emptyMap());
+        for (TTimePartitionSlot slot : param.getTimePartitionSlotList()) {
+          if (!slots.containsKey(slot) || slots.get(slot).isEmpty()) {
+            throw new SemanticException(
+                String.format(
+                    DataNodeQueryMessages
+                        .EXCEPTION_TEST_INSERTION_REQUIRES_AN_EXISTING_DATA_PARTITION_FOR_ARG_AT_ARG_A5AABFF2,
+                    param.getDeviceID(),
+                    slot.getStartTime()));
+          }
+        }
+      }
+    }
+    return partition;
   }
 
   @Override
@@ -517,10 +553,10 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
   }
 
   private TDataPartitionReq constructDataPartitionReq(
-      final Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap) {
+      final Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
     final Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> partitionSlotsMap = new HashMap<>();
     for (final Map.Entry<String, List<DataPartitionQueryParam>> entry :
-        sgNameToQueryParamsMap.entrySet()) {
+        databaseNameToQueryParamsMap.entrySet()) {
       // for each sg
       final Map<TSeriesPartitionSlot, TTimeSlotList> deviceToTimePartitionMap = new HashMap<>();
 
@@ -549,11 +585,11 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
 
   /** For query, DataPartitionQueryParam is shared by each device */
   private TDataPartitionReq constructDataPartitionReqForQuery(
-      final Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap) {
+      final Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
     final Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> partitionSlotsMap = new HashMap<>();
     TTimeSlotList sharedTTimeSlotList = null;
     for (final Map.Entry<String, List<DataPartitionQueryParam>> entry :
-        sgNameToQueryParamsMap.entrySet()) {
+        databaseNameToQueryParamsMap.entrySet()) {
       // for each sg
       final Map<TSeriesPartitionSlot, TTimeSlotList> deviceToTimePartitionMap = new HashMap<>();
 

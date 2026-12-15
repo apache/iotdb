@@ -154,6 +154,7 @@ import org.apache.iotdb.db.queryengine.plan.analyze.schema.ClusterSchemaFetcher;
 import org.apache.iotdb.db.queryengine.plan.analyze.schema.ISchemaFetcher;
 import org.apache.iotdb.db.queryengine.plan.execution.ExecutionResult;
 import org.apache.iotdb.db.queryengine.plan.execution.IQueryExecution;
+import org.apache.iotdb.db.queryengine.plan.execution.TestInsertPlanValidator;
 import org.apache.iotdb.db.queryengine.plan.expression.Expression;
 import org.apache.iotdb.db.queryengine.plan.expression.binary.GreaterEqualExpression;
 import org.apache.iotdb.db.queryengine.plan.expression.binary.LessThanExpression;
@@ -606,6 +607,11 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
     } finally {
       fragmentInstance.closeUDFQueryScopeIfPresent();
     }
+  }
+
+  @Override
+  public TSendBatchPlanNodeResp testInsertPlanNodes(TSendBatchPlanNodeReq req) {
+    return TestInsertPlanValidator.validate(req);
   }
 
   @Override
@@ -2541,6 +2547,8 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
       PipeDataNodeAgent.task().collectPipeMetaList(resp);
     }
 
+    collectAdditionalHeartbeatMetrics(req, resp);
+
     if (req.isSetConfigNodeEndPoints()) {
       if (ConfigNodeInfo.getInstance()
           .updateConfigNodeList(new ArrayList<>(req.getConfigNodeEndPoints()))) {
@@ -2559,6 +2567,10 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
 
     return resp;
   }
+
+  /** Collects optional metrics after pipe metadata and before processing heartbeat updates. */
+  private void collectAdditionalHeartbeatMetrics(
+      TDataNodeHeartbeatReq req, TDataNodeHeartbeatResp resp) {}
 
   @Override
   public TSStatus updateRegionCache(TRegionRouteReq req) {

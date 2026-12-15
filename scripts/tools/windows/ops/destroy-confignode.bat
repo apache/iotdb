@@ -32,8 +32,8 @@ if not "%CLEAN_SERVICE%"=="y" if not "%CLEAN_SERVICE%"=="Y" (
   goto finally
 )
 
-start cmd /c "%IOTDB_HOME%\\sbin\\windows\\stop-confignode.bat -f"
-timeout /t 3 > nul
+call "%IOTDB_HOME%\\sbin\\windows\\stop-confignode.bat" -f
+if errorlevel 1 exit /b 1
 rmdir /s /q "%IOTDB_HOME%\data\confignode\" 2>nul
 if exist "%IOTDB_HOME%\conf\iotdb-system.properties" (
   set IOTDB_CONFIGNODE_CONFIG="%IOTDB_HOME%\conf\iotdb-system.properties"

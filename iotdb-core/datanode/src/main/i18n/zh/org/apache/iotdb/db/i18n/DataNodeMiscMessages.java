@@ -21,7 +21,12 @@ package org.apache.iotdb.db.i18n;
 
 /** 编译时国际化常量 - DataNode 杂项子系统（中文）。 */
 public final class DataNodeMiscMessages {
+
+  public static final String MESSAGE_TEST_INSERTION_REQUIRES_A_KNOWN_STAGE_AND_EXACTLY_ONE_INSERTION_PAYLOAD_B0F3D171 =
+      "测试写入需要有效阶段且只能包含一个写入载荷";
+
   public static final String EXCEPTION_INVALID_IOTCONSENSUS_LOG_COMPRESSION_CODEC_ARG_2B9C27F7 = "无效的 IoTConsensus 日志压缩算法：%s";
+
   public static final String LOG_FAILED_TO_AUTHORIZE_CQ_ARG_FOR_USER_ARG_ARG_B436A81F =
       "CQ {} 的用户 {} 鉴权失败：{}";
 
@@ -1488,7 +1493,7 @@ public final class DataNodeMiscMessages {
   public static final String DATA_PARTITION_TABLE_GENERATION_FAILED_FMT =
       "DataPartitionTable 生成失败：%s";
   public static final String BATCH_PROCESS_FAILED_FMT = "批处理失败：%s";
-  public static final String STORAGE_GROUP_NOT_READY_FMT =
+  public static final String DATABASE_NOT_READY_FMT =
       "存储组 %s 可能尚未就绪，请稍后重试";
   public static final String BAD_NODE_URL_FORMAT_FMT =
       "节点 url %s 格式错误，应为 {IP/DomainName}:{Port}";

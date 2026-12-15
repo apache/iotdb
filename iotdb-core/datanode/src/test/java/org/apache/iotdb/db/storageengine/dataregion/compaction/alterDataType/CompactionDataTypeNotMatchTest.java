@@ -55,7 +55,7 @@ import java.util.List;
 @RunWith(Parameterized.class)
 public class CompactionDataTypeNotMatchTest extends AbstractCompactionAlterDataTypeTest {
   private final IDeviceID device =
-      IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + ".d1");
+      IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + ".d1");
   private String performerType;
 
   @Before

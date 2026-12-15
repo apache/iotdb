@@ -343,8 +343,10 @@ public class UnaliasSymbolReferences implements PlanOptimizer {
               node.getEndTime(),
               node.getMonthDuration(),
               node.getNonMonthDuration(),
+              node.getOrigin(),
               mapper.map(node.getGapFillColumn()),
-              groupingKeys),
+              groupingKeys,
+              node.getTimeZone()),
           mapping);
     }
 

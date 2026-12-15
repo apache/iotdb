@@ -137,6 +137,31 @@ public class IoTDBDataRegionSourceTest {
   }
 
   @Test
+  public void testLooseRangeFalse() throws Exception {
+    for (final String key :
+        List.of(
+            "loose-range",
+            PipeSourceConstant.SOURCE_LOOSE_RANGE_KEY,
+            PipeSourceConstant.EXTRACTOR_LOOSE_RANGE_KEY)) {
+      assertLooseRange(Map.of(key, " FaLsE "), false, false, false, false);
+    }
+    for (final String key :
+        List.of(
+            "history.loose-range",
+            PipeSourceConstant.SOURCE_HISTORY_LOOSE_RANGE_KEY,
+            PipeSourceConstant.EXTRACTOR_HISTORY_LOOSE_RANGE_KEY)) {
+      assertLooseRange(Map.of(key, " FaLsE "), false, false, false, false);
+    }
+    for (final String key :
+        List.of(
+            "realtime.loose-range",
+            PipeSourceConstant.SOURCE_REALTIME_LOOSE_RANGE_KEY,
+            PipeSourceConstant.EXTRACTOR_REALTIME_LOOSE_RANGE_KEY)) {
+      assertLooseRange(Map.of(key, " FaLsE "), false, false, false, false);
+    }
+  }
+
+  @Test
   public void testStageLooseRangeOverridesGlobalLooseRange() throws Exception {
     assertLooseRange(Map.of(), false, false, false, false);
     assertLooseRange(

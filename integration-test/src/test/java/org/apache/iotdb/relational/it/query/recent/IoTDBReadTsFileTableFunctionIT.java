@@ -179,6 +179,16 @@ public class IoTDBReadTsFileTableFunctionIT {
         new String[] {},
         DATABASE_NAME);
 
+    // External files use scalar schema filters even when the tuple covers every TAG.
+    tableResultSetEqualTest(
+        "SELECT s1 FROM read_tsfile(PATHS => '"
+            + toSqlPath(tsFile)
+            + "', TABLE_NAME => 'table1') WHERE (tag2,tag1) IN "
+            + "(('tag2_1','tag1_1'),('tag2_2','tag1_1'),('tag2_1','tag1_2')) ORDER BY time",
+        new String[] {"s1"},
+        new String[] {"1,", "2,"},
+        DATABASE_NAME);
+
     // Verify: select tag2 as well to confirm correct matching
     tableResultSetEqualTest(
         "SELECT time, tag2, s1 FROM read_tsfile(PATHS => '"

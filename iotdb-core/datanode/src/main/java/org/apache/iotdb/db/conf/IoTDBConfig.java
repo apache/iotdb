@@ -409,6 +409,12 @@ public class IoTDBConfig implements DefaultEncodingProvider {
   /** Whether to timed flush unsequence tsfiles' memtables. */
   private boolean enableTimedFlushUnseqMemtable = true;
 
+  /** Whether a memtable TVList pre-allocates its block containers (default on). */
+  private volatile boolean enableTVListBlockPreallocation = true;
+
+  /** Weight of the newest sample in the pre-allocation EWMA, in (0, 1]. */
+  private volatile double tvListPreallocationEwmaWeight = 0.25d;
+
   /**
    * If a memTable's last update time is older than current time minus this, the memtable will be
    * flushed to disk.(only check unsequence tsfiles' memtables) Unit: ms
@@ -1235,6 +1241,7 @@ public class IoTDBConfig implements DefaultEncodingProvider {
           + IoTDBConstant.LOAD_TSFILE_FOLDER_NAME
           + File.separator
           + IoTDBConstant.LOAD_TSFILE_ACTIVE_LISTENING_FAILED_FOLDER_NAME;
+  private long loadActiveListeningFailDirMaxSizeInBytes = 100L * 1024 * 1024;
   private long loadActiveListeningCheckIntervalSeconds = 5L;
 
   private int loadActiveListeningMaxThreadNum = Runtime.getRuntime().availableProcessors();
@@ -2294,6 +2301,24 @@ public class IoTDBConfig implements DefaultEncodingProvider {
 
   void setDeleteWalFilesPeriodInMs(long deleteWalFilesPeriodInMs) {
     this.deleteWalFilesPeriodInMs = deleteWalFilesPeriodInMs;
+  }
+
+  public boolean isEnableTVListBlockPreallocation() {
+    return enableTVListBlockPreallocation;
+  }
+
+  public void setEnableTVListBlockPreallocation(boolean enableTVListBlockPreallocation) {
+    this.enableTVListBlockPreallocation = enableTVListBlockPreallocation;
+  }
+
+  public double getTvListPreallocationEwmaWeight() {
+    return tvListPreallocationEwmaWeight;
+  }
+
+  public void setTvListPreallocationEwmaWeight(double tvListPreallocationEwmaWeight) {
+    if (tvListPreallocationEwmaWeight > 0.0d && tvListPreallocationEwmaWeight <= 1.0d) {
+      this.tvListPreallocationEwmaWeight = tvListPreallocationEwmaWeight;
+    }
   }
 
   public boolean isWalFileListCacheEnabled() {
@@ -4462,6 +4487,16 @@ public class IoTDBConfig implements DefaultEncodingProvider {
 
   public void setLoadActiveListeningFailDir(String loadActiveListeningFailDir) {
     this.loadActiveListeningFailDir = addDataHomeDir(loadActiveListeningFailDir);
+  }
+
+  public long getLoadActiveListeningFailDirMaxSizeInBytes() {
+    return loadActiveListeningFailDirMaxSizeInBytes;
+  }
+
+  public void setLoadActiveListeningFailDirMaxSizeInBytes(
+      final long loadActiveListeningFailDirMaxSizeInBytes) {
+    this.loadActiveListeningFailDirMaxSizeInBytes =
+        Math.max(0, loadActiveListeningFailDirMaxSizeInBytes);
   }
 
   public String getLoadActiveListeningPipeDir() {

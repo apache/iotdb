@@ -31,7 +31,11 @@ import org.apache.iotdb.commons.schema.table.column.TagColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TimeColumnSchema;
 import org.apache.iotdb.confignode.rpc.thrift.TDatabaseSchema;
 import org.apache.iotdb.db.queryengine.plan.analyze.cache.partition.PartitionCache;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.TableDeviceCacheAttributeGuard;
+import org.apache.iotdb.db.schemaengine.schemaregion.attribute.update.UpdateDetailContainer;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
+import org.apache.iotdb.mpp.rpc.thrift.TAttributeUpdateReq;
+import org.apache.iotdb.mpp.rpc.thrift.TSchemaRegionAttributeInfo;
 
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
@@ -48,6 +52,7 @@ import org.junit.Assert;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -55,7 +60,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.TableDeviceSchemaFetcher.convertTagValuesToDeviceID;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -199,6 +207,43 @@ public class TableDeviceSchemaCacheTest {
 
   private TableDeviceSchemaCache createTestCache() {
     return TableDeviceSchemaCache.createForTest(1300L);
+  }
+
+  @Test
+  public void testDifferentAttributeBatchesAtTheSameVersion() {
+    final TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
+    final TableDeviceCacheAttributeGuard guard = new TableDeviceCacheAttributeGuard();
+    guard.addFetchedRegion(1);
+    final String[] firstTags = {"hebei", "p_1", "d_0"};
+    final String[] secondTags = {"hebei", "p_1", "d_1"};
+    final IDeviceID first = convertTagValuesToDeviceID(table1, firstTags);
+    final IDeviceID second = convertTagValuesToDeviceID(table1, secondTags);
+    final Map<String, Binary> oldValue =
+        Collections.singletonMap(attributeName1, new Binary("old", TSFileConfig.STRING_CHARSET));
+    final Map<String, Binary> newValue =
+        Collections.singletonMap(attributeName1, new Binary("new", TSFileConfig.STRING_CHARSET));
+    cache.putAttributes(database1, first, oldValue);
+    cache.putAttributes(database1, second, oldValue);
+
+    guard.handleAttributeUpdate(attributeBatch(firstTags, newValue));
+    Assert.assertEquals(newValue, cache.getDeviceAttribute(database1, first));
+    final Set<Long> fetches = guard.addFetchQueryId(42);
+    guard.handleAttributeUpdate(attributeBatch(secondTags, newValue));
+    // A fetch already in progress can still install its old result.
+    cache.putAttributes(database1, second, oldValue);
+    fetches.remove(42L);
+    guard.tryUpdateCache();
+    Assert.assertNull(cache.getDeviceAttribute(database1, second));
+    Assert.assertEquals(newValue, cache.getDeviceAttribute(database1, first));
+  }
+
+  private static TAttributeUpdateReq attributeBatch(String[] tags, Map<String, Binary> values) {
+    final UpdateDetailContainer container = new UpdateDetailContainer();
+    container.updateAttribute(table1, tags, values);
+    final byte[] body = container.getUpdateContent(new AtomicInteger(4096), new AtomicBoolean());
+    final Map<Integer, TSchemaRegionAttributeInfo> updates = new HashMap<>();
+    updates.put(1, new TSchemaRegionAttributeInfo(3L, database1, ByteBuffer.wrap(body)));
+    return new TAttributeUpdateReq(updates);
   }
 
   @Test
