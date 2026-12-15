@@ -605,9 +605,129 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
         CONFIG.getDataNodeId(), pipeName, creationTime, pipeTaskMeta, pipeRuntimeException);
   }
 
+  // Published only while the metadata write lock protects an installed task set. The owner
+  // still performs synchronous startup, rollback and error reporting on the original request.
+  private volatile StartupView startupView;
+
+  @Override
+  protected void startPipe(final String pipeName, final long creationTime) {
+    final PipeMeta starting = pipeMetaKeeper.getPipeMeta(pipeName, creationTime);
+    if (starting == null
+        || starting.getRuntimeMeta().getStatus().get() != PipeStatus.STOPPED
+        || starting.isTaskInstallationIncomplete()
+        || pipeTaskManager.getPipeTasks(starting.getStaticMeta()) == null) {
+      super.startPipe(pipeName, creationTime);
+      return;
+    }
+    final List<PipeMeta> installed = new ArrayList<>();
+    pipeMetaKeeper.getPipeMetaList().forEach(installed::add);
+    startupView = new StartupView(starting, installed);
+    try {
+      super.startPipe(pipeName, creationTime);
+    } finally {
+      startupView = null;
+    }
+  }
+
+  private static final class StartupView {
+    private final PipeMeta starting;
+    private final List<PipeMeta> installed;
+    private final long started = System.nanoTime();
+
+    private StartupView(final PipeMeta starting, final List<PipeMeta> installed) {
+      this.starting = starting;
+      this.installed = installed;
+    }
+
+    private boolean isHealthy() {
+      // Do not acknowledge a wedged startup indefinitely. Beyond the bound use the ordinary
+      // lock timeout and error path, not a new lifecycle transition.
+      return System.nanoTime() - started < TimeUnit.MINUTES.toNanos(2)
+          && installed.stream()
+              .allMatch(
+                  meta -> {
+                    final PipeRuntimeMeta runtime = meta.getRuntimeMeta();
+                    return !meta.isTaskInstallationIncomplete()
+                        && !runtime.getIsStoppedByRuntimeException()
+                        && runtime.getNodeId2PipeRuntimeExceptionMap().isEmpty()
+                        && runtime.getConsensusGroupId2TaskMetaMap().values().stream()
+                            .noneMatch(PipeTaskMeta::hasExceptionMessages);
+                  });
+    }
+
+    private boolean matches(final List<PipeMeta> requested) {
+      if (requested.size() != installed.size()) {
+        return false;
+      }
+      final Map<PipeStaticMeta, PipeMeta> unmatched = new HashMap<>();
+      for (final PipeMeta meta : installed) {
+        if (PipeStaticMeta.isSubscriptionPipe(meta.getStaticMeta().getPipeName())
+            || unmatched.put(meta.getStaticMeta(), meta) != null) {
+          return false;
+        }
+      }
+      for (final PipeMeta target : requested) {
+        final PipeMeta local = unmatched.remove(target.getStaticMeta());
+        if (local == null) {
+          return false;
+        }
+        final PipeRuntimeMeta desired = target.getRuntimeMeta();
+        final PipeRuntimeMeta actual = local.getRuntimeMeta();
+        // The agent sets RUNNING only after start returns. Never change that status here or
+        // acknowledge a stop, replacement, reassignment, exception clear or missing pipe.
+        if (local == starting) {
+          if (desired.getStatus().get() != PipeStatus.RUNNING
+              || actual.getStatus().get() != PipeStatus.STOPPED
+              || desired.getExceptionsClearTime() != actual.getExceptionsClearTime()
+              || desired.getIsStoppedByRuntimeException()
+              || !desired.getNodeId2PipeRuntimeExceptionMap().isEmpty()
+              || !desired
+                  .getConsensusGroupId2TaskMetaMap()
+                  .equals(actual.getConsensusGroupId2TaskMetaMap())) {
+            return false;
+          }
+        } else if (!desired.equals(actual)) {
+          return false;
+        }
+      }
+      return unmatched.isEmpty() && isHealthy();
+    }
+  }
+
+  @Override
+  public List<TPushPipeMetaRespExceptionMessage> handlePipeMetaChanges(
+      final List<PipeMeta> requested) {
+    final StartupView view = startupView;
+    if (view != null && !isShutdown() && view.matches(requested) && startupView == view) {
+      return Collections.emptyList();
+    }
+    return super.handlePipeMetaChanges(requested);
+  }
+
+  // A heartbeat during startup is a liveness response, not a progress or completion report.
+  // In particular, an empty completed-region entry would still be authoritative on the CN.
+  private boolean isStartingNormally() {
+    final StartupView view = startupView;
+    return view != null && !isShutdown() && view.isHealthy() && startupView == view;
+  }
+
+  @Override
+  public void collectPipeMetaList(final TPipeHeartbeatReq req, final TPipeHeartbeatResp resp)
+      throws TException {
+    if (req.heartbeatId != Long.MIN_VALUE && isStartingNormally()) {
+      resp.setPipeMetaList(Collections.emptyList());
+      return;
+    }
+    super.collectPipeMetaList(req, resp);
+  }
+
   ///////////////////////// Heartbeat /////////////////////////
 
   public void collectPipeMetaList(final TDataNodeHeartbeatResp resp) throws TException {
+    if (isStartingNormally()) {
+      resp.setPipeMetaList(Collections.emptyList());
+      return;
+    }
     if (!tryReadLockWithTimeOutInMs(
         CommonDescriptor.getInstance().getConfig().getDnConnectionTimeoutInMS() * 2L / 3)) {
       return;
