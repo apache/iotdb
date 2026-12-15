@@ -27,6 +27,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.FilterN
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.BetweenPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Identifier;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InListExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IsNotNullPredicate;
@@ -51,10 +52,12 @@ import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceSchemaCache;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryDataSet;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryDataSetResult;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.ExpressionSymbolInliner;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.PlanTester;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.DeviceTableScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.FetchDevice;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowDevice;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.parser.SqlParser;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 import org.apache.iotdb.db.schemaengine.table.ITableCache;
 
@@ -66,6 +69,7 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -151,6 +155,7 @@ public class SchemaPredicateUtilTest {
                 return super.indexScan(name, List.of(), attributes, context, planNodeId);
               }
             });
+    SqlParser parser = new SqlParser();
     // Only a positive conjunct on every TAG can restrict the device lookup.
     for (String predicate :
         List.of(
@@ -162,8 +167,12 @@ public class SchemaPredicateUtilTest {
       PlanNode plan =
           tester.createPlan("select s1 from testdb.table1 where " + predicate).getRootNode();
       Assert.assertTrue(predicate, pushed.isEmpty());
-      Assert.assertTrue(
-          predicate, searchFrom(plan).whereIsInstanceOfAny(FilterNode.class).matches());
+      FilterNode filter = searchFrom(plan).whereIsInstanceOfAny(FilterNode.class).findOnlyElement();
+      Assert.assertEquals(
+          predicate,
+          parser.createExpression(predicate, ZoneId.systemDefault()),
+          ExpressionSymbolInliner.inlineSymbols(
+              symbol -> new Identifier(symbol.getName()), filter.getPredicate()));
     }
 
     String query = "select s1 from testdb.table1 t where (t.tag3, t.tag1, t.tag2) in ";

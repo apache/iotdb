@@ -32,6 +32,9 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.StringLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
+import org.apache.iotdb.commons.schema.filter.SchemaFilter;
+import org.apache.iotdb.commons.schema.filter.impl.singlechild.TagFilter;
+import org.apache.iotdb.commons.schema.filter.impl.values.PreciseFilter;
 import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.commons.schema.table.column.AttributeColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TagColumnSchema;
@@ -73,6 +76,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression.Operator.EQUAL;
 import static org.junit.Assert.assertArrayEquals;
@@ -181,8 +185,7 @@ public class TableDeviceSchemaFetcherTest {
       assertEquals(device("1"), entries.get(0).getDeviceID());
       assertArrayEquals(new Binary[] {binary("keep")}, entries.get(0).getAttributeColumnValues());
     }
-    ShowDevice request = onlyRequest(ShowDevice.class);
-    assertEquals(List.of(device("1")), request.getPartitionKeyList());
+    assertExactShowDeviceRequest(null);
   }
 
   @Test
@@ -210,9 +213,20 @@ public class TableDeviceSchemaFetcherTest {
     List<DeviceEntry> entries =
         fetch(List.of(equal("site", "s"), equal("id", "1"), filter), "label", "city");
     assertTrue(entries.isEmpty());
+    assertExactShowDeviceRequest(filter);
+  }
+
+  private void assertExactShowDeviceRequest(Expression fuzzyPredicate) {
     ShowDevice request = onlyRequest(ShowDevice.class);
     assertEquals(List.of(device("1")), request.getPartitionKeyList());
-    assertEquals(filter, request.getTagFuzzyPredicate());
+    assertEquals(fuzzyPredicate, request.getTagFuzzyPredicate());
+    assertNull(request.getAttributeColumns());
+    List<List<SchemaFilter>> branches = request.getTagDeterminedFilterList();
+    assertEquals(1, branches.size());
+    assertEquals(2, branches.get(0).size());
+    assertEquals(
+        Set.of(new TagFilter(new PreciseFilter("s"), 0), new TagFilter(new PreciseFilter("1"), 1)),
+        Set.copyOf(branches.get(0)));
   }
 
   private List<DeviceEntry> fetch(List<Expression> predicates, String... attributes) {
