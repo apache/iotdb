@@ -32,7 +32,7 @@ import java.util.List;
 public class ShowRegionStatement extends ShowStatement implements IConfigStatement {
 
   private TConsensusGroupType regionType;
-  private List<PartialPath> storageGroups;
+  private List<PartialPath> databases;
 
   private List<Integer> nodeIds;
 
@@ -43,18 +43,18 @@ public class ShowRegionStatement extends ShowStatement implements IConfigStateme
   }
 
   public ShowRegionStatement(
-      TConsensusGroupType regionType, List<PartialPath> storageGroups, List<Integer> nodeIds) {
+      TConsensusGroupType regionType, List<PartialPath> databases, List<Integer> nodeIds) {
     this.regionType = regionType;
-    this.storageGroups = storageGroups;
+    this.databases = databases;
     this.nodeIds = nodeIds;
   }
 
-  public List<PartialPath> getStorageGroups() {
-    return storageGroups;
+  public List<PartialPath> getDatabases() {
+    return databases;
   }
 
-  public void setStorageGroups(List<PartialPath> storageGroups) {
-    this.storageGroups = storageGroups;
+  public void setDatabases(List<PartialPath> databases) {
+    this.databases = databases;
   }
 
   public TConsensusGroupType getRegionType() {

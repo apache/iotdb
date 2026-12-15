@@ -79,11 +79,11 @@ import static org.junit.Assert.assertTrue;
 public class UnsealedTsFileRecoverPerformerTest {
 
   private static final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
-  private static final String SG_NAME = "root.recover_sg";
-  private static final IDeviceID DEVICE1_NAME = new PlainDeviceID(SG_NAME.concat(".d1"));
-  private static final IDeviceID DEVICE2_NAME = new PlainDeviceID(SG_NAME.concat(".d2"));
+  private static final String DB_NAME = "root.recover_sg";
+  private static final IDeviceID DEVICE1_NAME = new PlainDeviceID(DB_NAME.concat(".d1"));
+  private static final IDeviceID DEVICE2_NAME = new PlainDeviceID(DB_NAME.concat(".d2"));
   private static final String FILE_NAME =
-      TsFileUtilsForRecoverTest.getTestTsFilePath(SG_NAME, 0, 0, 1);
+      TsFileUtilsForRecoverTest.getTestTsFilePath(DB_NAME, 0, 0, 1);
   private TsFileResource tsFileResource;
 
   @Before
@@ -348,7 +348,7 @@ public class UnsealedTsFileRecoverPerformerTest {
     int fakeMemTableId = 1;
 
     IMemTable memTable = new PrimitiveMemTable();
-    memTable.setDatabaseAndDataRegionId(SG_NAME, "0");
+    memTable.setDatabaseAndDataRegionId(DB_NAME, "0");
     List<IMeasurementSchema> schemaList = new ArrayList<>();
     schemaList.add(new MeasurementSchema("s1", TSDataType.INT32));
     memTable.write(DEVICE1_NAME, schemaList, 1, new Object[] {100000});

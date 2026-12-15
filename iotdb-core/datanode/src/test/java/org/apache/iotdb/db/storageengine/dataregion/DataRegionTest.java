@@ -138,7 +138,7 @@ public class DataRegionTest {
   private static final CommonConfig COMMON_CONFIG = CommonDescriptor.getInstance().getConfig();
   private static final Logger logger = LoggerFactory.getLogger(DataRegionTest.class);
 
-  private String storageGroup = "root.vehicle.d0";
+  private String database = "root.vehicle.d0";
   private String systemDir = TestConstant.OUTPUT_DATA_DIR.concat("info");
   private String deviceId = "root.vehicle.d0";
   private String measurementId = "s0";
@@ -154,7 +154,7 @@ public class DataRegionTest {
   public void setUp() throws Exception {
     config.setWriteMemoryVariationReportProportion(0);
     EnvironmentUtils.envSetUp();
-    dataRegion = new DummyDataRegion(systemDir, storageGroup);
+    dataRegion = new DummyDataRegion(systemDir, database);
     StorageEngine.getInstance().setDataRegion(new DataRegionId(0), dataRegion);
     CompactionTaskManager.getInstance().start();
     seqSelector = config.getInnerSequenceCompactionSelector();
@@ -1765,7 +1765,7 @@ public class DataRegionTest {
 
   @Ignore
   @Test
-  public void testDeleteStorageGroupWhenCompacting() throws Exception {
+  public void testDeleteDatabaseWhenCompacting() throws Exception {
     IoTDBDescriptor.getInstance().getConfig().setInnerCompactionCandidateFileNum(10);
     try {
       for (int j = 0; j < 10; j++) {
@@ -1790,7 +1790,7 @@ public class DataRegionTest {
       List<DataRegion> dataRegions = StorageEngine.getInstance().getAllDataRegions();
       List<DataRegion> regionsToBeDeleted = new ArrayList<>();
       for (DataRegion region : dataRegions) {
-        if (region.getDatabaseName().equals(storageGroup)) {
+        if (region.getDatabaseName().equals(database)) {
           regionsToBeDeleted.add(region);
         }
       }
@@ -1982,7 +1982,7 @@ public class DataRegionTest {
     List<DataRegion> dataRegions = StorageEngine.getInstance().getAllDataRegions();
     List<DataRegion> regionsToBeDeleted = new ArrayList<>();
     for (DataRegion region : dataRegions) {
-      if (region.getDatabaseName().equals(storageGroup)) {
+      if (region.getDatabaseName().equals(database)) {
         regionsToBeDeleted.add(region);
       }
     }
@@ -2152,9 +2152,8 @@ public class DataRegionTest {
 
   public static class DummyDataRegion extends DataRegion {
 
-    public DummyDataRegion(String systemInfoDir, String storageGroupName)
-        throws DataRegionException {
-      super(systemInfoDir, "0", new TsFileFlushPolicy.DirectFlushPolicy(), storageGroupName);
+    public DummyDataRegion(String systemInfoDir, String databaseName) throws DataRegionException {
+      super(systemInfoDir, "0", new TsFileFlushPolicy.DirectFlushPolicy(), databaseName);
     }
   }
 
@@ -2165,9 +2164,8 @@ public class DataRegionTest {
   private static class HookedDataRegion extends DummyDataRegion {
     private TsFileProcessorSupplier tsFileProcessorSupplier;
 
-    private HookedDataRegion(String systemInfoDir, String storageGroupName)
-        throws DataRegionException {
-      super(systemInfoDir, storageGroupName);
+    private HookedDataRegion(String systemInfoDir, String databaseName) throws DataRegionException {
+      super(systemInfoDir, databaseName);
     }
 
     private void setTsFileProcessorSupplier(TsFileProcessorSupplier tsFileProcessorSupplier) {
@@ -2366,10 +2364,9 @@ public class DataRegionTest {
     closingProcessorsField.setAccessible(true);
     Set<TsFileProcessor> closingProcessors =
         (Set<TsFileProcessor>) closingProcessorsField.get(dataRegion);
-    Field closeStorageGroupConditionField =
-        DataRegion.class.getDeclaredField("closeStorageGroupCondition");
-    closeStorageGroupConditionField.setAccessible(true);
-    Object closeStorageGroupCondition = closeStorageGroupConditionField.get(dataRegion);
+    Field closeDatabaseConditionField = DataRegion.class.getDeclaredField("closeDatabaseCondition");
+    closeDatabaseConditionField.setAccessible(true);
+    Object closeDatabaseCondition = closeDatabaseConditionField.get(dataRegion);
 
     Mockito.doReturn(closeFuture).when(processor).getCloseFuture();
     Mockito.when(closeFuture.get())
@@ -2378,8 +2375,8 @@ public class DataRegionTest {
               waitStarted.countDown();
               Assert.assertTrue(allowClose.await(10, TimeUnit.SECONDS));
               closingProcessors.remove(processor);
-              synchronized (closeStorageGroupCondition) {
-                closeStorageGroupCondition.notifyAll();
+              synchronized (closeDatabaseCondition) {
+                closeDatabaseCondition.notifyAll();
               }
               return null;
             });
@@ -2404,8 +2401,8 @@ public class DataRegionTest {
     } finally {
       allowClose.countDown();
       closingProcessors.remove(processor);
-      synchronized (closeStorageGroupCondition) {
-        closeStorageGroupCondition.notifyAll();
+      synchronized (closeDatabaseCondition) {
+        closeDatabaseCondition.notifyAll();
       }
       if (syncCloseTask != null) {
         syncCloseTask.get(10, TimeUnit.SECONDS);

@@ -62,7 +62,7 @@ public class InnerCompactionMoreDataTest extends InnerCompactionTest {
   protected int measurementNum = 3000;
   protected int seqFileNum = 2;
 
-  File tempSGDir;
+  File tempDatabaseDir;
 
   @Override
   void prepareSeries() throws MetadataException {
@@ -74,7 +74,7 @@ public class InnerCompactionMoreDataTest extends InnerCompactionTest {
     }
     deviceIds = new String[deviceNum];
     for (int i = 0; i < deviceNum; i++) {
-      deviceIds[i] = COMPACTION_TEST_SG + PATH_SEPARATOR + "device" + i;
+      deviceIds[i] = COMPACTION_TEST_DB + PATH_SEPARATOR + "device" + i;
     }
   }
 
@@ -133,20 +133,20 @@ public class InnerCompactionMoreDataTest extends InnerCompactionTest {
 
   @Before
   public void setUp() throws Exception {
-    tempSGDir = new File(TestConstant.getTestTsFileDir("root.compactionTest", 0, 0));
-    if (!tempSGDir.exists()) {
-      Assert.assertTrue(tempSGDir.mkdirs());
+    tempDatabaseDir = new File(TestConstant.getTestTsFileDir("root.compactionTest", 0, 0));
+    if (!tempDatabaseDir.exists()) {
+      Assert.assertTrue(tempDatabaseDir.mkdirs());
     }
     super.setUp();
-    tempSGDir = new File(TestConstant.BASE_OUTPUT_PATH.concat("tempSG"));
-    tempSGDir.mkdirs();
-    tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", tempSGDir.getAbsolutePath());
+    tempDatabaseDir = new File(TestConstant.BASE_OUTPUT_PATH.concat("tempSG"));
+    tempDatabaseDir.mkdirs();
+    tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", tempDatabaseDir.getAbsolutePath());
   }
 
   @After
   public void tearDown() throws IOException, StorageEngineException {
     super.tearDown();
-    FileUtils.deleteDirectory(tempSGDir);
+    FileUtils.deleteDirectory(tempDatabaseDir);
   }
 
   // test file compaction larger than 1024 sensor

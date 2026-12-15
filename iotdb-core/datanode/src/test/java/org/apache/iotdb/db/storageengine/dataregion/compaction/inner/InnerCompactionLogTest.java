@@ -40,26 +40,26 @@ import static org.junit.Assert.assertFalse;
 
 public class InnerCompactionLogTest extends InnerCompactionTest {
 
-  File tempSGDir;
+  File tempDatabaseDir;
 
   @Override
   @Before
   public void setUp() throws Exception {
-    tempSGDir = new File(TestConstant.getTestTsFileDir("root.compactionTest", 0, 0));
-    if (!tempSGDir.exists()) {
-      Assert.assertTrue(tempSGDir.mkdirs());
+    tempDatabaseDir = new File(TestConstant.getTestTsFileDir("root.compactionTest", 0, 0));
+    if (!tempDatabaseDir.exists()) {
+      Assert.assertTrue(tempDatabaseDir.mkdirs());
     }
     super.setUp();
-    tempSGDir = new File(TestConstant.BASE_OUTPUT_PATH.concat("tempSG"));
-    tempSGDir.mkdirs();
-    tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", tempSGDir.getAbsolutePath());
+    tempDatabaseDir = new File(TestConstant.BASE_OUTPUT_PATH.concat("tempSG"));
+    tempDatabaseDir.mkdirs();
+    tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", tempDatabaseDir.getAbsolutePath());
   }
 
   @Override
   @After
   public void tearDown() throws IOException, StorageEngineException {
     super.tearDown();
-    FileUtils.deleteDirectory(tempSGDir);
+    FileUtils.deleteDirectory(tempDatabaseDir);
   }
 
   @Test
@@ -77,7 +77,8 @@ public class InnerCompactionLogTest extends InnerCompactionTest {
     }
     File logFile =
         FSFactoryProducer.getFSFactory()
-            .getFile(tempSGDir.getPath(), COMPACTION_TEST_SG + INNER_COMPACTION_LOG_NAME_SUFFIX);
+            .getFile(
+                tempDatabaseDir.getPath(), COMPACTION_TEST_DB + INNER_COMPACTION_LOG_NAME_SUFFIX);
     assertFalse(logFile.exists());
   }
 }

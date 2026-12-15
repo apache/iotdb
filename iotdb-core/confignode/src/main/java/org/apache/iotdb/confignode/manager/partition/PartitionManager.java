@@ -266,9 +266,9 @@ public class PartitionManager {
       // Map<StorageGroup, unassigned SeriesPartitionSlot count>
       Map<String, Integer> unassignedSchemaPartitionSlotsCountMap = new ConcurrentHashMap<>();
       unassignedSchemaPartitionSlotsMap.forEach(
-          (storageGroup, unassignedSchemaPartitionSlots) ->
+          (database, unassignedSchemaPartitionSlots) ->
               unassignedSchemaPartitionSlotsCountMap.put(
-                  storageGroup, unassignedSchemaPartitionSlots.size()));
+                  database, unassignedSchemaPartitionSlots.size()));
       TSStatus status =
           extendRegionGroupIfNecessary(
               unassignedSchemaPartitionSlotsCountMap, TConsensusGroupType.SchemaRegion);
@@ -396,9 +396,9 @@ public class PartitionManager {
       // Map<StorageGroup, unassigned SeriesPartitionSlot count>
       Map<String, Integer> unassignedDataPartitionSlotsCountMap = new ConcurrentHashMap<>();
       unassignedDataPartitionSlotsMap.forEach(
-          (storageGroup, unassignedDataPartitionSlots) ->
+          (database, unassignedDataPartitionSlots) ->
               unassignedDataPartitionSlotsCountMap.put(
-                  storageGroup, unassignedDataPartitionSlots.size()));
+                  database, unassignedDataPartitionSlots.size()));
       TSStatus status =
           extendRegionGroupIfNecessary(
               unassignedDataPartitionSlotsCountMap, TConsensusGroupType.DataRegion);
@@ -1404,8 +1404,8 @@ public class PartitionManager {
           task.getTargetDataNode());
       Object request =
           regionType == TConsensusGroupType.SchemaRegion
-              ? new TCreateSchemaRegionReq(task.getRegionReplicaSet(), task.getStorageGroup())
-              : new TCreateDataRegionReq(task.getRegionReplicaSet(), task.getStorageGroup());
+              ? new TCreateSchemaRegionReq(task.getRegionReplicaSet(), task.getDatabase())
+              : new TCreateDataRegionReq(task.getRegionReplicaSet(), task.getDatabase());
       requestContext.putRequest(requestIndex, request);
       requestContext.putNodeLocation(requestIndex, task.getTargetDataNode());
       regionByRequestIndex.put(requestIndex, task.getRegionId());

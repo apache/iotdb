@@ -135,14 +135,14 @@ public class PipeSchemaRegionSinkMetricsTest {
     final Field metricServiceField =
         PipeSchemaRegionSinkMetrics.class.getDeclaredField("metricService");
     metricServiceField.setAccessible(true);
-    final Field connectorMapField =
-        PipeSchemaRegionSinkMetrics.class.getDeclaredField("connectorMap");
-    connectorMapField.setAccessible(true);
+    final Field sinkSubtaskMapField =
+        PipeSchemaRegionSinkMetrics.class.getDeclaredField("sinkSubtaskMap");
+    sinkSubtaskMapField.setAccessible(true);
     final Field schemaRateMapField =
         PipeSchemaRegionSinkMetrics.class.getDeclaredField("schemaRateMap");
     schemaRateMapField.setAccessible(true);
 
-    ((Map<?, ?>) connectorMapField.get(metrics)).clear();
+    ((Map<?, ?>) sinkSubtaskMapField.get(metrics)).clear();
     ((Map<?, ?>) schemaRateMapField.get(metrics)).clear();
     metricServiceField.set(metrics, null);
 
@@ -202,7 +202,7 @@ public class PipeSchemaRegionSinkMetricsTest {
       if (!deregistered) {
         metrics.deregister(taskId);
       }
-      ((Map<?, ?>) connectorMapField.get(metrics)).clear();
+      ((Map<?, ?>) sinkSubtaskMapField.get(metrics)).clear();
       ((Map<?, ?>) schemaRateMapField.get(metrics)).clear();
       metricServiceField.set(metrics, null);
     }
@@ -252,14 +252,14 @@ public class PipeSchemaRegionSinkMetricsTest {
     final Field metricServiceField =
         PipeSchemaRegionSinkMetrics.class.getDeclaredField("metricService");
     metricServiceField.setAccessible(true);
-    final Field connectorMapField =
-        PipeSchemaRegionSinkMetrics.class.getDeclaredField("connectorMap");
-    connectorMapField.setAccessible(true);
+    final Field sinkSubtaskMapField =
+        PipeSchemaRegionSinkMetrics.class.getDeclaredField("sinkSubtaskMap");
+    sinkSubtaskMapField.setAccessible(true);
     final Field schemaRateMapField =
         PipeSchemaRegionSinkMetrics.class.getDeclaredField("schemaRateMap");
     schemaRateMapField.setAccessible(true);
 
-    ((Map<?, ?>) connectorMapField.get(metrics)).clear();
+    ((Map<?, ?>) sinkSubtaskMapField.get(metrics)).clear();
     ((Map<?, ?>) schemaRateMapField.get(metrics)).clear();
     metricServiceField.set(metrics, null);
 
@@ -292,7 +292,7 @@ public class PipeSchemaRegionSinkMetricsTest {
       if (!deregistered) {
         metrics.deregister(taskId);
       }
-      ((Map<?, ?>) connectorMapField.get(metrics)).clear();
+      ((Map<?, ?>) sinkSubtaskMapField.get(metrics)).clear();
       ((Map<?, ?>) schemaRateMapField.get(metrics)).clear();
       metricServiceField.set(metrics, null);
     }

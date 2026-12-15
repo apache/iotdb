@@ -86,9 +86,9 @@ public class SystemInfoTest {
 
   @Test
   public void testRejectedWriterCannotFlushSmallerCurrentProcessor() throws Exception {
-    dataRegionInfo.addStorageGroupMemCost(900);
+    dataRegionInfo.addDatabaseMemCost(900);
 
-    Assert.assertFalse(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+    Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     Assert.assertTrue(systemInfo.isRejected());
     verify(currentProcessor, never()).setWorkMemTableShouldFlush();
     verify(largerProcessor).setWorkMemTableShouldFlush();
@@ -97,19 +97,19 @@ public class SystemInfoTest {
   @Test
   public void testRejectedWriterFirstTabletCannotBypassSelection() throws Exception {
     when(currentProcessor.getWorkMemTableRamCost()).thenReturn(0L);
-    dataRegionInfo.addStorageGroupMemCost(900);
+    dataRegionInfo.addDatabaseMemCost(900);
 
-    Assert.assertFalse(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+    Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     verify(currentProcessor, never()).setWorkMemTableShouldFlush();
     verify(largerProcessor).setWorkMemTableShouldFlush();
   }
 
   @Test
   public void testRepeatedReportsSubmitEachMemtableOnce() throws Exception {
-    dataRegionInfo.addStorageGroupMemCost(900);
+    dataRegionInfo.addDatabaseMemCost(900);
 
     for (int i = 0; i < 10; i++) {
-      Assert.assertFalse(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+      Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     }
     Assert.assertTrue(systemInfo.isRejected());
     verify(currentProcessor, never()).setWorkMemTableShouldFlush();
@@ -120,10 +120,10 @@ public class SystemInfoTest {
   @Test
   public void testRepeatedReportsForFirstTabletSubmitOnce() throws Exception {
     when(currentProcessor.getWorkMemTableRamCost()).thenReturn(0L);
-    dataRegionInfo.addStorageGroupMemCost(900);
+    dataRegionInfo.addDatabaseMemCost(900);
 
     for (int i = 0; i < 10; i++) {
-      Assert.assertFalse(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+      Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     }
     verify(currentProcessor, never()).setWorkMemTableShouldFlush();
     verify(largerProcessor).setWorkMemTableShouldFlush();
@@ -134,11 +134,11 @@ public class SystemInfoTest {
   public void testNewMemtableCanBeScheduledAfterPreviousFlush() throws Exception {
     when(currentProcessor.getWorkMemTableRamCost()).thenReturn(700L);
     when(largerProcessor.getWorkMemTableRamCost()).thenReturn(100L);
-    dataRegionInfo.addStorageGroupMemCost(900);
-    Assert.assertTrue(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+    dataRegionInfo.addDatabaseMemCost(900);
+    Assert.assertTrue(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
 
     mockWorkMemTable(currentProcessor);
-    Assert.assertTrue(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+    Assert.assertTrue(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     verify(currentProcessor, times(2)).setWorkMemTableShouldFlush();
     verify(largerProcessor, never()).setWorkMemTableShouldFlush();
     verify(flushSubmitter, times(2)).submit(any(Runnable.class));
@@ -148,12 +148,12 @@ public class SystemInfoTest {
   public void testMarkedCurrentProcessorCannotReachHardMemoryLimit() throws Exception {
     when(currentProcessor.getWorkMemTableRamCost()).thenReturn(700L);
     when(largerProcessor.getWorkMemTableRamCost()).thenReturn(100L);
-    dataRegionInfo.addStorageGroupMemCost(900);
-    Assert.assertTrue(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
-    dataRegionInfo.addStorageGroupMemCost(100);
+    dataRegionInfo.addDatabaseMemCost(900);
+    Assert.assertTrue(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
+    dataRegionInfo.addDatabaseMemCost(100);
 
     try {
-      systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor);
+      systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor);
       Assert.fail("Expected WriteProcessRejectException");
     } catch (WriteProcessRejectException expected) {
       Assert.assertTrue(systemInfo.isRejected());
@@ -166,9 +166,9 @@ public class SystemInfoTest {
   public void testNoCurrentMemtableCannotBypassRejection() throws Exception {
     when(currentProcessor.getWorkMemTable()).thenReturn(null);
     when(currentProcessor.getWorkMemTableRamCost()).thenReturn(0L);
-    dataRegionInfo.addStorageGroupMemCost(900);
+    dataRegionInfo.addDatabaseMemCost(900);
 
-    Assert.assertFalse(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+    Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     Assert.assertTrue(systemInfo.isRejected());
     verify(currentProcessor, never()).setWorkMemTableShouldFlush();
     verify(largerProcessor).setWorkMemTableShouldFlush();
@@ -176,13 +176,13 @@ public class SystemInfoTest {
 
   @Test
   public void testRejectionClearsAfterMemoryIsReleased() throws Exception {
-    dataRegionInfo.addStorageGroupMemCost(900);
-    Assert.assertFalse(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+    dataRegionInfo.addDatabaseMemCost(900);
+    Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
 
-    dataRegionInfo.releaseStorageGroupMemCost(500);
-    systemInfo.resetStorageGroupStatus(dataRegionInfo);
+    dataRegionInfo.releaseDatabaseMemCost(500);
+    systemInfo.resetDatabaseStatus(dataRegionInfo);
     Assert.assertFalse(systemInfo.isRejected());
-    Assert.assertTrue(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+    Assert.assertTrue(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     verify(flushSubmitter).submit(any(Runnable.class));
   }
 
@@ -190,10 +190,10 @@ public class SystemInfoTest {
   public void testCurrentProcessorCannotExceedHardMemoryLimit() throws Exception {
     when(currentProcessor.getWorkMemTableRamCost()).thenReturn(700L);
     when(largerProcessor.getWorkMemTableRamCost()).thenReturn(100L);
-    dataRegionInfo.addStorageGroupMemCost(1100);
+    dataRegionInfo.addDatabaseMemCost(1100);
 
     try {
-      systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor);
+      systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor);
       Assert.fail("Expected WriteProcessRejectException");
     } catch (WriteProcessRejectException expected) {
       Assert.assertTrue(systemInfo.isRejected());
@@ -202,9 +202,9 @@ public class SystemInfoTest {
 
   @Test
   public void testNormalFlushStillSelectsLargestMemtable() throws Exception {
-    dataRegionInfo.addStorageGroupMemCost(700);
+    dataRegionInfo.addDatabaseMemCost(700);
 
-    Assert.assertTrue(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+    Assert.assertTrue(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     Assert.assertFalse(systemInfo.isRejected());
     verify(largerProcessor).setWorkMemTableShouldFlush();
     verify(currentProcessor, never()).setWorkMemTableShouldFlush();

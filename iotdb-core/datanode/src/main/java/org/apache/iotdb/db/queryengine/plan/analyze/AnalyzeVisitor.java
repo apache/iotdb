@@ -2298,19 +2298,19 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
             CONFIG.getSeriesPartitionExecutorClass(),
             CONFIG.getSeriesPartitionSlotNum());
       }
-      Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap = new HashMap<>();
+      Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap = new HashMap<>();
       for (String devicePath : deviceSet) {
         DataPartitionQueryParam queryParam =
             new DataPartitionQueryParam(devicePath, res.left, res.right.left, res.right.right);
-        sgNameToQueryParamsMap
+        databaseNameToQueryParamsMap
             .computeIfAbsent(schemaTree.getBelongedDatabase(devicePath), key -> new ArrayList<>())
             .add(queryParam);
       }
 
       if (res.right.left || res.right.right) {
-        return partitionFetcher.getDataPartitionWithUnclosedTimeRange(sgNameToQueryParamsMap);
+        return partitionFetcher.getDataPartitionWithUnclosedTimeRange(databaseNameToQueryParamsMap);
       } else {
-        return partitionFetcher.getDataPartition(sgNameToQueryParamsMap);
+        return partitionFetcher.getDataPartition(databaseNameToQueryParamsMap);
       }
     } finally {
       long partitionFetchCost = System.nanoTime() - startTime;
@@ -3497,12 +3497,12 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
   }
 
   @Override
-  public Analysis visitShowStorageGroup(
+  public Analysis visitShowDatabase(
       ShowDatabaseStatement showDatabaseStatement, MPPQueryContext context) {
     Analysis analysis = new Analysis();
     analysis.setStatement(showDatabaseStatement);
     analysis.setRespDatasetHeader(
-        DatasetHeaderFactory.getShowStorageGroupHeader(showDatabaseStatement.isDetailed()));
+        DatasetHeaderFactory.getShowDatabaseHeader(showDatabaseStatement.isDetailed()));
     return analysis;
   }
 
@@ -3594,8 +3594,8 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
       analysis.setSchemaPartitionInfo(schemaPartitionInfo);
     }
     analysis.setRespDatasetHeader(
-        showDevicesStatement.hasSgCol()
-            ? DatasetHeaderFactory.getShowDevicesWithSgHeader()
+        showDevicesStatement.hasDatabaseColumn()
+            ? DatasetHeaderFactory.getShowDevicesWithDatabaseHeader()
             : DatasetHeaderFactory.getShowDevicesHeader());
     return analysis;
   }
@@ -3614,11 +3614,11 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
   }
 
   @Override
-  public Analysis visitCountStorageGroup(
+  public Analysis visitCountDatabase(
       CountDatabaseStatement countDatabaseStatement, MPPQueryContext context) {
     Analysis analysis = new Analysis();
     analysis.setStatement(countDatabaseStatement);
-    analysis.setRespDatasetHeader(DatasetHeaderFactory.getCountStorageGroupHeader());
+    analysis.setRespDatasetHeader(DatasetHeaderFactory.getCountDatabaseHeader());
     return analysis;
   }
 
@@ -3866,18 +3866,18 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     analysis.setSchemaTree(schemaTree);
     context.setReleaseSchemaTreeAfterAnalyzing(false);
 
-    Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap = new HashMap<>();
+    Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap = new HashMap<>();
 
     deduplicatedDevicePaths.forEach(
         devicePath -> {
           DataPartitionQueryParam queryParam = new DataPartitionQueryParam();
           queryParam.setDevicePath(devicePath);
-          sgNameToQueryParamsMap
+          databaseNameToQueryParamsMap
               .computeIfAbsent(schemaTree.getBelongedDatabase(devicePath), key -> new ArrayList<>())
               .add(queryParam);
         });
 
-    DataPartition dataPartition = partitionFetcher.getDataPartition(sgNameToQueryParamsMap);
+    DataPartition dataPartition = partitionFetcher.getDataPartition(databaseNameToQueryParamsMap);
     analysis.setDataPartitionInfo(dataPartition);
     analysis.setFinishQueryAfterAnalyze(dataPartition.isEmpty());
 

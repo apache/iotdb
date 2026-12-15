@@ -62,8 +62,8 @@ public abstract class AbstractInnerSpaceCompactionTest {
   protected static final Logger logger =
       LoggerFactory.getLogger(SizeTieredCompactionRecoverTest.class);
 
-  protected File tempSGDir;
-  protected static final String COMPACTION_TEST_SG = "root.compactionTest";
+  protected File tempDatabaseDir;
+  protected static final String COMPACTION_TEST_DB = "root.compactionTest";
   protected TsFileManager tsFileManager;
 
   protected int seqFileNum = 5;
@@ -105,7 +105,7 @@ public abstract class AbstractInnerSpaceCompactionTest {
 
   @Before
   public void setUp() throws IOException, WriteProcessException, MetadataException {
-    tempSGDir =
+    tempDatabaseDir =
         new File(
             TestConstant.BASE_OUTPUT_PATH
                 + "data"
@@ -117,8 +117,8 @@ public abstract class AbstractInnerSpaceCompactionTest {
                 + "0"
                 + File.separator
                 + "0");
-    if (!tempSGDir.exists()) {
-      Assert.assertTrue(tempSGDir.mkdirs());
+    if (!tempDatabaseDir.exists()) {
+      Assert.assertTrue(tempDatabaseDir.mkdirs());
     }
     if (!new File(SEQ_DIRS).exists()) {
       Assert.assertTrue(new File(SEQ_DIRS).mkdirs());
@@ -130,7 +130,7 @@ public abstract class AbstractInnerSpaceCompactionTest {
     EnvironmentUtils.envSetUp();
     prepareSeries();
     prepareFiles(seqFileNum, unseqFileNum);
-    tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", tempSGDir.getAbsolutePath());
+    tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", tempDatabaseDir.getAbsolutePath());
   }
 
   void prepareSeries() throws MetadataException {
@@ -142,7 +142,7 @@ public abstract class AbstractInnerSpaceCompactionTest {
     }
     deviceIds = new String[deviceNum];
     for (int i = 0; i < deviceNum; i++) {
-      deviceIds[i] = COMPACTION_TEST_SG + PATH_SEPARATOR + "device" + i;
+      deviceIds[i] = COMPACTION_TEST_DB + PATH_SEPARATOR + "device" + i;
     }
   }
 
@@ -225,8 +225,8 @@ public abstract class AbstractInnerSpaceCompactionTest {
     ChunkCache.getInstance().clear();
     TimeSeriesMetadataCache.getInstance().clear();
     EnvironmentUtils.cleanEnv();
-    if (tempSGDir.exists()) {
-      FileUtils.deleteDirectory(tempSGDir);
+    if (tempDatabaseDir.exists()) {
+      FileUtils.deleteDirectory(tempDatabaseDir);
     }
   }
 

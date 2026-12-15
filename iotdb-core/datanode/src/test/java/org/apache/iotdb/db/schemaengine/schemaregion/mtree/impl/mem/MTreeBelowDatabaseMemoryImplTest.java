@@ -58,13 +58,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-public class MTreeBelowSGMemoryImplTest {
+public class MTreeBelowDatabaseMemoryImplTest {
 
   @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
 
   @Test
   public void testWideDeviceDeletionDoesNotScanChildrenPerMeasurement() throws Exception {
-    final MTreeBelowSGMemoryImpl mtree = newMTree();
+    final MTreeBelowDatabaseMemoryImpl mtree = newMTree();
     final int measurementCount = 1024;
     final List<String> measurements = new ArrayList<>();
     for (int i = 0; i < measurementCount; i++) {
@@ -100,7 +100,7 @@ public class MTreeBelowSGMemoryImplTest {
 
   @Test
   public void testDirectChildCountsAfterSnapshotWithNestedDevice() throws Exception {
-    final MTreeBelowSGMemoryImpl mtree = newMTree();
+    final MTreeBelowDatabaseMemoryImpl mtree = newMTree();
     for (final String path : Arrays.asList("root.sg.d.s1", "root.sg.d.child.s2")) {
       mtree.createTimeSeries(
           new MeasurementPath(path),
@@ -115,8 +115,8 @@ public class MTreeBelowSGMemoryImplTest {
     final File snapshotDir = temporaryFolder.newFolder();
     Assert.assertTrue(mtree.createSnapshot(snapshotDir));
     final MemSchemaRegionStatistics statistics = newRegionStatistics();
-    final MTreeBelowSGMemoryImpl recovered =
-        MTreeBelowSGMemoryImpl.loadFromSnapshot(
+    final MTreeBelowDatabaseMemoryImpl recovered =
+        MTreeBelowDatabaseMemoryImpl.loadFromSnapshot(
             snapshotDir,
             "root.sg",
             statistics,
@@ -138,7 +138,7 @@ public class MTreeBelowSGMemoryImplTest {
 
   @Test
   public void testAlignmentResetsWhenOnlyLogicalViewsRemain() throws Exception {
-    final MTreeBelowSGMemoryImpl mtree = newMTree();
+    final MTreeBelowDatabaseMemoryImpl mtree = newMTree();
     mtree.createTimeSeries(
         new MeasurementPath("root.sg.d.s"),
         TSDataType.INT32,
@@ -179,7 +179,7 @@ public class MTreeBelowSGMemoryImplTest {
 
   @Test
   public void testDeviceDescendantFlagIsMaintainedAcrossCreateDeleteAndRebuild() throws Exception {
-    final MTreeBelowSGMemoryImpl mtree = newMTree();
+    final MTreeBelowDatabaseMemoryImpl mtree = newMTree();
 
     mtree.createTimeSeries(
         new MeasurementPath("root.sg.a.b.s1"),
@@ -308,9 +308,9 @@ public class MTreeBelowSGMemoryImplTest {
     Assert.assertEquals(1, store.getWatchedChildLookupCount());
   }
 
-  private static MTreeBelowSGMemoryImpl newMTree() throws Exception {
+  private static MTreeBelowDatabaseMemoryImpl newMTree() throws Exception {
     final MemSchemaRegionStatistics regionStatistics = newRegionStatistics();
-    return new MTreeBelowSGMemoryImpl(
+    return new MTreeBelowDatabaseMemoryImpl(
         new PartialPath("root.sg"),
         node -> Collections.emptyMap(),
         node -> Collections.emptyMap(),
@@ -322,8 +322,8 @@ public class MTreeBelowSGMemoryImplTest {
     return new MemSchemaRegionStatistics(0, new MemSchemaEngineStatistics());
   }
 
-  private static void assertPathNotExist(final MTreeBelowSGMemoryImpl mtree, final PartialPath path)
-      throws MetadataException {
+  private static void assertPathNotExist(
+      final MTreeBelowDatabaseMemoryImpl mtree, final PartialPath path) throws MetadataException {
     try {
       mtree.getNodeByPath(path);
       Assert.fail("Expected path not exist: " + path.getFullPath());

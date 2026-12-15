@@ -86,9 +86,9 @@ public class SchemaFileLogTest {
 
     SchemaFile sf =
         (SchemaFile) SchemaFile.initSchemaFile("root.test.vRoot1", TEST_SCHEMA_REGION_ID);
-    IDatabaseMNode<ICachedMNode> newSGNode =
+    IDatabaseMNode<ICachedMNode> newDatabaseNode =
         nodeFactory.createDatabaseDeviceMNode(null, "newSG").getAsDatabaseMNode();
-    sf.updateDatabaseNode(newSGNode);
+    sf.updateDatabaseNode(newDatabaseNode);
 
     ICachedMNode root = virtualTriangleMTree(5, "root.test");
 

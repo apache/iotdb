@@ -43,7 +43,7 @@ import java.util.List;
 public class ShowDevicesStatement extends ShowStatement {
 
   private final PartialPath pathPattern;
-  private boolean hasSgCol;
+  private boolean hasDatabaseColumn;
   private SchemaFilter schemaFilter;
   private WhereCondition timeCondition;
 
@@ -64,12 +64,12 @@ public class ShowDevicesStatement extends ShowStatement {
     return pathPattern;
   }
 
-  public void setSgCol(boolean hasSgCol) {
-    this.hasSgCol = hasSgCol;
+  public void setDatabaseColumn(boolean hasDatabaseColumn) {
+    this.hasDatabaseColumn = hasDatabaseColumn;
   }
 
-  public boolean hasSgCol() {
-    return hasSgCol;
+  public boolean hasDatabaseColumn() {
+    return hasDatabaseColumn;
   }
 
   public void setTimeCondition(WhereCondition timeCondition) {

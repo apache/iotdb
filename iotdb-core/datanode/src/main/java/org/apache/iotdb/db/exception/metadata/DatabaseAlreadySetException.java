@@ -28,26 +28,26 @@ public class DatabaseAlreadySetException extends MetadataException {
 
   private final boolean hasChild;
 
-  private final String storageGroupPath;
+  private final String databasePath;
 
   public DatabaseAlreadySetException(String path) {
     super(getMessage(path, false), TSStatusCode.DATABASE_ALREADY_EXISTS.getStatusCode());
-    storageGroupPath = path;
+    databasePath = path;
     hasChild = false;
   }
 
   public DatabaseAlreadySetException(String path, boolean hasChild) {
     super(getMessage(path, hasChild), TSStatusCode.DATABASE_ALREADY_EXISTS.getStatusCode());
     this.hasChild = hasChild;
-    storageGroupPath = path;
+    databasePath = path;
   }
 
   public boolean isHasChild() {
     return hasChild;
   }
 
-  public String getStorageGroupPath() {
-    return storageGroupPath;
+  public String getDatabasePath() {
+    return databasePath;
   }
 
   private static String getMessage(String path, boolean hasChild) {

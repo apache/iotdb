@@ -43,14 +43,14 @@ public class PipeConfigRegionSourceMetrics implements IMetricSet {
 
   private volatile AbstractMetricService metricService;
 
-  private final Map<String, IoTDBConfigRegionSource> extractorMap = new ConcurrentHashMap<>();
+  private final Map<String, IoTDBConfigRegionSource> sourceMap = new ConcurrentHashMap<>();
 
   //////////////////////////// bindTo & unbindFrom (metric framework) ////////////////////////////
 
   @Override
   public synchronized void bindTo(final AbstractMetricService metricService) {
     this.metricService = metricService;
-    ImmutableSet.copyOf(extractorMap.keySet()).forEach(this::createMetrics);
+    ImmutableSet.copyOf(sourceMap.keySet()).forEach(this::createMetrics);
   }
 
   private void createMetrics(final String taskID) {
@@ -58,11 +58,11 @@ public class PipeConfigRegionSourceMetrics implements IMetricSet {
   }
 
   private void createAutoGauge(final String taskID) {
-    final IoTDBConfigRegionSource extractor = extractorMap.get(taskID);
+    final IoTDBConfigRegionSource extractor = sourceMap.get(taskID);
     metricService.createAutoGauge(
         Metric.UNTRANSFERRED_CONFIG_COUNT.toString(),
         MetricLevel.IMPORTANT,
-        extractorMap.get(taskID),
+        sourceMap.get(taskID),
         IoTDBConfigRegionSource::getUnTransferredEventCount,
         Tag.NAME.toString(),
         extractor.getPipeName(),
@@ -75,7 +75,7 @@ public class PipeConfigRegionSourceMetrics implements IMetricSet {
     // Keep the extractors registered: they register only once, so a metric service restart
     // must be able to bind them again.
     // Synchronized with the (de)registrations, which may remove a registration being unbound.
-    ImmutableSet.copyOf(extractorMap.keySet()).forEach(this::removeMetrics);
+    ImmutableSet.copyOf(sourceMap.keySet()).forEach(this::removeMetrics);
   }
 
   private void removeMetrics(final String taskID) {
@@ -83,7 +83,7 @@ public class PipeConfigRegionSourceMetrics implements IMetricSet {
   }
 
   private void removeAutoGauge(final String taskID) {
-    final IoTDBConfigRegionSource extractor = extractorMap.get(taskID);
+    final IoTDBConfigRegionSource extractor = sourceMap.get(taskID);
     // Pending event count
     metricService.remove(
         MetricType.AUTO_GAUGE,
@@ -98,14 +98,14 @@ public class PipeConfigRegionSourceMetrics implements IMetricSet {
 
   public synchronized void register(final IoTDBConfigRegionSource extractor) {
     final String taskID = extractor.getTaskID();
-    extractorMap.putIfAbsent(taskID, extractor);
+    sourceMap.putIfAbsent(taskID, extractor);
     if (Objects.nonNull(metricService)) {
       createMetrics(taskID);
     }
   }
 
   public synchronized void deregister(final String taskID) {
-    if (!extractorMap.containsKey(taskID)) {
+    if (!sourceMap.containsKey(taskID)) {
       LOGGER.warn(
           "Failed to deregister pipe config region extractor metrics, IoTDBConfigRegionExtractor({}) does not exist",
           taskID);
@@ -114,14 +114,14 @@ public class PipeConfigRegionSourceMetrics implements IMetricSet {
     if (Objects.nonNull(metricService)) {
       removeMetrics(taskID);
     }
-    extractorMap.remove(taskID);
+    sourceMap.remove(taskID);
   }
 
   //////////////////////////// Show pipes ////////////////////////////
 
   public long getRemainingEventCount(final String pipeName, final long creationTime) {
     final String taskID = pipeName + "_" + CONFIG_REGION_ID.getId() + "_" + creationTime;
-    final IoTDBConfigRegionSource extractor = extractorMap.get(taskID);
+    final IoTDBConfigRegionSource extractor = sourceMap.get(taskID);
     // Do not print log to allow collection when config region extractor does not exists
     if (Objects.isNull(extractor)) {
       return 0;

@@ -1339,7 +1339,7 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
   }
 
   @Override
-  public TSStatus setStorageGroup(long sessionId, String storageGroup) {
+  public TSStatus setStorageGroup(long sessionId, String database) {
     try {
       IClientSession clientSession = SESSION_MANAGER.getCurrSessionAndUpdateIdleTime();
       if (!SESSION_MANAGER.checkLogin(clientSession)) {
@@ -1347,9 +1347,9 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
       }
 
       // Step 1: Create SetStorageGroupStatement
-      DatabaseSchemaStatement statement = StatementGenerator.createStatement(storageGroup);
+      DatabaseSchemaStatement statement = StatementGenerator.createStatement(database);
       if (ENABLE_AUDIT_LOG) {
-        AuditLogger.log(String.format("create database %s", storageGroup), statement);
+        AuditLogger.log(String.format("create database %s", database), statement);
       }
       // permission check
       TSStatus status = AuthorityChecker.checkAuthority(statement, clientSession);
@@ -1563,7 +1563,7 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
   }
 
   @Override
-  public TSStatus deleteStorageGroups(long sessionId, List<String> storageGroups) {
+  public TSStatus deleteStorageGroups(long sessionId, List<String> databases) {
     try {
       IClientSession clientSession = SESSION_MANAGER.getCurrSessionAndUpdateIdleTime();
       if (!SESSION_MANAGER.checkLogin(clientSession)) {
@@ -1571,10 +1571,10 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
       }
 
       // Step 1: transfer from DeleteStorageGroupsReq to Statement
-      DeleteDatabaseStatement statement = StatementGenerator.createStatement(storageGroups);
+      DeleteDatabaseStatement statement = StatementGenerator.createStatement(databases);
 
       if (ENABLE_AUDIT_LOG) {
-        AuditLogger.log(String.format("delete databases: %s", storageGroups), statement);
+        AuditLogger.log(String.format("delete databases: %s", databases), statement);
       }
 
       // permission check

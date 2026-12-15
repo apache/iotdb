@@ -74,47 +74,45 @@ public class ShowDatabaseStatement extends ShowStatement implements IConfigState
   }
 
   public void buildTSBlock(
-      Map<String, TDatabaseInfo> storageGroupInfoMap, SettableFuture<ConfigTaskResult> future)
+      Map<String, TDatabaseInfo> databaseInfoMap, SettableFuture<ConfigTaskResult> future)
       throws IllegalPathException {
 
     List<TSDataType> outputDataTypes =
         isDetailed
-            ? ColumnHeaderConstant.showStorageGroupsDetailColumnHeaders.stream()
+            ? ColumnHeaderConstant.showDatabasesDetailColumnHeaders.stream()
                 .map(ColumnHeader::getColumnType)
                 .collect(Collectors.toList())
-            : ColumnHeaderConstant.showStorageGroupsColumnHeaders.stream()
+            : ColumnHeaderConstant.showDatabasesColumnHeaders.stream()
                 .map(ColumnHeader::getColumnType)
                 .collect(Collectors.toList());
 
     TsBlockBuilder builder = new TsBlockBuilder(outputDataTypes);
-    for (Map.Entry<String, TDatabaseInfo> entry : storageGroupInfoMap.entrySet()) {
-      String storageGroup = entry.getKey();
-      TDatabaseInfo storageGroupInfo = entry.getValue();
+    for (Map.Entry<String, TDatabaseInfo> entry : databaseInfoMap.entrySet()) {
+      String database = entry.getKey();
+      TDatabaseInfo databaseInfo = entry.getValue();
 
       builder.getTimeColumnBuilder().writeLong(0L);
-      builder
-          .getColumnBuilder(0)
-          .writeBinary(new Binary(storageGroup, TSFileConfig.STRING_CHARSET));
-      builder.getColumnBuilder(1).writeInt(storageGroupInfo.getSchemaReplicationFactor());
-      builder.getColumnBuilder(2).writeInt(storageGroupInfo.getDataReplicationFactor());
-      builder.getColumnBuilder(3).writeLong(storageGroupInfo.getTimePartitionOrigin());
-      builder.getColumnBuilder(4).writeLong(storageGroupInfo.getTimePartitionInterval());
+      builder.getColumnBuilder(0).writeBinary(new Binary(database, TSFileConfig.STRING_CHARSET));
+      builder.getColumnBuilder(1).writeInt(databaseInfo.getSchemaReplicationFactor());
+      builder.getColumnBuilder(2).writeInt(databaseInfo.getDataReplicationFactor());
+      builder.getColumnBuilder(3).writeLong(databaseInfo.getTimePartitionOrigin());
+      builder.getColumnBuilder(4).writeLong(databaseInfo.getTimePartitionInterval());
       if (isDetailed) {
-        builder.getColumnBuilder(5).writeInt(storageGroupInfo.getSchemaRegionNum());
-        builder.getColumnBuilder(6).writeInt(storageGroupInfo.getMaxSchemaRegionNum());
-        builder.getColumnBuilder(7).writeInt(storageGroupInfo.getDataRegionNum());
-        builder.getColumnBuilder(8).writeInt(storageGroupInfo.getMaxDataRegionNum());
+        builder.getColumnBuilder(5).writeInt(databaseInfo.getSchemaRegionNum());
+        builder.getColumnBuilder(6).writeInt(databaseInfo.getMaxSchemaRegionNum());
+        builder.getColumnBuilder(7).writeInt(databaseInfo.getDataRegionNum());
+        builder.getColumnBuilder(8).writeInt(databaseInfo.getMaxDataRegionNum());
       }
       builder.declarePosition();
     }
 
-    DatasetHeader datasetHeader = DatasetHeaderFactory.getShowStorageGroupHeader(isDetailed);
+    DatasetHeader datasetHeader = DatasetHeaderFactory.getShowDatabaseHeader(isDetailed);
     future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS, builder.build(), datasetHeader));
   }
 
   @Override
   public <R, C> R accept(StatementVisitor<R, C> visitor, C context) {
-    return visitor.visitShowStorageGroup(this, context);
+    return visitor.visitShowDatabase(this, context);
   }
 
   @Override

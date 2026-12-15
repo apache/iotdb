@@ -597,7 +597,7 @@ public class ConfigNodeRPCServiceProcessor implements IConfigNodeRPCService.Ifac
         (CountDatabaseResp) configManager.countMatchedDatabases(plan);
 
     TCountDatabaseResp resp = new TCountDatabaseResp();
-    countDatabaseResp.convertToRPCCountStorageGroupResp(resp);
+    countDatabaseResp.convertToRPCCountDatabaseResp(resp);
     return resp;
   }
 
@@ -611,7 +611,7 @@ public class ConfigNodeRPCServiceProcessor implements IConfigNodeRPCService.Ifac
     DatabaseSchemaResp databaseSchemaResp =
         (DatabaseSchemaResp) configManager.getMatchedDatabaseSchemas(plan);
 
-    return databaseSchemaResp.convertToRPCStorageGroupSchemaResp();
+    return databaseSchemaResp.convertToRPCDatabaseSchemaResp();
   }
 
   @Override
@@ -934,13 +934,13 @@ public class ConfigNodeRPCServiceProcessor implements IConfigNodeRPCService.Ifac
   @Override
   public TSStatus flush(TFlushReq req) throws TException {
     if (req.storageGroups != null) {
-      List<PartialPath> noExistSg =
+      List<PartialPath> missingDatabases =
           configManager
               .getPartitionManager()
               .filterUnExistDatabases(PartialPath.fromStringList(req.storageGroups));
-      if (!noExistSg.isEmpty()) {
+      if (!missingDatabases.isEmpty()) {
         StringBuilder sb = new StringBuilder();
-        noExistSg.forEach(storageGroup -> sb.append(storageGroup.getFullPath()).append(","));
+        missingDatabases.forEach(database -> sb.append(database.getFullPath()).append(","));
         return RpcUtils.getStatus(
             TSStatusCode.DATABASE_NOT_EXIST,
             "storageGroup " + sb.subSequence(0, sb.length() - 1) + " does not exist");

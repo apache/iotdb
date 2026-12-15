@@ -76,7 +76,7 @@ import static org.junit.Assert.fail;
 
 public class AlignedSeriesScanOperatorTest {
 
-  private static final String SERIES_SCAN_OPERATOR_TEST_SG = "root.AlignedSeriesScanOperatorTest";
+  private static final String SERIES_SCAN_OPERATOR_TEST_DB = "root.AlignedSeriesScanOperatorTest";
   private static final List<MeasurementSchema> measurementSchemas = new ArrayList<>();
 
   private static final List<TsFileResource> seqResources = new ArrayList<>();
@@ -87,7 +87,7 @@ public class AlignedSeriesScanOperatorTest {
   @BeforeClass
   public static void setUp() throws MetadataException, IOException, WriteProcessException {
     AlignedSeriesTestUtil.setUp(
-        measurementSchemas, seqResources, unSeqResources, SERIES_SCAN_OPERATOR_TEST_SG);
+        measurementSchemas, seqResources, unSeqResources, SERIES_SCAN_OPERATOR_TEST_DB);
   }
 
   @AfterClass
@@ -102,7 +102,7 @@ public class AlignedSeriesScanOperatorTest {
     try {
       AlignedPath alignedPath =
           new AlignedPath(
-              SERIES_SCAN_OPERATOR_TEST_SG + ".device0",
+              SERIES_SCAN_OPERATOR_TEST_DB + ".device0",
               measurementSchemas.stream()
                   .map(MeasurementSchema::getMeasurementId)
                   .collect(Collectors.toList()),
@@ -182,7 +182,7 @@ public class AlignedSeriesScanOperatorTest {
     try {
       AlignedPath alignedPath1 =
           new AlignedPath(
-              SERIES_SCAN_OPERATOR_TEST_SG + ".device0",
+              SERIES_SCAN_OPERATOR_TEST_DB + ".device0",
               measurementSchemas.stream()
                   .map(MeasurementSchema::getMeasurementId)
                   .collect(Collectors.toList()),
@@ -234,7 +234,7 @@ public class AlignedSeriesScanOperatorTest {
 
       AlignedPath alignedPath2 =
           new AlignedPath(
-              SERIES_SCAN_OPERATOR_TEST_SG + ".device1",
+              SERIES_SCAN_OPERATOR_TEST_DB + ".device1",
               measurementSchemas.stream()
                   .map(MeasurementSchema::getMeasurementId)
                   .collect(Collectors.toList()),
@@ -266,7 +266,7 @@ public class AlignedSeriesScanOperatorTest {
 
       MeasurementPath measurementPath3 =
           new MeasurementPath(
-              SERIES_SCAN_OPERATOR_TEST_SG + ".device2.sensor0", TSDataType.BOOLEAN);
+              SERIES_SCAN_OPERATOR_TEST_DB + ".device2.sensor0", TSDataType.BOOLEAN);
 
       SeriesScanOptions.Builder scanOptionsBuilder = new SeriesScanOptions.Builder();
       scanOptionsBuilder.withAllSensors(allSensors);
@@ -283,7 +283,7 @@ public class AlignedSeriesScanOperatorTest {
           .setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath4 =
-          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_SG + ".device2.sensor1", TSDataType.INT32);
+          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_DB + ".device2.sensor1", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator4 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(3),
@@ -297,7 +297,7 @@ public class AlignedSeriesScanOperatorTest {
           .setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath5 =
-          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_SG + ".device2.sensor2", TSDataType.INT64);
+          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_DB + ".device2.sensor2", TSDataType.INT64);
       SeriesScanOperator seriesScanOperator5 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(4),
@@ -311,7 +311,7 @@ public class AlignedSeriesScanOperatorTest {
           .setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath6 =
-          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_SG + ".device2.sensor3", TSDataType.FLOAT);
+          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_DB + ".device2.sensor3", TSDataType.FLOAT);
       SeriesScanOperator seriesScanOperator6 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(5),
@@ -325,7 +325,7 @@ public class AlignedSeriesScanOperatorTest {
           .setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath7 =
-          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_SG + ".device2.sensor4", TSDataType.DOUBLE);
+          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_DB + ".device2.sensor4", TSDataType.DOUBLE);
       SeriesScanOperator seriesScanOperator7 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(6),
@@ -339,7 +339,7 @@ public class AlignedSeriesScanOperatorTest {
           .setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath8 =
-          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_SG + ".device2.sensor5", TSDataType.TEXT);
+          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_DB + ".device2.sensor5", TSDataType.TEXT);
       SeriesScanOperator seriesScanOperator8 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(7),
@@ -478,7 +478,7 @@ public class AlignedSeriesScanOperatorTest {
     try {
       AlignedPath alignedPath1 =
           new AlignedPath(
-              SERIES_SCAN_OPERATOR_TEST_SG + ".device0",
+              SERIES_SCAN_OPERATOR_TEST_DB + ".device0",
               measurementSchemas.stream()
                   .map(MeasurementSchema::getMeasurementId)
                   .collect(Collectors.toList()),
@@ -530,7 +530,7 @@ public class AlignedSeriesScanOperatorTest {
 
       AlignedPath alignedPath2 =
           new AlignedPath(
-              SERIES_SCAN_OPERATOR_TEST_SG + ".device1",
+              SERIES_SCAN_OPERATOR_TEST_DB + ".device1",
               measurementSchemas.stream()
                   .map(MeasurementSchema::getMeasurementId)
                   .collect(Collectors.toList()),
@@ -562,7 +562,7 @@ public class AlignedSeriesScanOperatorTest {
 
       MeasurementPath measurementPath3 =
           new MeasurementPath(
-              SERIES_SCAN_OPERATOR_TEST_SG + ".device2.sensor0", TSDataType.BOOLEAN);
+              SERIES_SCAN_OPERATOR_TEST_DB + ".device2.sensor0", TSDataType.BOOLEAN);
       SeriesScanOptions.Builder scanOptionsBuilder = new SeriesScanOptions.Builder();
       scanOptionsBuilder.withAllSensors(allSensors);
       SeriesScanOperator seriesScanOperator3 =
@@ -578,7 +578,7 @@ public class AlignedSeriesScanOperatorTest {
           .setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath4 =
-          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_SG + ".device2.sensor1", TSDataType.INT32);
+          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_DB + ".device2.sensor1", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator4 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(3),
@@ -592,7 +592,7 @@ public class AlignedSeriesScanOperatorTest {
           .setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath5 =
-          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_SG + ".device2.sensor2", TSDataType.INT64);
+          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_DB + ".device2.sensor2", TSDataType.INT64);
       SeriesScanOperator seriesScanOperator5 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(4),
@@ -606,7 +606,7 @@ public class AlignedSeriesScanOperatorTest {
           .setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath6 =
-          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_SG + ".device2.sensor3", TSDataType.FLOAT);
+          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_DB + ".device2.sensor3", TSDataType.FLOAT);
       SeriesScanOperator seriesScanOperator6 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(5),
@@ -620,7 +620,7 @@ public class AlignedSeriesScanOperatorTest {
           .setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath7 =
-          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_SG + ".device2.sensor4", TSDataType.DOUBLE);
+          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_DB + ".device2.sensor4", TSDataType.DOUBLE);
       SeriesScanOperator seriesScanOperator7 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(6),
@@ -634,7 +634,7 @@ public class AlignedSeriesScanOperatorTest {
           .setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath8 =
-          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_SG + ".device2.sensor5", TSDataType.TEXT);
+          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_DB + ".device2.sensor5", TSDataType.TEXT);
       SeriesScanOperator seriesScanOperator8 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(7),

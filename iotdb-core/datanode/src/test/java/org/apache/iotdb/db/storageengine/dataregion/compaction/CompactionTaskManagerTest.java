@@ -46,19 +46,19 @@ import java.util.concurrent.Future;
 
 public class CompactionTaskManagerTest extends InnerCompactionTest {
   static final Logger LOGGER = LoggerFactory.getLogger(CompactionTaskManagerTest.class);
-  File tempSGDir;
+  File tempDatabaseDir;
   final long MAX_WAITING_TIME = 120_000;
 
   private ICompactionPerformer performer;
 
   @Before
   public void setUp() throws Exception {
-    tempSGDir = new File(TestConstant.getTestTsFileDir("root.compactionTest", 0, 0));
-    if (tempSGDir.exists()) {
-      FileUtils.deleteDirectory(tempSGDir);
+    tempDatabaseDir = new File(TestConstant.getTestTsFileDir("root.compactionTest", 0, 0));
+    if (tempDatabaseDir.exists()) {
+      FileUtils.deleteDirectory(tempDatabaseDir);
     }
     CompactionTaskManager.getInstance().restart();
-    Assert.assertTrue(tempSGDir.mkdirs());
+    Assert.assertTrue(tempDatabaseDir.mkdirs());
     super.setUp();
     performer = new FastCompactionPerformer(false);
     performer.setSourceFiles(seqResources);
@@ -74,7 +74,7 @@ public class CompactionTaskManagerTest extends InnerCompactionTest {
   public void testRepeatedSubmitBeforeExecution() throws Exception {
     LOGGER.warn("testRepeatedSubmitBeforeExecution");
     TsFileManager tsFileManager =
-        new TsFileManager("root.compactionTest", "0", tempSGDir.getAbsolutePath());
+        new TsFileManager("root.compactionTest", "0", tempDatabaseDir.getAbsolutePath());
     tsFileManager.addAll(seqResources, true);
     InnerSpaceCompactionTask task1 =
         new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, performer, 0);
@@ -113,7 +113,7 @@ public class CompactionTaskManagerTest extends InnerCompactionTest {
   public void testRepeatedSubmitWhenExecuting() throws Exception {
     LOGGER.warn("testRepeatedSubmitWhenExecuting");
     TsFileManager tsFileManager =
-        new TsFileManager("root.compactionTest", "0", tempSGDir.getAbsolutePath());
+        new TsFileManager("root.compactionTest", "0", tempDatabaseDir.getAbsolutePath());
     tsFileManager.addAll(seqResources, true);
     InnerSpaceCompactionTask task1 =
         new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, performer, 0);
@@ -153,7 +153,7 @@ public class CompactionTaskManagerTest extends InnerCompactionTest {
   public void testRepeatedSubmitAfterExecution() throws Exception {
     LOGGER.warn("testRepeatedSubmitAfterExecution");
     TsFileManager tsFileManager =
-        new TsFileManager("root.compactionTest", "0", tempSGDir.getAbsolutePath());
+        new TsFileManager("root.compactionTest", "0", tempDatabaseDir.getAbsolutePath());
     tsFileManager.addAll(seqResources, true);
     InnerSpaceCompactionTask task1 =
         new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, performer, 0);
@@ -179,7 +179,7 @@ public class CompactionTaskManagerTest extends InnerCompactionTest {
   public void testRemoveSelfFromRunningList() throws Exception {
     LOGGER.warn("testRemoveSelfFromRunningList");
     TsFileManager tsFileManager =
-        new TsFileManager("root.compactionTest", "0", tempSGDir.getAbsolutePath());
+        new TsFileManager("root.compactionTest", "0", tempDatabaseDir.getAbsolutePath());
     tsFileManager.addAll(seqResources, true);
     InnerSpaceCompactionTask task1 =
         new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, performer, 0);
@@ -208,7 +208,7 @@ public class CompactionTaskManagerTest extends InnerCompactionTest {
   @Test
   public void testSizeTieredCompactionStatus() throws Exception {
     TsFileManager tsFileManager =
-        new TsFileManager("root.compactionTest", "0", tempSGDir.getAbsolutePath());
+        new TsFileManager("root.compactionTest", "0", tempDatabaseDir.getAbsolutePath());
     tsFileManager.addAll(seqResources, true);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, performer, 0);
@@ -230,7 +230,7 @@ public class CompactionTaskManagerTest extends InnerCompactionTest {
   @Test
   public void testRewriteCrossCompactionFileStatus() throws Exception {
     TsFileManager tsFileManager =
-        new TsFileManager("root.compactionTest", "0", tempSGDir.getAbsolutePath());
+        new TsFileManager("root.compactionTest", "0", tempDatabaseDir.getAbsolutePath());
     seqResources = seqResources.subList(1, 5);
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);

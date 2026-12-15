@@ -62,10 +62,10 @@ public class AlignedSeriesTestUtil {
       List<MeasurementSchema> measurementSchemas,
       List<TsFileResource> seqResources,
       List<TsFileResource> unseqResources,
-      String sgName)
+      String databaseName)
       throws MetadataException, IOException, WriteProcessException {
-    prepareSeries(measurementSchemas, sgName);
-    prepareFiles(seqResources, unseqResources, measurementSchemas, sgName);
+    prepareSeries(measurementSchemas, databaseName);
+    prepareFiles(seqResources, unseqResources, measurementSchemas, databaseName);
   }
 
   public static void tearDown(
@@ -83,29 +83,29 @@ public class AlignedSeriesTestUtil {
       List<TsFileResource> seqResources,
       List<TsFileResource> unseqResources,
       List<MeasurementSchema> measurementSchemas,
-      String sgName)
+      String databaseName)
       throws IOException, WriteProcessException {
     int seqFileNum = 5;
     long ptNum = 100;
     for (int i = 0; i < seqFileNum; i++) {
-      File file = new File(TestConstant.getTestTsFilePath(sgName, 0, 0, i));
+      File file = new File(TestConstant.getTestTsFilePath(databaseName, 0, 0, i));
       TsFileResource tsFileResource = new TsFileResource(file);
       tsFileResource.setStatusForTest(TsFileResourceStatus.NORMAL);
       tsFileResource.setMinPlanIndex(i);
       tsFileResource.setMaxPlanIndex(i);
       seqResources.add(tsFileResource);
-      prepareFile(sgName, tsFileResource, i * ptNum, ptNum, 0, measurementSchemas);
+      prepareFile(databaseName, tsFileResource, i * ptNum, ptNum, 0, measurementSchemas);
     }
     int unseqFileNum = 5;
     for (int i = 0; i < unseqFileNum; i++) {
-      File file = new File(TestConstant.getTestTsFilePath(sgName, 0, 0, i + seqFileNum));
+      File file = new File(TestConstant.getTestTsFilePath(databaseName, 0, 0, i + seqFileNum));
       TsFileResource tsFileResource = new TsFileResource(file);
       tsFileResource.setStatusForTest(TsFileResourceStatus.NORMAL);
       tsFileResource.setMinPlanIndex(i + seqFileNum);
       tsFileResource.setMaxPlanIndex(i + seqFileNum);
       unseqResources.add(tsFileResource);
       prepareFile(
-          sgName,
+          databaseName,
           tsFileResource,
           i * ptNum,
           ptNum * (i + 1) / unseqFileNum,
@@ -113,17 +113,18 @@ public class AlignedSeriesTestUtil {
           measurementSchemas);
     }
 
-    File file = new File(TestConstant.getTestTsFilePath(sgName, 0, 0, seqFileNum + unseqFileNum));
+    File file =
+        new File(TestConstant.getTestTsFilePath(databaseName, 0, 0, seqFileNum + unseqFileNum));
     TsFileResource tsFileResource = new TsFileResource(file);
     tsFileResource.setStatusForTest(TsFileResourceStatus.NORMAL);
     tsFileResource.setMinPlanIndex(seqFileNum + unseqFileNum);
     tsFileResource.setMaxPlanIndex(seqFileNum + unseqFileNum);
     unseqResources.add(tsFileResource);
-    prepareFile(sgName, tsFileResource, 0, ptNum * 2, 20000, measurementSchemas);
+    prepareFile(databaseName, tsFileResource, 0, ptNum * 2, 20000, measurementSchemas);
   }
 
   private static void prepareFile(
-      String sgName,
+      String databaseName,
       TsFileResource tsFileResource,
       long timeOffset,
       long ptNum,
@@ -136,9 +137,9 @@ public class AlignedSeriesTestUtil {
     }
     TsFileWriter fileWriter = new TsFileWriter(file);
 
-    String device0 = sgName + PATH_SEPARATOR + "device0";
-    String device1 = sgName + PATH_SEPARATOR + "device1";
-    String device2 = sgName + PATH_SEPARATOR + "device2";
+    String device0 = databaseName + PATH_SEPARATOR + "device0";
+    String device1 = databaseName + PATH_SEPARATOR + "device1";
+    String device2 = databaseName + PATH_SEPARATOR + "device2";
 
     fileWriter.registerAlignedTimeseries(new Path(device0), measurementSchemas);
     fileWriter.registerAlignedTimeseries(new Path(device1), measurementSchemas);
@@ -179,7 +180,7 @@ public class AlignedSeriesTestUtil {
     fileWriter.close();
   }
 
-  private static void prepareSeries(List<MeasurementSchema> measurementSchemas, String sgName)
+  private static void prepareSeries(List<MeasurementSchema> measurementSchemas, String databaseName)
       throws MetadataException {
 
     measurementSchemas.add(

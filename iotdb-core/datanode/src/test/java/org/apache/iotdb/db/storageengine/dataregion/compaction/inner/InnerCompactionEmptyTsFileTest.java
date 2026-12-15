@@ -40,27 +40,27 @@ import java.util.concurrent.Future;
 
 public class InnerCompactionEmptyTsFileTest extends InnerCompactionTest {
 
-  File tempSGDir;
+  File tempDatabaseDir;
 
   @Before
   public void setUp() throws Exception {
-    tempSGDir = new File(TestConstant.getTestTsFileDir("root.compactionTest", 0, 0));
-    if (!tempSGDir.exists()) {
-      Assert.assertTrue(tempSGDir.mkdirs());
+    tempDatabaseDir = new File(TestConstant.getTestTsFileDir("root.compactionTest", 0, 0));
+    if (!tempDatabaseDir.exists()) {
+      Assert.assertTrue(tempDatabaseDir.mkdirs());
     }
     seqFileNum = 0;
     unseqFileNum = 4;
     super.setUp();
     CompactionTaskManager.getInstance().restart();
-    tempSGDir = new File(TestConstant.BASE_OUTPUT_PATH.concat("tempSG"));
-    tempSGDir.mkdirs();
-    tsFileManager = new TsFileManager(COMPACTION_TEST_SG, "0", tempSGDir.getAbsolutePath());
+    tempDatabaseDir = new File(TestConstant.BASE_OUTPUT_PATH.concat("tempSG"));
+    tempDatabaseDir.mkdirs();
+    tsFileManager = new TsFileManager(COMPACTION_TEST_DB, "0", tempDatabaseDir.getAbsolutePath());
   }
 
   @After
   public void tearDown() throws IOException, StorageEngineException {
     super.tearDown();
-    FileUtils.deleteDirectory(tempSGDir);
+    FileUtils.deleteDirectory(tempDatabaseDir);
   }
 
   @Override
