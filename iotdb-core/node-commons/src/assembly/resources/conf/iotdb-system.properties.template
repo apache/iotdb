@@ -143,9 +143,9 @@ schema_replication_factor=1
 # Datatype: string
 schema_region_consensus_protocol_class=org.apache.iotdb.consensus.ratis.RatisConsensus
 
-# Parse and validate config_node_consensus_protocol_class and schema_region_consensus_protocol_class
-# as startup-critical settings when true. Both accept SimpleConsensus and RatisConsensus class names.
-# false: warn and use the built-in default for an invalid value; true: warn and fail startup.
+# When config_node_consensus_protocol_class is invalid, ConfigNode logs a warning.
+# If this setting is false, ConfigNode uses the default protocol. If true, it fails to start.
+# An invalid schema_region_consensus_protocol_class always prevents ConfigNode startup.
 # Type: boolean (true or false). Default: false.
 # effectiveMode: restart
 strict_config_validation=false
