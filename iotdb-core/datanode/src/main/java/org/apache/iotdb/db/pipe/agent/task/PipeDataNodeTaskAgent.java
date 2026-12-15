@@ -656,12 +656,12 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
                   });
     }
 
-    private boolean sameRunningTasks(final PipeRuntimeMeta desired, final PipeRuntimeMeta actual) {
-      if (desired.getStatus().get() != PipeStatus.RUNNING) {
-        return desired.equals(actual);
-      }
-      // An existing task keeps its local progress on reconciliation. The coordinator checkpoint
-      // can lag behind while the agent continues to process events during another pipe's startup.
+    private boolean sameTaskLayout(final PipeRuntimeMeta desired, final PipeRuntimeMeta actual) {
+      // Normal reconciliation never changes progress of existing tasks. The coordinator copy may
+      // be ahead for regions led by another DataNode (heartbeat updates), and the local copy may
+      // be ahead for tasks that ran during this startup. Compare only region keys, leader
+      // assignment and the coordinator-side task exceptions; local exceptions are checked by
+      // isHealthy().
       final Map<Integer, PipeTaskMeta> localTasks = actual.getConsensusGroupId2TaskMetaMap();
       final Map<Integer, PipeTaskMeta> targets = desired.getConsensusGroupId2TaskMetaMap();
       if (!targets.keySet().equals(localTasks.keySet())) {
@@ -670,9 +670,7 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
       for (final Map.Entry<Integer, PipeTaskMeta> entry : targets.entrySet()) {
         final PipeTaskMeta local = localTasks.get(entry.getKey());
         final PipeTaskMeta target = entry.getValue();
-        if (local.getLeaderNodeId() != target.getLeaderNodeId()
-            || target.hasExceptionMessages()
-            || !local.getProgressIndex().isEqualOrAfter(target.getProgressIndex())) {
+        if (local.getLeaderNodeId() != target.getLeaderNodeId() || target.hasExceptionMessages()) {
           return false;
         }
       }
@@ -705,16 +703,14 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
               || desired.getExceptionsClearTime() != actual.getExceptionsClearTime()
               || desired.getIsStoppedByRuntimeException()
               || !desired.getNodeId2PipeRuntimeExceptionMap().isEmpty()
-              || !desired
-                  .getConsensusGroupId2TaskMetaMap()
-                  .equals(actual.getConsensusGroupId2TaskMetaMap())) {
+              || !sameTaskLayout(desired, actual)) {
             return false;
           }
         } else if (desired.getStatus().get() != actual.getStatus().get()
             || desired.getExceptionsClearTime() != actual.getExceptionsClearTime()
             || desired.getIsStoppedByRuntimeException()
             || !desired.getNodeId2PipeRuntimeExceptionMap().isEmpty()
-            || !sameRunningTasks(desired, actual)) {
+            || !sameTaskLayout(desired, actual)) {
           return false;
         }
       }
