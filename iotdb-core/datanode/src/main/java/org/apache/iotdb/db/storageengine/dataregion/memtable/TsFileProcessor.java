@@ -1305,9 +1305,11 @@ public class TsFileProcessor {
     }
   }
 
+  // A processor can receive a deletion before its first working memtable is created.
   public WALFlushListener logDeleteDataNodeInWAL(DeleteDataNode deleteDataNode) {
     walEntryNum++;
-    return walNode.log(workMemTable.getMemTableId(), deleteDataNode);
+    return walNode.log(
+        workMemTable == null ? MEMTABLE_NOT_EXIST : workMemTable.getMemTableId(), deleteDataNode);
   }
 
   public TsFileResource getTsFileResource() {
@@ -1711,42 +1713,48 @@ public class TsFileProcessor {
       }
     }
 
-    try {
+    // Keep deletion registration atomic with writing modifications and releasing the memtable.
+    // Acquire the deque monitor first, matching syncReleaseFlushedMemTable's lock order.
+    synchronized (flushingMemTables) {
       flushQueryLock.writeLock().lock();
-      Iterator<Pair<Modification, IMemTable>> iterator = modsToMemtable.iterator();
-      while (iterator.hasNext()) {
-        Pair<Modification, IMemTable> entry = iterator.next();
-        if (entry.right.equals(memTableToFlush)) {
-          entry.left.setFileOffset(tsFileResource.getTsFileSize());
-          this.tsFileResource.getModFile().write(entry.left);
-          tsFileResource.getModFile().close();
-          iterator.remove();
-          logger.info(
-              "[Deletion] Deletion with path: {}, time:{}-{} written when flush memtable",
-              entry.left.getPath(),
-              ((Deletion) (entry.left)).getStartTime(),
-              ((Deletion) (entry.left)).getEndTime());
+      try {
+        try {
+          Iterator<Pair<Modification, IMemTable>> iterator = modsToMemtable.iterator();
+          while (iterator.hasNext()) {
+            Pair<Modification, IMemTable> entry = iterator.next();
+            if (entry.right.equals(memTableToFlush)) {
+              entry.left.setFileOffset(tsFileResource.getTsFileSize());
+              this.tsFileResource.getModFile().write(entry.left);
+              tsFileResource.getModFile().close();
+              iterator.remove();
+              logger.info(
+                  "[Deletion] Deletion with path: {}, time:{}-{} written when flush memtable",
+                  entry.left.getPath(),
+                  ((Deletion) (entry.left)).getStartTime(),
+                  ((Deletion) (entry.left)).getEndTime());
+            }
+          }
+        } catch (IOException e) {
+          logger.error(
+              "Meet error when writing into ModificationFile file of {} ",
+              tsFileResource.getTsFile().getAbsolutePath(),
+              e);
         }
+
+        if (logger.isDebugEnabled()) {
+          logger.debug(
+              "{}: {} try get lock to release a memtable (signal={})",
+              storageGroupName,
+              tsFileResource.getTsFile().getAbsolutePath(),
+              memTableToFlush.isSignalMemTable());
+        }
+
+        // For sync flush
+        syncReleaseFlushedMemTable(memTableToFlush);
+      } finally {
+        flushQueryLock.writeLock().unlock();
       }
-    } catch (IOException e) {
-      logger.error(
-          "Meet error when writing into ModificationFile file of {} ",
-          tsFileResource.getTsFile().getAbsolutePath(),
-          e);
-    } finally {
-      flushQueryLock.writeLock().unlock();
     }
-
-    if (logger.isDebugEnabled()) {
-      logger.debug(
-          "{}: {} try get lock to release a memtable (signal={})",
-          storageGroupName,
-          tsFileResource.getTsFile().getAbsolutePath(),
-          memTableToFlush.isSignalMemTable());
-    }
-
-    // For sync flush
-    syncReleaseFlushedMemTable(memTableToFlush);
     // Call flushed listener after memtable is released safely
     for (FlushListener flushListener : flushListeners) {
       flushListener.onMemTableFlushed(memTableToFlush);
