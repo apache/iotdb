@@ -28,6 +28,7 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 public class PipePluginAgentNormalizationTest {
@@ -43,6 +44,59 @@ public class PipePluginAgentNormalizationTest {
                         "extractor", "iotdb-extractor",
                         "extractor.path", "root.sg.**",
                         " Extractor.Path ", "root.other.**"))));
+  }
+
+  @Test
+  public void testRejectEquivalentBuiltinKeysOnCreateAndUpdate() {
+    Assert.assertThrows(
+        PipeException.class,
+        () ->
+            PipePluginAgent.normalizeSourceParameters(
+                new PipeParameters(Map.of("source.path", "root.a.**", "path", "root.b.**"))));
+    Assert.assertThrows(
+        PipeException.class,
+        () ->
+            PipePluginAgent.normalizeSinkParametersForUpdate(
+                new PipeParameters(
+                    Map.of("sink.database", "TargetDB", " Connector.Database ", "OtherDB")),
+                new PipeParameters(
+                    Map.of("sink", BuiltinPipePlugin.WRITE_BACK_SINK.getPipePluginName()))));
+  }
+
+  @Test
+  public void testLegacyAliasSelectionIsIndependentOfOrder() {
+    final Map<String, String> attributes = new LinkedHashMap<>();
+    attributes.put(" Connector.Database ", "IgnoredDB");
+    attributes.put("sink.database", "TargetDB");
+    attributes.put(" NODE-URLS ", "FirstHost");
+    attributes.put(" Sink.Node-Urls ", "OtherHost");
+    final Map<String, String> reversed = new LinkedHashMap<>();
+    reversed.put(" Sink.Node-Urls ", "OtherHost");
+    reversed.put(" NODE-URLS ", "FirstHost");
+    reversed.put("sink.database", "TargetDB");
+    reversed.put(" Connector.Database ", "IgnoredDB");
+
+    for (final Map<String, String> input : List.of(attributes, reversed)) {
+      Assert.assertEquals(
+          Map.of("sink.database", "TargetDB", "node-urls", "FirstHost"),
+          PipePluginAgent.normalizeSinkParametersForDeserialization(new PipeParameters(input))
+              .getAttribute());
+    }
+  }
+
+  @Test
+  public void testCustomPluginAliasesRemainDistinct() {
+    final Map<String, String> attributes =
+        Map.of("processor", "custom-processor", "processor.mode", " ON ", "mode", "Off");
+    Assert.assertEquals(
+        attributes,
+        PipePluginAgent.normalizeProcessorParameters(new PipeParameters(attributes))
+            .getAttribute());
+    Assert.assertEquals(
+        attributes,
+        PipePluginAgent.normalizeProcessorParametersForDeserialization(
+                new PipeParameters(attributes))
+            .getAttribute());
   }
 
   @Test
