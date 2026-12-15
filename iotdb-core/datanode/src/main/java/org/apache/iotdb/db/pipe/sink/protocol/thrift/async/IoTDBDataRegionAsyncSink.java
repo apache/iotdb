@@ -35,6 +35,7 @@ import org.apache.iotdb.commons.pipe.resource.PipeStopStrategy;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
 import org.apache.iotdb.commons.pipe.sink.protocol.IoTDBSink;
 import org.apache.iotdb.commons.utils.ErrorHandlingCommonUtils;
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.event.common.heartbeat.PipeHeartbeatEvent;
 import org.apache.iotdb.db.pipe.event.common.schema.PipeSchemaRegionWritePlanEvent;
@@ -504,6 +505,19 @@ public class IoTDBDataRegionAsyncSink extends IoTDBSink {
       throws Exception {
     final PipeTsFileInsertionEvent pipeTsFileInsertionEvent =
         (PipeTsFileInsertionEvent) tsFileInsertionEvent;
+    try {
+      if (!pipeTsFileInsertionEvent.waitForTsFileClose()) {
+        LOGGER.warn(
+            DataNodePipeMessages.PIPE_SKIPPING_TEMPORARY_TSFILE_WHICH_SHOULDN_T,
+            pipeTsFileInsertionEvent.getTsFile());
+        // Treat an empty file as completed so retries do not enqueue it again.
+        return true;
+      }
+    } catch (final InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw e;
+    }
+
     // We increase the reference count for this event to determine if the event may be released.
     if (!pipeTsFileInsertionEvent.increaseReferenceCount(
         IoTDBDataRegionAsyncSink.class.getName())) {
@@ -681,7 +695,7 @@ public class IoTDBDataRegionAsyncSink extends IoTDBSink {
    * @see PipeConnector#transfer(TabletInsertionEvent) for more details.
    * @see PipeConnector#transfer(TsFileInsertionEvent) for more details.
    */
-  private void transferQueuedEventsIfNecessary(final boolean forced) {
+  private void transferQueuedEventsIfNecessary(final boolean forced) throws InterruptedException {
     throwIfMissingFileRetryLimitExceeded();
     throwIfReceiverProbeIsDelayed();
 
@@ -700,6 +714,7 @@ public class IoTDBDataRegionAsyncSink extends IoTDBSink {
     final int remainingEvents = retryEventQueue.size() + retryTsFileQueue.size();
     while (!retryEventQueue.isEmpty() || !retryTsFileQueue.isEmpty()) {
       final Event retryEvent;
+      final PipeResourceFailureType retryEventResourceFailureType;
       synchronized (this) {
         if (isClosed.get()) {
           return;
@@ -721,9 +736,10 @@ public class IoTDBDataRegionAsyncSink extends IoTDBSink {
         if (retryEvent == null) {
           break;
         }
-        // Remove queue membership before retrying. The original queue reference remains owned by
-        // this in-flight attempt until the retry is handed to a batch or handler.
-        retryEvent2ResourceFailureType.remove(retryEvent);
+        // Remove membership before retrying. A failed retry can then re-enqueue the event without
+        // being mistaken for a duplicate. The queue's reference ownership stays with the event
+        // throughout the retry call, and retryingEvent2Handlers records the in-flight state.
+        retryEventResourceFailureType = retryEvent2ResourceFailureType.remove(retryEvent);
         retryEventQueueEventCounter.decreaseEventCount(retryEvent);
         retryingEvent2Handlers.put(retryEvent, Collections.newSetFromMap(new IdentityHashMap<>()));
       }
@@ -735,7 +751,14 @@ public class IoTDBDataRegionAsyncSink extends IoTDBSink {
       } else if (retryEvent instanceof PipeRawTabletInsertionEvent) {
         retryTransfer((PipeRawTabletInsertionEvent) retryEvent);
       } else if (retryEvent instanceof PipeTsFileInsertionEvent) {
-        retryTransfer((PipeTsFileInsertionEvent) retryEvent);
+        try {
+          retryTransfer((PipeTsFileInsertionEvent) retryEvent);
+        } catch (final InterruptedException e) {
+          requeueInterruptedTsFileEvent(
+              (PipeTsFileInsertionEvent) retryEvent, retryEventResourceFailureType);
+          Thread.currentThread().interrupt();
+          throw e;
+        }
       } else {
         LOGGER.warn(
             "IoTDBThriftAsyncConnector does not support transfer generic event: {}.", retryEvent);
@@ -830,17 +853,35 @@ public class IoTDBDataRegionAsyncSink extends IoTDBSink {
     }
   }
 
-  private void retryTransfer(final PipeTsFileInsertionEvent tsFileInsertionEvent) {
+  private void retryTransfer(final PipeTsFileInsertionEvent tsFileInsertionEvent)
+      throws InterruptedException {
     try {
       if (transferWithoutCheck(tsFileInsertionEvent)) {
         tsFileInsertionEvent.decreaseReferenceCount(
             IoTDBDataRegionAsyncSink.class.getName(), false);
+        clearRetryingEventIfNoHandler(tsFileInsertionEvent);
       } else {
         addFailureEventToRetryQueue(tsFileInsertionEvent, null);
       }
+    } catch (final InterruptedException e) {
+      throw e;
     } catch (final Exception e) {
       addFailureEventToRetryQueue(tsFileInsertionEvent, e);
     }
+  }
+
+  private synchronized void requeueInterruptedTsFileEvent(
+      final PipeTsFileInsertionEvent tsFileInsertionEvent,
+      final PipeResourceFailureType resourceFailureType) {
+    retryingEvent2Handlers.remove(tsFileInsertionEvent);
+    if (isClosed.get()) {
+      tsFileInsertionEvent.clearReferenceCount(IoTDBDataRegionAsyncSink.class.getName());
+      return;
+    }
+
+    retryEvent2ResourceFailureType.put(tsFileInsertionEvent, resourceFailureType);
+    retryTsFileQueue.offer(tsFileInsertionEvent);
+    retryEventQueueEventCounter.increaseEventCount(tsFileInsertionEvent);
   }
 
   private synchronized void clearRetryingEventIfNoHandler(final EnrichedEvent event) {

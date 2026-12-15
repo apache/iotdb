@@ -51,6 +51,7 @@ public class PipeDataNodeRemainingEventAndTimeOperator extends PipeRemainingOper
       Collections.newSetFromMap(new ConcurrentHashMap<>());
 
   private final AtomicInteger insertNodeEventCount = new AtomicInteger(0);
+  private final AtomicInteger deletionEventCount = new AtomicInteger(0);
   private final AtomicInteger rawTabletEventCount = new AtomicInteger(0);
   private final AtomicInteger tsfileEventCount = new AtomicInteger(0);
   private final AtomicInteger heartbeatEventCount = new AtomicInteger(0);
@@ -78,6 +79,14 @@ public class PipeDataNodeRemainingEventAndTimeOperator extends PipeRemainingOper
 
   void decreaseInsertNodeEventCount() {
     insertNodeEventCount.decrementAndGet();
+  }
+
+  void increaseDeletionEventCount() {
+    deletionEventCount.incrementAndGet();
+  }
+
+  void decreaseDeletionEventCount() {
+    deletionEventCount.decrementAndGet();
   }
 
   void increaseRawTabletEventCount() {
@@ -109,10 +118,10 @@ public class PipeDataNodeRemainingEventAndTimeOperator extends PipeRemainingOper
         tsfileEventCount.get()
             + rawTabletEventCount.get()
             + insertNodeEventCount.get()
+            + deletionEventCount.get()
             + dataRegionSources.stream()
-                .map(IoTDBDataRegionSource::getHistoricalTsFileInsertionEventCount)
-                .reduce(Integer::sum)
-                .orElse(0)
+                .mapToLong(IoTDBDataRegionSource::getHistoricalEventCount)
+                .sum()
             + schemaRegionSources.stream()
                 .map(IoTDBSchemaRegionSource::getUnTransferredEventCount)
                 .reduce(Long::sum)
@@ -140,11 +149,24 @@ public class PipeDataNodeRemainingEventAndTimeOperator extends PipeRemainingOper
         PipeConfig.getInstance().getPipeRemainingTimeCommitRateAverageTime();
 
     final double invocationValue = collectInvocationHistogram.getMean();
+    final long pendingHistoricalEventCount =
+        dataRegionSources.stream().mapToLong(IoTDBDataRegionSource::getHistoricalEventCount).sum();
+    final long pendingHistoricalTsFileEventCount =
+        dataRegionSources.stream()
+            .mapToLong(IoTDBDataRegionSource::getHistoricalTsFileInsertionEventCount)
+            .sum();
+    final long pendingHistoricalNonTsFileEventCount =
+        Math.max(0, pendingHistoricalEventCount - pendingHistoricalTsFileEventCount);
     // Do not take heartbeat event into account
     final double totalDataRegionWriteEventCount =
-        tsfileEventCount.get() * Math.max(invocationValue, 1)
-            + rawTabletEventCount.get()
-            + insertNodeEventCount.get();
+        calculateTotalDataRegionWriteEventCount(
+            tsfileEventCount.get(),
+            pendingHistoricalTsFileEventCount,
+            pendingHistoricalNonTsFileEventCount,
+            deletionEventCount.get(),
+            rawTabletEventCount.get(),
+            insertNodeEventCount.get(),
+            invocationValue);
 
     final Meter dataRegionMeter = dataRegionCommitMeter.get();
     if (Objects.nonNull(dataRegionMeter)) {
@@ -190,6 +212,22 @@ public class PipeDataNodeRemainingEventAndTimeOperator extends PipeRemainingOper
 
     final double result = Math.max(dataRegionRemainingTime, schemaRegionRemainingTime);
     return result >= REMAINING_MAX_SECONDS ? REMAINING_MAX_SECONDS : result;
+  }
+
+  static double calculateTotalDataRegionWriteEventCount(
+      final long tsFileEventCount,
+      final long pendingHistoricalTsFileEventCount,
+      final long pendingHistoricalNonTsFileEventCount,
+      final long deletionEventCount,
+      final long rawTabletEventCount,
+      final long insertNodeEventCount,
+      final double invocationValue) {
+    return (tsFileEventCount + (double) pendingHistoricalTsFileEventCount)
+            * Math.max(invocationValue, 1)
+        + pendingHistoricalNonTsFileEventCount
+        + deletionEventCount
+        + rawTabletEventCount
+        + insertNodeEventCount;
   }
 
   //////////////////////////// Register & deregister (pipe integration) ////////////////////////////

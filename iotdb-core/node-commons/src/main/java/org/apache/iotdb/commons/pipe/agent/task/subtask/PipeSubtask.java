@@ -126,7 +126,7 @@ public abstract class PipeSubtask
             UtilMessages
                 .LOG_TIMED_OUT_AFTER_ARG_MS_WAITING_FOR_THE_FIRST_EXECUTION_OF_SUBTASK_ARG_CONTINUING_TASK_STARTUP_48AA75E6,
             timeUnit.toMillis(timeout),
-            getTaskID()));
+            getDisplayTaskID()));
     return false;
   }
 
@@ -160,7 +160,7 @@ public abstract class PipeSubtask
     if (totalRetryCount != 0) {
       LOGGER.warn(
           "Successfully executed subtask {}({}) after {} retries.",
-          taskID,
+          getDisplayTaskID(),
           this.getClass().getSimpleName(),
           totalRetryCount);
     }
@@ -252,6 +252,10 @@ public abstract class PipeSubtask
   }
 
   public String getTaskID() {
+    return taskID;
+  }
+
+  public String getDisplayTaskID() {
     return taskID;
   }
 

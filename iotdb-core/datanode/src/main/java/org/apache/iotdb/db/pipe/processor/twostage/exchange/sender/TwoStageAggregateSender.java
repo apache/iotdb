@@ -28,6 +28,7 @@ import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient;
 import org.apache.iotdb.confignode.rpc.thrift.TDataNodeInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TShowDataNodesResp;
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.processor.twostage.combiner.PipeCombineHandlerManager;
 import org.apache.iotdb.db.protocol.client.ConfigNodeClient;
 import org.apache.iotdb.db.protocol.client.ConfigNodeClientManager;
@@ -41,6 +42,7 @@ import org.apache.iotdb.service.rpc.thrift.TSOpenSessionResp;
 import org.apache.iotdb.service.rpc.thrift.TSProtocolVersion;
 
 import org.apache.thrift.TException;
+import org.apache.thrift.transport.TTransportException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -50,7 +52,6 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -71,9 +72,15 @@ public class TwoStageAggregateSender implements AutoCloseable {
   private static final AtomicReference<Map<Integer, TEndPoint>> DATANODE_ID_2_END_POINTS =
       new AtomicReference<>();
 
+  private enum State {
+    IDLE,
+    REQUEST_IN_PROGRESS,
+    CLOSED
+  }
+
+  private final AtomicReference<State> state = new AtomicReference<>(State.IDLE);
   private TEndPoint[] endPoints;
-  private final Map<TEndPoint, IoTDBSyncClient> endPointIoTDBSyncClientMap =
-      new ConcurrentHashMap<>();
+  private final Map<TEndPoint, IoTDBSyncClient> endPointIoTDBSyncClientMap = new HashMap<>();
 
   public TwoStageAggregateSender(String pipeName, long creationTime) {
     this(pipeName, creationTime, null, null);
@@ -89,7 +96,21 @@ public class TwoStageAggregateSender implements AutoCloseable {
 
   public synchronized TPipeTransferResp request(long watermark, TPipeTransferReq req)
       throws TException {
+    if (!state.compareAndSet(State.IDLE, State.REQUEST_IN_PROGRESS)) {
+      throw closedException();
+    }
+    try {
+      return sendRequest(watermark, req);
+    } finally {
+      if (!state.compareAndSet(State.REQUEST_IN_PROGRESS, State.IDLE)) {
+        closeClients();
+      }
+    }
+  }
+
+  private TPipeTransferResp sendRequest(long watermark, TPipeTransferReq req) throws TException {
     final boolean endPointsChanged = tryFetchEndPointsIfNecessary();
+    checkOpen();
     tryConstructClients(endPointsChanged);
 
     final TEndPoint endPoint = endPoints[(int) Math.floorMod(watermark, endPoints.length)];
@@ -98,11 +119,15 @@ public class TwoStageAggregateSender implements AutoCloseable {
       client = reconstructIoTDBSyncClient(endPoint);
     }
 
+    checkOpen();
     LOGGER.info("Sending request {} (watermark = {}) to {}", req, watermark, endPoint);
 
     try {
       return client.pipeTransfer(req);
     } catch (Exception e) {
+      if (state.get() == State.CLOSED) {
+        throw e;
+      }
       LOGGER.warn("Failed to send request {} (watermark = {}) to {}", req, watermark, endPoint, e);
       try {
         reconstructIoTDBSyncClient(endPoint);
@@ -116,6 +141,22 @@ public class TwoStageAggregateSender implements AutoCloseable {
       }
       throw e;
     }
+  }
+
+  private void checkOpen() throws TTransportException {
+    if (state.get() == State.CLOSED) {
+      throw closedException();
+    }
+  }
+
+  private TTransportException closedException() {
+    return new TTransportException(
+        TTransportException.NOT_OPEN,
+        String.format(
+            DataNodePipeMessages
+                .EXCEPTION_TWO_STAGE_AGGREGATE_SENDER_FOR_PIPE_ARG_CREATION_TIME_ARG_IS_CLOSED_D76F95EA,
+            pipeName,
+            creationTime));
   }
 
   private static boolean tryFetchEndPointsIfNecessary() {
@@ -162,7 +203,7 @@ public class TwoStageAggregateSender implements AutoCloseable {
     return true;
   }
 
-  private void tryConstructClients(boolean endPointsChanged) {
+  private void tryConstructClients(boolean endPointsChanged) throws TTransportException {
     if (Objects.nonNull(endPoints) && !endPointsChanged) {
       return;
     }
@@ -185,6 +226,7 @@ public class TwoStageAggregateSender implements AutoCloseable {
         endPoints);
 
     for (final TEndPoint endPoint : endPoints) {
+      checkOpen();
       if (endPointIoTDBSyncClientMap.containsKey(endPoint)) {
         continue;
       }
@@ -222,6 +264,7 @@ public class TwoStageAggregateSender implements AutoCloseable {
   }
 
   private IoTDBSyncClient constructIoTDBSyncClient(TEndPoint endPoint) throws TException {
+    checkOpen();
     final IoTDBSyncClient client =
         new IoTDBSyncClient(
             new ThriftClientProperty.Builder()
@@ -233,8 +276,20 @@ public class TwoStageAggregateSender implements AutoCloseable {
             false,
             null,
             null);
-    openSession(client);
-    return client;
+    try {
+      checkOpen();
+      openSession(client);
+      return client;
+    } catch (TException | RuntimeException | Error failure) {
+      try {
+        client.close();
+      } catch (Exception | Error closeFailure) {
+        if (closeFailure != failure) {
+          failure.addSuppressed(closeFailure);
+        }
+      }
+      throw failure;
+    }
   }
 
   private void openSession(final IoTDBSyncClient client) throws TException {
@@ -265,6 +320,12 @@ public class TwoStageAggregateSender implements AutoCloseable {
 
   @Override
   public void close() {
+    if (state.getAndSet(State.CLOSED) == State.IDLE) {
+      closeClients();
+    }
+  }
+
+  private void closeClients() {
     for (final IoTDBSyncClient client : endPointIoTDBSyncClientMap.values()) {
       try {
         client.close();

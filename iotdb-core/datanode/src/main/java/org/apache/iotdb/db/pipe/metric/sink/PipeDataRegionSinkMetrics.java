@@ -34,6 +34,8 @@ import com.google.common.collect.ImmutableSet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -74,56 +76,47 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   }
 
   private static String[] getIndexedTags(final PipeSinkSubtask connector) {
-    return connector.getPipeName() == null
-        ? new String[] {
-          Tag.NAME.toString(),
-          connector.getAttributeSortedString(),
-          Tag.INDEX.toString(),
-          String.valueOf(connector.getConnectorIndex()),
-          Tag.CREATION_TIME.toString(),
-          String.valueOf(connector.getCreationTime())
-        }
-        : new String[] {
-          Tag.NAME.toString(),
-          connector.getAttributeSortedString(),
-          Tag.PIPE.toString(),
-          connector.getPipeName(),
-          Tag.INDEX.toString(),
-          String.valueOf(connector.getConnectorIndex()),
-          Tag.CREATION_TIME.toString(),
-          String.valueOf(connector.getCreationTime())
-        };
+    return getTags(connector, true);
   }
 
   private static String[] getCreationTimeTags(final PipeSinkSubtask connector) {
-    return connector.getPipeName() == null
-        ? new String[] {
-          Tag.NAME.toString(),
-          connector.getAttributeSortedString(),
-          Tag.CREATION_TIME.toString(),
-          String.valueOf(connector.getCreationTime())
-        }
-        : new String[] {
-          Tag.NAME.toString(),
-          connector.getAttributeSortedString(),
-          Tag.PIPE.toString(),
-          connector.getPipeName(),
-          Tag.CREATION_TIME.toString(),
-          String.valueOf(connector.getCreationTime())
-        };
+    return getTags(connector, false);
   }
 
   private static String[] getNameTags(final PipeSinkSubtask connector) {
-    return connector.getPipeName() == null
-        ? new String[] {Tag.NAME.toString(), connector.getAttributeSortedString()}
-        : new String[] {
-          Tag.NAME.toString(),
-          connector.getAttributeSortedString(),
-          Tag.PIPE.toString(),
-          connector.getPipeName(),
-          Tag.CREATION_TIME.toString(),
-          String.valueOf(connector.getCreationTime())
-        };
+    return getTags(connector, false, true);
+  }
+
+  private static String[] getTags(final PipeSinkSubtask connector, final boolean includeIndex) {
+    return getTags(connector, includeIndex, false);
+  }
+
+  private static String[] getTags(
+      final PipeSinkSubtask connector, final boolean includeIndex, final boolean includeSinkType) {
+    final List<String> tags = new ArrayList<>();
+    tags.add(Tag.NAME.toString());
+    tags.add(connector.getMetricName());
+    if (includeSinkType) {
+      tags.add(Tag.TYPE.toString());
+      tags.add("data_region_sink");
+    }
+    tags.add(Tag.PIPE.toString());
+    tags.add(
+        connector.getPipeName() == null
+            ? PipeSinkSubtask.METRIC_TAG_NO_PIPE
+            : connector.getPipeName());
+    tags.add(Tag.REGION.toString());
+    tags.add(
+        connector.getMetricRegionId() == null
+            ? PipeSinkSubtask.METRIC_TAG_SHARED_REGION
+            : String.valueOf(connector.getMetricRegionId()));
+    if (includeIndex) {
+      tags.add(Tag.INDEX.toString());
+      tags.add(String.valueOf(connector.getConnectorIndex()));
+    }
+    tags.add(Tag.CREATION_TIME.toString());
+    tags.add(String.valueOf(connector.getCreationTime()));
+    return tags.toArray(new String[0]);
   }
 
   private void createAutoGauge(final String taskID) {
@@ -365,7 +358,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
     if (!connectorMap.containsKey(taskID)) {
       LOGGER.warn(
           "Failed to deregister pipe data region sink metrics, PipeSinkSubtask({}) does not exist",
-          taskID);
+          PipeSinkSubtask.SINK_METRIC_NAME);
       return;
     }
     if (Objects.nonNull(metricService)) {
@@ -382,7 +375,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
     if (rate == null) {
       LOGGER.info(
           "Failed to mark pipe data region sink tablet event, PipeSinkSubtask({}) does not exist",
-          taskID);
+          PipeSinkSubtask.SINK_METRIC_NAME);
       return;
     }
     rate.mark();
@@ -396,7 +389,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
     if (rate == null) {
       LOGGER.info(
           "Failed to mark pipe data region sink tsfile event, PipeSinkSubtask({}) does not exist",
-          taskID);
+          PipeSinkSubtask.SINK_METRIC_NAME);
       return;
     }
     rate.mark();
