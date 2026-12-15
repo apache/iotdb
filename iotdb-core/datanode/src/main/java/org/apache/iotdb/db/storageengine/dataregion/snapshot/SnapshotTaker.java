@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.utils.FileUtils;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.DirectoryNotLegalException;
+import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileManager;
@@ -32,6 +33,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.Arrays;
@@ -193,15 +195,23 @@ public class SnapshotTaker {
   }
 
   private boolean createSnapshot(List<TsFileResource> resources, String snapshotId) {
+    // Closing empty files can delete resources after readLockTheFile() captured them.
+    // Remove them from subsequent snapshot processing and balance their captured read locks.
+    resources.removeIf(
+        resource -> {
+          if (resource.isDeleted()) {
+            resource.readUnlock();
+            return true;
+          }
+          return false;
+        });
     try {
       for (TsFileResource resource : resources) {
         if (!resource.isClosed()) {
-          continue;
+          LOGGER.error("Cannot create snapshot because TsFile {} is not closed", resource);
+          return false;
         }
         File tsFile = resource.getTsFile();
-        if (!resource.isClosed()) {
-          continue;
-        }
         File snapshotTsFile = getSnapshotFilePathForTsFile(tsFile, snapshotId);
         // create hard link for tsfile, resource, mods
         createHardLink(snapshotTsFile, tsFile);
@@ -216,7 +226,11 @@ public class SnapshotTaker {
       }
       return true;
     } catch (IOException e) {
-      LOGGER.error("Catch IOException when creating snapshot", e);
+      LOGGER.error(
+          StorageEngineMessages.LOG_FAILED_TO_CREATE_SNAPSHOT_FOR_DATABASE_ARG_REGION_ARG_1A7C8DEA,
+          dataRegion.getDatabaseName(),
+          dataRegion.getDataRegionIdString(),
+          e);
       return false;
     }
   }
@@ -226,10 +240,10 @@ public class SnapshotTaker {
       LOGGER.error("Hard link target dir {} doesn't exist", target.getParentFile());
     }
     if (!checkHardLinkSourceFile(source)) {
-      return;
+      throw new FileNotFoundException(source.getAbsolutePath());
     }
     Files.deleteIfExists(target.toPath());
-    Files.createLink(target.toPath(), source.toPath());
+    SnapshotFileUtils.createLinkOrCopy(target.toPath(), source.toPath());
     snapshotLogger.logFile(source);
   }
 
@@ -248,7 +262,7 @@ public class SnapshotTaker {
     }
     if (!source.exists()) {
       File parent = source.getParentFile();
-      LOGGER.error("Hard link source file {} doesn't exist, this file will be ignored.", source);
+      LOGGER.error("Hard link source file {} doesn't exist.", source);
       String tryMsg = "Try to show all files in parent dir...";
       if (parent == null) {
         tryMsg += "Cannot show files because parent dir is null";

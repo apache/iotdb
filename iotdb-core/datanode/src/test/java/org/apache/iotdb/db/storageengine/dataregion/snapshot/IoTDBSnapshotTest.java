@@ -41,6 +41,7 @@ import org.mockito.Mockito;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -131,7 +132,7 @@ public class IoTDBSnapshotTest {
   }
 
   @Test
-  public void testCreateSnapshotWithUnclosedTsFile()
+  public void testRejectSnapshotWithUnclosedTsFile()
       throws IOException, WriteProcessException, DirectoryNotLegalException {
     String[][] originDataDirs = IoTDBDescriptor.getInstance().getConfig().getTierDataDirs();
     IoTDBDescriptor.getInstance().getConfig().setTierDataDirs(testDataDirs);
@@ -145,16 +146,14 @@ public class IoTDBSnapshotTest {
       File snapshotDir = new File("target" + File.separator + "snapshot");
       Assert.assertTrue(snapshotDir.exists() || snapshotDir.mkdirs());
       try {
-        new SnapshotTaker(region).takeFullSnapshot(snapshotDir.getAbsolutePath(), true);
+        Assert.assertFalse(
+            new SnapshotTaker(region).takeFullSnapshot(snapshotDir.getAbsolutePath(), true));
         File[] files =
             snapshotDir.listFiles((dir, name) -> name.equals(SnapshotLogger.SNAPSHOT_LOG_NAME));
         Assert.assertEquals(1, files.length);
         SnapshotLogAnalyzer analyzer = new SnapshotLogAnalyzer(files[0]);
-        int cnt = 0;
-        Assert.assertTrue(analyzer.isSnapshotComplete());
-        cnt = analyzer.getTotalFileCountInSnapshot();
+        Assert.assertFalse(analyzer.isSnapshotComplete());
         analyzer.close();
-        Assert.assertEquals(100, cnt);
         for (TsFileResource resource : resources) {
           Assert.assertTrue(resource.tryWriteLock());
         }
@@ -162,6 +161,36 @@ public class IoTDBSnapshotTest {
         FileUtils.recursivelyDeleteFolder(snapshotDir.getAbsolutePath());
       }
     } finally {
+      IoTDBDescriptor.getInstance().getConfig().setTierDataDirs(originDataDirs);
+      TierManager.getInstance().resetFolders();
+    }
+  }
+
+  @Test
+  public void testRejectSnapshotWithMissingResource() throws Exception {
+    String[][] originDataDirs = IoTDBDescriptor.getInstance().getConfig().getTierDataDirs();
+    IoTDBDescriptor.getInstance().getConfig().setTierDataDirs(testDataDirs);
+    TierManager.getInstance().resetFolders();
+    File snapshotDir = new File("target/snapshot-missing-resource");
+    try {
+      List<TsFileResource> resources = writeTsFiles();
+      TsFileResource resource = resources.get(0);
+      Files.delete(new File(resource.getTsFilePath() + TsFileResource.RESOURCE_SUFFIX).toPath());
+      DataRegion region = new DataRegion(testSgName, "0");
+      region.getTsFileManager().add(resource, true);
+      Assert.assertFalse(
+          new SnapshotTaker(region).takeFullSnapshot(snapshotDir.getAbsolutePath(), true));
+      SnapshotLogAnalyzer analyzer =
+          new SnapshotLogAnalyzer(new File(snapshotDir, SnapshotLogger.SNAPSHOT_LOG_NAME));
+      try {
+        Assert.assertFalse(analyzer.isSnapshotComplete());
+      } finally {
+        analyzer.close();
+      }
+      Assert.assertTrue(resource.tryWriteLock());
+      resource.writeUnlock();
+    } finally {
+      FileUtils.recursivelyDeleteFolder(snapshotDir.getAbsolutePath());
       IoTDBDescriptor.getInstance().getConfig().setTierDataDirs(originDataDirs);
       TierManager.getInstance().resetFolders();
     }

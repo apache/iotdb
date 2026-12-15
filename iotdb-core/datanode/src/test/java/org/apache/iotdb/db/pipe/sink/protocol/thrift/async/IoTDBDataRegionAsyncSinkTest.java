@@ -34,6 +34,7 @@ import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.thrift.transport.TTransportException;
 import org.junit.Assert;
 import org.junit.Test;
+import org.mockito.InOrder;
 import org.mockito.Mockito;
 
 import java.io.File;
@@ -49,6 +50,83 @@ public class IoTDBDataRegionAsyncSinkTest {
 
     private UnbatchedIoTDBDataRegionAsyncSink() {
       isTabletBatchModeEnabled = false;
+    }
+  }
+
+  @Test
+  public void testTsFileTransferWaitsForTsFileClose() throws Exception {
+    final IoTDBDataRegionAsyncSink sink = new UnbatchedIoTDBDataRegionAsyncSink();
+    final PipeTsFileInsertionEvent event = Mockito.mock(PipeTsFileInsertionEvent.class);
+    Mockito.when(event.waitForTsFileClose()).thenReturn(true);
+
+    try {
+      sink.transfer(event);
+
+      final InOrder inOrder = Mockito.inOrder(event);
+      inOrder.verify(event).waitForTsFileClose();
+      inOrder.verify(event).increaseReferenceCount(IoTDBDataRegionAsyncSink.class.getName());
+    } finally {
+      sink.close();
+    }
+  }
+
+  @Test
+  public void testEmptyTsFileIsSkippedAfterWaitingForClose() throws Exception {
+    final IoTDBDataRegionAsyncSink sink = new UnbatchedIoTDBDataRegionAsyncSink();
+    final PipeTsFileInsertionEvent event = Mockito.mock(PipeTsFileInsertionEvent.class);
+    Mockito.when(event.waitForTsFileClose()).thenReturn(false);
+
+    try {
+      sink.transfer(event);
+
+      Mockito.verify(event).waitForTsFileClose();
+      Mockito.verify(event, Mockito.never()).increaseReferenceCount(Mockito.anyString());
+    } finally {
+      sink.close();
+    }
+  }
+
+  @Test
+  public void testEmptyTsFileRetryReleasesQueueReference() throws Exception {
+    final IoTDBDataRegionAsyncSink sink = new UnbatchedIoTDBDataRegionAsyncSink();
+    final PipeTsFileInsertionEvent event = Mockito.mock(PipeTsFileInsertionEvent.class);
+    Mockito.when(event.waitForTsFileClose()).thenReturn(false);
+
+    try {
+      sink.addFailureEventToRetryQueue(event, null);
+      Assert.assertEquals(1, sink.getRetryEventQueueSize());
+
+      sink.transfer(Mockito.mock(Event.class));
+
+      Assert.assertEquals(0, sink.getRetryEventQueueSize());
+      Mockito.verify(event, Mockito.times(1))
+          .decreaseReferenceCount(IoTDBDataRegionAsyncSink.class.getName(), false);
+    } finally {
+      sink.clearRetryEventsReferenceCount();
+      sink.close();
+    }
+  }
+
+  @Test
+  public void testInterruptedTsFileRetryRetainsEventAndRestoresInterrupt() throws Exception {
+    final IoTDBDataRegionAsyncSink sink = new UnbatchedIoTDBDataRegionAsyncSink();
+    final PipeTsFileInsertionEvent event = Mockito.mock(PipeTsFileInsertionEvent.class);
+    Mockito.doThrow(new InterruptedException("wait interrupted")).when(event).waitForTsFileClose();
+
+    try {
+      sink.addFailureEventToRetryQueue(event, null);
+
+      Assert.assertThrows(
+          InterruptedException.class, () -> sink.transfer(Mockito.mock(Event.class)));
+
+      Assert.assertTrue(Thread.currentThread().isInterrupted());
+      Assert.assertEquals(1, sink.getRetryEventQueueSize());
+      Mockito.verify(event, Mockito.never())
+          .decreaseReferenceCount(Mockito.anyString(), Mockito.anyBoolean());
+    } finally {
+      Thread.interrupted();
+      sink.clearRetryEventsReferenceCount();
+      sink.close();
     }
   }
 
