@@ -22,6 +22,10 @@ package org.apache.iotdb.commons.pipe.config.constant;
 import org.apache.iotdb.commons.i18n.PipeMessages;
 
 public class PipeRPCMessageConstant {
+  // A one-byte TSStatus.responseData marker on a Pipe timeout before submission.
+  // An absent payload (including from older ConfigNodes) does not rule out a queued procedure.
+  public static final byte PIPE_OPERATION_NOT_SUBMITTED = 0;
+
   // These two message are used in multi-modules such as pipe and IoTV2
   public static final String PIPE_ALREADY_EXIST_MSG =
       PipeMessages.MESSAGE_THE_PIPE_WITH_THE_SAME_NAME_HAS_BEEN_CREATED_6D246B19;

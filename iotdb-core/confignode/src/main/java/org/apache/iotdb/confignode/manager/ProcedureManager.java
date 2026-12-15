@@ -41,6 +41,7 @@ import org.apache.iotdb.commons.path.PathPatternTree;
 import org.apache.iotdb.commons.pipe.agent.plugin.meta.PipePluginMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
+import org.apache.iotdb.commons.pipe.config.constant.PipeRPCMessageConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
 import org.apache.iotdb.commons.schema.table.AlterOrDropTableOperationType;
@@ -1944,22 +1945,21 @@ public class ProcedureManager {
   }
 
   /** Submit a Pipe cleanup drop without blocking, behind the other client Pipe operations. */
-  public void dropPipeAsync(String pipeName, boolean isTableModel) {
+  public TSStatus dropPipeAsync(String pipeName, boolean isTableModel) {
     try {
       final DropPipeProcedureV2 procedure = new DropPipeProcedureV2(pipeName, isTableModel);
       procedure.markAsClientOperation();
       executor.submitProcedureAndPersist(procedure);
       LOGGER.info(
-          ManagerMessages
-              .LOG_SUBMITTED_ASYNCHRONOUS_DOUBLE_LIVING_PIPE_CLEANUP_DROP_FOR_ARG_CE428635,
-          pipeName);
+          ManagerMessages.LOG_SUBMITTED_ASYNCHRONOUS_PIPE_CLEANUP_DROP_FOR_ARG_35D70950, pipeName);
+      return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
     } catch (Exception e) {
       LOGGER.warn(
-          ManagerMessages
-              .LOG_FAILED_TO_SUBMIT_ASYNCHRONOUS_DOUBLE_LIVING_PIPE_CLEANUP_DROP_FOR_ARG_ARG_CE7EF5AF,
+          ManagerMessages.LOG_FAILED_TO_SUBMIT_ASYNCHRONOUS_PIPE_CLEANUP_DROP_FOR_ARG_ARG_E5BDCC5B,
           pipeName,
           e.getMessage(),
           e);
+      return RpcUtils.getStatus(TSStatusCode.PIPE_ERROR, e.getMessage());
     }
   }
 
@@ -1992,7 +1992,8 @@ public class ProcedureManager {
                   ManagerMessages
                       .MESSAGE_THE_PIPE_OPERATION_ARG_FOR_PIPE_ARG_TIMED_OUT_BEFORE_SUBMISSION_QUERY_INFORMATION_SCHEMA_PIPE_PROCEDURES_TO_CHECK_PROGRESS_6AC02BBF,
                   procedure.getOperationName(),
-                  procedure.getPipeName())),
+                  procedure.getPipeName()),
+              ByteBuffer.wrap(new byte[] {PipeRPCMessageConstant.PIPE_OPERATION_NOT_SUBMITTED})),
           false);
     }
     try {

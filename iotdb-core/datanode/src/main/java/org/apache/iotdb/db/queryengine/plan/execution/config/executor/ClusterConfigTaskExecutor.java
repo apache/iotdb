@@ -72,6 +72,7 @@ import org.apache.iotdb.commons.pipe.agent.plugin.service.PipePluginExecutableMa
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
+import org.apache.iotdb.commons.pipe.config.constant.PipeRPCMessageConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
@@ -2594,7 +2595,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
     return new HashMap<>(attributes == null ? Collections.emptyMap() : attributes);
   }
 
-  private TSStatus createPipeInternal(
+  TSStatus createPipeInternal(
       final ConfigNodeClient configNodeClient,
       final CreatePipeStatement createPipeStatement,
       final PipeParameters sourcePipeParameters,
@@ -2672,19 +2673,27 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       final TSStatus historyTsStatus = configNodeClient.createPipe(historyReq);
       // If creation fails, immediately return with exception
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != historyTsStatus.getCode()) {
+        final boolean timedOut =
+            historyTsStatus.getCode() == TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode();
+        // A queued or running history create may still succeed. Only a confirmed pre-submission
+        // timeout permits cleanup without waiting for another procedure to finish.
         if (TSStatusCode.SUCCESS_STATUS.getStatusCode() == realtimeTsStatus.getCode()
-            && TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode()
-                != historyTsStatus.getCode()) {
+            && (!timedOut
+                || Arrays.equals(
+                    historyTsStatus.getResponseData(),
+                    new byte[] {PipeRPCMessageConstant.PIPE_OPERATION_NOT_SUBMITTED}))) {
           dropPipeIfCreated(
               configNodeClient,
               realtimePipeName,
               false,
-              !realtimeTreePipeExistedBeforeCreation && (!isTableModelPipe || isDoubleLiving));
+              !realtimeTreePipeExistedBeforeCreation,
+              timedOut);
           dropPipeIfCreated(
               configNodeClient,
               realtimePipeName,
               true,
-              !realtimeTablePipeExistedBeforeCreation && (isTableModelPipe || isDoubleLiving));
+              !realtimeTablePipeExistedBeforeCreation,
+              timedOut);
         }
         return historyTsStatus;
       }
@@ -2887,24 +2896,36 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       final ConfigNodeClient configNodeClient,
       final String pipeName,
       final boolean isTableModel,
-      final boolean shouldDrop)
-      throws TException {
+      final boolean shouldDrop,
+      final boolean asyncCleanup) {
     if (!shouldDrop) {
       return;
     }
 
-    final TSStatus rollbackStatus =
-        configNodeClient.dropPipeExtended(
-            new TDropPipeReq()
-                .setPipeName(pipeName)
-                .setIfExistsCondition(true)
-                .setIsTableModel(isTableModel));
-    if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != rollbackStatus.getCode()) {
+    final TDropPipeReq request =
+        new TDropPipeReq()
+            .setPipeName(pipeName)
+            .setIfExistsCondition(true)
+            .setIsTableModel(isTableModel);
+    if (asyncCleanup) {
+      request.setAsyncCleanup(true);
+    }
+    try {
+      final TSStatus rollbackStatus = configNodeClient.dropPipeExtended(request);
+      if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != rollbackStatus.getCode()) {
+        LOGGER.warn(
+            DataNodePipeMessages
+                .MESSAGE_FAILED_TO_ROLLBACK_CREATED_REALTIME_PIPE_ARG_STATUS_ARG_CE14334A,
+            pipeName,
+            rollbackStatus);
+      }
+    } catch (final TException e) {
       LOGGER.warn(
           DataNodePipeMessages
               .MESSAGE_FAILED_TO_ROLLBACK_CREATED_REALTIME_PIPE_ARG_STATUS_ARG_CE14334A,
           pipeName,
-          rollbackStatus);
+          e.getMessage(),
+          e);
     }
   }
 

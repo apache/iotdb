@@ -421,6 +421,8 @@ public class PipeTaskCoordinator {
     final TSStatus status;
     if (pipeName.startsWith(PipeStaticMeta.CONSENSUS_PIPE_PREFIX)) {
       status = configManager.getProcedureManager().dropConsensusPipe(pipeName);
+    } else if (req.isAsyncCleanup()) {
+      status = configManager.getProcedureManager().dropPipeAsync(pipeName, isTableModel);
     } else {
       status = configManager.getProcedureManager().dropPipe(pipeName, isTableModel);
     }

@@ -55,7 +55,7 @@ ddlStatement
     // ExternalService
     | createService | startService | stopService | dropService | showService
     // Pipe Task
-    | createPipe | alterPipe | dropPipe | startPipe | stopPipe | showPipeMemory | showPipes | showCreatePipe | showReceivers | showPipeProcedures
+    | createPipe | alterPipe | dropPipe | startPipe | stopPipe | showPipeMemory | showPipeProcedures | showPipes | showCreatePipe | showReceivers
     // Pipe Plugin
     | createPipePlugin | dropPipePlugin | showPipePlugins | showCreatePipePlugin
     // Subscription

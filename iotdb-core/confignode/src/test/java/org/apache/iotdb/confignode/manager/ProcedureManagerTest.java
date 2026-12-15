@@ -25,6 +25,7 @@ import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.cluster.NodeStatus;
+import org.apache.iotdb.commons.pipe.config.constant.PipeRPCMessageConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.schema.table.TreeViewSchema;
 import org.apache.iotdb.commons.schema.table.TsTable;
@@ -187,6 +188,9 @@ public class ProcedureManagerTest {
     Assert.assertFalse(result.submitted());
     Assert.assertEquals(
         TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode(), result.status().getCode());
+    Assert.assertArrayEquals(
+        new byte[] {PipeRPCMessageConstant.PIPE_OPERATION_NOT_SUBMITTED},
+        result.status().getResponseData());
   }
 
   @Test

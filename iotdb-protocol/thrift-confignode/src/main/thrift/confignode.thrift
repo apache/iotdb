@@ -941,6 +941,7 @@ struct TDropPipeReq {
     1: required string pipeName
     2: optional bool ifExistsCondition
     3: optional bool isTableModel
+    4: optional bool asyncCleanup
 }
 
 // Deprecated, restored for compatibility

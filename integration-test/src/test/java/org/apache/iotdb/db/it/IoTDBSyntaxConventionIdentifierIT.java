@@ -65,6 +65,25 @@ public class IoTDBSyntaxConventionIdentifierIT {
   }
 
   @Test
+  public void testProceduresAsPathAndMeasurement() throws SQLException {
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      try {
+        statement.execute("CREATE TIMESERIES root.sg1.PrOcEdUrEs.procedures INT32");
+        statement.execute("INSERT INTO root.sg1.PrOcEdUrEs(time, procedures) VALUES (1, 42)");
+        try (ResultSet result =
+            statement.executeQuery("SELECT procedures FROM root.sg1.PrOcEdUrEs")) {
+          Assert.assertTrue(result.next());
+          Assert.assertEquals(42, result.getInt("root.sg1.PrOcEdUrEs.procedures"));
+          Assert.assertFalse(result.next());
+        }
+      } finally {
+        executeQuietly(statement, "DELETE DATABASE root.sg1");
+      }
+    }
+  }
+
+  @Test
   public void testKeyWord() {
     String[] createNodeNames = {
       "add",

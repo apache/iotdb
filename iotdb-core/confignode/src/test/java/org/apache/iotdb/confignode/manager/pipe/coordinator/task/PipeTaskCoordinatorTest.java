@@ -33,6 +33,7 @@ import org.apache.iotdb.confignode.manager.ProcedureManager;
 import org.apache.iotdb.confignode.persistence.pipe.PipeTaskInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
+import org.apache.iotdb.confignode.rpc.thrift.TDropPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TStartPipeReq;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -157,6 +158,24 @@ public class PipeTaskCoordinatorTest {
             .getCode());
     verifyNoMoreInteractions(configManager);
     Assert.assertFalse(pipeTaskInfo.isPipeExisted("p", isTableModel));
+  }
+
+  @Test
+  public void testCleanupDropUsesAsyncSubmissionOnlyWhenRequested() {
+    final ProcedureManager manager = mock(ProcedureManager.class);
+    when(configManager.getProcedureManager()).thenReturn(manager);
+    final TSStatus failure = new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode());
+    final TSStatus success = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+    when(manager.dropPipeAsync("p", isTableModel)).thenReturn(failure);
+    when(manager.dropPipe("p", isTableModel)).thenReturn(success);
+    final TDropPipeReq request =
+        new TDropPipeReq("p").setIfExistsCondition(true).setIsTableModel(isTableModel);
+
+    Assert.assertSame(success, coordinator.dropPipe(request));
+    Assert.assertSame(failure, coordinator.dropPipe(request.setAsyncCleanup(true)));
+    verify(manager).dropPipe("p", isTableModel);
+    verify(manager).dropPipeAsync("p", isTableModel);
+    verifyNoMoreInteractions(manager);
   }
 
   @Test

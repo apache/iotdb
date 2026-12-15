@@ -331,11 +331,11 @@ public abstract class AbstractOperatePipeProcedureV2
         case VALIDATE_TASK:
           if (!executeFromValidateTask(env)) {
             lastExecutionExceptionMessage = null;
-            LOGGER.info(ProcedureMessages.PROCEDUREID, getProcId(), SKIP_PIPE_PROCEDURE_MESSAGE);
-            // On client side, the message returned after the successful execution of the pipe
-            // command corresponding to this procedure is "Msg: The statement is executed
-            // successfully."
-            this.setResult(SKIP_PIPE_PROCEDURE_MESSAGE.getBytes(StandardCharsets.UTF_8));
+            if (getOperation() == PipeTaskOperation.START_PIPE
+                || getOperation() == PipeTaskOperation.STOP_PIPE) {
+              LOGGER.info(ProcedureMessages.PROCEDUREID, getProcId(), SKIP_PIPE_PROCEDURE_MESSAGE);
+              setResult(SKIP_PIPE_PROCEDURE_MESSAGE.getBytes(StandardCharsets.UTF_8));
+            }
             return Flow.NO_MORE_STATE;
           }
           setNextState(OperatePipeTaskState.CALCULATE_INFO_FOR_TASK);

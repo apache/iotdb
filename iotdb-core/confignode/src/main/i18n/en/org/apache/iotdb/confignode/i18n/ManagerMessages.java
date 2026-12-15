@@ -211,8 +211,8 @@ public final class ManagerMessages {
       "Failed to submit async consensus pipe creation for {}: {}";
   public static final String FAILED_TO_SUBMIT_ASYNC_CONSENSUS_PIPE_DROP_FOR =
       "Failed to submit async consensus pipe drop for {}: {}";
-  public static final String LOG_FAILED_TO_SUBMIT_ASYNCHRONOUS_DOUBLE_LIVING_PIPE_CLEANUP_DROP_FOR_ARG_ARG_CE7EF5AF =
-      "Failed to submit asynchronous double-living Pipe cleanup drop for {}: {}";
+  public static final String LOG_FAILED_TO_SUBMIT_ASYNCHRONOUS_PIPE_CLEANUP_DROP_FOR_ARG_ARG_E5BDCC5B =
+      "Failed to submit asynchronous Pipe cleanup drop for {}: {}";
   public static final String FAILED_TO_SYNC_CONSUMER_GROUP_META_RESULT_STATUS =
       "Failed to sync consumer group meta. Result status: {}.";
   public static final String FAILED_TO_SYNC_PIPE_META_RESULT_STATUS =
@@ -482,8 +482,8 @@ public final class ManagerMessages {
       "Submitted async consensus pipe creation: {}";
   public static final String SUBMITTED_ASYNC_CONSENSUS_PIPE_DROP =
       "Submitted async consensus pipe drop: {}";
-  public static final String LOG_SUBMITTED_ASYNCHRONOUS_DOUBLE_LIVING_PIPE_CLEANUP_DROP_FOR_ARG_CE428635 =
-      "Submitted asynchronous double-living Pipe cleanup drop for {}";
+  public static final String LOG_SUBMITTED_ASYNCHRONOUS_PIPE_CLEANUP_DROP_FOR_ARG_35D70950 =
+      "Submitted asynchronous Pipe cleanup drop for {}";
   public static final String SUBMIT_REMOVEAINODEPROCEDURE_SUCCESSFULLY =
       "Submit RemoveAINodeProcedure successfully, {}";
   public static final String SUBMIT_REMOVECONFIGNODEPROCEDURE_SUCCESSFULLY =
