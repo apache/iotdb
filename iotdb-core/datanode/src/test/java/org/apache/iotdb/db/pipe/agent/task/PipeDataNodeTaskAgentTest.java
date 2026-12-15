@@ -468,6 +468,15 @@ public class PipeDataNodeTaskAgentTest {
         .start();
     final PipeMetaKeeper keeper = getField(agent, "pipeMetaKeeper");
     keeper.addPipeMeta(local);
+    final PipeMeta running = newEmptyPipeMeta("running", 3L);
+    running.getRuntimeMeta().getStatus().set(PipeStatus.RUNNING);
+    final PipeTaskMeta runningTask = new PipeTaskMeta(new SimpleProgressIndex(1, 10L), 1);
+    running.getRuntimeMeta().getConsensusGroupId2TaskMetaMap().put(3, runningTask);
+    keeper.addPipeMeta(running);
+    final PipeMeta pushed = running.deepCopy4TaskAgent();
+    final Map<Integer, PipeTaskMeta> pushedTasks =
+        pushed.getRuntimeMeta().getConsensusGroupId2TaskMetaMap();
+    pushedTasks.put(3, new PipeTaskMeta(new SimpleProgressIndex(1, 5L), 1));
     final PipeTaskManager manager = getField(agent, "pipeTaskManager");
     manager.addPipeTasks(local.getStaticMeta(), new HashMap<>(Collections.singletonMap(1, task)));
     final FutureTask<Boolean> startup =
@@ -483,28 +492,39 @@ public class PipeDataNodeTaskAgentTest {
       agent.collectPipeMetaList(regular);
       Assert.assertTrue(regular.getPipeMetaList().isEmpty());
       Assert.assertFalse(regular.isSetPipeRemainingEventCountList());
-      Assert.assertTrue(agent.handlePipeMetaChanges(Collections.singletonList(target)).isEmpty());
+      Assert.assertTrue(agent.handlePipeMetaChanges(List.of(target, pushed)).isEmpty());
+      Assert.assertEquals(new SimpleProgressIndex(1, 10L), runningTask.getProgressIndex());
+      Assert.assertNull(agent.handlePipeMetaChanges(Collections.singletonList(target)));
+      pushedTasks.put(3, new PipeTaskMeta(new SimpleProgressIndex(1, 5L), 2));
+      Assert.assertNull(agent.handlePipeMetaChanges(List.of(target, pushed)));
+      pushedTasks.put(3, new PipeTaskMeta(new SimpleProgressIndex(1, 11L), 1));
+      Assert.assertNull(agent.handlePipeMetaChanges(List.of(target, pushed)));
+      pushedTasks.put(3, new PipeTaskMeta(new SimpleProgressIndex(1, 5L), 1));
+      pushedTasks.get(3).trackExceptionMessage(new PipeRuntimeCriticalException("failure"));
+      Assert.assertNull(agent.handlePipeMetaChanges(List.of(target, pushed)));
+      pushedTasks.get(3).clearExceptionMessages();
+      Assert.assertTrue(agent.handlePipeMetaChanges(List.of(target, pushed)).isEmpty());
       Assert.assertNull(agent.handlePipeMetaChanges(Collections.emptyList()));
-      Assert.assertNull(agent.handlePipeMetaChanges(Collections.singletonList(local)));
+      Assert.assertNull(agent.handlePipeMetaChanges(List.of(local, pushed)));
       Assert.assertNull(
-          agent.handlePipeMetaChanges(Collections.singletonList(newEmptyPipeMeta("backup", 2L))));
+          agent.handlePipeMetaChanges(List.of(newEmptyPipeMeta("backup", 2L), pushed)));
       final PipeMeta changed = target.deepCopy4TaskAgent();
       changed
           .getRuntimeMeta()
           .getConsensusGroupId2TaskMetaMap()
           .put(2, new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 2));
-      Assert.assertNull(agent.handlePipeMetaChanges(Collections.singletonList(changed)));
+      Assert.assertNull(agent.handlePipeMetaChanges(List.of(changed, pushed)));
       local
           .getRuntimeMeta()
           .getNodeId2PipeRuntimeExceptionMap()
           .put(1, new PipeRuntimeCriticalException("failure"));
-      Assert.assertNull(agent.handlePipeMetaChanges(Collections.singletonList(target)));
+      Assert.assertNull(agent.handlePipeMetaChanges(List.of(target, pushed)));
     } finally {
       release.countDown();
     }
     Assert.assertTrue(startup.get(10, TimeUnit.SECONDS));
     Assert.assertEquals(PipeStatus.RUNNING, local.getRuntimeMeta().getStatus().get());
-    Assert.assertNull(agent.handlePipeMetaChanges(Collections.singletonList(target)));
+    Assert.assertNull(agent.handlePipeMetaChanges(List.of(target, pushed)));
     Mockito.verify(task).start();
   }
 

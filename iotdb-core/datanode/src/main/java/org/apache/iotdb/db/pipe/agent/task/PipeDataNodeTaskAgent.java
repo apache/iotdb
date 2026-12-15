@@ -656,6 +656,29 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
                   });
     }
 
+    private boolean sameRunningTasks(final PipeRuntimeMeta desired, final PipeRuntimeMeta actual) {
+      if (desired.getStatus().get() != PipeStatus.RUNNING) {
+        return desired.equals(actual);
+      }
+      // An existing task keeps its local progress on reconciliation. The coordinator checkpoint
+      // can lag behind while the agent continues to process events during another pipe's startup.
+      final Map<Integer, PipeTaskMeta> localTasks = actual.getConsensusGroupId2TaskMetaMap();
+      final Map<Integer, PipeTaskMeta> targets = desired.getConsensusGroupId2TaskMetaMap();
+      if (!targets.keySet().equals(localTasks.keySet())) {
+        return false;
+      }
+      for (final Map.Entry<Integer, PipeTaskMeta> entry : targets.entrySet()) {
+        final PipeTaskMeta local = localTasks.get(entry.getKey());
+        final PipeTaskMeta target = entry.getValue();
+        if (local.getLeaderNodeId() != target.getLeaderNodeId()
+            || target.hasExceptionMessages()
+            || !local.getProgressIndex().isEqualOrAfter(target.getProgressIndex())) {
+          return false;
+        }
+      }
+      return true;
+    }
+
     private boolean matches(final List<PipeMeta> requested) {
       if (requested.size() != installed.size()) {
         return false;
@@ -687,8 +710,11 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
                   .equals(actual.getConsensusGroupId2TaskMetaMap())) {
             return false;
           }
-        } else if (!desired.equals(actual)) {
-          // Compare runtime metadata only: temporary agent state is not part of the push.
+        } else if (desired.getStatus().get() != actual.getStatus().get()
+            || desired.getExceptionsClearTime() != actual.getExceptionsClearTime()
+            || desired.getIsStoppedByRuntimeException()
+            || !desired.getNodeId2PipeRuntimeExceptionMap().isEmpty()
+            || !sameRunningTasks(desired, actual)) {
           return false;
         }
       }
