@@ -96,19 +96,22 @@ public final class DeviceEntrySpillManager {
           }
           IOException failure = closeReaders(queryId, ownerDirectory);
           failure = mergeFailures(failure, closeSpillers(queryId, ownerDirectory));
-          if (failure != null) {
-            throw failure;
+          try {
+            deleteDirectoryIfExists(ownerDirectory);
+          } catch (IOException e) {
+            failure = mergeFailures(failure, e);
           }
-          deleteDirectoryIfExists(ownerDirectory);
           Set<Path> owners = queryDirectories.get(queryId);
           if (owners != null && owners.remove(ownerDirectory) && owners.isEmpty()) {
+            queryDirectories.remove(queryId, owners);
             try {
               deleteDirectoryIfExists(resolveQueryDirectory(queryId));
             } catch (IOException e) {
-              owners.add(ownerDirectory);
-              throw e;
+              failure = mergeFailures(failure, e);
             }
-            queryDirectories.remove(queryId, owners);
+          }
+          if (failure != null) {
+            throw failure;
           }
           return null;
         },
