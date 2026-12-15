@@ -96,7 +96,7 @@ public class AbstractCompactionTest {
   protected List<TsFileResource> unseqResources = new ArrayList<>();
   private int chunkGroupSize = 0;
   private int pageSize = 0;
-  protected static String COMPACTION_TEST_DB = TsFileGeneratorUtils.testDatabase;
+  protected static String COMPACTION_TEST_DB = TsFileGeneratorUtils.testStorageGroup;
   private TSDataType dataType;
 
   protected int maxDeviceNum = 25;
