@@ -302,14 +302,7 @@ public class SnapshotLoader {
             String.format(
                 "Cannot create directory %s", targetFile.getParentFile().getAbsolutePath()));
       }
-      try {
-        Files.createLink(targetFile.toPath(), file.toPath());
-        continue;
-      } catch (IOException e) {
-        LOGGER.info("Cannot create link from {} to {}, try to copy it", file, targetFile);
-      }
-
-      Files.copy(file.toPath(), targetFile.toPath());
+      SnapshotFileUtils.createLinkOrCopy(targetFile.toPath(), file.toPath());
     }
   }
 
@@ -425,7 +418,7 @@ public class SnapshotLoader {
             String.format(
                 "Cannot create directory %s", targetFile.getParentFile().getAbsolutePath()));
       }
-      Files.createLink(targetFile.toPath(), file.toPath());
+      SnapshotFileUtils.createLinkOrCopy(targetFile.toPath(), file.toPath());
     }
   }
 

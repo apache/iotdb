@@ -154,8 +154,11 @@ IoTDBRpcDataSet::IoTDBRpcDataSet(
 }
 
 IoTDBRpcDataSet::~IoTDBRpcDataSet() {
-  if (!isClosed_) {
+  // The owning session may have already closed the transport.
+  try {
     close();
+  } catch (const std::exception &e) {
+    log_debug(e.what());
   }
 }
 
