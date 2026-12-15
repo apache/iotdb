@@ -27,6 +27,7 @@ import org.apache.iotdb.commons.exception.pipe.PipeRuntimeSinkNonReportTimeConfi
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeSinkResourceException;
 import org.apache.iotdb.commons.pipe.agent.task.connection.UnboundedBlockingPendingQueue;
 import org.apache.iotdb.commons.pipe.agent.task.progress.CommitterKey;
+import org.apache.iotdb.commons.pipe.agent.task.subtask.PipeSubtask;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.resource.PipeResourceFailureType;
 import org.apache.iotdb.commons.pipe.sink.protocol.IoTDBSink;
@@ -253,6 +254,26 @@ public class PipeSinkSubtaskTest {
       continueUnlock.countDown();
       subtask.close();
       handshakeThread.join(30_000);
+    }
+  }
+
+  @Test
+  public void testCloseContinuesWhenTransferAbortFails() throws Exception {
+    final IoTDBSink connector = mock(IoTDBSink.class);
+    final EnrichedEvent lastEvent = mock(EnrichedEvent.class);
+    doThrow(new IllegalStateException("abort failed")).when(connector).abortTransfers();
+
+    final AbortFailurePipeSinkSubtask subtask =
+        new AbortFailurePipeSinkSubtask(mock(UnboundedBlockingPendingQueue.class), connector);
+    subtask.setLastEventForTest(lastEvent);
+
+    try {
+      subtask.close();
+
+      verify(connector).close();
+      verify(lastEvent).clearReferenceCount(PipeSubtask.class.getName());
+    } finally {
+      subtask.close();
     }
   }
 
@@ -1255,6 +1276,27 @@ public class PipeSinkSubtaskTest {
     protected void reportResourceFailure(
         final EnrichedEvent event, final PipeResourceFailureType failureType) {
       reportedResourceFailureType = failureType;
+    }
+  }
+
+  private static class AbortFailurePipeSinkSubtask extends PipeSinkSubtask {
+
+    private AbortFailurePipeSinkSubtask(
+        final UnboundedBlockingPendingQueue<Event> pendingQueue, final PipeConnector connector) {
+      super(
+          null,
+          "PipeSinkSubtaskAbortFailureTest" + System.nanoTime(),
+          System.nanoTime(),
+          "data_test",
+          "data_test",
+          0,
+          pendingQueue,
+          connector,
+          false);
+    }
+
+    private void setLastEventForTest(final Event event) {
+      setLastEvent(event);
     }
   }
 

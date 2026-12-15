@@ -87,6 +87,16 @@ public class PipeTransferTabletBatchEventHandler extends PipeTransferTrackableHa
   }
 
   @Override
+  protected boolean arePipeGenerationsAlive() {
+    for (final Pair<String, Long> pipe : pipeName2BytesAccumulated.keySet()) {
+      if (!PipeEndPointRateLimiter.isPipeAlive(pipe.getLeft(), pipe.getRight())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @Override
   protected boolean onCompleteInternal(final TPipeTransferResp response) {
     // Just in case
     if (response == null) {

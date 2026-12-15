@@ -65,6 +65,11 @@ public abstract class PipeTransferTabletInsertionEventHandler extends PipeTransf
   }
 
   @Override
+  protected boolean arePipeGenerationsAlive() {
+    return PipeEndPointRateLimiter.isPipeAlive(event.getPipeName(), event.getCreationTime());
+  }
+
+  @Override
   protected boolean onCompleteInternal(final TPipeTransferResp response) {
     // Just in case
     if (response == null) {

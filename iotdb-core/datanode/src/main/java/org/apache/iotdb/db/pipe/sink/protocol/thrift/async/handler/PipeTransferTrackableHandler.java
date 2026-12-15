@@ -158,7 +158,15 @@ public abstract class PipeTransferTrackableHandler
     if (handleSinkClosed(client)) {
       return false;
     }
+    if (!arePipeGenerationsAlive()) {
+      discardBeforeTransfer(client);
+      return false;
+    }
     doTransfer(client, req);
+    return true;
+  }
+
+  protected boolean arePipeGenerationsAlive() {
     return true;
   }
 
@@ -365,6 +373,10 @@ public abstract class PipeTransferTrackableHandler
       client.setShouldReturnSelf(shouldReturnSelf);
       sink.waitIfReceiverRetryIsBackedOff(client.getEndPoint());
       if (handleSinkClosed(client)) {
+        return;
+      }
+      if (!arePipeGenerationsAlive()) {
+        discardBeforeTransfer(client);
         return;
       }
       client.pipeTransfer(originalReq, this);

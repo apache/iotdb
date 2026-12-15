@@ -106,6 +106,16 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
 
   private IoTDBDataNodeAsyncClientManager clientManager;
 
+  @Override
+  protected boolean arePipeGenerationsAlive() {
+    for (final Pair<String, Long> pipe : pipeName2WeightMap.keySet()) {
+      if (!PipeEndPointRateLimiter.isPipeAlive(pipe.getLeft(), pipe.getRight())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   public PipeTransferTsFileHandler(
       final IoTDBDataRegionAsyncSink connector,
       final Map<Pair<String, Long>, Double> pipeName2WeightMap,

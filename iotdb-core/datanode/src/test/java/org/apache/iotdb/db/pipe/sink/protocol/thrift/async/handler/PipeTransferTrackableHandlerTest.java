@@ -57,6 +57,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -185,6 +186,46 @@ public class PipeTransferTrackableHandlerTest {
   }
 
   @Test
+  public void testDroppedPipeDuringWholeRequestFallbackDoesNotTransfer() throws Exception {
+    commonConfig.setPipeSinkRequestSliceThresholdBytes(4);
+    final IoTDBDataRegionAsyncSink sink = Mockito.mock(IoTDBDataRegionAsyncSink.class);
+    final AsyncPipeDataTransferServiceClient client =
+        Mockito.mock(AsyncPipeDataTransferServiceClient.class);
+    final AtomicBoolean pipeAlive = new AtomicBoolean(true);
+    Mockito.when(client.shouldReturnSelf()).thenReturn(true);
+    Mockito.when(client.getBorrowId()).thenReturn(17L);
+
+    final List<TPipeTransferReq> transferredRequests = new ArrayList<>();
+    Mockito.doAnswer(
+            invocation -> {
+              final TPipeTransferReq req = invocation.getArgument(0);
+              final AsyncMethodCallback<TPipeTransferResp> callback = invocation.getArgument(1);
+              transferredRequests.add(req);
+              pipeAlive.set(false);
+              callback.onComplete(failedResp());
+              return null;
+            })
+        .when(client)
+        .pipeTransfer(Mockito.any(TPipeTransferReq.class), Mockito.any());
+
+    final TestPipeTransferTrackableHandler handler =
+        new TestPipeTransferTrackableHandler(sink) {
+          @Override
+          protected boolean arePipeGenerationsAlive() {
+            return pipeAlive.get();
+          }
+        };
+
+    handler.transfer(client, createReq(10));
+
+    Assert.assertEquals(1, transferredRequests.size());
+    Assert.assertEquals(
+        PipeRequestType.TRANSFER_SLICE.getType(), transferredRequests.get(0).getType());
+    Mockito.verify(client).returnSelf(Mockito.eq(17L), any());
+    Mockito.verify(sink).eliminateHandler(handler, false);
+  }
+
+  @Test
   public void testTransferWaitsForReceiverBackoffAndRecordsStatus() throws Exception {
     final IoTDBDataRegionAsyncSink sink = Mockito.mock(IoTDBDataRegionAsyncSink.class);
     final AsyncPipeDataTransferServiceClient client =
@@ -212,6 +253,39 @@ public class PipeTransferTrackableHandlerTest {
     inOrder.verify(sink).waitIfReceiverRetryIsBackedOff(endPoint);
     inOrder.verify(client).pipeTransfer(Mockito.any(TPipeTransferReq.class), Mockito.any());
     Mockito.verify(sink).recordReceiverStatus(endPoint, status);
+  }
+
+  @Test
+  public void testDroppedPipeDuringReceiverBackoffDoesNotTransfer() throws Exception {
+    final IoTDBDataRegionAsyncSink sink = Mockito.mock(IoTDBDataRegionAsyncSink.class);
+    final AsyncPipeDataTransferServiceClient client =
+        Mockito.mock(AsyncPipeDataTransferServiceClient.class);
+    final TEndPoint endPoint = new TEndPoint("127.0.0.1", 6667);
+    final AtomicBoolean pipeAlive = new AtomicBoolean(true);
+    Mockito.when(client.getEndPoint()).thenReturn(endPoint);
+    Mockito.when(client.getBorrowId()).thenReturn(17L);
+    Mockito.doAnswer(
+            invocation -> {
+              pipeAlive.set(false);
+              return null;
+            })
+        .when(sink)
+        .waitIfReceiverRetryIsBackedOff(endPoint);
+
+    final TestPipeTransferTrackableHandler handler =
+        new TestPipeTransferTrackableHandler(sink) {
+          @Override
+          protected boolean arePipeGenerationsAlive() {
+            return pipeAlive.get();
+          }
+        };
+
+    handler.transfer(client, createReq(1));
+
+    Mockito.verify(client, Mockito.never())
+        .pipeTransfer(Mockito.any(TPipeTransferReq.class), Mockito.any());
+    Mockito.verify(client).returnSelf(Mockito.eq(17L), any());
+    Mockito.verify(sink).eliminateHandler(handler, false);
   }
 
   @Test

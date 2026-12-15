@@ -21,6 +21,7 @@ package org.apache.iotdb.db.pipe.sink;
 
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient;
 import org.apache.iotdb.db.pipe.event.common.heartbeat.PipeHeartbeatEvent;
 import org.apache.iotdb.db.pipe.event.common.schema.PipeSchemaRegionWritePlanEvent;
 import org.apache.iotdb.db.pipe.sink.client.IoTDBDataNodeSyncClientManager;
@@ -46,6 +47,7 @@ import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Map;
 
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.CONNECTOR_IOTDB_BATCH_DELAY_MS_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.CONNECTOR_IOTDB_BATCH_SIZE_KEY;
@@ -63,8 +65,7 @@ public class PipeSchemaRegionSinkTest {
     try {
       final IoTDBDataNodeSyncClientManager clientManager =
           Mockito.mock(IoTDBDataNodeSyncClientManager.class);
-      final org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient client =
-          Mockito.mock(org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient.class);
+      final IoTDBSyncClient client = Mockito.mock(IoTDBSyncClient.class);
       when(clientManager.getClient()).thenAnswer(invocation -> new Pair<>(client, true));
       when(client.getEndPoint()).thenReturn(new TEndPoint("127.0.0.1", 6667));
       when(client.pipeTransfer(any(TPipeTransferReq.class))).thenReturn(createSuccessResp());
@@ -95,8 +96,7 @@ public class PipeSchemaRegionSinkTest {
     try {
       final IoTDBDataNodeSyncClientManager clientManager =
           Mockito.mock(IoTDBDataNodeSyncClientManager.class);
-      final org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient client =
-          Mockito.mock(org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient.class);
+      final IoTDBSyncClient client = Mockito.mock(IoTDBSyncClient.class);
       when(clientManager.getClient()).thenAnswer(invocation -> new Pair<>(client, true));
       when(client.getEndPoint()).thenReturn(new TEndPoint("127.0.0.1", 6667));
       when(client.pipeTransfer(any(TPipeTransferReq.class))).thenReturn(createSuccessResp());
@@ -127,8 +127,7 @@ public class PipeSchemaRegionSinkTest {
     try {
       final IoTDBDataNodeSyncClientManager clientManager =
           Mockito.mock(IoTDBDataNodeSyncClientManager.class);
-      final org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient client =
-          Mockito.mock(org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient.class);
+      final IoTDBSyncClient client = Mockito.mock(IoTDBSyncClient.class);
       when(clientManager.getClient()).thenAnswer(invocation -> new Pair<>(client, true));
       when(client.getEndPoint()).thenReturn(new TEndPoint("127.0.0.1", 6667));
       when(client.pipeTransfer(any(TPipeTransferReq.class))).thenReturn(createSuccessResp());
@@ -168,8 +167,7 @@ public class PipeSchemaRegionSinkTest {
       Files.write(file.toPath(), new byte[] {1});
       final IoTDBDataNodeSyncClientManager clientManager =
           Mockito.mock(IoTDBDataNodeSyncClientManager.class);
-      final org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient client =
-          Mockito.mock(org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient.class);
+      final IoTDBSyncClient client = Mockito.mock(IoTDBSyncClient.class);
       when(clientManager.getClient()).thenReturn(new Pair<>(client, true));
       when(client.getEndPoint()).thenReturn(new TEndPoint("127.0.0.1", 6667));
       setField(sink, "clientManager", clientManager);
@@ -376,10 +374,9 @@ public class PipeSchemaRegionSinkTest {
     private boolean dropPipeAfterRateLimit;
 
     private boolean transferFilePiecesForTest(
-        final java.util.Map<Pair<String, Long>, Double> pipe2WeightMap,
+        final Map<Pair<String, Long>, Double> pipe2WeightMap,
         final File file,
-        final Pair<org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient, Boolean>
-            clientAndStatus,
+        final Pair<IoTDBSyncClient, Boolean> clientAndStatus,
         final boolean isMultiFile)
         throws Exception {
       return transferFilePieces(pipe2WeightMap, file, clientAndStatus, isMultiFile);

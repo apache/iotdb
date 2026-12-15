@@ -351,13 +351,24 @@ public abstract class IoTDBSyncClientManager extends IoTDBClientManager implemen
 
   public void abortTransfers() {
     transfersAborted = true;
-    for (final Pair<IoTDBSyncClient, Boolean> clientAndStatus : endPoint2ClientAndStatus.values()) {
+    for (final Map.Entry<TEndPoint, Pair<IoTDBSyncClient, Boolean>> entry :
+        endPoint2ClientAndStatus.entrySet()) {
+      final Pair<IoTDBSyncClient, Boolean> clientAndStatus = entry.getValue();
       final IoTDBSyncClient client;
       synchronized (clientAndStatus) {
         client = clientAndStatus.getLeft();
       }
       if (client != null) {
-        client.abortTransfer();
+        try {
+          client.abortTransfer();
+        } catch (final Exception e) {
+          LOGGER.warn(
+              PipeMessages.FAILED_TO_CLOSE_CLIENT_ENDPOINT,
+              entry.getKey().getIp(),
+              entry.getKey().getPort(),
+              e.getMessage(),
+              e);
+        }
       }
     }
   }

@@ -165,11 +165,13 @@ public class IoTDBConfigRegionSink extends IoTDBSslSyncSink {
           compressIfNeeded(
               PipeTransferConfigPlanReq.toTPipeTransferReq(
                   pipeConfigRegionWritePlanEvent.getConfigPhysicalPlan()));
-      rateLimitIfNeeded(
+      if (!rateLimitIfNeededAndCheckPipeAlive(
           pipeConfigRegionWritePlanEvent.getPipeName(),
           pipeConfigRegionWritePlanEvent.getCreationTime(),
           clientAndStatus.getLeft().getEndPoint(),
-          req.getBody().length);
+          req.getBody().length)) {
+        return;
+      }
       resp = clientAndStatus.getLeft().pipeTransfer(req);
     } catch (final Exception e) {
       clientAndStatus.setRight(false);
