@@ -205,9 +205,9 @@ public class UDTFLOF implements UDTF {
     }
 
     long pairCount = (long) length * (length - 1L) / 2;
-    int maximumSiftLevels =
-        Math.max(1, Integer.SIZE - Integer.numberOfLeadingZeros(neighborCount - 1));
-    long operationsPerPair = 2L * maximumSiftLevels;
+    // A binary heap with k entries has floor(log2(k)) edges on its longest root-to-leaf path.
+    int maximumSiftLevels = Integer.SIZE - 1 - Integer.numberOfLeadingZeros(neighborCount);
+    long operationsPerPair = 2L * Math.max(1, maximumSiftLevels);
     if (pairCount > Long.MAX_VALUE / operationsPerPair) {
       return Long.MAX_VALUE;
     }

@@ -495,6 +495,30 @@ public class UDFWindowAndQueueTest {
   }
 
   @Test
+  public void testLOFDefaultsHandleFullWindow() throws Exception {
+    UDFParameters parameters = createSingleDoubleSeriesParameters(Collections.emptyMap());
+    UDTFLOF lof = new UDTFLOF();
+    UDTFConfigurations configurations = new UDTFConfigurations(ZoneId.systemDefault());
+    lof.validate(new UDFParameterValidator(parameters));
+    lof.beforeStart(parameters, configurations);
+    SlidingSizeWindowAccessStrategy strategy =
+        (SlidingSizeWindowAccessStrategy) configurations.getAccessStrategy();
+    Assert.assertEquals(10000, strategy.getWindowSize());
+
+    Row[] rows = new Row[strategy.getWindowSize()];
+    for (int i = 0; i < rows.length; i++) {
+      // Isolate the first four points so each has the other three as its nearest neighbors.
+      rows[i] = new DoubleRow(i, i < 4 ? i : i + 10);
+    }
+    RecordingPointCollector collector = new RecordingPointCollector();
+    lof.transform(new SimpleRowWindow(rows), collector);
+
+    Assert.assertEquals(rows.length, collector.values.size());
+    assertAllValuesFinite(collector);
+    Assert.assertEquals(11.0 / 12, collector.values.get(0), 1e-12);
+  }
+
+  @Test
   public void testLOFDefaultRejectsExcessiveDistanceWorkBeforeAllocatingVectors() throws Exception {
     int dimensions = 700;
     List<String> seriesNames = new ArrayList<>();
