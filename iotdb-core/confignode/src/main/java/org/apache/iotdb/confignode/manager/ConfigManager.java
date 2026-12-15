@@ -1998,11 +1998,13 @@ public class ConfigManager implements IManager {
     try {
       ConfigNodeDescriptor.getInstance().loadHotModifiedProps(properties);
     } finally {
-      // A later setting can fail after the interval was applied. Keep the scheduler consistent
-      // with the effective in-memory value, including retries that keep that value unchanged.
+      // A later setting can fail after an interval was applied. Keep both schedulers consistent
+      // with their effective in-memory values, including retries with unchanged values.
       getProcedureManager()
           .updateTimeseriesDeletionExecutionIntervalMs(
               CONF.getTimeseriesDeletionExecutionIntervalMs());
+      getProcedureManager()
+          .updatePipeOperationExecutionIntervalMs(CONF.getPipeOperationExecutionIntervalMs());
     }
   }
 

@@ -347,7 +347,7 @@ public class IoTDBPipeOperationDiagnosticsIT {
                   .setNodeId(client.showCluster().getConfigNodeList().get(0).getConfigNodeId())
                   .setConfigs(
                       Collections.singletonMap(
-                          "timeseries_deletion_queue_capacity", String.valueOf(capacity))));
+                          "pipe_operation_queue_capacity", String.valueOf(capacity))));
       Assert.assertEquals(
           status.getMessage(), TSStatusCode.SUCCESS_STATUS.getStatusCode(), status.getCode());
     }

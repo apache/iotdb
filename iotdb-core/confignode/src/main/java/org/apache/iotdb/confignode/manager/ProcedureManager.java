@@ -337,6 +337,10 @@ public class ProcedureManager {
     executor.updateTimeseriesDeletionExecutionIntervalMs(intervalMs);
   }
 
+  public void updatePipeOperationExecutionIntervalMs(long intervalMs) {
+    executor.updatePipeOperationExecutionIntervalMs(intervalMs);
+  }
+
   public boolean isProcedureExecutionThread() {
     return ProcedureExecutor.isProcedureExecutionThread();
   }
@@ -2002,7 +2006,7 @@ public class ProcedureManager {
             RpcUtils.getStatus(TSStatusCode.CONFIG_NODE_LEADER_WARMING_UP), false);
       }
       final int waitingTaskCount = executor.getPipeOperationScheduler().getWaitingTaskCount();
-      if (waitingTaskCount >= CONFIG_NODE_CONFIG.getTimeseriesDeletionQueueCapacity()) {
+      if (waitingTaskCount >= CONFIG_NODE_CONFIG.getPipeOperationQueueCapacity()) {
         return new PipeOperationSubmissionResult(
             RpcUtils.getStatus(
                 TSStatusCode.WRITE_PROCESS_REJECT,

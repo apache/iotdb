@@ -169,10 +169,7 @@ public class ProcedureExecutor<Env> {
                 .getTimeseriesDeletionExecutionIntervalMs());
     pipeOperationScheduler =
         new RateLimitedProcedureScheduler(
-            1,
-            ConfigNodeDescriptor.getInstance()
-                .getConf()
-                .getTimeseriesDeletionExecutionIntervalMs());
+            1, ConfigNodeDescriptor.getInstance().getConf().getPipeOperationExecutionIntervalMs());
     // Add worker monitor
     workerMonitorExecutor.add(new WorkerMonitor());
 
@@ -1470,6 +1467,9 @@ public class ProcedureExecutor<Env> {
     if (deleteTimeSeriesScheduler != null) {
       deleteTimeSeriesScheduler.setExecutionIntervalMs(intervalMs);
     }
+  }
+
+  public synchronized void updatePipeOperationExecutionIntervalMs(long intervalMs) {
     if (pipeOperationScheduler != null) {
       pipeOperationScheduler.setExecutionIntervalMs(intervalMs);
     }

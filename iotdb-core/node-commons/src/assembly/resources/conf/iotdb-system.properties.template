@@ -2128,6 +2128,17 @@ continuous_query_min_every_interval_in_ms=1000
 # If its prefix is "/", then the path is absolute. Otherwise, it is relative.
 pipe_lib_dir=ext/pipe
 
+# Maximum number of Pipe operations waiting on the ConfigNode, excluding the active operation.
+# effectiveMode: hot_reload
+# Datatype: int, greater than 0
+pipe_operation_queue_capacity=1024
+
+# Minimum interval between the starts of consecutive Pipe operations on the ConfigNode, in milliseconds.
+# Pipe operations run serially even when the interval is disabled.
+# effectiveMode: hot_reload
+# Datatype: long, non-positive values disable the execution interval
+pipe_operation_execution_interval_ms=1000
+
 # The maximum number of threads that can be used to execute the pipe subtasks in PipeSubtaskExecutor.
 # When <= 0, use max(5, CPU core number / 2).
 # effectiveMode: restart
