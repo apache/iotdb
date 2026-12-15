@@ -32,6 +32,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.JoinNod
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.LimitNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.LinearFillNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.NextFillNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OffsetNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.PreviousFillNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ProjectNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SortNode;
@@ -108,16 +109,9 @@ public class PushLimitOffsetIntoTableScan implements PlanOptimizer {
 
     @Override
     public PlanNode visitFilter(FilterNode node, Context context) {
-      // In Filter-TableScan and Filter-Project-TableScan case, limit can not be pushed down.
-      // In later, we need consider other case such as Filter-Values.
-      // FilterNode in outer query can not be pushed down.
-      if (node.getChild() instanceof TableScanNode
-          || (node.getChild() instanceof ProjectNode
-              && ((ProjectNode) node.getChild()).getChild() instanceof TableScanNode)) {
-        context.enablePushDown = false;
-        return node;
-      }
-      node.setChild(node.getChild().accept(this, context));
+      // An outer LIMIT counts matching rows. Only limits below this filter may reach the scan.
+      node.setChild(node.getChild().accept(this, new Context()));
+      context.enablePushDown = false;
       return node;
     }
 
@@ -163,6 +157,14 @@ public class PushLimitOffsetIntoTableScan implements PlanOptimizer {
         }
         return newNode;
       }
+    }
+
+    @Override
+    public PlanNode visitOffset(OffsetNode node, Context context) {
+      // Limits and sorts above OFFSET apply only after the skipped rows have been discarded.
+      node.setChild(node.getChild().accept(this, new Context()));
+      context.enablePushDown = false;
+      return node;
     }
 
     @Override
