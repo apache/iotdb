@@ -207,12 +207,10 @@ public class SnapshotTaker {
     try {
       for (TsFileResource resource : resources) {
         if (!resource.isClosed()) {
-          continue;
+          LOGGER.error("Cannot create snapshot because TsFile {} is not closed", resource);
+          return false;
         }
         File tsFile = resource.getTsFile();
-        if (!resource.isClosed()) {
-          continue;
-        }
         File snapshotTsFile = getSnapshotFilePathForTsFile(tsFile, snapshotId);
         // create hard link for tsfile, resource, mods
         createHardLink(snapshotTsFile, tsFile);
