@@ -109,7 +109,7 @@ public class AbstractCompactionTest {
   protected List<TsFileResource> unseqResources = new ArrayList<>();
   private int chunkGroupSize = 0;
   private int pageSize = 0;
-  protected static String COMPACTION_TEST_SG = TsFileGeneratorUtils.testStorageGroup;
+  protected static String COMPACTION_TEST_DB = TsFileGeneratorUtils.testStorageGroup;
   private TSDataType dataType;
 
   protected int maxDeviceNum = 25;
@@ -162,17 +162,17 @@ public class AbstractCompactionTest {
               + File.separator
               + "sequence"
               + File.separator
-              + COMPACTION_TEST_SG);
-  protected static File UNSEQ_STORAGE_GROUP_DIR =
+              + COMPACTION_TEST_DB);
+  protected static File UNSEQ_DATABASE_DIR =
       new File(
           TestConstant.BASE_OUTPUT_PATH
               + "data"
               + File.separator
               + "unsequence"
               + File.separator
-              + COMPACTION_TEST_SG);
+              + COMPACTION_TEST_DB);
   protected static File SEQ_DIRS = new File(STORAGE_GROUP_DIR, "0" + File.separator + "0");
-  protected static File UNSEQ_DIRS = new File(UNSEQ_STORAGE_GROUP_DIR, "0" + File.separator + "0");
+  protected static File UNSEQ_DIRS = new File(UNSEQ_DATABASE_DIR, "0" + File.separator + "0");
 
   protected Map<Long, Pair<File, File>> registeredTimePartitionDirs = new HashMap<>();
 
@@ -192,7 +192,7 @@ public class AbstractCompactionTest {
    * must not start with {@code root.}
    */
   protected String getTestStorageGroup() {
-    return COMPACTION_TEST_SG;
+    return COMPACTION_TEST_DB;
   }
 
   /** The directory of the sequence files of the database of this fixture. */
@@ -202,7 +202,7 @@ public class AbstractCompactionTest {
 
   /** The directory of the unsequence files of the database of this fixture. */
   protected File getUnseqStorageGroupDir() {
-    return UNSEQ_STORAGE_GROUP_DIR;
+    return UNSEQ_DATABASE_DIR;
   }
 
   /** The directory of the data region 0, time partition 0 of the sequence files. */
@@ -400,14 +400,14 @@ public class AbstractCompactionTest {
       for (int j = 0; j < deviceIndexes.size(); j++) {
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG
+                COMPACTION_TEST_DB
                     + PATH_SEPARATOR
                     + "d"
                     + (deviceIndexes.get(j) + deviceStartindex)),
             startTime + pointNum * i + timeInterval * i);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG
+                COMPACTION_TEST_DB
                     + PATH_SEPARATOR
                     + "d"
                     + (deviceIndexes.get(j) + deviceStartindex)),
@@ -438,10 +438,10 @@ public class AbstractCompactionTest {
 
     for (int i = deviceStartindex; i < deviceStartindex + deviceNum; i++) {
       resource.updateStartTime(
-          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
           startTime);
       resource.updateEndTime(
-          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+          IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
           endTime);
     }
 
@@ -642,7 +642,7 @@ public class AbstractCompactionTest {
     for (int dIndex = 0; dIndex < deviceNum; dIndex++) {
       for (int mIndex = 0; mIndex < measurementNum; mIndex++) {
         seriesPaths.add(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + IoTDBConstant.PATH_SEPARATOR
                 + "d"
                 + dIndex

@@ -80,11 +80,16 @@ public class QueryRelatedResourceMetricSet implements IMetricSet {
       DoNothingMetricManager.DO_NOTHING_HISTOGRAM;
 
   public void updateFragmentInstanceCount(
+      long fragmentInstanceContextSize, long fragmentInstanceExecutionSize) {
+    fragmentInstanceContextSizeHistogram.update(fragmentInstanceContextSize);
+    fragmentInstanceExecutionSizeHistogram.update(fragmentInstanceExecutionSize);
+  }
+
+  public void updateFragmentInstanceCount(
       long fragmentInstanceContextSize,
       long fragmentInstanceExecutionSize,
       long fragmentInstanceDriverSize) {
-    fragmentInstanceContextSizeHistogram.update(fragmentInstanceContextSize);
-    fragmentInstanceExecutionSizeHistogram.update(fragmentInstanceExecutionSize);
+    updateFragmentInstanceCount(fragmentInstanceContextSize, fragmentInstanceExecutionSize);
     fragmentInstanceDriverSizeHistogram.update(fragmentInstanceDriverSize);
   }
 

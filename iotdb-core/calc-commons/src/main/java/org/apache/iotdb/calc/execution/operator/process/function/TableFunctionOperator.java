@@ -29,6 +29,7 @@ import org.apache.iotdb.calc.execution.operator.process.function.partition.Slice
 import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.calc.plan.planner.CommonOperatorUtils;
 import org.apache.iotdb.commons.queryengine.execution.MemoryEstimationHelper;
+import org.apache.iotdb.commons.queryengine.plan.relational.function.tvf.PassThroughWatermarkProvider;
 import org.apache.iotdb.udf.api.IoTDBLocal;
 import org.apache.iotdb.udf.api.relational.access.Record;
 import org.apache.iotdb.udf.api.relational.table.TableFunctionProcessorProvider;
@@ -194,6 +195,12 @@ public class TableFunctionOperator extends AbstractOperator implements ProcessOp
       }
       consumeCurrentPartitionState();
       resultTsBlocks.addAll(buildTsBlock(properColumnBuilders, passThroughIndexBuilder));
+      if (needPassThrough
+          && isDeclaredAsPassThrough
+          && processor instanceof PassThroughWatermarkProvider) {
+        partitionCache.evictBefore(
+            ((PassThroughWatermarkProvider) processor).getMinRetainedPassThroughIndex());
+      }
       return getNextResultTsBlock();
     }
   }

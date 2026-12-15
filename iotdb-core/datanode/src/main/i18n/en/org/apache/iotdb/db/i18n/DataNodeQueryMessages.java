@@ -21,6 +21,22 @@ package org.apache.iotdb.db.i18n;
 
 public final class DataNodeQueryMessages {
 
+  public static final String
+      EXCEPTION_NO_EXTERNAL_PIPE_PLUGIN_NAMED_ARG_IS_VISIBLE_IN_THE_CURRENT_SQL_DIALECT_18B83801 =
+          "No external pipe plugin named %s is visible in the current SQL dialect";
+  public static final String
+      EXCEPTION_FAILED_TO_READ_THE_PIPE_PLUGIN_JAR_AT_ARG_AC8E571A =
+          "Failed to read the pipe plugin JAR at %s";
+
+  public static final String
+      EXCEPTION_FAILED_TO_SHOW_CREATE_FUNCTION_ARG_THE_FUNCTION_DOES_NOT_EXIST_6E9A8A0B =
+          "Failed to show create function %s, the function does not exist.";
+  public static final String
+      EXCEPTION_FAILED_TO_SHOW_CREATE_TRIGGER_ARG_THE_TRIGGER_DOES_NOT_EXIST_F7121173 =
+          "Failed to show create trigger %s, the trigger does not exist.";
+  public static final String
+      EXCEPTION_FAILED_TO_SHOW_CREATE_CONTINUOUS_QUERY_ARG_THE_CONTINUOUS_QUERY_DOES_NOT_EXIST_AC12C361 =
+          "Failed to show create continuous query %s, the continuous query does not exist.";
   public static final String EXCEPTION_TEST_INSERTION_REQUIRES_AN_EXISTING_DATA_PARTITION_FOR_ARG_AT_ARG_A5AABFF2 =
       "Test insertion requires an existing data partition for %s at %s";
 
@@ -3694,7 +3710,6 @@ public final class DataNodeQueryMessages {
   public static final String EXCEPTION_CURRENT_THREAD_DOES_NOT_HOLD_LOCK_68FFB1D9 = "Current thread does not hold lock";
   public static final String EXCEPTION_ROOT_OPERATOR_SHOULD_NOT_BE_NULL_F4890A7A = "root Operator should not be null";
   public static final String EXCEPTION_SINK_SHOULD_NOT_BE_NULL_3CC4F006 = "Sink should not be null";
-  public static final String EXCEPTION_INITIALCOUNT_SHOULDN_QUOTE_T_BE_NULL_HERE_8B333953 = "initialCount shouldn't be null here";
   public static final String EXCEPTION_COUNT_SHOULDN_QUOTE_T_BE_NULL_HERE_1EBA9339 = "count shouldn't be null here";
   public static final String EXCEPTION_TASKID_IS_NULL_E1221EB2 = "taskId is null";
   public static final String EXCEPTION_INSTANCEID_IS_NULL_343234DC = "instanceId is null";
@@ -4792,6 +4807,9 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_ALL_COALESCE_OPERANDS_A5374A6A = "All COALESCE operands";
 
+  public static final String EXCEPTION_TUPLE_IN_REQUIRES_COLUMN_REFERENCES_ON_THE_LEFT_AND_ROWS_OF_STRING_LITERALS_OR_NULL_ON_THE_RIGHT_C27A8F43 =
+      "Tuple IN requires column references on the left and rows of string literals or NULL on the right";
+
   public static final String EXCEPTION_IN_VALUE_AND_LIST_ITEMS_5D5CF98A = "IN value and list items";
 
   public static final String EXCEPTION_CONSTANT_EXPRESSION_CANNOT_CONTAIN_A_SUBQUERY_60319D92 =
@@ -4816,6 +4834,9 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_ORDER_BY_IN_SUBQUERY_MAY_HAVE_NO_EFFECT_8A480B62 =
       "ORDER BY in subquery may have no effect";
+
+  public static final String EXCEPTION_TZ_CLAUSES_OF_SUBQUERIES_ARE_INCONSISTENT_ARG_11B52902 =
+      "TZ() clauses of subqueries are inconsistent: %s";
 
   public static final String EXCEPTION_WHERE_CLAUSE_6F66E904 = "WHERE clause";
 
@@ -5057,4 +5078,10 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_ROWLIMIT_MUST_BE_POSITIVE_BUT_WAS_ARG_E10AF0CD =
       "rowLimit must be positive, but was: %d";
+
+  public static final String EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1 =
+      "PREPARE only supports query statements";
+
+  public static final String EXCEPTION_EXECUTE_IMMEDIATE_ONLY_SUPPORTS_QUERY_STATEMENTS_8AB6F313 =
+      "EXECUTE IMMEDIATE only supports query statements";
 }

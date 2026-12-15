@@ -41,6 +41,7 @@ jobs:
   # Ubuntu runs all ITs in a single job (already fast at ~49 min)
   Ubuntu:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
 
     steps:
       - uses: actions/checkout@v5
@@ -86,6 +87,7 @@ jobs:
       matrix:
         shard: [0, 1, 2]
     runs-on: windows-latest
+    timeout-minutes: 90
 
     steps:
       - uses: actions/checkout@v5

@@ -22,14 +22,14 @@ package org.apache.iotdb.commons.queryengine.plan.relational.function.tvf.match.
 public class Point {
   public double x;
   public double y;
-  public int index;
+  public long index;
 
   public Point(double x, double y) {
     this.x = x;
     this.y = y;
   }
 
-  public Point(double x, double y, int index) {
+  public Point(double x, double y, long index) {
     this.x = x;
     this.y = y;
     this.index = index;

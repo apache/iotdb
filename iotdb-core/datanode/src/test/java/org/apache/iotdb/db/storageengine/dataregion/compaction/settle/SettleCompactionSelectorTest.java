@@ -82,7 +82,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     // select first time
     SettleSelectorImpl settleSelector =
         new SettleSelectorImpl(
-            false, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            false, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     List<SettleCompactionTask> seqTasks = settleSelector.selectSettleTask(seqResources);
     List<SettleCompactionTask> unseqTasks = settleSelector.selectSettleTask(unseqResources);
     Assert.assertEquals(1, seqTasks.size());
@@ -146,7 +146,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     // select first time
     SettleSelectorImpl settleSelector =
         new SettleSelectorImpl(
-            false, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            false, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     int num = 10;
     for (int i = 0; i < 5; i++) {
       List<SettleCompactionTask> seqTasks = settleSelector.selectSettleTask(seqResources);
@@ -192,7 +192,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     // select first time
     SettleSelectorImpl settleSelector =
         new SettleSelectorImpl(
-            true, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            true, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     List<SettleCompactionTask> seqTasks = settleSelector.selectSettleTask(seqResources);
     List<SettleCompactionTask> unseqTasks = settleSelector.selectSettleTask(unseqResources);
     Assert.assertEquals(0, seqTasks.size());
@@ -214,7 +214,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
         addFileMods(
             resource,
             new MeasurementPath(
-                COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d" + i + ".**"),
+                COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d" + i + ".**"),
             0,
             200);
       }
@@ -225,7 +225,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     // select first time, file 0 is all deleted, file 1 2 3 4 is not satisfied by heavy select
     SettleSelectorImpl settleSelector =
         new SettleSelectorImpl(
-            true, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            true, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     List<SettleCompactionTask> seqTasks = settleSelector.selectSettleTask(seqResources);
     Assert.assertEquals(1, seqTasks.size());
     Assert.assertEquals(1, seqTasks.get(0).getFullyDirtyFiles().size());
@@ -237,7 +237,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     // select second time
     settleSelector =
         new SettleSelectorImpl(
-            false, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            false, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     seqTasks = settleSelector.selectSettleTask(seqResources);
     Assert.assertEquals(1, seqTasks.size());
     Assert.assertEquals(0, seqTasks.get(0).getFullyDirtyFiles().size());
@@ -272,14 +272,14 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     tsFileManager.addAll(unseqResources, false);
 
     DataNodeTTLCache.getInstance()
-        .setTTLForTree(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d1", 100);
+        .setTTLForTree(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d1", 100);
     generateModsFile(1, 10, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
     generateModsFile(1, 10, unseqResources, Long.MIN_VALUE, Long.MAX_VALUE);
 
     // select first time, none partial_deleted and all_deleted files
     SettleSelectorImpl settleSelector =
         new SettleSelectorImpl(
-            true, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            true, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     List<SettleCompactionTask> seqTasks = settleSelector.selectSettleTask(seqResources);
     List<SettleCompactionTask> unseqTasks = settleSelector.selectSettleTask(unseqResources);
     Assert.assertEquals(0, seqTasks.size());
@@ -290,7 +290,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     for (TsFileResource resource : unseqResources) {
       addFileMods(
           resource,
-          new MeasurementPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d0.**"),
+          new MeasurementPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d0.**"),
           Long.MIN_VALUE,
           Long.MAX_VALUE);
     }
@@ -309,7 +309,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     for (TsFileResource resource : seqResources) {
       addFileMods(
           resource,
-          new MeasurementPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d0.**"),
+          new MeasurementPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d0.**"),
           Long.MIN_VALUE,
           Long.MAX_VALUE);
     }
@@ -339,7 +339,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     tsFileManager.addAll(unseqResources, false);
 
     DataNodeTTLCache.getInstance()
-        .setTTLForTree(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d1", 100);
+        .setTTLForTree(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d1", 100);
     generateModsFile(1, 10, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
     generateModsFile(1, 10, unseqResources, Long.MIN_VALUE, Long.MAX_VALUE);
 
@@ -347,7 +347,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     // select first time, none partial_deleted and all_deleted files
     SettleSelectorImpl settleSelector =
         new SettleSelectorImpl(
-            true, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            true, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     List<SettleCompactionTask> seqTasks = settleSelector.selectSettleTask(seqResources);
     List<SettleCompactionTask> unseqTasks = settleSelector.selectSettleTask(unseqResources);
     Assert.assertEquals(0, seqTasks.size());
@@ -399,7 +399,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
 
     // add one device ttl
     DataNodeTTLCache.getInstance()
-        .setTTLForTree(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d0", 100);
+        .setTTLForTree(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d0", 100);
 
     // select first time， none partial_deleted and all_deleted files
     // add device mods with already outdated device
@@ -407,14 +407,14 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
       if (i % 2 == 1) {
         addFileMods(
             seqResources.get(i),
-            new MeasurementPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d0.**"),
+            new MeasurementPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d0.**"),
             Long.MIN_VALUE,
             Long.MAX_VALUE);
       }
     }
     SettleSelectorImpl settleSelector =
         new SettleSelectorImpl(
-            true, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            true, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     List<SettleCompactionTask> seqTasks = settleSelector.selectSettleTask(seqResources);
     Assert.assertEquals(0, seqTasks.size());
 
@@ -426,7 +426,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
           addFileMods(
               seqResources.get(i),
               new MeasurementPath(
-                  COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d" + d + ".**"),
+                  COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d" + d + ".**"),
               Long.MIN_VALUE,
               Long.MAX_VALUE);
         }
@@ -443,7 +443,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
       if (i % 2 == 1) {
         addFileMods(
             seqResources.get(i),
-            new MeasurementPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d1.**"),
+            new MeasurementPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d1.**"),
             Long.MIN_VALUE,
             Long.MAX_VALUE);
       }
@@ -484,12 +484,12 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
       if (i % 2 == 0) {
         addFileMods(
             seqResources.get(i),
-            new MeasurementPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d0.**"),
+            new MeasurementPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d0.**"),
             Long.MIN_VALUE,
             Long.MAX_VALUE);
         addFileMods(
             seqResources.get(i),
-            new MeasurementPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d1.**"),
+            new MeasurementPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d1.**"),
             Long.MIN_VALUE,
             Long.MAX_VALUE);
       }
@@ -497,14 +497,14 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     for (int d = 0; d < 5; d++) {
       addFileMods(
           seqResources.get(1),
-          new MeasurementPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d" + d + ".**"),
+          new MeasurementPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d" + d + ".**"),
           Long.MIN_VALUE,
           Long.MAX_VALUE);
     }
     // compact all_deleted file and partial_deleted file 0 2
     SettleSelectorImpl settleSelector =
         new SettleSelectorImpl(
-            true, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            true, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     List<SettleCompactionTask> seqTasks = settleSelector.selectSettleTask(seqResources);
     Assert.assertEquals(4, seqTasks.size());
     Assert.assertEquals(1, seqTasks.get(0).getFullyDirtyFiles().size());
@@ -551,19 +551,19 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
       if (i % 2 == 0) {
         addFileMods(
             seqResources.get(i),
-            new MeasurementPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d0.**"),
+            new MeasurementPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d0.**"),
             Long.MIN_VALUE,
             Long.MAX_VALUE);
         addFileMods(
             seqResources.get(i),
-            new MeasurementPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d1.**"),
+            new MeasurementPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d1.**"),
             Long.MIN_VALUE,
             Long.MAX_VALUE);
       }
     }
     for (int d = 0; d < 5; d++) {
       MeasurementPath path =
-          new MeasurementPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d" + d + ".**");
+          new MeasurementPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d" + d + ".**");
       addFileMods(seqResources.get(2), path, Long.MIN_VALUE, Long.MAX_VALUE);
       addFileMods(seqResources.get(3), path, Long.MIN_VALUE, Long.MAX_VALUE);
       addFileMods(seqResources.get(7), path, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -575,7 +575,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     // compact all_deleted file and partial_deleted file 0
     SettleSelectorImpl settleSelector =
         new SettleSelectorImpl(
-            true, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            true, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     List<SettleCompactionTask> seqTasks = settleSelector.selectSettleTask(seqResources);
     Assert.assertEquals(3, seqTasks.size());
     Assert.assertEquals(0, seqTasks.get(0).getFullyDirtyFiles().size());
@@ -618,7 +618,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     // select first time
     SettleSelectorImpl settleSelector =
         new SettleSelectorImpl(
-            false, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            false, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     List<SettleCompactionTask> seqTasks = settleSelector.selectSettleTask(seqResources);
     List<SettleCompactionTask> unseqTasks = settleSelector.selectSettleTask(unseqResources);
     Assert.assertEquals(1, seqTasks.size());
@@ -683,7 +683,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     // select first time
     SettleSelectorImpl settleSelector =
         new SettleSelectorImpl(
-            false, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            false, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     int num = 10;
     for (int i = 0; i < 5; i++) {
       List<SettleCompactionTask> seqTasks = settleSelector.selectSettleTask(seqResources);
@@ -729,7 +729,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     // select first time
     SettleSelectorImpl settleSelector =
         new SettleSelectorImpl(
-            true, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            true, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     List<SettleCompactionTask> seqTasks = settleSelector.selectSettleTask(seqResources);
     List<SettleCompactionTask> unseqTasks = settleSelector.selectSettleTask(unseqResources);
     Assert.assertEquals(0, seqTasks.size());
@@ -751,7 +751,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
         addFileMods(
             resource,
             new MeasurementPath(
-                COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d" + (10000 + i) + ".**"),
+                COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d" + (10000 + i) + ".**"),
             0,
             200);
       }
@@ -762,7 +762,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     // select first time, file 0 is all deleted, file 1 2 3 4 is not satisfied by heavy select
     SettleSelectorImpl settleSelector =
         new SettleSelectorImpl(
-            true, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            true, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     List<SettleCompactionTask> seqTasks = settleSelector.selectSettleTask(seqResources);
     Assert.assertEquals(1, seqTasks.size());
     Assert.assertEquals(1, seqTasks.get(0).getFullyDirtyFiles().size());
@@ -774,7 +774,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     // select second time
     settleSelector =
         new SettleSelectorImpl(
-            false, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            false, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     seqTasks = settleSelector.selectSettleTask(seqResources);
     Assert.assertEquals(1, seqTasks.size());
     Assert.assertEquals(0, seqTasks.get(0).getFullyDirtyFiles().size());
@@ -809,14 +809,14 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     tsFileManager.addAll(unseqResources, false);
 
     DataNodeTTLCache.getInstance()
-        .setTTLForTree(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d10001", 100);
+        .setTTLForTree(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d10001", 100);
     generateModsFile(1, 10, seqResources, Long.MIN_VALUE, Long.MAX_VALUE, true);
     generateModsFile(1, 10, unseqResources, Long.MIN_VALUE, Long.MAX_VALUE, true);
 
     // select first time, none partial_deleted and all_deleted files
     SettleSelectorImpl settleSelector =
         new SettleSelectorImpl(
-            true, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            true, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     List<SettleCompactionTask> seqTasks = settleSelector.selectSettleTask(seqResources);
     List<SettleCompactionTask> unseqTasks = settleSelector.selectSettleTask(unseqResources);
     Assert.assertEquals(0, seqTasks.size());
@@ -827,7 +827,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     for (TsFileResource resource : unseqResources) {
       addFileMods(
           resource,
-          new MeasurementPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d10000.**"),
+          new MeasurementPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d10000.**"),
           Long.MIN_VALUE,
           Long.MAX_VALUE);
     }
@@ -846,7 +846,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     for (TsFileResource resource : seqResources) {
       addFileMods(
           resource,
-          new MeasurementPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d10000.**"),
+          new MeasurementPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d10000.**"),
           Long.MIN_VALUE,
           Long.MAX_VALUE);
     }
@@ -876,7 +876,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     tsFileManager.addAll(unseqResources, false);
 
     DataNodeTTLCache.getInstance()
-        .setTTLForTree(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d10001", 100);
+        .setTTLForTree(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d10001", 100);
     generateModsFile(1, 10, seqResources, Long.MIN_VALUE, Long.MAX_VALUE, true);
     generateModsFile(1, 10, unseqResources, Long.MIN_VALUE, Long.MAX_VALUE, true);
 
@@ -884,7 +884,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     // select first time, none partial_deleted and all_deleted files
     SettleSelectorImpl settleSelector =
         new SettleSelectorImpl(
-            true, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            true, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     List<SettleCompactionTask> seqTasks = settleSelector.selectSettleTask(seqResources);
     List<SettleCompactionTask> unseqTasks = settleSelector.selectSettleTask(unseqResources);
     Assert.assertEquals(0, seqTasks.size());
@@ -936,7 +936,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
 
     // add one device ttl
     DataNodeTTLCache.getInstance()
-        .setTTLForTree(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d10000", 100);
+        .setTTLForTree(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d10000", 100);
 
     // select first time， none partial_deleted and all_deleted files
     // add device mods with already outdated device
@@ -944,14 +944,14 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
       if (i % 2 == 1) {
         addFileMods(
             seqResources.get(i),
-            new MeasurementPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d10000.**"),
+            new MeasurementPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d10000.**"),
             Long.MIN_VALUE,
             Long.MAX_VALUE);
       }
     }
     SettleSelectorImpl settleSelector =
         new SettleSelectorImpl(
-            true, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            true, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     List<SettleCompactionTask> seqTasks = settleSelector.selectSettleTask(seqResources);
     Assert.assertEquals(0, seqTasks.size());
 
@@ -963,7 +963,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
           addFileMods(
               seqResources.get(i),
               new MeasurementPath(
-                  COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d" + (10000 + d) + ".**"),
+                  COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d" + (10000 + d) + ".**"),
               Long.MIN_VALUE,
               Long.MAX_VALUE);
         }
@@ -980,7 +980,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
       if (i % 2 == 1) {
         addFileMods(
             seqResources.get(i),
-            new MeasurementPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d10001.**"),
+            new MeasurementPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d10001.**"),
             Long.MIN_VALUE,
             Long.MAX_VALUE);
       }
@@ -1021,12 +1021,12 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
       if (i % 2 == 0) {
         addFileMods(
             seqResources.get(i),
-            new MeasurementPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d10000.**"),
+            new MeasurementPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d10000.**"),
             Long.MIN_VALUE,
             Long.MAX_VALUE);
         addFileMods(
             seqResources.get(i),
-            new MeasurementPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d10001.**"),
+            new MeasurementPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d10001.**"),
             Long.MIN_VALUE,
             Long.MAX_VALUE);
       }
@@ -1035,14 +1035,14 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
       addFileMods(
           seqResources.get(1),
           new MeasurementPath(
-              COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d" + (10000 + d) + ".**"),
+              COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d" + (10000 + d) + ".**"),
           Long.MIN_VALUE,
           Long.MAX_VALUE);
     }
     // compact all_deleted file and partial_deleted file 0 2
     SettleSelectorImpl settleSelector =
         new SettleSelectorImpl(
-            true, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            true, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     List<SettleCompactionTask> seqTasks = settleSelector.selectSettleTask(seqResources);
     Assert.assertEquals(4, seqTasks.size());
     Assert.assertEquals(1, seqTasks.get(0).getFullyDirtyFiles().size());
@@ -1089,12 +1089,12 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
       if (i % 2 == 0) {
         addFileMods(
             seqResources.get(i),
-            new MeasurementPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d10000.**"),
+            new MeasurementPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d10000.**"),
             Long.MIN_VALUE,
             Long.MAX_VALUE);
         addFileMods(
             seqResources.get(i),
-            new MeasurementPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d10001.**"),
+            new MeasurementPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d10001.**"),
             Long.MIN_VALUE,
             Long.MAX_VALUE);
       }
@@ -1102,7 +1102,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     for (int d = 0; d < 5; d++) {
       MeasurementPath path =
           new MeasurementPath(
-              COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d" + (10000 + d) + ".**");
+              COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d" + (10000 + d) + ".**");
       addFileMods(seqResources.get(2), path, Long.MIN_VALUE, Long.MAX_VALUE);
       addFileMods(seqResources.get(3), path, Long.MIN_VALUE, Long.MAX_VALUE);
       addFileMods(seqResources.get(7), path, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -1114,7 +1114,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     // compact all_deleted file and partial_deleted file 0
     SettleSelectorImpl settleSelector =
         new SettleSelectorImpl(
-            true, COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+            true, COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     List<SettleCompactionTask> seqTasks = settleSelector.selectSettleTask(seqResources);
     Assert.assertEquals(3, seqTasks.size());
     Assert.assertEquals(0, seqTasks.get(0).getFullyDirtyFiles().size());
@@ -1158,7 +1158,7 @@ public class SettleCompactionSelectorTest extends AbstractCompactionTest {
     for (int dIndex = 0; dIndex < deviceNum; dIndex++) {
       for (int mIndex = 0; mIndex < measurementNum; mIndex++) {
         seriesPaths.add(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + IoTDBConstant.PATH_SEPARATOR
                 + "d"
                 + (isAligned ? 10000 + dIndex : dIndex)

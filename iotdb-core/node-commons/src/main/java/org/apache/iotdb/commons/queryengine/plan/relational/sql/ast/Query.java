@@ -43,6 +43,7 @@ public class Query extends Statement {
   private final Optional<OrderBy> orderBy;
   private final Optional<Offset> offset;
   private final Optional<Node> limit;
+  private final Optional<Tz> tz;
   // whether this query needs materialization
   private boolean materialized = false;
   // whether this query has ever been executed
@@ -56,8 +57,9 @@ public class Query extends Statement {
       Optional<Fill> fill,
       Optional<OrderBy> orderBy,
       Optional<Offset> offset,
-      Optional<Node> limit) {
-    this(null, with, queryBody, fill, orderBy, offset, limit);
+      Optional<Node> limit,
+      Optional<Tz> tz) {
+    this(null, with, queryBody, fill, orderBy, offset, limit, tz);
   }
 
   public Query(
@@ -67,7 +69,8 @@ public class Query extends Statement {
       Optional<Fill> fill,
       Optional<OrderBy> orderBy,
       Optional<Offset> offset,
-      Optional<Node> limit) {
+      Optional<Node> limit,
+      Optional<Tz> tz) {
     super(location);
     requireNonNull(with, QueryMessages.EXCEPTION_WITH_IS_NULL_20C2A1AE);
     requireNonNull(queryBody, QueryMessages.EXCEPTION_QUERYBODY_IS_NULL_E3EB26CA);
@@ -75,6 +78,7 @@ public class Query extends Statement {
     requireNonNull(orderBy, QueryMessages.EXCEPTION_ORDERBY_IS_NULL_AA2494DE);
     requireNonNull(offset, QueryMessages.EXCEPTION_OFFSET_IS_NULL_82BA6093);
     requireNonNull(limit, QueryMessages.EXCEPTION_LIMIT_IS_NULL_2EE9FA0F);
+    requireNonNull(tz, QueryMessages.EXCEPTION_TZ_IS_NULL_EFBAEC33);
     checkArgument(
         !limit.isPresent() || limit.get() instanceof Limit,
         QueryMessages.EXCEPTION_LIMIT_MUST_BE_OPTIONAL_OF_EITHER_FETCHFIRST_OR_LIMIT_TYPE_0636CAA9);
@@ -85,6 +89,7 @@ public class Query extends Statement {
     this.orderBy = orderBy;
     this.offset = offset;
     this.limit = limit;
+    this.tz = tz;
   }
 
   public Optional<With> getWith() {
@@ -109,6 +114,10 @@ public class Query extends Statement {
 
   public Optional<Node> getLimit() {
     return limit;
+  }
+
+  public Optional<Tz> getTz() {
+    return tz;
   }
 
   public boolean isMaterialized() {
@@ -153,6 +162,7 @@ public class Query extends Statement {
     orderBy.ifPresent(nodes::add);
     offset.ifPresent(nodes::add);
     limit.ifPresent(nodes::add);
+    tz.ifPresent(nodes::add);
     return nodes.build();
   }
 
@@ -165,6 +175,7 @@ public class Query extends Statement {
         .add("orderBy", orderBy)
         .add("offset", offset.orElse(null))
         .add("limit", limit.orElse(null))
+        .add("tz", tz.orElse(null))
         .omitNullValues()
         .toString();
   }
@@ -183,12 +194,13 @@ public class Query extends Statement {
         && Objects.equals(fill, o.fill)
         && Objects.equals(orderBy, o.orderBy)
         && Objects.equals(offset, o.offset)
-        && Objects.equals(limit, o.limit);
+        && Objects.equals(limit, o.limit)
+        && Objects.equals(tz, o.tz);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(with, queryBody, fill, orderBy, offset, limit);
+    return Objects.hash(with, queryBody, fill, orderBy, offset, limit, tz);
   }
 
   @Override
@@ -201,12 +213,13 @@ public class Query extends Statement {
     long size = INSTANCE_SIZE;
     size += AstMemoryEstimationHelper.getEstimatedSizeOfNodeLocation(getLocationInternal());
     size += AstMemoryEstimationHelper.getEstimatedSizeOfAccountableObject(queryBody);
-    size += 5 * AstMemoryEstimationHelper.OPTIONAL_INSTANCE_SIZE;
+    size += 6 * AstMemoryEstimationHelper.OPTIONAL_INSTANCE_SIZE;
     size += AstMemoryEstimationHelper.getEstimatedSizeOfAccountableObject(with.orElse(null));
     size += AstMemoryEstimationHelper.getEstimatedSizeOfAccountableObject(fill.orElse(null));
     size += AstMemoryEstimationHelper.getEstimatedSizeOfAccountableObject(orderBy.orElse(null));
     size += AstMemoryEstimationHelper.getEstimatedSizeOfAccountableObject(offset.orElse(null));
     size += AstMemoryEstimationHelper.getEstimatedSizeOfAccountableObject(limit.orElse(null));
+    size += AstMemoryEstimationHelper.getEstimatedSizeOfAccountableObject(tz.orElse(null));
     return size;
   }
 }

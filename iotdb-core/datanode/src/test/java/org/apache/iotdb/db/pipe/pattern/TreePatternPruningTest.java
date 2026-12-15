@@ -205,4 +205,73 @@ public class TreePatternPruningTest {
     Assert.assertEquals(
         "INCLUSION(root.test.g_0.d_2*.**), EXCLUSION(root.test.g_0.d_20.**)", result.getPattern());
   }
+
+  @Test
+  public void testComplexWildcardPathExclusionOverlapsInclusion() {
+    final PipeParameters params =
+        new PipeParameters(
+            new HashMap<String, String>() {
+              {
+                put(PipeSourceConstant.SOURCE_PATH_KEY, "root.db.d1.**");
+                put(PipeSourceConstant.SOURCE_PATH_EXCLUSION_KEY, "root.db.d*.s_0");
+              }
+            });
+
+    final TreePattern result = TreePattern.parsePipePatternFromSourceParameters(params);
+
+    Assert.assertTrue(result instanceof WithExclusionIoTDBTreePattern);
+    Assert.assertEquals("INCLUSION(root.db.d1.**), EXCLUSION(root.db.d*.s_0)", result.getPattern());
+  }
+
+  @Test
+  public void testPartialExclusionDoesNotCoverComplexWildcardInclusion() {
+    final PipeParameters params =
+        new PipeParameters(
+            new HashMap<String, String>() {
+              {
+                put(PipeSourceConstant.SOURCE_PATH_INCLUSION_KEY, "root.db.d*.s_0");
+                put(PipeSourceConstant.SOURCE_PATH_EXCLUSION_KEY, "root.db.d1.s_0");
+              }
+            });
+
+    final TreePattern result = TreePattern.parsePipePatternFromSourceParameters(params);
+
+    Assert.assertTrue(result instanceof WithExclusionIoTDBTreePattern);
+    Assert.assertEquals(
+        "INCLUSION(root.db.d*.s_0), EXCLUSION(root.db.d1.s_0)", result.getPattern());
+  }
+
+  @Test
+  public void testMultiLevelWildcardInclusionIsNotCoveredBySingleLevelWildcard() {
+    final PipeParameters params =
+        new PipeParameters(
+            new HashMap<String, String>() {
+              {
+                put(PipeSourceConstant.SOURCE_PATH_INCLUSION_KEY, "root.db.d1.**,root.db.d1.*");
+              }
+            });
+
+    final TreePattern result = TreePattern.parsePipePatternFromSourceParameters(params);
+
+    Assert.assertTrue(result instanceof UnionIoTDBTreePattern);
+    Assert.assertEquals("root.db.d1.*,root.db.d1.**", result.getPattern());
+  }
+
+  @Test
+  public void testMultiLevelWildcardExclusionIsNotCoveredBySingleLevelWildcard() {
+    final PipeParameters params =
+        new PipeParameters(
+            new HashMap<String, String>() {
+              {
+                put(PipeSourceConstant.SOURCE_PATH_KEY, "root.db.**");
+                put(PipeSourceConstant.SOURCE_PATH_EXCLUSION_KEY, "root.db.d1.**,root.db.d1.*");
+              }
+            });
+
+    final TreePattern result = TreePattern.parsePipePatternFromSourceParameters(params);
+
+    Assert.assertTrue(result instanceof WithExclusionIoTDBTreePattern);
+    Assert.assertEquals(
+        "INCLUSION(root.db.**), EXCLUSION(root.db.d1.*,root.db.d1.**)", result.getPattern());
+  }
 }

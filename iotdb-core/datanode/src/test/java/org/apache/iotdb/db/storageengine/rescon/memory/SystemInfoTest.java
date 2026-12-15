@@ -88,7 +88,7 @@ public class SystemInfoTest {
   public void testRejectedWriterCannotFlushSmallerCurrentProcessor() throws Exception {
     dataRegionInfo.getWriteMemoryManager().addMemory(900);
 
-    Assert.assertFalse(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+    Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     Assert.assertTrue(systemInfo.isRejected());
     verify(currentProcessor, never()).setWorkMemTableShouldFlush();
     verify(largerProcessor).setWorkMemTableShouldFlush();
@@ -99,7 +99,7 @@ public class SystemInfoTest {
     when(currentProcessor.getWorkMemTableRamCost()).thenReturn(0L);
     dataRegionInfo.getWriteMemoryManager().addMemory(900);
 
-    Assert.assertFalse(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+    Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     verify(currentProcessor, never()).setWorkMemTableShouldFlush();
     verify(largerProcessor).setWorkMemTableShouldFlush();
   }
@@ -109,7 +109,7 @@ public class SystemInfoTest {
     dataRegionInfo.getWriteMemoryManager().addMemory(900);
 
     for (int i = 0; i < 10; i++) {
-      Assert.assertFalse(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+      Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     }
     Assert.assertTrue(systemInfo.isRejected());
     verify(currentProcessor, never()).setWorkMemTableShouldFlush();
@@ -123,7 +123,7 @@ public class SystemInfoTest {
     dataRegionInfo.getWriteMemoryManager().addMemory(900);
 
     for (int i = 0; i < 10; i++) {
-      Assert.assertFalse(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+      Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     }
     verify(currentProcessor, never()).setWorkMemTableShouldFlush();
     verify(largerProcessor).setWorkMemTableShouldFlush();
@@ -135,10 +135,10 @@ public class SystemInfoTest {
     when(currentProcessor.getWorkMemTableRamCost()).thenReturn(700L);
     when(largerProcessor.getWorkMemTableRamCost()).thenReturn(100L);
     dataRegionInfo.getWriteMemoryManager().addMemory(900);
-    Assert.assertTrue(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+    Assert.assertTrue(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
 
     mockWorkMemTable(currentProcessor);
-    Assert.assertTrue(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+    Assert.assertTrue(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     verify(currentProcessor, times(2)).setWorkMemTableShouldFlush();
     verify(largerProcessor, never()).setWorkMemTableShouldFlush();
     verify(flushSubmitter, times(2)).submit(any(Runnable.class));
@@ -149,11 +149,11 @@ public class SystemInfoTest {
     when(currentProcessor.getWorkMemTableRamCost()).thenReturn(700L);
     when(largerProcessor.getWorkMemTableRamCost()).thenReturn(100L);
     dataRegionInfo.getWriteMemoryManager().addMemory(900);
-    Assert.assertTrue(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+    Assert.assertTrue(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     dataRegionInfo.getWriteMemoryManager().addMemory(100);
 
     try {
-      systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor);
+      systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor);
       Assert.fail("Expected WriteProcessRejectException");
     } catch (WriteProcessRejectException expected) {
       Assert.assertTrue(systemInfo.isRejected());
@@ -168,7 +168,7 @@ public class SystemInfoTest {
     when(currentProcessor.getWorkMemTableRamCost()).thenReturn(0L);
     dataRegionInfo.getWriteMemoryManager().addMemory(900);
 
-    Assert.assertFalse(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+    Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     Assert.assertTrue(systemInfo.isRejected());
     verify(currentProcessor, never()).setWorkMemTableShouldFlush();
     verify(largerProcessor).setWorkMemTableShouldFlush();
@@ -177,12 +177,12 @@ public class SystemInfoTest {
   @Test
   public void testRejectionClearsAfterMemoryIsReleased() throws Exception {
     dataRegionInfo.getWriteMemoryManager().addMemory(900);
-    Assert.assertFalse(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+    Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
 
     dataRegionInfo.getWriteMemoryManager().releaseMemory(500);
-    systemInfo.resetStorageGroupStatus(dataRegionInfo);
+    systemInfo.resetDatabaseStatus(dataRegionInfo);
     Assert.assertFalse(systemInfo.isRejected());
-    Assert.assertTrue(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+    Assert.assertTrue(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     verify(flushSubmitter).submit(any(Runnable.class));
   }
 
@@ -193,7 +193,7 @@ public class SystemInfoTest {
     dataRegionInfo.getWriteMemoryManager().addMemory(1100);
 
     try {
-      systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor);
+      systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor);
       Assert.fail("Expected WriteProcessRejectException");
     } catch (WriteProcessRejectException expected) {
       Assert.assertTrue(systemInfo.isRejected());
@@ -204,7 +204,7 @@ public class SystemInfoTest {
   public void testNormalFlushStillSelectsLargestMemtable() throws Exception {
     dataRegionInfo.getWriteMemoryManager().addMemory(700);
 
-    Assert.assertTrue(systemInfo.reportStorageGroupStatus(dataRegionInfo, currentProcessor));
+    Assert.assertTrue(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     Assert.assertFalse(systemInfo.isRejected());
     verify(largerProcessor).setWorkMemTableShouldFlush();
     verify(currentProcessor, never()).setWorkMemTableShouldFlush();

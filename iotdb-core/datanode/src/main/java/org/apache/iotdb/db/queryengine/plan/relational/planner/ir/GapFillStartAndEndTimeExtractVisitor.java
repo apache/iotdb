@@ -285,7 +285,11 @@ public class GapFillStartAndEndTimeExtractVisitor
     }
 
     public long[] getTimeRange(
-        long origin, int monthDuration, long nonMonthDuration, ZoneId zoneId) {
+        long origin,
+        int monthDuration,
+        long nonMonthDuration,
+        ZoneId zoneId,
+        boolean timeZoneAware) {
       if (leftOperator == null || rightOperator == null) {
         throw new SemanticException(CAN_NOT_INFER_TIME_RANGE);
       }
@@ -296,14 +300,15 @@ public class GapFillStartAndEndTimeExtractVisitor
         }
         startTime++;
       }
-      result[0] = dateBin(startTime, origin, monthDuration, nonMonthDuration, zoneId);
+      result[0] =
+          dateBin(startTime, origin, monthDuration, nonMonthDuration, zoneId, timeZoneAware);
       if (rightOperator == LESS_THAN) {
         if (endTime == Long.MIN_VALUE) {
           throw new SemanticException(CAN_NOT_INFER_TIME_RANGE);
         }
         endTime--;
       }
-      result[1] = dateBin(endTime, origin, monthDuration, nonMonthDuration, zoneId);
+      result[1] = dateBin(endTime, origin, monthDuration, nonMonthDuration, zoneId, timeZoneAware);
 
       return result;
     }

@@ -237,6 +237,11 @@ public class ExpressionAnalyzer {
 
   private final Function<Node, Analysis.ResolvedWindow> getResolvedWindow;
 
+  private boolean queryWhere;
+  private static final String INVALID_TUPLE_IN =
+      DataNodeQueryMessages
+          .EXCEPTION_TUPLE_IN_REQUIRES_COLUMN_REFERENCES_ON_THE_LEFT_AND_ROWS_OF_STRING_LITERALS_OR_NULL_ON_THE_RIGHT_C27A8F43;
+
   private static final String SUBQUERY_COLUMN_NUM_CHECK =
       DataNodeQueryMessages
           .EXCEPTION_SUBQUERY_MUST_RETURN_ONLY_ONE_COLUMN_FOR_NOW_ROW_TYPE_IS_NOT_SUPPORTED_FOR_NOW_A2D2C5AC;
@@ -1875,14 +1880,52 @@ public class ExpressionAnalyzer {
       return setExpressionType(node, type);
     }
 
+    private void analyzeTupleIn(
+        Row columns, InListExpression list, StackableAstVisitorContext<Context> context) {
+      // Restrict the operands so fallback to scalar comparisons never duplicates a function call.
+      for (Expression column : columns.getItems()) {
+        if (!(column instanceof Identifier || column instanceof DereferenceExpression)) {
+          throw new SemanticException(INVALID_TUPLE_IN);
+        }
+        coerceType(
+            context,
+            column,
+            STRING,
+            DataNodeQueryMessages.EXCEPTION_IN_VALUE_AND_LIST_ITEMS_5D5CF98A);
+      }
+      Type type = process(columns, context);
+      for (Expression item : list.getValues()) {
+        if (!(item instanceof Row row)) {
+          throw new SemanticException(INVALID_TUPLE_IN);
+        }
+        if (row.getItems().size() != columns.getItems().size()) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages.VALUES_ROWS_HAVE_MISMATCHED_SIZES_S_VS_S,
+                  columns.getItems().size(),
+                  row.getItems().size()));
+        }
+        for (Expression element : row.getItems()) {
+          if (!(element instanceof StringLiteral || element instanceof NullLiteral)) {
+            throw new SemanticException(INVALID_TUPLE_IN);
+          }
+        }
+        process(row, context);
+      }
+      setExpressionType(list, type);
+    }
+
     @Override
     public Type visitInPredicate(InPredicate node, StackableAstVisitorContext<Context> context) {
       Expression value = node.getValue();
-      // Attention: remove this check after supporting RowType
-      if (value instanceof Row) {
-        throw new SemanticException(SUBQUERY_COLUMN_NUM_CHECK);
-      }
       Expression valueList = node.getValueList();
+      if (value instanceof Row columns) {
+        if (!queryWhere || !(valueList instanceof InListExpression list)) {
+          throw new SemanticException(SUBQUERY_COLUMN_NUM_CHECK);
+        }
+        analyzeTupleIn(columns, list, context);
+        return setExpressionType(node, BOOLEAN);
+      }
 
       // When an IN-predicate containing a subquery: `x IN (SELECT ...)` is planned, both `value`
       // and `valueList` are pre-planned.
@@ -2736,6 +2779,32 @@ public class ExpressionAnalyzer {
       Expression expression,
       WarningCollector warningCollector,
       CorrelationSupport correlationSupport) {
+    return analyzeExpression(
+        metadata,
+        context,
+        session,
+        statementAnalyzerFactory,
+        accessControl,
+        scope,
+        analysis,
+        expression,
+        warningCollector,
+        correlationSupport,
+        false);
+  }
+
+  static ExpressionAnalysis analyzeExpression(
+      Metadata metadata,
+      MPPQueryContext context,
+      SessionInfo session,
+      StatementAnalyzerFactory statementAnalyzerFactory,
+      AccessControl accessControl,
+      Scope scope,
+      Analysis analysis,
+      Expression expression,
+      WarningCollector warningCollector,
+      CorrelationSupport correlationSupport,
+      boolean queryWhere) {
     ExpressionAnalyzer analyzer =
         new ExpressionAnalyzer(
             metadata,
@@ -2746,6 +2815,7 @@ public class ExpressionAnalyzer {
             session,
             TypeProvider.empty(),
             warningCollector);
+    analyzer.queryWhere = queryWhere;
     analyzer.analyze(expression, scope, correlationSupport);
 
     updateAnalysis(analysis, analyzer, session, accessControl);

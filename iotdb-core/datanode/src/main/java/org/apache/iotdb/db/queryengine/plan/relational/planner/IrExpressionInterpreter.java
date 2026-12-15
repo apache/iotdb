@@ -45,6 +45,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Literal;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NotExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullLiteral;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Row;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SearchedCaseExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SimpleCaseExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
@@ -60,6 +61,7 @@ import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
 import org.apache.tsfile.read.common.type.Type;
 
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -410,6 +412,10 @@ public class IrExpressionInterpreter {
 
     @Override
     public Object visitInPredicate(InPredicate node, Object context) {
+      // Keep tuple membership intact for device lookup or row evaluation, even for a single key.
+      if (optimize && node.getValue() instanceof Row) {
+        return node;
+      }
       Object value = processWithExceptionHandling(node.getValue(), context);
 
       InListExpression valueList = (InListExpression) node.getValueList();
@@ -836,10 +842,18 @@ public class IrExpressionInterpreter {
         //        verify(node.getFilter().isEmpty(), "filter not supported");
         //        verify(node.getWindow().isEmpty(), "window not supported");
         return new FunctionCall(
-            node.getName(), node.isDistinct(), toExpressions(argumentValues, argumentTypes));
+            node.getName(),
+            node.isDistinct(),
+            node.getProcessingMode(),
+            toExpressions(argumentValues, argumentTypes),
+            node.getTimeZone());
       } else {
         return new FunctionCall(
-            node.getName(), node.isDistinct(), toExpressions(argumentValues, argumentTypes));
+            node.getName(),
+            node.isDistinct(),
+            node.getProcessingMode(),
+            toExpressions(argumentValues, argumentTypes),
+            node.getTimeZone());
 
         // TODO use the following after we implement InterpretedFunctionInvoker
         //        return
@@ -885,13 +899,14 @@ public class IrExpressionInterpreter {
       // if is Extract from constant, the constant must be INT64 type, so it will be Long after the
       // process
       if (value instanceof Long) {
-        return constructEvaluateFunction(node.getField(), session.getZoneId()).apply((Long) value);
+        ZoneId zoneId = node.getTimeZone().orElseGet(session::getZoneId);
+        return constructEvaluateFunction(node.getField(), zoneId).apply((Long) value);
       }
 
       checkState(
           value instanceof Expression,
           DataNodeQueryMessages.EXCEPTION_VALUE_REACH_HERE_MUST_BE_EXPRESSION_C7CA1971);
-      return new Extract((Expression) value, node.getField());
+      return new Extract((Expression) value, node.getField(), node.getTimeZone());
     }
 
     @Override

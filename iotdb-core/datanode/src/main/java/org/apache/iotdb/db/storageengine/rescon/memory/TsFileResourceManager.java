@@ -28,6 +28,7 @@ import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.ArrayDeviceTimeIndex;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.ITimeIndex;
+import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.StandaloneDeviceIdCanonicalizer;
 import org.apache.iotdb.db.utils.MemUtils;
 
 import org.apache.tsfile.utils.RamUsageEstimator;
@@ -62,6 +63,7 @@ public class TsFileResourceManager {
   private final TreeSet<Registration> sealedTsFileResources =
       new TreeSet<>(Registration::comparePriority);
   private long degradedTimeIndexNum;
+  private long canonicalDeviceIdBytes;
   private boolean degrading;
 
   /**
@@ -229,6 +231,7 @@ public class TsFileResourceManager {
       }
       entry.detach();
       memoryBlock.release(entry.bytes);
+      syncCanonicalDeviceIdMemory();
     }
   }
 
@@ -283,9 +286,23 @@ public class TsFileResourceManager {
     long pathBytes = file.isAbsolute() ? 0 : MemUtils.getFilePathRamBytes(entry.path);
     long bytes =
         REGISTRATION_RAM_BYTES + pathBytes + resource.calculateMetadataRamSize() + indexBytes;
-    long delta = bytes - entry.bytes;
+    StandaloneDeviceIdCanonicalizer.getInstance().drainStaleEntries();
+    long currentCanonical = StandaloneDeviceIdCanonicalizer.getInstance().getRetainedBytes();
+    long canonicalDelta = currentCanonical - canonicalDeviceIdBytes;
+    canonicalDeviceIdBytes = currentCanonical;
+    long delta = (bytes - entry.bytes) + canonicalDelta;
     entry.bytes = bytes;
     adjustMemoryUsage(delta);
+  }
+
+  public synchronized void syncCanonicalDeviceIdMemory() {
+    StandaloneDeviceIdCanonicalizer.getInstance().drainStaleEntries();
+    long current = StandaloneDeviceIdCanonicalizer.getInstance().getRetainedBytes();
+    long delta = current - canonicalDeviceIdBytes;
+    if (delta != 0) {
+      canonicalDeviceIdBytes = current;
+      adjustMemoryUsage(delta);
+    }
   }
 
   private void adjustMemoryUsage(long delta) {
@@ -313,6 +330,9 @@ public class TsFileResourceManager {
 
   private void chooseTsFileResourceToDegrade() {
     while (memoryBlock.getUsedMemoryInBytes() > memoryBlock.getTotalMemorySizeInBytes()) {
+      if (sealedTsFileResources.isEmpty()) {
+        return;
+      }
       Registration entry = sealedTsFileResources.first();
       if (!entry.canDegrade()) {
         logger.debug(StorageEngineMessages.CANNOT_DEGRADE_TIME_INDEX_ALL_FILE_LEVEL);
@@ -339,6 +359,7 @@ public class TsFileResourceManager {
   }
 
   public long getTotalTimeIndexMemCost() {
+    StandaloneDeviceIdCanonicalizer.getInstance().expungeStaleEntries();
     return memoryBlock.getUsedMemoryInBytes();
   }
 
@@ -348,6 +369,8 @@ public class TsFileResourceManager {
     registrationsByPath.values().forEach(Registration::detach);
     registrationsByPath.clear();
     this.sealedTsFileResources.clear();
+    StandaloneDeviceIdCanonicalizer.getInstance().clear();
+    this.canonicalDeviceIdBytes = 0;
     this.memoryBlock.setUsedMemoryInBytes(0);
     this.degradedTimeIndexNum = 0;
   }

@@ -718,7 +718,7 @@ public class NewReadChunkCompactionPerformerWithAlignedSeriesTest extends Abstra
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     return targetResource;
   }
 }

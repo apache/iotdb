@@ -212,7 +212,7 @@ public class SettleRequestHandler {
     private ConsistentSettleInfo calculateConsistentInfo(File tsFile) {
       ConsistentSettleInfo values = new ConsistentSettleInfo();
       values.dataRegionId = TsFileUtils.getDataRegionId(tsFile);
-      values.storageGroupName = TsFileUtils.getStorageGroup(tsFile);
+      values.databaseName = TsFileUtils.getStorageGroup(tsFile);
       values.timePartitionId = TsFileUtils.getTimePartition(tsFile);
       values.isValid = true;
 
@@ -296,12 +296,12 @@ public class SettleRequestHandler {
                   .getInnerSeqCompactionPerformer()
                   .createInstance(
                       EncryptDBUtils.getFirstEncryptParamFromDatabase(
-                          tsFileManager.getStorageGroupName()))
+                          tsFileManager.getDatabaseName()))
               : config
                   .getInnerUnseqCompactionPerformer()
                   .createInstance(
                       EncryptDBUtils.getFirstEncryptParamFromDatabase(
-                          tsFileManager.getStorageGroupName()));
+                          tsFileManager.getDatabaseName()));
       AbstractCompactionTask task =
           new InnerSpaceCompactionTask(
               targetConsistentSettleInfo.timePartitionId,
@@ -330,7 +330,7 @@ public class SettleRequestHandler {
   private static class ConsistentSettleInfo {
     private int dataRegionId;
     private int level;
-    private String storageGroupName;
+    private String databaseName;
     private long timePartitionId;
     private boolean isValid;
 
@@ -340,7 +340,7 @@ public class SettleRequestHandler {
             TSStatusCode.ILLEGAL_PATH,
             StorageEngineMessages.MESSAGE_DATAREGION_OF_FILES_IS_NOT_CONSISTENT_CFBDEDC4);
       }
-      if (!this.storageGroupName.equals(other.storageGroupName)) {
+      if (!this.databaseName.equals(other.databaseName)) {
         return RpcUtils.getStatus(
             TSStatusCode.ILLEGAL_PATH,
             StorageEngineMessages.MESSAGE_STORAGEGROUP_OF_FILES_IS_NOT_CONSISTENT_2EA6791C);

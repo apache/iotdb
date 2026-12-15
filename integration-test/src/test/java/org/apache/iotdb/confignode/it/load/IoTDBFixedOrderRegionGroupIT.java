@@ -65,6 +65,7 @@ import java.util.stream.Collectors;
 import static org.apache.iotdb.common.rpc.thrift.TConsensusGroupType.DataRegion;
 import static org.apache.iotdb.common.rpc.thrift.TConsensusGroupType.SchemaRegion;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -76,6 +77,8 @@ public class IoTDBFixedOrderRegionGroupIT {
   private static final String DATABASE = "root.fixed_c";
   private static final String EARLIER_DATABASE = "root.fixed_0";
   private static final String FALLBACK_DATABASE = "root.fixed_b";
+  private static final String REMOTE_SCHEDULER = "remote_scheduler";
+  private static final String LOCAL_SCHEDULER = "local_scheduler";
 
   @After
   public void tearDown() {
@@ -179,27 +182,37 @@ public class IoTDBFixedOrderRegionGroupIT {
 
         // Inserting an earlier database changes the ranking only for future allocations.
         statement.execute("CREATE DATABASE " + EARLIER_DATABASE);
-        statement.execute("CREATE TIMESERIES " + EARLIER_DATABASE + ".d0.s INT64");
-        insert(statement, EARLIER_DATABASE + ".d0", 1);
+        // Use the owning node for setup so the remote write below is measured in isolation.
+        secondStatement.execute("CREATE TIMESERIES " + EARLIER_DATABASE + ".d0.s INT64");
+        insert(secondStatement, EARLIER_DATABASE + ".d0", 1);
         awaitGroups(client, DataRegion, EARLIER_DATABASE, 1, newOrder, nodes.get(0));
         observerStatement.execute("CREATE TIMESERIES " + FALLBACK_DATABASE + ".d0.s INT64");
         assertTrue(regions(client, DataRegion, FALLBACK_DATABASE).isEmpty());
 
-        // Warm the schema before measuring the remote scheduling timer. An intentional remote write
-        // through the same entry is the positive control; consensus replication has its own path.
-        long before = remoteDispatchCount(primary);
+        // The remote callback can record its timer after the insert returns.
+        long beforeRemote = dispatchCount(primary, REMOTE_SCHEDULER);
         insert(statement, EARLIER_DATABASE + ".d0", 2);
-        long afterRemote = remoteDispatchCount(primary);
-        assertTrue("Expected cross-node write dispatch", afterRemote > before);
+        long afterRemote =
+            Awaitility.await("cross-node write dispatch")
+                .atMost(60, TimeUnit.SECONDS)
+                .until(
+                    () -> dispatchCount(primary, REMOTE_SCHEDULER), count -> count > beforeRemote);
+        long beforeLocal = dispatchCount(primary, LOCAL_SCHEDULER);
         insert(statement, DATABASE + ".d0", 2);
         insert(statement, DATABASE + ".d1", 2);
         assertEquals(
             "Both old and new groups should dispatch locally",
-            afterRemote,
-            remoteDispatchCount(primary));
+            beforeLocal + 2,
+            dispatchCount(primary, LOCAL_SCHEDULER));
+        assertEquals(afterRemote, dispatchCount(primary, REMOTE_SCHEDULER));
 
         statement.execute("SET SYSTEM TO READONLY ON LOCAL");
         awaitGroups(client, DataRegion, DATABASE, 2, originalOrder, nodes.get(0));
+        // New group placement uses the node status. Leader failover can also follow a replica
+        // status change.
+        EnvFactory.getEnv()
+            .ensureNodeStatus(
+                Collections.singletonList(primary), Collections.singletonList(NodeStatus.ReadOnly));
         // fixed_b's window starts at the read-only primary. Both writable DNs must host the group.
         insert(observerStatement, FALLBACK_DATABASE + ".d0", 1);
         assertEquals(
@@ -224,10 +237,22 @@ public class IoTDBFixedOrderRegionGroupIT {
         statement.execute("SET SYSTEM TO RUNNING ON LOCAL");
         awaitGroups(client, DataRegion, DATABASE, 2, originalOrder, nodes.get(2));
         insert(observerStatement, DATABASE + ".d0", 3);
-        try (ResultSet rows = statement.executeQuery("SELECT count(s) FROM " + DATABASE + ".d0")) {
-          assertTrue(rows.next());
-          assertEquals(3, rows.getLong(1));
-        }
+        // The route can switch back before the replica serving the query has caught up.
+        Awaitility.await()
+            .atMost(60, TimeUnit.SECONDS)
+            .untilAsserted(
+                () -> {
+                  try (ResultSet rows =
+                      statement.executeQuery(
+                          "SELECT s FROM " + DATABASE + ".d0 ORDER BY TIME ASC")) {
+                    for (long expected = 1; expected <= 3; expected++) {
+                      assertTrue("Missing row at time " + expected, rows.next());
+                      assertEquals(expected, rows.getLong(1));
+                      assertEquals(expected, rows.getLong(2));
+                    }
+                    assertFalse("Unexpected row after time 3", rows.next());
+                  }
+                });
       }
 
       // A lost heartbeat triggers takeover without an explicit status change from the primary.
@@ -302,7 +327,7 @@ public class IoTDBFixedOrderRegionGroupIT {
             });
   }
 
-  private static long remoteDispatchCount(DataNodeWrapper entry) {
+  private static long dispatchCount(DataNodeWrapper entry, String stage) {
     String metrics =
         EnvFactory.getEnv()
             .getUrlContent(
@@ -312,11 +337,11 @@ public class IoTDBFixedOrderRegionGroupIT {
                 null);
     for (String line : metrics.split("\n")) {
       if (line.startsWith("performance_overview_schedule_detail_seconds_count{")
-          && line.contains("stage=\"remote_scheduler\"")) {
+          && line.contains("stage=\"" + stage + "\"")) {
         return Long.parseLong(line.substring(line.lastIndexOf(' ') + 1).trim());
       }
     }
-    throw new AssertionError("Missing remote scheduling timer on " + entry.getId());
+    throw new AssertionError("Missing " + stage + " timer on " + entry.getId());
   }
 
   private static void assertSuccess(TSStatus status) {
