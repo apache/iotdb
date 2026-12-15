@@ -219,6 +219,27 @@ public class TableDeviceSchemaCacheTest {
     return TableDeviceSchemaCache.createForTest(1300L);
   }
 
+  // The shared marker keeps a device cache hit at zero per-device schema cost and can be promoted
+  // to an attribute snapshot when a complete snapshot is available.
+  @Test
+  public void testEmptyAttributeSchemaMarkerHasZeroPerDeviceCostAndCanBePromoted() {
+    final TableDeviceCacheEntry entry = new TableDeviceCacheEntry();
+    final int initialEntrySize = entry.estimateSize();
+
+    Assert.assertEquals(0, entry.setNoAttributeSchema());
+    Assert.assertEquals(initialEntrySize, entry.estimateSize());
+    Assert.assertEquals(0, entry.setNoAttributeSchema());
+    Assert.assertEquals(initialEntrySize, entry.estimateSize());
+    Assert.assertEquals(Collections.emptyMap(), entry.getAttributeMap(false));
+    Assert.assertNull(entry.getAttributeMap(true));
+
+    Assert.assertTrue(
+        entry.setAttribute(databaseWithoutAttributes, table1, Collections.emptyMap()) > 0);
+    Assert.assertNotNull(entry.getAttributeMap(true));
+    Assert.assertTrue(entry.invalidateAttribute() > 0);
+    Assert.assertNull(entry.getAttributeMap(false));
+  }
+
   // A device in a table without ATTRIBUTE columns remains a cache hit without allocating an empty
   // attribute map for every device.
   @Test
@@ -244,6 +265,22 @@ public class TableDeviceSchemaCacheTest {
 
     noAttributeCache.invalidateAttributes(databaseWithoutAttributes, device);
     Assert.assertNull(noAttributeCache.getDeviceAttribute(databaseWithoutAttributes, device));
+  }
+
+  // A no-attribute marker can only be installed while table metadata confirms that the table
+  // exists and has no ATTRIBUTE columns.
+  @Test
+  public void testNoAttributeMarkerRequiresKnownAttributeFreeTable() {
+    final IDeviceID device =
+        convertTagValuesToDeviceID(table1, new String[] {"hebei", "p_1", "d_0"});
+    final TableDeviceSchemaCache cache = createTestCache();
+    final String databaseWithoutTable = "sg_without_cached_table";
+
+    cache.putNoAttributeSchema(database1, device);
+    cache.putNoAttributeSchema(databaseWithoutTable, device);
+
+    Assert.assertNull(cache.getDeviceAttribute(database1, device, true));
+    Assert.assertNull(cache.getDeviceAttribute(databaseWithoutTable, device, false));
   }
 
   // A delayed attribute cache update can reach an entry after its table has no ATTRIBUTE columns.
