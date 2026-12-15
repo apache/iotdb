@@ -152,6 +152,10 @@ public class PipeSinkSubtaskLifeCycle implements AutoCloseable {
     subtask.awaitFirstExecution(timeout, timeUnit);
   }
 
+  public boolean awaitFirstExecutionUntil(final long deadlineNanos) throws InterruptedException {
+    return subtask.awaitFirstExecutionUntil(deadlineNanos);
+  }
+
   public synchronized void stop() {
     if (runningTaskCount <= 0) {
       throw new IllegalStateException(DataNodePipeMessages.RUNNINGTASKCOUNT_0_1);

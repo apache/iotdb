@@ -18,21 +18,48 @@
 
 package org.apache.iotdb.db.queryengine.plan.execution.config.executor;
 
+import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.task.PipeTaskAgent;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
+import org.apache.iotdb.db.queryengine.plan.statement.StatementType;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipeStatement;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.Test;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class ClusterConfigTaskExecutorTest {
+
+  @Test
+  public void testCreatePipeDuplicateNormalizedSourceKeysReturnPipeError() {
+    final CreatePipeStatement statement = new CreatePipeStatement(StatementType.CREATE_PIPE);
+    statement.setPipeName("test_pipe");
+    statement.setSourceAttributes(
+        Map.of(
+            "extractor", "iotdb-extractor",
+            "extractor.path", "root.sg.**",
+            " Extractor.Path ", "root.other.**"));
+
+    final ExecutionException exception =
+        assertThrows(
+            ExecutionException.class,
+            () -> ClusterConfigTaskExecutor.getInstance().createPipe(statement).get());
+
+    assertTrue(exception.getCause() instanceof IoTDBException);
+    assertEquals(
+        TSStatusCode.PIPE_ERROR.getStatusCode(),
+        ((IoTDBException) exception.getCause()).getErrorCode());
+  }
 
   @Test
   public void testCreateRealtimeSourceParametersMergesEquivalentSourceAliases() {
@@ -40,7 +67,6 @@ public class ClusterConfigTaskExecutorTest {
     sourceAttributes.put("mode.snapshot", "false");
     sourceAttributes.put(PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY, "false");
     sourceAttributes.put(PipeSourceConstant.SOURCE_MODE_SNAPSHOT_KEY, "false");
-    sourceAttributes.put("ExTrAcToR.MoDe.SnApShOt", "false");
     sourceAttributes.put("connector.mode.snapshot", "connector-custom");
     sourceAttributes.put("processor.mode.snapshot", "processor-custom");
     sourceAttributes.put("sink.mode.snapshot", "sink-custom");
@@ -126,7 +152,6 @@ public class ClusterConfigTaskExecutorTest {
     sourceAttributes.put("mode.snapshot", "false");
     sourceAttributes.put(PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY, "false");
     sourceAttributes.put(PipeSourceConstant.SOURCE_MODE_SNAPSHOT_KEY, "false");
-    sourceAttributes.put("ExTrAcToR.MoDe.SnApShOt", "false");
     sourceAttributes.put("connector.mode.snapshot", "connector-custom");
     sourceAttributes.put("processor.mode.snapshot", "processor-custom");
     sourceAttributes.put("sink.mode.snapshot", "sink-custom");
