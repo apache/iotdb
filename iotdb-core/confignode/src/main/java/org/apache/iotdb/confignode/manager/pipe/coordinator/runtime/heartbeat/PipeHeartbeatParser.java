@@ -37,7 +37,6 @@ import org.apache.iotdb.confignode.manager.pipe.coordinator.task.PipeTaskCoordin
 import org.apache.iotdb.confignode.manager.pipe.resource.PipeConfigNodeResourceManager;
 import org.apache.iotdb.confignode.persistence.pipe.PipeTaskInfo;
 import org.apache.iotdb.confignode.procedure.impl.pipe.runtime.PipeHandleMetaChangeProcedure;
-import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 
@@ -46,6 +45,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -60,6 +60,7 @@ public class PipeHeartbeatParser {
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeHeartbeatParser.class);
 
   private static final long SHUTDOWN_HEARTBEAT_PERSIST_TIMEOUT_IN_MS = 4_000;
+  private static final long SHUTDOWN_HEARTBEAT_LOCK_RETRY_INTERVAL_MS = 100;
 
   private final ConfigManager configManager;
 
@@ -87,7 +88,7 @@ public class PipeHeartbeatParser {
       getProcedureSubmitter()
           .submit(
               () -> {
-                processHeartbeat(nodeId, pipeHeartbeat, shouldSubmitMetaChange, false);
+                processHeartbeat(nodeId, pipeHeartbeat, shouldSubmitMetaChange, null);
               });
     }
   }
@@ -126,16 +127,22 @@ public class PipeHeartbeatParser {
   private synchronized Future<PipeHandleMetaChangeProcedure> submitShutdownHeartbeat(
       final int nodeId, final Supplier<PipeHeartbeat> heartbeatSupplier) {
     isHeartbeatRoundComplete();
-    return getProcedureSubmitter()
-        .submit(
-            () -> {
-              try {
-                return processHeartbeat(nodeId, heartbeatSupplier.get(), true, true);
-              } catch (final RuntimeException | Error e) {
-                logShutdownHeartbeatFailure(nodeId, e);
-                throw e;
-              }
-            });
+    final CompletableFuture<PipeHandleMetaChangeProcedure> submission = new CompletableFuture<>();
+    getProcedureSubmitter()
+        .execute(() -> processShutdownHeartbeat(nodeId, heartbeatSupplier, submission));
+    return submission;
+  }
+
+  private void processShutdownHeartbeat(
+      final int nodeId,
+      final Supplier<PipeHeartbeat> heartbeatSupplier,
+      final CompletableFuture<PipeHandleMetaChangeProcedure> submission) {
+    try {
+      processHeartbeat(nodeId, heartbeatSupplier.get(), true, submission);
+    } catch (final RuntimeException | Error e) {
+      logShutdownHeartbeatFailure(nodeId, e);
+      submission.completeExceptionally(e);
+    }
   }
 
   private boolean isHeartbeatRoundComplete() {
@@ -159,59 +166,78 @@ public class PipeHeartbeatParser {
         cause);
   }
 
-  private PipeHandleMetaChangeProcedure processHeartbeat(
+  private void processHeartbeat(
       final int nodeId,
       final PipeHeartbeat pipeHeartbeat,
       final boolean shouldSubmitMetaChange,
-      final boolean isShutdownReport) {
+      final CompletableFuture<PipeHandleMetaChangeProcedure> shutdownSubmission) {
+    final boolean isShutdownReport = shutdownSubmission != null;
     final PipeTaskCoordinator pipeTaskCoordinator =
         configManager.getPipeManager().getPipeTaskCoordinator();
     final AtomicReference<PipeTaskInfo> pipeTaskInfo =
-        isShutdownReport ? pipeTaskCoordinator.lock() : pipeTaskCoordinator.tryLock();
+        isShutdownReport ? pipeTaskCoordinator.tryLockImmediately() : pipeTaskCoordinator.tryLock();
     if (pipeTaskInfo == null) {
       if (isShutdownReport) {
-        throw new PipeException(
-            ConfigNodeMessages
-                .LOG_FAILED_TO_ACQUIRE_LOCK_WHEN_PARSEHEARTBEAT_FROM_NODE_ID_ARG_F15A0EE9
-                .replace("{}", Integer.toString(nodeId)));
+        // Yield the shared submitter. Retry the decoded report even if its RPC has timed out.
+        CompletableFuture.delayedExecutor(
+                SHUTDOWN_HEARTBEAT_LOCK_RETRY_INTERVAL_MS,
+                TimeUnit.MILLISECONDS,
+                getProcedureSubmitter())
+            .execute(
+                () -> processShutdownHeartbeat(nodeId, () -> pipeHeartbeat, shutdownSubmission));
+        return;
       }
       LOGGER.warn(
           ConfigNodeMessages
               .LOG_FAILED_TO_ACQUIRE_LOCK_WHEN_PARSEHEARTBEAT_FROM_NODE_ID_ARG_F15A0EE9,
           nodeId);
-      return null;
+      return;
     }
 
+    final PipeHandleMetaChangeProcedure procedure;
     try {
-      if (!pipeHeartbeat.isEmpty()) {
-        parseHeartbeatAndSaveMetaChangeLocally(pipeTaskInfo, nodeId, pipeHeartbeat);
-      }
-
-      // A previous heartbeat may have advanced the in-memory progress before its write completed.
-      final boolean needWriteConsensus =
-          needWriteConsensusOnConfigNodes.get() || (isShutdownReport && !pipeHeartbeat.isEmpty());
-      final boolean needPushPipeMeta = needPushPipeMetaToDataNodes.get();
-      if (!shouldSubmitMetaChange || (!needWriteConsensus && !needPushPipeMeta)) {
-        return null;
-      }
-
-      final ProcedureManager procedureManager = configManager.getProcedureManager();
-      final PipeHandleMetaChangeProcedure procedure;
-      if (isShutdownReport) {
-        procedure =
-            procedureManager.submitPipeHandleMetaChange(needWriteConsensus, needPushPipeMeta);
-      } else if (procedureManager.pipeHandleMetaChange(needWriteConsensus, needPushPipeMeta)) {
-        procedure = null;
-      } else {
-        return null;
-      }
-
-      needWriteConsensusOnConfigNodes.set(false);
-      needPushPipeMetaToDataNodes.set(false);
-      return procedure;
+      procedure =
+          parseAndSubmitMetaChange(
+              pipeTaskInfo, nodeId, pipeHeartbeat, shouldSubmitMetaChange, isShutdownReport);
     } finally {
       pipeTaskCoordinator.unlock();
     }
+    if (isShutdownReport) {
+      shutdownSubmission.complete(procedure);
+    }
+  }
+
+  private PipeHandleMetaChangeProcedure parseAndSubmitMetaChange(
+      final AtomicReference<PipeTaskInfo> pipeTaskInfo,
+      final int nodeId,
+      final PipeHeartbeat pipeHeartbeat,
+      final boolean shouldSubmitMetaChange,
+      final boolean isShutdownReport) {
+    if (!pipeHeartbeat.isEmpty()) {
+      parseHeartbeatAndSaveMetaChangeLocally(pipeTaskInfo, nodeId, pipeHeartbeat);
+    }
+
+    // A previous heartbeat may have advanced the in-memory progress before its write completed.
+    final boolean needWriteConsensus =
+        needWriteConsensusOnConfigNodes.get() || (isShutdownReport && !pipeHeartbeat.isEmpty());
+    final boolean needPushPipeMeta = needPushPipeMetaToDataNodes.get();
+    if (!shouldSubmitMetaChange || (!needWriteConsensus && !needPushPipeMeta)) {
+      return null;
+    }
+
+    final ProcedureManager procedureManager = configManager.getProcedureManager();
+    final PipeHandleMetaChangeProcedure procedure;
+    if (isShutdownReport) {
+      procedure = procedureManager.submitPipeHandleMetaChange(needWriteConsensus, needPushPipeMeta);
+    } else if (procedureManager.pipeHandleMetaChange(needWriteConsensus, needPushPipeMeta)) {
+      procedure = null;
+    } else {
+      return null;
+    }
+
+    needWriteConsensusOnConfigNodes.set(false);
+    needPushPipeMetaToDataNodes.set(false);
+    return procedure;
   }
 
   private int getExpectedHeartbeatNodeCount() {

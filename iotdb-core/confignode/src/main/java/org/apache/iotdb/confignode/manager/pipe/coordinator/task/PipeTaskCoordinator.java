@@ -73,6 +73,12 @@ public class PipeTaskCoordinator {
     return pipeTaskCoordinatorLock.tryLock() ? new AtomicReference<>(pipeTaskInfo) : null;
   }
 
+  public AtomicReference<PipeTaskInfo> tryLockImmediately() {
+    return pipeTaskCoordinatorLock.tryLockImmediately()
+        ? new AtomicReference<>(pipeTaskInfo)
+        : null;
+  }
+
   /**
    * Lock the pipe task coordinator.
    *
