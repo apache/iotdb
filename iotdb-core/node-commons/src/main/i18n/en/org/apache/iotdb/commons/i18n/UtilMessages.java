@@ -22,6 +22,10 @@ public final class UtilMessages {
 
   private UtilMessages() {}
 
+  public static final String
+      EXCEPTION_FAILED_TO_TAKE_SNAPSHOT_FOR_CONSENSUS_GROUP_ARG_IN_ARG_CHECK_STATE_MACHINE_LOGS_FOR_THE_UNDERLYING_CAUSE_74663D2D =
+          "Failed to take snapshot for consensus group %s in %s; check state machine logs for the underlying cause";
+
   public static final String EXCEPTION_FILE_CHANNEL_WRITE_MADE_NO_PROGRESS_B0F24ACD =
       "File channel write made no progress";
 
