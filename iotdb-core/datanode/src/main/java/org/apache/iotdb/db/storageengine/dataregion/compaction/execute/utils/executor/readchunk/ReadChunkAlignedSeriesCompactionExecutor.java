@@ -39,6 +39,8 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.io.CompactionTsFi
 import org.apache.iotdb.db.storageengine.dataregion.compaction.io.CompactionTsFileWriter;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 
+import org.apache.tsfile.block.column.Column;
+import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.encoding.decoder.Decoder;
@@ -53,14 +55,15 @@ import org.apache.tsfile.file.metadata.IChunkMetadata;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.file.metadata.statistics.Statistics;
-import org.apache.tsfile.read.TimeValuePair;
 import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.common.Chunk;
+import org.apache.tsfile.read.common.block.column.TimeColumn;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.reader.IPointReader;
 import org.apache.tsfile.read.reader.page.TimePageReader;
 import org.apache.tsfile.read.reader.page.ValuePageReader;
 import org.apache.tsfile.utils.Pair;
+import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.apache.tsfile.write.chunk.AlignedChunkWriterImpl;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
@@ -68,6 +71,7 @@ import org.apache.tsfile.write.schema.MeasurementSchema;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -497,43 +501,152 @@ public class ReadChunkAlignedSeriesCompactionExecutor {
     TimePageReader timePageReader =
         new TimePageReader(timePageHeader, uncompressedTimePageData, timeDecoder);
     timePageReader.setDeleteIntervalList(timePage.getDeleteIntervalList());
+    // Keep the original page indexes. ValuePageReader uses these indexes to consume the encoded
+    // values, while the keep mask determines which positions are appended to the output columns.
+    long[] timestamps = timePageReader.nextTimeBatch();
     timePage.clear();
 
     List<ValuePageReader> valuePageReaders = new ArrayList<>(valuePages.size());
+    // These lists use the value-column index as their key. A null bitmap means that the source
+    // column page is empty, and a null deletion mask means that the page has no value deletions.
+    List<ByteBuffer> valueBitmaps = new ArrayList<>(valuePages.size());
+    List<boolean[]> valueDeleted = new ArrayList<>(valuePages.size());
     int nonEmptyPageNum = 1;
     for (int i = 0; i < valuePages.size(); i++) {
       PageLoader valuePage = valuePages.get(i);
       ValuePageReader valuePageReader = null;
+      ByteBuffer bitmap = null;
+      boolean[] deleted = null;
       if (!valuePage.isEmpty()) {
+        ByteBuffer uncompressedValuePageData = valuePage.getUnCompressedData();
+        bitmap = getValueBitmapView(uncompressedValuePageData);
         valuePageReader =
             new ValuePageReader(
                 valuePage.getHeader(),
-                valuePage.getUnCompressedData(),
+                uncompressedValuePageData,
                 valuePage.getDataType(),
                 Decoder.getDecoderByType(valuePage.getEncoding(), valuePage.getDataType()));
         valuePageReader.setDeleteIntervalList(valuePage.getDeleteIntervalList());
+        if (valuePage.getDeleteIntervalList() != null
+            && !valuePage.getDeleteIntervalList().isEmpty()) {
+          // The deletion mask is indexed by the original time-page position, just like the
+          // keep mask passed to writeColumnBuilderWithNextBatch.
+          deleted = new boolean[timestamps.length];
+          valuePageReader.fillIsDeleted(timestamps, deleted);
+        }
         nonEmptyPageNum++;
       }
       valuePage.clear();
       valuePageReaders.add(valuePageReader);
+      valueBitmaps.add(bitmap);
+      valueDeleted.add(deleted);
     }
     summary.increaseDeserializedPageNum(nonEmptyPageNum);
 
-    long processedPointNum = 0;
-    IPointReader lazyPointReader = getPointReader(timePageReader, valuePageReaders);
-    while (lazyPointReader.hasNextTimeValuePair()) {
-      TimeValuePair timeValuePair = lazyPointReader.nextTimeValuePair();
-      long currentTime = timeValuePair.getTimestamp();
-      chunkWriter.write(currentTime, timeValuePair.getValue().getVector());
-      checkAndUpdatePreviousTimestamp(currentTime);
-      processedPointNum++;
+    // A row mask is only needed when a value deletion or row filtering removes data. Compacting
+    // timestamps in place avoids another page-sized array when every row is retained.
+    boolean hasValueDeletions = false;
+    for (boolean[] deleted : valueDeleted) {
+      if (deleted != null) {
+        for (boolean isDeleted : deleted) {
+          if (isDeleted) {
+            hasValueDeletions = true;
+            break;
+          }
+        }
+      }
+      if (hasValueDeletions) {
+        break;
+      }
     }
-    processedPointNum *= schemaList.size();
-    summary.increaseRewritePointNum(processedPointNum);
+    boolean[] keep = hasValueDeletions ? new boolean[timestamps.length] : null;
+    int keptPointNum = 0;
+    for (int i = 0; i < timestamps.length; i++) {
+      // Filter rows before building columns so every value column receives the same compacted
+      // position sequence. This also avoids creating a vector object for each retained row.
+      long timestamp = timestamps[i];
+      if (timePageReader.isDeleted(timestamp)
+          || (shouldIgnoreAllNullRowsInPage()
+              && isAllNullValueAtRow(i, valueBitmaps, valueDeleted))) {
+        if (keep == null) {
+          // Every earlier row was retained, so initialize their mask entries as kept.
+          keep = new boolean[timestamps.length];
+          Arrays.fill(keep, 0, i, true);
+        }
+        continue;
+      }
+      if (keep != null) {
+        keep[i] = true;
+      }
+      timestamps[keptPointNum++] = timestamp;
+      checkAndUpdatePreviousTimestamp(timestamp);
+    }
+
+    if (keptPointNum > 0) {
+      Column[] valueColumns = new Column[valuePageReaders.size()];
+      for (int i = 0; i < valuePageReaders.size(); i++) {
+        ValuePageReader valuePageReader = valuePageReaders.get(i);
+        if (valuePageReader == null) {
+          valueColumns[i] =
+              Type.fromTsDataType(schemaList.get(i).getType()).createNullColumn(keptPointNum);
+          continue;
+        }
+        ColumnBuilder columnBuilder =
+            Type.fromTsDataType(schemaList.get(i).getType()).createColumnBuilder(keptPointNum);
+        if (keep == null) {
+          valuePageReader.writeColumnBuilderWithNextBatch(0, timestamps.length, columnBuilder);
+        } else {
+          valuePageReader.writeColumnBuilderWithNextBatch(
+              timestamps.length, columnBuilder, keep, valueDeleted.get(i));
+        }
+        valueColumns[i] = columnBuilder.build();
+      }
+      chunkWriter.write(
+          new TimeColumn(
+              keptPointNum,
+              keptPointNum == timestamps.length
+                  ? timestamps
+                  : Arrays.copyOf(timestamps, keptPointNum)),
+          valueColumns,
+          keptPointNum);
+    }
+    summary.increaseRewritePointNum((long) keptPointNum * schemaList.size());
 
     if (flushController.canFlushCurrentChunkWriter()) {
       flushCurrentChunkWriter();
     }
+  }
+
+  private ByteBuffer getValueBitmapView(ByteBuffer uncompressedValuePageData) {
+    // ValuePageReader copies this bitmap into its own array. Read the bitmap length and take a
+    // read-only slice from the same page buffer so all-null detection does not make another copy.
+    ByteBuffer bitmapView = uncompressedValuePageData.duplicate();
+    int valueCount = ReadWriteIOUtils.readInt(bitmapView);
+    int bitmapSize = (valueCount + Byte.SIZE - 1) / Byte.SIZE;
+    bitmapView.limit(bitmapView.position() + bitmapSize);
+    return bitmapView.slice().asReadOnlyBuffer();
+  }
+
+  private boolean isAllNullValueAtRow(
+      int rowIndex, List<ByteBuffer> valueBitmaps, List<boolean[]> valueDeleted) {
+    // TsFile bitmaps use the high bit for the first row in each byte. A set bit means that the
+    // value is present, unless the corresponding value deletion mask removes it.
+    for (int i = 0; i < valueBitmaps.size(); i++) {
+      ByteBuffer bitmap = valueBitmaps.get(i);
+      boolean[] deleted = valueDeleted.get(i);
+      if (bitmap != null
+          && (bitmap.get(rowIndex / Byte.SIZE) & (0x80 >>> (rowIndex % Byte.SIZE))) != 0
+          && (deleted == null || !deleted[rowIndex])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  protected boolean shouldIgnoreAllNullRowsInPage() {
+    // Batched executors override this because each executor sees only part of the value columns.
+    // The first batch decides whether a complete aligned row is all null.
+    return ignoreAllNullRows;
   }
 
   protected IPointReader getPointReader(

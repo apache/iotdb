@@ -296,6 +296,13 @@ public class BatchedReadChunkAlignedSeriesCompactionExecutor
       return new CompactionAlignedPageLazyLoadPointReader(timePageReader, valuePageReaders, false);
     }
 
+    @Override
+    protected boolean shouldIgnoreAllNullRowsInPage() {
+      // A column batch cannot decide whether the complete aligned row is all null. Keep the
+      // timestamps here so the first batch's row-level decision remains authoritative.
+      return false;
+    }
+
     private class FirstBatchReadChunkAlignedSeriesCompactionFlushController
         extends ReadChunkAlignedSeriesCompactionFlushController {
 
@@ -418,6 +425,13 @@ public class BatchedReadChunkAlignedSeriesCompactionExecutor
         TimePageReader timePageReader, List<ValuePageReader> valuePageReaders) throws IOException {
       // we have to set ignoreAllNullRows=false because we can not get the entire row here
       return new CompactionAlignedPageLazyLoadPointReader(timePageReader, valuePageReaders, false);
+    }
+
+    @Override
+    protected boolean shouldIgnoreAllNullRowsInPage() {
+      // A following batch must use the same row set as the first batch, including all-null rows
+      // that were retained for other value columns.
+      return false;
     }
 
     private class FollowingBatchReadChunkAlignedSeriesCompactionFlushController

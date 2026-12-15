@@ -23,12 +23,15 @@ import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.BatchCompactionCannotAlignedException;
 
+import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.encrypt.EncryptParameter;
 import org.apache.tsfile.encrypt.EncryptUtils;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.exception.write.PageException;
 import org.apache.tsfile.file.header.PageHeader;
 import org.apache.tsfile.file.metadata.statistics.TimeStatistics;
+import org.apache.tsfile.read.common.block.column.TimeColumn;
+import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.PublicBAOS;
 import org.apache.tsfile.write.chunk.AlignedChunkWriterImpl;
 import org.apache.tsfile.write.chunk.TimeChunkWriter;
@@ -173,6 +176,45 @@ public class FollowingBatchCompactionAlignedChunkWriter extends AlignedChunkWrit
     this.timeChunkWriter = new FollowingBatchCompactionTimeChunkWriter();
   }
 
+  @Override
+  public void write(TimeColumn timeColumn, Column[] valueColumns, int batchSize) {
+    // The first batch records the output page time ranges. Following batches must split the
+    // column batch at those recorded boundaries because the parent batch writer only considers
+    // the current writer capacity and cannot reproduce the first batch's page layout.
+    long[] timestamps = timeColumn.getTimes();
+    int offset = 0;
+    while (offset < batchSize) {
+      if (currentPage >= compactChunkPlan.getPageRecords().size()) {
+        writeBatch(timeColumn.getTimes(), valueColumns, batchSize - offset, offset);
+        return;
+      }
+      long pageEndTime = compactChunkPlan.getPageRecords().get(currentPage).getTimeRange().getMax();
+      int end = offset;
+      while (end < batchSize && timestamps[end] <= pageEndTime) {
+        end++;
+      }
+      if (end == offset) {
+        end = batchSize;
+      }
+      int pageBatchSize = end - offset;
+      writeBatch(timeColumn.getTimes(), valueColumns, pageBatchSize, offset);
+      offset = end;
+    }
+  }
+
+  private void writeBatch(
+      long[] timestamps, Column[] valueColumns, int batchSize, int arrayOffset) {
+    // Value columns are written before the custom time writer updates its page statistics. This
+    // preserves the ordering used by AlignedChunkWriterImpl while retaining the shared time range.
+    valueIndex = 0;
+    for (Column valueColumn : valueColumns) {
+      ValueChunkWriter writer = valueChunkWriterList.get(valueIndex++);
+      Type.fromTsDataType(writer.getDataType())
+          .write(writer, timestamps, valueColumn, batchSize, arrayOffset);
+    }
+    write(timestamps, batchSize, arrayOffset);
+  }
+
   public void registerAfterFlushChunkWriterCallback(
       ChunkWriterFlushCallback flushChunkWriterCallback) {
     this.afterChunkWriterFlushCallback = flushChunkWriterCallback;
@@ -195,7 +237,11 @@ public class FollowingBatchCompactionAlignedChunkWriter extends AlignedChunkWrit
 
     @Override
     public void write(long[] timestamps, int batchSize, int arrayOffset) {
-      throw new RuntimeException(StorageEngineMessages.UNIMPLEMENTED);
+      // This writer only tracks statistics. The first batch already supplied the serialized time
+      // pages, so following batches do not encode another independent time page.
+      for (int i = arrayOffset; i < arrayOffset + batchSize; i++) {
+        write(timestamps[i]);
+      }
     }
 
     @Override
@@ -205,7 +251,10 @@ public class FollowingBatchCompactionAlignedChunkWriter extends AlignedChunkWrit
 
     @Override
     public long getRemainingPointNumberForCurrentPage() {
-      throw new RuntimeException(StorageEngineMessages.UNIMPLEMENTED);
+      // Page capacity is controlled by CompactChunkPlan and write(TimeColumn), not by this
+      // statistics-only writer. Returning the maximum value prevents the parent constructor
+      // from treating a local capacity as an actual page boundary.
+      return Long.MAX_VALUE;
     }
 
     @Override
