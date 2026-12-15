@@ -189,6 +189,38 @@ public class PipeMetaDeSerTest {
   }
 
   @Test
+  public void testDuplicateBuiltinParametersAreToleratedDuringLegacyDeserialization()
+      throws IOException {
+    final PublicBAOS byteArrayOutputStream = new PublicBAOS();
+    final DataOutputStream outputStream = new DataOutputStream(byteArrayOutputStream);
+    ReadWriteIOUtils.write("pipe", outputStream);
+    ReadWriteIOUtils.write(1L, outputStream);
+    ReadWriteIOUtils.write(3, outputStream);
+    ReadWriteIOUtils.write(PipeSourceConstant.EXTRACTOR_KEY, outputStream);
+    ReadWriteIOUtils.write(BuiltinPipePlugin.IOTDB_EXTRACTOR.getPipePluginName(), outputStream);
+    ReadWriteIOUtils.write("source.path", outputStream);
+    ReadWriteIOUtils.write("root.first.**", outputStream);
+    ReadWriteIOUtils.write(" SOURCE.PATH ", outputStream);
+    ReadWriteIOUtils.write("root.second.**", outputStream);
+    ReadWriteIOUtils.write(0, outputStream);
+    ReadWriteIOUtils.write(0, outputStream);
+
+    final ByteBuffer serialized =
+        ByteBuffer.wrap(byteArrayOutputStream.getBuf(), 0, byteArrayOutputStream.size());
+    final PipeStaticMeta fromByteBuffer = PipeStaticMeta.deserialize(serialized.duplicate());
+    final byte[] bytes = new byte[serialized.remaining()];
+    serialized.get(bytes);
+    final PipeStaticMeta fromInputStream =
+        PipeStaticMeta.deserialize(new ByteArrayInputStream(bytes));
+
+    for (final PipeStaticMeta deserialized :
+        new PipeStaticMeta[] {fromByteBuffer, fromInputStream}) {
+      Assert.assertEquals(
+          "root.first.**", deserialized.getSourceParameters().getString("source.path"));
+    }
+  }
+
+  @Test
   public void testPipeStatusTypeCompatibility() {
     Assert.assertEquals((byte) 0, PipeStatus.RUNNING.getType());
     Assert.assertEquals((byte) 1, PipeStatus.STOPPED.getType());

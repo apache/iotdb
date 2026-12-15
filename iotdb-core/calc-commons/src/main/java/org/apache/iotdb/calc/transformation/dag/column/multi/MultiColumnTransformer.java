@@ -68,7 +68,8 @@ public abstract class MultiColumnTransformer extends ColumnTransformer {
       childrenColumns.add(child.getColumn());
     }
 
-    int positionCount = columnTransformerList.get(0).getColumnCachePositionCount();
+    // getColumn() can release the child's last cached reference.
+    int positionCount = childrenColumns.get(0).getPositionCount();
 
     ColumnBuilder builder = returnType.createColumnBuilder(positionCount);
     doTransform(childrenColumns, builder, positionCount, selection);

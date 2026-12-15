@@ -69,6 +69,7 @@ import org.apache.iotdb.db.queryengine.plan.execution.TestInsertPlanValidator;
 import org.apache.iotdb.db.queryengine.plan.execution.config.ConfigExecution;
 import org.apache.iotdb.db.queryengine.plan.execution.config.TableConfigTaskVisitor;
 import org.apache.iotdb.db.queryengine.plan.execution.config.TreeConfigTaskVisitor;
+import org.apache.iotdb.db.queryengine.plan.execution.config.session.PreparedStatementHelper;
 import org.apache.iotdb.db.queryengine.plan.planner.IPlanner;
 import org.apache.iotdb.db.queryengine.plan.planner.LocalExecutionPlanner;
 import org.apache.iotdb.db.queryengine.plan.planner.TreeModelPlanner;
@@ -110,7 +111,6 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ExplainAnalyze;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ExplainOutputFormat;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ExtendRegion;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Flush;
-import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.InsertRows;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.KillQuery;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.LoadConfiguration;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.LoadModel;
@@ -957,10 +957,7 @@ public class Coordinator {
 
       org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement resolvedSql =
           preparedInfo.getSql();
-      if (resolvedSql instanceof InsertRows) {
-        resolvedSql = ((InsertRows) resolvedSql).copyForPreparedExecution();
-      }
-      innerStatement = resolvedSql;
+      PreparedStatementHelper.validatePreparedStatement(resolvedSql);
       parameterLookup =
           ParameterExtractor.bindParameters(resolvedSql, executeStatement.getParameters());
       parameters = new ArrayList<>(executeStatement.getParameters());
@@ -982,9 +979,13 @@ public class Coordinator {
       String sql = executeImmediateStatement.getSqlString();
       List<Literal> literalParameters = executeImmediateStatement.getParameters();
 
-      org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement resolvedSql =
-          sqlParser.createStatement(sql, clientSession.getZoneId(), clientSession);
-      innerStatement = resolvedSql;
+      Query resolvedSql =
+          sqlParser.createQueryStatement(
+              sql,
+              clientSession.getZoneId(),
+              clientSession,
+              DataNodeQueryMessages
+                  .EXCEPTION_EXECUTE_IMMEDIATE_ONLY_SUPPORTS_QUERY_STATEMENTS_8AB6F313);
 
       if (!literalParameters.isEmpty()) {
         parameterLookup = ParameterExtractor.bindParameters(resolvedSql, literalParameters);
@@ -1003,8 +1004,8 @@ public class Coordinator {
       }
     }
 
-    if (innerStatement instanceof WrappedInsertStatement) {
-      ((WrappedInsertStatement) innerStatement).setContext(queryContext);
+    if (statement instanceof WrappedInsertStatement wrappedInsertStatement) {
+      wrappedInsertStatement.setContext(queryContext);
     }
 
     // Create QueryExecution with TableModelPlanner

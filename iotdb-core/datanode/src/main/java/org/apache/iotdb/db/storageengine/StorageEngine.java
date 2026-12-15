@@ -219,6 +219,14 @@ public class StorageEngine implements IService {
         .enforceFailureDirectoryMaxSizeWithIndexInvalidation(failDirectory, newestGroup);
   }
 
+  public boolean publishActiveLoadFailureDirectoryGroup(
+      final File stagingDirectory, final File failDirectory, final File targetDirectory)
+      throws IOException {
+    return activeLoadAgent
+        .loader()
+        .publishStagedFailureGroup(stagingDirectory, failDirectory, targetDirectory);
+  }
+
   @SuppressWarnings("BooleanMethodIsAlwaysInverted")
   public boolean isReadyForNonReadWriteFunctions() {
     return isReadyForNonReadWriteFunctions.get();
