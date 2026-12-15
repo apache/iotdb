@@ -47,6 +47,8 @@ import org.apache.thrift.async.AsyncMethodCallback;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.net.ssl.SSLContext;
+
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -108,6 +110,36 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
       final boolean shouldMarkAsPipeRequest,
       final boolean isTSFileUsed,
       final boolean skipIfNoPrivileges) {
+    this(
+        endPoints,
+        useLeaderCache,
+        loadBalanceStrategy,
+        userEntity,
+        password,
+        shouldReceiverConvertOnTypeMismatch,
+        loadTsFileStrategy,
+        validateTsFile,
+        shouldMarkAsPipeRequest,
+        isTSFileUsed,
+        skipIfNoPrivileges,
+        null,
+        "plain");
+  }
+
+  public IoTDBDataNodeAsyncClientManager(
+      final List<TEndPoint> endPoints,
+      final boolean useLeaderCache,
+      final String loadBalanceStrategy,
+      final UserEntity userEntity,
+      final String password,
+      final boolean shouldReceiverConvertOnTypeMismatch,
+      final String loadTsFileStrategy,
+      final boolean validateTsFile,
+      final boolean shouldMarkAsPipeRequest,
+      final boolean isTSFileUsed,
+      final boolean skipIfNoPrivileges,
+      final SSLContext sslContext,
+      final String sslResourceKey) {
     super(
         endPoints,
         useLeaderCache,
@@ -122,9 +154,10 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
     endPointSet = new HashSet<>(endPoints);
     receiverKey = IoTDBDataNodeCacheLeaderClientManager.generateReceiverKey(endPoints);
 
+    // Different SSL configurations must not share pooled clients for the same endpoint.
     receiverAttributes =
         String.format(
-            "%s-%s-%s-%s-%s-%s-%s",
+            "%s-%s-%s-%s-%s-%s-%s-%s",
             Base64.getEncoder()
                 .encodeToString((userEntity.getUsername() + ":" + password).getBytes()),
             shouldReceiverConvertOnTypeMismatch,
@@ -132,7 +165,8 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
             validateTsFile,
             shouldMarkAsPipeRequest,
             isTSFileUsed,
-            skipIfNoPrivileges);
+            skipIfNoPrivileges,
+            sslResourceKey);
     clientResourceKey = generateClientResourceKey(receiverAttributes, endPoints);
     synchronized (IoTDBDataNodeAsyncClientManager.class) {
       if (!ASYNC_PIPE_DATA_TRANSFER_CLIENT_MANAGER_HOLDER.containsKey(clientResourceKey)) {
@@ -141,9 +175,10 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
             new IClientManager.Factory<TEndPoint, AsyncPipeDataTransferServiceClient>()
                 .createClientManager(
                     isTSFileUsed
-                        ? new ClientPoolFactory
-                            .AsyncPipeTsFileDataTransferServiceClientPoolFactory()
-                        : new ClientPoolFactory.AsyncPipeDataTransferServiceClientPoolFactory()));
+                        ? new ClientPoolFactory.AsyncPipeTsFileDataTransferServiceClientPoolFactory(
+                            sslContext)
+                        : new ClientPoolFactory.AsyncPipeDataTransferServiceClientPoolFactory(
+                            sslContext)));
       }
       endPoint2Client = ASYNC_PIPE_DATA_TRANSFER_CLIENT_MANAGER_HOLDER.get(clientResourceKey);
 

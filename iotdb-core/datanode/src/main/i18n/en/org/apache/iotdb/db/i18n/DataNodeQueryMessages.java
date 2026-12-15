@@ -4807,6 +4807,9 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_ALL_COALESCE_OPERANDS_A5374A6A = "All COALESCE operands";
 
+  public static final String EXCEPTION_TUPLE_IN_REQUIRES_COLUMN_REFERENCES_ON_THE_LEFT_AND_ROWS_OF_STRING_LITERALS_OR_NULL_ON_THE_RIGHT_C27A8F43 =
+      "Tuple IN requires column references on the left and rows of string literals or NULL on the right";
+
   public static final String EXCEPTION_IN_VALUE_AND_LIST_ITEMS_5D5CF98A = "IN value and list items";
 
   public static final String EXCEPTION_CONSTANT_EXPRESSION_CANNOT_CONTAIN_A_SUBQUERY_60319D92 =
@@ -5132,4 +5135,10 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_ROWLIMIT_MUST_BE_POSITIVE_BUT_WAS_ARG_E10AF0CD =
       "rowLimit must be positive, but was: %d";
+
+  public static final String EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1 =
+      "PREPARE only supports query statements";
+
+  public static final String EXCEPTION_EXECUTE_IMMEDIATE_ONLY_SUPPORTS_QUERY_STATEMENTS_8AB6F313 =
+      "EXECUTE IMMEDIATE only supports query statements";
 }
