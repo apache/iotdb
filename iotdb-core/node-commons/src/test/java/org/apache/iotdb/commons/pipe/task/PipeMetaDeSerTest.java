@@ -39,6 +39,8 @@ import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.config.constant.PipeProcessorConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameterValidator;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.PublicBAOS;
@@ -51,6 +53,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -319,7 +322,11 @@ public class PipeMetaDeSerTest {
         legacyStaticMeta.getExtractorParameters().getAttribute();
     extractorAttributes.put("source.path", "root.canonical.**");
     extractorAttributes.put(" SOURCE.PATH ", "root.variant.**");
-    final String expectedPath = extractorAttributes.entrySet().iterator().next().getValue();
+    final Map<String, String> sinkAttributes =
+        legacyStaticMeta.getConnectorParameters().getAttribute();
+    sinkAttributes.put("sink", BuiltinPipePlugin.WRITE_BACK_SINK.getPipePluginName());
+    sinkAttributes.put("sink.database", "TargetDB");
+    sinkAttributes.put(" Connector.Database ", "IgnoredDB");
 
     final ByteBuffer serialized = legacyStaticMeta.serialize();
     final PipeStaticMeta fromByteBuffer = PipeStaticMeta.deserialize(serialized.duplicate());
@@ -332,7 +339,21 @@ public class PipeMetaDeSerTest {
         new PipeStaticMeta[] {fromByteBuffer, fromInputStream}) {
       Assert.assertEquals(1, deserialized.getExtractorParameters().getAttribute().size());
       Assert.assertEquals(
-          expectedPath, deserialized.getExtractorParameters().getString("source.path"));
+          "root.canonical.**", deserialized.getExtractorParameters().getString("source.path"));
+
+      final PipeParameters sink = deserialized.getConnectorParameters();
+      Assert.assertEquals("TargetDB", sink.getString("sink.database"));
+      new PipeParameterValidator(sink)
+          .validateSynonymAttributes(
+              List.of("connector.database"), List.of("sink.database"), false);
+      sink.addOrReplaceEquivalentAttributes(new PipeParameters(Map.of("database", "UpdatedDB")));
+      Assert.assertEquals(
+          Map.of(
+              "sink",
+              BuiltinPipePlugin.WRITE_BACK_SINK.getPipePluginName(),
+              "database",
+              "UpdatedDB"),
+          sink.getAttribute());
     }
   }
 
