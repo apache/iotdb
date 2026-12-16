@@ -675,8 +675,13 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
             shouldMarkAsPipeRequest.get(),
             shouldWaitForSchemaBeforeLoad,
             conversionTaskId);
-    if (!ActiveLoadUtil.loadFilesToActiveDir(loadAttributes, absolutePaths, true)) {
-      throw new PipeException("Load active listening pipe dir is not set.");
+
+    try {
+      if (!ActiveLoadUtil.loadFilesToActiveDir(loadAttributes, absolutePaths, true)) {
+        throw new PipeException("Load active listening pipe dir is not set.");
+      }
+    } catch (final DiskSpaceInsufficientException e) {
+      return RpcUtils.getStatus(e.getErrorCode(), e.getMessage());
     }
     PipeTsFileConversionTaskManager.markReceiverOwned(conversionTaskId);
     return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
