@@ -63,6 +63,11 @@ public class IoTDBTopKRuntimeFilterScanPathIT {
   public static void setUp() throws Exception {
     EnvFactory.getEnv().initClusterEnvironment();
     tmpDir = new File(Files.createTempDirectory("topk-rf-scan-path").toUri());
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute(
+          "set configuration \"read_tsfile_allowed_dirs\"='" + toSqlPath(tmpDir) + "'");
+    }
     insertTreeModelData();
     createTreeView();
     createTableModelDatabase();

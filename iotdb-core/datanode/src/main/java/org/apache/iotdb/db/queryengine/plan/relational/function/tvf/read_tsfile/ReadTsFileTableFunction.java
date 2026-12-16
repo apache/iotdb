@@ -86,7 +86,7 @@ public class ReadTsFileTableFunction implements TableFunction {
     String tableName = getOptionalStringArgument(arguments, TABLE_NAME_PARAMETER_NAME);
     List<String> tsFilePaths =
         parseTsFilePaths(getRequiredStringArgument(arguments, PATHS_PARAMETER_NAME));
-    checkTsFilePathsAreOutsideDataDirs(tsFilePaths);
+    checkTsFilePathsAreAllowed(tsFilePaths);
     TsFileSchemaCollector schemaCollector =
         new TsFileSchemaCollector(tableName.isEmpty() ? null : tableName, mppQueryContext);
     schemaCollector.collect(tsFilePaths);
@@ -200,9 +200,13 @@ public class ReadTsFileTableFunction implements TableFunction {
     return paths;
   }
 
-  private static void checkTsFilePathsAreOutsideDataDirs(List<String> tsFilePaths) {
+  private static void checkTsFilePathsAreAllowed(List<String> tsFilePaths) {
     List<Path> dataDirs =
         Arrays.stream(IoTDBDescriptor.getInstance().getConfig().getDataDirs())
+            .map(ReadTsFileTableFunction::normalizePath)
+            .collect(Collectors.toList());
+    List<Path> allowedDirs =
+        Arrays.stream(IoTDBDescriptor.getInstance().getConfig().getReadTsFileAllowedDirs())
             .map(ReadTsFileTableFunction::normalizePath)
             .collect(Collectors.toList());
     for (String tsFilePath : tsFilePaths) {
@@ -213,6 +217,20 @@ public class ReadTsFileTableFunction implements TableFunction {
               String.format(
                   DataNodeQueryMessages.READ_TSFILE_PATH_IS_NOT_ALLOWED, tsFilePath, dataDir));
         }
+      }
+      boolean allowed = false;
+      for (Path allowedDir : allowedDirs) {
+        if (normalizedTsFilePath.startsWith(allowedDir)) {
+          allowed = true;
+          break;
+        }
+      }
+      if (!allowed) {
+        throw new UDFArgumentNotValidException(
+            String.format(
+                DataNodeQueryMessages
+                    .READTSFILE_PATH_ARG_IS_NOT_IN_ANY_DIRECTORY_CONFIGURED_BY_READ_TSFILE_ALLOWED_DIRS_EA57BD05,
+                tsFilePath));
       }
     }
   }

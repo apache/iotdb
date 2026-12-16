@@ -2605,6 +2605,15 @@ load_active_listening_check_interval_seconds=5
 # Privilege: SECURITY
 copy_to_allowed_export_dirs=
 
+# The directories from which read_tsfile may read TsFiles. Multiple directories should be
+# separated by a ','.
+# Empty (the default) rejects all read_tsfile paths. Paths overlapping the data directories are
+# always rejected. No additional restriction is applied to symbolic links.
+# effectiveMode: hot_reload
+# Datatype: String
+# Privilege: SECURITY
+read_tsfile_allowed_dirs=
+
 # The operation performed to LastCache when a TsFile is successfully loaded.
 # UPDATE: use the data in the TsFile to update LastCache;
 # UPDATE_NO_BLOB: similar to UPDATE, but will invalidate LastCache for blob series;

@@ -1067,6 +1067,9 @@ public final class DataNodeQueryMessages {
       "参数 %s 应至少包含一个路径";
   public static final String READ_TSFILE_PATH_IS_NOT_ALLOWED =
       "不允许 readTsFile 路径 %s，因为它可能访问 IoTDB 数据目录 %s";
+  public static final String
+      READTSFILE_PATH_ARG_IS_NOT_IN_ANY_DIRECTORY_CONFIGURED_BY_READ_TSFILE_ALLOWED_DIRS_EA57BD05 =
+          "readTsFile 路径 %s 不在 read_tsfile_allowed_dirs 配置的任何目录中";
   public static final String OUTPUT_COLUMN_NAMES_AND_TYPES_SIZE_MISMATCH =
       "输出列名和类型数量不匹配";
   public static final String OUTPUT_COLUMN_NAMES_AND_CATEGORIES_SIZE_MISMATCH =

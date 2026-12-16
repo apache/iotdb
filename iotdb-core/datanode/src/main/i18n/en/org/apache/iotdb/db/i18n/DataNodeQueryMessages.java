@@ -1087,6 +1087,9 @@ public final class DataNodeQueryMessages {
       "Argument %s should contain at least one path";
   public static final String READ_TSFILE_PATH_IS_NOT_ALLOWED =
       "readTsFile path %s is not allowed because it may access IoTDB data directory %s";
+  public static final String
+      READTSFILE_PATH_ARG_IS_NOT_IN_ANY_DIRECTORY_CONFIGURED_BY_READ_TSFILE_ALLOWED_DIRS_EA57BD05 =
+          "readTsFile path %s is not in any directory configured by read_tsfile_allowed_dirs";
   public static final String OUTPUT_COLUMN_NAMES_AND_TYPES_SIZE_MISMATCH =
       "Output column names and types size mismatch";
   public static final String OUTPUT_COLUMN_NAMES_AND_CATEGORIES_SIZE_MISMATCH =

@@ -532,6 +532,18 @@ public class IoTDBDescriptor {
             .filter(dir -> !dir.isEmpty())
             .toArray(String[]::new));
 
+    conf.setReadTsFileAllowedDirs(
+        Arrays.stream(
+                properties
+                    .getProperty(
+                        "read_tsfile_allowed_dirs",
+                        String.join(",", conf.getReadTsFileAllowedDirs()))
+                    .trim()
+                    .split(","))
+            .map(String::trim)
+            .filter(dir -> !dir.isEmpty())
+            .toArray(String[]::new));
+
     conf.setSessionTimeoutThreshold(
         Integer.parseInt(
             properties.getProperty(
@@ -2803,6 +2815,18 @@ public class IoTDBDescriptor {
             .filter(dir -> !dir.isEmpty())
             .toArray(String[]::new));
 
+    conf.setReadTsFileAllowedDirs(
+        Arrays.stream(
+                properties
+                    .getProperty(
+                        "read_tsfile_allowed_dirs",
+                        String.join(",", conf.getReadTsFileAllowedDirs()))
+                    .trim()
+                    .split(","))
+            .map(String::trim)
+            .filter(dir -> !dir.isEmpty())
+            .toArray(String[]::new));
+
     final long loadActiveListeningCheckIntervalSeconds =
         Long.parseLong(
             properties.getProperty(
@@ -2976,6 +3000,18 @@ public class IoTDBDescriptor {
                         "copy_to_allowed_export_dirs",
                         ConfigurationFileUtils.getConfigurationDefaultValue(
                             "copy_to_allowed_export_dirs"))
+                    .trim()
+                    .split(","))
+            .map(String::trim)
+            .filter(dir -> !dir.isEmpty())
+            .toArray(String[]::new));
+    conf.setReadTsFileAllowedDirs(
+        Arrays.stream(
+                properties
+                    .getProperty(
+                        "read_tsfile_allowed_dirs",
+                        ConfigurationFileUtils.getConfigurationDefaultValue(
+                            "read_tsfile_allowed_dirs"))
                     .trim()
                     .split(","))
             .map(String::trim)
