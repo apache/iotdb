@@ -85,6 +85,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
 
   private int nextChunkMetadataIndex;
   private DirectQueryChunk[] pendingChunks;
+  private Map<Long, Long> globalChunkEndOffsets = Collections.emptyMap();
   private DirectQueryChunk.Window[] pendingWindows;
   private Chunk sharedTimeChunk;
   private Chunk deferredValue;
@@ -394,6 +395,11 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     return range.getMin() <= from && range.getMax() >= to;
   }
 
+  void setGlobalChunkEndOffsets(final Map<Long, Long> globalChunkEndOffsets) {
+    this.globalChunkEndOffsets =
+        globalChunkEndOffsets == null ? Collections.emptyMap() : globalChunkEndOffsets;
+  }
+
   private void openNextReader() throws IOException {
     while (nextChunkMetadataIndex < chunkMetadataList.size()) {
       final AbstractAlignedChunkMetadata chunkMetadata =
@@ -439,6 +445,14 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
             sequential ? sortedChunkMetadata(chunkMetadata) : Collections.emptyList();
         final Map<Long, Long> nextChunkOffsets =
             sequential ? nextChunkOffsets(allChunks) : Collections.emptyMap();
+        if (sequential && !allChunks.isEmpty()) {
+          final long finalChunkOffset =
+              allChunks.get(allChunks.size() - 1).getOffsetOfChunkHeader();
+          final Long globalEndOffset = globalChunkEndOffsets.get(finalChunkOffset);
+          if (globalEndOffset != null && globalEndOffset > finalChunkOffset) {
+            nextChunkOffsets.put(finalChunkOffset, globalEndOffset);
+          }
+        }
         final boolean fullGroupSelected = sequential && allChunks.size() == values.size() + 1;
         final long lastChunkOffset =
             fullGroupSelected ? allChunks.get(allChunks.size() - 1).getOffsetOfChunkHeader() : -1L;
@@ -682,20 +696,17 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     if (allChunks.size() < 2 || selectedChunks.length != allChunks.size()) {
       return null;
     }
-    final long runStart = allChunks.get(0).getOffsetOfChunkHeader();
-    final long runEnd = allChunks.get(allChunks.size() - 1).getOffsetOfChunkHeader();
-    final long runLength = runEnd - runStart;
-    final long budget = PipeConfig.getInstance().getPipeMaxReaderChunkSize();
-    if (runLength <= 0 || runLength > Integer.MAX_VALUE || (budget > 0 && runLength > budget)) {
-      return null;
-    }
     final Map<Long, DirectQueryChunk> byOffset = new HashMap<>();
     for (final DirectQueryChunk chunk : selectedChunks) {
       if (chunk != null) {
         byOffset.put(chunk.metadata().getOffsetOfChunkHeader(), chunk);
       }
     }
-    final DirectQueryChunk[] members = new DirectQueryChunk[allChunks.size() - 1];
+    final DirectQueryChunk finalChunk =
+        byOffset.get(allChunks.get(allChunks.size() - 1).getOffsetOfChunkHeader());
+    final boolean includeFinalChunk = finalChunk != null && finalChunk.canReadSequentially();
+    final DirectQueryChunk[] members =
+        new DirectQueryChunk[allChunks.size() - (includeFinalChunk ? 0 : 1)];
     for (int i = 0; i < members.length; ++i) {
       final DirectQueryChunk member = byOffset.get(allChunks.get(i).getOffsetOfChunkHeader());
       if (member == null || !member.canReadSequentially()) {
@@ -703,7 +714,17 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
       }
       members[i] = member;
     }
-    final DirectQueryChunk.Run run = new DirectQueryChunk.Run(members);
+    final long runStart = members[0].metadata().getOffsetOfChunkHeader();
+    final long runEnd =
+        includeFinalChunk
+            ? finalChunk.endOffset()
+            : allChunks.get(allChunks.size() - 1).getOffsetOfChunkHeader();
+    final long runLength = runEnd - runStart;
+    final long budget = PipeConfig.getInstance().getPipeMaxReaderChunkSize();
+    if (runLength <= 0 || runLength > Integer.MAX_VALUE || (budget > 0 && runLength > budget)) {
+      return null;
+    }
+    final DirectQueryChunk.Run run = new DirectQueryChunk.Run(members, includeFinalChunk);
     for (final DirectQueryChunk member : members) {
       member.attachRun(run);
     }

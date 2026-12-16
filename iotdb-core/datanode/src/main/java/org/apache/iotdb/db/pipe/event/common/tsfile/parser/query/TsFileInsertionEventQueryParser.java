@@ -46,6 +46,8 @@ import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.AbstractAlignedChunkMetadata;
+import org.apache.tsfile.file.metadata.IChunkMetadata;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.TimeseriesMetadata;
 import org.apache.tsfile.read.TsFileDeviceIterator;
@@ -58,6 +60,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -76,6 +79,8 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
   private TsFileInsertionEventParserMemoryBlock allocatedMemoryBlock;
   private Map<IDeviceID, Boolean> deviceIsAlignedMap;
   private Map<String, TSDataType> measurementDataTypeMap;
+  private Map<Long, Long> globalChunkEndOffsets;
+  private boolean globalChunkEndOffsetsBuilt;
 
   private Iterator<Map.Entry<IDeviceID, List<String>>> deviceMeasurementsMapIterator;
   private AutoCloseable activeDirectIterator;
@@ -433,6 +438,43 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
     return deviceIsAlignedResultMap;
   }
 
+  private Map<Long, Long> getGlobalChunkEndOffsets() throws IOException {
+    if (globalChunkEndOffsetsBuilt) {
+      return globalChunkEndOffsets;
+    }
+    globalChunkEndOffsetsBuilt = true;
+
+    final Map<IDeviceID, Boolean> deviceAlignments = readDeviceIsAlignedMap();
+    if (deviceAlignments.isEmpty() || deviceAlignments.containsValue(Boolean.FALSE)) {
+      globalChunkEndOffsets = Collections.emptyMap();
+      return globalChunkEndOffsets;
+    }
+
+    final List<Long> offsets = new ArrayList<>();
+    for (final IDeviceID device : deviceAlignments.keySet()) {
+      for (final AbstractAlignedChunkMetadata group :
+          getMetadataReader().getAlignedChunkMetadata(device, false)) {
+        final IChunkMetadata timeChunkMetadata = group.getTimeChunkMetadata();
+        if (timeChunkMetadata != null) {
+          offsets.add(timeChunkMetadata.getOffsetOfChunkHeader());
+        }
+        for (final IChunkMetadata valueChunkMetadata : group.getValueChunkMetadataList()) {
+          if (valueChunkMetadata != null) {
+            offsets.add(valueChunkMetadata.getOffsetOfChunkHeader());
+          }
+        }
+      }
+    }
+
+    offsets.sort(Long::compareTo);
+    final Map<Long, Long> result = new HashMap<>(offsets.size());
+    for (int i = 0; i + 1 < offsets.size(); ++i) {
+      result.put(offsets.get(i), offsets.get(i + 1));
+    }
+    globalChunkEndOffsets = result;
+    return globalChunkEndOffsets;
+  }
+
   private Set<IDeviceID> filterDevicesByPattern(final Set<IDeviceID> devices) {
     if (Objects.isNull(treePattern) || treePattern.isRoot()) {
       return devices;
@@ -549,6 +591,10 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                                 currentModifications,
                                 tabletStringInternPool,
                                 queryStatistics);
+                        if (Objects.isNull(treePattern) || treePattern.isRoot()) {
+                          ((DirectAlignedQueryTabletIterator) tabletIterator)
+                              .setGlobalChunkEndOffsets(getGlobalChunkEndOffsets());
+                        }
                         activeDirectIterator = (DirectAlignedQueryTabletIterator) tabletIterator;
                       } else {
                         tabletIterator =

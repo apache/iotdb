@@ -50,6 +50,7 @@ final class DirectQueryChunk {
   private boolean sequentialBody;
 
   private static final byte[] EMPTY_BYTES = new byte[0];
+  private static final int MAX_CHUNK_GROUP_HEADER_BYTES = 64 * 1024;
   private static final int MAX_HEADER_PROBES = 64;
   private static final int PROBE_BYTES = 128;
   private static final int MAX_PROBE_BYTES = 4096;
@@ -97,6 +98,10 @@ final class DirectQueryChunk {
 
   ChunkHeader header() {
     return header;
+  }
+
+  long endOffset() {
+    return endOffset;
   }
 
   /**
@@ -402,13 +407,15 @@ final class DirectQueryChunk {
     private final DirectQueryChunk[] chunks;
     private final long startOffset;
     private final long endOffset;
+    private final boolean allowGroupHeaderTrailingBytes;
     private boolean attempted;
     private boolean loaded;
 
-    Run(final DirectQueryChunk[] chunks) {
+    Run(final DirectQueryChunk[] chunks, final boolean allowGroupHeaderTrailingBytes) {
       this.chunks = chunks;
       this.startOffset = chunks[0].metadata.getOffsetOfChunkHeader();
       this.endOffset = chunks[chunks.length - 1].endOffset;
+      this.allowGroupHeaderTrailingBytes = allowGroupHeaderTrailingBytes;
     }
 
     boolean load(final TsFileSequenceReader reader) throws IOException {
@@ -425,7 +432,8 @@ final class DirectQueryChunk {
         final int base = raw.position();
         final int limit = raw.limit();
         int pos = 0;
-        for (final DirectQueryChunk chunk : chunks) {
+        for (int i = 0; i < chunks.length; ++i) {
+          final DirectQueryChunk chunk = chunks[i];
           if (chunk.metadata.getOffsetOfChunkHeader() != startOffset + pos) {
             clear();
             return false;
@@ -437,7 +445,17 @@ final class DirectQueryChunk {
             clear();
             return false;
           }
-          if (chunk.endOffset != startOffset + pos + headerSize + dataSize) {
+          final long actualEnd = startOffset + pos + headerSize + dataSize;
+          if (i == chunks.length - 1 && allowGroupHeaderTrailingBytes) {
+            // The next chunk's header offset is preceded by the next chunk group's device header.
+            // Reading through that header avoids a separate small read; the chunk itself still
+            // ends at actualEnd and its body slice is limited to the header's dataSize.
+            final long trailingBytes = chunk.endOffset - actualEnd;
+            if (trailingBytes < 0 || trailingBytes > MAX_CHUNK_GROUP_HEADER_BYTES) {
+              clear();
+              return false;
+            }
+          } else if (chunk.endOffset != actualEnd) {
             clear();
             return false;
           }
@@ -448,7 +466,13 @@ final class DirectQueryChunk {
           chunk.sharedBody = body.slice();
           pos += headerSize + dataSize;
         }
-        if (pos != limit - base) {
+        if (allowGroupHeaderTrailingBytes) {
+          final int trailingBytes = limit - base - pos;
+          if (trailingBytes < 0 || trailingBytes > MAX_CHUNK_GROUP_HEADER_BYTES) {
+            clear();
+            return false;
+          }
+        } else if (pos != limit - base) {
           clear();
           return false;
         }

@@ -72,6 +72,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -1058,6 +1059,73 @@ public class DirectAlignedQueryTabletIteratorTest {
       Assert.assertEquals(0, page.getMemoryUsageInBytes());
     } finally {
       config.setPipeMaxReaderChunkSize(previous);
+    }
+  }
+
+  @Test
+  public void testFinalChunkIsCoalescedIntoRunWhenNextGroupOffsetIsKnown() throws Exception {
+    final File file = Files.createTempDirectory("query-final-run").resolve("data.tsfile").toFile();
+    try (final TsFileWriter writer = new TsFileWriter(file)) {
+      for (final String device : Arrays.asList(DEVICE.toString(), "root.sg.d1")) {
+        writer.registerAlignedTimeseries(new PartialPath(device), SCHEMAS);
+        final Tablet tablet = new Tablet(device, SCHEMAS, 8);
+        for (int row = 0; row < 8; ++row) {
+          tablet.addTimestamp(row, row);
+          tablet.addValue(row, 0, (long) row);
+          tablet.addValue(row, 1, row * 0.5D);
+          tablet.addValue(row, 2, "v" + (row % 4));
+        }
+        writer.writeAligned(tablet);
+      }
+    }
+
+    final Map<String, TSDataType> types = new LinkedHashMap<>();
+    for (final IMeasurementSchema schema : SCHEMAS) {
+      types.put(DEVICE + "." + schema.getMeasurementName(), schema.getType());
+    }
+    try (final TsFileSequenceReader reader = spy(new TsFileSequenceReader(file.getPath()))) {
+      final List<Long> deviceOffsets = new ArrayList<>();
+      for (final var group : reader.getAlignedChunkMetadata(DEVICE, false)) {
+        deviceOffsets.add(group.getTimeChunkMetadata().getOffsetOfChunkHeader());
+        for (final var value : group.getValueChunkMetadataList()) {
+          if (value != null) {
+            deviceOffsets.add(value.getOffsetOfChunkHeader());
+          }
+        }
+      }
+      final long finalChunkOffset = Collections.max(deviceOffsets);
+      final long nextGroupHeaderOffset =
+          reader
+              .getAlignedChunkMetadata(new StringArrayDeviceID("root.sg.d1"), false)
+              .get(0)
+              .getTimeChunkMetadata()
+              .getOffsetOfChunkHeader();
+
+      try (final DirectAlignedQueryTabletIterator iterator =
+          new DirectAlignedQueryTabletIterator(
+              reader,
+              types,
+              DEVICE,
+              Arrays.asList("s0", "s1", "s2"),
+              Long.MIN_VALUE,
+              Long.MAX_VALUE,
+              trackingBlock(),
+              trackingBlock(),
+              trackingBlock(),
+              trackingBlock(),
+              null,
+              new TabletStringInternPool())) {
+        iterator.setGlobalChunkEndOffsets(
+            Collections.singletonMap(finalChunkOffset, nextGroupHeaderOffset));
+        clearInvocations(reader);
+        int rows = 0;
+        while (iterator.hasNext()) {
+          rows += iterator.next().getRowSize();
+        }
+        Assert.assertEquals(8, rows);
+        verify(reader, never()).readChunkHeader(anyLong());
+        verify(reader, times(1)).readChunk(anyLong(), anyInt());
+      }
     }
   }
 
