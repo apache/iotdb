@@ -74,10 +74,10 @@ public class AbstractCompactionWriterTest {
   }
 
   @Test
-  public void testChunkWriterFactoryCanSwitchEncryptedFileParameter() {
+  public void testChunkWriterFactoryCanSwitchFileEncryptionParameter() {
     TestCompactionWriter compactionWriter = new TestCompactionWriter();
-    EncryptParameter first = new EncryptParameter("AES128", new byte[16]);
-    EncryptParameter second = new EncryptParameter("AES128", new byte[16]);
+    EncryptParameter first = new EncryptParameter("UNENCRYPTED", null);
+    EncryptParameter second = new EncryptParameter("UNENCRYPTED", null);
     List<EncryptParameter> createdWith = new ArrayList<>();
     compactionWriter.setEncryptParameter(first);
 
@@ -93,31 +93,6 @@ public class AbstractCompactionWriterTest {
     Assert.assertEquals(2, createdWith.size());
     Assert.assertSame(first, createdWith.get(0));
     Assert.assertSame(second, createdWith.get(1));
-  }
-
-  @Test
-  public void testChunkWriterFactoryReusesWriterForUnencryptedParameterSwitch() {
-    TestCompactionWriter compactionWriter = new TestCompactionWriter();
-    EncryptParameter first = new EncryptParameter("UNENCRYPTED", null);
-    EncryptParameter second = new EncryptParameter("org.apache.tsfile.encrypt.UNENCRYPTED", null);
-    List<EncryptParameter> createdWith = new ArrayList<>();
-    List<IChunkWriter> createdWriters = new ArrayList<>();
-    compactionWriter.setEncryptParameter(first);
-
-    compactionWriter.startMeasurement(
-        "s1",
-        encryptParameter -> {
-          createdWith.add(encryptParameter);
-          CountingChunkWriter chunkWriter = new CountingChunkWriter();
-          createdWriters.add(chunkWriter);
-          return chunkWriter;
-        },
-        SUB_TASK_ID);
-    compactionWriter.switchEncryptionParameter(second);
-
-    Assert.assertEquals(1, createdWith.size());
-    Assert.assertSame(first, createdWith.get(0));
-    Assert.assertSame(createdWriters.get(0), compactionWriter.getChunkWriter());
   }
 
   @Test
@@ -145,7 +120,7 @@ public class AbstractCompactionWriterTest {
     Assert.assertEquals(1, initializedWriters.size());
     Assert.assertSame(first, initializedWriters.get(0));
 
-    EncryptParameter next = new EncryptParameter("AES128", new byte[16]);
+    EncryptParameter next = new EncryptParameter("UNENCRYPTED", null);
     compactionWriter.switchEncryptionParameter(next);
     Assert.assertEquals(2, createdWith.size());
     Assert.assertSame(next, createdWith.get(1));
@@ -301,10 +276,6 @@ public class AbstractCompactionWriterTest {
 
     private void switchEncryptionParameter(EncryptParameter encryptParameter) {
       switchChunkWriterEncryptionParameter(encryptParameter, SUB_TASK_ID);
-    }
-
-    private IChunkWriter getChunkWriter() {
-      return chunkWriters[SUB_TASK_ID];
     }
 
     @Override

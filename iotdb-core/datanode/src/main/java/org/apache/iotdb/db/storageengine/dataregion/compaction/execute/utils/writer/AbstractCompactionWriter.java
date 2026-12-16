@@ -70,9 +70,6 @@ public abstract class AbstractCompactionWriter implements AutoCloseable {
   private final Function<EncryptParameter, IChunkWriter>[] chunkWriterFactories =
       new Function[subTaskNum];
 
-  private final EncryptParameter[] chunkWriterEncryptionParameters =
-      new EncryptParameter[subTaskNum];
-
   // Each sub task has point count in current measurment, which is used to check size.
   // The index of the array corresponds to subTaskId.
   protected int[] chunkPointNumArray = new int[subTaskNum];
@@ -146,7 +143,6 @@ public abstract class AbstractCompactionWriter implements AutoCloseable {
 
   public void startMeasurement(String measurement, IChunkWriter chunkWriter, int subTaskId) {
     chunkWriterFactories[subTaskId] = null;
-    chunkWriterEncryptionParameters[subTaskId] = null;
     resetChunkWriterStatistics(subTaskId);
     lastTimeSet[subTaskId] = false;
     chunkWriters[subTaskId] = chunkWriter;
@@ -159,40 +155,23 @@ public abstract class AbstractCompactionWriter implements AutoCloseable {
       Function<EncryptParameter, IChunkWriter> chunkWriterFactory,
       int subTaskId) {
     // Preserve measurement initialization performed by specialized writers, including repair.
-    EncryptParameter encryptParameter = getEncryptParameter();
-    startMeasurement(measurement, chunkWriterFactory.apply(encryptParameter), subTaskId);
+    startMeasurement(measurement, chunkWriterFactory.apply(getEncryptParameter()), subTaskId);
     chunkWriterFactories[subTaskId] = chunkWriterFactory;
-    chunkWriterEncryptionParameters[subTaskId] = encryptParameter;
   }
 
   protected void switchChunkWriterEncryptionParameter(
       EncryptParameter encryptParameter, int subTaskId) {
     Function<EncryptParameter, IChunkWriter> chunkWriterFactory = chunkWriterFactories[subTaskId];
-    if (chunkWriterFactory == null
-        || (isUnencrypted(chunkWriterEncryptionParameters[subTaskId])
-            && isUnencrypted(encryptParameter))) {
+    if (chunkWriterFactory == null) {
       return;
     }
     IChunkWriter chunkWriter = chunkWriterFactory.apply(encryptParameter);
     chunkWriters[subTaskId] = chunkWriter;
     hasVariableLengthTypeArray[subTaskId] = containsVariableLengthType(chunkWriter);
-    chunkWriterEncryptionParameters[subTaskId] = encryptParameter;
   }
 
   protected void clearChunkWriterFactory(int subTaskId) {
     chunkWriterFactories[subTaskId] = null;
-    chunkWriterEncryptionParameters[subTaskId] = null;
-  }
-
-  private static boolean isUnencrypted(EncryptParameter encryptParameter) {
-    if (encryptParameter == null) {
-      return true;
-    }
-    if (encryptParameter.isTdePageAead()) {
-      return false;
-    }
-    String type = encryptParameter.getType();
-    return "UNENCRYPTED".equals(type) || "org.apache.tsfile.encrypt.UNENCRYPTED".equals(type);
   }
 
   private boolean containsVariableLengthType(IChunkWriter chunkWriter) {
