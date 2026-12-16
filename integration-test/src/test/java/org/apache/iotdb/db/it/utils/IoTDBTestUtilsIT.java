@@ -43,6 +43,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collections;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
@@ -115,6 +116,46 @@ public class IoTDBTestUtilsIT {
     assertEquals(2, queryCount.get());
     assertEquals(60, lastQueryTimeout.get());
     assertEquals(120, queryTimeout.get());
+  }
+
+  @Test
+  public void testCleanUserDatabasesAfterLateRecreation() throws SQLException {
+    for (final boolean tableModel : new boolean[] {false, true}) {
+      final String database = tableModel ? "reset_db" : "root.reset_db";
+      final String dialect = tableModel ? BaseEnv.TABLE_SQL_DIALECT : BaseEnv.TREE_SQL_DIALECT;
+      try (final Connection connection = EnvFactory.getEnv().getConnection(dialect);
+          final Statement statement = connection.createStatement()) {
+        final String create = "CREATE DATABASE " + database;
+        statement.execute(create);
+        final AtomicBoolean observedEmpty = new AtomicBoolean();
+        final AtomicBoolean recreated = new AtomicBoolean();
+        final Statement racingStatement =
+            (Statement)
+                Proxy.newProxyInstance(
+                    Statement.class.getClassLoader(),
+                    new Class<?>[] {Statement.class},
+                    (proxy, method, args) -> {
+                      // Simulate an in-flight load after the first empty catalog observation.
+                      if ("executeQuery".equals(method.getName())
+                          && !recreated.get()
+                          && !TestUtils.showDatabasesWithRetry(statement).contains(database)
+                          && observedEmpty.getAndSet(true)) {
+                        statement.execute(create);
+                        recreated.set(true);
+                      }
+                      try {
+                        return method.invoke(statement, args);
+                      } catch (InvocationTargetException e) {
+                        throw e.getCause();
+                      }
+                    });
+
+        TestUtils.cleanUserDatabases(racingStatement, tableModel);
+
+        assertTrue("Cleanup returned before the late load", recreated.get());
+        assertFalse(TestUtils.showDatabasesWithRetry(statement).contains(database));
+      }
+    }
   }
 
   @Test
