@@ -389,9 +389,11 @@ public class CompactionTaskComparatorTest {
     DefaultCompactionTaskComparatorImpl comparator = new DefaultCompactionTaskComparatorImpl();
     RepairUnsortedFileCompactionTask repairTask =
         Mockito.mock(RepairUnsortedFileCompactionTask.class);
+    Mockito.when(repairTask.getSerialId()).thenReturn(CompactionTaskSerialID.ZERO);
     Assert.assertEquals(0, comparator.compare(repairTask, repairTask));
     InsertionCrossSpaceCompactionTask insertionTask =
         Mockito.mock(InsertionCrossSpaceCompactionTask.class);
+    Mockito.when(insertionTask.getSerialId()).thenReturn(CompactionTaskSerialID.ZERO);
     Assert.assertEquals(0, comparator.compare(insertionTask, insertionTask));
   }
 
