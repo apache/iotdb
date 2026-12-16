@@ -19,7 +19,9 @@
 
 package org.apache.iotdb.commons.subscription.topic;
 
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 
 import org.apache.tsfile.utils.ReadWriteIOUtils;
@@ -62,6 +64,35 @@ public class TopicMetaTest {
     updated.serialize(output);
     Assert.assertEquals(
         updated, TopicMeta.deserialize(new ByteArrayInputStream(output.toByteArray())));
+  }
+
+  @Test
+  public void testPrefixedBackdoorAttributesOverrideGeneratedPipeAttributes() {
+    final TopicMeta topic =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of(
+                TopicConstant.PATH_KEY,
+                "root.generated.**",
+                "source.path",
+                "root.backdoor.**",
+                TopicConstant.FORMAT_KEY,
+                "tablet",
+                "sink.format",
+                "tsfile"));
+
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            new PipeParameters(topic.generateExtractorAttributes("user")));
+    final PipeParameters sinkParameters =
+        PipePluginAgent.normalizeSinkParameters(
+            new PipeParameters(topic.generateConnectorAttributes("group")));
+
+    Assert.assertEquals("root.backdoor.**", sourceParameters.getString("source.path"));
+    Assert.assertFalse(sourceParameters.getAttribute().containsKey(TopicConstant.PATH_KEY));
+    Assert.assertEquals("tsfile", sinkParameters.getString("sink.format"));
+    Assert.assertFalse(sinkParameters.getAttribute().containsKey("format"));
   }
 
   @Test

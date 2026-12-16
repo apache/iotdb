@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.datastructure.visibility.Visibility;
 import org.apache.iotdb.commons.pipe.datastructure.visibility.VisibilityUtils;
 import org.apache.iotdb.commons.utils.TestOnly;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.subscription.config.TopicConfig;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 import org.apache.iotdb.rpc.subscription.config.TopicProperty;
@@ -38,6 +39,7 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -510,7 +512,7 @@ public class TopicMeta {
     // loose range or strict
     extractorAttributes.putAll(config.getAttributesWithSourceLooseRangeOrStrict());
     // backdoor configs
-    extractorAttributes.putAll(config.getAttributesWithSourcePrefix());
+    putAllWithEquivalentKeys(extractorAttributes, config.getAttributesWithSourcePrefix());
     return extractorAttributes;
   }
 
@@ -525,8 +527,25 @@ public class TopicMeta {
     connectorAttributes.put(PipeSinkConstant.SINK_CONSUMER_GROUP_KEY, consumerGroupId);
     connectorAttributes.putAll(config.getAttributesWithSinkFormat());
     // backdoor configs
-    connectorAttributes.putAll(config.getAttributesWithSinkPrefix());
+    putAllWithEquivalentKeys(connectorAttributes, config.getAttributesWithSinkPrefix());
     return connectorAttributes;
+  }
+
+  private static void putAllWithEquivalentKeys(
+      final Map<String, String> attributes, final Map<String, String> overrides) {
+    for (final String overrideKey : overrides.keySet()) {
+      final String reducedOverrideKey = reducePipeAttributeKey(overrideKey);
+      attributes
+          .keySet()
+          .removeIf(key -> Objects.equals(reducedOverrideKey, reducePipeAttributeKey(key)));
+    }
+    attributes.putAll(overrides);
+  }
+
+  private static String reducePipeAttributeKey(final String key) {
+    return key == null
+        ? null
+        : PipeParameters.KeyReducer.reduce(key.trim().toLowerCase(Locale.ROOT));
   }
 
   /////////////////////////////////  Tree & Table Isolation  /////////////////////////////////

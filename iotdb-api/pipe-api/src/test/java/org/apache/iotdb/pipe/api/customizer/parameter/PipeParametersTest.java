@@ -23,6 +23,7 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import java.util.HashMap;
+import java.util.Map;
 
 public class PipeParametersTest {
 
@@ -49,5 +50,24 @@ public class PipeParametersTest {
     Assert.assertEquals(
         "******", PipeParameters.ValueHider.hide("connector.ssl.trust-store-pwd", "secret"));
     Assert.assertEquals("secret", PipeParameters.ValueHider.hide("ssl.key-store-path", "secret"));
+  }
+
+  @Test
+  public void equivalentAttributeMergesHandleCustomPluginAliases() {
+    final Map<String, String> customPluginAttributes =
+        Map.of("processor", "custom-processor", "processor.mode", " ON ", "mode", "Off");
+
+    final PipeParameters cloned =
+        new PipeParameters(new HashMap<>(customPluginAttributes))
+            .addOrReplaceEquivalentAttributesWithClone(
+                new PipeParameters(Map.of("processor", "custom-processor")));
+    Assert.assertEquals(
+        Map.of("processor", "custom-processor", "mode", "Off"), cloned.getAttribute());
+
+    final PipeParameters updated =
+        new PipeParameters(new HashMap<>(customPluginAttributes))
+            .addOrReplaceEquivalentAttributes(new PipeParameters(Map.of("mode", "Updated")));
+    Assert.assertEquals(
+        Map.of("processor", "custom-processor", "mode", "Updated"), updated.getAttribute());
   }
 }
