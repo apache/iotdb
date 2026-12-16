@@ -924,7 +924,7 @@ public class OperatorTreeGenerator extends PlanVisitor<Operator, LocalExecutionP
             node.isPrefixPath(),
             node.getLimit(),
             node.getOffset(),
-            node.isHasSgCol(),
+            node.hasDatabaseColumn(),
             node.getSchemaFilter(),
             node.getScope()));
   }
@@ -2721,7 +2721,7 @@ public class OperatorTreeGenerator extends PlanVisitor<Operator, LocalExecutionP
                 context.getNextOperatorId(),
                 node.getPlanNodeId(),
                 SchemaFetchMergeOperator.class.getSimpleName());
-    return new SchemaFetchMergeOperator(operatorContext, children, node.getStorageGroupList());
+    return new SchemaFetchMergeOperator(operatorContext, children, node.getDatabaseList());
   }
 
   @Override

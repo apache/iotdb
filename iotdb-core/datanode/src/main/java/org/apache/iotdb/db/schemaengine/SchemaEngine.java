@@ -143,9 +143,9 @@ public class SchemaEngine {
 
   public static Map<String, List<SchemaRegionId>> getLocalSchemaRegionInfo() {
     final File schemaDir = new File(config.getSchemaDir());
-    final File[] sgDirList = schemaDir.listFiles();
+    final File[] databaseDirList = schemaDir.listFiles();
     final Map<String, List<SchemaRegionId>> localSchemaPartitionTable = new HashMap<>();
-    if (sgDirList == null) {
+    if (databaseDirList == null) {
       return localSchemaPartitionTable;
     }
 
@@ -156,7 +156,7 @@ public class SchemaEngine {
             ThreadName.SCHEMA_REGION_RECOVER_TASK.getName());
     List<Future<ISchemaRegion>> futures = new ArrayList<>();
 
-    for (File file : sgDirList) {
+    for (File file : databaseDirList) {
       if (!file.isDirectory()) {
         continue;
       }
@@ -169,13 +169,13 @@ public class SchemaEngine {
         continue;
       }
 
-      final File sgDir = new File(config.getSchemaDir(), database.getFullPath());
+      final File databaseDir = new File(config.getSchemaDir(), database.getFullPath());
 
-      if (!sgDir.exists()) {
+      if (!databaseDir.exists()) {
         continue;
       }
 
-      File[] schemaRegionDirs = sgDir.listFiles();
+      File[] schemaRegionDirs = databaseDir.listFiles();
       if (schemaRegionDirs == null) {
         continue;
       }
@@ -306,39 +306,39 @@ public class SchemaEngine {
     return new ArrayList<>(schemaRegionMap.keySet());
   }
 
-  public synchronized void createSchemaRegion(
-      PartialPath storageGroup, SchemaRegionId schemaRegionId) throws MetadataException {
+  public synchronized void createSchemaRegion(PartialPath database, SchemaRegionId schemaRegionId)
+      throws MetadataException {
     if (this.schemaRegionMap == null) {
       throw new MetadataException("Peer is shutting down now.");
     }
     final ISchemaRegion schemaRegion = this.schemaRegionMap.get(schemaRegionId);
     if (schemaRegion != null) {
-      if (schemaRegion.getDatabaseFullPath().equals(storageGroup.getFullPath())) {
+      if (schemaRegion.getDatabaseFullPath().equals(database.getFullPath())) {
         return;
       } else {
         throw new MetadataException(
             String.format(
                 "SchemaRegion [%s] is duplicated between [%s] and [%s], "
                     + "and the former one has been recovered.",
-                schemaRegionId, schemaRegion.getDatabaseFullPath(), storageGroup.getFullPath()));
+                schemaRegionId, schemaRegion.getDatabaseFullPath(), database.getFullPath()));
       }
     }
     this.schemaRegionMap.put(
-        schemaRegionId, createSchemaRegionWithoutExistenceCheck(storageGroup, schemaRegionId));
+        schemaRegionId, createSchemaRegionWithoutExistenceCheck(database, schemaRegionId));
   }
 
   private Callable<ISchemaRegion> recoverSchemaRegionTask(
-      PartialPath storageGroup, SchemaRegionId schemaRegionId) {
+      PartialPath database, SchemaRegionId schemaRegionId) {
     // this method is called for concurrent recovery of schema regions
     return () -> {
       long timeRecord = System.currentTimeMillis();
       try {
         ISchemaRegion schemaRegion =
-            createSchemaRegionWithoutExistenceCheck(storageGroup, schemaRegionId);
+            createSchemaRegionWithoutExistenceCheck(database, schemaRegionId);
         timeRecord = System.currentTimeMillis() - timeRecord;
         logger.info(
             "Recover [{}] spend: {} ms",
-            storageGroup.concatNode(schemaRegionId.toString()),
+            database.concatNode(schemaRegionId.toString()),
             timeRecord);
         return schemaRegion;
       } catch (MetadataException e) {
@@ -346,7 +346,7 @@ public class SchemaEngine {
             String.format(
                 DataNodeSchemaMessages.SCHEMA_REGION_FAILED_TO_RECOVER,
                 schemaRegionId.getId(),
-                storageGroup.getFullPath()),
+                database.getFullPath()),
             e);
       }
     };
@@ -374,9 +374,9 @@ public class SchemaEngine {
     schemaRegionMap.remove(schemaRegionId);
 
     // check whether the sg dir is empty
-    File sgDir = new File(config.getSchemaDir(), schemaRegion.getDatabaseFullPath());
+    File databaseDir = new File(config.getSchemaDir(), schemaRegion.getDatabaseFullPath());
     File[] regionDirList =
-        sgDir.listFiles(
+        databaseDir.listFiles(
             (dir, name) -> {
               try {
                 Integer.parseInt(name);
@@ -387,8 +387,8 @@ public class SchemaEngine {
             });
     // remove the empty sg dir
     if (regionDirList == null || regionDirList.length == 0) {
-      if (sgDir.exists()) {
-        FileUtils.deleteFileOrDirectory(sgDir);
+      if (databaseDir.exists()) {
+        FileUtils.deleteFileOrDirectory(databaseDir);
       }
     }
     return true;

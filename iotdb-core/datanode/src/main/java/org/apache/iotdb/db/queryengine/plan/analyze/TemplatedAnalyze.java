@@ -409,19 +409,19 @@ public class TemplatedAnalyze {
             CONFIG.getSeriesPartitionExecutorClass(),
             CONFIG.getSeriesPartitionSlotNum());
       }
-      Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap = new HashMap<>();
+      Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap = new HashMap<>();
       for (String devicePath : deviceSet) {
         DataPartitionQueryParam queryParam =
             new DataPartitionQueryParam(devicePath, res.left, res.right.left, res.right.right);
-        sgNameToQueryParamsMap
+        databaseNameToQueryParamsMap
             .computeIfAbsent(schemaTree.getBelongedDatabase(devicePath), key -> new ArrayList<>())
             .add(queryParam);
       }
 
       if (res.right.left || res.right.right) {
-        return partitionFetcher.getDataPartitionWithUnclosedTimeRange(sgNameToQueryParamsMap);
+        return partitionFetcher.getDataPartitionWithUnclosedTimeRange(databaseNameToQueryParamsMap);
       } else {
-        return partitionFetcher.getDataPartition(sgNameToQueryParamsMap);
+        return partitionFetcher.getDataPartition(databaseNameToQueryParamsMap);
       }
     } finally {
       QueryPlanCostMetricSet.getInstance()

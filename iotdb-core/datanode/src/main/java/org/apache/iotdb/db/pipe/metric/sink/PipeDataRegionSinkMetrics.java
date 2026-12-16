@@ -47,7 +47,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   @SuppressWarnings("java:S3077")
   private volatile AbstractMetricService metricService;
 
-  private final Map<String, PipeSinkSubtask> connectorMap = new ConcurrentHashMap<>();
+  private final Map<String, PipeSinkSubtask> sinkSubtaskMap = new ConcurrentHashMap<>();
 
   private final Map<String, Rate> tabletRateMap = new ConcurrentHashMap<>();
 
@@ -62,7 +62,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   @Override
   public synchronized void bindTo(final AbstractMetricService metricService) {
     this.metricService = metricService;
-    final ImmutableSet<String> taskIDs = ImmutableSet.copyOf(connectorMap.keySet());
+    final ImmutableSet<String> taskIDs = ImmutableSet.copyOf(sinkSubtaskMap.keySet());
     for (String taskID : taskIDs) {
       createMetrics(taskID);
     }
@@ -120,7 +120,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   }
 
   private void createAutoGauge(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
     // Pending event count
     metricService.createAutoGauge(
         Metric.UNTRANSFERRED_TABLET_COUNT.toString(),
@@ -169,7 +169,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   }
 
   private void createRate(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
     // Transfer event rate
     tabletRateMap.put(
         taskID,
@@ -192,7 +192,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   }
 
   private void createTimer(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
     compressionTimerMap.put(
         taskID,
         metricService.getOrCreateTimer(
@@ -202,7 +202,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   }
 
   private void createHistogram(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
 
     final Histogram tabletBatchSizeHistogram =
         metricService.getOrCreateHistogram(
@@ -242,11 +242,11 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
 
   @Override
   public synchronized void unbindFrom(final AbstractMetricService metricService) {
-    final ImmutableSet<String> taskIDs = ImmutableSet.copyOf(connectorMap.keySet());
+    final ImmutableSet<String> taskIDs = ImmutableSet.copyOf(sinkSubtaskMap.keySet());
     for (final String taskID : taskIDs) {
       deregister(taskID);
     }
-    if (!connectorMap.isEmpty()) {
+    if (!sinkSubtaskMap.isEmpty()) {
       LOGGER.warn(
           "Failed to unbind from pipe data region connector metrics, connector map not empty");
     }
@@ -260,7 +260,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   }
 
   private void removeAutoGauge(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
     // Pending event count
     metricService.remove(
         MetricType.AUTO_GAUGE,
@@ -295,7 +295,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   }
 
   private void removeRate(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
     // Transfer event rate
     metricService.remove(
         MetricType.RATE,
@@ -315,14 +315,14 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   }
 
   private void removeTimer(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
     metricService.remove(
         MetricType.TIMER, Metric.PIPE_COMPRESSION_TIME.toString(), getCreationTimeTags(connector));
     compressionTimerMap.remove(taskID);
   }
 
   private void removeHistogram(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
     metricService.remove(
         MetricType.HISTOGRAM,
         Metric.PIPE_INSERT_NODE_BATCH_SIZE.toString(),
@@ -348,14 +348,14 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
 
   public synchronized void register(final PipeSinkSubtask pipeSinkSubtask) {
     final String taskID = pipeSinkSubtask.getTaskID();
-    connectorMap.putIfAbsent(taskID, pipeSinkSubtask);
+    sinkSubtaskMap.putIfAbsent(taskID, pipeSinkSubtask);
     if (Objects.nonNull(metricService)) {
       createMetrics(taskID);
     }
   }
 
   public synchronized void deregister(final String taskID) {
-    if (!connectorMap.containsKey(taskID)) {
+    if (!sinkSubtaskMap.containsKey(taskID)) {
       LOGGER.warn(
           "Failed to deregister pipe data region sink metrics, PipeSinkSubtask({}) does not exist",
           PipeSinkSubtask.SINK_METRIC_NAME);
@@ -364,7 +364,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
     if (Objects.nonNull(metricService)) {
       removeMetrics(taskID);
     }
-    connectorMap.remove(taskID);
+    sinkSubtaskMap.remove(taskID);
   }
 
   public void markTabletEvent(final String taskID) {
@@ -419,7 +419,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
     // Keep compatibility with older sinks that pass the attribute string. Only return a
     // fallback when it identifies one subtask; never leak a timer across pipes with equal sinks.
     Timer matchedTimer = null;
-    for (final Map.Entry<String, PipeSinkSubtask> entry : connectorMap.entrySet()) {
+    for (final Map.Entry<String, PipeSinkSubtask> entry : sinkSubtaskMap.entrySet()) {
       if (!Objects.equals(entry.getValue().getAttributeSortedString(), taskID)) {
         continue;
       }

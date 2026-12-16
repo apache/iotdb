@@ -81,11 +81,11 @@ public class SchemaSourceFactory {
       boolean isPrefixPath,
       long limit,
       long offset,
-      boolean hasSgCol,
+      boolean hasDatabaseColumn,
       SchemaFilter schemaFilter,
       PathPatternTree scope) {
     return new DeviceSchemaSource(
-        pathPattern, isPrefixPath, limit, offset, hasSgCol, schemaFilter, scope);
+        pathPattern, isPrefixPath, limit, offset, hasDatabaseColumn, schemaFilter, scope);
   }
 
   // show nodes

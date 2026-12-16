@@ -75,7 +75,7 @@ import static org.junit.Assert.assertTrue;
 
 public class AlignedSeriesAggregationScanOperatorTest {
 
-  private static final String SERIES_AGGREGATION_SCAN_OPERATOR_TEST_SG =
+  private static final String SERIES_AGGREGATION_SCAN_OPERATOR_TEST_DB =
       "root.AlignedSeriesAggregationScanOperatorTest";
 
   private static final int DEFAULT_MAX_TSBLOCK_SIZE_IN_BYTES =
@@ -93,7 +93,7 @@ public class AlignedSeriesAggregationScanOperatorTest {
   @BeforeClass
   public static void setUp() throws MetadataException, IOException, WriteProcessException {
     AlignedSeriesTestUtil.setUp(
-        measurementSchemas, seqResources, unSeqResources, SERIES_AGGREGATION_SCAN_OPERATOR_TEST_SG);
+        measurementSchemas, seqResources, unSeqResources, SERIES_AGGREGATION_SCAN_OPERATOR_TEST_DB);
   }
 
   @AfterClass
@@ -711,7 +711,7 @@ public class AlignedSeriesAggregationScanOperatorTest {
       throws IllegalPathException {
     AlignedPath alignedPath =
         new AlignedPath(
-            SERIES_AGGREGATION_SCAN_OPERATOR_TEST_SG + ".device0",
+            SERIES_AGGREGATION_SCAN_OPERATOR_TEST_DB + ".device0",
             measurementSchemas.stream()
                 .map(MeasurementSchema::getMeasurementId)
                 .collect(Collectors.toList()),

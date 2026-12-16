@@ -53,7 +53,7 @@ import static org.apache.tsfile.common.constant.TsFileConstant.TIME_COLUMN_ID;
 import static org.apache.tsfile.utils.TsFileGeneratorUtils.getDataType;
 
 public class TsFileGeneratorUtils {
-  public static final String testStorageGroup = "root.testsg";
+  public static final String testDatabase = "root.testsg";
 
   public static List<IChunkWriter> createChunkWriter(
       List<PartialPath> timeseriesPaths,
@@ -105,12 +105,12 @@ public class TsFileGeneratorUtils {
       if (!isAligned) {
         timeseriesPath.add(
             new MeasurementPath(
-                testStorageGroup + PATH_SEPARATOR + "d" + deviceIndex + PATH_SEPARATOR + "s" + i,
+                testDatabase + PATH_SEPARATOR + "d" + deviceIndex + PATH_SEPARATOR + "s" + i,
                 dataTypes.get(i)));
       } else {
         timeseriesPath.add(
             new AlignedPath(
-                testStorageGroup + PATH_SEPARATOR + "d" + deviceIndex,
+                testDatabase + PATH_SEPARATOR + "d" + deviceIndex,
                 Collections.singletonList("s" + i),
                 Collections.singletonList(new MeasurementSchema("s" + i, dataTypes.get(i)))));
       }
@@ -127,12 +127,11 @@ public class TsFileGeneratorUtils {
         if (!isAligned) {
           timeseriesPath.add(
               new MeasurementPath(
-                  testStorageGroup + PATH_SEPARATOR + "d" + d + PATH_SEPARATOR + "s" + i,
-                  dataType));
+                  testDatabase + PATH_SEPARATOR + "d" + d + PATH_SEPARATOR + "s" + i, dataType));
         } else {
           timeseriesPath.add(
               new AlignedPath(
-                  testStorageGroup + PATH_SEPARATOR + "d" + d,
+                  testDatabase + PATH_SEPARATOR + "d" + d,
                   Collections.singletonList("s" + i),
                   Collections.singletonList(new MeasurementSchema("s" + i, dataType))));
         }

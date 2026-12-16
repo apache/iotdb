@@ -71,8 +71,8 @@ public class MemMTreeStore implements IMTreeStore<IMemMNode> {
   }
 
   @Override
-  public IMemMNode generatePrefix(PartialPath storageGroupPath) {
-    String[] nodes = storageGroupPath.getNodes();
+  public IMemMNode generatePrefix(PartialPath databasePath) {
+    String[] nodes = databasePath.getNodes();
     // nodes[0] must be root
     IMemMNode res = nodeFactory.createAboveDatabaseMNode(null, nodes[0]);
     IMemMNode cur = res;

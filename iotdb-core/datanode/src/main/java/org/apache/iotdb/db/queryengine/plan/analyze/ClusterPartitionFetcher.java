@@ -99,9 +99,9 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
         configNodeClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
       patternTree.constructTree();
       List<String> devicePaths = patternTree.getAllDevicePatterns();
-      Map<String, List<String>> storageGroupToDeviceMap =
-          partitionCache.getStorageGroupToDevice(devicePaths, true, false, null);
-      SchemaPartition schemaPartition = partitionCache.getSchemaPartition(storageGroupToDeviceMap);
+      Map<String, List<String>> databaseToDeviceMap =
+          partitionCache.getDatabaseToDevice(devicePaths, true, false, null);
+      SchemaPartition schemaPartition = partitionCache.getSchemaPartition(databaseToDeviceMap);
       if (null == schemaPartition) {
         TSchemaPartitionTableResp schemaPartitionTableResp =
             client.getSchemaPartitionTable(constructSchemaPartitionReq(patternTree));
@@ -130,9 +130,9 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
         configNodeClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
       patternTree.constructTree();
       List<String> devicePaths = patternTree.getAllDevicePatterns();
-      Map<String, List<String>> storageGroupToDeviceMap =
-          partitionCache.getStorageGroupToDevice(devicePaths, true, true, userName);
-      SchemaPartition schemaPartition = partitionCache.getSchemaPartition(storageGroupToDeviceMap);
+      Map<String, List<String>> databaseToDeviceMap =
+          partitionCache.getDatabaseToDevice(devicePaths, true, true, userName);
+      SchemaPartition schemaPartition = partitionCache.getSchemaPartition(databaseToDeviceMap);
       if (null == schemaPartition) {
         TSchemaPartitionTableResp schemaPartitionTableResp =
             client.getOrCreateSchemaPartitionTable(constructSchemaPartitionReq(patternTree));
@@ -174,13 +174,14 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
 
   @Override
   public DataPartition getDataPartition(
-      Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap) {
-    DataPartition dataPartition = partitionCache.getDataPartition(sgNameToQueryParamsMap);
+      Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
+    DataPartition dataPartition = partitionCache.getDataPartition(databaseNameToQueryParamsMap);
     if (null == dataPartition) {
       try (ConfigNodeClient client =
           configNodeClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
         TDataPartitionTableResp dataPartitionTableResp =
-            client.getDataPartitionTable(constructDataPartitionReqForQuery(sgNameToQueryParamsMap));
+            client.getDataPartitionTable(
+                constructDataPartitionReqForQuery(databaseNameToQueryParamsMap));
         if (dataPartitionTableResp.getStatus().getCode()
             == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
           dataPartition = parseDataPartitionResp(dataPartitionTableResp);
@@ -200,14 +201,15 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
 
   @Override
   public DataPartition getDataPartitionWithUnclosedTimeRange(
-      Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap) {
+      Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
     // In this method, we must fetch from config node because it contains -oo or +oo
     // and there is no need to update cache because since we will never fetch it from cache, the
     // update operation will be only time waste
     try (ConfigNodeClient client =
         configNodeClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
       TDataPartitionTableResp dataPartitionTableResp =
-          client.getDataPartitionTable(constructDataPartitionReqForQuery(sgNameToQueryParamsMap));
+          client.getDataPartitionTable(
+              constructDataPartitionReqForQuery(databaseNameToQueryParamsMap));
       if (dataPartitionTableResp.getStatus().getCode()
           == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
         return parseDataPartitionResp(dataPartitionTableResp);
@@ -224,14 +226,15 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
 
   @Override
   public DataPartition getOrCreateDataPartition(
-      Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap) {
-    DataPartition dataPartition = partitionCache.getDataPartition(sgNameToQueryParamsMap);
+      Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
+    DataPartition dataPartition = partitionCache.getDataPartition(databaseNameToQueryParamsMap);
     if (null == dataPartition) {
       // Do not use data partition cache
       try (ConfigNodeClient client =
           configNodeClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
         TDataPartitionTableResp dataPartitionTableResp =
-            client.getOrCreateDataPartitionTable(constructDataPartitionReq(sgNameToQueryParamsMap));
+            client.getOrCreateDataPartitionTable(
+                constructDataPartitionReq(databaseNameToQueryParamsMap));
         if (dataPartitionTableResp.getStatus().getCode()
             == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
           dataPartition = parseDataPartitionResp(dataPartitionTableResp);
@@ -303,14 +306,14 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
     for (DataPartitionQueryParam dataPartitionQueryParam : dataPartitionQueryParams) {
       devicePaths.add(dataPartitionQueryParam.getDevicePath());
     }
-    Map<String, String> deviceToStorageGroupMap =
-        partitionCache.getDeviceToStorageGroup(devicePaths, true, isAutoCreate, userName);
+    Map<String, String> deviceToDatabaseMap =
+        partitionCache.getDeviceToDatabase(devicePaths, true, isAutoCreate, userName);
     Map<String, List<DataPartitionQueryParam>> result = new HashMap<>();
     for (DataPartitionQueryParam dataPartitionQueryParam : dataPartitionQueryParams) {
       String devicePath = dataPartitionQueryParam.getDevicePath();
-      if (deviceToStorageGroupMap.containsKey(devicePath)) {
-        String storageGroup = deviceToStorageGroupMap.get(devicePath);
-        result.computeIfAbsent(storageGroup, key -> new ArrayList<>()).add(dataPartitionQueryParam);
+      if (deviceToDatabaseMap.containsKey(devicePath)) {
+        String database = deviceToDatabaseMap.get(devicePath);
+        result.computeIfAbsent(database, key -> new ArrayList<>()).add(dataPartitionQueryParam);
       }
     }
     return result;
@@ -358,10 +361,10 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
   }
 
   private TDataPartitionReq constructDataPartitionReq(
-      Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap) {
+      Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
     Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> partitionSlotsMap = new HashMap<>();
     for (Map.Entry<String, List<DataPartitionQueryParam>> entry :
-        sgNameToQueryParamsMap.entrySet()) {
+        databaseNameToQueryParamsMap.entrySet()) {
       // for each sg
       Map<TSeriesPartitionSlot, TTimeSlotList> deviceToTimePartitionMap = new HashMap<>();
 
@@ -389,11 +392,11 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
 
   /** For query, DataPartitionQueryParam is shared by each device */
   private TDataPartitionReq constructDataPartitionReqForQuery(
-      Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap) {
+      Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
     Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> partitionSlotsMap = new HashMap<>();
     TTimeSlotList sharedTTimeSlotList = null;
     for (Map.Entry<String, List<DataPartitionQueryParam>> entry :
-        sgNameToQueryParamsMap.entrySet()) {
+        databaseNameToQueryParamsMap.entrySet()) {
       // for each sg
       Map<TSeriesPartitionSlot, TTimeSlotList> deviceToTimePartitionMap = new HashMap<>();
 

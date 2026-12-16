@@ -1039,7 +1039,7 @@ public class IoTDBSimpleQueryIT {
   }
 
   @Test
-  public void testStorageGroupWithHyphenInName() {
+  public void testDatabaseWithHyphenInName() {
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {
       statement.setFetchSize(5);

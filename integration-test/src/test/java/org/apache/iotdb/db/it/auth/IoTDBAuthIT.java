@@ -163,7 +163,7 @@ public class IoTDBAuthIT {
   }
 
   @Test
-  public void testSetDeleteSG() throws SQLException {
+  public void testSetDeleteDatabase() throws SQLException {
     try (Connection adminCon = EnvFactory.getEnv().getConnection();
         Statement adminStmt = adminCon.createStatement()) {
       adminStmt.execute("CREATE USER sgtest 'sgtest'");

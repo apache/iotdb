@@ -70,7 +70,7 @@ import static org.junit.Assert.fail;
 
 public class UpdateLastCacheOperatorTest {
 
-  private static final String SERIES_SCAN_OPERATOR_TEST_SG = "root.UpdateLastCacheOperator";
+  private static final String SERIES_SCAN_OPERATOR_TEST_DB = "root.UpdateLastCacheOperator";
   private final List<String> deviceIds = new ArrayList<>();
   private final List<MeasurementSchema> measurementSchemas = new ArrayList<>();
 
@@ -84,7 +84,7 @@ public class UpdateLastCacheOperatorTest {
   @Before
   public void setUp() throws MetadataException, IOException, WriteProcessException {
     SeriesReaderTestUtil.setUp(
-        measurementSchemas, deviceIds, seqResources, unSeqResources, SERIES_SCAN_OPERATOR_TEST_SG);
+        measurementSchemas, deviceIds, seqResources, unSeqResources, SERIES_SCAN_OPERATOR_TEST_DB);
     this.instanceNotificationExecutor =
         IoTDBThreadPoolFactory.newFixedThreadPool(1, "test-instance-notification");
   }
@@ -110,7 +110,7 @@ public class UpdateLastCacheOperatorTest {
 
       assertEquals(499, result.getTimeByIndex(0));
       assertEquals(
-          SERIES_SCAN_OPERATOR_TEST_SG + ".device0.sensor0",
+          SERIES_SCAN_OPERATOR_TEST_DB + ".device0.sensor0",
           result.getColumn(0).getBinary(0).toString());
       assertEquals("10499", result.getColumn(1).getBinary(0).toString());
       assertEquals(TSDataType.INT32.name(), result.getColumn(2).getBinary(0).toString());
@@ -140,7 +140,7 @@ public class UpdateLastCacheOperatorTest {
 
       assertEquals(499, result.getTimeByIndex(0));
       assertEquals(
-          SERIES_SCAN_OPERATOR_TEST_SG + ".device0.sensor0",
+          SERIES_SCAN_OPERATOR_TEST_DB + ".device0.sensor0",
           result.getColumn(0).getBinary(0).toString());
       assertEquals("10499", result.getColumn(1).getBinary(0).toString());
       assertEquals(TSDataType.INT32.name(), result.getColumn(2).getBinary(0).toString());
@@ -170,7 +170,7 @@ public class UpdateLastCacheOperatorTest {
 
       assertEquals(120, result.getTimeByIndex(0));
       assertEquals(
-          SERIES_SCAN_OPERATOR_TEST_SG + ".device0.sensor0",
+          SERIES_SCAN_OPERATOR_TEST_DB + ".device0.sensor0",
           result.getColumn(0).getBinary(0).toString());
       assertEquals("20120", result.getColumn(1).getBinary(0).toString());
       assertEquals(TSDataType.INT32.name(), result.getColumn(2).getBinary(0).toString());
@@ -191,7 +191,7 @@ public class UpdateLastCacheOperatorTest {
       GroupByTimeParameter groupByTimeParameter)
       throws IllegalPathException {
     MeasurementPath measurementPath =
-        new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_SG + ".device0.sensor0", TSDataType.INT32);
+        new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_DB + ".device0.sensor0", TSDataType.INT32);
     Set<String> allSensors = Sets.newHashSet("sensor0");
     QueryId queryId = new QueryId("stub_query");
     FragmentInstanceId instanceId =

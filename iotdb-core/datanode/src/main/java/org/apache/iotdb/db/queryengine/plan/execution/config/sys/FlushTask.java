@@ -43,12 +43,12 @@ public class FlushTask implements IConfigTask {
   public ListenableFuture<ConfigTaskResult> execute(IConfigTaskExecutor configTaskExecutor)
       throws InterruptedException {
     TFlushReq tFlushReq = new TFlushReq();
-    List<String> storageGroups = new ArrayList<>();
-    if (flushStatement.getStorageGroups() != null) {
-      for (PartialPath partialPath : flushStatement.getStorageGroups()) {
-        storageGroups.add(partialPath.getFullPath());
+    List<String> databases = new ArrayList<>();
+    if (flushStatement.getDatabases() != null) {
+      for (PartialPath partialPath : flushStatement.getDatabases()) {
+        databases.add(partialPath.getFullPath());
       }
-      tFlushReq.setStorageGroups(storageGroups);
+      tFlushReq.setStorageGroups(databases);
     }
     if (flushStatement.isSeq() != null) {
       tFlushReq.setIsSeq(flushStatement.isSeq().toString());

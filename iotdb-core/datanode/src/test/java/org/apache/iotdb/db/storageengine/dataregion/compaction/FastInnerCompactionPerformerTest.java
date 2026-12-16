@@ -113,7 +113,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
 
     PartialPath path =
         new MeasurementPath(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d1",
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d1",
             "s1",
             new MeasurementSchema("s1", TSDataType.INT64));
     IDataBlockReader tsBlockReader =
@@ -193,7 +193,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 5; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -248,35 +248,35 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"))
                 .get());
     assertEquals(
         0,
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"))
                 .get());
     assertEquals(
         250,
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"))
                 .get());
     assertEquals(
         600,
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"))
                 .get());
     assertEquals(
         600,
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d4"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d4"))
                 .get());
     for (int i = 0; i < 5; i++) {
       assertEquals(
@@ -284,7 +284,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
           (long)
               targetResources
                   .get(0)
-                  .getEndTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i))
+                  .getEndTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i))
                   .get());
     }
 
@@ -294,7 +294,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -350,7 +350,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 5; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -413,35 +413,35 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"))
                 .get());
     assertEquals(
         0,
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"))
                 .get());
     assertEquals(
         250,
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"))
                 .get());
     assertEquals(
         600,
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"))
                 .get());
     assertEquals(
         600,
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d4"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d4"))
                 .get());
     for (int i = 0; i < 5; i++) {
       assertEquals(
@@ -449,7 +449,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
           (long)
               targetResources
                   .get(0)
-                  .getEndTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i))
+                  .getEndTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i))
                   .get());
     }
 
@@ -459,7 +459,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -507,7 +507,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 3; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s1",
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -550,7 +550,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 3; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s1",
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -598,7 +598,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 9; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -658,7 +658,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 9; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
 
@@ -723,16 +723,16 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < unseqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + 0 + PATH_SEPARATOR + "s0",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + 0 + PATH_SEPARATOR + "s0",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + 0 + PATH_SEPARATOR + "s1",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + 0 + PATH_SEPARATOR + "s1",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + 2 + PATH_SEPARATOR + "s4",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + 2 + PATH_SEPARATOR + "s4",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + 3 + PATH_SEPARATOR + "s5",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + 3 + PATH_SEPARATOR + "s5",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       CompactionFileGeneratorUtils.generateMods(deleteMap, unseqResources.get(i), false);
     }
@@ -741,7 +741,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 7; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -798,7 +798,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 7; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -860,7 +860,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       for (int j = 0; j < 7; j++) {
         deleteMap.put(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + 0 + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + 0 + PATH_SEPARATOR + "s" + j,
             new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       }
       CompactionFileGeneratorUtils.generateMods(deleteMap, unseqResources.get(i), false);
@@ -870,7 +870,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 7; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -927,7 +927,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 7; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -990,7 +990,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
       for (int d = 0; d < 5; d++) {
         for (int j = 0; j < 7; j++) {
           deleteMap.put(
-              COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + d + PATH_SEPARATOR + "s" + j,
+              COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + d + PATH_SEPARATOR + "s" + j,
               new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
         }
       }
@@ -1001,7 +1001,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 7; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -1042,7 +1042,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 7; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -1082,7 +1082,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1132,7 +1132,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1185,7 +1185,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1245,7 +1245,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1308,7 +1308,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1368,7 +1368,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1431,7 +1431,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1496,7 +1496,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1562,7 +1562,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < unseqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + TsFileGeneratorUtils.getAlignDeviceOffset()
@@ -1570,7 +1570,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
               + "s0",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       deleteMap.put(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + TsFileGeneratorUtils.getAlignDeviceOffset()
@@ -1578,7 +1578,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
               + "s1",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       deleteMap.put(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)
@@ -1586,7 +1586,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
               + "s4",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       deleteMap.put(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)
@@ -1604,7 +1604,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1674,7 +1674,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1745,7 +1745,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       for (int j = 0; j < 7; j++) {
         deleteMap.put(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + TsFileGeneratorUtils.getAlignDeviceOffset()
@@ -1765,7 +1765,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1832,7 +1832,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1894,7 +1894,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1942,7 +1942,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =

@@ -243,8 +243,8 @@ public class PathUtils {
     return PathVisitor.isRealNumber(str);
   }
 
-  public static boolean isStartWith(String deviceName, String storageGroup) {
-    return deviceName.equals(storageGroup) || deviceName.startsWith(storageGroup + ".");
+  public static boolean isStartWith(String deviceName, String database) {
+    return deviceName.equals(database) || deviceName.startsWith(database + ".");
   }
 
   /** Remove the back quotes of a measurement if necessary */
