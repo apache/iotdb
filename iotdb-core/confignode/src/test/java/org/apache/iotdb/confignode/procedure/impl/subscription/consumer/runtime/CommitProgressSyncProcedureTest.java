@@ -39,6 +39,7 @@ import org.apache.iotdb.rpc.subscription.payload.poll.RegionProgress;
 import org.apache.iotdb.rpc.subscription.payload.poll.WriterId;
 import org.apache.iotdb.rpc.subscription.payload.poll.WriterProgress;
 
+import org.junit.After;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
@@ -217,43 +218,82 @@ public class CommitProgressSyncProcedureTest {
     Mockito.verify(env, Mockito.never()).pullCommitProgressFromDataNodesBestEffort();
   }
 
+  @After
+  public void tearDown() {
+    CommitProgressSyncProcedure.setLastExecutionTimeForTest(0L);
+  }
+
   @Test
-  public void releaseLockShouldUpdateLastSyncedVersionOnlyOnSuccess() {
+  public void syncCompletionTrackingShouldDistinguishSkippedFailedAndCompletedRuns()
+      throws Exception {
     final SubscriptionInfo info = new SubscriptionInfo();
     final ConfigManager configManager = Mockito.mock(ConfigManager.class);
+    final ConsensusManager consensusManager = Mockito.mock(ConsensusManager.class);
     final SubscriptionManager subscriptionManager = new SubscriptionManager(configManager, info);
     Mockito.when(configManager.getSubscriptionManager()).thenReturn(subscriptionManager);
+    Mockito.when(configManager.getConsensusManager()).thenReturn(consensusManager);
+    Mockito.when(consensusManager.write(Mockito.any(CommitProgressHandleMetaChangePlan.class)))
+        .thenAnswer(invocation -> info.handleCommitProgressChanges(invocation.getArgument(0)));
 
     final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
     Mockito.when(env.getConfigManager()).thenReturn(configManager);
     Mockito.when(env.getSchedulerLock()).thenReturn(new ReentrantLock());
     Mockito.when(env.getNodeLock()).thenReturn(new LockQueue());
+    Mockito.when(env.pullCommitProgressFromDataNodesBestEffort())
+        .thenReturn(Collections.emptyMap());
 
-    // Simulate a failed CommitProgressSyncProcedure whose OPERATE_ON_CONFIG_NODES already bumped
-    // latestVersion: releaseLock must NOT advance lastSyncedVersion.
-    new CommitProgressSyncProcedure() {
-      void runFailedLifecycle() {
-        this.subscriptionInfo = subscriptionManager.getSubscriptionCoordinator().lock();
-        info.handleCommitProgressChanges(
-            new CommitProgressHandleMetaChangePlan(Collections.emptyMap()));
-        setFailure(new ProcedureException("failed"));
-        releaseLock(env);
-      }
-    }.runFailedLifecycle();
+    // 1. Throttled / skipped run: executor marks NO_MORE_STATE as SUCCESS, but syncCompleted stays
+    // false.
+    CommitProgressSyncProcedure.setLastExecutionTimeForTest(System.currentTimeMillis());
+    final CommitProgressSyncProcedure skippedProc =
+        new CommitProgressSyncProcedure() {
+          CommitProgressSyncProcedure runSkipped() {
+            acquireLock(env);
+            setState(ProcedureState.SUCCESS);
+            releaseLock(env);
+            return this;
+          }
+        }.runSkipped();
+    assertFalse(skippedProc.isSyncCompleted());
     assertFalse(info.canSkipNextSync());
 
-    // Simulate a successful CommitProgressSyncProcedure: releaseLock MUST advance
-    // lastSyncedVersion so an idle cluster can skip subsequent sync rounds.
-    new CommitProgressSyncProcedure() {
-      void runSucceededLifecycle() {
-        this.subscriptionInfo = subscriptionManager.getSubscriptionCoordinator().lock();
-        info.handleCommitProgressChanges(
-            new CommitProgressHandleMetaChangePlan(Collections.emptyMap()));
-        setState(ProcedureState.SUCCESS);
-        releaseLock(env);
-      }
-    }.runSucceededLifecycle();
-    assertTrue(info.canSkipNextSync());
+    // 2. Failed run: syncCompleted stays false and lastSyncedVersion is untouched.
+    CommitProgressSyncProcedure.setLastExecutionTimeForTest(0L);
+    final CommitProgressSyncProcedure failedProc =
+        new CommitProgressSyncProcedure() {
+          CommitProgressSyncProcedure runFailedLifecycle() {
+            acquireLock(env);
+            executeFromValidate(env);
+            info.handleCommitProgressChanges(
+                new CommitProgressHandleMetaChangePlan(Collections.emptyMap()));
+            setFailure(new ProcedureException("failed"));
+            releaseLock(env);
+            return this;
+          }
+        }.runFailedLifecycle();
+    assertFalse(failedProc.isSyncCompleted());
+    assertFalse(info.canSkipNextSync());
+
+    // 3. Completed run: syncCompleted becomes true with recorded versions, while releaseLock itself
+    // does not unilaterally mark the whole SubscriptionInfo synced without the preceding stages.
+    CommitProgressSyncProcedure.setLastExecutionTimeForTest(0L);
+    final long versionBefore = info.getLatestVersion();
+    final CommitProgressSyncProcedure succeededProc =
+        new CommitProgressSyncProcedure() {
+          CommitProgressSyncProcedure runSucceededLifecycle() throws Exception {
+            acquireLock(env);
+            executeFromValidate(env);
+            executeFromOperateOnConfigNodes(env);
+            executeFromOperateOnDataNodes(env);
+            setState(ProcedureState.SUCCESS);
+            releaseLock(env);
+            return this;
+          }
+        }.runSucceededLifecycle();
+    assertTrue(succeededProc.isSyncCompleted());
+    assertEquals(versionBefore, succeededProc.getVersionBeforeSync());
+    assertEquals(versionBefore + 1, succeededProc.getVersionAfterSync());
+    assertFalse(info.canSkipNextSync());
   }
 
   private static ByteBuffer serialize(final RegionProgress regionProgress) throws Exception {

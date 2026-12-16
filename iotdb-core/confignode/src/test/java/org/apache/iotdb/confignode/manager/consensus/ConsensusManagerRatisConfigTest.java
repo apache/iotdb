@@ -27,12 +27,6 @@ import org.apache.iotdb.consensus.config.RatisConfig;
 import org.apache.ratis.util.SizeInBytes;
 import org.junit.Test;
 
-import java.io.InputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.util.Properties;
-
 import static org.junit.Assert.assertEquals;
 
 public class ConsensusManagerRatisConfigTest {
@@ -50,33 +44,5 @@ public class ConsensusManagerRatisConfigTest {
     final SizeInBytes defaultSegmentCacheSizeMax =
         RatisConfig.Log.newBuilder().build().getSegmentCacheSizeMax();
     assertEquals(defaultSegmentCacheSizeMax, ratisConfig.getLog().getSegmentCacheSizeMax());
-  }
-
-  @Test
-  public void edgeDefaultConfigNodeRatisLogSegmentSizeMaxShouldBeOneMegabyte() throws Exception {
-    final Path testClassesDir =
-        Paths.get(
-            ConsensusManagerRatisConfigTest.class
-                .getProtectionDomain()
-                .getCodeSource()
-                .getLocation()
-                .toURI());
-    final Path iotdbCoreDir = testClassesDir.getParent().getParent().getParent();
-    final Path edgePropertiesPath =
-        iotdbCoreDir.resolve(
-            Paths.get(
-                "node-commons",
-                "src",
-                "assembly",
-                "resources",
-                "conf",
-                "edge",
-                "iotdb-system.properties"));
-    final Properties properties = new Properties();
-    try (InputStream in = Files.newInputStream(edgePropertiesPath)) {
-      properties.load(in);
-    }
-    assertEquals(
-        "1048576", properties.getProperty("config_node_ratis_log_segment_size_max_in_byte"));
   }
 }

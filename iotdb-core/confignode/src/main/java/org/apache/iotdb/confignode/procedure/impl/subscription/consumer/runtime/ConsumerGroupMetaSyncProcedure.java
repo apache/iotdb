@@ -22,9 +22,11 @@ package org.apache.iotdb.confignode.procedure.impl.subscription.consumer.runtime
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerGroupMeta;
+import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.confignode.consensus.request.write.subscription.consumer.runtime.ConsumerGroupHandleMetaChangePlan;
 import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
 import org.apache.iotdb.confignode.i18n.ProcedureMessages;
+import org.apache.iotdb.confignode.manager.subscription.SubscriptionCoordinator;
 import org.apache.iotdb.confignode.persistence.subscription.SubscriptionInfo;
 import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
 import org.apache.iotdb.confignode.procedure.impl.subscription.AbstractOperateSubscriptionProcedure;
@@ -42,8 +44,11 @@ import org.slf4j.LoggerFactory;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -60,8 +65,29 @@ public class ConsumerGroupMetaSyncProcedure extends AbstractOperateSubscriptionP
   // No need to serialize this field
   private static final AtomicLong LAST_EXECUTION_TIME = new AtomicLong(0);
 
+  private transient boolean syncCompleted = false;
+  private transient long versionBeforeSync = -1L;
+  private transient long versionAfterSync = -1L;
+
   public ConsumerGroupMetaSyncProcedure() {
     super();
+  }
+
+  public boolean isSyncCompleted() {
+    return syncCompleted;
+  }
+
+  public long getVersionBeforeSync() {
+    return versionBeforeSync;
+  }
+
+  public long getVersionAfterSync() {
+    return versionAfterSync;
+  }
+
+  @TestOnly
+  public static void setLastExecutionTimeForTest(final long lastExecutionTime) {
+    LAST_EXECUTION_TIME.set(lastExecutionTime);
   }
 
   @Override
@@ -99,6 +125,9 @@ public class ConsumerGroupMetaSyncProcedure extends AbstractOperateSubscriptionP
   public boolean executeFromValidate(ConfigNodeProcedureEnv env) {
     LOGGER.info(ProcedureMessages.CONSUMERGROUPMETASYNCPROCEDURE_EXECUTEFROMVALIDATE);
 
+    if (versionBeforeSync < 0) {
+      versionBeforeSync = subscriptionInfo.get().getLatestVersion();
+    }
     LAST_EXECUTION_TIME.set(System.currentTimeMillis());
     return true;
   }
@@ -132,19 +161,41 @@ public class ConsumerGroupMetaSyncProcedure extends AbstractOperateSubscriptionP
       throws SubscriptionException, IOException {
     LOGGER.info(ProcedureMessages.CONSUMERGROUPMETASYNCPROCEDURE_EXECUTEFROMOPERATEONDATANODES);
 
-    Map<Integer, TPushConsumerGroupMetaResp> respMap =
-        filterOfflineDataNodeTransportFailures(
-            env,
-            pushConsumerGroupMetaToDataNodesBestEffort(env),
-            TSStatusCode.CONSUMER_PUSH_META_ERROR.getStatusCode(),
-            TPushConsumerGroupMetaResp::getStatus,
-            response ->
-                response.isSetExceptionMessages() && !response.getExceptionMessages().isEmpty());
+    final Map<Integer, TPushConsumerGroupMetaResp> rawRespMap =
+        pushConsumerGroupMetaToDataNodesBestEffort(env);
+    final SubscriptionCoordinator coordinator = getSubscriptionCoordinatorOrNull(env);
+    final Set<Integer> offlineFilteredDataNodeIds = new HashSet<>();
+    final Map<Integer, TPushConsumerGroupMetaResp> respMap = new HashMap<>(rawRespMap);
+    respMap
+        .entrySet()
+        .removeIf(
+            entry -> {
+              final boolean filtered =
+                  isOfflineDataNodeTransportFailure(
+                      env,
+                      entry.getKey(),
+                      entry.getValue().getStatus(),
+                      TSStatusCode.CONSUMER_PUSH_META_ERROR.getStatusCode(),
+                      entry.getValue().isSetExceptionMessages()
+                          && !entry.getValue().getExceptionMessages().isEmpty());
+              if (filtered) {
+                offlineFilteredDataNodeIds.add(entry.getKey());
+                if (coordinator != null) {
+                  coordinator.recordMissedMetadataPush(entry.getKey());
+                }
+              }
+              return filtered;
+            });
     if (pushConsumerGroupMetaHasException(respMap)) {
       throw new SubscriptionException(
           String.format(
               ProcedureMessages.FAILED_TO_PUSH_CONSUMER_GROUP_META_TO_DATANODES_DETAILS, respMap));
     }
+    if (coordinator != null) {
+      coordinator.recordFullConsumerGroupMetaPushResult(rawRespMap, offlineFilteredDataNodeIds);
+    }
+    versionAfterSync = subscriptionInfo.get().getLatestVersion();
+    syncCompleted = true;
   }
 
   @Override

@@ -27,6 +27,8 @@ import org.apache.iotdb.confignode.manager.ConfigManager;
 import org.apache.iotdb.confignode.manager.load.cache.node.NodeStatistics;
 import org.apache.iotdb.confignode.manager.load.subscriber.ConsensusGroupStatisticsChangeEvent;
 import org.apache.iotdb.confignode.manager.load.subscriber.NodeStatisticsChangeEvent;
+import org.apache.iotdb.confignode.manager.subscription.SubscriptionCoordinator;
+import org.apache.iotdb.confignode.manager.subscription.SubscriptionManager;
 
 import org.apache.tsfile.utils.Pair;
 
@@ -73,6 +75,8 @@ public class SubscriptionRuntimeCoordinator {
   }
 
   public synchronized void handleNodeStatisticsChange(final NodeStatisticsChangeEvent event) {
+    notifyCoordinatorOfReconnectedOrRemovedNodes(event);
+
     if (!hasAnyConsensusBasedTopic()) {
       return;
     }
@@ -92,6 +96,28 @@ public class SubscriptionRuntimeCoordinator {
 
     seedRuntimeLeaderPairsFromCurrentLeaders();
     submitRuntimeRefresh(new HashMap<>(regionGroupToRuntimeLeaderPairMap));
+  }
+
+  private void notifyCoordinatorOfReconnectedOrRemovedNodes(final NodeStatisticsChangeEvent event) {
+    final SubscriptionManager subscriptionManager = configManager.getSubscriptionManager();
+    if (subscriptionManager == null || subscriptionManager.getSubscriptionCoordinator() == null) {
+      return;
+    }
+    final SubscriptionCoordinator coordinator = subscriptionManager.getSubscriptionCoordinator();
+    event
+        .getDifferentNodeStatisticsMap()
+        .forEach(
+            (nodeId, pair) -> {
+              if (pair.getRight() == null) {
+                coordinator.clearPendingMetaSyncForNode(nodeId);
+                return;
+              }
+              final NodeStatus oldStatus = getNodeStatus(pair.getLeft());
+              final NodeStatus newStatus = getNodeStatus(pair.getRight());
+              if (oldStatus != newStatus && oldStatus.mayBeOffline() && !newStatus.isOffline()) {
+                coordinator.onDataNodeReconnected(nodeId);
+              }
+            });
   }
 
   public boolean hasAnyConsensusBasedTopic() {
