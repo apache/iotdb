@@ -1900,8 +1900,33 @@ public class ConfigManager implements IManager {
         : status;
   }
 
+  static TSStatus validatePivotConfiguration(Map<String, String> configs) {
+    // Reject malformed and overflowing limits before modifying the file or broadcasting.
+    for (String key : ConfigurationFileUtils.PIVOT_LIMIT_KEYS) {
+      String value = configs.get(key);
+      if (value == null) {
+        continue;
+      }
+      try {
+        ConfigurationFileUtils.parsePivotLimit(key, value);
+      } catch (NumberFormatException e) {
+        return RpcUtils.getStatus(
+            TSStatusCode.EXECUTE_STATEMENT_ERROR,
+            String.format(
+                ManagerMessages.MESSAGE_INVALID_PIVOT_CONFIGURATION_VALUE_FOR_ARG_ARG_AB194F23,
+                key,
+                value));
+      }
+    }
+    return null;
+  }
+
   @Override
   public TSStatus setConfiguration(TSetConfigurationReq req) {
+    TSStatus invalidPivotConfig = validatePivotConfiguration(req.getConfigs());
+    if (invalidPivotConfig != null) {
+      return invalidPivotConfig;
+    }
     for (String key : WAL_THROTTLE_THRESHOLD_KEYS) {
       String value = req.getConfigs().get(key);
       if (value == null) {
