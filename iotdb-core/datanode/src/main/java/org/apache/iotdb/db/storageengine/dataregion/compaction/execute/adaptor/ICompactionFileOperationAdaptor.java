@@ -39,7 +39,7 @@ public interface ICompactionFileOperationAdaptor {
 
   boolean resourceFileExists(TsFileResource resource);
 
-  boolean isTsFileComplete(TsFileResource resource);
+  boolean isTsFileComplete(TsFileResource resource) throws IOException;
 
   Map<TsFileResource, File> prepareLocalSourceFilesForReader(
       Collection<TsFileResource> sourceFiles, File targetDirectory) throws IOException;

@@ -32,7 +32,6 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.log
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.log.TsFileIdentifier;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
-import org.apache.iotdb.db.storageengine.dataregion.tsfile.generator.TsFileNameGenerator;
 
 import java.io.File;
 import java.io.IOException;
@@ -107,10 +106,8 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
         filesView.sourceFilesInCompactionPerformer.isEmpty()
             ? Collections.emptyList()
             : Collections.singletonList(
-                TsFileNameGenerator.getSettleCompactionTargetFileResources(
-                    filesView.sourceFilesInCompactionPerformer,
-                    filesView.sequence,
-                    filesView.getTargetFileSuffix(getCompactionTaskType()))),
+                taskAdaptor.createSettleCompactionTargetTsFileResource(
+                    filesView.sourceFilesInCompactionPerformer)),
         Collections.emptyList(),
         getCompactionTaskType());
   }

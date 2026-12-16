@@ -273,13 +273,11 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
                   renamedTargetFilesForReplacement.size(),
                   Math.min(
                       renamedTargetFilesForReplacement.size() + requiredPositionNum,
-                      filesView.sortedAllSourceFilesInTask.size())),
-              getCompactionTaskType());
+                      filesView.sortedAllSourceFilesInTask.size())));
     } else {
       targetFilesInPerformerForReplacement =
           taskAdaptor.createInnerCompactionTargetTsFileResources(
-              availablePositionForTargetFiles.subList(0, requiredPositionNum),
-              getCompactionTaskType());
+              availablePositionForTargetFiles.subList(0, requiredPositionNum));
     }
     filesView.setTargetFilesForCompaction(
         targetFilesInPerformerForReplacement,

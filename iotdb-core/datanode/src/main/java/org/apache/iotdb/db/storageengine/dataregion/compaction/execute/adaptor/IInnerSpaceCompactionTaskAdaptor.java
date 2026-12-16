@@ -20,7 +20,6 @@
 package org.apache.iotdb.db.storageengine.dataregion.compaction.execute.adaptor;
 
 import org.apache.iotdb.commons.exception.DiskSpaceInsufficientException;
-import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.log.CompactionLogAnalyzer;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 
@@ -45,15 +44,28 @@ public interface IInnerSpaceCompactionTaskAdaptor extends IInnerCompactionTaskLo
    *
    * @param orderedTargetPositionSources ordered source resources that determine target count and
    *     naming
-   * @param taskType current compaction task type used to derive the target suffix and related rules
    * @return newly created target TsFileResources in the same order as {@code
    *     orderedTargetPositionSources}
    * @throws IOException if a target path cannot be prepared
    * @throws DiskSpaceInsufficientException if a suitable target directory cannot be allocated
    */
   List<TsFileResource> createInnerCompactionTargetTsFileResources(
-      List<TsFileResource> orderedTargetPositionSources, CompactionTaskType taskType)
+      List<TsFileResource> orderedTargetPositionSources)
       throws IOException, DiskSpaceInsufficientException;
+
+  /**
+   * Creates the final target TsFileResource for a settle compaction task.
+   *
+   * <p>The supplied source resources determine the target time/version and file name. The concrete
+   * adaptor determines where the settle target is allocated and what storage-specific metadata it
+   * carries.
+   *
+   * @param partiallyDirtyFiles sources that are compacted into the settle target
+   * @return newly created settle target TsFileResource
+   * @throws IOException if a target path cannot be prepared
+   */
+  TsFileResource createSettleCompactionTargetTsFileResource(
+      List<TsFileResource> partiallyDirtyFiles) throws IOException;
 
   /** Publishes performer output to its final target location. */
   void publishTargets() throws IOException;

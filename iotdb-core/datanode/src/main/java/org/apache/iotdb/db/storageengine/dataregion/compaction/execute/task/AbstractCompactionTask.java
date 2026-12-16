@@ -139,6 +139,11 @@ public abstract class AbstractCompactionTask implements ICompactionRecoverTask {
     public String getDataRegionSysDir() {
       return tsFileManager.getDataRegionSysDir();
     }
+
+    /** Returns the compaction task type of the owning task. */
+    public CompactionTaskType getCompactionTaskType() {
+      return task.getCompactionTaskType();
+    }
   }
 
   protected AbstractCompactionTask(

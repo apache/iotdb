@@ -28,6 +28,8 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.AbstractCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InsertionCrossSpaceCompactionTask;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.RepairUnsortedFileCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.SettleCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.comparator.DefaultCompactionTaskComparatorImpl;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.constant.CompactionPriority;
@@ -370,6 +372,35 @@ public class CompactionTaskComparatorTest {
     SettleCompactionTask task = (SettleCompactionTask) compactionTaskQueue.take();
     Assert.assertEquals(targetFileName, task.getPartiallyDirtyFiles().get(0).getTsFile().getName());
     fakedTsFileResource.removeModFile();
+  }
+
+  @Test
+  public void testCompareByTimePartitionAcrossDatabases() throws InterruptedException {
+    TsFileManager otherDatabaseManager = new TsFileManager("otherSg", "0", "/");
+    List<TsFileResource> resources =
+        Collections.singletonList(new FakedTsFileResource(new File("0-0-0-0.tsfile"), 10));
+    FixedPriorityBlockingQueue<AbstractCompactionTask> candidateCompactionTaskQueue =
+        new FixedPriorityBlockingQueue<>(
+            IoTDBDescriptor.getInstance().getConfig().getCandidateCompactionTaskQueueSize(),
+            new DefaultCompactionTaskComparatorImpl());
+    candidateCompactionTaskQueue.put(
+        new FakedInnerSpaceCompactionTask("fakeSg", 5, tsFileManager, true, resources, 0));
+    candidateCompactionTaskQueue.put(
+        new FakedInnerSpaceCompactionTask("otherSg", 10, otherDatabaseManager, true, resources, 1));
+
+    Assert.assertEquals(10, candidateCompactionTaskQueue.take().getTimePartition());
+    Assert.assertEquals(5, candidateCompactionTaskQueue.take().getTimePartition());
+  }
+
+  @Test
+  public void testComparatorReflexiveForSingleTypeTasks() {
+    DefaultCompactionTaskComparatorImpl comparator = new DefaultCompactionTaskComparatorImpl();
+    RepairUnsortedFileCompactionTask repairTask =
+        Mockito.mock(RepairUnsortedFileCompactionTask.class);
+    Assert.assertEquals(0, comparator.compare(repairTask, repairTask));
+    InsertionCrossSpaceCompactionTask insertionTask =
+        Mockito.mock(InsertionCrossSpaceCompactionTask.class);
+    Assert.assertEquals(0, comparator.compare(insertionTask, insertionTask));
   }
 
   @Test

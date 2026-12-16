@@ -25,7 +25,6 @@ import org.apache.tsfile.utils.TsFileUtils;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Map;
@@ -43,12 +42,8 @@ public class LocalCompactionFileOperationAdaptor implements ICompactionFileOpera
   }
 
   @Override
-  public boolean isTsFileComplete(TsFileResource resource) {
-    try {
-      return resource.tsFileExists() && TsFileUtils.isTsFileComplete(resource.getTsFile());
-    } catch (IOException e) {
-      throw new UncheckedIOException(e);
-    }
+  public boolean isTsFileComplete(TsFileResource resource) throws IOException {
+    return resource.tsFileExists() && TsFileUtils.isTsFileComplete(resource.getTsFile());
   }
 
   @Override

@@ -89,13 +89,23 @@ public class LocalInnerSpaceCompactionTaskAdaptor implements IInnerSpaceCompacti
 
   @Override
   public List<TsFileResource> createInnerCompactionTargetTsFileResources(
-      List<TsFileResource> orderedTargetPositionSources, CompactionTaskType taskType)
+      List<TsFileResource> orderedTargetPositionSources)
       throws IOException, DiskSpaceInsufficientException {
+    CompactionTaskType taskType = taskContext.getCompactionTaskType();
     return TsFileNameGenerator.createLocalInnerCompactionTargetTsFileResources(
         orderedTargetPositionSources,
         filesView.sourceFilesInCompactionPerformer,
         filesView.sequence,
         filesView.getTargetFileSuffix(taskType));
+  }
+
+  @Override
+  public TsFileResource createSettleCompactionTargetTsFileResource(
+      List<TsFileResource> partiallyDirtyFiles) throws IOException {
+    return TsFileNameGenerator.getSettleCompactionTargetFileResources(
+        partiallyDirtyFiles,
+        filesView.sequence,
+        filesView.getTargetFileSuffix(taskContext.getCompactionTaskType()));
   }
 
   @Override
