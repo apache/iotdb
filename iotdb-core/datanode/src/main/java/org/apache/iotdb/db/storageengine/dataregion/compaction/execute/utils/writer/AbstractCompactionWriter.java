@@ -162,7 +162,7 @@ public abstract class AbstractCompactionWriter implements AutoCloseable {
   protected void switchChunkWriterEncryptionParameter(
       EncryptParameter encryptParameter, int subTaskId) {
     Function<EncryptParameter, IChunkWriter> chunkWriterFactory = chunkWriterFactories[subTaskId];
-    if (chunkWriterFactory == null) {
+    if (chunkWriterFactory == null || isUnencrypted(encryptParameter)) {
       return;
     }
     IChunkWriter chunkWriter = chunkWriterFactory.apply(encryptParameter);
@@ -172,6 +172,17 @@ public abstract class AbstractCompactionWriter implements AutoCloseable {
 
   protected void clearChunkWriterFactory(int subTaskId) {
     chunkWriterFactories[subTaskId] = null;
+  }
+
+  private static boolean isUnencrypted(EncryptParameter encryptParameter) {
+    if (encryptParameter == null) {
+      return true;
+    }
+    if (encryptParameter.isTdePageAead()) {
+      return false;
+    }
+    String type = encryptParameter.getType();
+    return "UNENCRYPTED".equals(type) || "org.apache.tsfile.encrypt.UNENCRYPTED".equals(type);
   }
 
   private boolean containsVariableLengthType(IChunkWriter chunkWriter) {
