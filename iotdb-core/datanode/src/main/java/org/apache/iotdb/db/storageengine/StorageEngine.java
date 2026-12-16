@@ -194,6 +194,18 @@ public class StorageEngine implements IService {
     return isReadyForReadAndWrite.get();
   }
 
+  public boolean enforceActiveLoadFailureDirectoryMaxSize(
+      final File failDirectory, final File newestGroup) {
+    return loadTsFileManager.enforceActiveLoadFailureDirectoryMaxSize(failDirectory, newestGroup);
+  }
+
+  public boolean publishActiveLoadFailureDirectoryGroup(
+      final File stagingDirectory, final File failDirectory, final File targetDirectory)
+      throws IOException {
+    return loadTsFileManager.publishActiveLoadFailureDirectoryGroup(
+        stagingDirectory, failDirectory, targetDirectory);
+  }
+
   @SuppressWarnings("BooleanMethodIsAlwaysInverted")
   public boolean isReadyForNonReadWriteFunctions() {
     return isReadyForNonReadWriteFunctions.get();
