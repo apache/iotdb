@@ -4514,8 +4514,7 @@ public class DataRegion implements IDataRegionForQuery {
     }
     CompactionScheduleContext context =
         CompactionComponentFactory.getInstance()
-            .createScheduleContext(
-                EncryptDBUtils.getFirstEncryptParamFromDatabase(databaseName));
+            .createScheduleContext(EncryptDBUtils.getFirstEncryptParamFromDatabase(databaseName));
     try {
       List<Long> timePartitions = new ArrayList<>(tsFileManager.getTimePartitions());
       // Sort the time partition from largest to smallest
@@ -4573,8 +4572,7 @@ public class DataRegion implements IDataRegionForQuery {
           dataRegionIdString);
       CompactionScheduleContext context =
           CompactionComponentFactory.getInstance()
-              .createScheduleContext(
-                  EncryptDBUtils.getFirstEncryptParamFromDatabase(databaseName));
+              .createScheduleContext(EncryptDBUtils.getFirstEncryptParamFromDatabase(databaseName));
       List<Long> timePartitions = new ArrayList<>(tsFileManager.getTimePartitions());
       // Sort the time partition from smallest to largest
       Collections.sort(timePartitions);

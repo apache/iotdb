@@ -136,8 +136,7 @@ public class CompactionScheduler {
         timePartition,
         CompactionComponentFactory.getInstance()
             .createScheduleContext(
-                EncryptDBUtils.getFirstEncryptParamFromDatabase(
-                    tsFileManager.getDatabaseName())));
+                EncryptDBUtils.getFirstEncryptParamFromDatabase(tsFileManager.getDatabaseName())));
   }
 
   public static int tryToSubmitInnerSpaceCompactionTask(

@@ -146,11 +146,7 @@ public class CompactionRecoverManager {
         case INNER_UNSEQ:
         case REPAIR:
           new InnerSpaceCompactionTask(
-                  logicalDatabaseName,
-                  dataRegionId,
-                  timePartition,
-                  tsFileManager,
-                  compactionLog)
+                  logicalDatabaseName, dataRegionId, timePartition, tsFileManager, compactionLog)
               .recover();
           break;
         case CROSS:
@@ -165,11 +161,7 @@ public class CompactionRecoverManager {
           break;
         case SETTLE:
           new SettleCompactionTask(
-                  logicalDatabaseName,
-                  dataRegionId,
-                  timePartition,
-                  tsFileManager,
-                  compactionLog)
+                  logicalDatabaseName, dataRegionId, timePartition, tsFileManager, compactionLog)
               .recover();
           break;
         default:
