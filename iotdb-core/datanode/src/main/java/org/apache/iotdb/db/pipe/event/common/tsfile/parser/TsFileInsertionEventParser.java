@@ -40,8 +40,6 @@ import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 
 import org.apache.tsfile.read.TsFileSequenceReader;
-import org.apache.tsfile.read.expression.impl.GlobalTimeExpression;
-import org.apache.tsfile.read.filter.factory.TimeFilterApi;
 import org.apache.tsfile.write.record.Tablet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -60,7 +58,6 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
 
   protected final TreePattern treePattern; // used to filter data
   protected final TablePattern tablePattern; // used to filter data
-  protected final GlobalTimeExpression timeFilterExpression; // used to filter data
   protected final long startTime; // used to filter data
   protected final long endTime; // used to filter data
 
@@ -85,9 +82,6 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
   protected int parseMaxSubsetTablets = 0;
 
   protected final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForTablet;
-
-  /** The bytes of the TsFile, recorded as the IO throughput of the parse when it ends. */
-  protected final long tsFileBytes;
 
   /**
    * The memory that the parser reserves up front for the chunks of a chunk group, configured per
@@ -156,10 +150,6 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
 
     this.treePattern = treePattern;
     this.tablePattern = tablePattern;
-    timeFilterExpression =
-        (startTime == Long.MIN_VALUE && endTime == Long.MAX_VALUE)
-            ? null
-            : new GlobalTimeExpression(TimeFilterApi.between(startTime, endTime));
     this.startTime = startTime;
     this.endTime = endTime;
 
@@ -171,7 +161,6 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
 
     this.allocatedMemoryBlockForTablet =
         allocateTabletMemory(TsFileInsertionEventParser.class.getSimpleName() + "#tablet", 0);
-    this.tsFileBytes = tsFile.length();
 
     LOGGER.debug(
         DataNodePipeMessages.TSFILE_HAS_INITIALIZED_PIPENAME_CREATION_TIME_PATTERN,

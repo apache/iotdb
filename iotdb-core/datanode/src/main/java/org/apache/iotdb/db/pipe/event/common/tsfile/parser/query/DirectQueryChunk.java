@@ -41,6 +41,7 @@ record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
   private static final int MAX_HEADER_PROBES = 64;
   private static final int PROBE_BYTES = 128;
   private static final int MIN_PAGE_BYTES = 128 * 1024;
+  private static final double MAX_PROBE_SELECTIVITY = 0.65;
 
   // Sorted page times make the overlap a contiguous range. Value chunks use the time
   // chunk's page ordinals (including empty pages), never their own sparse statistics.
@@ -62,9 +63,17 @@ record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
       // still uses the original page index.
       return null;
     }
+    if (time == null && !isSelectiveEnough(metadata, start, end)) {
+      return null;
+    }
     long base = metadata.getOffsetOfChunkHeader() + header.getSerializedSize();
     int first = -1, last = -1, from = 0, to = 0, ordinal = 0;
+    boolean valueRangeComplete = time == null;
     for (int pos = 0; pos < size; ordinal++) {
+      if (time != null && ordinal > time.last) {
+        valueRangeComplete = true;
+        break;
+      }
       // Bounded probe; fall back for longer variable-size statistics or tiny pages.
       if (ordinal >= (time == null ? MAX_HEADER_PROBES : time.count)
           || (ordinal == 1
@@ -85,6 +94,9 @@ record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
       if (next <= pos || next > size || page.getCompressedSize() < 0) return null;
       if (time == null && (page.getStatistics() == null || page.getStartTime() > page.getEndTime()))
         return null;
+      if (time == null && page.getStartTime() > end) {
+        break;
+      }
       if (time == null
           ? page.getStartTime() <= end && page.getEndTime() >= start
           : ordinal >= time.first && ordinal <= time.last) {
@@ -96,9 +108,29 @@ record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
         to = (int) next;
       }
       pos = (int) next;
+      if (time != null && ordinal == time.last) {
+        valueRangeComplete = true;
+        break;
+      }
     }
-    if (first < 0 || to - from == size || (time != null && time.count != ordinal)) return null;
+    if (first < 0 || to - from == size || (time != null && !valueRangeComplete)) return null;
     return new Window(first, last, ordinal, from, to - from);
+  }
+
+  private static boolean isSelectiveEnough(
+      final ChunkMetadata metadata, final long startTime, final long endTime) {
+    final long chunkStart = metadata.getStartTime();
+    final long chunkEnd = metadata.getEndTime();
+    if (chunkEnd <= chunkStart) {
+      return false;
+    }
+    final long clippedStart = Math.max(chunkStart, startTime);
+    final long clippedEnd = Math.min(chunkEnd, endTime);
+    if (clippedStart > clippedEnd) {
+      return false;
+    }
+    return ((double) clippedEnd - clippedStart) / ((double) chunkEnd - chunkStart)
+        <= MAX_PROBE_SELECTIVITY;
   }
 
   static Window[] windows(

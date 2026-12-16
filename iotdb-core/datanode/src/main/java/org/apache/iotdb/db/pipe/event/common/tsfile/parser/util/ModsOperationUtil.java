@@ -218,6 +218,34 @@ public class ModsOperationUtil {
   }
 
   /**
+   * Whether any modification overlaps the given series. Runs on the in-memory pattern map and does
+   * not read chunk metadata from the TsFile.
+   */
+  public static boolean hasOverlappingMods(
+      final IDeviceID deviceID,
+      final String measurementID,
+      final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
+      final boolean isTableModel) {
+    if (modifications == null || modifications.isEmpty()) {
+      return false;
+    }
+    final List<ModEntry> mods =
+        getOverlappedMods(deviceID, measurementID, modifications, isTableModel);
+    if (mods == null || mods.isEmpty()) {
+      return false;
+    }
+    if (!isTableModel) {
+      return true;
+    }
+    for (final ModEntry mod : mods) {
+      if (mod.affects(deviceID) && mod.affects(measurementID)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Whether a modification deletes every measurement over the whole range, so the chunk can be
    * skipped.
    */
@@ -227,7 +255,7 @@ public class ModsOperationUtil {
       final long endTime,
       final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
       final boolean isTableModel) {
-    if (modifications == null || modifications.isEmpty()) {
+    if (modifications == null || modifications.isEmpty() || startTime > endTime) {
       return false;
     }
     final List<ModEntry> mods =
@@ -235,12 +263,13 @@ public class ModsOperationUtil {
     if (mods == null || mods.isEmpty()) {
       return false;
     }
+    final List<ModEntry> relevant = new ArrayList<>(mods.size());
     for (final ModEntry mod : mods) {
-      if (mod.getTimeRange().contains(startTime, endTime) && mod.affectsAll(deviceID)) {
-        return true;
+      if (mod.affectsAll(deviceID)) {
+        relevant.add(mod);
       }
     }
-    return false;
+    return coversRange(relevant, startTime, endTime);
   }
 
   /**

@@ -1085,8 +1085,11 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
       return true;
     }
 
-    // Skip the chunk if it is fully deleted by mods
-    if (!currentModifications.isEmpty()) {
+    // Skip the chunk if it is fully deleted by mods. First check the in-memory pattern map so
+    // unrelated series do not trigger a chunk-metadata read from the file tail.
+    if (!currentModifications.isEmpty()
+        && ModsOperationUtil.hasOverlappingMods(
+            currentDevice, chunkHeader.getMeasurementID(), currentModifications, false)) {
       final Statistics statistics =
           isAlignedValueChunk
               ? findAlignedChunkStatistics(

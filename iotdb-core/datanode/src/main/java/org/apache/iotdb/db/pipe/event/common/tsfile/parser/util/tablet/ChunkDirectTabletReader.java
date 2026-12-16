@@ -314,6 +314,11 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
       return;
     }
 
+    if (collectBitmapDrops(droppedRows)) {
+      droppedRows.union(timeDeletionRuns);
+      return;
+    }
+
     boolean intersectionReady = false;
     for (int field = 0; field < fieldCount; ++field) {
       if (!collectColumnAbsentRuns(field)) {
@@ -338,6 +343,49 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
       droppedRows.copyFrom(absentIntersection);
       droppedRows.union(timeDeletionRuns);
     }
+  }
+
+  // A row survives if any selected field is present. Combine eight rows at a time instead of
+  // materializing and intersecting each column's absent runs. Fall back for partial columns and
+  // per-field deletions, which require a different validity mask for each column.
+  private boolean collectBitmapDrops(final RowRuns droppedRows) {
+    for (int field = 0; field < fieldCount; ++field) {
+      final ValuePageState state = pageStates[field];
+      if (state.empty) {
+        continue;
+      }
+      if (state.valueCount < endRow || !valueDeletionRuns[field].isEmpty()) {
+        return false;
+      }
+      if (!state.hasNulls) {
+        return true;
+      }
+    }
+    for (int index = cursor >>> 3; index <= (endRow - 1) >>> 3; ++index) {
+      int present = 0;
+      for (int field = 0; field < fieldCount && present != 0xFF; ++field) {
+        final ValuePageState state = pageStates[field];
+        if (!state.empty) {
+          present |= state.nullBitmap[index] & 0xFF;
+        }
+      }
+      if (present == 0xFF) {
+        continue;
+      }
+      final int first = index << 3;
+      final int from = Math.max(first, cursor);
+      final int to = first + Math.min(8, endRow - first);
+      if (present == 0) {
+        droppedRows.addCoalesced(from, to);
+      } else {
+        for (int row = from; row < to; ++row) {
+          if ((present & (0x80 >>> (row & 7))) == 0) {
+            droppedRows.addCoalesced(row, row + 1);
+          }
+        }
+      }
+    }
+    return true;
   }
 
   private boolean collectColumnAbsentRuns(final int field) {

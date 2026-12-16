@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet;
 
 import org.apache.tsfile.encoding.decoder.Decoder;
+import org.apache.tsfile.encoding.decoder.PlainDecoder;
 import org.apache.tsfile.write.record.Tablet;
 
 import java.io.IOException;
@@ -115,6 +116,15 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
         Math.min(Math.max(0, expectedCount), MAX_INITIAL_TIME_ARRAY_CAPACITY);
     if (initialCapacity > times.length) {
       times = new long[initialCapacity];
+    }
+    if (timeDecoder.getClass() == PlainDecoder.class
+        && expectedCount > 0
+        && expectedCount <= times.length
+        && timePageData.remaining() == (long) expectedCount * Long.BYTES) {
+      timePageData.asLongBuffer().get(times, 0, expectedCount);
+      timePageData.position(timePageData.limit());
+      pageRowCount = expectedCount;
+      return;
     }
     int count = 0;
     while (timeDecoder.hasNext(timePageData)) {

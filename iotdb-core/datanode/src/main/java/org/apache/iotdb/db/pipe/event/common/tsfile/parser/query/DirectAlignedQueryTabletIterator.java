@@ -325,7 +325,8 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
       }
 
       Chunk timeChunk = null;
-      final List<Chunk> valueChunks = new ArrayList<>(measurements.size());
+      final List<Chunk> valueChunks =
+          new ArrayList<>(Collections.nCopies(measurements.size(), null));
       try {
         long estimatedBytes = 0;
         for (final DirectQueryChunk chunk : pendingChunks) {
@@ -337,10 +338,19 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
         final DirectQueryChunk.Window[] windows =
             DirectQueryChunk.windows(reader, pendingChunks, startTime, endTime);
         timeChunk = pendingChunks[0].readBody(reader, windows == null ? null : windows[0]);
+        final List<Integer> valueOrder = new ArrayList<>(measurements.size());
         for (int i = 1; i < pendingChunks.length; ++i) {
-          final DirectQueryChunk value = pendingChunks[i];
-          valueChunks.add(
-              value == null ? null : value.readBody(reader, windows == null ? null : windows[i]));
+          if (pendingChunks[i] != null) {
+            valueOrder.add(i);
+          }
+        }
+        valueOrder.sort(
+            Comparator.comparingLong(
+                index -> pendingChunks[index].metadata().getOffsetOfChunkHeader()));
+        for (final int index : valueOrder) {
+          valueChunks.set(
+              index - 1,
+              pendingChunks[index].readBody(reader, windows == null ? null : windows[index]));
         }
         final boolean hasMods = modifications != null && !modifications.isEmpty();
         final List<ModsOperationUtil.ModsInfo> fieldModsInfos =
