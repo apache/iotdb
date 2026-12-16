@@ -56,6 +56,8 @@ import java.util.stream.StreamSupport;
 public abstract class PipePluginAgent {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(PipePluginAgent.class);
+  private static final String REDUCED_MODE_SNAPSHOT_KEY =
+      PipeParameters.KeyReducer.reduce(PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY);
 
   protected final PipePluginMetaKeeper pipePluginMetaKeeper;
   private final PipeSourceConstructor pipeExtractorConstructor;
@@ -262,8 +264,7 @@ public abstract class PipePluginAgent {
     }
     final boolean builtinPlugin = isBuiltinPlugin(pluginName, pluginClass);
     final Map<String, String> normalizedAttributes = new HashMap<>();
-    // ALTER PIPE compares reduced keys, but plugin lookups still use the full attribute name.
-    final Map<String, String> rawKeysByReducedKey = new HashMap<>();
+    final Map<String, String> rawKeysByAlias = new HashMap<>();
     for (final Map.Entry<String, String> entry : parameters.getAttribute().entrySet()) {
       final String key = entry.getKey();
       final String value = entry.getValue();
@@ -274,7 +275,16 @@ public abstract class PipePluginAgent {
 
       final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
       final String reducedKey = PipeParameters.KeyReducer.reduce(normalizedKey);
-      final String previousKey = rawKeysByReducedKey.get(reducedKey);
+      // The source split resolves mode.snapshot aliases in priority order. Other stages'
+      // scoped keys are independent of source aliases, including during recovery.
+      final boolean keepSourceKey =
+          pluginClass == PipeExtractor.class
+              && ((rejectDuplicateKeys && REDUCED_MODE_SNAPSHOT_KEY.equals(reducedKey))
+                  || normalizedKey.startsWith("connector.")
+                  || normalizedKey.startsWith("sink.")
+                  || normalizedKey.startsWith("processor."));
+      final String alias = keepSourceKey ? normalizedKey : reducedKey;
+      final String previousKey = rawKeysByAlias.get(alias);
       if (previousKey != null) {
         if (rejectDuplicateKeys) {
           throw new PipeException(
@@ -295,7 +305,7 @@ public abstract class PipePluginAgent {
         normalizedAttributes.remove(previousNormalizedKey);
       }
 
-      rawKeysByReducedKey.put(reducedKey, key);
+      rawKeysByAlias.put(alias, key);
       normalizedAttributes.put(
           normalizedKey,
           value == null || !builtinPlugin || PARAMETER_VALUE_PRESERVATION_KEYS.contains(reducedKey)

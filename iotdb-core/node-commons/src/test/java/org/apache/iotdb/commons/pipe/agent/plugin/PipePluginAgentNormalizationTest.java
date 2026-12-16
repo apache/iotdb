@@ -64,6 +64,26 @@ public class PipePluginAgentNormalizationTest {
   }
 
   @Test
+  public void testSourceSnapshotAliasesStillRejectRepeatedSpelling() {
+    Assert.assertThrows(
+        PipeException.class,
+        () ->
+            PipePluginAgent.normalizeSourceParameters(
+                new PipeParameters(
+                    Map.of("source.mode.snapshot", "true", " SOURCE.Mode.Snapshot ", "false"))));
+  }
+
+  @Test
+  public void testSourceRecoveryKeepsOtherStagesScopedKeys() {
+    final Map<String, String> scoped =
+        Map.of("source.path", "root.A.**", "sink.path", "root.B.**", "processor.path", "root.C.**");
+    Assert.assertEquals(
+        scoped,
+        PipePluginAgent.normalizeSourceParametersForDeserialization(new PipeParameters(scoped))
+            .getAttribute());
+  }
+
+  @Test
   public void testLegacyAliasSelectionIsIndependentOfOrder() {
     final Map<String, String> attributes = new LinkedHashMap<>();
     attributes.put(" Connector.Database ", "IgnoredDB");
