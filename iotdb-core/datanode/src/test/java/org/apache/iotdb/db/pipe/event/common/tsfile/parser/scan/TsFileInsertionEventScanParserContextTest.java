@@ -21,6 +21,7 @@ package org.apache.iotdb.db.pipe.event.common.tsfile.parser.scan;
 
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.PrefixTreePattern;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryManager;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.TabletPageReader;
 import org.apache.iotdb.db.utils.TestFileEncryptionParameterProvider;
@@ -48,6 +49,9 @@ import org.junit.rules.TemporaryFolder;
 import org.mockito.stubbing.Answer;
 
 import java.io.File;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -140,6 +144,63 @@ public class TsFileInsertionEventScanParserContextTest {
       assertEquals(10L, ((long[]) tablet.getValues()[0])[0]);
       assertFalse(tablets.hasNext());
     }
+  }
+
+  @Test
+  public void testPendingAlignedPageMemoryIsRetainedUntilGroupsAreConsumed() throws Exception {
+    final File file = new File(folder.getRoot(), "pending-pages.tsfile");
+    try (EncryptParameter parameter = TestFileEncryptionParameterProvider.newParameter();
+        TsFileIOWriter writer = new TsFileIOWriter(file, parameter)) {
+      writeGroup(writer, DEVICE, Collections.singletonList(SCHEMA));
+      writer.endFile();
+    }
+    try (TsFileInsertionEventScanParser parser =
+        scan(file, "root", Long.MIN_VALUE, Long.MAX_VALUE)) {
+      final TsFileInsertionEventParserMemoryBlock pageBlock =
+          (TsFileInsertionEventParserMemoryBlock)
+              getField(parser, "allocatedMemoryBlockForBatchData");
+      pageBlock.forceResize(500L);
+
+      final List<Object> pending = (List<Object>) getField(parser, "pendingAlignedChunkGroups");
+      final Constructor<?> constructor =
+          Class.forName(
+                  TsFileInsertionEventScanParser.class.getName() + "$PendingAlignedChunkGroup")
+              .getDeclaredConstructor(int.class, long.class, long.class);
+      constructor.setAccessible(true);
+      pending.add(constructor.newInstance(0, 100L, 300L));
+      setField(parser, "pendingAlignedPageBytes", 300L);
+
+      invoke(parser, "resizePageDataMemoryIfNeeded", new Class<?>[] {long.class}, 50L);
+      assertEquals(500L, pageBlock.getMemoryUsageInBytes());
+
+      invoke(parser, "releaseReader", new Class<?>[0]);
+      assertEquals(300L, pageBlock.getMemoryUsageInBytes());
+    }
+  }
+
+  private static Object getField(final Object target, final String name) throws Exception {
+    final Field field = TsFileInsertionEventScanParser.class.getDeclaredField(name);
+    field.setAccessible(true);
+    return field.get(target);
+  }
+
+  private static void setField(final Object target, final String name, final Object value)
+      throws Exception {
+    final Field field = TsFileInsertionEventScanParser.class.getDeclaredField(name);
+    field.setAccessible(true);
+    field.set(target, value);
+  }
+
+  private static void invoke(
+      final Object target,
+      final String name,
+      final Class<?>[] parameterTypes,
+      final Object... arguments)
+      throws Exception {
+    final Method method =
+        TsFileInsertionEventScanParser.class.getDeclaredMethod(name, parameterTypes);
+    method.setAccessible(true);
+    method.invoke(target, arguments);
   }
 
   private static void writeGroup(

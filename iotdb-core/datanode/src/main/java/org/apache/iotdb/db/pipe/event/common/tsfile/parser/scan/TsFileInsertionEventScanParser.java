@@ -166,6 +166,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private final List<PendingAlignedChunkGroup> pendingAlignedChunkGroups = new ArrayList<>();
   private long pendingAlignedChunkSize;
   private long pendingAlignedValueChunkBytes;
+  private long pendingAlignedPageBytes;
   private CachedAlignedValueChunk cachedAlignedValueChunk;
 
   private int currentSubsetTablets;
@@ -716,11 +717,16 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     return false;
   }
 
-  private void resizePageDataMemoryIfNeeded(final long estimatedMemoryUsageInBytes) {
-    if (allocatedMemoryBlockForBatchData != null
-        && allocatedMemoryBlockForBatchData.getMemoryUsageInBytes()
-            != estimatedMemoryUsageInBytes) {
-      allocatedMemoryBlockForBatchData.forceResize(estimatedMemoryUsageInBytes);
+  private void resizePageDataMemoryIfNeeded(final long pageMemoryBytes) {
+    if (allocatedMemoryBlockForBatchData == null) {
+      return;
+    }
+    final long current = allocatedMemoryBlockForBatchData.getMemoryUsageInBytes();
+    final long required = pendingAlignedPageBytes + pageMemoryBytes;
+    if (current != required && (pendingAlignedPageBytes == 0 || required > current)) {
+      // Pending aligned groups already reserve their page memory. Do not let a single decoded
+      // page shrink the shared block while those reservations are still live.
+      allocatedMemoryBlockForBatchData.forceResize(required);
     }
   }
 
@@ -1094,6 +1100,8 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
               Math.max(0, pendingAlignedChunkSize - pendingAlignedChunkGroup.chunkSize);
           pendingAlignedValueChunkBytes =
               Math.max(0, pendingAlignedValueChunkBytes - pendingAlignedChunkGroup.valueChunkBytes);
+          pendingAlignedPageBytes =
+              Math.max(0, pendingAlignedPageBytes - pendingAlignedChunkGroup.pageBytes);
           continue;
         }
 
@@ -1134,6 +1142,8 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
             Math.max(0, pendingAlignedChunkSize - pendingAlignedChunkGroup.chunkSize);
         pendingAlignedValueChunkBytes =
             Math.max(0, pendingAlignedValueChunkBytes - pendingAlignedChunkGroup.valueChunkBytes);
+        pendingAlignedPageBytes =
+            Math.max(0, pendingAlignedPageBytes - pendingAlignedChunkGroup.pageBytes);
         currentMeasurements.clear();
         currentMeasurements.addAll(pendingAlignedChunkGroup.measurements);
         modsInfos.clear();
@@ -1253,9 +1263,10 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     }
 
     final long pageBytesBeforeCaching =
-        Objects.isNull(pendingAlignedChunkGroup)
-            ? timeChunkList.get(valueChunk.timeChunkIndex).pageBytes()
-            : pendingAlignedChunkGroup.pageBytes;
+        pendingAlignedPageBytes
+            + (Objects.isNull(pendingAlignedChunkGroup)
+                ? timeChunkList.get(valueChunk.timeChunkIndex).pageBytes()
+                : 0L);
     final long pageMemorySizeAfterCaching = pageBytesBeforeCaching + valueChunk.pageBytes;
     return pageMemorySizeAfterCaching > getPageDataMemoryLimitInBytes()
         && (!isFirstValueChunkInGroup || !pendingAlignedChunkGroups.isEmpty());
@@ -1285,8 +1296,6 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         Objects.isNull(existing)
             ? PipeMemoryWeightUtil.calculateChunkRamBytesUsed(timeChunk.chunk())
             : existing.chunkSize;
-    final long groupPageBytes =
-        Objects.isNull(existing) ? timeChunk.pageBytes() : existing.pageBytes;
     final long valuePageBytes = valueChunk.pageBytes;
 
     // Reserve for every value chunk, not only the first one of the group: a wide aligned group
@@ -1298,7 +1307,10 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     if (requiredChunkBytes > allocatedMemoryBlockForChunk.getMemoryUsageInBytes()) {
       allocatedMemoryBlockForChunk.forceResize(requiredChunkBytes);
     }
-    final long requiredPageBytes = groupPageBytes + valuePageBytes;
+    final long requiredPageBytes =
+        pendingAlignedPageBytes
+            + (Objects.isNull(existing) ? timeChunk.pageBytes() : 0L)
+            + valuePageBytes;
     if (requiredPageBytes > allocatedMemoryBlockForBatchData.getMemoryUsageInBytes()) {
       allocatedMemoryBlockForBatchData.forceResize(requiredPageBytes);
     }
@@ -1307,6 +1319,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         getOrCreatePendingAlignedChunkGroup(valueChunk.timeChunkIndex);
     pendingAlignedChunkGroup.valueChunkList.add(valueChunk.chunk);
     pendingAlignedChunkGroup.pageBytes += valuePageBytes;
+    pendingAlignedPageBytes += valuePageBytes;
     pendingAlignedChunkGroup.chunkSize += valueChunk.valueChunkSize;
     pendingAlignedChunkGroup.valueChunkBytes += valueChunk.valueChunkSize;
     pendingAlignedChunkSize += valueChunk.valueChunkSize;
@@ -1340,6 +1353,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
             PipeMemoryWeightUtil.calculateChunkRamBytesUsed(timeChunk.chunk()),
             timeChunk.pageBytes());
     pendingAlignedChunkSize += newPendingAlignedChunkGroup.chunkSize;
+    pendingAlignedPageBytes += newPendingAlignedChunkGroup.pageBytes;
 
     for (int i = 0; i < pendingAlignedChunkGroups.size(); ++i) {
       if (pendingAlignedChunkGroups.get(i).timeChunkIndex > timeChunkIndex) {
@@ -1393,6 +1407,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     pendingAlignedChunkGroups.clear();
     pendingAlignedChunkSize = 0;
     pendingAlignedValueChunkBytes = 0;
+    pendingAlignedPageBytes = 0;
     cachedAlignedValueChunk = null;
     timeChunkList.clear();
     prunedTimeChunkIndexes.clear();
@@ -1425,6 +1440,8 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     cachedAlignedValueChunk = null;
     pendingAlignedChunkGroups.clear();
     pendingAlignedChunkSize = 0;
+    pendingAlignedValueChunkBytes = 0;
+    pendingAlignedPageBytes = 0;
 
     if (allocatedMemoryBlockForBatchData != null) {
       allocatedMemoryBlockForBatchData.close();
@@ -1442,9 +1459,12 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     if (current != null) {
       current.close();
     }
-    if (allocatedMemoryBlockForBatchData != null
-        && allocatedMemoryBlockForBatchData.getMemoryUsageInBytes() > 0) {
-      allocatedMemoryBlockForBatchData.forceResize(0);
+    if (allocatedMemoryBlockForBatchData != null) {
+      final long retainedPageBytes =
+          pendingAlignedChunkGroups.isEmpty() ? 0L : pendingAlignedPageBytes;
+      if (allocatedMemoryBlockForBatchData.getMemoryUsageInBytes() > retainedPageBytes) {
+        allocatedMemoryBlockForBatchData.forceResize(retainedPageBytes);
+      }
     }
     if (allocatedMemoryBlockForChunk != null
         && timeChunkList.isEmpty()
