@@ -60,7 +60,6 @@ import javax.annotation.concurrent.ThreadSafe;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -185,13 +184,10 @@ public class TableDeviceSchemaCache {
     private final Map<AttributeKey, PendingFetch> generations = new HashMap<>();
     private final String database;
     private final TsTable table;
-    private final Set<String> columns;
 
-    private AttributeFetch(
-        String database, TsTable table, List<IDeviceID> devices, Set<String> columns) {
+    private AttributeFetch(String database, TsTable table, List<IDeviceID> devices) {
       this.database = database;
       this.table = table;
-      this.columns = columns;
       // Order the entire registration with pattern-based deletion before starting the remote read.
       readWriteLock.readLock().lock();
       try {
@@ -214,7 +210,7 @@ public class TableDeviceSchemaCache {
     }
 
     public void cacheAttributes(IDeviceID device, Map<String, Binary> attributes) {
-      putAttributes(database, device, attributes, columns, this);
+      putAttributes(database, device, attributes, this);
     }
 
     @Override
@@ -235,20 +231,31 @@ public class TableDeviceSchemaCache {
   }
 
   public AttributeFetch beginAttributeFetch(
-      String database, TsTable table, List<IDeviceID> devices, Set<String> columns) {
-    return new AttributeFetch(database, table, devices, columns);
+      String database, TsTable table, List<IDeviceID> devices) {
+    return new AttributeFetch(database, table, devices);
   }
 
   // The input deviceId shall have its tailing nulls trimmed
   public Map<String, Binary> getDeviceAttribute(final String database, final IDeviceID deviceId) {
-    return getDeviceAttribute(database, deviceId, null);
+    return getDeviceAttribute(
+        database, deviceId, hasAttributeColumns(database, deviceId.getTableName()));
   }
 
+  // The input deviceId shall have its tailing nulls trimmed
   public Map<String, Binary> getDeviceAttribute(
-      final String database, final IDeviceID deviceId, final Collection<String> requiredColumns) {
+      final String database, final IDeviceID deviceId, final boolean tableHasAttributeColumns) {
     final TableDeviceCacheEntry entry =
         dualKeyCache.get(new TableId(database, deviceId.getTableName()), deviceId);
-    return entry == null ? null : entry.getAttributeMap(requiredColumns);
+    return entry == null ? null : entry.getAttributeMap(tableHasAttributeColumns);
+  }
+
+  public boolean hasAttributeColumns(final String database, final String tableName) {
+    final TsTable table = DataNodeTableCache.getInstance().getTable(database, tableName, false);
+    return Objects.isNull(table) || hasAttributeColumns(table);
+  }
+
+  private boolean hasAttributeColumns(final TsTable table) {
+    return table.hasAttributeColumns();
   }
 
   // The input deviceId shall have its tailing nulls trimmed
@@ -257,19 +264,10 @@ public class TableDeviceSchemaCache {
     putAttributes(database, deviceId, attributeMap, null);
   }
 
-  public void putAttributes(
-      final String database,
-      final IDeviceID deviceId,
-      final Map<String, Binary> attributeMap,
-      final Set<String> fetchedColumns) {
-    putAttributes(database, deviceId, attributeMap, fetchedColumns, null);
-  }
-
   private void putAttributes(
       final String database,
       final IDeviceID deviceId,
       final Map<String, Binary> attributeMap,
-      final Set<String> fetchedColumns,
       final AttributeFetch fetch) {
     readWriteLock.readLock().lock();
     try {
@@ -284,7 +282,7 @@ public class TableDeviceSchemaCache {
         return;
       }
       if (fetch == null) {
-        cacheAttributes(database, deviceId, attributeMap, fetchedColumns);
+        cacheAttributes(database, deviceId, attributeMap, hasAttributeColumns(currentTable));
       } else {
         AttributeKey key = new AttributeKey(database, deviceId);
         PendingFetch expected = fetch.generations.get(key);
@@ -292,7 +290,8 @@ public class TableDeviceSchemaCache {
             key,
             (ignored, current) -> {
               if (current == expected) {
-                cacheAttributes(database, deviceId, attributeMap, fetchedColumns);
+                cacheAttributes(
+                    database, deviceId, attributeMap, hasAttributeColumns(currentTable));
               }
               return current;
             });
@@ -306,13 +305,16 @@ public class TableDeviceSchemaCache {
       String database,
       IDeviceID deviceId,
       Map<String, Binary> attributeMap,
-      Set<String> fetchedColumns) {
+      boolean tableHasAttributeColumns) {
     dualKeyCache.update(
         new TableId(database, deviceId.getTableName()),
         deviceId,
         new TableDeviceCacheEntry(),
+        // Query fetches can return empty maps for tables that have no ATTRIBUTE columns.
         entry ->
-            entry.setAttribute(database, deviceId.getTableName(), attributeMap, fetchedColumns),
+            tableHasAttributeColumns
+                ? entry.setAttribute(database, deviceId.getTableName(), attributeMap)
+                : -entry.setNoAttributeSchema(),
         true);
   }
 
@@ -321,8 +323,8 @@ public class TableDeviceSchemaCache {
     if (attributeMap.isEmpty()) {
       return;
     }
-    // Storage has already applied this write. Removing the generation orders it against any
-    // cache fill already publishing through computeIfPresent, including fills for a cold device.
+    // The store has already changed. Order this update against a publishing read, even
+    // when there is no cache entry yet.
     pendingFetches.remove(new AttributeKey(database, deviceId));
     if (isDataNodeFenced()) {
       return;
@@ -333,6 +335,28 @@ public class TableDeviceSchemaCache {
         null,
         entry -> entry.updateAttribute(database, deviceId.getTableName(), attributeMap),
         false);
+  }
+
+  public void putNoAttributeSchema(final String database, final IDeviceID deviceId) {
+    readWriteLock.readLock().lock();
+    try {
+      if (isDataNodeFenced()) {
+        return;
+      }
+      final TsTable table =
+          DataNodeTableCache.getInstance().getTable(database, deviceId.getTableName(), false);
+      if (Objects.isNull(table) || hasAttributeColumns(table)) {
+        return;
+      }
+      dualKeyCache.update(
+          new TableId(database, deviceId.getTableName()),
+          deviceId,
+          new TableDeviceCacheEntry(),
+          entry -> -entry.setNoAttributeSchema(),
+          true);
+    } finally {
+      readWriteLock.readLock().unlock();
+    }
   }
 
   public void invalidateAttributes(final String database, final String tableName) {
@@ -643,7 +667,11 @@ public class TableDeviceSchemaCache {
     try {
       tableIdToDeviceIDs.forEach(
           (tableId, deviceIDs) ->
-              deviceIDs.forEach(deviceID -> dualKeyCache.invalidate(tableId, deviceID)));
+              deviceIDs.forEach(
+                  deviceID -> {
+                    pendingFetches.remove(new AttributeKey(tableId.getDatabase(), deviceID));
+                    dualKeyCache.invalidate(tableId, deviceID);
+                  }));
     } finally {
       readWriteLock.writeLock().unlock();
     }
@@ -861,6 +889,7 @@ public class TableDeviceSchemaCache {
     readWriteLock.writeLock().lock();
     try {
       if (PathUtils.isTableModelDatabase(database)) {
+        pendingFetches.keySet().removeIf(key -> database.equals(key.database()));
         dualKeyCache.invalidate(tableId -> tableId.belongTo(database), deviceID -> true);
       } else {
         dualKeyCache.invalidate(
@@ -886,7 +915,7 @@ public class TableDeviceSchemaCache {
       // Table cache's invalidate must be guarded by this lock
       DataNodeTableCache.getInstance()
           .preUpdateTable(database, new PreDeleteTsTable(tableName), null);
-      dualKeyCache.invalidate(new TableId(database, tableName));
+      invalidateAllTableDevices(new TableId(database, tableName));
     } finally {
       readWriteLock.writeLock().unlock();
     }
@@ -990,9 +1019,15 @@ public class TableDeviceSchemaCache {
     try {
       // Table cache's invalidate must be guarded by this lock
       DataNodeTableCache.getInstance().invalid(database, tableName, columnName);
+      final TsTable table =
+          isAttributeColumn
+              ? DataNodeTableCache.getInstance().getTable(database, tableName, false)
+              : null;
       final ToIntFunction<TableDeviceCacheEntry> updateFunction =
           isAttributeColumn
-              ? entry -> -entry.invalidateAttributeColumn(columnName)
+              ? Objects.nonNull(table) && !hasAttributeColumns(table)
+                  ? entry -> -entry.setNoAttributeSchemaIfAttributeSchemaExists()
+                  : entry -> -entry.invalidateAttributeColumn(columnName)
               : entry -> -entry.invalidateLastCache(columnName);
       dualKeyCache.update(new TableId(database, tableName), deviceID -> true, updateFunction);
     } finally {
@@ -1012,6 +1047,7 @@ public class TableDeviceSchemaCache {
   public void invalidateAttributeCache() {
     readWriteLock.writeLock().lock();
     try {
+      pendingFetches.clear();
       dualKeyCache.update(tableId -> true, deviceID -> true, entry -> -entry.invalidateAttribute());
     } finally {
       readWriteLock.writeLock().unlock();
@@ -1031,6 +1067,7 @@ public class TableDeviceSchemaCache {
   public void invalidateAll() {
     readWriteLock.writeLock().lock();
     try {
+      pendingFetches.clear();
       dualKeyCache.invalidateAll();
     } finally {
       readWriteLock.writeLock().unlock();

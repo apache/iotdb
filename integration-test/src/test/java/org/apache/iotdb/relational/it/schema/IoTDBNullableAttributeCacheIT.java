@@ -55,7 +55,7 @@ import static org.junit.Assert.assertTrue;
 @Category(TableClusterIT.class)
 public class IoTDBNullableAttributeCacheIT extends TableMetadataPropagationTestBase {
   @Test
-  public void testLocalWriteWhileProjectedReadFillsCache() throws Exception {
+  public void testLocalWriteWhileDisjunctionFillsCache() throws Exception {
     createMeterTable("local_projected_fill");
     update("INSERT INTO meters(time,tenant,site,meter,color,v) VALUES(1,'n','a','1','blue',1)");
     DataNodeWrapper owner = schemaRegionOwner();
@@ -71,7 +71,6 @@ public class IoTDBNullableAttributeCacheIT extends TableMetadataPropagationTestB
           update("UPDATE meters SET label='previous' WHERE tenant='n'");
         }
         update("CLEAR ATTRIBUTE CACHE");
-        assertEquals("blue", readProjectedValue(owner, "color", from));
         node.arm(FILL, "HOLD_FIRST", database);
         Future<String> inFlight = executor.submit(() -> readProjectedValue(owner, "label", from));
         try {
@@ -82,6 +81,7 @@ public class IoTDBNullableAttributeCacheIT extends TableMetadataPropagationTestB
         }
         assertEquals(oldValue, inFlight.get(30, TimeUnit.SECONDS));
         assertEquals("new", readProjectedValue(owner, "label", from));
+        assertEquals("blue", readProjectedValue(owner, "color", from));
         node.reset();
       }
       // Reuse the same name after DDL. The first read must see the new column's stored value.
@@ -95,21 +95,9 @@ public class IoTDBNullableAttributeCacheIT extends TableMetadataPropagationTestB
   }
 
   @Test
-  public void testRemoteAttributeUpdateAfterPrefixFetch() throws Exception {
+  public void testRemoteAttributeUpdateAfterDisjunctionFetch() throws Exception {
     createMeterTable("remote_prefix_fill");
-    // Allocate the only SchemaRegion without a device read on either DataNode. A point
-    // lookup on the remote coordinator would already subscribe it to attribute updates.
-    try (SyncConfigNodeIServiceClient client =
-        (SyncConfigNodeIServiceClient) EnvFactory.getEnv().getLeaderConfigNodeConnection()) {
-      assertEquals(
-          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
-          client
-              .getOrCreateSchemaPartitionTableWithSlots(
-                  Map.of(database, List.of(new TSeriesPartitionSlot(0))))
-              .getStatus()
-              .getCode());
-    }
-    DataNodeWrapper owner = schemaRegionOwner();
+    DataNodeWrapper owner = allocateOwner();
     DataNodeWrapper remote = otherDataNode(owner);
     try (Connection c = connection(owner);
         Statement s = c.createStatement()) {
@@ -136,7 +124,7 @@ public class IoTDBNullableAttributeCacheIT extends TableMetadataPropagationTestB
   }
 
   @Test
-  public void testDeleteAndRecreateWhileProjectedReadFillsCache() throws Exception {
+  public void testDeleteAndRecreateWhileDisjunctionFillsCache() throws Exception {
     createMeterTable("recreated_device_fill");
     try (Connection c = EnvFactory.getEnv().getTableConnection();
         Statement s = c.createStatement()) {
@@ -163,6 +151,105 @@ public class IoTDBNullableAttributeCacheIT extends TableMetadataPropagationTestB
           readMeters(owner));
     } finally {
       executor.shutdownNow();
+    }
+  }
+
+  private DataNodeWrapper allocateOwner() throws Exception {
+    // Allocate the only SchemaRegion without a device read on either DataNode. A point
+    // lookup on the remote coordinator would already subscribe it to attribute updates.
+    try (SyncConfigNodeIServiceClient client =
+        (SyncConfigNodeIServiceClient) EnvFactory.getEnv().getLeaderConfigNodeConnection()) {
+      assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          client
+              .getOrCreateSchemaPartitionTableWithSlots(
+                  Map.of(database, List.of(new TSeriesPartitionSlot(0))))
+              .getStatus()
+              .getCode());
+    }
+    return schemaRegionOwner();
+  }
+
+  @Test
+  public void testQueuedUpdateAfterRecreate() throws Exception {
+    createMeterTable("remote_recreate");
+    DataNodeWrapper owner = allocateOwner();
+    DataNodeWrapper remote = otherDataNode(owner);
+    try (Connection c = connection(owner);
+        Statement s = c.createStatement()) {
+      s.execute("USE " + database);
+      insertMeters(s);
+      Node reader = NODES.get(remote);
+
+      // Block a separate point lookup so its outstanding query delays remote attribute updates.
+      s.execute("INSERT INTO meters(time,tenant,site,meter,label,v) VALUES(1,'n','d','4','D',1)");
+      String point = " FROM " + database + ".meters WHERE tenant='n' AND site='d' AND meter='4'";
+      reader.arm(FILL, "HOLD_FIRST", database);
+      reader.arm(ACCEPT, "OBSERVE", database, "label=stale;");
+      String invalidate = "invalidateAttributes:enter";
+      reader.arm(invalidate, "OBSERVE", database);
+      ExecutorService executor = Executors.newSingleThreadExecutor();
+      Future<String> inFlight = executor.submit(() -> readProjectedValue(remote, "label", point));
+      List<MeterRow> fresh =
+          List.of(new MeterRow("B", 2), new MeterRow("C", 3), new MeterRow(null, 10));
+      try {
+        reader.awaitHeld(FILL);
+        s.execute("UPDATE meters SET label='stale' WHERE tenant='n' AND site='a' AND meter='1'");
+        awaitMatches(reader, ACCEPT);
+        awaitEmpty(NODES.get(owner));
+        assertEquals("0", reader.status(invalidate).get("matches"));
+        s.execute("DELETE DEVICES FROM meters WHERE tenant='n' AND site='a' AND meter='1'");
+        s.execute("INSERT INTO meters(time,tenant,site,meter,v) VALUES(2,'n','a','1',10)");
+        assertEquals(fresh, readMeters(remote));
+      } finally {
+        reader.release(FILL);
+        finish(executor);
+      }
+      assertEquals("D", inFlight.get(30, TimeUnit.SECONDS));
+      awaitMatches(reader, invalidate);
+      assertEquals(fresh, readMeters(remote));
+      assertEquals(fresh, readMeters(remote));
+    }
+  }
+
+  @Test
+  public void testFirstRegistrationOrdering() throws Exception {
+    createMeterTable("remote_callback");
+    DataNodeWrapper owner = allocateOwner();
+    DataNodeWrapper remote = otherDataNode(owner);
+    try (Connection c = connection(owner);
+        Statement s = c.createStatement()) {
+      s.execute("USE " + database);
+      insertMeters(s);
+      Node reader = NODES.get(remote);
+
+      // Hold the first dispatch success callback after the remote fragment has started.
+      String hook = "processFragment:enter";
+      Node writer = NODES.get(owner);
+      reader.arm(hook, "HOLD_FIRST", "");
+      reader.arm(UPDATE, "OBSERVE", database, "label=new;");
+      String materialized = "transformToTsBlockColumns:exit";
+      long start = writer.count(materialized);
+      ExecutorService executor = Executors.newSingleThreadExecutor();
+      Future<List<MeterRow>> inFlight = executor.submit(() -> readMeters(remote));
+      try {
+        reader.awaitHeld(hook);
+        Awaitility.await()
+            .atMost(10, TimeUnit.SECONDS)
+            .until(() -> writer.count(materialized) >= start + 3);
+        s.execute("UPDATE meters SET label='new' WHERE tenant='n' AND site='a' AND meter='1'");
+        awaitMatches(reader, UPDATE);
+        awaitEmpty(writer);
+      } finally {
+        reader.release(hook);
+        finish(executor);
+      }
+      List<MeterRow> old = inFlight.get(30, TimeUnit.SECONDS);
+      assertEquals(new MeterRow("retired", 1), old.get(0));
+      List<MeterRow> fresh =
+          List.of(new MeterRow("new", 1), new MeterRow("B", 2), new MeterRow("C", 3));
+      assertEquals(fresh, readMeters(remote));
+      assertEquals(fresh, readMeters(remote));
     }
   }
 
@@ -214,6 +301,51 @@ public class IoTDBNullableAttributeCacheIT extends TableMetadataPropagationTestB
       assertFalse(rows.next());
       return value;
     }
+  }
+
+  // Devices cached on both DataNodes before the first ATTRIBUTE column must read its later update.
+  @Test
+  public void testUpdateAfterAddingFirstAttributeColumn() throws Exception {
+    database = "metadata_first_attribute";
+    final List<DataNodeWrapper> dataNodes = EnvFactory.getEnv().getDataNodeWrapperList();
+    final DataNodeWrapper cacheNode = dataNodes.get(0);
+    try (Connection connection = connection(cacheNode);
+        Statement statement = connection.createStatement()) {
+      statement.execute("CREATE DATABASE " + database);
+      statement.execute("USE " + database);
+      statement.execute("CREATE TABLE sensor (device STRING TAG, reading INT32 FIELD)");
+      statement.execute("INSERT INTO sensor(time,device,reading) VALUES(1,'d0',10)");
+    }
+
+    try (Connection connection = connection(dataNodes.get(1));
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE " + database);
+      statement.execute("INSERT INTO sensor(time,device,reading) VALUES(2,'d0',20)");
+    }
+
+    for (DataNodeWrapper dataNode : dataNodes) {
+      try (Connection connection = connection(dataNode);
+          Statement statement = connection.createStatement()) {
+        statement.execute("FLUSH");
+      }
+    }
+
+    try (Connection connection = connection(cacheNode);
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE " + database);
+      statement.execute("ALTER TABLE sensor ADD COLUMN changing STRING ATTRIBUTE");
+      statement.execute("UPDATE sensor SET changing='after-ddl' WHERE device='d0'");
+    }
+
+    Awaitility.await()
+        .atMost(20, TimeUnit.SECONDS)
+        .untilAsserted(
+            () ->
+                TestUtils.tableResultSetEqualTestUnordered(
+                    "SELECT changing, reading FROM sensor WHERE device='d0'",
+                    new String[] {"changing", "reading"},
+                    new String[] {"after-ddl,10,", "after-ddl,20,"},
+                    database));
   }
 
   /** an unacked node keeps renewing and cannot be treated as fenced. */

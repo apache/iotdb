@@ -27,6 +27,8 @@ import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.isession.util.Version;
 import org.apache.iotdb.rpc.IoTDBConnectionException;
 import org.apache.iotdb.rpc.StatementExecutionException;
+import org.apache.iotdb.service.rpc.thrift.TSInsertRecordsOfOneDeviceReq;
+import org.apache.iotdb.service.rpc.thrift.TSInsertStringRecordsOfOneDeviceReq;
 import org.apache.iotdb.service.rpc.thrift.TSQueryTemplateResp;
 import org.apache.iotdb.service.rpc.thrift.TSTestInsertReq;
 import org.apache.iotdb.service.rpc.thrift.TestInsertStage;
@@ -724,6 +726,49 @@ public class SessionTest {
             Arrays.asList(TSDataType.DOUBLE, TSDataType.DOUBLE));
     session.insertRecordsOfOneDevice(
         "device1", timeList, measurementsList, typesList, valuesListObj);
+  }
+
+  @Test
+  public void testInsertRecordsOfOneDeviceWithReusedTimestamps() throws Exception {
+    List<Long> times = Arrays.asList(2L, 1L);
+    List<List<String>> measurements = List.of(List.of("s"), List.of("s"));
+    List<List<TSDataType>> types = List.of(List.of(TSDataType.INT32), List.of(TSDataType.INT32));
+    List<List<Object>> values = List.of(List.of(20), List.of(10));
+
+    session.insertRecordsOfOneDevice("device1", times, measurements, types, values);
+    session.insertRecordsOfOneDevice("device1", times, measurements, types, values);
+
+    ArgumentCaptor<TSInsertRecordsOfOneDeviceReq> requests =
+        ArgumentCaptor.forClass(TSInsertRecordsOfOneDeviceReq.class);
+    Mockito.verify(sessionConnection, Mockito.times(2))
+        .insertRecordsOfOneDevice(requests.capture());
+    for (TSInsertRecordsOfOneDeviceReq request : requests.getAllValues()) {
+      assertEquals(List.of(1L, 2L), request.getTimestamps());
+      // Each encoded row starts with the data type byte.
+      assertEquals(10, request.getValuesList().get(0).getInt(Byte.BYTES));
+      assertEquals(20, request.getValuesList().get(1).getInt(Byte.BYTES));
+    }
+    assertEquals(List.of(2L, 1L), times);
+  }
+
+  @Test
+  public void testInsertStringRecordsOfOneDeviceWithReusedTimestamps() throws Exception {
+    List<Long> times = Arrays.asList(2L, 1L);
+    List<List<String>> measurements = List.of(List.of("s"), List.of("s"));
+    List<List<String>> values = List.of(List.of("20"), List.of("10"));
+
+    session.insertStringRecordsOfOneDevice("device1", times, measurements, values);
+    session.insertStringRecordsOfOneDevice("device1", times, measurements, values);
+
+    ArgumentCaptor<TSInsertStringRecordsOfOneDeviceReq> requests =
+        ArgumentCaptor.forClass(TSInsertStringRecordsOfOneDeviceReq.class);
+    Mockito.verify(sessionConnection, Mockito.times(2))
+        .insertStringRecordsOfOneDevice(requests.capture());
+    for (TSInsertStringRecordsOfOneDeviceReq request : requests.getAllValues()) {
+      assertEquals(List.of(1L, 2L), request.getTimestamps());
+      assertEquals(List.of(List.of("10"), List.of("20")), request.getValuesList());
+    }
+    assertEquals(List.of(2L, 1L), times);
   }
 
   @Test

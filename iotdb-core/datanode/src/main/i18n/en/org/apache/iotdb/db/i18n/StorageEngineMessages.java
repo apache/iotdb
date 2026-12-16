@@ -62,6 +62,11 @@ public final class StorageEngineMessages {
 
   public static final String EXCEPTION_FAILED_TO_ITERATE_TABLETS_WHILE_LOADING_TSFILE_4E6289F3 =
       "Failed to iterate tablets while loading TsFile.";
+  public static final String EXCEPTION_FAILED_TO_ITERATE_TABLETS_WHILE_LOADING_TSFILE_ARG_5DB691BC =
+      "Failed to iterate tablets while loading TsFile: %s.";
+  public static final String
+      EXCEPTION_POINT_COUNT_MISMATCH_FOR_DEVICE_ARG_MEASUREMENT_ARG_IN_TSFILE_ARG_EXPECTED_ARG_POINTS_BUT_FOUND_ARG_29CEF09B =
+          "Point-count mismatch for device %s, measurement %s in TsFile %s: expected %d points but found %d.";
   public static final String
       EXCEPTION_QUERY_FALLBACK_POINT_COUNT_MISMATCH_FOR_DEVICE_ARG_MEASUREMENT_ARG_EXPECTED_ARG_POINTS_BUT_RECOVERED_ARG_POINTS_0BEC4004 =
           "Query fallback point count mismatch for device %s, measurement %s: expected %d points, but recovered %d points.";
@@ -1930,4 +1935,6 @@ public final class StorageEngineMessages {
       "source files are cleaned up";
 
   public static final String EXCEPTION_TASK_FINISHED_A075ACB1 = "task finished";
+  public static final String EXCEPTION_TSFILE_STRUCTURE_CORRUPTION_TSFILE_ARG_IS_STRUCTURALLY_CORRUPTED_AT_OFFSET_ARG_1_MEANS_UNKNOWN_SHA_256_ARG_ARG_71F6105D =
+      "[TSFILE_STRUCTURE_CORRUPTION] TsFile %s is structurally corrupted at offset %d (-1 means unknown; SHA-256: %s): %s";
 }

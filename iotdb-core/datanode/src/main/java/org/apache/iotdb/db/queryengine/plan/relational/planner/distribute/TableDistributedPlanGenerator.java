@@ -69,13 +69,13 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TableFu
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKRankingNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnionNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnpivotNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ValueFillNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ValuesNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.WindowNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.CoalesceExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FunctionCall;
-import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
 import org.apache.iotdb.commons.schema.table.InformationSchema;
 import org.apache.iotdb.commons.schema.table.TsTable;
@@ -107,7 +107,6 @@ import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntr
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.SpilledDeviceEntryDataSet;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.SymbolAllocator;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.TagColumnUtils;
-import org.apache.iotdb.db.queryengine.plan.relational.planner.ir.IrUtils;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.AggregationTableScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.AggregationTreeDeviceViewScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.AlignedAggregationTreeDeviceViewScanNode;
@@ -130,7 +129,6 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.Table
 import org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations.DataNodeLocationSupplierFactory;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations.TableFunctionOrdering;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Insert;
-import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowDevice;
 import org.apache.iotdb.db.queryengine.plan.statement.component.Ordering;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTreeViewSchemaUtils;
@@ -524,6 +522,32 @@ public class TableDistributedPlanGenerator
   }
 
   @Override
+  public List<PlanNode> visitUnpivot(UnpivotNode node, PlanContext context) {
+    List<PlanNode> childrenNodes = node.getChild().accept(this, context);
+    if (childrenNodes.size() == 1) {
+      node.setChild(childrenNodes.get(0));
+      return Collections.singletonList(node);
+    }
+
+    // Unpivot expands rows locally, so keep one copy per input fragment and let the parent collect
+    // the per-region results. Adding several children to the original single-child node would keep
+    // only the last child and silently drop the other regions.
+    List<PlanNode> resultNodeList = new ArrayList<>(childrenNodes.size());
+    for (PlanNode child : childrenNodes) {
+      resultNodeList.add(
+          new UnpivotNode(
+              queryId.genPlanNodeId(),
+              child,
+              node.getRetained(),
+              node.getSources(),
+              node.getNames(),
+              node.getOutputSymbols(),
+              node.isIncludeNulls()));
+    }
+    return resultNodeList;
+  }
+
+  @Override
   public List<PlanNode> visitProject(ProjectNode node, PlanContext context) {
     boolean containsDiff =
         node.getAssignments().getMap().values().stream()
@@ -875,16 +899,6 @@ public class TableDistributedPlanGenerator
       return Collections.singletonList(node);
     }
 
-    // An internal device scan has one validated OR arm per missing key. Ship each arm
-    // only to the SchemaRegion that owns its key, retaining the common prefix on the scan.
-    if (node.getChild() instanceof TableDeviceQueryScanNode
-        && analysis.getStatement() instanceof ShowDevice show
-        && show.isExactDeviceLookup()
-        && node.getPredicate() == show.getTagFuzzyPredicate()
-        && node.getPredicate() instanceof LogicalExpression disjunction) {
-      return distributeExactDeviceFilter(show, disjunction, childrenNodes);
-    }
-
     List<PlanNode> resultNodeList = new ArrayList<>();
     for (PlanNode child : childrenNodes) {
       FilterNode subFilterNode =
@@ -896,32 +910,6 @@ public class TableDistributedPlanGenerator
       }
     }
     return resultNodeList;
-  }
-
-  private List<PlanNode> distributeExactDeviceFilter(
-      ShowDevice show, LogicalExpression disjunction, List<PlanNode> childrenNodes) {
-    Map<TRegionReplicaSet, List<Expression>> byRegion = new HashMap<>();
-    List<IDeviceID> keys = show.getPartitionKeyList();
-    for (int i = 0; i < keys.size(); i++) {
-      TRegionReplicaSet region =
-          analysis
-              .getSchemaPartitionInfo()
-              .getSchemaRegionReplicaSet(show.getDatabase(), keys.get(i));
-      if (region != null) {
-        byRegion
-            .computeIfAbsent(region, ignored -> new ArrayList<>())
-            .add(disjunction.getTerms().get(i));
-      }
-    }
-    List<PlanNode> result = new ArrayList<>();
-    for (PlanNode child : childrenNodes) {
-      List<Expression> arms =
-          byRegion.get(((TableDeviceQueryScanNode) child).getRegionReplicaSet());
-      if (arms != null) {
-        result.add(new FilterNode(queryId.genPlanNodeId(), child, IrUtils.or(arms)));
-      }
-    }
-    return result;
   }
 
   @Override

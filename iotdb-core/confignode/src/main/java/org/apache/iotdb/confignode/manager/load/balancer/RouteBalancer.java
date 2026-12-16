@@ -137,13 +137,13 @@ public class RouteBalancer implements IClusterStatusSubscriber {
         new LeaderBalanceContext(
             TConsensusGroupType.SchemaRegion,
             new ReentrantLock(),
-            createLeaderBalancer(TConsensusGroupType.SchemaRegion),
+            createLeaderBalancer(),
             SCHEMA_REGION_CONSENSUS_PROTOCOL_CLASS);
     this.dataRegionLeaderBalanceContext =
         new LeaderBalanceContext(
             TConsensusGroupType.DataRegion,
             new ReentrantLock(),
-            createLeaderBalancer(TConsensusGroupType.DataRegion),
+            createLeaderBalancer(),
             DATA_REGION_CONSENSUS_PROTOCOL_CLASS);
 
     switch (CONF.getRoutePriorityPolicy()) {
@@ -241,7 +241,7 @@ public class RouteBalancer implements IClusterStatusSubscriber {
   }
 
   /** Create a leader balancer instance according to the configured leader distribution policy. */
-  private AbstractLeaderBalancer createLeaderBalancer(TConsensusGroupType regionGroupType) {
+  private AbstractLeaderBalancer createLeaderBalancer() {
     switch (CONF.getLeaderDistributionPolicy()) {
       case AbstractLeaderBalancer.GREEDY_POLICY:
         return new GreedyLeaderBalancer();
@@ -251,14 +251,8 @@ public class RouteBalancer implements IClusterStatusSubscriber {
         return new FixedOrderLeaderBalancer(configManager);
       case AbstractLeaderBalancer.CFS_POLICY:
       default:
-        return createCostFlowSelectionLeaderBalancer(regionGroupType);
+        return new CostFlowSelectionLeaderBalancer();
     }
-  }
-
-  /** Create the cost-flow balancer for the specified RegionGroup type. */
-  private CostFlowSelectionLeaderBalancer createCostFlowSelectionLeaderBalancer(
-      TConsensusGroupType regionGroupType) {
-    return new CostFlowSelectionLeaderBalancer();
   }
 
   /**

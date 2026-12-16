@@ -72,6 +72,9 @@ public class TableDeviceCacheAttributeGuard {
   }
 
   public synchronized void handleAttributeUpdate(final TAttributeUpdateReq updateReq) {
+    // A batch queued behind any read can outlive a deletion and a new cache fill for the
+    // same TAGs. Its values are unsafe to replay, even if its region version is new to us.
+    final boolean deferred = !applyQueue.isEmpty();
     final Set<Runnable> updates = new HashSet<>();
     updateReq
         .getAttributeUpdateMap()
@@ -80,7 +83,15 @@ public class TableDeviceCacheAttributeGuard {
             entry -> {
               final Long acceptedVersion = acceptedRegionVersions.get(entry.getKey());
               final TSchemaRegionAttributeInfo info = entry.getValue();
-              if (acceptedVersion == null || info.getVersion() < acceptedVersion) {
+              if (acceptedVersion == null) {
+                // The owner subscribes us before the dispatch callback records the region.
+                // Revoke overlapping fills without marking a possibly failed dispatch successful.
+                if (deferred) {
+                  updates.add(() -> applyBatch(info.getDatabase(), info.getBody(), true));
+                }
+                return true;
+              }
+              if (info.getVersion() < acceptedVersion) {
                 return true;
               }
               final boolean sameVersion = info.getVersion() == acceptedVersion;
@@ -89,16 +100,16 @@ public class TableDeviceCacheAttributeGuard {
               }
               final String database = info.getDatabase();
               final byte[] body = info.getBody();
-              updates.add(() -> applyBatch(database, body, sameVersion));
+              updates.add(() -> applyBatch(database, body, deferred || sameVersion));
               return sameVersion;
             });
     applyQueue.add(updates);
     tryUpdateCache();
   }
 
-  private void applyBatch(final String database, final byte[] body, final boolean sameVersion) {
+  private void applyBatch(final String database, final byte[] body, final boolean invalidateOnly) {
     final UpdateContainer container = DeviceAttributeCacheUpdater.getContainer(body);
-    if (sameVersion && container instanceof UpdateDetailContainer detail) {
+    if (invalidateOnly && container instanceof UpdateDetailContainer detail) {
       // Several size-limited batches can share one write version. Invalidate the affected
       // devices after older fetches finish. This also makes a delayed retry safe when a newer
       // value has already been fetched.

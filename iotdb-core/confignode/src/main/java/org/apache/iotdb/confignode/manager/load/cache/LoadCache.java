@@ -64,7 +64,6 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -296,12 +295,7 @@ public class LoadCache {
     BaseNodeCache cache = nodeCacheMap.get(nodeId);
     return cache == null
         ? new TSStatus(TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode())
-        : applyNodeStatus(nodeId, cache, status, statusReason, force);
-  }
-
-  private TSStatus applyNodeStatus(
-      int nodeId, BaseNodeCache cache, NodeStatus status, String statusReason, boolean force) {
-    return cache.trySetNodeStatus(status, statusReason, force);
+        : cache.trySetNodeStatus(status, statusReason, force);
   }
 
   /**
@@ -435,12 +429,8 @@ public class LoadCache {
 
   /** Update the NodeStatistics of all Nodes. */
   public boolean updateNodeStatistics() {
-    return updateNodeStatistics(nodeCacheMap.values());
-  }
-
-  private boolean updateNodeStatistics(Collection<BaseNodeCache> caches) {
     boolean success = true;
-    for (BaseNodeCache cache : caches) {
+    for (BaseNodeCache cache : nodeCacheMap.values()) {
       success &=
           cache.updateNodeStatistics().getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode();
     }

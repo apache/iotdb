@@ -76,7 +76,7 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
       ICompactionPerformer performer,
       long serialId) {
     super(
-        tsFileManager.getStorageGroupName(),
+        tsFileManager.getDatabaseName(),
         tsFileManager.getDataRegionId(),
         timePartition,
         tsFileManager,
@@ -96,7 +96,7 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
       ICompactionPerformer performer,
       long serialId) {
     super(
-        tsFileManager.getStorageGroupName(),
+        tsFileManager.getDatabaseName(),
         tsFileManager.getDataRegionId(),
         timePartition,
         tsFileManager,
@@ -239,7 +239,7 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
     LOGGER.info(
         StorageEngineMessages
             .STORAGE_LOG_COMPACTION_INNERSPACECOMPACTION_TASK_STARTS_WITH_FILES_TOTAL_934B562F,
-        storageGroupName,
+        databaseName,
         dataRegionId,
         filesView.sequence ? "Sequence" : "Unsequence",
         filesView.sourceFilesInCompactionPerformer.size(),
@@ -257,7 +257,7 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
         LOGGER.info(
             StorageEngineMessages
                 .STORAGE_LOG_COMPACTION_COMPACTION_WITH_SELECTED_FILES_SKIPPED_FILES_ACC66872,
-            storageGroupName,
+            databaseName,
             dataRegionId,
             filesView.sourceFilesInCompactionPerformer,
             filesView.skippedSourceFiles);
@@ -266,7 +266,7 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
         LOGGER.info(
             StorageEngineMessages
                 .STORAGE_LOG_COMPACTION_INNERSPACECOMPACTION_TASK_FINISHES_SUCCESSFULLY_08475DE4,
-            storageGroupName,
+            databaseName,
             dataRegionId,
             filesView.sequence ? "Sequence" : "Unsequence",
             filesView.targetFilesInLog,
@@ -398,7 +398,7 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
       throw new InterruptedException(
           String.format(
               StorageEngineMessages.STORAGE_EXCEPTION_S_S_COMPACTION_ABORT_7D0CB1E5,
-              storageGroupName,
+              databaseName,
               dataRegionId));
     }
 
@@ -456,20 +456,20 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
     CompactionUtils.moveTargetFile(
         filesView.targetFilesInPerformer,
         getCompactionTaskType(),
-        storageGroupName + "-" + dataRegionId);
+        databaseName + "-" + dataRegionId);
 
     CompactionUtils.combineModsInInnerCompaction(
         filesView.sourceFilesInCompactionPerformer, filesView.targetFilesInPerformer);
   }
 
   protected void updateTableSizeCache() {
-    if (!PathUtils.isTableModelDatabase(this.storageGroupName)) {
+    if (!PathUtils.isTableModelDatabase(this.databaseName)) {
       return;
     }
     for (int i = 0; i < filesView.renamedTargetFiles.size(); i++) {
       TableDiskUsageIndex.getInstance()
           .write(
-              this.storageGroupName,
+              this.databaseName,
               filesView.skippedSourceFiles.get(i).getTsFileID(),
               filesView.renamedTargetFiles.get(i).getTsFileID());
     }
@@ -477,7 +477,7 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
       if (!resource.isDeleted()) {
         TableDiskUsageIndex.getInstance()
             .write(
-                this.storageGroupName,
+                this.databaseName,
                 resource.getTsFileID(),
                 summary.getTableSizeMapOfTargetResource(resource.getTsFileID()));
       }
@@ -657,7 +657,7 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
 
   @Override
   public String toString() {
-    return storageGroupName
+    return databaseName
         + "-"
         + dataRegionId
         + "-"

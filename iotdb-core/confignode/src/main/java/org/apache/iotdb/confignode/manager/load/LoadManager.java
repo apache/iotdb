@@ -186,7 +186,6 @@ public class LoadManager {
     loadReadyStartTimeMillis.set(0);
     loadReady.set(false);
     loadReadyReason = ManagerMessages.MESSAGE_CONFIGNODE_LEADER_LOAD_SERVICES_ARE_STOPPED_5884BB0F;
-    stopAdditionalLoadServices();
     heartbeatService.stopHeartbeatService();
     statisticsService.stopLoadStatisticsService();
     eventService.stopEventService();
@@ -194,8 +193,6 @@ public class LoadManager {
     partitionBalancer.clearPartitionBalancer();
     routeBalancer.clearRegionPriority();
   }
-
-  private void stopAdditionalLoadServices() {}
 
   public void reloadHeartbeatInterval() {
     heartbeatService.reloadHeartbeatInterval();

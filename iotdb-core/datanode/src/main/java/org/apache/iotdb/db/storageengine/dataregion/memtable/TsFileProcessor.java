@@ -1439,7 +1439,7 @@ public class TsFileProcessor {
       snapshot.memTable.releaseTVListRamCost(releasedMemory);
     }
     if (totalCorrection < 0) {
-      SystemInfo.getInstance().resetStorageGroupStatus(dataRegionInfo);
+      SystemInfo.getInstance().resetDatabaseStatus(dataRegionInfo);
     }
   }
 
@@ -1597,13 +1597,13 @@ public class TsFileProcessor {
       workMemTable.addTextDataSize(textDataIncrement);
     } catch (WriteProcessRejectException e) {
       // try-with-resources has already rolled back every reservation before re-reporting.
-      SystemInfo.getInstance().resetStorageGroupStatus(dataRegionInfo);
+      SystemInfo.getInstance().resetDatabaseStatus(dataRegionInfo);
       throw e;
     }
   }
 
   private void checkMemoryPressure() throws WriteProcessRejectException {
-    if (!SystemInfo.getInstance().reportStorageGroupStatus(dataRegionInfo, this)) {
+    if (!SystemInfo.getInstance().reportDatabaseStatus(dataRegionInfo, this)) {
       long startTime = System.currentTimeMillis();
       while (SystemInfo.getInstance().isRejected()) {
         if (workMemTable.shouldFlush()) {
@@ -1646,7 +1646,7 @@ public class TsFileProcessor {
     workMemTable.getBinaryMemoryBlock().release(delta.binaryBytes);
     tsFileProcessorInfo.releaseTSPMemCost(delta.metadataBytes);
     workMemTable.releaseTextDataSize(delta.binaryBytes);
-    SystemInfo.getInstance().resetStorageGroupStatus(dataRegionInfo);
+    SystemInfo.getInstance().resetDatabaseStatus(dataRegionInfo);
   }
 
   private void rollbackMemoryInfoIfNeeded(final WriteMemoryDelta delta) {
@@ -1838,8 +1838,8 @@ public class TsFileProcessor {
         // When invoke closing TsFile after insert data to memTable, we shouldn't flush until invoke
         // flushing memTable in System module.
         Future<?> future = addAMemtableIntoFlushingList(tmpMemTable);
-        shouldClose = true;
         closeFuture = future;
+        shouldClose = true;
         return future;
       } catch (Exception e) {
         logger.error(
@@ -1966,7 +1966,7 @@ public class TsFileProcessor {
             flushingMemTables.size());
       }
       // Report to System
-      SystemInfo.getInstance().resetStorageGroupStatus(dataRegionInfo);
+      SystemInfo.getInstance().resetDatabaseStatus(dataRegionInfo);
       SystemInfo.getInstance().resetFlushingMemTableCost(releasedMemTableCost);
       if (logger.isDebugEnabled()) {
         logger.debug(

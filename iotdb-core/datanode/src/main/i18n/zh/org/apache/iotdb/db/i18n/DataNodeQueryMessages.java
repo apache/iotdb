@@ -21,6 +21,22 @@ package org.apache.iotdb.db.i18n;
 
 public final class DataNodeQueryMessages {
 
+  public static final String
+      EXCEPTION_NO_EXTERNAL_PIPE_PLUGIN_NAMED_ARG_IS_VISIBLE_IN_THE_CURRENT_SQL_DIALECT_18B83801 =
+          "当前 SQL 方言中没有可见的名为 %s 的外部 PipePlugin";
+  public static final String
+      EXCEPTION_FAILED_TO_READ_THE_PIPE_PLUGIN_JAR_AT_ARG_AC8E571A =
+          "无法读取位于 %s 的 PipePlugin JAR 文件";
+
+  public static final String
+      EXCEPTION_FAILED_TO_SHOW_CREATE_FUNCTION_ARG_THE_FUNCTION_DOES_NOT_EXIST_6E9A8A0B =
+          "SHOW CREATE FUNCTION 失败，函数 %s 不存在。";
+  public static final String
+      EXCEPTION_FAILED_TO_SHOW_CREATE_TRIGGER_ARG_THE_TRIGGER_DOES_NOT_EXIST_F7121173 =
+          "SHOW CREATE TRIGGER 失败，触发器 %s 不存在。";
+  public static final String
+      EXCEPTION_FAILED_TO_SHOW_CREATE_CONTINUOUS_QUERY_ARG_THE_CONTINUOUS_QUERY_DOES_NOT_EXIST_AC12C361 =
+          "SHOW CREATE CONTINUOUS QUERY 失败，连续查询 %s 不存在。";
   public static final String EXCEPTION_TEST_INSERTION_REQUIRES_AN_EXISTING_DATA_PARTITION_FOR_ARG_AT_ARG_A5AABFF2 =
       "测试写入要求设备 %s 在时间 %s 的数据分区已存在";
 
@@ -4381,8 +4397,6 @@ public final class DataNodeQueryMessages {
   public static final String EXCEPTION_CURRENT_THREAD_DOES_NOT_HOLD_LOCK_68FFB1D9 = "当前线程未持有锁";
   public static final String EXCEPTION_ROOT_OPERATOR_SHOULD_NOT_BE_NULL_F4890A7A = "root Operator 不能为空";
   public static final String EXCEPTION_SINK_SHOULD_NOT_BE_NULL_3CC4F006 = "Sink 不能为空";
-  public static final String EXCEPTION_INITIALCOUNT_SHOULDN_QUOTE_T_BE_NULL_HERE_8B333953 =
-      "initialCount 在此处不能为空";
   public static final String EXCEPTION_COUNT_SHOULDN_QUOTE_T_BE_NULL_HERE_1EBA9339 =
       "count 在此处不能为空";
   public static final String EXCEPTION_TASKID_IS_NULL_E1221EB2 = "taskId 不能为空";
@@ -5501,6 +5515,9 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_ALL_COALESCE_OPERANDS_A5374A6A = "所有 COALESCE 操作数";
 
+  public static final String EXCEPTION_TUPLE_IN_REQUIRES_COLUMN_REFERENCES_ON_THE_LEFT_AND_ROWS_OF_STRING_LITERALS_OR_NULL_ON_THE_RIGHT_C27A8F43 =
+      "元组 IN 左侧必须是列引用，右侧必须是由字符串字面量或 NULL 组成的元组列表";
+
   public static final String EXCEPTION_IN_VALUE_AND_LIST_ITEMS_5D5CF98A = "IN 的值和列表项";
 
   public static final String EXCEPTION_CONSTANT_EXPRESSION_CANNOT_CONTAIN_A_SUBQUERY_60319D92 =
@@ -5524,6 +5541,9 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_ORDER_BY_IN_SUBQUERY_MAY_HAVE_NO_EFFECT_8A480B62 =
       "子查询中的 ORDER BY 可能不生效";
+
+  public static final String EXCEPTION_TZ_CLAUSES_OF_SUBQUERIES_ARE_INCONSISTENT_ARG_11B52902 =
+      "子查询的 TZ() 子句不一致：%s";
 
   public static final String EXCEPTION_WHERE_CLAUSE_6F66E904 = "WHERE 子句";
 
@@ -5726,6 +5746,63 @@ public final class DataNodeQueryMessages {
   public static final String EXCEPTION_ARG_ARG_MS_ARG_INVOCATIONS_ARG_APPLICATIONS_F056BD84 =
       "%s：%s ms，调用 %s 次，应用 %s 次";
 
+  public static final String EXCEPTION_COLUMNS_EXPRESSIONS_CANNOT_BE_USED_TO_INFER_SOURCE_COLUMN_GROUPS_IN_A_MULTI_VALUE_UNPIVOT_D780C590 =
+      "COLUMNS 表达式不能推断多 VALUE UNPIVOT 的源列组";
+  public static final String EXCEPTION_COLUMNS_EXPRESSION_IN_UNPIVOT_DID_NOT_SELECT_ANY_SOURCE_COLUMNS_933A605D =
+      "UNPIVOT 中的 COLUMNS 表达式未选中任何源列";
+  public static final String EXCEPTION_ALL_SOURCE_COLUMN_GROUPS_IN_A_MULTI_VALUE_UNPIVOT_MUST_CONTAIN_THE_SAME_NUMBER_OF_COLUMNS_3B42B00F =
+      "多 VALUE UNPIVOT 的所有源列组必须包含相同数量的列";
+  public static final String EXCEPTION_THE_NUMBER_OF_SOURCE_COLUMNS_IN_EACH_UNPIVOT_GROUP_MUST_MATCH_THE_NUMBER_OF_VALUE_COLUMNS_B6681F40 =
+      "每个 UNPIVOT 源列组的列数必须等于 VALUE 列数";
+  public static final String EXCEPTION_SOURCE_COLUMN_GROUPS_IN_A_MULTI_VALUE_UNPIVOT_DO_NOT_SUPPORT_EXPRESSIONS_OR_CASTS_2234733C =
+      "多 VALUE UNPIVOT 的源列组不支持表达式或类型转换";
+  public static final String EXCEPTION_EACH_SOURCE_EXPRESSION_IN_A_SINGLE_VALUE_UNPIVOT_MUST_REFERENCE_EXACTLY_ONE_INPUT_COLUMN_8A926C8E =
+      "单 VALUE UNPIVOT 的每个源表达式必须恰好引用一个输入列";
+  public static final String EXCEPTION_DUPLICATE_COLUMN_NAME_IN_UNPIVOT_OUTPUT_ARG_75EC57F1 =
+      "UNPIVOT 输出列名重复：%s";
+  public static final String EXCEPTION_UNPIVOT_SOURCE_TYPES_ARE_NOT_COMPATIBLE_C171107C =
+      "UNPIVOT 源列类型不兼容";
+  public static final String EXCEPTION_UNPIVOT_SOURCE_COLUMN_DOES_NOT_EXIST_ARG_F62BA0EC =
+      "UNPIVOT 源列不存在：%s";
+  public static final String EXCEPTION_UNPIVOT_SOURCE_COLUMN_IS_AMBIGUOUS_ARG_8533957A =
+      "UNPIVOT 源列存在歧义：%s";
+  public static final String EXCEPTION_INCLUDE_NULLS_IS_ONLY_SUPPORTED_IN_SQL_STYLE_UNPIVOT_055D9EEA =
+      "只有 SQL 风格 UNPIVOT 支持 INCLUDE NULLS";
+  public static final String EXCEPTION_UNPIVOT_SOURCE_EXPRESSIONS_CANNOT_CONTAIN_AGGREGATE_WINDOW_OR_SUBQUERY_EXPRESSIONS_D0BF754B =
+      "UNPIVOT 源表达式不能包含聚合、窗口或子查询表达式";
+  public static final String EXCEPTION_DYNAMIC_PIVOT_REQUIRES_INPUT_MATERIALIZATION_BEFORE_ANALYSIS_7867520A =
+      "动态 PIVOT 需要在分析前物化输入";
+  public static final String EXCEPTION_PIVOT_ON_EXPRESSIONS_MUST_NOT_CONTAIN_AGGREGATES_WINDOW_FUNCTIONS_OR_SUBQUERIES_7871DB04 =
+      "PIVOT ON 表达式不能包含聚合函数、窗口函数或子查询";
+  public static final String EXCEPTION_PIVOT_USING_MUST_CONTAIN_EXACTLY_ONE_AGGREGATE_WITHOUT_WINDOW_FUNCTIONS_OR_SUBQUERIES_FCBE60F2 =
+      "PIVOT USING 必须恰好包含一个聚合函数，且不能包含窗口函数或子查询";
+  public static final String EXCEPTION_PIVOT_GROUP_BY_ACCEPTS_ONLY_INPUT_COLUMN_REFERENCES_4C143F37 =
+      "PIVOT GROUP BY 仅支持引用输入列";
+  public static final String EXCEPTION_PIVOT_IN_VALUES_MUST_BE_CONSTANT_AND_CONVERTIBLE_TO_THE_ON_EXPRESSION_TYPE_760875BC =
+      "PIVOT IN 值必须是常量且可以转换为 ON 表达式的类型";
+  public static final String EXCEPTION_DUPLICATE_VALUE_IN_PIVOT_IN_LIST_ARG_9051FEC2 =
+      "PIVOT IN 列表中存在重复值：%s";
+  public static final String EXCEPTION_PIVOT_USING_CANNOT_REFERENCE_INPUT_COLUMNS_OUTSIDE_ITS_AGGREGATE_54DA6E29 =
+      "PIVOT USING 不得在聚合函数外引用输入列";
+  public static final String EXCEPTION_DYNAMIC_PIVOT_NESTING_DEPTH_EXCEEDS_EIGHT_A3F4F166 =
+      "动态 PIVOT 嵌套深度超过八层";
+  public static final String MESSAGE_DISCOVER_DYNAMIC_PIVOT_INPUT_5EBD15BB =
+      "发现动态 PIVOT 输入";
+  public static final String EXCEPTION_DYNAMIC_PIVOT_INPUT_SCHEMA_CHANGED_6A26E6B0 =
+      "动态 PIVOT 输入结构发生变化";
+  public static final String EXCEPTION_DYNAMIC_PIVOT_INPUT_EXCEEDS_PIVOT_INPUT_BUFFER_SIZE_IN_BYTES_9E2FA334 =
+      "动态 PIVOT 输入超出 pivot_input_buffer_size_in_bytes";
+  public static final String EXCEPTION_DYNAMIC_PIVOT_INPUT_EXCEEDS_PIVOT_INPUT_MAX_ROWS_BC1F0F40 =
+      "动态 PIVOT 输入超出 pivot_input_max_rows";
+  public static final String EXCEPTION_DYNAMIC_PIVOT_ON_TYPE_IS_NOT_SUPPORTED_A8F057D9 =
+      "动态 PIVOT ON 类型不受支持";
+  public static final String EXCEPTION_DYNAMIC_PIVOT_PRODUCED_NO_COLUMNS_AND_NO_ROW_DIMENSION_COLUMNS_ARE_AVAILABLE_25DD42E0 =
+      "动态 PIVOT 没有生成列且不存在行维度列";
+  public static final String MESSAGE_UNPIVOT_ARG_8F0CF12D = "逆透视-%s";
+  public static final String MESSAGE_SOURCES_ARG_C7AF5307 = "源列: %s";
+  public static final String MESSAGE_INCLUDENULLS_ARG_13BDAF67 = "包含空值: %s";
+  public static final String EXCEPTION_PIVOT_OUTPUT_COLUMN_COUNT_ARG_EXCEEDS_PIVOT_LIMIT_ARG_644AC9B8 =
+      "PIVOT 输出列数 %d 超过 pivot_limit %d";
   public static final String INVALID_SCALAR_ARGUMENT_S_VALUE_OUT_OF_RANGE_FOR_INT32_A865664C =
       "无效标量参数 '%s'。值超出 INT32 的范围";
 
@@ -5756,4 +5833,10 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_ROWLIMIT_MUST_BE_POSITIVE_BUT_WAS_ARG_E10AF0CD =
       "rowLimit 必须为正数，但实际值为：%d";
+
+  public static final String EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1 =
+      "PREPARE 仅支持查询语句";
+
+  public static final String EXCEPTION_EXECUTE_IMMEDIATE_ONLY_SUPPORTS_QUERY_STATEMENTS_8AB6F313 =
+      "EXECUTE IMMEDIATE 仅支持查询语句";
 }

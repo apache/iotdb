@@ -54,13 +54,6 @@ public abstract class AbstractTableSchemaQueryAttributeSecurityVisitor<R>
   }
 
   @Override
-  public R visitFilter(
-      final org.apache.iotdb.commons.queryengine.plan.relational.planner.node.FilterNode node,
-      final ConsensusGroupId context) {
-    return node.getChild().accept(this, context);
-  }
-
-  @Override
   public R visitTableDeviceFetch(final TableDeviceFetchNode node, final ConsensusGroupId context) {
     return visitTableDeviceSourceNode(node, context);
   }

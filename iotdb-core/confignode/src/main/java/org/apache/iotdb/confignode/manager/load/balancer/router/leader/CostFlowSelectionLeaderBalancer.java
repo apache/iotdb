@@ -87,32 +87,18 @@ public class CostFlowSelectionLeaderBalancer extends AbstractLeaderBalancer {
       Map<TConsensusGroupId, Integer> regionLeaderMap,
       Map<Integer, NodeStatistics> dataNodeStatisticsMap,
       Map<TConsensusGroupId, Map<Integer, RegionStatistics>> regionStatisticsMap) {
-    Map<TConsensusGroupId, Integer> result =
-        computeLeaderDistribution(
-            databaseRegionGroupMap,
-            regionLocationMap,
-            regionLeaderMap,
-            dataNodeStatisticsMap,
-            regionStatisticsMap);
-    clear();
-    return result;
-  }
-
-  private Map<TConsensusGroupId, Integer> computeLeaderDistribution(
-      Map<String, List<TConsensusGroupId>> databaseRegionGroupMap,
-      Map<TConsensusGroupId, Set<Integer>> regionLocationMap,
-      Map<TConsensusGroupId, Integer> regionLeaderMap,
-      Map<Integer, NodeStatistics> dataNodeStatisticsMap,
-      Map<TConsensusGroupId, Map<Integer, RegionStatistics>> regionStatisticsMap) {
     initialize(
         databaseRegionGroupMap,
         regionLocationMap,
         regionLeaderMap,
         dataNodeStatisticsMap,
         regionStatisticsMap);
+    Map<TConsensusGroupId, Integer> result;
     constructFlowNetwork();
     dinicAlgorithm();
-    return collectLeaderDistribution();
+    result = collectLeaderDistribution();
+    clear();
+    return result;
   }
 
   @Override
@@ -149,7 +135,7 @@ public class CostFlowSelectionLeaderBalancer extends AbstractLeaderBalancer {
               .get(regionGroupId)
               .forEach(
                   dataNodeId -> {
-                    if (isDataNodeAvailable(regionGroupId, dataNodeId)) {
+                    if (isDataNodeAvailableForRegionGroup(regionGroupId, dataNodeId)) {
                       // Map DataNode to DataNode vertices
                       if (!sDVertexMap.get(database).containsKey(dataNodeId)) {
                         sDVertexMap.get(database).put(dataNodeId, maxVertex);
@@ -203,7 +189,7 @@ public class CostFlowSelectionLeaderBalancer extends AbstractLeaderBalancer {
               .get(regionGroupId)
               .forEach(
                   dataNodeId -> {
-                    if (isDataNodeAvailable(regionGroupId, dataNodeId)) {
+                    if (isDataNodeAvailableForRegionGroup(regionGroupId, dataNodeId)) {
                       int sDVertex = sDVertexMap.get(database).get(dataNodeId);
                       int tDVertex = tDVertexMap.get(dataNodeId);
                       int leaderCount = leaderCounter.merge(dataNodeId, 1, Integer::sum);
@@ -225,7 +211,7 @@ public class CostFlowSelectionLeaderBalancer extends AbstractLeaderBalancer {
         (regionGroupId, dataNodeIds) ->
             dataNodeIds.forEach(
                 dataNodeId -> {
-                  if (isDataNodeAvailable(regionGroupId, dataNodeId)
+                  if (isDataNodeAvailableForRegionGroup(regionGroupId, dataNodeId)
                       && tDVertexMap.containsKey(dataNodeId)) {
                     int tDVertex = tDVertexMap.get(dataNodeId);
                     int leaderCount = maxLeaderCounter.merge(dataNodeId, 1, Integer::sum);
@@ -243,19 +229,17 @@ public class CostFlowSelectionLeaderBalancer extends AbstractLeaderBalancer {
         .get(regionGroupId)
         .forEach(
             dataNodeId -> {
-              if (isDataNodeAvailable(regionGroupId, dataNodeId)
+              if (isDataNodeAvailableForRegionGroup(regionGroupId, dataNodeId)
                   && isRegionAvailable(regionGroupId, dataNodeId)) {
-                addLeaderEdge(database, regionGroupId, rVertex, dataNodeId);
+                int sDVertex = sDVertexMap.get(database).get(dataNodeId);
+                // Keeping the current leader costs 0; moving it costs 1.
+                int cost =
+                    Objects.equals(regionLeaderMap.getOrDefault(regionGroupId, -1), dataNodeId)
+                        ? 0
+                        : 1;
+                addAdjacentEdges(rVertex, sDVertex, 1, cost);
               }
             });
-  }
-
-  private void addLeaderEdge(
-      String database, TConsensusGroupId regionGroupId, int rVertex, int dataNodeId) {
-    int sDVertex = sDVertexMap.get(database).get(dataNodeId);
-    // Keeping the current leader costs 0; moving it costs 1.
-    int cost = Objects.equals(regionLeaderMap.getOrDefault(regionGroupId, -1), dataNodeId) ? 0 : 1;
-    addAdjacentEdges(rVertex, sDVertex, 1, cost);
   }
 
   private void addAdjacentEdges(int fromVertex, int destVertex, int capacity, int cost) {

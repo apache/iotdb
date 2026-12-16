@@ -165,17 +165,7 @@ public abstract class AbstractPipeTableModelSharedClusterIT
       try (final Connection connection = env.getConnection(dialect);
           final Statement statement = connection.createStatement()) {
         final boolean tableModel = BaseEnv.TABLE_SQL_DIALECT.equals(dialect);
-        final List<String> databases = TestUtils.showUserDatabasesWithRetry(statement, tableModel);
-        for (final String database : databases) {
-          if (BaseEnv.TABLE_SQL_DIALECT.equals(dialect)) {
-            // A preceding DROP TABLE/VIEW can still be running after the pipe progress marker.
-            TestUtils.dropDatabaseWithRetry(
-                statement, "\"" + database.replace("\"", "\"\"") + "\"");
-          } else {
-            TestUtils.deleteDatabaseWithRetry(statement, database);
-          }
-        }
-        TestUtils.waitForDatabasesAbsent(statement, databases);
+        TestUtils.cleanUserDatabases(statement, tableModel);
         if (BaseEnv.TREE_SQL_DIALECT.equals(dialect)) {
           deleteUsersAndRoles(statement);
         }

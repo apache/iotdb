@@ -128,7 +128,8 @@ public abstract class AbstractLeaderBalancer {
   }
 
   /** Evaluate node eligibility for the group without changing the default node policy. */
-  protected boolean isDataNodeAvailable(TConsensusGroupId regionGroupId, int dataNodeId) {
+  protected boolean isDataNodeAvailableForRegionGroup(
+      TConsensusGroupId regionGroupId, int dataNodeId) {
     return isDataNodeAvailable(dataNodeId);
   }
 

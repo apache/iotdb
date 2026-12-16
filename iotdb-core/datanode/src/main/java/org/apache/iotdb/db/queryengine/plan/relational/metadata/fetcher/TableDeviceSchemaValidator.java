@@ -75,6 +75,9 @@ public class TableDeviceSchemaValidator {
     // High-cost operations, shall only be called once
     final List<Object[]> deviceIdList = schemaValidation.getDeviceIdList();
     final List<String> attributeKeyList = schemaValidation.getAttributeColumnNameList();
+    final TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
+    final boolean tableHasAttributeColumns =
+        cache.hasAttributeColumns(schemaValidation.getDatabase(), schemaValidation.getTableName());
     // In normal inserts, null attributes mean no-op. Raw null is reserved for explicit clears.
     final List<Object[]> attributeValueList =
         normalizeNullAttributeValuesForInsert(schemaValidation.getAttributeValueList());
@@ -88,12 +91,17 @@ public class TableDeviceSchemaValidator {
     }
     ValidateResult validateResult =
         validateDeviceSchemaInCache(
-            schemaValidation, deviceIdList, attributeKeyList, attributeValueList);
+            schemaValidation,
+            deviceIdList,
+            attributeKeyList,
+            attributeValueList,
+            tableHasAttributeColumns);
     if (LOGGER.isDebugEnabled()) {
       LOGGER.debug(
           DataNodeQueryMessages.DEVICES_ARE_MISSING, validateResult.missingDeviceIndexList.size());
     }
 
+    // Fetch cold devices to distinguish existing devices from devices that need creation.
     if (!validateResult.missingDeviceIndexList.isEmpty()) {
       validateResult =
           fetchAndValidateDeviceSchema(
@@ -115,13 +123,23 @@ public class TableDeviceSchemaValidator {
           attributeKeyList,
           attributeValueList);
     }
+
+    if (!tableHasAttributeColumns && (context == null || !context.isTestInsert())) {
+      validateResult.missingDeviceIndexList.forEach(
+          deviceIndex ->
+              cache.putNoAttributeSchema(
+                  schemaValidation.getDatabase(),
+                  convertTagValuesToDeviceID(
+                      schemaValidation.getTableName(), (String[]) deviceIdList.get(deviceIndex))));
+    }
   }
 
   private ValidateResult validateDeviceSchemaInCache(
       final ITableDeviceSchemaValidation schemaValidation,
       final List<Object[]> deviceIdList,
       final List<String> attributeKeyList,
-      final List<Object[]> attributeValueList) {
+      final List<Object[]> attributeValueList,
+      final boolean tableHasAttributeColumns) {
     final ValidateResult result = new ValidateResult();
 
     for (int i = 0, size = deviceIdList.size(); i < size; i++) {
@@ -130,7 +148,8 @@ public class TableDeviceSchemaValidator {
               .getDeviceAttribute(
                   schemaValidation.getDatabase(),
                   convertTagValuesToDeviceID(
-                      schemaValidation.getTableName(), (String[]) deviceIdList.get(i)));
+                      schemaValidation.getTableName(), (String[]) deviceIdList.get(i)),
+                  tableHasAttributeColumns);
       if (attributeMap == null) {
         result.missingDeviceIndexList.add(i);
       } else {

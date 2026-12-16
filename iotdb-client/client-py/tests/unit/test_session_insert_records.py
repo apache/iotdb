@@ -16,7 +16,51 @@
 # under the License.
 #
 
+from unittest.mock import Mock
+
+import pytest
+
 from iotdb.Session import Session
+from iotdb.thrift.common.ttypes import TSStatus
+
+
+@pytest.mark.parametrize(
+    "insert, aligned",
+    [(Session.insert_str_record, False), (Session.insert_aligned_str_record, True)],
+)
+def test_insert_str_record_filters_none(insert, aligned):
+    session = Session("localhost", 6667)
+    connection = Mock(session_id=1)
+    session.get_connection = Mock(return_value=connection)
+    send = connection.client.insertStringRecord
+    send.return_value = TSStatus(code=200)
+
+    insert(session, "root.sg.d1", 1, ["s1", "s2", "s3", "s4"], [None, "ok", "", None])
+
+    send.assert_called_once()
+    request = send.call_args[0][0]
+    assert request.measurements == ["s2", "s3"]
+    assert request.values == ["ok", ""]
+    assert request.isAligned is aligned
+
+
+@pytest.mark.parametrize(
+    "insert", [Session.insert_str_record, Session.insert_aligned_str_record]
+)
+def test_insert_str_record_skips_all_none(insert):
+    session = Session("localhost", 6667)
+    session.get_connection = Mock()
+
+    insert(session, "root.sg.d1", 1, ["s1", "s2"], [None, None])
+
+    session.get_connection.assert_not_called()
+
+
+def test_insert_str_record_checks_lengths_before_filtering():
+    session = Session("localhost", 6667)
+
+    with pytest.raises(RuntimeError, match="length of measurements"):
+        session.insert_str_record("root.sg.d1", 1, ["s1"], ["ok", None])
 
 
 def test_one_device_string_request_sorts_stably_by_timestamp():
