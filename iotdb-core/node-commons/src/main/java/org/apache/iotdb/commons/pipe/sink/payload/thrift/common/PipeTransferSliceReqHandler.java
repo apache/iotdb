@@ -96,6 +96,7 @@ public class PipeTransferSliceReqHandler {
             req,
             true,
             () -> {
+              reserveSliceMemory.run();
               if (isNewRequest
                   && pendingUdpRequests.size()
                       >= PipeConfig.getInstance()
@@ -104,7 +105,6 @@ public class PipeTransferSliceReqHandler {
                     pendingUdpRequests.entrySet().iterator();
                 evictUdpRequest(iterator, iterator.next(), onEviction);
               }
-              reserveSliceMemory.run();
             });
     if (result == SliceReceiveResult.INVALID) {
       discardUdpRequest(udpOrderId);

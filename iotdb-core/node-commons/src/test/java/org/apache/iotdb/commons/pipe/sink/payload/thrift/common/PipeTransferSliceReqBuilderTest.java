@@ -21,6 +21,7 @@ package org.apache.iotdb.commons.pipe.sink.payload.thrift.common;
 
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
+import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.sink.payload.airgap.AirGapOneByteResponse;
 import org.apache.iotdb.commons.pipe.sink.payload.airgap.AirGapUdpProtocol;
@@ -341,6 +342,48 @@ public class PipeTransferSliceReqBuilderTest {
     Assert.assertEquals(
         PipeTransferSliceReqHandler.SliceReceiveResult.DROPPED,
         handler.receiveSliceWithReordering(delayedSlice, () -> Assert.fail(), evictedIds::add));
+  }
+
+  @Test
+  public void testUdpSliceReservationFailureDoesNotEvictPendingRequest() throws IOException {
+    commonConfig.setPipeAirGapReceiverUdpMaxPendingRequestCount(1);
+    final TPipeTransferReq req = createReq(IoTDBSinkRequestVersion.VERSION_1.getVersion(), 4);
+    final PipeTransferSliceReqHandler handler = new PipeTransferSliceReqHandler();
+    final List<Long> evictedIds = new ArrayList<>();
+    final PipeTransferSliceReq existingFirstSlice =
+        PipeTransferSliceReq.toTPipeTransferReq(1, req.getType(), 0, 2, req.body.duplicate(), 0, 2);
+    final PipeTransferSliceReq existingLastSlice =
+        PipeTransferSliceReq.toTPipeTransferReq(1, req.getType(), 1, 2, req.body.duplicate(), 2, 4);
+    final PipeTransferSliceReq newFirstSlice =
+        PipeTransferSliceReq.toTPipeTransferReq(2, req.getType(), 0, 2, req.body.duplicate(), 0, 2);
+
+    Assert.assertEquals(
+        PipeTransferSliceReqHandler.SliceReceiveResult.NEW_ORDER,
+        handler.receiveSliceWithReordering(existingFirstSlice, () -> {}, evictedIds::add));
+    Assert.assertThrows(
+        PipeRuntimeOutOfMemoryCriticalException.class,
+        () ->
+            handler.receiveSliceWithReordering(
+                newFirstSlice,
+                () -> {
+                  throw new PipeRuntimeOutOfMemoryCriticalException(
+                      "Unable to reserve slice memory");
+                },
+                evictedIds::add));
+
+    Assert.assertTrue(evictedIds.isEmpty());
+    Assert.assertEquals(
+        PipeTransferSliceReqHandler.SliceReceiveResult.ACCEPTED,
+        handler.receiveSliceWithReordering(existingLastSlice, () -> {}, evictedIds::add));
+    Assert.assertTrue(handler.isComplete(1));
+    Assert.assertEquals(
+        PipeTransferSliceReqHandler.SliceReceiveResult.NEW_ORDER,
+        handler.receiveSliceWithReordering(newFirstSlice, () -> {}, evictedIds::add));
+    Assert.assertEquals(Collections.singletonList(1L), evictedIds);
+    Assert.assertEquals(
+        PipeTransferSliceReqHandler.SliceReceiveResult.DROPPED,
+        handler.receiveSliceWithReordering(
+            existingLastSlice, () -> Assert.fail(), evictedIds::add));
   }
 
   @Test
