@@ -81,7 +81,8 @@ public class CompactionTaskComparatorTest {
             new FakedTsFileResource(new File(String.format("%d-%d-0-0.tsfile", i + j, i + j)), i));
       }
       compactionTasks[i] =
-          new FakedInnerSpaceCompactionTask("fakeSg", 0, tsFileManager, i % 2 == 0, resources, 0);
+          new FakedInnerSpaceCompactionTask(
+              "fakeSg", 0, tsFileManager, i % 2 == 0, resources, CompactionTaskSerialID.ZERO);
       compactionTaskQueue.put(compactionTasks[i]);
     }
 
@@ -102,7 +103,8 @@ public class CompactionTaskComparatorTest {
             new FakedTsFileResource(new File(String.format("%d-%d-0-0.tsfile", i + j, i + j)), 1));
       }
       compactionTasks[i] =
-          new FakedInnerSpaceCompactionTask("fakeSg", 0, tsFileManager, true, resources, 0);
+          new FakedInnerSpaceCompactionTask(
+              "fakeSg", 0, tsFileManager, true, resources, CompactionTaskSerialID.ZERO);
       compactionTaskQueue.put(compactionTasks[i]);
     }
 
@@ -124,7 +126,8 @@ public class CompactionTaskComparatorTest {
                 new File(String.format("%d-%d-0-0.tsfile", i + j, i + j)), j - i + 101));
       }
       compactionTasks[i] =
-          new FakedInnerSpaceCompactionTask("fakeSg", 0, tsFileManager, true, resources, 0);
+          new FakedInnerSpaceCompactionTask(
+              "fakeSg", 0, tsFileManager, true, resources, CompactionTaskSerialID.ZERO);
       compactionTaskQueue.put(compactionTasks[i]);
     }
 
@@ -146,7 +149,8 @@ public class CompactionTaskComparatorTest {
                 new File(String.format("%d-%d-%d-0.tsfile", i + j, i + j, j - i + 101)), 1));
       }
       compactionTasks[i] =
-          new FakedInnerSpaceCompactionTask("fakeSg", 0, tsFileManager, true, resources, 0);
+          new FakedInnerSpaceCompactionTask(
+              "fakeSg", 0, tsFileManager, true, resources, CompactionTaskSerialID.ZERO);
       compactionTaskQueue.put(compactionTasks[i]);
     }
 
@@ -180,7 +184,8 @@ public class CompactionTaskComparatorTest {
                 new File(String.format("%d-%d-%d-0.tsfile", i + j, i + j, j - i + 101)), 1));
       }
       compactionTasks[i] =
-          new FakedInnerSpaceCompactionTask("fakeSg", 0, tsFileManager, true, resources, 0);
+          new FakedInnerSpaceCompactionTask(
+              "fakeSg", 0, tsFileManager, true, resources, CompactionTaskSerialID.ZERO);
       limitQueue.add(compactionTasks[i]);
     }
 
@@ -202,7 +207,8 @@ public class CompactionTaskComparatorTest {
                 new File(String.format("%d-%d-0-0.tsfile", i + j, i + j, j - i + 101)), 1));
       }
       compactionTasks[i] =
-          new FakedInnerSpaceCompactionTask("fakeSg", 0, tsFileManager, true, resources, 0);
+          new FakedInnerSpaceCompactionTask(
+              "fakeSg", 0, tsFileManager, true, resources, CompactionTaskSerialID.ZERO);
       compactionTaskQueue.put(compactionTasks[i]);
     }
 
@@ -225,7 +231,8 @@ public class CompactionTaskComparatorTest {
             new FakedTsFileResource(new File(String.format("%d-%d-0-0.tsfile", i + j, i + j)), 1));
       }
       innerCompactionTasks[i] =
-          new FakedInnerSpaceCompactionTask("fakeSg", 0, tsFileManager, true, resources, 0);
+          new FakedInnerSpaceCompactionTask(
+              "fakeSg", 0, tsFileManager, true, resources, CompactionTaskSerialID.ZERO);
     }
 
     for (int i = 0; i < 100; ++i) {
@@ -241,7 +248,12 @@ public class CompactionTaskComparatorTest {
       }
       crossCompactionTasks[i] =
           new FakeCrossSpaceCompactionTask(
-              "fakeSg", 0, tsFileManager, sequenceResources, unsequenceResources, 0);
+              "fakeSg",
+              0,
+              tsFileManager,
+              sequenceResources,
+              unsequenceResources,
+              CompactionTaskSerialID.ZERO);
     }
 
     for (int i = 0; i < 100; i++) {
@@ -278,7 +290,12 @@ public class CompactionTaskComparatorTest {
       }
       crossCompactionTasks[i] =
           new FakeCrossSpaceCompactionTask(
-              "fakeSg", 0, tsFileManager, sequenceResources, unsequenceResources, 0);
+              "fakeSg",
+              0,
+              tsFileManager,
+              sequenceResources,
+              unsequenceResources,
+              CompactionTaskSerialID.ZERO);
       compactionTaskQueue.put(crossCompactionTasks[i]);
     }
     for (int i = 100; i < 200; ++i) {
@@ -294,7 +311,12 @@ public class CompactionTaskComparatorTest {
       }
       crossCompactionTasks[i] =
           new FakeCrossSpaceCompactionTask(
-              "fakeSg", 0, tsFileManager, sequenceResources, unsequenceResources, 0);
+              "fakeSg",
+              0,
+              tsFileManager,
+              sequenceResources,
+              unsequenceResources,
+              CompactionTaskSerialID.ZERO);
       compactionTaskQueue.put(crossCompactionTasks[i]);
     }
 
@@ -324,7 +346,7 @@ public class CompactionTaskComparatorTest {
                 tsFileManagers[i],
                 true,
                 resources,
-                new CompactionTaskSerialID(j, globalSerialId++)));
+                new CompactionTaskSerialID(globalSerialId++, j)));
       }
     }
 
@@ -347,9 +369,16 @@ public class CompactionTaskComparatorTest {
             IoTDBDescriptor.getInstance().getConfig().getCandidateCompactionTaskQueueSize(),
             new DefaultCompactionTaskComparatorImpl());
     candidateCompactionTaskQueue.put(
-        new FakedInnerSpaceCompactionTask("fakeSg", 5, tsFileManager, true, resources, 0));
+        new FakedInnerSpaceCompactionTask(
+            "fakeSg", 5, tsFileManager, true, resources, CompactionTaskSerialID.ZERO));
     candidateCompactionTaskQueue.put(
-        new FakedInnerSpaceCompactionTask("otherSg", 10, otherDatabaseManager, true, resources, 1));
+        new FakedInnerSpaceCompactionTask(
+            "otherSg",
+            10,
+            otherDatabaseManager,
+            true,
+            resources,
+            new CompactionTaskSerialID(0, 1)));
 
     Assert.assertEquals(10, candidateCompactionTaskQueue.take().getTimePartition());
     Assert.assertEquals(5, candidateCompactionTaskQueue.take().getTimePartition());
@@ -379,7 +408,8 @@ public class CompactionTaskComparatorTest {
             new DefaultCompactionTaskComparatorImpl());
     for (int i = 0; i < 10; i++) {
       FakedInnerSpaceCompactionTask task =
-          new FakedInnerSpaceCompactionTask("fakeSg", i, tsFileManager, true, resources1, 0);
+          new FakedInnerSpaceCompactionTask(
+              "fakeSg", i, tsFileManager, true, resources1, CompactionTaskSerialID.ZERO);
       candidateCompactionTaskQueue.put(task);
     }
 
@@ -413,7 +443,7 @@ public class CompactionTaskComparatorTest {
               unseqResources,
               new FastCompactionPerformer(true),
               0,
-              0);
+              CompactionTaskSerialID.ZERO);
       candidateCompactionTaskQueue.put(task);
     }
 
@@ -438,7 +468,7 @@ public class CompactionTaskComparatorTest {
                 new FakedTsFileResource(new File(String.format("%d-%d-0-0.tsfile", 1, 1)), 1)),
             true,
             new FastCompactionPerformer(false),
-            0));
+            CompactionTaskSerialID.ZERO));
     candidateCompactionTaskQueue.put(
         new FakedInnerSpaceCompactionTask(
             "fakeSg",
@@ -447,7 +477,7 @@ public class CompactionTaskComparatorTest {
             true,
             Collections.singletonList(
                 new FakedTsFileResource(new File(String.format("%d-%d-0-0.tsfile", 1, 2)), 1)),
-            0));
+            CompactionTaskSerialID.ZERO));
     candidateCompactionTaskQueue.put(
         new SettleCompactionTask(
             1,
@@ -457,7 +487,7 @@ public class CompactionTaskComparatorTest {
                 new FakedTsFileResource(new File(String.format("%d-%d-0-0.tsfile", 1, 3)), 1)),
             true,
             new FastCompactionPerformer(false),
-            0));
+            CompactionTaskSerialID.ZERO));
 
     Assert.assertEquals(
         candidateCompactionTaskQueue.take().getCompactionTaskType(), CompactionTaskType.SETTLE);
@@ -468,22 +498,6 @@ public class CompactionTaskComparatorTest {
   }
 
   private static class FakedInnerSpaceCompactionTask extends InnerSpaceCompactionTask {
-
-    public FakedInnerSpaceCompactionTask(
-        String databaseName,
-        long timePartition,
-        TsFileManager tsFileManager,
-        boolean sequence,
-        List<TsFileResource> selectedTsFileResourceList,
-        long serialId) {
-      this(
-          databaseName,
-          timePartition,
-          tsFileManager,
-          sequence,
-          selectedTsFileResourceList,
-          CompactionTaskSerialID.fromPacked(serialId));
-    }
 
     public FakedInnerSpaceCompactionTask(
         String databaseName,
@@ -520,7 +534,7 @@ public class CompactionTaskComparatorTest {
         TsFileManager tsFileManager,
         List<TsFileResource> selectedSequenceFiles,
         List<TsFileResource> selectedUnsequenceFiles,
-        long serialId) {
+        CompactionTaskSerialID serialId) {
       super(
           timePartition,
           tsFileManager,

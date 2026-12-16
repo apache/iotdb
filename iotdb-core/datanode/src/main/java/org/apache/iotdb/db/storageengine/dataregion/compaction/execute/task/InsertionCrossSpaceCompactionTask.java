@@ -57,20 +57,6 @@ public class InsertionCrossSpaceCompactionTask extends AbstractCompactionTask {
       long timePartition,
       TsFileManager tsFileManager,
       InsertionCrossCompactionTaskResource taskResource,
-      long serialId) {
-    this(
-        phaser,
-        timePartition,
-        tsFileManager,
-        taskResource,
-        CompactionTaskSerialID.fromPacked(serialId));
-  }
-
-  public InsertionCrossSpaceCompactionTask(
-      Phaser phaser,
-      long timePartition,
-      TsFileManager tsFileManager,
-      InsertionCrossCompactionTaskResource taskResource,
       CompactionTaskSerialID serialId) {
     super(
         tsFileManager.getDatabaseName(),

@@ -24,7 +24,6 @@ import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.AbstractCompactionTest;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.FileCannotTransitToCompactingException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.AbstractCompactionTask;
-import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionScheduleContext;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskQueue;
@@ -217,7 +216,7 @@ public class CrossSpaceCompactionSelectorTest extends AbstractCompactionTest {
                   .getCrossCompactionPerformer()
                   .createInstance(),
               1000,
-              CompactionTaskSerialID.next(tsFileManager));
+              tsFileManager.getNextCompactionTaskId());
       // set file status to COMPACTION_CANDIDATE
       Assert.assertTrue(crossSpaceCompactionTask.setSourceFilesToCompactionCandidate());
 
@@ -438,7 +437,7 @@ public class CrossSpaceCompactionSelectorTest extends AbstractCompactionTest {
                             .getCrossCompactionPerformer()
                             .createInstance(),
                         crossCompactionTaskResource.getTotalMemoryCost(),
-                        CompactionTaskSerialID.next(tsFileManager));
+                        tsFileManager.getNextCompactionTaskId());
                 // set file status to COMPACTION_CANDIDATE
                 if (crossSpaceCompactionTask.setSourceFilesToCompactionCandidate()) {
                   throw new RuntimeException("set status should be false");
@@ -539,7 +538,7 @@ public class CrossSpaceCompactionSelectorTest extends AbstractCompactionTest {
                             .getCrossCompactionPerformer()
                             .createInstance(),
                         crossCompactionTaskResource.getTotalMemoryCost(),
-                        CompactionTaskSerialID.next(tsFileManager));
+                        tsFileManager.getNextCompactionTaskId());
                 // set file status to COMPACTION_CANDIDATE and add into queue
                 if (!crossSpaceCompactionTask.setSourceFilesToCompactionCandidate()) {
                   throw new RuntimeException("fail to set status to compaction candidate.");
@@ -664,7 +663,7 @@ public class CrossSpaceCompactionSelectorTest extends AbstractCompactionTest {
                             .getCrossCompactionPerformer()
                             .createInstance(),
                         crossCompactionTaskResource.getTotalMemoryCost(),
-                        CompactionTaskSerialID.next(tsFileManager));
+                        tsFileManager.getNextCompactionTaskId());
                 // set file status to COMPACTION_CANDIDATE
                 if (!crossSpaceCompactionTask.setSourceFilesToCompactionCandidate()) {
                   throw new RuntimeException("set status should be true");
@@ -782,7 +781,7 @@ public class CrossSpaceCompactionSelectorTest extends AbstractCompactionTest {
                             .getCrossCompactionPerformer()
                             .createInstance(),
                         crossCompactionTaskResource.getTotalMemoryCost(),
-                        CompactionTaskSerialID.next(tsFileManager));
+                        tsFileManager.getNextCompactionTaskId());
                 // set file status to COMPACTION_CANDIDATE
                 if (crossSpaceCompactionTask.setSourceFilesToCompactionCandidate()) {
                   throw new RuntimeException("set status should be false");
@@ -890,7 +889,7 @@ public class CrossSpaceCompactionSelectorTest extends AbstractCompactionTest {
                             .getCrossCompactionPerformer()
                             .createInstance(),
                         crossCompactionTaskResource.getTotalMemoryCost(),
-                        CompactionTaskSerialID.next(tsFileManager));
+                        tsFileManager.getNextCompactionTaskId());
                 // set file status to COMPACTION_CANDIDATE and add into queue
                 if (!crossSpaceCompactionTask.setSourceFilesToCompactionCandidate()) {
                   throw new RuntimeException("fail to set status to compaction candidate.");
@@ -1221,7 +1220,7 @@ public class CrossSpaceCompactionSelectorTest extends AbstractCompactionTest {
                             .getCrossCompactionPerformer()
                             .createInstance(),
                         crossCompactionTaskResource.getTotalMemoryCost(),
-                        CompactionTaskSerialID.next(tsFileManager));
+                        tsFileManager.getNextCompactionTaskId());
                 // set file status to COMPACTION_CANDIDATE
                 if (crossSpaceCompactionTask.setSourceFilesToCompactionCandidate()) {
                   throw new RuntimeException("set status should be false");
@@ -1326,7 +1325,7 @@ public class CrossSpaceCompactionSelectorTest extends AbstractCompactionTest {
                             .getCrossCompactionPerformer()
                             .createInstance(),
                         crossCompactionTaskResource.getTotalMemoryCost(),
-                        CompactionTaskSerialID.next(tsFileManager));
+                        tsFileManager.getNextCompactionTaskId());
                 // set file status to COMPACTION_CANDIDATE and add into queue
                 if (!crossSpaceCompactionTask.setSourceFilesToCompactionCandidate()) {
                   throw new RuntimeException("fail to set status to compaction candidate.");
@@ -1448,7 +1447,7 @@ public class CrossSpaceCompactionSelectorTest extends AbstractCompactionTest {
                             .getCrossCompactionPerformer()
                             .createInstance(),
                         crossCompactionTaskResource.getTotalMemoryCost(),
-                        CompactionTaskSerialID.next(tsFileManager));
+                        tsFileManager.getNextCompactionTaskId());
                 // set file status to COMPACTION_CANDIDATE
                 if (!crossSpaceCompactionTask.setSourceFilesToCompactionCandidate()) {
                   throw new RuntimeException("set status should be true");
@@ -1566,7 +1565,7 @@ public class CrossSpaceCompactionSelectorTest extends AbstractCompactionTest {
                             .getCrossCompactionPerformer()
                             .createInstance(),
                         crossCompactionTaskResource.getTotalMemoryCost(),
-                        CompactionTaskSerialID.next(tsFileManager));
+                        tsFileManager.getNextCompactionTaskId());
                 // set file status to COMPACTION_CANDIDATE
                 if (crossSpaceCompactionTask.setSourceFilesToCompactionCandidate()) {
                   throw new RuntimeException("set status should be false");
@@ -1674,7 +1673,7 @@ public class CrossSpaceCompactionSelectorTest extends AbstractCompactionTest {
                             .getCrossCompactionPerformer()
                             .createInstance(),
                         crossCompactionTaskResource.getTotalMemoryCost(),
-                        CompactionTaskSerialID.next(tsFileManager));
+                        tsFileManager.getNextCompactionTaskId());
                 // set file status to COMPACTION_CANDIDATE and add into queue
                 if (!crossSpaceCompactionTask.setSourceFilesToCompactionCandidate()) {
                   throw new RuntimeException("fail to set status to compaction candidate.");

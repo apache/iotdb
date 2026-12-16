@@ -19,8 +19,6 @@
 
 package org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task;
 
-import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileManager;
-
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -31,7 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * their local enqueue order. The global sequence breaks ties deterministically without changing
  * that fairness ordering. Both sequences are stored as 32-bit unsigned integers.
  */
-public record CompactionTaskSerialID(int regionSerialId, int globalSerialId)
+public record CompactionTaskSerialID(int globalSerialId, int regionSerialId)
     implements Comparable<CompactionTaskSerialID> {
 
   /** Placeholder used by recovery tasks, which are not enqueued for scheduling. */
@@ -40,20 +38,9 @@ public record CompactionTaskSerialID(int regionSerialId, int globalSerialId)
   /** DataNode-wide sequence for deterministic tie-breaking across regions. */
   private static final AtomicInteger NEXT_GLOBAL_SERIAL_ID = new AtomicInteger(0);
 
-  /** Allocates the next serial ID for a task belonging to the given DataRegion. */
-  public static CompactionTaskSerialID next(TsFileManager tsFileManager) {
-    int regionSerialId = tsFileManager.getNextCompactionTaskSerialId();
-    int globalSerialId = NEXT_GLOBAL_SERIAL_ID.getAndIncrement();
-    return new CompactionTaskSerialID(regionSerialId, globalSerialId);
-  }
-
-  /**
-   * Creates an ID from a packed long value. The high 32 bits contain the global sequence and the
-   * low 32 bits contain the region sequence.
-   */
-  public static CompactionTaskSerialID fromPacked(long packedSerialId) {
-    return new CompactionTaskSerialID(
-        (int) packedSerialId, (int) (packedSerialId >>> Integer.SIZE));
+  /** Allocates the next DataNode-wide sequence for deterministic tie-breaking. */
+  public static int nextGlobalSerialId() {
+    return NEXT_GLOBAL_SERIAL_ID.getAndIncrement();
   }
 
   @Override

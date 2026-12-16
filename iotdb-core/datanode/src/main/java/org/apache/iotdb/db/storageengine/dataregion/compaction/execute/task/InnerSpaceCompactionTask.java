@@ -70,22 +70,6 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
       List<TsFileResource> selectedTsFileResourceList,
       boolean sequence,
       ICompactionPerformer performer,
-      long serialId) {
-    this(
-        timePartition,
-        tsFileManager,
-        selectedTsFileResourceList,
-        sequence,
-        performer,
-        CompactionTaskSerialID.fromPacked(serialId));
-  }
-
-  public InnerSpaceCompactionTask(
-      long timePartition,
-      TsFileManager tsFileManager,
-      List<TsFileResource> selectedTsFileResourceList,
-      boolean sequence,
-      ICompactionPerformer performer,
       CompactionTaskSerialID serialId) {
     super(
         tsFileManager.getDatabaseName(),
@@ -101,24 +85,6 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
     taskContext.performer = performer;
     this.hashCode = this.hashCode();
     createSummary();
-  }
-
-  public InnerSpaceCompactionTask(
-      long timePartition,
-      TsFileManager tsFileManager,
-      List<TsFileResource> selectedTsFileResourceList,
-      List<TsFileResource> skippedTsFileResourceList,
-      boolean sequence,
-      ICompactionPerformer performer,
-      long serialId) {
-    this(
-        timePartition,
-        tsFileManager,
-        selectedTsFileResourceList,
-        skippedTsFileResourceList,
-        sequence,
-        performer,
-        CompactionTaskSerialID.fromPacked(serialId));
   }
 
   public InnerSpaceCompactionTask(

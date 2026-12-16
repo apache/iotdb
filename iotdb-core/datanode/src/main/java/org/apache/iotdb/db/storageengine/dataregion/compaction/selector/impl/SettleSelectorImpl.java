@@ -29,7 +29,6 @@ import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.queryengine.plan.analyze.cache.schema.DataNodeTTLCache;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.ICompactionPerformer;
-import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.SettleCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.CompactionUtils;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionScheduleContext;
@@ -350,7 +349,7 @@ public class SettleSelectorImpl implements ISettleSelector {
               settleTaskResource.getPartiallyDirtyResources(),
               isSeq,
               createCompactionPerformer(),
-              CompactionTaskSerialID.next(tsFileManager));
+              tsFileManager.getNextCompactionTaskId());
       tasks.add(task);
     }
     return tasks;

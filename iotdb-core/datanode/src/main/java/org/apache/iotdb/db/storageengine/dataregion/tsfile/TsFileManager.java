@@ -21,6 +21,7 @@ package org.apache.iotdb.db.storageengine.dataregion.tsfile;
 
 import org.apache.iotdb.commons.utils.TimePartitionUtils;
 import org.apache.iotdb.db.pipe.resource.PipeDataNodeResourceManager;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModFileManagement;
 import org.apache.iotdb.db.storageengine.dataregion.modification.PartitionLevelModFileManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.FileTimeIndexCacheRecorder;
@@ -531,8 +532,10 @@ public class TsFileManager {
     }
   }
 
-  public int getNextCompactionTaskSerialId() {
-    return currentCompactionTaskSerialId.getAndIncrement();
+  public CompactionTaskSerialID getNextCompactionTaskId() {
+    return new CompactionTaskSerialID(
+        CompactionTaskSerialID.nextGlobalSerialId(),
+        currentCompactionTaskSerialId.getAndIncrement());
   }
 
   public long getMaxFileTimestampOfUnSequenceFile() {

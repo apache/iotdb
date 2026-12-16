@@ -23,7 +23,6 @@ import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.service.metric.MetricService;
 import org.apache.iotdb.commons.service.metric.enums.Tag;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.IInnerCompactionPerformer;
-import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionScheduleContext;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.selector.estimator.AbstractInnerSpaceEstimator;
@@ -373,7 +372,7 @@ public class NewSizeTieredCompactionSelector extends SizeTieredCompactionSelecto
           currentSkippedResources,
           sequence,
           createCompactionPerformer(),
-          CompactionTaskSerialID.next(tsFileManager));
+          tsFileManager.getNextCompactionTaskId());
     }
 
     private List<InnerSpaceCompactionTask> getSelectedTaskList() {

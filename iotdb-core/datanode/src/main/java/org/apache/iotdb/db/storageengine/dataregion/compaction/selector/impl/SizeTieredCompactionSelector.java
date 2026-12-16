@@ -25,7 +25,6 @@ import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.ICompactionPerformer;
-import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.RepairUnsortedFileCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.CompactionUtils;
@@ -229,7 +228,7 @@ public class SizeTieredCompactionSelector
                 tsFileManager,
                 resource,
                 sequence,
-                CompactionTaskSerialID.next(tsFileManager)));
+                tsFileManager.getNextCompactionTaskId()));
       }
     }
     return taskList;
@@ -267,6 +266,6 @@ public class SizeTieredCompactionSelector
         fileResources,
         sequence,
         createCompactionPerformer(),
-        CompactionTaskSerialID.next(tsFileManager));
+        tsFileManager.getNextCompactionTaskId());
   }
 }

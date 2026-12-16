@@ -62,24 +62,6 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
       List<TsFileResource> partiallyDirtyFiles,
       boolean isSequence,
       ICompactionPerformer performer,
-      long serialId) {
-    this(
-        timePartition,
-        tsFileManager,
-        fullyDirtyFiles,
-        partiallyDirtyFiles,
-        isSequence,
-        performer,
-        CompactionTaskSerialID.fromPacked(serialId));
-  }
-
-  public SettleCompactionTask(
-      long timePartition,
-      TsFileManager tsFileManager,
-      List<TsFileResource> fullyDirtyFiles,
-      List<TsFileResource> partiallyDirtyFiles,
-      boolean isSequence,
-      ICompactionPerformer performer,
       CompactionTaskSerialID serialId) {
     super(timePartition, tsFileManager, partiallyDirtyFiles, isSequence, performer, serialId);
     this.fullyDirtyFiles = fullyDirtyFiles;

@@ -141,7 +141,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -185,7 +185,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -229,7 +229,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -281,7 +281,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -330,7 +330,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -377,7 +377,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -427,7 +427,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -476,7 +476,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -525,7 +525,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -575,7 +575,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -625,7 +625,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -675,7 +675,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -726,7 +726,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -778,7 +778,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -830,7 +830,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -883,7 +883,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -937,7 +937,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -991,7 +991,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1045,7 +1045,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1099,7 +1099,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1152,7 +1152,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1201,7 +1201,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1251,7 +1251,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1301,7 +1301,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1351,7 +1351,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1402,7 +1402,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1454,7 +1454,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1506,7 +1506,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1559,7 +1559,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1613,7 +1613,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1667,7 +1667,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1721,7 +1721,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1775,7 +1775,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1828,7 +1828,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1879,7 +1879,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1926,7 +1926,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1978,7 +1978,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -2031,7 +2031,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -2085,7 +2085,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            CompactionTaskSerialID.next(tsFileManager))
+            tsFileManager.getNextCompactionTaskId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -2192,7 +2192,8 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     FastCompactionPerformer performer = new FastCompactionPerformer(false);
     performer.setSourceFiles(sourceFiles);
     InnerSpaceCompactionTask innerSpaceCompactionTask =
-        new InnerSpaceCompactionTask(0, tsFileManager, sourceFiles, true, performer, 0);
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, sourceFiles, true, performer, CompactionTaskSerialID.ZERO);
     Assert.assertTrue(
         TsFileResourceUtils.validateTsFileResourcesHasNoOverlap(
             tsFileManager.getOrCreateSequenceListByTimePartition(0).getArrayList()));
@@ -2364,7 +2365,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
                 sourceFiles.getUnseqFiles(),
                 new FastCompactionPerformer(true),
                 sourceFiles.getTotalMemoryCost(),
-                0)
+                CompactionTaskSerialID.ZERO)
             .start());
 
     validateSeqFiles(true);
@@ -2438,7 +2439,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             sourceFiles.getUnseqFiles(),
             new FastCompactionPerformer(true),
             sourceFiles.getTotalMemoryCost(),
-            0)
+            CompactionTaskSerialID.ZERO)
         .start();
 
     validateSeqFiles(true);
@@ -2513,7 +2514,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             sourceFiles.getUnseqFiles(),
             new FastCompactionPerformer(true),
             sourceFiles.getTotalMemoryCost(),
-            0)
+            CompactionTaskSerialID.ZERO)
         .start();
 
     validateSeqFiles(true);
@@ -2590,7 +2591,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
                 sourceFiles.getUnseqFiles(),
                 new FastCompactionPerformer(true),
                 sourceFiles.getTotalMemoryCost(),
-                0)
+                CompactionTaskSerialID.ZERO)
             .start());
 
     validateSeqFiles(true);
@@ -2672,7 +2673,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             sourceFiles.getUnseqFiles(),
             new FastCompactionPerformer(true),
             sourceFiles.getTotalMemoryCost(),
-            0)
+            CompactionTaskSerialID.ZERO)
         .start();
 
     validateSeqFiles(true);
@@ -2753,7 +2754,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             sourceFiles.getUnseqFiles(),
             new FastCompactionPerformer(true),
             sourceFiles.getTotalMemoryCost(),
-            0)
+            CompactionTaskSerialID.ZERO)
         .start();
 
     validateSeqFiles(true);
@@ -2835,7 +2836,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             sourceFiles.getUnseqFiles(),
             new FastCompactionPerformer(true),
             sourceFiles.getTotalMemoryCost(),
-            0)
+            CompactionTaskSerialID.ZERO)
         .start();
 
     validateSeqFiles(true);
@@ -2918,7 +2919,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             sourceFiles.getUnseqFiles(),
             new FastCompactionPerformer(true),
             sourceFiles.getTotalMemoryCost(),
-            0)
+            CompactionTaskSerialID.ZERO)
         .start();
 
     validateSeqFiles(true);

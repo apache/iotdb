@@ -66,24 +66,6 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
   protected double selectedSeqFileSize = 0;
   protected double selectedUnseqFileSize = 0;
 
-  public CrossSpaceCompactionTask(
-      long timePartition,
-      TsFileManager tsFileManager,
-      List<TsFileResource> selectedSequenceFiles,
-      List<TsFileResource> selectedUnsequenceFiles,
-      ICrossCompactionPerformer performer,
-      long memoryCost,
-      long serialId) {
-    this(
-        timePartition,
-        tsFileManager,
-        selectedSequenceFiles,
-        selectedUnsequenceFiles,
-        performer,
-        memoryCost,
-        CompactionTaskSerialID.fromPacked(serialId));
-  }
-
   @SuppressWarnings("squid:S107")
   public CrossSpaceCompactionTask(
       long timePartition,

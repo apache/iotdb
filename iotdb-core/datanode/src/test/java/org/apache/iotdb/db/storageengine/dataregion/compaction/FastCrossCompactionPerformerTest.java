@@ -29,6 +29,7 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.Compacti
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.ICompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.AbstractCompactionTask;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.subtask.FastCompactionTaskSummary;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.CompactionUtils;
@@ -4690,7 +4691,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
               unseqResources,
               new FastCompactionPerformer(true),
               1000,
-              0);
+              CompactionTaskSerialID.ZERO);
       Assert.assertTrue(task.setSourceFilesToCompactionCandidate());
 
       FixedPriorityBlockingQueue<AbstractCompactionTask> queue =
@@ -4762,7 +4763,7 @@ public class FastCrossCompactionPerformerTest extends AbstractCompactionTest {
             unseqResources,
             new FastCompactionPerformer(true),
             1000,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResource target1 = tsFileManager.getTsFileList(true).get(0);
     TsFileResource target2 = tsFileManager.getTsFileList(true).get(1);
