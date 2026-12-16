@@ -42,7 +42,6 @@ import org.apache.tsfile.write.schema.IMeasurementSchema;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -211,16 +210,15 @@ public class ReadTsFileTableFunction implements TableFunction {
             .map(ReadTsFileTableFunction::normalizePath)
             .collect(Collectors.toList());
     for (String tsFilePath : tsFilePaths) {
-      if (!Files.exists(Paths.get(tsFilePath))) {
-        throw new UDFArgumentNotValidException(
-            DataNodeQueryMessages.TSFILE_PATH_DOES_NOT_EXIST + tsFilePath);
+      Path normalizedTsFilePath;
+      try {
+        normalizedTsFilePath = Paths.get(tsFilePath).toAbsolutePath().normalize().toRealPath();
+      } catch (IOException e) {
+        throw pathNotExistOrNotAllowed(tsFilePath);
       }
-      Path normalizedTsFilePath = normalizePath(tsFilePath);
       for (Path dataDir : dataDirs) {
         if (normalizedTsFilePath.startsWith(dataDir) || dataDir.startsWith(normalizedTsFilePath)) {
-          throw new UDFArgumentNotValidException(
-              String.format(
-                  DataNodeQueryMessages.READ_TSFILE_PATH_IS_NOT_ALLOWED, tsFilePath, dataDir));
+          throw pathNotExistOrNotAllowed(tsFilePath);
         }
       }
       boolean allowed = false;
@@ -231,13 +229,17 @@ public class ReadTsFileTableFunction implements TableFunction {
         }
       }
       if (!allowed) {
-        throw new UDFArgumentNotValidException(
-            String.format(
-                DataNodeQueryMessages
-                    .READTSFILE_PATH_ARG_IS_NOT_IN_ANY_DIRECTORY_CONFIGURED_BY_READ_TSFILE_ALLOWED_DIRS_EA57BD05,
-                tsFilePath));
+        throw pathNotExistOrNotAllowed(tsFilePath);
       }
     }
+  }
+
+  private static UDFArgumentNotValidException pathNotExistOrNotAllowed(String tsFilePath) {
+    return new UDFArgumentNotValidException(
+        String.format(
+            DataNodeQueryMessages
+                .READTSFILE_PATH_ARG_DOES_NOT_EXIST_OR_IS_NOT_IN_AN_ALLOWED_DIRECTORY_79968D82,
+            tsFilePath));
   }
 
   private static Path normalizePath(String path) {

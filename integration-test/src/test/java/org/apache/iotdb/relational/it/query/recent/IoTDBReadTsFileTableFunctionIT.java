@@ -72,8 +72,8 @@ public class IoTDBReadTsFileTableFunctionIT {
   private static final String SYSTEM_USER = "read_tsfile_system_user";
   private static final String SECURITY_USER = "read_tsfile_security_user";
   private static final String READ_TSFILE_PASSWORD = "ReadTsFile!2026";
-  private static final String PATH_NOT_ALLOWED_MESSAGE =
-      "is not in any directory configured by read_tsfile_allowed_dirs";
+  private static final String PATH_REJECTED_MESSAGE =
+      "does not exist or is not in an allowed directory";
 
   private static File allowedRoot;
   private static File tmpDir;
@@ -561,7 +561,7 @@ public class IoTDBReadTsFileTableFunctionIT {
     File missingFile = new File(tmpDir, "missing.tsfile");
     tableAssertTestFail(
         "SELECT * FROM read_tsfile(PATHS => '" + toSqlPath(missingFile) + "')",
-        "TsFile path does not exist",
+        PATH_REJECTED_MESSAGE,
         DATABASE_NAME);
 
     DataNodeWrapper dataNodeWrapper = EnvFactory.getEnv().getDataNodeWrapper(0);
@@ -578,9 +578,7 @@ public class IoTDBReadTsFileTableFunctionIT {
       statement.execute("SELECT * FROM read_tsfile(PATHS => '" + toSqlPath(dataDir) + "')");
       fail("Expected read_tsfile to reject paths under the current DataNode data directory");
     } catch (SQLException e) {
-      assertTrue(
-          e.getMessage(),
-          e.getMessage().contains("is not allowed because it may access IoTDB data directory"));
+      assertTrue(e.getMessage(), e.getMessage().contains(PATH_REJECTED_MESSAGE));
     }
   }
 
@@ -618,11 +616,10 @@ public class IoTDBReadTsFileTableFunctionIT {
         generateTable(writer, "table1", Arrays.asList("tag1"), Arrays.asList("s1"), 1, 1);
       }
 
-      tableAssertTestFail(
-          readAllColumnsQuery(outsideFile), PATH_NOT_ALLOWED_MESSAGE, DATABASE_NAME);
+      tableAssertTestFail(readAllColumnsQuery(outsideFile), PATH_REJECTED_MESSAGE, DATABASE_NAME);
       tableAssertTestFail(
           readAllColumnsQuery(new File(outsideDir, "missing.tsfile")),
-          "TsFile path does not exist",
+          PATH_REJECTED_MESSAGE,
           DATABASE_NAME);
       tableAssertTestFail(
           "SELECT * FROM read_tsfile(PATHS => '"
@@ -630,7 +627,7 @@ public class IoTDBReadTsFileTableFunctionIT {
               + ","
               + toSqlPath(outsideFile)
               + "')",
-          PATH_NOT_ALLOWED_MESSAGE,
+          PATH_REJECTED_MESSAGE,
           DATABASE_NAME);
     } finally {
       deleteTmpDir(outsideDir);
@@ -657,14 +654,14 @@ public class IoTDBReadTsFileTableFunctionIT {
     try (Connection connection = EnvFactory.getEnv().getTableConnection();
         Statement statement = connection.createStatement()) {
       setReadTsFileAllowedDirs(statement, "");
-      tableAssertTestFail(sql, PATH_NOT_ALLOWED_MESSAGE, DATABASE_NAME);
+      tableAssertTestFail(sql, PATH_REJECTED_MESSAGE, DATABASE_NAME);
 
       setReadTsFileAllowedDirs(statement, toSqlPath(tmpDir));
       tableResultSetEqualTest(sql, expectedHeader, expectedRows, DATABASE_NAME);
 
       // Narrowing the allowlist to a sibling directory removes access without a restart.
       setReadTsFileAllowedDirs(statement, toSqlPath(corruptedTmpDir));
-      tableAssertTestFail(sql, PATH_NOT_ALLOWED_MESSAGE, DATABASE_NAME);
+      tableAssertTestFail(sql, PATH_REJECTED_MESSAGE, DATABASE_NAME);
     } finally {
       try (Connection connection = EnvFactory.getEnv().getTableConnection();
           Statement statement = connection.createStatement()) {
@@ -691,7 +688,7 @@ public class IoTDBReadTsFileTableFunctionIT {
       File notAllowedFile = new File(tmpDir, "not-allowed-after-reload.tsfile");
       Files.write(notAllowedFile.toPath(), new byte[0]);
       tableAssertTestFail(
-          readAllColumnsQuery(notAllowedFile), PATH_NOT_ALLOWED_MESSAGE, DATABASE_NAME);
+          readAllColumnsQuery(notAllowedFile), PATH_REJECTED_MESSAGE, DATABASE_NAME);
     } finally {
       try (Connection connection = EnvFactory.getEnv().getTableConnection();
           Statement statement = connection.createStatement()) {
