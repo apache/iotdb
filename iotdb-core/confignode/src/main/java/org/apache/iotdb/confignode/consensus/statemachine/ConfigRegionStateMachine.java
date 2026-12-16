@@ -61,10 +61,8 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -324,11 +322,7 @@ public class ConfigRegionStateMachine implements IStateMachine, IStateMachine.Ev
 
     configManager.getLoadManager().startLoadServices();
 
-    CompletableFuture<?>[] startups =
-        leaderServiceStartups().stream()
-            .map(startup -> startInParallelIfEpochCurrent(epoch, startup))
-            .toArray(CompletableFuture[]::new);
-    waitForLeaderServiceStartup(startups);
+    startLeaderServicesInParallel(epoch);
 
     if (!isCurrentLeaderServicesEpoch(epoch)) {
       return;
@@ -349,6 +343,12 @@ public class ConfigRegionStateMachine implements IStateMachine, IStateMachine.Ev
     if (procedureExecutorWasRunning) {
       startPipeOnLeaderChangedIfEpochCurrent(epoch);
     }
+    // startExecutor recovers legacy procedures before upgrade snapshots them and deletes the WAL.
+    startInParallelIfEpochCurrent(
+            epoch,
+            "ProcedureInfo.upgrade",
+            () -> configManager.getProcedureManager().getStore().getProcedureInfo().upgrade())
+        .join();
     markLeaderServicesReadyIfEpochCurrent(epoch, LeaderServicesReadiness.READY);
 
     boolean loadReady = waitForLoadReady(epoch);
@@ -362,37 +362,49 @@ public class ConfigRegionStateMachine implements IStateMachine, IStateMachine.Ev
         currentNodeTEndPoint);
   }
 
-  private void waitForLeaderServiceStartup(CompletableFuture<?>[] startups) {
-    try {
-      CompletableFuture.allOf(startups).join();
-    } catch (CompletionException e) {
-      LOGGER.error(
-          String.format(
-              ConfigNodeMessages
-                  .LOG_FAILED_TO_START_ONE_OR_MORE_CONFIGNODE_LEADER_SERVICES_ON_NODE_ARG_AT_ARG_THE_NODE_WILL_CONTINUE_STARTUP_BUT_FAILED_SERVICES_MAY_REMAIN_UNAVAILABLE_UNTIL_THE_NEXT_LEADERSHIP_TRANSITION_42BDDB32,
-              ConfigNodeDescriptor.getInstance().getConf().getConfigNodeId(),
-              currentNodeTEndPoint),
-          e);
-    }
-  }
-
-  private List<Runnable> leaderServiceStartups() {
-    return Arrays.asList(
-        () -> configManager.getProcedureManager().getStore().getProcedureInfo().upgrade(),
-        () -> configManager.getRetryFailedTasksThread().startRetryFailedTasksService(),
-        () -> configManager.getPartitionManager().startRegionCleaner(),
-        configManager::checkUserPathPrivilege,
-        configManager::addMetrics,
-        () -> PipeConfigNodeAgent.runtime().notifyLeaderReady(),
-        () -> configManager.getCQManager().startCQScheduler(),
-        () -> configManager.getPipeManager().getPipeRuntimeCoordinator().startPipeMetaSync(),
-        () -> configManager.getPipeManager().getPipeRuntimeCoordinator().startPipeHeartbeat(),
-        () ->
-            configManager
-                .getSubscriptionManager()
-                .getSubscriptionCoordinator()
-                .startSubscriptionMetaSync(),
-        () -> configManager.getClusterManager().checkClusterId());
+  private void startLeaderServicesInParallel(final long epoch) {
+    CompletableFuture.allOf(
+            startInParallelIfEpochCurrent(
+                epoch,
+                "RetryFailedTasksService",
+                () -> configManager.getRetryFailedTasksThread().startRetryFailedTasksService()),
+            startInParallelIfEpochCurrent(
+                epoch,
+                "RegionCleaner",
+                () -> configManager.getPartitionManager().startRegionCleaner()),
+            startInParallelIfEpochCurrent(
+                epoch, "CheckUserPathPrivilege", configManager::checkUserPathPrivilege),
+            startInParallelIfEpochCurrent(epoch, "Metrics", configManager::addMetrics),
+            startInParallelIfEpochCurrent(
+                epoch,
+                "PipeConfigNodeRuntime",
+                () -> PipeConfigNodeAgent.runtime().notifyLeaderReady()),
+            startInParallelIfEpochCurrent(
+                epoch, "CQScheduler", () -> configManager.getCQManager().startCQScheduler()),
+            startInParallelIfEpochCurrent(
+                epoch,
+                "PipeMetaSync",
+                () ->
+                    configManager.getPipeManager().getPipeRuntimeCoordinator().startPipeMetaSync()),
+            startInParallelIfEpochCurrent(
+                epoch,
+                "PipeHeartbeat",
+                () ->
+                    configManager
+                        .getPipeManager()
+                        .getPipeRuntimeCoordinator()
+                        .startPipeHeartbeat()),
+            startInParallelIfEpochCurrent(
+                epoch,
+                "SubscriptionMetaSync",
+                () ->
+                    configManager
+                        .getSubscriptionManager()
+                        .getSubscriptionCoordinator()
+                        .startSubscriptionMetaSync()),
+            startInParallelIfEpochCurrent(
+                epoch, "CheckClusterId", () -> configManager.getClusterManager().checkClusterId()))
+        .join();
   }
 
   private void stopLeaderServices() {
@@ -416,11 +428,23 @@ public class ConfigRegionStateMachine implements IStateMachine, IStateMachine.Ev
   }
 
   private CompletableFuture<Void> startInParallelIfEpochCurrent(
-      final long epoch, final Runnable startup) {
+      final long epoch, final String serviceName, final Runnable startup) {
     return CompletableFuture.runAsync(
         () -> {
-          if (isCurrentLeaderServicesEpoch(epoch)) {
+          if (!isCurrentLeaderServicesEpoch(epoch)) {
+            return;
+          }
+          try {
             startup.run();
+          } catch (final Exception e) {
+            LOGGER.error(
+                String.format(
+                    ConfigNodeMessages
+                        .LOG_FAILED_TO_START_CONFIGNODE_LEADER_SERVICE_ON_NODE_ARG_AT_ARG_ARG_THE_NODE_WILL_FINISH_WARMING_UP_BUT_THIS_SERVICE_REMAINS_UNAVAILABLE_UNTIL_THE_NEXT_LEADERSHIP_TRANSITION_9E0D12F9,
+                    ConfigNodeDescriptor.getInstance().getConf().getConfigNodeId(),
+                    currentNodeTEndPoint,
+                    serviceName),
+                e);
           }
         },
         leaderServicesStartupPool);
@@ -429,23 +453,12 @@ public class ConfigRegionStateMachine implements IStateMachine, IStateMachine.Ev
   private void startPipeOnLeaderChangedIfEpochCurrent(final long epoch) {
     startInParallelIfEpochCurrent(
             epoch,
-            () -> {
-              try {
+            "PipeOnLeaderChanged",
+            () ->
                 configManager
                     .getPipeManager()
                     .getPipeRuntimeCoordinator()
-                    .onConfigRegionGroupLeaderChanged();
-              } catch (final Exception e) {
-                LOGGER.error(
-                    String.format(
-                        ConfigNodeMessages
-                            .LOG_FAILED_TO_START_CONFIGNODE_LEADER_SERVICE_ON_NODE_ARG_AT_ARG_ARG_THE_NODE_WILL_FINISH_WARMING_UP_BUT_THIS_SERVICE_REMAINS_UNAVAILABLE_UNTIL_THE_NEXT_LEADERSHIP_TRANSITION_9E0D12F9,
-                        ConfigNodeDescriptor.getInstance().getConf().getConfigNodeId(),
-                        currentNodeTEndPoint,
-                        "PipeOnLeaderChanged"),
-                    e);
-              }
-            })
+                    .onConfigRegionGroupLeaderChanged())
         .join();
   }
 

@@ -26,6 +26,20 @@ import org.apache.iotdb.confignode.consensus.request.ConfigPhysicalPlan;
 import org.apache.iotdb.confignode.consensus.request.TestOnlyPlan;
 import org.apache.iotdb.confignode.consensus.request.write.confignode.UpdateVersionInfoPlan;
 import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
+import org.apache.iotdb.confignode.manager.ClusterManager;
+import org.apache.iotdb.confignode.manager.ConfigManager;
+import org.apache.iotdb.confignode.manager.ProcedureManager;
+import org.apache.iotdb.confignode.manager.RetryFailedTasksThread;
+import org.apache.iotdb.confignode.manager.consensus.ConsensusManager;
+import org.apache.iotdb.confignode.manager.cq.CQManager;
+import org.apache.iotdb.confignode.manager.load.LoadManager;
+import org.apache.iotdb.confignode.manager.partition.PartitionManager;
+import org.apache.iotdb.confignode.manager.pipe.agent.PipeConfigNodeAgent;
+import org.apache.iotdb.confignode.manager.pipe.coordinator.PipeManager;
+import org.apache.iotdb.confignode.manager.pipe.coordinator.runtime.PipeRuntimeCoordinator;
+import org.apache.iotdb.confignode.manager.subscription.SubscriptionCoordinator;
+import org.apache.iotdb.confignode.manager.subscription.SubscriptionManager;
+import org.apache.iotdb.confignode.persistence.ProcedureInfo;
 import org.apache.iotdb.confignode.persistence.executor.ConfigPlanExecutor;
 import org.apache.iotdb.confignode.rpc.thrift.TNodeVersionInfo;
 import org.apache.iotdb.confignode.writelog.io.SingleFileLogReader;
@@ -35,6 +49,7 @@ import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.Assert;
 import org.junit.Test;
+import org.mockito.InOrder;
 import org.mockito.Mockito;
 
 import java.io.IOException;
@@ -49,7 +64,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 
 public class ConfigRegionStateMachineTest {
 
@@ -80,17 +94,81 @@ public class ConfigRegionStateMachineTest {
   }
 
   @Test
-  public void testLeaderServiceStartupFailureDoesNotAbortTransition() throws Exception {
-    ConfigRegionStateMachine stateMachine = new ConfigRegionStateMachine(null, null);
-    CompletableFuture<Void> failedStartup = new CompletableFuture<>();
-    failedStartup.completeExceptionally(new IllegalStateException());
+  public void testLegacyProcedureWalLoadedBeforeUpgrade() throws Exception {
+    ConfigManager configManager = mockLeaderConfigManager();
+    ProcedureInfo procedureInfo = Mockito.mock(ProcedureInfo.class);
+    Mockito.when(procedureInfo.isOldVersion()).thenReturn(true);
+    ProcedureManager procedureManager = new ProcedureManager(configManager, procedureInfo);
+    Mockito.when(configManager.getProcedureManager()).thenReturn(procedureManager);
+    try {
+      becomeLeader(configManager);
 
-    Method waitForLeaderServiceStartup =
-        ConfigRegionStateMachine.class.getDeclaredMethod(
-            "waitForLeaderServiceStartup", CompletableFuture[].class);
-    waitForLeaderServiceStartup.setAccessible(true);
-    waitForLeaderServiceStartup.invoke(
-        stateMachine, (Object) new CompletableFuture<?>[] {failedStartup});
+      PipeRuntimeCoordinator pipeRuntime =
+          configManager.getPipeManager().getPipeRuntimeCoordinator();
+      InOrder order = Mockito.inOrder(pipeRuntime, procedureInfo);
+      order.verify(pipeRuntime).startPipeMetaSync();
+      order.verify(procedureInfo).oldLoad();
+      order.verify(pipeRuntime).onConfigRegionGroupLeaderChanged();
+      order.verify(procedureInfo).upgrade();
+    } finally {
+      procedureManager.stopExecutor();
+    }
+  }
+
+  @Test
+  public void testLeaderServiceStartupFailureDoesNotAbortTransition() throws Exception {
+    ConfigManager configManager = mockLeaderConfigManager();
+    ProcedureManager procedureManager =
+        Mockito.mock(ProcedureManager.class, Mockito.RETURNS_DEEP_STUBS);
+    Mockito.when(configManager.getProcedureManager()).thenReturn(procedureManager);
+    Mockito.doThrow(new IllegalStateException()).when(configManager).addMetrics();
+
+    ConfigRegionStateMachine stateMachine = becomeLeader(configManager);
+
+    Mockito.verify(configManager).addMetrics();
+    Mockito.verify(procedureManager).startExecutor(Mockito.any(Runnable.class));
+    Assert.assertTrue(stateMachine.areLeaderServicesReady(false));
+  }
+
+  private static ConfigManager mockLeaderConfigManager() {
+    // Create mocks before parallel startup. Mockito 2 cannot safely create deep stubs concurrently.
+    ConfigManager configManager = Mockito.mock(ConfigManager.class);
+    Mockito.when(configManager.getConsensusManager())
+        .thenReturn(Mockito.mock(ConsensusManager.class));
+    Mockito.when(configManager.getLoadManager()).thenReturn(Mockito.mock(LoadManager.class));
+    Mockito.when(configManager.getRetryFailedTasksThread())
+        .thenReturn(Mockito.mock(RetryFailedTasksThread.class));
+    Mockito.when(configManager.getPartitionManager())
+        .thenReturn(Mockito.mock(PartitionManager.class));
+    Mockito.when(configManager.getCQManager()).thenReturn(Mockito.mock(CQManager.class));
+    Mockito.when(configManager.getClusterManager()).thenReturn(Mockito.mock(ClusterManager.class));
+    Mockito.when(configManager.getPipeManager()).thenReturn(Mockito.mock(PipeManager.class));
+    Mockito.when(configManager.getSubscriptionManager())
+        .thenReturn(Mockito.mock(SubscriptionManager.class));
+    Mockito.when(configManager.getPipeManager().getPipeRuntimeCoordinator())
+        .thenReturn(Mockito.mock(PipeRuntimeCoordinator.class));
+    Mockito.when(configManager.getSubscriptionManager().getSubscriptionCoordinator())
+        .thenReturn(Mockito.mock(SubscriptionCoordinator.class));
+    Mockito.when(configManager.getConsensusManager().isLeaderReady()).thenReturn(true);
+    Mockito.when(configManager.getLoadManager().isLoadReady()).thenReturn(true);
+    return configManager;
+  }
+
+  private static ConfigRegionStateMachine becomeLeader(ConfigManager configManager)
+      throws Exception {
+    ConfigRegionStateMachine stateMachine = new ConfigRegionStateMachine(configManager, null);
+    boolean pipeWasReady = PipeConfigNodeAgent.runtime().isLeaderReady();
+    try {
+      Method becomeLeader =
+          ConfigRegionStateMachine.class.getDeclaredMethod("becomeLeader", long.class);
+      becomeLeader.setAccessible(true);
+      becomeLeader.invoke(stateMachine, 0L);
+      return stateMachine;
+    } finally {
+      if (!pipeWasReady) {
+        PipeConfigNodeAgent.runtime().notifyLeaderUnavailable();
+      }
+    }
   }
 
   @Test

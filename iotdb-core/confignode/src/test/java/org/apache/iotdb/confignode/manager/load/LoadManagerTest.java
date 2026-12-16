@@ -24,6 +24,7 @@ import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
 import org.apache.iotdb.commons.cluster.NodeStatus;
 import org.apache.iotdb.commons.cluster.NodeType;
 import org.apache.iotdb.commons.cluster.RegionStatus;
+import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
 import org.apache.iotdb.confignode.manager.ConfigManager;
 import org.apache.iotdb.confignode.manager.IManager;
 import org.apache.iotdb.confignode.manager.load.cache.LoadCache;
@@ -44,6 +45,7 @@ import org.junit.Test;
 
 import java.io.IOException;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -307,7 +309,8 @@ public class LoadManagerTest {
     loadCache.createRegionGroupHeartbeatCache("root.warmup", regionGroupId, dataNodeIds);
 
     Assert.assertEquals(
-        Collections.singletonList("nodes=[10, 11, 12]"),
+        Collections.singletonList(
+            String.format(ConfigNodeMessages.MESSAGE_UNREADY_NODES_ARG_144B31E1, "[10, 11, 12]")),
         loadCache.getNodeHeartbeatUnreadyReasons());
 
     loadCache.cacheConfigNodeHeartbeatSample(10, new NodeHeartbeatSample(NodeStatus.Unknown));
@@ -346,18 +349,32 @@ public class LoadManagerTest {
   public void testLoadWarmUpToleratesMissingFirstHeartbeatAfterThirtySeconds() {
     LOAD_CACHE.clearHeartbeatCache();
     LOAD_CACHE.createNodeHeartbeatCache(NodeType.DataNode, 31);
+    List<String> missingHeartbeats =
+        Collections.singletonList(
+            String.format(ConfigNodeMessages.MESSAGE_UNREADY_NODES_ARG_144B31E1, "[31]"));
 
     try {
       LOAD_MANAGER.markLoadServicesStartedForTest(System.currentTimeMillis());
 
       Assert.assertFalse(LOAD_MANAGER.isLoadReady());
-      Assert.assertTrue(LOAD_MANAGER.getLoadReadyReason().contains("waiting for first heartbeat"));
+      Assert.assertEquals(
+          String.format(
+              ConfigNodeMessages
+                  .MESSAGE_CONFIGNODE_LEADER_WAITING_FOR_FIRST_HEARTBEAT_FROM_REGISTERED_CONFIGNODES_DATANODES_ARG_2FD3F6FA,
+              missingHeartbeats),
+          LOAD_MANAGER.getLoadReadyReason());
 
       LOAD_MANAGER.markLoadServicesStartedForTest(
           System.currentTimeMillis() - TimeUnit.SECONDS.toMillis(31));
 
       Assert.assertTrue(LOAD_MANAGER.isLoadReady());
-      Assert.assertTrue(LOAD_MANAGER.getLoadReadyReason().contains("Missing heartbeats"));
+      Assert.assertEquals(
+          String.format(
+              ConfigNodeMessages
+                  .MESSAGE_CONFIGNODE_LEADER_LOAD_SERVICES_READY_AFTER_WAITING_ARG_MS_FOR_FIRST_HEARTBEAT_MISSING_HEARTBEATS_ARG_A3AEA8B4,
+              TimeUnit.SECONDS.toMillis(30),
+              missingHeartbeats),
+          LOAD_MANAGER.getLoadReadyReason());
     } finally {
       LOAD_MANAGER.stopLoadServices();
     }
