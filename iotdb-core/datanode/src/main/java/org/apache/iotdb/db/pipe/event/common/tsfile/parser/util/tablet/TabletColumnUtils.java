@@ -21,6 +21,7 @@ package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet;
 
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils;
 
+import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.utils.Binary;
@@ -34,6 +35,41 @@ import java.util.List;
 public final class TabletColumnUtils {
 
   private TabletColumnUtils() {}
+
+  /** Encodes the tag segments of a table-model device ID once per device. */
+  public static Binary[] encodeDeviceTags(final IDeviceID deviceID, final int deviceIdSize) {
+    final Binary[] encoded = new Binary[Math.max(0, deviceIdSize)];
+    if (deviceIdSize <= 0 || deviceID == null) {
+      return encoded;
+    }
+    final Object[] segments = deviceID.getSegments();
+    final int limit = Math.min(segments.length - 1, deviceIdSize);
+    for (int col = 0; col < limit; ++col) {
+      final Object segment = segments[col + 1];
+      encoded[col] =
+          segment == null ? null : new Binary(segment.toString(), TSFileConfig.STRING_CHARSET);
+    }
+    return encoded;
+  }
+
+  /** Bulk-fills pre-encoded tag columns for the filled rows of a table-model tablet. */
+  public static void fillEncodedDeviceTags(
+      final Tablet tablet, final Binary[] encodedTags, final int rowCount) {
+    if (rowCount <= 0 || encodedTags == null || encodedTags.length == 0) {
+      return;
+    }
+    final Object[] tabletValues = tablet.getValues();
+    for (int col = 0; col < encodedTags.length; ++col) {
+      final Binary[] values = (Binary[]) tabletValues[col];
+      final Binary tagValue = encodedTags[col];
+      if (tagValue == null) {
+        Arrays.fill(values, 0, rowCount, Binary.EMPTY_VALUE);
+        nullMarks(tablet, col).markRange(0, rowCount);
+      } else {
+        Arrays.fill(values, 0, rowCount, tagValue);
+      }
+    }
+  }
 
   /** Fills the device id columns once, because every row of a tablet has the same device id. */
   public static void fillDeviceIdColumns(

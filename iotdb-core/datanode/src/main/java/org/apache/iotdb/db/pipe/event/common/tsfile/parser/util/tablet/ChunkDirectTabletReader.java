@@ -243,6 +243,7 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
                   currentPageIndex);
           ramBytes += valuePageData.remaining();
           state.initAligned(valuePageData, valueChunkHeaders[i].calculateDecoderForNonTimeChunk());
+          ramBytes += state.nullBitmap.length;
           if (from > 0) {
             columnKinds[i].skip(state, Math.min(from, state.valuesLeft()));
           }
@@ -482,20 +483,26 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
       }
       if (decodable > 0) {
         final ColumnKind kind = columnKinds[i];
-        if (state.hasNulls) {
-          kind.decodeWithNulls(
-              state,
+        final RowRuns deletions = valueDeletionRuns[i];
+        if (!deletions.isEmpty() && kind.allocatesPerCell()) {
+          decodeSkippingDeletedRuns(
+              tablet,
               columnValues,
+              columnIndex,
+              state,
+              kind,
+              from,
               destRowIndex,
               decodable,
-              TabletColumnUtils.nullMarks(tablet, columnIndex));
+              deletions);
         } else {
-          kind.decode(state, columnValues, destRowIndex, decodable);
+          decodeSlice(tablet, columnValues, columnIndex, state, kind, destRowIndex, decodable);
+          markDeletedRuns(tablet, columnValues, columnIndex, from, destRowIndex, count, deletions);
         }
+      } else {
+        markDeletedRuns(
+            tablet, columnValues, columnIndex, from, destRowIndex, count, valueDeletionRuns[i]);
       }
-
-      markDeletedRuns(
-          tablet, columnValues, columnIndex, from, destRowIndex, count, valueDeletionRuns[i]);
     }
     tablet.setRowSize(destRowIndex + count);
   }
@@ -507,6 +514,71 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
       if (!state.empty) {
         columnKinds[i].skip(state, Math.min(count, state.valuesLeft()));
       }
+    }
+  }
+
+  private static void decodeSlice(
+      final Tablet tablet,
+      final Object columnValues,
+      final int columnIndex,
+      final ValuePageState state,
+      final ColumnKind kind,
+      final int destOffset,
+      final int count) {
+    if (state.hasNulls) {
+      kind.decodeWithNulls(
+          state, columnValues, destOffset, count, TabletColumnUtils.nullMarks(tablet, columnIndex));
+    } else {
+      kind.decode(state, columnValues, destOffset, count);
+    }
+  }
+
+  private static void decodeSkippingDeletedRuns(
+      final Tablet tablet,
+      final Object columnValues,
+      final int columnIndex,
+      final ValuePageState state,
+      final ColumnKind kind,
+      final int from,
+      final int destRowIndex,
+      final int decodable,
+      final RowRuns deletions) {
+    final int segmentEnd = from + decodable;
+    int pos = from;
+    for (int i = 0, ranges = deletions.size(); i < ranges; ++i) {
+      if (deletions.start(i) >= segmentEnd) {
+        break;
+      }
+      if (deletions.end(i) <= pos) {
+        continue;
+      }
+      final int delStart = Math.max(deletions.start(i), pos);
+      final int delEnd = Math.min(deletions.end(i), segmentEnd);
+      if (pos < delStart) {
+        decodeSlice(
+            tablet,
+            columnValues,
+            columnIndex,
+            state,
+            kind,
+            destRowIndex + (pos - from),
+            delStart - pos);
+      }
+      final int delLen = delEnd - delStart;
+      kind.skip(state, delLen);
+      TabletColumnUtils.markRangeNull(
+          tablet, columnValues, columnIndex, destRowIndex + (delStart - from), delLen);
+      pos = delEnd;
+    }
+    if (pos < segmentEnd) {
+      decodeSlice(
+          tablet,
+          columnValues,
+          columnIndex,
+          state,
+          kind,
+          destRowIndex + (pos - from),
+          segmentEnd - pos);
     }
   }
 

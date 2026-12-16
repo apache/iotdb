@@ -29,12 +29,12 @@ import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils.TabletString
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.ChunkDirectTabletReader;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.TabletColumnUtils;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
-import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.AbstractAlignedChunkMetadata;
@@ -49,7 +49,6 @@ import org.apache.tsfile.read.common.Chunk;
 import org.apache.tsfile.read.controller.IMetadataQuerier;
 import org.apache.tsfile.read.controller.MetadataQuerierByFileImpl;
 import org.apache.tsfile.utils.Binary;
-import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
@@ -59,7 +58,6 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -124,10 +122,6 @@ public class TsFileInsertionEventTableParserTabletIterator
   private Chunk timeChunk;
   private long timeChunkSize;
   private int offset;
-
-  // The memory of the tablet that the outer iterator buffers while this iterator builds the next
-  // one: the two tablets are live at the same time, so both are charged to the tablet block
-  private long bufferedTabletMemorySize;
 
   // Set by close(), so that a poll after the parser is closed returns false instead of reading
   // through the closed reader
@@ -298,7 +292,7 @@ public class TsFileInsertionEventTableParserTabletIterator
               }
 
               deviceID = pendingDeviceID;
-              encodedDeviceTags = encodeDeviceTags(deviceID, deviceIdSize);
+              encodedDeviceTags = TabletColumnUtils.encodeDeviceTags(deviceID, deviceIdSize);
               chunkMetadataList = pendingAlignedChunkMetadataList.iterator();
               pendingDeviceID = null;
               pendingAlignedChunkMetadataList = null;
@@ -387,23 +381,6 @@ public class TsFileInsertionEventTableParserTabletIterator
     return buildNextTablet();
   }
 
-  /**
-   * Accounts for the memory of the tablet that the outer iterator buffers, and shrinks the block to
-   * it once the tablet that this iterator built has been handed over (a size of 0 releases it).
-   */
-  void setBufferedTabletMemorySize(final long sizeInBytes) {
-    bufferedTabletMemorySize = Math.max(0L, sizeInBytes);
-    if (closed) {
-      return;
-    }
-    // The tablet under lookahead is still owned by this iterator. Keeping it in the lower bound
-    // stops an OOM retry from shrinking the block and losing its accounting.
-    final long required = bufferedTabletMemorySize + pendingTabletMemorySize;
-    if (allocatedMemoryBlockForTablet.getMemoryUsageInBytes() > required) {
-      allocatedMemoryBlockForTablet.forceResize(required);
-    }
-  }
-
   public long getSubsetCount() {
     return subsetCount;
   }
@@ -474,7 +451,7 @@ public class TsFileInsertionEventTableParserTabletIterator
                 directReader.remainingRows());
         estimatedRowCount = rowCountAndMemorySize.getLeft();
         estimatedSize = rowCountAndMemorySize.getRight();
-        final long requiredTabletMemory = bufferedTabletMemorySize + estimatedSize;
+        final long requiredTabletMemory = estimatedSize;
         if (allocatedMemoryBlockForTablet.getMemoryUsageInBytes() < requiredTabletMemory) {
           allocatedMemoryBlockForTablet.forceResize(requiredTabletMemory);
         }
@@ -517,7 +494,7 @@ public class TsFileInsertionEventTableParserTabletIterator
     }
 
     if (tablet.getRowSize() > 0) {
-      fillEncodedDeviceTags(tablet, tabletDeviceTags, tablet.getRowSize());
+      TabletColumnUtils.fillEncodedDeviceTags(tablet, tabletDeviceTags, tablet.getRowSize());
     }
     PipeTabletUtils.compactBitMaps(tablet);
     pendingTablet = null;
@@ -849,47 +826,6 @@ public class TsFileInsertionEventTableParserTabletIterator
     final long budget = PipeConfig.getInstance().getPipeMaxReaderChunkSize();
     // A non-positive budget means no limit, in which case the block still grows exponentially
     return Math.max(requiredSize, budget <= 0 ? doubled : Math.min(doubled, budget));
-  }
-
-  private static Binary[] encodeDeviceTags(final IDeviceID deviceID, final int deviceIdSize) {
-    final Binary[] encoded = new Binary[deviceIdSize];
-    if (deviceIdSize <= 0 || deviceID == null) {
-      return encoded;
-    }
-    final Object[] segments = deviceID.getSegments();
-    final int limit = Math.min(segments.length - 1, deviceIdSize);
-    for (int col = 0; col < limit; ++col) {
-      final Object segment = segments[col + 1];
-      encoded[col] =
-          segment == null ? null : new Binary(segment.toString(), TSFileConfig.STRING_CHARSET);
-    }
-    return encoded;
-  }
-
-  private static void fillEncodedDeviceTags(
-      final Tablet tablet, final Binary[] encodedTags, final int rowCount) {
-    if (rowCount <= 0 || encodedTags == null || encodedTags.length == 0) {
-      return;
-    }
-    final Object[] tabletValues = tablet.getValues();
-    BitMap[] bitMaps = tablet.getBitMaps();
-    for (int col = 0; col < encodedTags.length; ++col) {
-      final Binary[] values = (Binary[]) tabletValues[col];
-      final Binary tagValue = encodedTags[col];
-      if (tagValue == null) {
-        Arrays.fill(values, 0, rowCount, Binary.EMPTY_VALUE);
-        if (bitMaps == null) {
-          bitMaps = new BitMap[tabletValues.length];
-          tablet.setBitMaps(bitMaps);
-        }
-        if (bitMaps[col] == null) {
-          bitMaps[col] = new BitMap(tablet.getMaxRowNumber());
-        }
-        bitMaps[col].markRange(0, rowCount);
-      } else {
-        Arrays.fill(values, 0, rowCount, tagValue);
-      }
-    }
   }
 
   private void closePendingSubsetBoundaryChunk() {

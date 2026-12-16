@@ -385,6 +385,11 @@ enum ColumnKind {
         decoder.readBinary(buffer);
       }
     }
+
+    @Override
+    boolean allocatesPerCell() {
+      return true;
+    }
   },
   DATE {
     @Override
@@ -438,6 +443,11 @@ enum ColumnKind {
       for (int row = 0; row < count; ++row) {
         decoder.readInt(buffer);
       }
+    }
+
+    @Override
+    boolean allocatesPerCell() {
+      return true;
     }
   };
 
@@ -526,6 +536,11 @@ enum ColumnKind {
       ValuePageState state, Object values, int offset, int count, BitMap nullMarks);
 
   abstract void skipValues(Decoder decoder, ByteBuffer buffer, int count);
+
+  /** Whether decoding a deleted cell allocates heap objects worth avoiding via skip-and-null. */
+  boolean allocatesPerCell() {
+    return false;
+  }
 
   /** Advances {@code count} logical rows by skipping only their present encoded values. */
   final void skip(final ValuePageState state, final int count) {
