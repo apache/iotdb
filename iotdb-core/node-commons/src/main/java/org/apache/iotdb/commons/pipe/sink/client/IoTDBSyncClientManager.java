@@ -55,6 +55,7 @@ public abstract class IoTDBSyncClientManager extends IoTDBClientManager implemen
   private static final Logger LOGGER = LoggerFactory.getLogger(IoTDBSyncClientManager.class);
 
   private static final PipeConfig PIPE_CONFIG = PipeConfig.getInstance();
+  private static final int RECEIVER_RUNTIME_INFO_CLEANUP_TIMEOUT_MS = 1_000;
 
   private final boolean useSSL;
   private final String trustStorePath;
@@ -238,9 +239,14 @@ public abstract class IoTDBSyncClientManager extends IoTDBClientManager implemen
   }
 
   private IoTDBSyncClient openClient(final TEndPoint endPoint) throws TTransportException {
+    return openClient(endPoint, PIPE_CONFIG.getPipeSinkHandshakeTimeoutMs());
+  }
+
+  protected IoTDBSyncClient openClient(final TEndPoint endPoint, final int connectionTimeoutMs)
+      throws TTransportException {
     return new IoTDBSyncClient(
         new ThriftClientProperty.Builder()
-            .setConnectionTimeoutMs(PIPE_CONFIG.getPipeSinkHandshakeTimeoutMs())
+            .setConnectionTimeoutMs(connectionTimeoutMs)
             .setRpcThriftCompressionEnabled(PIPE_CONFIG.isPipeSinkRPCThriftCompressionEnabled())
             .build(),
         endPoint.getIp(),
@@ -457,14 +463,20 @@ public abstract class IoTDBSyncClientManager extends IoTDBClientManager implemen
 
     for (final Map.Entry<TEndPoint, Pair<IoTDBSyncClient, Boolean>> entry :
         endPoint2ClientAndStatus.entrySet()) {
-      if (entry.getValue().getLeft() == null) {
+      if (entry.getValue().getLeft() == null || !Boolean.TRUE.equals(entry.getValue().getRight())) {
         continue;
       }
 
       // A data connection can still be waiting for a transfer response, or already have
-      // been closed by DROP PIPE. Use a separate connection for receiver bookkeeping.
-      try (final IoTDBSyncClient client = openClient(entry.getKey())) {
-        client.setTimeout(PIPE_CONFIG.getPipeSinkHandshakeTimeoutMs());
+      // been closed by DROP PIPE. Use a bounded separate connection for receiver bookkeeping.
+      final int cleanupTimeoutMs =
+          Math.max(
+              1,
+              Math.min(
+                  PIPE_CONFIG.getPipeSinkHandshakeTimeoutMs(),
+                  RECEIVER_RUNTIME_INFO_CLEANUP_TIMEOUT_MS));
+      try (final IoTDBSyncClient client = openClient(entry.getKey(), cleanupTimeoutMs)) {
+        client.setTimeout(cleanupTimeoutMs);
         final TPipeTransferResp resp = client.pipeTransfer(req);
         if (resp == null || resp.getStatus() == null) {
           LOGGER.warn(

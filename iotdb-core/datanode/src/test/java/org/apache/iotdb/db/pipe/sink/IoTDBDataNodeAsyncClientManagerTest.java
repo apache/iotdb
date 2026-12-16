@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
 import org.apache.iotdb.db.pipe.sink.client.IoTDBDataNodeAsyncClientManager;
 import org.apache.iotdb.db.pipe.sink.client.IoTDBDataNodeSyncClientManager;
+import org.apache.iotdb.pipe.api.exception.PipeConnectionException;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -58,6 +59,8 @@ public class IoTDBDataNodeAsyncClientManagerTest {
         Mockito.mock(AsyncPipeDataTransferServiceClient.class);
     Mockito.when(clients.borrowClient(Mockito.any())).thenReturn(client);
     Mockito.when(client.isHandshakeFinished()).thenReturn(true);
+    Mockito.when(client.isBorrowed()).thenReturn(true);
+    Mockito.when(client.getBorrowId()).thenReturn(1L);
     final Field clientManagerField =
         IoTDBDataNodeAsyncClientManager.class.getDeclaredField("endPoint2Client");
     clientManagerField.setAccessible(true);
@@ -71,6 +74,38 @@ public class IoTDBDataNodeAsyncClientManagerTest {
     } finally {
       firstManager.close();
       secondManager.close();
+    }
+  }
+
+  @Test
+  public void testAbortTransfersCancelsBorrowedAsyncClient() throws Exception {
+    final TEndPoint endPoint = new TEndPoint("127.0.0.1", 11668);
+    final IoTDBDataNodeAsyncClientManager manager =
+        createAsyncManager(new ArrayList<>(Collections.singletonList(endPoint)));
+    final IClientManager<TEndPoint, AsyncPipeDataTransferServiceClient> clients =
+        Mockito.mock(IClientManager.class);
+    final AsyncPipeDataTransferServiceClient client =
+        Mockito.mock(AsyncPipeDataTransferServiceClient.class);
+    final Field clientManagerField =
+        IoTDBDataNodeAsyncClientManager.class.getDeclaredField("endPoint2Client");
+    clientManagerField.setAccessible(true);
+    clientManagerField.set(manager, clients);
+    Mockito.when(clients.borrowClient(endPoint)).thenReturn(client);
+    Mockito.when(client.isHandshakeFinished()).thenReturn(true);
+    Mockito.when(client.isBorrowed()).thenReturn(true);
+    Mockito.when(client.getBorrowId()).thenReturn(17L);
+
+    try {
+      Assert.assertSame(client, manager.borrowClient());
+
+      manager.abortTransfers();
+      manager.abortTransfers();
+
+      Mockito.verify(client).cancelBorrow(17L);
+      Assert.assertThrows(PipeConnectionException.class, manager::borrowClient);
+      Mockito.verify(clients).borrowClient(endPoint);
+    } finally {
+      manager.close();
     }
   }
 

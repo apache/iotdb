@@ -19,10 +19,15 @@
 package org.apache.iotdb.commons.pipe.sink.client;
 
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.audit.UserEntity;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferHandshakeV1Req;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferHandshakeV2Req;
+import org.apache.iotdb.rpc.TSStatusCode;
+import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
+import org.apache.iotdb.service.rpc.thrift.TPipeTransferResp;
 
+import org.junit.Assert;
 import org.junit.Test;
 
 import java.io.IOException;
@@ -32,7 +37,9 @@ import java.util.Map;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.CONNECTOR_LOAD_BALANCE_ROUND_ROBIN_STRATEGY;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 public class IoTDBSyncClientManagerTest {
 
@@ -54,7 +61,42 @@ public class IoTDBSyncClientManagerTest {
     verify(otherClient).abortTransfer();
   }
 
+  @Test
+  public void testReceiverRuntimeCleanupSkipsUnhealthyEndpointsAndBoundsTimeout() throws Exception {
+    final TEndPoint healthyEndPoint = new TEndPoint("127.0.0.1", 6667);
+    final TEndPoint unhealthyEndPoint = new TEndPoint("127.0.0.1", 6668);
+    final TestIoTDBSyncClientManager manager =
+        new TestIoTDBSyncClientManager(List.of(healthyEndPoint, unhealthyEndPoint));
+    final IoTDBSyncClient healthyClient = mock(IoTDBSyncClient.class);
+    final IoTDBSyncClient unhealthyClient = mock(IoTDBSyncClient.class);
+    manager.endPoint2ClientAndStatus.get(healthyEndPoint).setLeft(healthyClient);
+    manager.endPoint2ClientAndStatus.get(healthyEndPoint).setRight(true);
+    manager.endPoint2ClientAndStatus.get(unhealthyEndPoint).setLeft(unhealthyClient);
+    manager.endPoint2ClientAndStatus.get(unhealthyEndPoint).setRight(false);
+    manager.cleanupClient = mock(IoTDBSyncClient.class);
+    when(manager.cleanupClient.pipeTransfer(
+            org.mockito.ArgumentMatchers.any(TPipeTransferReq.class)))
+        .thenReturn(
+            new TPipeTransferResp()
+                .setStatus(new TSStatus().setCode(TSStatusCode.SUCCESS_STATUS.getStatusCode())));
+
+    manager.discardReceiverRuntimeSessions("pipe", 1L);
+
+    Assert.assertEquals(healthyEndPoint, manager.openedEndPoint);
+    Assert.assertTrue(manager.connectionTimeoutMs > 0);
+    Assert.assertTrue(manager.connectionTimeoutMs <= 1_000);
+    verify(manager.cleanupClient).setTimeout(manager.connectionTimeoutMs);
+    verify(manager.cleanupClient)
+        .pipeTransfer(org.mockito.ArgumentMatchers.any(TPipeTransferReq.class));
+    verify(unhealthyClient, never())
+        .pipeTransfer(org.mockito.ArgumentMatchers.any(TPipeTransferReq.class));
+  }
+
   private static class TestIoTDBSyncClientManager extends IoTDBSyncClientManager {
+
+    private IoTDBSyncClient cleanupClient;
+    private TEndPoint openedEndPoint;
+    private int connectionTimeoutMs;
 
     private TestIoTDBSyncClientManager(final List<TEndPoint> endPoints) {
       super(
@@ -89,6 +131,13 @@ public class IoTDBSyncClientManagerTest {
     @Override
     protected String getClusterId() {
       return "cluster";
+    }
+
+    @Override
+    protected IoTDBSyncClient openClient(final TEndPoint endPoint, final int connectionTimeoutMs) {
+      openedEndPoint = endPoint;
+      this.connectionTimeoutMs = connectionTimeoutMs;
+      return cleanupClient;
     }
   }
 }
