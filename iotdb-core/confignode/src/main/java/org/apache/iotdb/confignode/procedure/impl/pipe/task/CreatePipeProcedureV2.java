@@ -170,6 +170,13 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
         ProcedureMessages.CREATEPIPEPROCEDUREV2_EXECUTEFROMVALIDATETASK,
         createPipeRequest.getPipeName());
 
+    createPipeRequest.setExtractorAttributes(
+        PipeParameterDefinitions.validateSource(createPipeRequest.getExtractorAttributes()));
+    createPipeRequest.setProcessorAttributes(
+        PipeParameterDefinitions.validateProcessor(createPipeRequest.getProcessorAttributes()));
+    createPipeRequest.setConnectorAttributes(
+        PipeParameterDefinitions.validateSink(createPipeRequest.getConnectorAttributes()));
+
     final PipeManager pipeManager = env.getConfigManager().getPipeManager();
     pipeManager
         .getPipePluginCoordinator()
@@ -179,12 +186,6 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
             createPipeRequest.getProcessorAttributes(),
             createPipeRequest.getConnectorAttributes());
 
-    createPipeRequest.setExtractorAttributes(
-        PipeParameterDefinitions.validateSource(createPipeRequest.getExtractorAttributes()));
-    createPipeRequest.setProcessorAttributes(
-        PipeParameterDefinitions.validateProcessor(createPipeRequest.getProcessorAttributes()));
-    createPipeRequest.setConnectorAttributes(
-        PipeParameterDefinitions.validateSink(createPipeRequest.getConnectorAttributes()));
     checkAndEnrichSourceAuthentication(env, createPipeRequest.getExtractorAttributes());
     checkAndEnrichSinkAuthentication(env, createPipeRequest.getConnectorAttributes());
 
