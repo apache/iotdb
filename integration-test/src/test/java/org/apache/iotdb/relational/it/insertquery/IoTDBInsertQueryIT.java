@@ -177,10 +177,7 @@ public class IoTDBInsertQueryIT {
    * another tablet: on the unfixed code the row at time 15 is classified as sequence data, a
    * sequence TsFile overlapping [10,39] is created, and the query returns 15 after 39 (or twice).
    *
-   * <p>The out-of-order input depends on the nested-loop cross join emitting the rows in probe
-   * order, i.e. {@code [100, 15]}. If the optimizer ever emits those rows in time order this test
-   * no longer reproduces the situation and would pass trivially; {@code
-   * InsertTabletStatementGeneratorTest} guards the sort itself independently of the plan shape.
+   * <p>ORDER BY time DESC LIMIT 2 forces the source to emit 100 before 15.
    */
   @Test
   public void testInsertIntoQueryWithOutOfOrderTabletDoesNotOverlapSequenceFiles()
@@ -199,8 +196,7 @@ public class IoTDBInsertQueryIT {
 
       statement.execute("INSERT INTO overlap_src(time,id,s) VALUES(100,'x',1),(15,'x',2)");
       statement.execute(
-          "INSERT INTO overlap_dst (SELECT b.time, b.id, b.s FROM overlap_src a, overlap_src b "
-              + "WHERE a.id='x' AND b.id='x' AND a.time<>b.time)");
+          "INSERT INTO overlap_dst (SELECT time, id, s FROM overlap_src ORDER BY time DESC LIMIT 2)");
       statement.execute("FLUSH");
 
       List<Long> expectedTimes = new ArrayList<>();

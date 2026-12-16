@@ -53,6 +53,7 @@ public class InsertTabletStatementGeneratorTest {
     Assert.assertArrayEquals(new long[] {15, 100}, statement.getTimes());
     Assert.assertArrayEquals(new int[] {15, 100}, (int[]) statement.getColumns()[0]);
     Assert.assertArrayEquals(new int[] {1, 0}, statement.getOriginalRowIndexes());
+    Assert.assertTrue(generator.ramBytesUsed() > 0);
   }
 
   @Test
@@ -158,6 +159,7 @@ public class InsertTabletStatementGeneratorTest {
     Assert.assertFalse(statement.getBitMaps()[5].isMarked(2));
     Assert.assertEquals("v20", textColumn[1].toString());
     Assert.assertEquals("v30", textColumn[2].toString());
+    Assert.assertTrue(generator.ramBytesUsed() > 0);
   }
 
   private void appendMixedRow(TsBlockBuilder builder, long time, boolean textIsNull) {

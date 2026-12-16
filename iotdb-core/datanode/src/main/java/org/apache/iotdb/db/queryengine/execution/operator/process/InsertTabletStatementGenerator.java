@@ -176,7 +176,9 @@ public abstract class InsertTabletStatementGenerator implements Accountable {
     if (bitMaps == null) {
       return 0;
     }
-    return Arrays.stream(bitMaps).mapToLong(x -> BitMap.getSizeOfBytes(x.getSize())).sum();
+    return Arrays.stream(bitMaps)
+        .mapToLong(bitMap -> bitMap == null ? 0 : BitMap.getSizeOfBytes(bitMap.getSize()))
+        .sum();
   }
 
   private long getColumnsBytes() {
