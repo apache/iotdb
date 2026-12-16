@@ -56,9 +56,13 @@ import org.apache.iotdb.db.queryengine.plan.relational.analyzer.RelationType;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.util.QueryUtil;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.apache.ratis.thirdparty.com.google.common.annotations.VisibleForTesting;
 import org.apache.tsfile.block.column.Column;
+import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlock;
+import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.read.common.type.service.TypeService;
 import org.apache.tsfile.utils.DateUtils;
 
 import java.util.ArrayList;
@@ -162,7 +166,13 @@ public final class CoordinatorPivotInputPreparer implements PivotInputPreparer {
               CommonDescriptor.getInstance().getConfig().getPivotInputBufferSizeInBytes(),
               CommonDescriptor.getInstance().getConfig().getPivotInputMaxRows());
       List<Map<String, PivotRelation.Value>> values = new ArrayList<>();
+      PivotValueReader[] readers = new PivotValueReader[pivot.getOnItems().size()];
       for (PivotRelation.OnItem on : pivot.getOnItems()) {
+        if (on.values().isEmpty()) {
+          int index = values.size();
+          TSDataType type = header.getRespDataTypes().get(originalCount + index);
+          readers[index] = PIVOT_VALUE_READER_SERVICE.call(Type.fromTsDataType(type));
+        }
         values.add(on.values().isPresent() ? null : new LinkedHashMap<>());
       }
       while (execution.hasNextResult()) {
@@ -194,11 +204,11 @@ public final class CoordinatorPivotInputPreparer implements PivotInputPreparer {
             continue;
           }
           Column column = block.getColumn(mapping.get(originalCount + i));
-          TSDataType type = header.getRespDataTypes().get(originalCount + i);
+          PivotValueReader reader = readers[i];
           Map<String, PivotRelation.Value> discoveredValues = values.get(i);
           for (int row = 0; row < block.getPositionCount(); row++) {
             if (!column.isNull(row)) {
-              PivotRelation.Value value = valueOf(column, row, type);
+              PivotRelation.Value value = reader.read(column, row);
               String key = value.alias().map(Identifier::getValue).orElse("");
               if (!discoveredValues.containsKey(key)) {
                 long valueBytes =
@@ -265,52 +275,66 @@ public final class CoordinatorPivotInputPreparer implements PivotInputPreparer {
     return items;
   }
 
+  @FunctionalInterface
+  private interface PivotValueReader {
+    PivotRelation.Value read(Column column, int row);
+  }
+
+  private static final TypeService<PivotValueReader> PIVOT_VALUE_READER_SERVICE =
+      type ->
+          switch (type.getTypeEnum()) {
+            case BOOLEAN ->
+                (column, row) -> {
+                  String name = Boolean.toString(column.getBoolean(row));
+                  return pivotValue(name, new BooleanLiteral(name));
+                };
+            case INT32 -> (column, row) -> integerValue(column.getInt(row));
+            case INT64, TIMESTAMP -> (column, row) -> integerValue(column.getLong(row));
+            case FLOAT ->
+                (column, row) -> {
+                  float value = column.getFloat(row);
+                  String name = Float.toString(value == 0 ? 0f : value);
+                  return pivotValue(
+                      name,
+                      Float.isFinite(value) ? new DoubleLiteral(name) : new StringLiteral(name));
+                };
+            case DOUBLE ->
+                (column, row) -> {
+                  double value = column.getDouble(row);
+                  String name = Double.toString(value == 0 ? 0d : value);
+                  return pivotValue(
+                      name,
+                      Double.isFinite(value) ? new DoubleLiteral(name) : new StringLiteral(name));
+                };
+            case DATE ->
+                (column, row) ->
+                    stringValue(DateUtils.parseIntToLocalDate(column.getInt(row)).toString());
+            case TEXT, STRING ->
+                (column, row) ->
+                    stringValue(column.getBinary(row).getStringValue(TSFileConfig.STRING_CHARSET));
+            case BLOB, OBJECT, ROW, UNKNOWN, VECTOR ->
+                (column, row) -> {
+                  throw new SemanticException(
+                      DataNodeQueryMessages
+                          .EXCEPTION_DYNAMIC_PIVOT_ON_TYPE_IS_NOT_SUPPORTED_A8F057D9);
+                };
+          };
+
+  @VisibleForTesting
   static PivotRelation.Value valueOf(Column column, int row, TSDataType type) {
-    String name;
-    Expression literal;
-    switch (type) {
-      case BOOLEAN:
-        name = Boolean.toString(column.getBoolean(row));
-        literal = new BooleanLiteral(name);
-        break;
-      case INT32:
-        name = Integer.toString(column.getInt(row));
-        literal = new LongLiteral(name);
-        break;
-      case INT64:
-        name = Long.toString(column.getLong(row));
-        literal = new LongLiteral(name);
-        break;
-      case FLOAT:
-        float floatValue = column.getFloat(row);
-        name = Float.toString(floatValue == 0 ? 0f : floatValue);
-        literal = Float.isFinite(floatValue) ? new DoubleLiteral(name) : new StringLiteral(name);
-        break;
-      case DOUBLE:
-        double doubleValue = column.getDouble(row);
-        name = Double.toString(doubleValue == 0 ? 0d : doubleValue);
-        literal = Double.isFinite(doubleValue) ? new DoubleLiteral(name) : new StringLiteral(name);
-        break;
-      case DATE:
-        name = DateUtils.parseIntToLocalDate(column.getInt(row)).toString();
-        literal = new StringLiteral(name);
-        break;
-      case TIMESTAMP:
-        name = Long.toString(column.getLong(row));
-        literal = new LongLiteral(name);
-        break;
-      case TEXT:
-      case STRING:
-        name =
-            column
-                .getBinary(row)
-                .getStringValue(org.apache.tsfile.common.conf.TSFileConfig.STRING_CHARSET);
-        literal = new StringLiteral(name);
-        break;
-      default:
-        throw new SemanticException(
-            DataNodeQueryMessages.EXCEPTION_DYNAMIC_PIVOT_ON_TYPE_IS_NOT_SUPPORTED_A8F057D9);
-    }
+    return PIVOT_VALUE_READER_SERVICE.call(Type.fromTsDataType(type)).read(column, row);
+  }
+
+  private static PivotRelation.Value integerValue(long value) {
+    String name = Long.toString(value);
+    return pivotValue(name, new LongLiteral(name));
+  }
+
+  private static PivotRelation.Value stringValue(String name) {
+    return pivotValue(name, new StringLiteral(name));
+  }
+
+  private static PivotRelation.Value pivotValue(String name, Expression literal) {
     return new PivotRelation.Value(
         literal, name.isEmpty() ? Optional.empty() : Optional.of(new Identifier(name)));
   }

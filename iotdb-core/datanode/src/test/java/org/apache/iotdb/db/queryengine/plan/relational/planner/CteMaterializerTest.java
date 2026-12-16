@@ -114,6 +114,7 @@ public class CteMaterializerTest {
             Mockito.anyString(), // String
             Mockito.any(), // Metadata
             Mockito.anyMap(), // Map<NodeRef<Table>, CteDataStore>
+            Mockito.anyMap(), // Map<NodeRef<PivotRelation>, PivotInputStore>
             Mockito.any(), // ExplainType
             Mockito.any(), // ExplainOutputFormat
             Mockito.anyLong(), // timeOut
