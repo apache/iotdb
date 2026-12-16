@@ -28,6 +28,7 @@ import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.service.metrics.FileMetrics;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadChunkCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.log.CompactionLogger;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.utils.CompactionTestFileWriter;
@@ -220,7 +221,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
         readSourceFiles(createTimeseries(maxDeviceNum, maxMeasurementNum, false), tsDataTypes);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
 
     task.start();
 
@@ -417,7 +423,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
         readSourceFiles(createTimeseries(maxDeviceNum, maxMeasurementNum, true), tsDataTypes);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
 
     task.start();
 
@@ -445,7 +456,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
     seqResources.add(seqFile3);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, tsFileManager.getTsFileList(true).size());
   }
@@ -471,7 +487,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
     seqResources.add(seqFile3);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, tsFileManager.getTsFileList(true).size());
   }
@@ -529,7 +550,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
     seqResources.add(seqFile3);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, tsFileManager.getTsFileList(true).size());
   }
@@ -578,7 +604,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
     seqResources.add(seqFile3);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, tsFileManager.getTsFileList(true).size());
   }
@@ -627,7 +658,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
     seqResources.add(seqFile3);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, tsFileManager.getTsFileList(true).size());
   }
@@ -685,7 +721,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
     seqResources.add(seqFile3);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, tsFileManager.getTsFileList(true).size());
   }
@@ -713,7 +754,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
     seqResources.add(seqFile3);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(1, tsFileManager.getTsFileList(true).size());
   }
@@ -747,7 +793,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
 
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new FastCompactionPerformer(false), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new FastCompactionPerformer(false),
+            CompactionTaskSerialID.ZERO);
     Assert.assertFalse(task.start());
     Assert.assertFalse(
         new File(
@@ -839,7 +890,7 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
             Collections.singletonList(seqResources.get(0)),
             true,
             new ReadChunkCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -869,7 +920,7 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
             Collections.singletonList(source),
             true,
             new TestReadChunkCompactionPerformer(latch1, latch2),
-            0);
+            CompactionTaskSerialID.ZERO);
     new Thread(
             () -> {
               try {

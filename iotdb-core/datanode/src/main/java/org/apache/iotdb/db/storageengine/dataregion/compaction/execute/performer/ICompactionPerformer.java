@@ -24,7 +24,9 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSummary;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 
+import java.io.File;
 import java.util.List;
+import java.util.Map;
 
 /**
  * CompactionPerformer is used to compact multiple files into one or multiple files. Different
@@ -40,6 +42,9 @@ public interface ICompactionPerformer {
   void setTargetFiles(List<TsFileResource> targetFiles);
 
   void setSummary(CompactionTaskSummary summary);
+
+  /** Overrides the physical files opened by compaction readers while keeping source resources. */
+  default void setSourceFileReaderOverrides(Map<TsFileResource, File> sourceFileReaderOverrides) {}
 
   default void setSourceFiles(List<TsFileResource> files) {
     throw new IllegalSourceFileTypeException(

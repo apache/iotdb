@@ -36,6 +36,7 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadChunkCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadPointCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.SettleCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionScheduleContext;
@@ -211,10 +212,22 @@ public class SettleCompactionTaskTest extends AbstractCompactionTest {
 
     SettleCompactionTask task =
         new SettleCompactionTask(
-            0, tsFileManager, Collections.emptyList(), seqResources, true, getPerformer(), 0);
+            0,
+            tsFileManager,
+            Collections.emptyList(),
+            seqResources,
+            true,
+            getPerformer(),
+            CompactionTaskSerialID.ZERO);
     SettleCompactionTask task2 =
         new SettleCompactionTask(
-            0, tsFileManager, Collections.emptyList(), unseqResources, false, getPerformer(), 1);
+            0,
+            tsFileManager,
+            Collections.emptyList(),
+            unseqResources,
+            false,
+            getPerformer(),
+            new CompactionTaskSerialID(0, 1));
     Assert.assertTrue(task.start());
     Assert.assertTrue(task2.start());
 
@@ -255,7 +268,13 @@ public class SettleCompactionTaskTest extends AbstractCompactionTest {
 
     SettleCompactionTask task =
         new SettleCompactionTask(
-            0, tsFileManager, allDeletedFiles, partialDeletedFiles, false, getPerformer(), 0);
+            0,
+            tsFileManager,
+            allDeletedFiles,
+            partialDeletedFiles,
+            false,
+            getPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     Assert.assertEquals(6, tsFileManager.getTsFileList(true).size());
@@ -267,7 +286,13 @@ public class SettleCompactionTaskTest extends AbstractCompactionTest {
     partialDeletedFiles.addAll(seqResources);
     task =
         new SettleCompactionTask(
-            0, tsFileManager, allDeletedFiles, partialDeletedFiles, true, getPerformer(), 0);
+            0,
+            tsFileManager,
+            allDeletedFiles,
+            partialDeletedFiles,
+            true,
+            getPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     Assert.assertEquals(1, tsFileManager.getTsFileList(true).size());
@@ -302,7 +327,13 @@ public class SettleCompactionTaskTest extends AbstractCompactionTest {
 
     SettleCompactionTask task =
         new SettleCompactionTask(
-            0, tsFileManager, allDeletedFiles, Collections.emptyList(), true, getPerformer(), 0);
+            0,
+            tsFileManager,
+            allDeletedFiles,
+            Collections.emptyList(),
+            true,
+            getPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     for (TsFileResource tsFileResource : seqResources) {
@@ -337,14 +368,26 @@ public class SettleCompactionTaskTest extends AbstractCompactionTest {
 
     SettleCompactionTask task =
         new SettleCompactionTask(
-            0, tsFileManager, Collections.emptyList(), selectedFiles, true, getPerformer(), 0);
+            0,
+            tsFileManager,
+            Collections.emptyList(),
+            selectedFiles,
+            true,
+            getPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     selectedFiles.clear();
     selectedFiles.addAll(unseqResources);
     task =
         new SettleCompactionTask(
-            0, tsFileManager, Collections.emptyList(), selectedFiles, false, getPerformer(), 0);
+            0,
+            tsFileManager,
+            Collections.emptyList(),
+            selectedFiles,
+            false,
+            getPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     for (TsFileResource tsFileResource : seqResources) {
@@ -386,12 +429,13 @@ public class SettleCompactionTaskTest extends AbstractCompactionTest {
             partialDeletedFiles,
             true,
             getPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     task.getEstimatedMemoryCost();
     Assert.assertTrue(task.start());
 
     InnerSpaceCompactionTask task2 =
-        new InnerSpaceCompactionTask(0, tsFileManager, unseqResources, false, getPerformer(), 0);
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, unseqResources, false, getPerformer(), CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task2.start());
 
     for (TsFileResource tsFileResource : seqResources) {
@@ -425,7 +469,7 @@ public class SettleCompactionTaskTest extends AbstractCompactionTest {
             partialDeletedFiles,
             true,
             getPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     List<TsFileResource> tsFileList = tsFileManager.getTsFileList(true);
     for (TsFileResource resource : tsFileList) {
@@ -460,12 +504,19 @@ public class SettleCompactionTaskTest extends AbstractCompactionTest {
 
     SettleCompactionTask task =
         new SettleCompactionTask(
-            0, tsFileManager, allDeletedFiles, partialDeletedFiles, true, getPerformer(), 0);
+            0,
+            tsFileManager,
+            allDeletedFiles,
+            partialDeletedFiles,
+            true,
+            getPerformer(),
+            CompactionTaskSerialID.ZERO);
     task.getEstimatedMemoryCost();
     Assert.assertTrue(task.start());
 
     InnerSpaceCompactionTask task2 =
-        new InnerSpaceCompactionTask(0, tsFileManager, unseqResources, false, getPerformer(), 0);
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, unseqResources, false, getPerformer(), CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task2.start());
 
     for (TsFileResource tsFileResource : seqResources) {
@@ -499,15 +550,27 @@ public class SettleCompactionTaskTest extends AbstractCompactionTest {
             Arrays.asList(seqResources.get(1), seqResources.get(2)),
             true,
             performer,
-            0);
+            CompactionTaskSerialID.ZERO);
 
     SettleCompactionTask task2 =
         new SettleCompactionTask(
-            0, tsFileManager, seqResources, Collections.emptyList(), true, performer, 0);
+            0,
+            tsFileManager,
+            seqResources,
+            Collections.emptyList(),
+            true,
+            performer,
+            CompactionTaskSerialID.ZERO);
 
     SettleCompactionTask task3 =
         new SettleCompactionTask(
-            0, tsFileManager, Collections.emptyList(), seqResources, true, performer, 0);
+            0,
+            tsFileManager,
+            Collections.emptyList(),
+            seqResources,
+            true,
+            performer,
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task1.getEstimatedMemoryCost() > 0);
     Assert.assertEquals(0, task2.getEstimatedMemoryCost());
     Assert.assertTrue(task3.getEstimatedMemoryCost() > 0);
