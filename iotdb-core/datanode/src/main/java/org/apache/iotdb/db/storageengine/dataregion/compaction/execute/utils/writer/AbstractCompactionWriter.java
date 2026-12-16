@@ -363,8 +363,8 @@ public abstract class AbstractCompactionWriter implements AutoCloseable {
       throws PageException {
     // seal current page
     chunkWriter.sealCurrentPage();
-    // flush new page to chunk writer directly
-    chunkWriter.writePageHeaderAndDataIntoBuff(compressedPageData, pageHeader);
+    // flush the plaintext page through the target writer so page-AEAD encryption can be applied
+    chunkWriter.writePlaintextPageHeaderAndDataIntoBuff(compressedPageData, pageHeader);
 
     chunkPointNumArray[subTaskId] += pageHeader.getStatistics().getCount();
     if (hasVariableLengthTypeArray[subTaskId]) {
@@ -391,8 +391,8 @@ public abstract class AbstractCompactionWriter implements AutoCloseable {
     List<ByteBuffer> compressedValuePageDatas = alignedPageElement.getValuePageDataList();
     // seal current page
     alignedChunkWriter.sealCurrentPage();
-    // flush new time page to chunk writer directly
-    alignedChunkWriter.writePageHeaderAndDataIntoTimeBuff(
+    // flush the plaintext time page through the target writer for page-AEAD encryption
+    alignedChunkWriter.writePlaintextPageHeaderAndDataIntoTimeBuff(
         alignedPageElement.getTimePageData(), timePageHeader);
 
     long writtenValuePageSize = 0;
@@ -405,7 +405,7 @@ public abstract class AbstractCompactionWriter implements AutoCloseable {
         alignedChunkWriter.getValueChunkWriterByIndex(i).writeEmptyPageToPageBuffer();
         continue;
       }
-      alignedChunkWriter.writePageHeaderAndDataIntoValueBuff(
+      alignedChunkWriter.writePlaintextPageHeaderAndDataIntoValueBuff(
           compressedValuePageDatas.get(i), valuePageHeader, i);
       if (hasVariableLengthTypeArray[subTaskId]) {
         writtenValuePageSize += valuePageHeader.getSerializedPageSize();

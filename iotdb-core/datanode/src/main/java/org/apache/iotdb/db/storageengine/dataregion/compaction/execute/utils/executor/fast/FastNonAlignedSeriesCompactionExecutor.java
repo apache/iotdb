@@ -213,24 +213,25 @@ public class FastNonAlignedSeriesCompactionExecutor extends SeriesCompactionExec
   @Override
   void readChunk(ChunkMetadataElement chunkMetadataElement) throws IOException {
     updateSummary(chunkMetadataElement, ChunkStatus.READ_IN);
-    if (chunkMetadataElement.chunkMetadata.getNewType() != null) {
-      chunkMetadataElement.chunk =
-          readerCacheMap
-              .get(chunkMetadataElement.fileElement.resource)
-              .readMemChunk((ChunkMetadata) chunkMetadataElement.chunkMetadata)
-              .rewrite(((ChunkMetadata) chunkMetadataElement.chunkMetadata).getNewType());
-
+    Chunk sourceChunk =
+        readerCacheMap
+            .get(chunkMetadataElement.fileElement.resource)
+            .readMemChunk((ChunkMetadata) chunkMetadataElement.chunkMetadata)
+            .decryptToPlaintext();
+    TSDataType newType = chunkMetadataElement.chunkMetadata.getNewType();
+    chunkMetadataElement.chunk = newType != null ? sourceChunk.rewrite(newType) : sourceChunk;
+    if (newType != null) {
       ChunkMetadata chunkMetadata = (ChunkMetadata) chunkMetadataElement.chunkMetadata;
-      chunkMetadata.setTsDataType(chunkMetadataElement.chunkMetadata.getNewType());
+      chunkMetadata.setTsDataType(newType);
       Statistics<?> statistics = Statistics.getStatsByType(chunkMetadata.getNewType());
       statistics.mergeStatistics(chunkMetadataElement.chunk.getChunkStatistic());
       chunkMetadata.setStatistics(statistics);
       chunkMetadataElement.chunkMetadata = chunkMetadata;
-    } else {
-      chunkMetadataElement.chunk =
-          readerCacheMap
-              .get(chunkMetadataElement.fileElement.resource)
-              .readMemChunk((ChunkMetadata) chunkMetadataElement.chunkMetadata);
+      if (chunkMetadataElement.chunk.getChunkStatistic().getCount() == 0) {
+        // Data type conversion can filter out every page through delete intervals.
+        chunkMetadataElement.isFullyDeletedAfterRewrite = true;
+        return;
+      }
     }
     byte chunkType = chunkMetadataElement.chunk.getHeader().getChunkType();
     if (chunkType != MetaMarker.CHUNK_HEADER
@@ -257,10 +258,8 @@ public class FastNonAlignedSeriesCompactionExecutor extends SeriesCompactionExec
               header.getCompressionType());
       compactionWriter.startMeasurement(
           schema.getMeasurementName(),
-          new ChunkWriterImpl(
-              schema,
-              true,
-              EncryptUtils.getEncryptParameter(compactionWriter.getEncryptParameter())),
+          encryptParameter ->
+              new ChunkWriterImpl(schema, true, EncryptUtils.getEncryptParameter(encryptParameter)),
           subTaskId);
       hasStartMeasurement = true;
       seriesCompressionType = header.getCompressionType();
