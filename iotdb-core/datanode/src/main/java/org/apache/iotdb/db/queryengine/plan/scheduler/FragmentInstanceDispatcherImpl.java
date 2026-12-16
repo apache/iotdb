@@ -602,7 +602,10 @@ public class FragmentInstanceDispatcherImpl implements IFragInstanceDispatcher {
                     TSStatusCode.EXECUTE_STATEMENT_ERROR, sendFragmentInstanceResp.message));
           } else if (Objects.nonNull(sendFragmentInstanceReq.getConsensusGroupId())) {
             // Assume the consensus group casting will not generate any exceptions
-            new TableSchemaQuerySuccessfulCallbackVisitor()
+            new TableSchemaQuerySuccessfulCallbackVisitor(
+                    sendFragmentInstanceResp.isSetAttributeInvalidationVersion()
+                        ? sendFragmentInstanceResp.getAttributeInvalidationVersion()
+                        : Long.MIN_VALUE)
                 .processFragment(
                     instance,
                     ConsensusGroupId.Factory.createFromTConsensusGroupId(
@@ -803,7 +806,9 @@ public class FragmentInstanceDispatcherImpl implements IFragInstanceDispatcher {
           }
         } else if (Objects.nonNull(groupId)) {
           // Assume the consensus group casting will not generate any exceptions
-          new TableSchemaQuerySuccessfulCallbackVisitor().processFragment(instance, groupId);
+          new TableSchemaQuerySuccessfulCallbackVisitor(
+                  TableSchemaQuerySuccessfulCallbackVisitor.getLocalInvalidationVersion(groupId))
+              .processFragment(instance, groupId);
         }
         break;
       case WRITE:

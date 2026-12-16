@@ -75,6 +75,7 @@ public class DeviceAttributeCacheUpdater {
   private final ConcurrentMap<TDataNodeLocation, UpdateContainer> attributeUpdateMap =
       new ConcurrentHashMap<>();
   private final AtomicLong version = new AtomicLong(0);
+  private volatile long attributeInvalidationVersion = Long.MIN_VALUE;
 
   // Volatiles
   private final MemSchemaRegionStatistics regionStatistics;
@@ -139,7 +140,14 @@ public class DeviceAttributeCacheUpdater {
     invalidate(container -> container.invalidate(tableName, attributeName));
   }
 
+  public long getAttributeInvalidationVersion() {
+    return attributeInvalidationVersion;
+  }
+
   private void invalidate(final ToLongFunction<UpdateContainer> updateFunction) {
+    // Removing pending details cannot recall a batch already serialized by the broadcaster.
+    // The next write advances version, so equality also belongs to the old lifetime.
+    attributeInvalidationVersion = version.get();
     attributeUpdateMap.forEach(
         (location, container) -> {
           final long size = updateFunction.applyAsLong(container);
@@ -368,6 +376,8 @@ public class DeviceAttributeCacheUpdater {
 
   private void deserialize(final InputStream inputStream) throws IOException {
     version.set(ReadWriteIOUtils.readLong(inputStream));
+    // Existing snapshots store the write version only. Treat pre-snapshot batches conservatively.
+    attributeInvalidationVersion = version.get();
 
     int size = ReadWriteIOUtils.readInt(inputStream);
     for (int i = 0; i < size; i++) {

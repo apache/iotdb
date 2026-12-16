@@ -510,6 +510,36 @@ public class TableDeviceSchemaCacheTest {
   }
 
   @Test
+  public void testDelayedDetailsAfterDeletionAndNewerIncrementalUpdate() {
+    TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
+    TableDeviceCacheAttributeGuard guard = new TableDeviceCacheAttributeGuard();
+    guard.addFetchedRegion(1, 4L);
+    // An older callback must not move the deletion boundary backwards.
+    guard.addFetchedRegion(1, 2L);
+    guard.addFetchedRegion(2, 7L);
+    String[] tags = {"site", "rack", "delayed"};
+    IDeviceID device = convertTagValuesToDeviceID(table1, tags);
+    Map<String, Binary> delta =
+        Map.of(attributeName1, new Binary("updated", TSFileConfig.STRING_CHARSET));
+    Map<String, Binary> snapshot =
+        Map.of(attributeName2, new Binary("retained", TSFileConfig.STRING_CHARSET));
+    for (long version : new long[] {3, 4, 5}) {
+      cache.putAttributes(database1, device, snapshot);
+      TAttributeUpdateReq request = attributeBatch(tags, delta);
+      request.getAttributeUpdateMap().get(1).setVersion(version);
+      guard.handleAttributeUpdate(request);
+      if (version <= 4) {
+        // The read did not acknowledge these batches. We must invalidate, not ignore them.
+        Assert.assertNull(cache.getDeviceAttribute(database1, device));
+      } else {
+        Map<String, Binary> expected = new HashMap<>(snapshot);
+        expected.putAll(delta);
+        Assert.assertEquals(expected, cache.getDeviceAttribute(database1, device));
+      }
+    }
+  }
+
+  @Test
   public void testDifferentAttributeBatchesAtTheSameVersion() {
     final TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
     final TableDeviceCacheAttributeGuard guard = new TableDeviceCacheAttributeGuard();

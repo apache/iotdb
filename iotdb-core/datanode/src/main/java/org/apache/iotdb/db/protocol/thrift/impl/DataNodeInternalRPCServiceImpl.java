@@ -190,6 +190,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.Delet
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.DeleteTableDevicesInBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.RollbackTableDevicesBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableAttributeColumnDropNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableSchemaQuerySuccessfulCallbackVisitor;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableSchemaQueryWriteVisitor;
 import org.apache.iotdb.db.queryengine.plan.relational.security.TreeAccessCheckContext;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.DeleteDevice;
@@ -605,6 +606,13 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
       resp.setMessage(executionResult.getMessage());
       resp.setNeedRetry(executionResult.isReadNeedRetry());
       resp.setStatus(executionResult.getStatus());
+      if (executionResult.isAccepted()) {
+        final long invalidationVersion =
+            TableSchemaQuerySuccessfulCallbackVisitor.getLocalInvalidationVersion(groupId);
+        if (invalidationVersion != Long.MIN_VALUE) {
+          resp.setAttributeInvalidationVersion(invalidationVersion);
+        }
+      }
       return resp;
     } finally {
       fragmentInstance.closeUDFQueryScopeIfPresent();

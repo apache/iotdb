@@ -120,6 +120,7 @@ public class IoTDBNullableAttributeCacheIT extends TableMetadataPropagationTestB
                   assertEquals(
                       List.of(new MeterRow("new", 1), new MeterRow("B", 2), new MeterRow("C", 3)),
                       readMeters(remote)));
+      assertEquals(fills, reader.status(FILL).get("matches"));
     }
   }
 
@@ -209,6 +210,56 @@ public class IoTDBNullableAttributeCacheIT extends TableMetadataPropagationTestB
       awaitMatches(reader, invalidate);
       assertEquals(fresh, readMeters(remote));
       assertEquals(fresh, readMeters(remote));
+    }
+  }
+
+  @Test
+  public void testRemoteBatchArrivesAfterRecreate() throws Exception {
+    createMeterTable("or_inflight");
+    DataNodeWrapper owner = allocateOwner();
+    DataNodeWrapper remote = otherDataNode(owner);
+    try (Connection c = connection(owner);
+        Statement s = c.createStatement()) {
+      s.execute("USE " + database);
+      insertMeters(s);
+      Node reader = NODES.get(remote);
+      // Subscribe with a point read regardless of how the subsequent disjunction is executed.
+      s.execute("INSERT INTO meters(time,tenant,site,meter,label,v) VALUES(1,'n','d','4','D',1)");
+      String point = " FROM " + database + ".meters WHERE tenant='n' AND site='d' AND meter='4'";
+      assertEquals("D", readProjectedValue(remote, "label", point));
+      assertEquals(new MeterRow("retired", 1), readMeters(remote).get(0));
+      awaitEmpty(NODES.get(owner));
+      // Stop the update at RPC entry, before handleAttributeUpdate can enqueue it.
+      reader.arm(UPDATE, "HOLD_FIRST", database, "label=stale;");
+      reader.arm(CONTAINER, "OBSERVE", database);
+      List<MeterRow> fresh =
+          List.of(new MeterRow("B", 2), new MeterRow("C", 3), new MeterRow(null, 10));
+      try {
+        s.execute("UPDATE meters SET label='stale' WHERE tenant='n' AND site='a' AND meter='1'");
+        reader.awaitHeld(UPDATE);
+        assertEquals("detail", reader.status(UPDATE).get("batchType"));
+        s.execute("DELETE DEVICES FROM meters WHERE tenant='n' AND site='a' AND meter='1'");
+        s.execute("INSERT INTO meters(time,tenant,site,meter,v) VALUES(2,'n','a','1',10)");
+        assertEquals(fresh, readMeters(remote));
+        assertEquals("0", reader.status(CONTAINER).get("matches"));
+      } finally {
+        reader.release(UPDATE);
+      }
+      awaitFinished(reader, UPDATE);
+      awaitEmpty(NODES.get(owner));
+      // The first connection after delivery must already see the new lifetime.
+      assertEquals(fresh, readMeters(remote));
+      assertEquals(fresh, readMeters(remote));
+
+      // A later write to the same TAGs must update the warm entry without a schema fetch.
+      reader.reset();
+      reader.arm(FILL, "OBSERVE", database);
+      reader.arm(UPDATE, "OBSERVE", database, "label=current;");
+      s.execute("UPDATE meters SET label='current' WHERE tenant='n' AND site='a' AND meter='1'");
+      awaitFinished(reader, UPDATE);
+      awaitEmpty(NODES.get(owner));
+      assertEquals(new MeterRow("current", 10), readMeters(remote).get(2));
+      assertEquals("0", reader.status(FILL).get("matches"));
     }
   }
 

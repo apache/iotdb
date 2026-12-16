@@ -43,16 +43,31 @@ public class TableDeviceCacheAttributeGuard {
 
   // Unbounded queue
   private final LinkedBlockingDeque<Set<?>> applyQueue = new LinkedBlockingDeque<>();
-  private final Map<Integer, Long> acceptedRegionVersions = new ConcurrentHashMap<>();
+
+  // Version fields are accessed under the guard monitor. A schema read proves that an
+  // invalidation happened, but does not acknowledge unrelated updates in the same region.
+  private static final class RegionVersions {
+    private long accepted = Long.MIN_VALUE;
+    private long invalidatedThrough = Long.MIN_VALUE;
+  }
+
+  private final Map<Integer, RegionVersions> regionVersions = new ConcurrentHashMap<>();
   private final TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
 
   public boolean isRegionFetched(final Integer schemaRegionId) {
-    return acceptedRegionVersions.containsKey(schemaRegionId);
+    return regionVersions.containsKey(schemaRegionId);
   }
 
   public void addFetchedRegion(final Integer schemaRegionId) {
-    // Later schema reads must not let delayed updates bypass the accepted version.
-    acceptedRegionVersions.putIfAbsent(schemaRegionId, Long.MIN_VALUE);
+    addFetchedRegion(schemaRegionId, Long.MIN_VALUE);
+  }
+
+  public synchronized void addFetchedRegion(
+      final Integer schemaRegionId, final long invalidationVersion) {
+    final RegionVersions versions =
+        regionVersions.computeIfAbsent(schemaRegionId, ignored -> new RegionVersions());
+    // Successful dispatch callbacks can arrive out of order.
+    versions.invalidatedThrough = Math.max(versions.invalidatedThrough, invalidationVersion);
   }
 
   @SuppressWarnings("unchecked")
@@ -81,9 +96,9 @@ public class TableDeviceCacheAttributeGuard {
         .entrySet()
         .removeIf(
             entry -> {
-              final Long acceptedVersion = acceptedRegionVersions.get(entry.getKey());
+              final RegionVersions versions = regionVersions.get(entry.getKey());
               final TSchemaRegionAttributeInfo info = entry.getValue();
-              if (acceptedVersion == null) {
+              if (versions == null) {
                 // The owner subscribes us before the dispatch callback records the region.
                 // Revoke overlapping fills without marking a possibly failed dispatch successful.
                 if (deferred) {
@@ -91,16 +106,17 @@ public class TableDeviceCacheAttributeGuard {
                 }
                 return true;
               }
-              if (info.getVersion() < acceptedVersion) {
+              if (info.getVersion() < versions.accepted) {
                 return true;
               }
-              final boolean sameVersion = info.getVersion() == acceptedVersion;
-              if (!sameVersion) {
-                acceptedRegionVersions.put(entry.getKey(), info.getVersion());
-              }
+              final boolean sameVersion = info.getVersion() == versions.accepted;
+              versions.accepted = info.getVersion();
+              // An RPC can first arrive after a recreated device has already been fetched.
+              final boolean invalidateOnly =
+                  deferred || sameVersion || info.getVersion() <= versions.invalidatedThrough;
               final String database = info.getDatabase();
               final byte[] body = info.getBody();
-              updates.add(() -> applyBatch(database, body, deferred || sameVersion));
+              updates.add(() -> applyBatch(database, body, invalidateOnly));
               return sameVersion;
             });
     applyQueue.add(updates);
@@ -147,8 +163,10 @@ public class TableDeviceCacheAttributeGuard {
   // This must be synchronized with "handleUpdate" to avoid unordered execution
   // with region migration's "handleContainer" and stale "handleUpdate" logic
   public synchronized void setVersion(final int schemaRegionId, final long newVersion) {
-    acceptedRegionVersions.computeIfPresent(
-        schemaRegionId, (id, version) -> Math.max(version, newVersion));
+    final RegionVersions versions = regionVersions.get(schemaRegionId);
+    if (versions != null) {
+      versions.accepted = Math.max(versions.accepted, newVersion);
+    }
   }
 
   public void handleContainer(final String database, final UpdateContainer container) {

@@ -1858,6 +1858,11 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
   }
 
   @Override
+  public long getAttributeInvalidationVersion() {
+    return deviceAttributeCacheUpdater.getAttributeInvalidationVersion();
+  }
+
+  @Override
   public Pair<Long, Map<TDataNodeLocation, byte[]>> getAttributeUpdateInfo(
       final AtomicInteger limit, final AtomicBoolean hasRemaining) {
     return deviceAttributeCacheUpdater.getAttributeUpdateInfo(limit, hasRemaining);
