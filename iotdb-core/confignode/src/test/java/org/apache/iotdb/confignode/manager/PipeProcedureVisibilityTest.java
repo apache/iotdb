@@ -73,6 +73,12 @@ public class PipeProcedureVisibilityTest {
                 return userName.equals(
                     meta.getSourceParameters().getString(PipeSourceConstant.SOURCE_IOTDB_USER_KEY));
               }
+
+              @Override
+              public boolean isVisible4User(final String userName, final TCreatePipeReq request) {
+                return userName.equals(
+                    request.getExtractorAttributes().get(PipeSourceConstant.SOURCE_IOTDB_USER_KEY));
+              }
             });
     manager = new ProcedureManager(config, mock(ProcedureInfo.class));
     when(executor.getProcedures()).thenReturn(new ConcurrentHashMap<>());
@@ -112,6 +118,30 @@ public class PipeProcedureVisibilityTest {
   @Test
   public void testRolledBackCreateRemainsVisibleAfterPersistedMetadataIsRemoved() {
     assertRolledBackCreateVisibility(true, "DataNode operation failed");
+  }
+
+  @Test
+  public void testFailedCreateWithDuplicateNormalizedAttributesRemainsQueryable() {
+    final CreatePipeProcedureV2 failed =
+        new CreatePipeProcedureV2(
+            request("alice").setConnectorAttributes(Map.of("sink", "a", "SINK", "a"))) {
+          {
+            setFailure(new ProcedureException("duplicate normalized sink attributes"));
+            setState(ProcedureState.ROLLEDBACK);
+          }
+        };
+    failed.setProcId(5L);
+    failed.markAsClientOperation();
+    when(executor.getCompletedProcedures()).thenReturn(List.of(failed));
+    when(executor.isCompleted(5L)).thenReturn(true);
+
+    final List<TPipeProcedureInfo> visible = show("alice", true);
+    Assert.assertEquals(1, visible.size());
+    Assert.assertEquals(5L, visible.get(0).getProcedureId());
+    Assert.assertEquals("ROLLEDBACK", visible.get(0).getState());
+    Assert.assertEquals("duplicate normalized sink attributes", visible.get(0).getErrorMessage());
+    Assert.assertTrue(show("bob", true).isEmpty());
+    Assert.assertTrue(show("alice", false).isEmpty());
   }
 
   private void assertRolledBackCreateVisibility(boolean persisted, String error) {

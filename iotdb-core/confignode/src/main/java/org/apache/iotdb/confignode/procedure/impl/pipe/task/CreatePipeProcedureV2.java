@@ -134,6 +134,11 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     return buildPipeStaticMeta(getSubmittedTime());
   }
 
+  /** Returns the request for visibility checks without normalizing it into metadata. */
+  public TCreatePipeReq getCreatePipeRequestForVisibility() {
+    return createPipeRequest.deepCopy();
+  }
+
   private PipeStaticMeta buildPipeStaticMeta(final long creationTime) {
     final TCreatePipeReq request = createPipeRequest;
     return new PipeStaticMeta(

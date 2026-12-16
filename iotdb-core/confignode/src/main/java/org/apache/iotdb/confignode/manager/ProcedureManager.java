@@ -43,6 +43,7 @@ import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
 import org.apache.iotdb.commons.pipe.config.constant.PipeRPCMessageConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
+import org.apache.iotdb.commons.pipe.datastructure.visibility.VisibilityUtils;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
 import org.apache.iotdb.commons.schema.table.AlterOrDropTableOperationType;
 import org.apache.iotdb.commons.schema.table.TableNodeStatus;
@@ -194,6 +195,7 @@ import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.consensus.exception.ConsensusException;
 import org.apache.iotdb.db.exception.BatchProcessException;
 import org.apache.iotdb.mpp.rpc.thrift.TDropTableModProgress;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.config.TopicConfig;
@@ -2165,8 +2167,13 @@ public class ProcedureManager {
         && procedure.isClientOperation()
         && !procedure.isSuccess()) {
       // A queued CREATE may not have metadata yet, and rollback can remove persisted metadata.
-      final PipeStaticMeta requested = create.getPipeStaticMetaForVisibility();
-      return (!req.isSetIsTableModel() || requested.visibleUnder(req.isTableModel))
+      final TCreatePipeReq requested = create.getCreatePipeRequestForVisibility();
+      final PipeParameters sourceParameters =
+          new PipeParameters(requested.getExtractorAttributes());
+      return (!req.isSetIsTableModel()
+              || VisibilityUtils.isCompatible(
+                  VisibilityUtils.calculateFromExtractorParameters(sourceParameters),
+                  req.isTableModel))
           && pipeTableResp.isVisible4User(req.userName, requested);
     }
     return Boolean.TRUE.equals(visible);
