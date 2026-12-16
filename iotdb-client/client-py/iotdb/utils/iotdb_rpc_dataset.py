@@ -122,12 +122,14 @@ class IoTDBRpcDataSet(object):
         self.__zone_id = zone_id
         self.__time_precision = time_precision
         self.__df_buffer = None  # Buffer for streaming DataFrames
+        self.__current_block = None
         self.__row_buffer = deque()
 
     def close(self):
         if self.__is_closed:
             return
         self.__df_buffer = None  # Clean up streaming DataFrame buffer
+        self.__current_block = None
         self.__row_buffer.clear()
         if self.__client is not None:
             try:
@@ -150,47 +152,44 @@ class IoTDBRpcDataSet(object):
             self.__client = None
 
     def next(self):
-        return bool(self.__row_buffer) or self._fill_row_buffer()
+        # has_next() can be followed by either a row or a DataFrame read.
+        # Keep the decoded columns until the caller chooses how to consume them.
+        while self.__current_block is None:
+            if not self._has_next_result_set():
+                return False
+            block = self._read_block()
+            _, _, _, row_count = block
+            if row_count > 0:
+                self.__current_block = block
+        return True
+
+    def _read_block(self):
+        block = deserialize(memoryview(self.__query_result[self.__query_result_index]))
+        self.__query_result[self.__query_result_index] = None
+        self.__query_result_index += 1
+        return block
 
     def _pop_row(self):
-        if not self.next():
+        if not self.__row_buffer and not self._fill_row_buffer():
             return None
-        return self.__row_buffer.popleft()
+        row = self.__row_buffer.popleft()
+        if not self.__row_buffer:
+            self.__current_block = None
+        return row
 
     def _pop_rows(self, max_rows=None):
         rows = []
         while max_rows is None or len(rows) < max_rows:
-            if not self.__row_buffer and not self._fill_row_buffer():
+            row = self._pop_row()
+            if row is None:
                 break
-            remaining = (
-                len(self.__row_buffer)
-                if max_rows is None
-                else min(len(self.__row_buffer), max_rows - len(rows))
-            )
-            rows.extend(self.__row_buffer.popleft() for _ in range(remaining))
+            rows.append(row)
         return rows
 
     def _fill_row_buffer(self):
-        while not self.__row_buffer:
-            while self.__query_result is not None and self.__query_result_index < len(
-                self.__query_result
-            ):
-                block = self.__query_result[self.__query_result_index]
-                self.__query_result[self.__query_result_index] = None
-                self.__query_result_index += 1
-                self.__row_buffer.extend(self._deserialize_rows(block))
-                if self.__row_buffer:
-                    return True
-            if self.__empty_resultSet or not self.__more_data:
-                return False
-            if not self.fetch_results():
-                return False
-        return True
-
-    def _deserialize_rows(self, serialized_block):
-        time_array, column_arrays, null_indicators, row_count = deserialize(
-            memoryview(serialized_block)
-        )
+        if not self.next():
+            return False
+        time_array, column_arrays, null_indicators, row_count = self.__current_block
         columns = []
         if not self.ignore_timestamp:
             columns.append(iter(time_array.tolist()))
@@ -205,7 +204,10 @@ class IoTDBRpcDataSet(object):
                     self.__data_type_for_tsblock_column[location],
                 )
             )
-        return list(zip(*columns)) if columns else [tuple() for _ in range(row_count)]
+        self.__row_buffer.extend(
+            zip(*columns) if columns else (tuple() for _ in range(row_count))
+        )
+        return True
 
     @staticmethod
     def _column_values(values, nulls, row_count, data_type):
@@ -293,18 +295,21 @@ class IoTDBRpcDataSet(object):
             self.has_cached_data_frame = True
 
     def has_cached_result(self):
-        return bool(self.__row_buffer) or self.has_cached_data_frame
+        return self.__current_block is not None or self.has_cached_data_frame
 
     def _has_next_result_set(self):
-        if (self.__query_result is not None) and (
-            len(self.__query_result) > self.__query_result_index
+        if self.__current_block is not None:
+            return True
+        while self.__query_result is None or self.__query_result_index >= len(
+            self.__query_result
         ):
-            return True
-        if self.__empty_resultSet:
-            return False
-        if self.__more_data and self.fetch_results():
-            return True
-        return False
+            if (
+                self.__empty_resultSet
+                or not self.__more_data
+                or not self.fetch_results()
+            ):
+                return False
+        return True
 
     def _has_buffered_data(self) -> bool:
         """
@@ -312,6 +317,12 @@ class IoTDBRpcDataSet(object):
         :return: True if there is buffered data, False otherwise
         """
         return self.__df_buffer is not None and len(self.__df_buffer) > 0
+
+    def _row_offset(self):
+        if not self.__row_buffer:
+            return 0
+        _, _, _, row_count = self.__current_block
+        return row_count - len(self.__row_buffer)
 
     def next_dataframe(self) -> Optional[pd.DataFrame]:
         """
@@ -329,8 +340,9 @@ class IoTDBRpcDataSet(object):
                 # No more data to fetch
                 break
             # Process and accumulate
+            start = self._row_offset()
             result = self._process_buffer()
-            new_df = self._build_dataframe(result)
+            new_df = self._build_dataframe(result, start)
             if self.__df_buffer is None:
                 self.__df_buffer = new_df
             else:
@@ -357,6 +369,7 @@ class IoTDBRpcDataSet(object):
             return result_df
 
     def result_set_to_pandas(self):
+        start = self._row_offset()
         result = {}
         for i in range(len(self.__column_index_2_tsblock_column_index_list)):
             result[i] = []
@@ -365,19 +378,20 @@ class IoTDBRpcDataSet(object):
             for k, v in batch_result.items():
                 result[k].extend(v)
 
-        return self._build_dataframe(result)
+        return self._build_dataframe(result, start)
 
     def _process_buffer(self):
         result = {}
         for i in range(len(self.__column_index_2_tsblock_column_index_list)):
             result[i] = []
 
-        while self.__query_result_index < len(self.__query_result):
-            time_array, column_arrays, null_indicators, array_length = deserialize(
-                memoryview(self.__query_result[self.__query_result_index])
-            )
-            self.__query_result[self.__query_result_index] = None
-            self.__query_result_index += 1
+        self.__row_buffer.clear()
+        while self.__current_block is not None or self.__query_result_index < len(
+            self.__query_result
+        ):
+            block = self.__current_block or self._read_block()
+            self.__current_block = None
+            time_array, column_arrays, null_indicators, array_length = block
             if self.ignore_timestamp is None or self.ignore_timestamp is False:
                 if time_array.dtype.byteorder == ">" and len(time_array) > 0:
                     time_array = time_array.byteswap().view(
@@ -466,7 +480,7 @@ class IoTDBRpcDataSet(object):
 
         return result
 
-    def _build_dataframe(self, result):
+    def _build_dataframe(self, result, start):
         for k, v in result.items():
             if v is None or len(v) < 1 or v[0] is None:
                 result[k] = []
@@ -483,6 +497,9 @@ class IoTDBRpcDataSet(object):
 
         df = pd.DataFrame(result)
         df.columns = self.__column_name_list
+        if start:
+            # Infer dtypes before slicing, even when only nulls remain in a column.
+            return df.iloc[start:].reset_index(drop=True)
         return df
 
     def fetch_results(self):
