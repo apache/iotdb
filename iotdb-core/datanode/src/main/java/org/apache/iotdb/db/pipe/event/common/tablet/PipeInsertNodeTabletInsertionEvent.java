@@ -83,6 +83,7 @@ public class PipeInsertNodeTabletInsertionEvent extends EnrichedEvent
   private long bytes = Long.MIN_VALUE;
 
   private long extractTime = 0;
+  private volatile boolean shouldReportGeneratedEventsOnCommit = true;
 
   public PipeInsertNodeTabletInsertionEvent(final InsertNode insertNode) {
     this(insertNode, null, 0, null, null, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -119,6 +120,16 @@ public class PipeInsertNodeTabletInsertionEvent extends EnrichedEvent
 
   public long getExtractTime() {
     return extractTime;
+  }
+
+  public PipeInsertNodeTabletInsertionEvent skipReportOnCommitAndGeneratedEvents() {
+    shouldReportGeneratedEventsOnCommit = false;
+    skipReportOnCommit();
+    return this;
+  }
+
+  public boolean shouldReportGeneratedEventsOnCommit() {
+    return shouldReportGeneratedEventsOnCommit;
   }
 
   /////////////////////////// EnrichedEvent ///////////////////////////
@@ -191,8 +202,13 @@ public class PipeInsertNodeTabletInsertionEvent extends EnrichedEvent
     if (Objects.isNull(node)) {
       throw new PipeException("InsertNode has been released");
     }
-    return new PipeInsertNodeTabletInsertionEvent(
-        insertNode, pipeName, creationTime, pipeTaskMeta, pattern, startTime, endTime);
+    final PipeInsertNodeTabletInsertionEvent copy =
+        new PipeInsertNodeTabletInsertionEvent(
+            insertNode, pipeName, creationTime, pipeTaskMeta, pattern, startTime, endTime);
+    if (!shouldReportGeneratedEventsOnCommit) {
+      copy.skipReportOnCommitAndGeneratedEvents();
+    }
+    return copy;
   }
 
   @Override
