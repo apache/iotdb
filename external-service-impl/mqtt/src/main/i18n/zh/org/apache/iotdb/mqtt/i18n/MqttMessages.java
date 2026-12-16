@@ -33,6 +33,14 @@ public final class MqttMessages {
       "onPublish 执行异常，消息为 [{}]，错误：";
   public static final String PROCESS_RESULT = "处理结果：{}";
 
+  // --- TsFileTopicHandler ---
+  public static final String TSFILE_MESSAGE_DROPPED = "来自客户端 {} 的主题 {} 上的 TsFile 消息已丢弃：{}";
+  public static final String TSFILE_MESSAGE_HANDED_OVER = "来自客户端 {} 的主题 {} 上的 TsFile 消息已作为 {} 交给主动加载";
+  public static final String TSFILE_REASON_LOAD_DISABLED = "主动加载未启用";
+  public static final String TSFILE_REASON_READ_ONLY = "节点处于只读状态";
+  public static final String TSFILE_REASON_NO_USER = "客户端没有用户名";
+  public static final String TSFILE_REASON_LOAD_REFUSED = "不是有效的 TsFile，或没有可用的主动加载目录";
+
   // --- MQTTService ---
   public static final String SERVER_START_EXCEPTION = "启动服务器时发生异常";
   public static final String STOPPING_MQTT_SERVICE = "正在停止 IoTDB MQTT 服务...";

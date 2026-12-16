@@ -2494,6 +2494,15 @@ mqtt_payload_formatter=json
 # Datatype: int
 mqtt_max_message_size=1048576
 
+# topic prefix whose mqtt messages are complete TsFiles: a message on this topic or below it
+# (<prefix>/...) is handed to active loading (load_active_listening_dirs) and loaded with the
+# permissions of the publishing mqtt user, who needs WRITE_DATA and WRITE_SCHEMA on the series;
+# the database must exist unless that user may create databases. Tree model only. Other topics
+# still go to mqtt_payload_formatter. Empty: off.
+# effectiveMode: restart
+# Datatype: String
+mqtt_tsfile_topic_prefix=
+
 ####################
 ### IoTDB-AI Configuration
 ####################

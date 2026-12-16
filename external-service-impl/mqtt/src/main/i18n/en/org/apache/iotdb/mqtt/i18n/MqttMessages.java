@@ -33,6 +33,17 @@ public final class MqttMessages {
       "onPublish execution exception, msg is [{}], error is ";
   public static final String PROCESS_RESULT = "process result: {}";
 
+  // --- TsFileTopicHandler ---
+  public static final String TSFILE_MESSAGE_DROPPED =
+      "TsFile message from client {} on topic {} dropped: {}";
+  public static final String TSFILE_MESSAGE_HANDED_OVER =
+      "TsFile message from client {} on topic {} handed to active loading as {}";
+  public static final String TSFILE_REASON_LOAD_DISABLED = "active loading is disabled";
+  public static final String TSFILE_REASON_READ_ONLY = "the node is read-only";
+  public static final String TSFILE_REASON_NO_USER = "the client has no user name";
+  public static final String TSFILE_REASON_LOAD_REFUSED =
+      "not a valid TsFile, or no active loading directory available";
+
   // --- MQTTService ---
   public static final String SERVER_START_EXCEPTION = "Exception while starting server";
   public static final String STOPPING_MQTT_SERVICE = "Stopping IoTDB MQTT service...";

@@ -125,6 +125,9 @@ public class IoTDBConfig implements DefaultEncodingProvider {
   /** The mqtt message payload formatter. */
   private String mqttPayloadFormatter = "json";
 
+  /** Topic prefix whose MQTT messages are complete TsFiles handed to active loading. Empty: off. */
+  private String mqttTsFileTopicPrefix = "";
+
   /** The mqtt save data path */
   private String mqttDataPath = "data/";
 
@@ -2906,6 +2909,14 @@ public class IoTDBConfig implements DefaultEncodingProvider {
 
   public void setMqttHandlerPoolSize(int mqttHandlerPoolSize) {
     this.mqttHandlerPoolSize = mqttHandlerPoolSize;
+  }
+
+  public String getMqttTsFileTopicPrefix() {
+    return mqttTsFileTopicPrefix;
+  }
+
+  public void setMqttTsFileTopicPrefix(String mqttTsFileTopicPrefix) {
+    this.mqttTsFileTopicPrefix = mqttTsFileTopicPrefix == null ? "" : mqttTsFileTopicPrefix;
   }
 
   public String getMqttPayloadFormatter() {

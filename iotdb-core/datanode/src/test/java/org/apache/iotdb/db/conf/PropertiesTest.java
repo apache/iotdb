@@ -43,6 +43,26 @@ import java.util.Properties;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 public class PropertiesTest {
+  /** The MQTT TsFile topic prefix is off (empty) by default and loaded trimmed. */
+  @Test
+  public void testMqttTsFileTopicPrefixConfiguration() throws Exception {
+    final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
+    final String originalValue = descriptor.getConfig().getMqttTsFileTopicPrefix();
+    final TrimProperties properties = new TrimProperties();
+
+    try {
+      Assert.assertEquals("", new IoTDBConfig().getMqttTsFileTopicPrefix());
+      Assert.assertEquals(
+          "", ConfigurationFileUtils.getConfigurationDefaultValue("mqtt_tsfile_topic_prefix"));
+
+      properties.setProperty("mqtt_tsfile_topic_prefix", " tsfile ");
+      descriptor.loadProperties(properties);
+      Assert.assertEquals("tsfile", descriptor.getConfig().getMqttTsFileTopicPrefix());
+    } finally {
+      descriptor.getConfig().setMqttTsFileTopicPrefix(originalValue);
+    }
+  }
+
   /**
    * Verifies that WAL file-list caching defaults on, supports startup override, and is
    * restart-only.

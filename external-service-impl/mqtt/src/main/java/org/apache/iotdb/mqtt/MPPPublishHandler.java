@@ -76,12 +76,17 @@ public class MPPPublishHandler extends AbstractInterceptHandler {
   private final ConcurrentHashMap<String, MqttClientSession> clientIdToSessionMap =
       new ConcurrentHashMap<>();
   private final PayloadFormatter payloadFormat;
+  private final TsFileTopicHandler tsFileTopicHandler;
   private final IPartitionFetcher partitionFetcher;
   private final ISchemaFetcher schemaFetcher;
   private final boolean useTableInsert;
 
   public MPPPublishHandler(IoTDBConfig config) {
     this.payloadFormat = PayloadFormatManager.getPayloadFormat(config.getMqttPayloadFormatter());
+    this.tsFileTopicHandler =
+        new TsFileTopicHandler(
+            config.getMqttTsFileTopicPrefix(),
+            TsFileTopicHandler.defaultIncomingDir(config.getLoadActiveListeningDirs()));
     partitionFetcher = ClusterPartitionFetcher.getInstance();
     schemaFetcher = ClusterSchemaFetcher.getInstance();
     useTableInsert = PayloadFormatter.TABLE_TYPE.equals(this.payloadFormat.getType());
@@ -145,6 +150,12 @@ public class MPPPublishHandler extends AbstractInterceptHandler {
             qos,
             topic,
             payload);
+      }
+
+      // Complete TsFiles on the TsFile topic prefix go to active loading, not to the formatter.
+      if (tsFileTopicHandler.matches(topic)) {
+        tsFileTopicHandler.handOver(clientId, session.getUsername(), topic, payload);
+        return;
       }
 
       List<Message> messages = payloadFormat.format(topic, payload);
