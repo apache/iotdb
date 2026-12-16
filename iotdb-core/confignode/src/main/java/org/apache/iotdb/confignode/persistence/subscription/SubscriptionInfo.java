@@ -189,8 +189,8 @@ public class SubscriptionInfo implements SnapshotProcessor {
   private class SubscriptionInfoVersion {
 
     private final AtomicLong latestVersion;
-    private long lastSyncedVersion;
-    private boolean isLastSyncedPipeTaskInfoEmpty;
+    private volatile long lastSyncedVersion;
+    private volatile boolean isLastSyncedPipeTaskInfoEmpty;
 
     public SubscriptionInfoVersion() {
       this.latestVersion = new AtomicLong(0);

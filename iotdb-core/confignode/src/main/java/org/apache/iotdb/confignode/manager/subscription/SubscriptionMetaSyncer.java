@@ -75,7 +75,7 @@ public class SubscriptionMetaSyncer {
     }
   }
 
-  private synchronized void sync() {
+  synchronized void sync() {
     if (isLastSubscriptionSyncSuccessful
         && configManager.getSubscriptionManager().getSubscriptionCoordinator().canSkipNextSync()) {
       return;

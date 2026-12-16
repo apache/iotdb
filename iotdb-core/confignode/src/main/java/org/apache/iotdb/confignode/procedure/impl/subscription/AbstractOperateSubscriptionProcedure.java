@@ -28,6 +28,7 @@ import org.apache.iotdb.confignode.persistence.subscription.SubscriptionInfo;
 import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
 import org.apache.iotdb.confignode.procedure.exception.ProcedureException;
 import org.apache.iotdb.confignode.procedure.impl.node.AbstractNodeProcedure;
+import org.apache.iotdb.confignode.procedure.impl.subscription.consumer.runtime.CommitProgressSyncProcedure;
 import org.apache.iotdb.confignode.procedure.impl.subscription.consumer.runtime.ConsumerGroupMetaSyncProcedure;
 import org.apache.iotdb.confignode.procedure.impl.subscription.topic.runtime.TopicMetaSyncProcedure;
 import org.apache.iotdb.confignode.procedure.state.ProcedureLockState;
@@ -161,8 +162,10 @@ public abstract class AbstractOperateSubscriptionProcedure
       LOGGER.info(
           ProcedureMessages.PROCEDUREID_RELEASE_LOCK_SUBSCRIPTION_LOCK_WILL_BE_RELEASED,
           getProcId());
-      if (this instanceof TopicMetaSyncProcedure
-          || this instanceof ConsumerGroupMetaSyncProcedure) {
+      if (isSuccess()
+          && (this instanceof TopicMetaSyncProcedure
+              || this instanceof ConsumerGroupMetaSyncProcedure
+              || this instanceof CommitProgressSyncProcedure)) {
         LOGGER.info(
             ProcedureMessages.SUBSCRIPTION_META_SYNC_PROCEDURE_FINISHED_UPDATING_LAST_SYNC_VERSION);
         configNodeProcedureEnv

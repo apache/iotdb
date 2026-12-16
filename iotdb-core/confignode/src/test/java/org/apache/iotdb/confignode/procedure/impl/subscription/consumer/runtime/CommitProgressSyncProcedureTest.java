@@ -26,8 +26,12 @@ import org.apache.iotdb.confignode.consensus.request.write.subscription.consumer
 import org.apache.iotdb.confignode.manager.ConfigManager;
 import org.apache.iotdb.confignode.manager.consensus.ConsensusManager;
 import org.apache.iotdb.confignode.manager.load.LoadManager;
+import org.apache.iotdb.confignode.manager.subscription.SubscriptionManager;
 import org.apache.iotdb.confignode.persistence.subscription.SubscriptionInfo;
 import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
+import org.apache.iotdb.confignode.procedure.exception.ProcedureException;
+import org.apache.iotdb.confignode.procedure.scheduler.LockQueue;
+import org.apache.iotdb.confignode.procedure.state.ProcedureState;
 import org.apache.iotdb.mpp.rpc.thrift.TPullCommitProgressResp;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
@@ -46,8 +50,10 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -209,6 +215,45 @@ public class CommitProgressSyncProcedureTest {
         new RegionProgress(expectedWriterProgress),
         RegionProgress.deserialize(persistedProgress.get(mergedProgressKey).slice()));
     Mockito.verify(env, Mockito.never()).pullCommitProgressFromDataNodesBestEffort();
+  }
+
+  @Test
+  public void releaseLockShouldUpdateLastSyncedVersionOnlyOnSuccess() {
+    final SubscriptionInfo info = new SubscriptionInfo();
+    final ConfigManager configManager = Mockito.mock(ConfigManager.class);
+    final SubscriptionManager subscriptionManager = new SubscriptionManager(configManager, info);
+    Mockito.when(configManager.getSubscriptionManager()).thenReturn(subscriptionManager);
+
+    final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
+    Mockito.when(env.getConfigManager()).thenReturn(configManager);
+    Mockito.when(env.getSchedulerLock()).thenReturn(new ReentrantLock());
+    Mockito.when(env.getNodeLock()).thenReturn(new LockQueue());
+
+    // Simulate a failed CommitProgressSyncProcedure whose OPERATE_ON_CONFIG_NODES already bumped
+    // latestVersion: releaseLock must NOT advance lastSyncedVersion.
+    new CommitProgressSyncProcedure() {
+      void runFailedLifecycle() {
+        this.subscriptionInfo = subscriptionManager.getSubscriptionCoordinator().lock();
+        info.handleCommitProgressChanges(
+            new CommitProgressHandleMetaChangePlan(Collections.emptyMap()));
+        setFailure(new ProcedureException("failed"));
+        releaseLock(env);
+      }
+    }.runFailedLifecycle();
+    assertFalse(info.canSkipNextSync());
+
+    // Simulate a successful CommitProgressSyncProcedure: releaseLock MUST advance
+    // lastSyncedVersion so an idle cluster can skip subsequent sync rounds.
+    new CommitProgressSyncProcedure() {
+      void runSucceededLifecycle() {
+        this.subscriptionInfo = subscriptionManager.getSubscriptionCoordinator().lock();
+        info.handleCommitProgressChanges(
+            new CommitProgressHandleMetaChangePlan(Collections.emptyMap()));
+        setState(ProcedureState.SUCCESS);
+        releaseLock(env);
+      }
+    }.runSucceededLifecycle();
+    assertTrue(info.canSkipNextSync());
   }
 
   private static ByteBuffer serialize(final RegionProgress regionProgress) throws Exception {
