@@ -23,7 +23,6 @@ import org.apache.iotdb.commons.audit.IAuditEntity;
 import org.apache.iotdb.commons.exception.auth.AccessDeniedException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
-import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.db.auth.AuthorityChecker;
@@ -35,16 +34,11 @@ import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventP
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryManager;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileParserType;
-import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.CountingTsFileInput;
-import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 import org.apache.iotdb.db.pipe.metric.overview.PipeTsFileToTabletsMetrics;
 import org.apache.iotdb.db.storageengine.load.converter.LoadTsFileDataTypeConverter;
-import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
-import org.apache.tsfile.read.TsFileSequenceReader;
-import org.apache.tsfile.read.reader.BufferedTsFileInput;
 import org.apache.tsfile.write.record.Tablet;
 
 import java.io.File;
@@ -56,21 +50,10 @@ import java.util.Objects;
 public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser {
   private TsFileInsertionEventTableParserTabletIterator activeTabletIterator;
 
-  private final long startTime;
-  private final long endTime;
-
-  // Read once per parser creation. A hot reload of pipe_parser_input_buffer_size applies to
-  // the next parser, not to the one that is already reading.
-  private final int fileInputBufferSize;
-
-  private final TablePattern tablePattern;
-  private final boolean isWithMod;
-
   private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForBatchData;
   private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForChunk;
   private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForChunkMeta;
   private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForTableSchemas;
-  private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForFileInput;
 
   public TsFileInsertionEventTableParser(
       final String pipeName,
@@ -126,18 +109,8 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
         isWithMod,
         memoryManager);
 
-    this.isWithMod = isWithMod;
-    this.fileInputBufferSize =
-        resolveFileInputBufferSize(PipeConfig.getInstance().getPipeParserInputBufferSize());
     try {
-      currentModifications =
-          isWithMod
-              ? ModsOperationUtil.loadModificationsFromTsFile(tsFile)
-              : PatternTreeMapFactory.getModsPatternTreeMap();
-      allocatedMemoryBlockForModifications =
-          allocateTabletMemory(
-              TsFileInsertionEventTableParser.class.getSimpleName() + "#modifications",
-              currentModifications.ramBytesUsed());
+      initializeModifications(isWithMod);
       this.allocatedMemoryBlockForChunk =
           allocateWithPreAllocationFallback(
               TsFileInsertionEventTableParser.class.getSimpleName() + "#chunk",
@@ -151,19 +124,7 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
       this.allocatedMemoryBlockForTableSchemas =
           allocateTabletMemory(
               TsFileInsertionEventTableParser.class.getSimpleName() + "#tableSchemas", 0);
-      this.allocatedMemoryBlockForFileInput =
-          allocateTabletMemory(
-              TsFileInsertionEventTableParser.class.getSimpleName() + "#fileInput",
-              fileInputBufferSize);
-
-      this.startTime = startTime;
-      this.endTime = endTime;
-      this.tablePattern = pattern;
-
-      this.entity = entity;
-      tsFileInput =
-          new CountingTsFileInput(new BufferedTsFileInput(tsFile.toPath(), fileInputBufferSize));
-      tsFileSequenceReader = new TsFileSequenceReader(tsFileInput, true, true, null);
+      openDataReader(true);
     } catch (final Exception e) {
       close();
       throw e;
@@ -364,7 +325,7 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
                 private PipeRawTabletInsertionEvent emitAndReleaseTablet(
                     final Tablet tablet, final boolean isLast) {
                   try {
-                    return buildTabletInsertionEvent(tablet, isLast);
+                    return buildTabletInsertionEvent(tablet, true, isLast);
                   } finally {
                     releaseTabletMemoryBlock();
                   }
@@ -447,35 +408,6 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
                   }
                   return false;
                 }
-
-                private PipeRawTabletInsertionEvent buildTabletInsertionEvent(
-                    final Tablet tablet, final boolean needToReport) {
-                  return sourceEvent == null
-                      ? new PipeRawTabletInsertionEvent(
-                          Boolean.TRUE,
-                          null,
-                          null,
-                          null,
-                          tablet,
-                          true,
-                          null,
-                          0,
-                          pipeTaskMeta,
-                          sourceEvent,
-                          needToReport)
-                      : new PipeRawTabletInsertionEvent(
-                          Boolean.TRUE,
-                          sourceEvent.getSourceDatabaseNameFromDataRegion(),
-                          sourceEvent.getRawTableModelDataBase(),
-                          sourceEvent.getRawTreeModelDataBase(),
-                          tablet,
-                          true,
-                          sourceEvent.getPipeName(),
-                          sourceEvent.getCreationTime(),
-                          pipeTaskMeta,
-                          sourceEvent,
-                          needToReport);
-                }
               };
     }
 
@@ -510,10 +442,6 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
 
       if (allocatedMemoryBlockForTableSchemas != null) {
         allocatedMemoryBlockForTableSchemas.close();
-      }
-
-      if (allocatedMemoryBlockForFileInput != null) {
-        allocatedMemoryBlockForFileInput.close();
       }
     }
   }

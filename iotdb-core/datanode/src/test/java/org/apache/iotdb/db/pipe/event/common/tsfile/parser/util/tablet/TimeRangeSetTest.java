@@ -147,6 +147,26 @@ public class TimeRangeSetTest {
   }
 
   @Test
+  public void testSortedRangesAcrossTimestampGapsAndClippedDuplicates() {
+    final long[] times = {0, 1, 1, 50, 60, 60, 60, Long.MAX_VALUE};
+    final TimeRangeSet set =
+        TimeRangeSet.of(
+            Arrays.asList(
+                new TimeRange(Long.MIN_VALUE, 1),
+                new TimeRange(3, 5),
+                new TimeRange(8, 12),
+                new TimeRange(60, Long.MAX_VALUE)),
+            null);
+    final RowRuns runs = new RowRuns();
+    set.collectDeletedRuns(times, 2, 6, runs);
+    Assert.assertEquals(2, runs.size());
+    Assert.assertEquals(2, runs.start(0));
+    Assert.assertEquals(3, runs.end(0));
+    Assert.assertEquals(4, runs.start(1));
+    Assert.assertEquals(6, runs.end(1));
+  }
+
+  @Test
   public void testLargeUnsortedRangeSetMatchesBruteForceOracle() {
     final Random random = new Random(42L);
     final int domain = 2000;

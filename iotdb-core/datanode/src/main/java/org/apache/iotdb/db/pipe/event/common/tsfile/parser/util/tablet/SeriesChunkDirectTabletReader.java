@@ -22,7 +22,6 @@ package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 
-import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.encoding.decoder.Decoder;
 import org.apache.tsfile.encrypt.EncryptParameter;
@@ -42,8 +41,6 @@ import java.util.function.LongConsumer;
 /** Reads a non-aligned series chunk of a tree-model TsFile straight into a tablet. */
 public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletReader {
 
-  private static final TSFileConfig CONFIG = TSFileDescriptor.getInstance().getConfig();
-
   private final Chunk chunk;
   private final ColumnKind columnKind;
   private final ChunkHeader chunkHeader;
@@ -52,7 +49,7 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
   private PageHeader pendingHeader;
 
   private final TimeRangeSet deletions;
-  private final RowRuns deletionRuns = new RowRuns();
+  private final TSEncoding timeEncoding;
   private final ValuePageState valuePage = new ValuePageState();
 
   public SeriesChunkDirectTabletReader(
@@ -65,6 +62,8 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
       final boolean trackPointCounts) {
     super(startTime, endTime, trackPointCounts);
     this.chunk = chunk;
+    this.timeEncoding =
+        TSEncoding.valueOf(TSFileDescriptor.getInstance().getConfig().getTimeEncoder());
     this.columnKind = ColumnKind.of(dataType);
     this.chunkHeader = chunk.getHeader();
     this.encryptParam = chunk.getEncryptParam();
@@ -83,6 +82,7 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
 
   @Override
   public boolean loadNextPage(final LongConsumer reserve) throws IOException {
+    clearPage();
     final ByteBuffer buffer = chunk.getData();
     try {
       while (hasNextPage()) {
@@ -91,10 +91,10 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
         }
         final PageHeader pageHeader = pendingHeader;
 
-        if (!PageIo.isPageInRange(pageHeader, startTime, endTime)
-            || PageIo.isPageDeleted(pageHeader, deletions)) {
+        final boolean inRange = PageIo.isPageInRange(pageHeader, startTime, endTime);
+        if (!inRange || PageIo.isPageDeleted(pageHeader, deletions)) {
           if (trackPointCounts
-              && PageIo.isPageDeleted(pageHeader, deletions)
+              && inRange
               && PageIo.isPageFullyInsideRange(pageHeader, startTime, endTime)) {
             recordSkippedDeletedFieldCount(0, PageIo.expectedRows(pageHeader));
           }
@@ -106,9 +106,10 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
         }
 
         // Keep the parsed headers, body positions and encryption index until admission succeeds.
-        long required =
+        final int expectedRows = PageIo.expectedRows(pageHeader);
+        final long required =
             (long) pageHeader.getUncompressedSize()
-                + (long) Math.max(times.length, PageIo.expectedRows(pageHeader)) * Long.BYTES;
+                + (long) Math.max(times.length, expectedRows) * Long.BYTES;
         reserve.accept(required);
         pendingHeader = null;
         final int currentPageIndex = pageIndex++;
@@ -123,28 +124,23 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
                   "timeLength <= " + pageData.remaining(),
                   timeLength));
         }
-        final ByteBuffer timeBuffer = pageData.slice();
-        timeBuffer.limit(timeLength);
-        final ByteBuffer valueBuffer = pageData.slice();
-        valueBuffer.position(timeLength);
-
+        currentPageRamBytes = pageData.remaining();
+        final ByteBuffer timeBuffer = pageData.slice(pageData.position(), timeLength);
+        pageData.position(pageData.position() + timeLength);
         decodeTimes(
-            timeBuffer,
-            Decoder.getDecoderByType(TSEncoding.valueOf(CONFIG.getTimeEncoder()), TSDataType.INT64),
-            PageIo.expectedRows(pageHeader));
+            timeBuffer, Decoder.getDecoderByType(timeEncoding, TSDataType.INT64), expectedRows);
 
         if (!clipPageToRange()) {
           clearPage();
           continue;
         }
 
-        valuePage.initSeries(
-            valueBuffer, chunkHeader.calculateDecoderForNonTimeChunk(), pageRowCount);
+        valuePage.initSeries(pageData, chunkHeader.calculateDecoderForNonTimeChunk(), pageRowCount);
         if (cursor > 0) {
           columnKind.skip(valuePage, Math.min(cursor, valuePage.valuesLeft()));
         }
 
-        currentPageRamBytes = (long) times.length * Long.BYTES + pageData.remaining();
+        currentPageRamBytes += (long) times.length * Long.BYTES;
         if (finishPageLoad()) {
           return true;
         }
@@ -153,7 +149,9 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
       clearPage();
       return false;
     } catch (final IOException | RuntimeException | Error failure) {
-      clearPage();
+      if (pendingHeader == null) {
+        clearPage();
+      }
       throw failure;
     }
   }
@@ -167,6 +165,8 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
 
   @Override
   public void close() {
+    pendingHeader = null;
+    decryptor = null;
     releaseBuffers();
     valuePage.release();
     chunk.close();
@@ -174,12 +174,12 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
 
   @Override
   protected void prepareDeletions() {
-    deletions.collectDeletedRuns(times, cursor, endRow, deletionRuns);
+    // The series has just one column, so collect directly into the dropped rows below.
   }
 
   @Override
   protected void buildDroppedRows(final RowRuns droppedRows) {
-    droppedRows.copyFrom(deletionRuns);
+    deletions.collectDeletedRuns(times, cursor, endRow, droppedRows);
   }
 
   @Override
@@ -190,7 +190,7 @@ public final class SeriesChunkDirectTabletReader extends AbstractDirectTabletRea
     }
     final int present = endRow - cursor;
     parsedCounts[field] += present;
-    expectedCounts[field] += present - deletionRuns.totalLength();
+    expectedCounts[field] += remainingKeptRows;
   }
 
   @Override

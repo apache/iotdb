@@ -33,7 +33,10 @@ import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.write.record.Tablet;
 
 import java.io.IOException;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.List;
 import java.util.function.LongConsumer;
@@ -52,6 +55,9 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
     DROP_ROWS_WITHOUT_KEPT_CELL
   }
 
+  private static final VarHandle BITMAP_LONG =
+      MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
+  private final boolean hasAnyValueDeletions;
   private final RowRetention rowRetention;
 
   private final Chunk timeChunk;
@@ -73,6 +79,8 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
 
   private final ValuePageState[] pageStates;
   private final PageHeader[] valuePageHeaders;
+  private final int[] activeFields;
+  private int activeCount;
 
   private final RowRuns columnAbsent = new RowRuns();
   private final RowRuns absentIntersection = new RowRuns();
@@ -105,9 +113,11 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
     this.valueDeletions = new TimeRangeSet[fieldCount];
     this.valueDeletionRuns = new RowRuns[fieldCount];
     this.pageStates = new ValuePageState[fieldCount];
+    this.activeFields = new int[fieldCount];
     this.valuePageHeaders = new PageHeader[fieldCount];
     this.columnKinds = new ColumnKind[fieldCount];
 
+    boolean anyDeleted = false;
     final boolean hasFieldMods = hasMods && fieldModsInfos != null && !fieldModsInfos.isEmpty();
     for (int i = 0; i < fieldCount; ++i) {
       final Chunk valueChunk = valueChunks.get(i);
@@ -116,10 +126,12 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
           TimeRangeSet.of(
               valueChunk == null ? null : valueChunk.getDeleteIntervalList(),
               hasFieldMods && i < fieldModsInfos.size() ? fieldModsInfos.get(i) : null);
+      anyDeleted |= !valueDeletions[i].isEmpty();
       valueDeletionRuns[i] = new RowRuns();
       pageStates[i] = new ValuePageState();
       columnKinds[i] = ColumnKind.of(fieldDataTypes.get(i));
     }
+    hasAnyValueDeletions = anyDeleted;
   }
 
   public static long estimatePageBytes(final Chunk chunk) {
@@ -149,13 +161,15 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
   /** Moves to the next page with a surviving row; fully deleted pages are skipped. */
   @Override
   public boolean loadNextPage(final LongConsumer reserve) throws IOException {
+    clearPage();
     final ByteBuffer timeBuffer = timeChunk.getData();
     try {
       while (hasNextPage()) {
         if (pendingHeader == null) {
-          pendingHeader =
+          final PageHeader header =
               PageIo.readPageHeader(timeBuffer, timeChunkHeader, timeChunk.getChunkStatistic());
           readValuePageHeaders();
+          pendingHeader = header;
         }
         final PageHeader timePageHeader = pendingHeader;
 
@@ -178,7 +192,7 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
                 + (long) Math.max(times.length, PageIo.expectedRows(timePageHeader)) * Long.BYTES;
         for (int i = 0; i < fieldCount; ++i) {
           final PageHeader value = valuePageHeaders[i];
-          if (value != null && !PageIo.isPageDeleted(value, valueDeletions[i])) {
+          if (value != null && !isValuePageDeleted(value, timePageHeader, i)) {
             required += value.getUncompressedSize();
           }
         }
@@ -223,7 +237,7 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
             state.setEmpty();
             continue;
           }
-          if (PageIo.isPageDeleted(valuePageHeader, valueDeletions[i])) {
+          if (isValuePageDeleted(valuePageHeader, timePageHeader, i)) {
             if (trackPointCounts
                 && PageIo.isPageFullyInsideRange(valuePageHeader, startTime, endTime)) {
               recordSkippedDeletedFieldCount(i, PageIo.expectedRows(valuePageHeader));
@@ -266,6 +280,17 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
     }
   }
 
+  private boolean isValuePageDeleted(
+      final PageHeader value, final PageHeader time, final int field) {
+    if (!hasAnyValueDeletions) {
+      return false;
+    }
+    // Time bounds prove coverage but cannot supply the number of present cells.
+    return value.getStatistics() == null
+        ? !trackPointCounts && PageIo.isPageDeleted(time, valueDeletions[field])
+        : PageIo.isPageDeleted(value, valueDeletions[field]);
+  }
+
   private IDecryptor getDecryptor() {
     if (decryptor == null) {
       decryptor = IDecryptor.getDecryptor(encryptParam);
@@ -288,6 +313,9 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
 
   @Override
   public void close() {
+    pendingHeader = null;
+    Arrays.fill(valuePageHeaders, null);
+    decryptor = null;
     releaseBuffers();
     for (final ValuePageState state : pageStates) {
       state.release();
@@ -303,8 +331,14 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
   @Override
   protected void prepareDeletions() {
     timeDeletions.collectDeletedRuns(times, cursor, endRow, timeDeletionRuns);
+    activeCount = 0;
     for (int i = 0; i < fieldCount; ++i) {
-      valueDeletions[i].collectDeletedRuns(times, cursor, endRow, valueDeletionRuns[i]);
+      if (!pageStates[i].empty && pageStates[i].valueCount > cursor) {
+        activeFields[activeCount++] = i;
+        if (hasAnyValueDeletions && !valueDeletions[i].isEmpty()) {
+          valueDeletions[i].collectDeletedRuns(times, cursor, endRow, valueDeletionRuns[i]);
+        }
+      }
     }
   }
 
@@ -320,82 +354,108 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
       return;
     }
 
-    boolean intersectionReady = false;
-    for (int field = 0; field < fieldCount; ++field) {
-      if (!collectColumnAbsentRuns(field)) {
+    for (int i = 0; i < activeCount; ++i) {
+      collectColumnAbsentRuns(activeFields[i]);
+      if (i == 0) {
+        absentIntersection.copyFrom(columnAbsent);
+      } else {
+        absentIntersection.intersect(columnAbsent);
+      }
+      if (absentIntersection.isEmpty()) {
         droppedRows.copyFrom(timeDeletionRuns);
         return;
       }
-      if (!intersectionReady) {
-        absentIntersection.copyFrom(columnAbsent);
-        intersectionReady = true;
-      } else {
-        absentIntersection.intersect(columnAbsent);
-        if (absentIntersection.isEmpty()) {
-          droppedRows.copyFrom(timeDeletionRuns);
-          return;
-        }
-      }
     }
-
-    if (!intersectionReady) {
-      droppedRows.add(cursor, endRow);
-    } else {
-      droppedRows.copyFrom(absentIntersection);
-      droppedRows.union(timeDeletionRuns);
-    }
+    droppedRows.copyFrom(absentIntersection);
+    droppedRows.union(timeDeletionRuns);
   }
 
-  // A row survives if any selected field is present. Combine eight rows at a time instead of
-  // materializing and intersecting each column's absent runs. Fall back for partial columns and
-  // per-field deletions, which require a different validity mask for each column.
+  // Empty columns cannot save a row. Partial columns and field deletions need the run fallback.
   private boolean collectBitmapDrops(final RowRuns droppedRows) {
-    for (int field = 0; field < fieldCount; ++field) {
+    if (activeCount == 0) {
+      droppedRows.add(cursor, endRow);
+      return true;
+    }
+    boolean needsRuns = false;
+    for (int i = 0; i < activeCount; ++i) {
+      final int field = activeFields[i];
       final ValuePageState state = pageStates[field];
-      if (state.empty) {
-        continue;
-      }
-      if (state.valueCount < endRow || !valueDeletionRuns[field].isEmpty()) {
-        return false;
-      }
-      if (!state.hasNulls) {
+      if (state.valueCount < endRow
+          || (hasAnyValueDeletions && !valueDeletionRuns[field].isEmpty())) {
+        needsRuns = true;
+      } else if (!state.hasNulls) {
         return true;
       }
     }
-    for (int index = cursor >>> 3; index <= (endRow - 1) >>> 3; ++index) {
-      int present = 0;
-      for (int field = 0; field < fieldCount && present != 0xFF; ++field) {
-        final ValuePageState state = pageStates[field];
-        if (!state.empty) {
-          present |= state.nullBitmap[index] & 0xFF;
-        }
+    if (needsRuns) {
+      return false;
+    }
+    int index = cursor >>> 3;
+    if ((cursor & 7) != 0) {
+      collectByte(droppedRows, index++);
+    }
+    final int fullBytes = endRow >>> 3;
+    while (index + Long.BYTES <= fullBytes) {
+      long present = 0L;
+      for (int i = 0; i < activeCount && present != -1L; ++i) {
+        present |= (long) BITMAP_LONG.get(pageStates[activeFields[i]].nullBitmap, index);
       }
-      if (present == 0xFF) {
-        continue;
+      if (present != -1L) {
+        appendAbsentRuns(droppedRows, ~present, index << 3);
       }
-      final int first = index << 3;
-      final int from = Math.max(first, cursor);
-      final int to = first + Math.min(8, endRow - first);
-      if (present == 0) {
-        droppedRows.addCoalesced(from, to);
-      } else {
-        for (int row = from; row < to; ++row) {
-          if ((present & (0x80 >>> (row & 7))) == 0) {
-            droppedRows.addCoalesced(row, row + 1);
-          }
-        }
-      }
+      index += Long.BYTES;
+    }
+    while (index <= (endRow - 1) >>> 3) {
+      collectByte(droppedRows, index++);
     }
     return true;
   }
 
-  private boolean collectColumnAbsentRuns(final int field) {
+  private void collectByte(final RowRuns droppedRows, final int index) {
+    int present = 0;
+    for (int i = 0; i < activeCount && present != 0xFF; ++i) {
+      present |= pageStates[activeFields[i]].nullBitmap[index] & 0xFF;
+    }
+    if (present != 0xFF) {
+      appendBitmapDrops(droppedRows, present, index << 3, cursor, endRow);
+    }
+  }
+
+  static void appendAbsentRuns(final RowRuns drops, long absent, final int base) {
+    while (absent != 0L) {
+      final int start = Long.numberOfLeadingZeros(absent);
+      final int end = start + Long.numberOfLeadingZeros(~(absent << start));
+      drops.addCoalesced(base + start, base + end);
+      // Java masks shift distances, so >>> 64 would leave the word unchanged.
+      if (end == Long.SIZE) {
+        return;
+      }
+      absent &= -1L >>> end;
+    }
+  }
+
+  static void appendBitmapDrops(
+      final RowRuns droppedRows, final int present, final int first, final int from, final int to) {
+    final int start = Math.max(first, from);
+    final int end = first + Math.min(8, to - first);
+    if (present == 0) {
+      droppedRows.addCoalesced(start, end);
+      return;
+    }
+    // Page bitmaps are MSB first. Align absent bits with the high bit of an int and consume
+    // whole runs in row order, excluding any padding and rows outside the clipped page.
+    int absent = (~present & (0xFF >>> (start - first)) & (0xFF << (8 - (end - first)))) << 24;
+    while (absent != 0) {
+      final int offset = Integer.numberOfLeadingZeros(absent);
+      final int length = Integer.numberOfLeadingZeros(~(absent << offset));
+      droppedRows.addCoalesced(first + offset, first + offset + length);
+      absent &= -1 >>> (offset + length);
+    }
+  }
+
+  private void collectColumnAbsentRuns(final int field) {
     columnAbsent.clear();
     final ValuePageState state = pageStates[field];
-    if (state.empty || state.valueCount <= cursor) {
-      columnAbsent.add(cursor, endRow);
-      return true;
-    }
     final int valueEnd = Math.min(endRow, state.valueCount);
     if (state.hasNulls) {
       state.collectAbsentRuns(cursor, valueEnd, columnAbsent);
@@ -403,8 +463,9 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
     if (valueEnd < endRow) {
       columnAbsent.addCoalesced(valueEnd, endRow);
     }
-    columnAbsent.union(valueDeletionRuns[field]);
-    return !columnAbsent.isEmpty();
+    if (hasAnyValueDeletions) {
+      columnAbsent.union(valueDeletionRuns[field]);
+    }
   }
 
   @Override
@@ -422,7 +483,7 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
     }
     parsedCounts[field] += present;
     final RowRuns deletions = valueDeletionRuns[field];
-    if (deletions.isEmpty()) {
+    if (!hasAnyValueDeletions || deletions.isEmpty()) {
       expectedCounts[field] += present;
       return;
     }
@@ -471,37 +532,33 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
       final int columnIndex = deviceIdSize + i;
       final Object columnValues = tabletValues[columnIndex];
       final ValuePageState state = pageStates[i];
-      if (state.empty) {
-        TabletColumnUtils.markRangeNull(tablet, columnValues, columnIndex, destRowIndex, count);
-        continue;
-      }
-
       final int decodable = Math.min(count, state.valuesLeft());
       if (decodable < count) {
         TabletColumnUtils.markRangeNull(
             tablet, columnValues, columnIndex, destRowIndex + decodable, count - decodable);
-      }
-      if (decodable > 0) {
-        final ColumnKind kind = columnKinds[i];
-        final RowRuns deletions = valueDeletionRuns[i];
-        if (!deletions.isEmpty() && kind.allocatesPerCell()) {
-          decodeSkippingDeletedRuns(
-              tablet,
-              columnValues,
-              columnIndex,
-              state,
-              kind,
-              from,
-              destRowIndex,
-              decodable,
-              deletions);
-        } else {
-          decodeSlice(tablet, columnValues, columnIndex, state, kind, destRowIndex, decodable);
-          markDeletedRuns(tablet, columnValues, columnIndex, from, destRowIndex, count, deletions);
+        if (decodable == 0) {
+          continue;
         }
+      }
+      final ColumnKind kind = columnKinds[i];
+      final RowRuns deletions = valueDeletionRuns[i];
+      if (!hasAnyValueDeletions || deletions.isEmpty()) {
+        decodeSlice(tablet, columnValues, columnIndex, state, kind, destRowIndex, decodable);
+      } else if (kind.allocatesPerCell()) {
+        decodeSkippingDeletedRuns(
+            tablet,
+            columnValues,
+            columnIndex,
+            state,
+            kind,
+            from,
+            destRowIndex,
+            decodable,
+            deletions);
       } else {
+        decodeSlice(tablet, columnValues, columnIndex, state, kind, destRowIndex, decodable);
         markDeletedRuns(
-            tablet, columnValues, columnIndex, from, destRowIndex, count, valueDeletionRuns[i]);
+            tablet, columnValues, columnIndex, from, destRowIndex, decodable, deletions);
       }
     }
     tablet.setRowSize(destRowIndex + count);
@@ -509,11 +566,10 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
 
   @Override
   protected void skipSegment(final int count) {
-    for (int i = 0; i < fieldCount; ++i) {
-      final ValuePageState state = pageStates[i];
-      if (!state.empty) {
-        columnKinds[i].skip(state, Math.min(count, state.valuesLeft()));
-      }
+    for (int i = 0; i < activeCount; ++i) {
+      final int field = activeFields[i];
+      final ValuePageState state = pageStates[field];
+      columnKinds[field].skip(state, Math.min(count, state.valuesLeft()));
     }
   }
 

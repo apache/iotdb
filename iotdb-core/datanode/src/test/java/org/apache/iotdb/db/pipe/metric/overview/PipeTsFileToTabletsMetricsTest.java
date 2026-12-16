@@ -50,7 +50,6 @@ import java.io.File;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -417,6 +416,11 @@ public class PipeTsFileToTabletsMetricsTest {
       verify(peakPageMemory).set(200L);
       verify(peakTabletMemory).set(300L);
       verify(preallocatedMemory).set(400L);
+      metrics.recordParseMemory(taskId, 1L, 2L, 3L, 4L);
+      verify(peakChunkMemory, times(2)).set(100L);
+      verify(peakPageMemory, times(2)).set(200L);
+      verify(peakTabletMemory, times(2)).set(300L);
+      verify(preallocatedMemory).set(4L);
 
       metrics.recordParseStructure(taskId, 10L, 20L, 3L, 7, 800L, 900L, 4);
       verify(chunkCount).inc(10L);
@@ -657,47 +661,11 @@ public class PipeTsFileToTabletsMetricsTest {
   @SuppressWarnings("unchecked")
   private static void clearRegistrations(final PipeTsFileToTabletsMetrics metrics)
       throws Exception {
-    for (final String fieldName :
-        new String[] {
-          "pipe",
-          "pipeTimerMap",
-          "pipeRateMap",
-          "pipeTabletCountMap",
-          "pipeTabletMemoryMap",
-          "pipeParseFileCountMap",
-          "pipeParseBytesMap",
-          "pipeParseBytesRateMap",
-          "pipeTabletRowCountMap",
-          "pipeTabletRowRateMap",
-          "pipeTabletRateMap",
-          "pipeTabletTimeMap",
-          "pipeEmptyTabletCountMap",
-          "pipeParseExceptionCountMap",
-          "pipeParseExceptionTypeCountMap",
-          "pipeParseExceptionTypes",
-          "pipeParseFailedBytesMap",
-          "pipeParseFailedTimeMap",
-          "pipeParseFailedThroughputMap",
-          "pipeParsePeakChunkMemoryMap",
-          "pipeParsePeakPageMemoryMap",
-          "pipeParsePeakTabletMemoryMap",
-          "pipeParsePreallocatedMemoryMap",
-          "pipeParseSubsetCountMap",
-          "pipeParseMaxSubsetColumnsMap",
-          "pipeParseMaxSubsetChunkMemoryMap",
-          "pipeParseMaxSubsetPageMemoryMap",
-          "pipeParseMaxSubsetTabletsMap",
-          "pipeParsePageCountMap",
-          "pipeParseChunkCountMap"
-        }) {
-      final Field field = PipeTsFileToTabletsMetrics.class.getDeclaredField(fieldName);
-      field.setAccessible(true);
-      final Object value = field.get(metrics);
-      if (value instanceof Map) {
-        ((Map<Object, Object>) value).clear();
-      } else if (value instanceof Collection) {
-        ((Collection<Object>) value).clear();
-      }
-    }
+    final Field pipeField = PipeTsFileToTabletsMetrics.class.getDeclaredField("pipe");
+    pipeField.setAccessible(true);
+    ((Set<String>) pipeField.get(metrics)).clear();
+    final Field groupsField = PipeTsFileToTabletsMetrics.class.getDeclaredField("groups");
+    groupsField.setAccessible(true);
+    ((Map<?, ?>) groupsField.get(metrics)).clear();
   }
 }

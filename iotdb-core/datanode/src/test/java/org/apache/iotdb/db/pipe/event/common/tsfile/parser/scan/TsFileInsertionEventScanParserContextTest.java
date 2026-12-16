@@ -27,6 +27,7 @@ import org.apache.iotdb.db.utils.TestFileEncryptionParameterProvider;
 
 import org.apache.tsfile.encrypt.EncryptParameter;
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.MetaMarker;
 import org.apache.tsfile.file.metadata.AbstractAlignedChunkMetadata;
 import org.apache.tsfile.file.metadata.ChunkMetadata;
 import org.apache.tsfile.file.metadata.IDeviceID;
@@ -56,6 +57,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -291,7 +293,39 @@ public class TsFileInsertionEventScanParserContextTest {
     }
   }
 
-  private List<Chunk> readChunks(boolean multiPage) throws Exception {
+  @Test
+  public void testSinglePageAlignedScanTimeWindows() throws Exception {
+    final File file = writeAlignedFile(false);
+    try (TsFileSequenceReader reader = new TsFileSequenceReader(file.getPath())) {
+      final AbstractAlignedChunkMetadata metadata =
+          reader.getAlignedChunkMetadata(DEVICE, false).get(0);
+      reader.position(metadata.getTimeChunkMetadata().getOffsetOfChunkHeader());
+      assertEquals(MetaMarker.ONLY_ONE_PAGE_TIME_CHUNK_HEADER, reader.readMarker());
+      reader.position(metadata.getValueChunkMetadataList().get(0).getOffsetOfChunkHeader());
+      assertEquals(MetaMarker.ONLY_ONE_PAGE_VALUE_CHUNK_HEADER, reader.readMarker());
+    }
+    final PrefixTreePattern pattern = new PrefixTreePattern("root");
+    try (TsFileInsertionEventScanParser parser =
+        new TsFileInsertionEventScanParser(file, pattern, 7, 9, null, null, false)) {
+      final var tablets = parser.toTabletWithIsAligneds().iterator();
+      assertTrue(tablets.hasNext());
+      final var result = tablets.next();
+      assertTrue(result.getRight());
+      final Tablet tablet = result.getLeft();
+      assertEquals(3, tablet.getRowSize());
+      for (int row = 0; row < 3; row++) {
+        assertEquals(7L + row, tablet.getTimestamps()[row]);
+        assertEquals((7L + row) * 10, ((long[]) tablet.getValues()[0])[row]);
+      }
+      assertFalse(tablets.hasNext());
+    }
+    try (TsFileInsertionEventScanParser parser =
+        new TsFileInsertionEventScanParser(file, pattern, 20, 21, null, null, false)) {
+      assertFalse(parser.toTabletWithIsAligneds().iterator().hasNext());
+    }
+  }
+
+  private File writeAlignedFile(boolean multiPage) throws Exception {
     File file = new File(folder.getRoot(), "aligned.tsfile");
     try (EncryptParameter parameter = TestFileEncryptionParameterProvider.newParameter();
         TsFileIOWriter writer = new TsFileIOWriter(file, parameter)) {
@@ -310,6 +344,11 @@ public class TsFileInsertionEventScanParserContextTest {
       writer.endChunkGroup();
       writer.endFile();
     }
+    return file;
+  }
+
+  private List<Chunk> readChunks(boolean multiPage) throws Exception {
+    final File file = writeAlignedFile(multiPage);
     try (TsFileSequenceReader reader = new TsFileSequenceReader(file.getPath())) {
       AbstractAlignedChunkMetadata metadata = reader.getAlignedChunkMetadata(DEVICE, false).get(0);
       return Arrays.asList(

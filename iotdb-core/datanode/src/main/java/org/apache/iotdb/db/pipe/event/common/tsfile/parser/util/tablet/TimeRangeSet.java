@@ -85,7 +85,14 @@ final class TimeRangeSet {
       return EMPTY;
     }
 
-    sortByMin(rawMins, rawMaxs, count);
+    // Mods are normally sorted and merged already, but chunk intervals may precede them in
+    // arbitrary order. Check the combined input, including the boundary between both sources.
+    for (int i = 1; i < count; ++i) {
+      if (rawMins[i] < rawMins[i - 1]) {
+        sortByMin(rawMins, rawMaxs, count);
+        break;
+      }
+    }
     int write = 0;
     for (int i = 0; i < count; ++i) {
       final long min = rawMins[i];
@@ -138,10 +145,16 @@ final class TimeRangeSet {
     int rangeIndex = firstRangeEndingAtOrAfter(pageMin);
     int rowCursor = from;
     while (rangeIndex < size && rowCursor < to && mins[rangeIndex] <= pageMax) {
-      final int runStart = lowerBound(times, rowCursor, to, mins[rangeIndex]);
-      final int runEnd = upperBound(times, runStart, to, maxs[rangeIndex]);
-      if (runStart < runEnd) {
-        target.addCoalesced(runStart, runEnd);
+      if (times[rowCursor] < mins[rangeIndex]) {
+        rowCursor = lowerBound(times, rowCursor + 1, to, mins[rangeIndex]);
+      }
+      // The loop guard ensures that the last timestamp is at least the range minimum.
+      if (times[rowCursor] <= maxs[rangeIndex]) {
+        final int runEnd =
+            maxs[rangeIndex] >= pageMax
+                ? to
+                : upperBound(times, rowCursor + 1, to, maxs[rangeIndex]);
+        target.addCoalesced(rowCursor, runEnd);
         rowCursor = runEnd;
       }
       ++rangeIndex;

@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.query;
 
 import org.apache.iotdb.commons.path.PatternTreeMap;
+import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils.TabletStringInternPool;
@@ -48,6 +49,7 @@ import org.apache.tsfile.write.schema.MeasurementSchema;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -79,6 +81,13 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
 
   private int nextChunkMetadataIndex;
   private DirectQueryChunk[] pendingChunks;
+  private DirectQueryChunk.Window[] pendingWindows;
+  private Chunk sharedTimeChunk;
+  private Chunk deferredValue;
+  private List<Integer> selectedFields;
+  private int nextField;
+  private List<IMeasurementSchema> subsetSchemas;
+  private List<TSDataType> subsetTypes;
   private ChunkDirectTabletReader currentReader;
   private boolean closed;
   private final TsFileInsertionEventQueryParser.QueryStatistics statistics;
@@ -136,6 +145,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
         measurements.stream()
             .filter(measurement -> measurement != null && !measurement.isEmpty())
             .map(tabletStringInternPool::intern)
+            .distinct()
             .sorted()
             .collect(Collectors.toList());
     this.schemas = new ArrayList<>(this.measurements.size());
@@ -245,7 +255,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
         if (tablet == null) {
           final Pair<Integer, Integer> rowCountAndMemorySize =
               PipeMemoryWeightUtil.calculateTabletRowCountAndMemory(
-                  dataTypes,
+                  subsetTypes,
                   0,
                   currentReader.binaryValueBytes(),
                   currentReader.pageRowCount(),
@@ -253,7 +263,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
           if (allocatedBlockForTablet.getMemoryUsageInBytes() < rowCountAndMemorySize.getRight()) {
             allocatedBlockForTablet.forceResize(rowCountAndMemorySize.getRight());
           }
-          tablet = new Tablet(deviceIdString, schemas, rowCountAndMemorySize.getLeft());
+          tablet = new Tablet(deviceIdString, subsetSchemas, rowCountAndMemorySize.getLeft());
         }
         final int capacity = tablet.getMaxRowNumber() - tablet.getRowSize();
         if (capacity <= 0) {
@@ -296,82 +306,142 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
       if (pendingChunks == null) {
         // The time metadata can overlap even when none of the projected values do. Check
         // the selected fields before opening any header, including the shared time header.
-        DirectQueryChunk[] chunks = null;
+        final List<IChunkMetadata> values = new ArrayList<>();
         for (final IChunkMetadata value : chunkMetadata.getValueChunkMetadataList()) {
-          if (value == null
-              || value.getStatistics().getCount() == 0
-              || value.getEndTime() < startTime
-              || value.getStartTime() > endTime) {
-            continue;
-          }
-          final int field = fieldIndexes.getOrDefault(value.getMeasurementUid(), -1);
-          if (field < 0) {
-            continue;
-          }
-          if (chunks == null) {
-            chunks = new DirectQueryChunk[measurements.size() + 1];
-            chunks[0] =
-                new DirectQueryChunk(reader, (ChunkMetadata) chunkMetadata.getTimeChunkMetadata());
-          }
-          if (chunks[field + 1] == null) {
-            chunks[field + 1] = new DirectQueryChunk(reader, (ChunkMetadata) value);
+          if (value != null
+              && value.getStatistics().getCount() > 0
+              && value.getEndTime() >= startTime
+              && value.getStartTime() <= endTime
+              && fieldIndexes.containsKey(value.getMeasurementUid())) {
+            values.add(value);
           }
         }
-        if (chunks == null) {
+        if (values.isEmpty()) {
+          ++nextChunkMetadataIndex;
+          continue;
+        }
+        // Keep headers, page probes and subset boundaries in file order. Only the final tablet
+        // columns need to be in logical order.
+        values.sort(Comparator.comparingLong(IChunkMetadata::getOffsetOfChunkHeader));
+        final DirectQueryChunk[] chunks = new DirectQueryChunk[values.size() + 1];
+        chunks[0] =
+            new DirectQueryChunk(reader, (ChunkMetadata) chunkMetadata.getTimeChunkMetadata());
+        selectedFields = new ArrayList<>(values.size());
+        for (final IChunkMetadata value : values) {
+          final DirectQueryChunk chunk = new DirectQueryChunk(reader, (ChunkMetadata) value);
+          if (chunk.header().getDataSize() > 0) {
+            selectedFields.add(fieldIndexes.get(value.getMeasurementUid()));
+            chunks[selectedFields.size()] = chunk;
+          }
+        }
+        if (selectedFields.isEmpty()) {
+          ++nextChunkMetadataIndex;
+          continue;
+        }
+        pendingWindows = DirectQueryChunk.windows(reader, chunks, startTime, endTime);
+        if (pendingWindows != null && pendingWindows[0].isEmpty()) {
+          pendingWindows = null;
+          Arrays.fill(chunks, null);
           ++nextChunkMetadataIndex;
           continue;
         }
         pendingChunks = chunks;
+        nextField = 0;
       }
 
       Chunk timeChunk = null;
-      final List<Chunk> valueChunks =
-          new ArrayList<>(Collections.nCopies(measurements.size(), null));
+      final List<Chunk> valueChunks = new ArrayList<>();
       try {
-        long estimatedBytes = 0;
-        for (final DirectQueryChunk chunk : pendingChunks) {
-          if (chunk != null) {
-            estimatedBytes += chunk.header().getDataSize();
-          }
+        final long budget = PipeConfig.getInstance().getPipeMaxReaderChunkSize();
+        final DirectQueryChunk.Window timeWindow = windowAt(0);
+        final int first = nextField + 1;
+        final long timeBytes =
+            sharedTimeChunk == null
+                ? pendingChunks[0].bodySize(timeWindow)
+                : PipeMemoryWeightUtil.calculateChunkRamBytesUsed(sharedTimeChunk);
+        if (deferredValue == null) {
+          chunkBlock.forceResize(timeBytes + pendingChunks[first].bodySize(windowAt(first)));
         }
-        chunkBlock.forceResize(estimatedBytes);
-        final DirectQueryChunk.Window[] windows =
-            DirectQueryChunk.windows(reader, pendingChunks, startTime, endTime);
-        timeChunk = pendingChunks[0].readBody(reader, windows == null ? null : windows[0]);
-        final List<Integer> valueOrder = new ArrayList<>(measurements.size());
-        for (int i = 1; i < pendingChunks.length; ++i) {
-          if (pendingChunks[i] != null) {
-            valueOrder.add(i);
-          }
+        if (sharedTimeChunk == null) {
+          sharedTimeChunk = pendingChunks[0].readBody(reader, timeWindow);
         }
-        valueOrder.sort(
-            Comparator.comparingLong(
-                index -> pendingChunks[index].metadata().getOffsetOfChunkHeader()));
-        for (final int index : valueOrder) {
-          valueChunks.set(
-              index - 1,
-              pendingChunks[index].readBody(reader, windows == null ? null : windows[index]));
+        timeChunk =
+            new Chunk(
+                sharedTimeChunk.getHeader(),
+                sharedTimeChunk.getData().duplicate(),
+                sharedTimeChunk.getDeleteIntervalList(),
+                sharedTimeChunk.getChunkStatistic(),
+                sharedTimeChunk.getEncryptParam());
+        long chunkBytes = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(timeChunk);
+        // Chunk retained size includes a fixed wrapper and an aligned backing array. Use the
+        // time chunk to bound this overhead before reading another value body.
+        final long overhead = chunkBytes - timeChunk.getData().capacity() + Long.BYTES - 1;
+        long pageBytes = ChunkDirectTabletReader.estimateTimePageBytes(timeChunk);
+        final List<Integer> order = new ArrayList<>();
+        for (int i = nextField; i < selectedFields.size(); ++i) {
+          final int index = i + 1;
+          if (i > nextField) {
+            final long reservation =
+                chunkBytes + overhead + pendingChunks[index].bodySize(windowAt(index));
+            if (budget > 0 && (reservation > budget || pageBytes >= budget)) {
+              break;
+            }
+            chunkBlock.forceResize(reservation);
+          }
+          final Chunk value =
+              deferredValue == null
+                  ? pendingChunks[index].readBody(reader, windowAt(index))
+                  : deferredValue;
+          deferredValue = null;
+          valueChunks.add(value);
+          final long bytes = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(value);
+          final long page = ChunkDirectTabletReader.estimatePageBytes(value);
+          if (i > nextField
+              && budget > 0
+              && (chunkBytes + bytes > budget || pageBytes + page > budget)) {
+            // The decoded page cost is known only after reading the body. Keep one lookahead
+            // when it fits the chunk budget, charging it until the next subset takes ownership.
+            valueChunks.remove(valueChunks.size() - 1);
+            if (chunkBytes + bytes <= budget) {
+              deferredValue = value;
+            } else {
+              value.close();
+            }
+            break;
+          }
+          chunkBytes += bytes;
+          pageBytes += page;
+          order.add(i);
+        }
+        chunkBlock.forceResize(
+            chunkBytes + PipeMemoryWeightUtil.calculateChunkRamBytesUsed(deferredValue));
+        order.sort(Comparator.comparingInt(selectedFields::get));
+        final List<Chunk> logicalChunks = new ArrayList<>(order.size());
+        final List<String> subsetMeasurements = new ArrayList<>(order.size());
+        subsetSchemas = new ArrayList<>(order.size());
+        subsetTypes = new ArrayList<>(order.size());
+        for (final int i : order) {
+          final int field = selectedFields.get(i);
+          logicalChunks.add(valueChunks.get(i - nextField));
+          subsetMeasurements.add(measurements.get(field));
+          subsetSchemas.add(schemas.get(field));
+          subsetTypes.add(dataTypes.get(field));
         }
         final boolean hasMods = modifications != null && !modifications.isEmpty();
         final List<ModsOperationUtil.ModsInfo> fieldModsInfos =
             hasMods
                 ? ModsOperationUtil.initializeMeasurementMods(
-                    deviceId, measurements, modifications, false)
+                    deviceId, subsetMeasurements, modifications, false)
                 : Collections.emptyList();
         final ModsOperationUtil.ModsInfo timeModsInfo =
             hasMods
                 ? ModsOperationUtil.initializeTimeMods(deviceId, modifications, false)
                 : new ModsOperationUtil.ModsInfo(Collections.emptyList(), 0);
-        long chunkBytes = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(timeChunk);
-        for (final Chunk valueChunk : valueChunks) {
-          chunkBytes += PipeMemoryWeightUtil.calculateChunkRamBytesUsed(valueChunk);
-        }
-        chunkBlock.forceResize(chunkBytes);
         currentReader =
             new ChunkDirectTabletReader(
                 timeChunk,
-                valueChunks,
-                dataTypes,
+                logicalChunks,
+                subsetTypes,
                 0,
                 startTime,
                 endTime,
@@ -380,18 +450,14 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
                 timeModsInfo,
                 ChunkDirectTabletReader.RowRetention.DROP_ROWS_WITHOUT_KEPT_CELL,
                 false);
-        int columns = 0;
-        long pageBytes = ChunkDirectTabletReader.estimateTimePageBytes(timeChunk);
-        for (final Chunk valueChunk : valueChunks) {
-          if (valueChunk != null) {
-            ++columns;
-            pageBytes += ChunkDirectTabletReader.estimatePageBytes(valueChunk);
-          }
-        }
-        statistics.recordSubset(columns, chunkBytes, pageBytes);
+        statistics.recordSubset(valueChunks.size(), chunkBytes, pageBytes);
         currentSubsetTablets = 0;
-        pendingChunks = null;
-        ++nextChunkMetadataIndex;
+        nextField += valueChunks.size();
+        if (nextField == selectedFields.size()) {
+          pendingChunks = null;
+          pendingWindows = null;
+          ++nextChunkMetadataIndex;
+        }
         return;
       } catch (final IOException | RuntimeException | Error failure) {
         if (timeChunk != null) {
@@ -402,10 +468,23 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
             valueChunk.close();
           }
         }
-        chunkBlock.forceResize(0);
+        if (deferredValue != null) {
+          deferredValue.close();
+          deferredValue = null;
+        }
+        if (sharedTimeChunk != null
+            && LoadTsFileDataTypeConverter.isMemoryPressureException(failure)) {
+          chunkBlock.forceResize(PipeMemoryWeightUtil.calculateChunkRamBytesUsed(sharedTimeChunk));
+        } else {
+          releaseTimeChunk();
+        }
         throw failure;
       }
     }
+  }
+
+  private DirectQueryChunk.Window windowAt(int index) {
+    return pendingWindows == null ? DirectQueryChunk.Window.FULL : pendingWindows[index];
   }
 
   private void closeCurrentReader() {
@@ -413,8 +492,26 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
       currentReader.close();
       currentReader = null;
       pageBlock.forceResize(0);
-      chunkBlock.forceResize(0);
+      if (pendingChunks == null || closed) {
+        releaseTimeChunk();
+      } else {
+        chunkBlock.forceResize(
+            PipeMemoryWeightUtil.calculateChunkRamBytesUsed(sharedTimeChunk)
+                + PipeMemoryWeightUtil.calculateChunkRamBytesUsed(deferredValue));
+      }
     }
+  }
+
+  private void releaseTimeChunk() {
+    if (deferredValue != null) {
+      deferredValue.close();
+      deferredValue = null;
+    }
+    if (sharedTimeChunk != null) {
+      sharedTimeChunk.close();
+      sharedTimeChunk = null;
+    }
+    chunkBlock.forceResize(0);
   }
 
   @Override
@@ -424,7 +521,12 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     }
     closed = true;
     closeCurrentReader();
+    if (sharedTimeChunk != null) {
+      releaseTimeChunk();
+    }
+    selectedFields = null;
     pendingChunks = null;
+    pendingWindows = null;
     chunkMetadataList = Collections.emptyList();
     fieldIndexes.clear();
     metadataBlock.forceResize(0);

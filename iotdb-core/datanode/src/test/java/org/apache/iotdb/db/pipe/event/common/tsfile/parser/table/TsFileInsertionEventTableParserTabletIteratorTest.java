@@ -64,6 +64,173 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
   private static final int ROW_COUNT = 4_000;
 
   @Test
+  public void testTimePageGapSkipsAllValueChunks() throws Exception {
+    final int oldLimit = TSFileDescriptor.getInstance().getConfig().getMaxNumberOfPointsInPage();
+    try {
+      TSFileDescriptor.getInstance().getConfig().setMaxNumberOfPointsInPage(2);
+      final File file = new File(Files.createTempDirectory("page-gap").toFile(), "gap.tsfile");
+      writeTableModelTsFile(file, 3, 4, 100);
+      final InMemoryBlock metadataBlock = new InMemoryBlock();
+      try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getAbsolutePath());
+          final TsFileInsertionEventTableParserTabletIterator iterator =
+              new TsFileInsertionEventTableParserTabletIterator(
+                  reader,
+                  entry -> true,
+                  new InMemoryBlock(),
+                  new InMemoryBlock(),
+                  new InMemoryBlock(),
+                  metadataBlock,
+                  new InMemoryBlock(),
+                  PatternTreeMapFactory.getModsPatternTreeMap(),
+                  10,
+                  90)) {
+        Assert.assertFalse(iterator.hasNext());
+        Assert.assertEquals(1, iterator.getChunkCount());
+        Assert.assertEquals(0, iterator.getSubsetCount());
+        Assert.assertEquals(0, metadataBlock.getMemoryUsageInBytes());
+      }
+    } finally {
+      TSFileDescriptor.getInstance().getConfig().setMaxNumberOfPointsInPage(oldLimit);
+    }
+  }
+
+  @Test
+  public void testMetadataRetryAndEarlyCloseRestoreInitialReservations() throws Exception {
+    final File file = new File(Files.createTempDirectory("table-retry").toFile(), "retry.tsfile");
+    writeTableModelTsFile(file, 2, 8);
+    final InMemoryBlock chunks = new InMemoryBlock();
+    final InMemoryBlock metadata =
+        new InMemoryBlock() {
+          private boolean failed;
+
+          @Override
+          public void forceResize(final long bytes) {
+            if (!failed && bytes > 11) {
+              failed = true;
+              throw new PipeRuntimeOutOfMemoryCriticalException("metadata");
+            }
+            super.forceResize(bytes);
+          }
+        };
+    chunks.forceResize(7);
+    metadata.forceResize(11);
+    try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getAbsolutePath());
+        final TsFileInsertionEventTableParserTabletIterator iterator =
+            new TsFileInsertionEventTableParserTabletIterator(
+                reader,
+                entry -> true,
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                chunks,
+                metadata,
+                new InMemoryBlock(),
+                PatternTreeMapFactory.getModsPatternTreeMap(),
+                Long.MIN_VALUE,
+                Long.MAX_VALUE)) {
+      Assert.assertThrows(PipeRuntimeOutOfMemoryCriticalException.class, iterator::hasNext);
+      Assert.assertEquals(0, iterator.getChunkCount());
+      Assert.assertTrue(iterator.hasNext());
+      Assert.assertTrue(iterator.hasNext());
+      Assert.assertEquals(3, iterator.getChunkCount());
+      Assert.assertTrue(chunks.getMemoryUsageInBytes() > 7);
+      Assert.assertTrue(metadata.getMemoryUsageInBytes() > 11);
+    }
+    Assert.assertEquals(7, chunks.getMemoryUsageInBytes());
+    Assert.assertEquals(11, metadata.getMemoryUsageInBytes());
+  }
+
+  @Test
+  public void testOutOfRangeFieldKeepsTagRowsAcrossDevices() throws Exception {
+    final File file = new File(Files.createTempDirectory("tag-rows").toFile(), "tags.tsfile");
+    final List<ColumnCategory> categories = List.of(ColumnCategory.TAG, ColumnCategory.FIELD);
+    try (final TsFileWriter writer = new TsFileWriter(file)) {
+      writer.registerTableSchema(
+          new TableSchema(
+              TABLE_NAME,
+              List.of(
+                  new MeasurementSchema("tag0", TSDataType.STRING),
+                  new MeasurementSchema("s0", TSDataType.INT64)),
+              categories));
+      final Tablet tablet =
+          new Tablet(
+              TABLE_NAME,
+              List.of("tag0", "s0"),
+              List.of(TSDataType.STRING, TSDataType.INT64),
+              categories,
+              4);
+      tablet.initBitMaps();
+      for (int row = 0; row < 4; ++row) {
+        tablet.addTimestamp(row, row % 2);
+        tablet.addValue(row, 0, "d" + row / 2);
+        if (row % 2 == 0) {
+          tablet.addValue(row, 1, 42L);
+        } else {
+          tablet.getBitMaps()[1].mark(row);
+        }
+      }
+      writer.writeTable(tablet);
+    }
+    final InMemoryBlock chunks = new InMemoryBlock();
+    final InMemoryBlock metadata = new InMemoryBlock();
+    chunks.forceResize(7);
+    metadata.forceResize(11);
+    try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getAbsolutePath());
+        final TsFileInsertionEventTableParserTabletIterator iterator =
+            new TsFileInsertionEventTableParserTabletIterator(
+                reader,
+                entry -> true,
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                chunks,
+                metadata,
+                new InMemoryBlock(),
+                PatternTreeMapFactory.getModsPatternTreeMap(),
+                1,
+                1)) {
+      for (int device = 0; device < 2; ++device) {
+        Assert.assertTrue(iterator.hasNext());
+        final Tablet tablet = iterator.next();
+        Assert.assertEquals(1, tablet.getRowSize());
+        Assert.assertEquals(1, tablet.getTimestamps()[0]);
+        Assert.assertEquals(1, tablet.getSchemas().size());
+        Assert.assertEquals("d" + device, tablet.getValue(0, 0).toString());
+      }
+      Assert.assertFalse(iterator.hasNext());
+      Assert.assertEquals(2, iterator.getChunkCount());
+      Assert.assertEquals(2, iterator.getSubsetCount());
+      Assert.assertEquals(7, chunks.getMemoryUsageInBytes());
+      Assert.assertEquals(11, metadata.getMemoryUsageInBytes());
+    }
+  }
+
+  @Test
+  public void testSinglePageKeepsInclusiveBoundary() throws Exception {
+    final File file = new File(Files.createTempDirectory("table-page").toFile(), "one.tsfile");
+    writeTableModelTsFile(file, 2, 8);
+    final InMemoryBlock chunkBlock = new InMemoryBlock();
+    try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getAbsolutePath());
+        final TsFileInsertionEventTableParserTabletIterator iterator =
+            new TsFileInsertionEventTableParserTabletIterator(
+                reader,
+                entry -> true,
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                chunkBlock,
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                PatternTreeMapFactory.getModsPatternTreeMap(),
+                7,
+                7)) {
+      Assert.assertTrue(iterator.hasNext());
+      final Tablet tablet = iterator.next();
+      Assert.assertFalse(iterator.hasNext());
+      Assert.assertEquals(1, tablet.getRowSize());
+      Assert.assertEquals(7, tablet.getTimestamps()[0]);
+      Assert.assertEquals(0, chunkBlock.getMemoryUsageInBytes());
+    }
+  }
+
+  @Test
   public void testTabletIsResumedAfterOutOfMemoryOnPageTransition() throws Exception {
     final int originalPageSizeInByte =
         TSFileDescriptor.getInstance().getConfig().getPageSizeInByte();
@@ -90,9 +257,8 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
 
             @Override
             public void forceResize(final long newSizeInBytes) {
-              // The first page fits, the second one is the page transition at which the pipe runs
-              // out of memory while a tablet already holds the rows of the first page
-              if (++resizeCount == 2) {
+              // The first page reserves before and after decode. Fail before decoding page two.
+              if (++resizeCount == 3) {
                 throw new PipeRuntimeOutOfMemoryCriticalException("expected out of memory");
               }
               super.forceResize(newSizeInBytes);
@@ -184,7 +350,12 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
                   Long.MIN_VALUE,
                   Long.MAX_VALUE)) {
         while (iterator.hasNext()) {
-          rowCount += iterator.next().getRowSize();
+          final Tablet tablet = iterator.next();
+          rowCount += tablet.getRowSize();
+          for (int column = 1; column < tablet.getSchemas().size(); ++column) {
+            final String name = tablet.getSchemas().get(column).getMeasurementName();
+            Assert.assertEquals(Long.valueOf(name.substring(1)), tablet.getValue(0, column));
+          }
         }
       }
 
@@ -203,6 +374,11 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
 
   private static void writeTableModelTsFile(
       final File file, final int fieldCount, final int rowCount) throws Exception {
+    writeTableModelTsFile(file, fieldCount, rowCount, 0);
+  }
+
+  private static void writeTableModelTsFile(
+      final File file, final int fieldCount, final int rowCount, final int gap) throws Exception {
     final List<IMeasurementSchema> schemas = new ArrayList<>();
     final List<String> columnNames = new ArrayList<>();
     final List<TSDataType> dataTypes = new ArrayList<>();
@@ -224,7 +400,7 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
       writer.registerTableSchema(new TableSchema(TABLE_NAME, schemas, categories));
       final Tablet tablet = new Tablet(TABLE_NAME, columnNames, dataTypes, categories, rowCount);
       for (int row = 0; row < rowCount; ++row) {
-        tablet.addTimestamp(row, row);
+        tablet.addTimestamp(row, row < rowCount / 2 ? row : row + gap);
         tablet.addValue(row, 0, "d0");
         for (int field = 0; field < fieldCount; ++field) {
           // Constant values compress to a tiny chunk while the decoded page keeps its full size, so

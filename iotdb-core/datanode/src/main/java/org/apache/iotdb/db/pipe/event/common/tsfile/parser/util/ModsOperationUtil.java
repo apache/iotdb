@@ -92,7 +92,7 @@ public class ModsOperationUtil {
       long endTime,
       PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
       boolean isTableModel) {
-    if (modifications == null) {
+    if (modifications == null || modifications.isEmpty()) {
       return false;
     }
 
@@ -347,22 +347,15 @@ public class ModsOperationUtil {
     return true;
   }
 
-  /**
-   * Sorts the modifications that were filtered for one cell by time and merges the ranges that
-   * overlap or touch. {@link ModificationUtils#sortAndMerge} keeps the ranges apart when their
-   * predicates differ, which leaves the maximum of the ranges non-monotonic, while the binary
-   * search of {@link ModsInfo} relies on it. Once filtered, every entry deletes the same cell, so
-   * the predicate does not need to be compared.
-   */
   private static boolean coversRange(
       final List<ModEntry> modifications, final long startTime, final long endTime) {
     if (modifications.isEmpty()) {
       return false;
     }
-    final List<ModEntry> sorted = new ArrayList<>(modifications);
-    sorted.sort(Comparator.comparing(ModEntry::getTimeRange));
+    // Both callers build a private filtered list; never sort the shared pattern-map result.
+    modifications.sort(Comparator.comparing(ModEntry::getTimeRange));
     long covered = startTime;
-    for (final ModEntry modification : sorted) {
+    for (final ModEntry modification : modifications) {
       final long min = modification.getTimeRange().getMin();
       final long max = modification.getTimeRange().getMax();
       if (max < covered) {
@@ -379,6 +372,13 @@ public class ModsOperationUtil {
     return false;
   }
 
+  /**
+   * Sorts the modifications that were filtered for one cell by time and merges the ranges that
+   * overlap or touch. {@link ModificationUtils#sortAndMerge} keeps the ranges apart when their
+   * predicates differ, which leaves the maximum of the ranges non-monotonic, while the binary
+   * search of {@link ModsInfo} relies on it. Once filtered, every entry deletes the same cell, so
+   * the predicate does not need to be compared.
+   */
   private static List<ModEntry> sortAndMergeByTime(final List<ModEntry> source) {
     if (source.size() <= 1) {
       return source;

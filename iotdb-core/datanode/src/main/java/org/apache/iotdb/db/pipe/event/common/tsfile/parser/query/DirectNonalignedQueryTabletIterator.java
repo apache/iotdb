@@ -70,7 +70,8 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
   private final IDeviceID deviceId;
   private final String deviceIdString;
   private final List<String> measurements;
-  private final List<IMeasurementSchema> schemas;
+  private final List<List<IMeasurementSchema>> singleColumnSchemas;
+  private final List<List<TSDataType>> singleColumnDataTypes;
   private final List<TSDataType> dataTypes;
   private final long startTime;
   private final long endTime;
@@ -85,8 +86,13 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
       new PriorityQueue<>(
           Comparator.comparingLong(cursor -> cursor.metadata.getOffsetOfChunkHeader()));
   private DirectQueryChunk pendingChunk;
+  private DirectQueryChunk.Window pendingWindow;
+  private boolean pendingWindowResolved;
+  private Chunk pendingBody;
+  private long pendingBodyMemory;
   private SeriesChunkDirectTabletReader currentReader;
-  private IMeasurementSchema currentSchema;
+  private List<IMeasurementSchema> currentSchemaList;
+  private List<TSDataType> currentDataTypeList;
   private TSDataType currentDataType;
   private boolean closed;
   private final TsFileInsertionEventQueryParser.QueryStatistics statistics;
@@ -145,11 +151,14 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
             .map(tabletStringInternPool::intern)
             .sorted()
             .collect(Collectors.toList());
-    this.schemas = new ArrayList<>(this.measurements.size());
+    this.singleColumnSchemas = new ArrayList<>(this.measurements.size());
+    this.singleColumnDataTypes = new ArrayList<>(this.measurements.size());
     this.dataTypes = new ArrayList<>(this.measurements.size());
     for (final String measurement : this.measurements) {
       final TSDataType dataType = measurementDataTypeMap.get(deviceIdString + "." + measurement);
-      schemas.add(new MeasurementSchema(measurement, dataType));
+      singleColumnSchemas.add(
+          Collections.singletonList(new MeasurementSchema(measurement, dataType)));
+      singleColumnDataTypes.add(Collections.singletonList(dataType));
       dataTypes.add(dataType);
     }
     this.startTime = startTime;
@@ -214,7 +223,7 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
     try {
       final Pair<Integer, Integer> rowCountAndMemorySize =
           PipeMemoryWeightUtil.calculateTabletRowCountAndMemory(
-              Collections.singletonList(currentDataType),
+              currentDataTypeList,
               0,
               currentReader.binaryValueBytes(),
               currentReader.pageRowCount(),
@@ -223,10 +232,7 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
         allocatedBlockForTablet.forceResize(rowCountAndMemorySize.getRight());
       }
       final Tablet tablet =
-          new Tablet(
-              deviceIdString,
-              Collections.singletonList(currentSchema),
-              rowCountAndMemorySize.getLeft());
+          new Tablet(deviceIdString, currentSchemaList, rowCountAndMemorySize.getLeft());
       currentReader.fillTablet(tablet, rowCountAndMemorySize.getLeft());
       PipeTabletUtils.compactBitMaps(tablet);
       if (tablet.getRowSize() > 0) {
@@ -244,7 +250,11 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
   }
 
   private void initialize() throws IOException {
-    long metadataBytes = 0;
+    if (measurements.isEmpty() || startTime > endTime) {
+      metadataBlock.forceResize(0L);
+      return;
+    }
+    long metadataBytes = 0L;
     final boolean hasMods = modificationMap != null && !modificationMap.isEmpty();
     final Map<String, TimeseriesMetadata> selected =
         fileReader.readTimeseriesMetadataForMeasurements(deviceId, measurements, true);
@@ -263,62 +273,114 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
                       deviceId, Collections.singletonList(measurement), modificationMap, false)
                   .get(0)
               : null;
-      final List<IChunkMetadata> chunks = series.getChunkMetadataList();
-      final SeriesCursor cursor = new SeriesCursor(field, chunks.iterator(), modsInfo);
-      if (cursor.advance()) {
-        entries.add(cursor);
-        // The cursor retains the entire list, including chunks outside the time range.
-        for (final IChunkMetadata chunk : chunks) {
-          if (chunk != null) {
-            metadataBytes += ((ChunkMetadata) chunk).getRetainedSizeInBytes();
-          }
+      if (covered(
+          series.getStatistics().getStartTime(), series.getStatistics().getEndTime(), modsInfo)) {
+        continue;
+      }
+      final List<ChunkMetadata> surviving = new ArrayList<>();
+      for (final IChunkMetadata candidate : series.getChunkMetadataList()) {
+        if (candidate == null
+            || candidate.getStatistics().getCount() == 0
+            || candidate.getEndTime() < startTime
+            || candidate.getStartTime() > endTime
+            || covered(candidate.getStartTime(), candidate.getEndTime(), modsInfo)) {
+          continue;
         }
+        final ChunkMetadata chunk = (ChunkMetadata) candidate;
+        surviving.add(chunk);
+        metadataBytes += chunk.getRetainedSizeInBytes();
+      }
+      if (!surviving.isEmpty()) {
+        entries.add(
+            new SeriesCursor(
+                field,
+                surviving.iterator(),
+                modsInfo == null || modsInfo.getMods().isEmpty() ? null : modsInfo));
       }
     }
     metadataBlock.forceResize(metadataBytes);
   }
 
   private boolean openNextChunk() throws IOException {
-    if (entries.isEmpty()) {
-      return false;
-    }
-    final SeriesCursor entry = entries.element();
-    currentSchema = schemas.get(entry.field);
-    currentDataType = dataTypes.get(entry.field);
-    Chunk chunk = null;
-    try {
+    while (!entries.isEmpty()) {
+      final SeriesCursor entry = entries.element();
       if (pendingChunk == null) {
         pendingChunk = new DirectQueryChunk(fileReader, entry.metadata);
       }
-      chunkBlock.forceResize(pendingChunk.header().getDataSize());
-      chunk =
-          pendingChunk.readBody(
-              fileReader, pendingChunk.window(fileReader, startTime, endTime, null));
-      final long chunkMemory = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk);
-      chunkBlock.forceResize(chunkMemory);
+      if (!pendingWindowResolved) {
+        pendingWindow = pendingChunk.window(fileReader, startTime, endTime, null);
+        pendingWindowResolved = true;
+      }
+      if (pendingWindow != null && pendingWindow.isEmpty()) {
+        clearPendingChunk();
+        chunkBlock.forceResize(0L);
+        advanceHeap(entry);
+        continue;
+      }
+      openChunk(entry, pendingWindow);
+      clearPendingChunk();
+      advanceHeap(entry);
+      return true;
+    }
+    return false;
+  }
+
+  private void clearPendingChunk() {
+    pendingChunk = null;
+    pendingWindow = null;
+    pendingWindowResolved = false;
+    if (pendingBody != null) {
+      pendingBody.close();
+      pendingBody = null;
+    }
+    pendingBodyMemory = 0L;
+  }
+
+  private void advanceHeap(final SeriesCursor entry) {
+    entries.remove();
+    if (entry.advance()) {
+      entries.add(entry);
+    }
+  }
+
+  private void openChunk(final SeriesCursor entry, final DirectQueryChunk.Window window)
+      throws IOException {
+    currentSchemaList = singleColumnSchemas.get(entry.field);
+    currentDataTypeList = singleColumnDataTypes.get(entry.field);
+    currentDataType = dataTypes.get(entry.field);
+    try {
+      if (pendingBody == null) {
+        pendingBodyMemory = pendingChunk.bodySize(window);
+        chunkBlock.forceResize(pendingBodyMemory);
+        pendingBody = pendingChunk.readBody(fileReader, window);
+      }
+      final long chunkMemory = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(pendingBody);
+      if (chunkBlock.getMemoryUsageInBytes() != chunkMemory) {
+        chunkBlock.forceResize(chunkMemory);
+      }
       currentReader =
           new SeriesChunkDirectTabletReader(
-              chunk,
+              pendingBody,
               currentDataType,
               startTime,
               endTime,
               entry.modsInfo != null,
               entry.modsInfo,
               false);
-      statistics.recordSubset(1, chunkMemory, ChunkDirectTabletReader.estimatePageBytes(chunk));
+      final long pageBytes = ChunkDirectTabletReader.estimatePageBytes(pendingBody);
+      statistics.recordSubset(1, chunkMemory, pageBytes);
       currentSubsetTablets = 0;
-      pendingChunk = null;
-      // Commit the heap advance only once all retryable reservations have succeeded.
-      entries.remove();
-      if (entry.advance()) {
-        entries.add(entry);
-      }
-      return true;
+      pendingBody = null;
+      pendingBodyMemory = 0L;
     } catch (final IOException | RuntimeException | Error failure) {
-      if (chunk != null) {
-        chunk.close();
+      if (!LoadTsFileDataTypeConverter.isMemoryPressureException(failure)) {
+        if (pendingBody != null) {
+          pendingBody.close();
+          pendingBody = null;
+        }
+        pendingBodyMemory = 0L;
+        chunkBlock.forceResize(0L);
       }
-      chunkBlock.forceResize(0);
       throw failure;
     }
   }
@@ -339,32 +401,68 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
     }
     closed = true;
     closeCurrentReader();
-    pendingChunk = null;
+    clearPendingChunk();
     entries.clear();
-    metadataBlock.forceResize(0);
+    chunkBlock.forceResize(0L);
+    pageBlock.forceResize(0L);
+    metadataBlock.forceResize(0L);
+  }
+
+  private boolean covered(final long start, final long end, final ModsOperationUtil.ModsInfo info) {
+    if (info == null || info.getMods().isEmpty()) {
+      return false;
+    }
+    long next = Math.max(start, startTime);
+    final long last = Math.min(end, endTime);
+    final List<ModEntry> mods = info.getMods();
+    int low = 0;
+    int high = mods.size();
+    // Measurement mods are sorted and merged, so their end times are monotone.
+    while (low < high) {
+      final int mid = (low + high) >>> 1;
+      if (mods.get(mid).getTimeRange().getMax() < next) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    for (int i = low; i < mods.size(); ++i) {
+      final var range = mods.get(i).getTimeRange();
+      if (range.getMin() > next) {
+        return false;
+      }
+      if (range.getMax() >= last) {
+        return true;
+      }
+      next = range.getMax() + 1;
+    }
+    return false;
   }
 
   private final class SeriesCursor {
     private final int field;
-    private final Iterator<IChunkMetadata> chunks;
+    private final Iterator<ChunkMetadata> chunks;
     private final ModsOperationUtil.ModsInfo modsInfo;
     private ChunkMetadata metadata;
 
     private SeriesCursor(
-        int field, Iterator<IChunkMetadata> chunks, ModsOperationUtil.ModsInfo modsInfo) {
+        final int field,
+        final Iterator<ChunkMetadata> chunks,
+        final ModsOperationUtil.ModsInfo modsInfo) {
       this.field = field;
       this.chunks = chunks;
       this.modsInfo = modsInfo;
+      metadata = chunks.next();
     }
 
     private boolean advance() {
       while (chunks.hasNext()) {
-        final IChunkMetadata candidate = chunks.next();
-        if (candidate != null
-            && candidate.getStatistics().getCount() > 0
+        final ChunkMetadata candidate = chunks.next();
+        if (candidate.getStatistics().getCount() > 0
             && candidate.getEndTime() >= startTime
-            && candidate.getStartTime() <= endTime) {
-          metadata = (ChunkMetadata) candidate;
+            && candidate.getStartTime() <= endTime
+            && !covered(candidate.getStartTime(), candidate.getEndTime(), modsInfo)) {
+          metadata = candidate;
           return true;
         }
       }

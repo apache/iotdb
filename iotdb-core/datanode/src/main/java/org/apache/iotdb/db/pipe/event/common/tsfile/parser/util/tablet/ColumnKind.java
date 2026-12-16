@@ -22,8 +22,8 @@ package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 
 import org.apache.tsfile.encoding.decoder.Decoder;
+import org.apache.tsfile.encoding.decoder.PlainDecoder;
 import org.apache.tsfile.enums.TSDataType;
-import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.common.type.service.TypeService;
 import org.apache.tsfile.utils.Binary;
@@ -32,6 +32,7 @@ import org.apache.tsfile.utils.DateUtils;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
+import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.time.LocalDate;
@@ -43,7 +44,7 @@ import java.util.Objects;
  * dispatch or boxing.
  */
 enum ColumnKind {
-  LONG {
+  LONG(Long.BYTES) {
     @Override
     void decode(
         final ValuePageState state, final Object values, final int offset, final int count) {
@@ -51,8 +52,7 @@ enum ColumnKind {
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
       if (canBulkDecode(decoder, buffer, count, Long.BYTES)) {
-        buffer.asLongBuffer().get(target, offset, count);
-        buffer.position(buffer.position() + count * Long.BYTES);
+        readLongs(buffer, target, offset, count);
         state.position += count;
         return;
       }
@@ -96,7 +96,7 @@ enum ColumnKind {
     }
 
     @Override
-    void skipValues(final Decoder decoder, final ByteBuffer buffer, final int count) {
+    void skipEncoded(final Decoder decoder, final ByteBuffer buffer, final int count) {
       for (int row = 0; row < count; ++row) {
         decoder.readLong(buffer);
       }
@@ -109,12 +109,7 @@ enum ColumnKind {
       final int[] target = (int[]) values;
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
-      if (canBulkDecode(decoder, buffer, count, Integer.BYTES)) {
-        buffer.asIntBuffer().get(target, offset, count);
-        buffer.position(buffer.position() + count * Integer.BYTES);
-        state.position += count;
-        return;
-      }
+      // PLAIN INT32 and DATE are signed varints, even when enough bytes remain for an int view.
       for (int row = 0; row < count; ++row) {
         target[offset + row] = decoder.readInt(buffer);
       }
@@ -155,13 +150,13 @@ enum ColumnKind {
     }
 
     @Override
-    void skipValues(final Decoder decoder, final ByteBuffer buffer, final int count) {
+    void skipEncoded(final Decoder decoder, final ByteBuffer buffer, final int count) {
       for (int row = 0; row < count; ++row) {
         decoder.readInt(buffer);
       }
     }
   },
-  FLOAT {
+  FLOAT(Float.BYTES) {
     @Override
     void decode(
         final ValuePageState state, final Object values, final int offset, final int count) {
@@ -169,8 +164,7 @@ enum ColumnKind {
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
       if (canBulkDecode(decoder, buffer, count, Float.BYTES)) {
-        buffer.asFloatBuffer().get(target, offset, count);
-        buffer.position(buffer.position() + count * Float.BYTES);
+        readFloats(buffer, target, offset, count);
         state.position += count;
         return;
       }
@@ -214,13 +208,13 @@ enum ColumnKind {
     }
 
     @Override
-    void skipValues(final Decoder decoder, final ByteBuffer buffer, final int count) {
+    void skipEncoded(final Decoder decoder, final ByteBuffer buffer, final int count) {
       for (int row = 0; row < count; ++row) {
         decoder.readFloat(buffer);
       }
     }
   },
-  DOUBLE {
+  DOUBLE(Double.BYTES) {
     @Override
     void decode(
         final ValuePageState state, final Object values, final int offset, final int count) {
@@ -228,8 +222,7 @@ enum ColumnKind {
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
       if (canBulkDecode(decoder, buffer, count, Double.BYTES)) {
-        buffer.asDoubleBuffer().get(target, offset, count);
-        buffer.position(buffer.position() + count * Double.BYTES);
+        readDoubles(buffer, target, offset, count);
         state.position += count;
         return;
       }
@@ -273,13 +266,13 @@ enum ColumnKind {
     }
 
     @Override
-    void skipValues(final Decoder decoder, final ByteBuffer buffer, final int count) {
+    void skipEncoded(final Decoder decoder, final ByteBuffer buffer, final int count) {
       for (int row = 0; row < count; ++row) {
         decoder.readDouble(buffer);
       }
     }
   },
-  BOOLEAN {
+  BOOLEAN(1) {
     @Override
     void decode(
         final ValuePageState state, final Object values, final int offset, final int count) {
@@ -326,7 +319,7 @@ enum ColumnKind {
     }
 
     @Override
-    void skipValues(final Decoder decoder, final ByteBuffer buffer, final int count) {
+    void skipEncoded(final Decoder decoder, final ByteBuffer buffer, final int count) {
       for (int row = 0; row < count; ++row) {
         decoder.readBoolean(buffer);
       }
@@ -380,7 +373,17 @@ enum ColumnKind {
     }
 
     @Override
-    void skipValues(final Decoder decoder, final ByteBuffer buffer, final int count) {
+    void skipEncoded(final Decoder decoder, final ByteBuffer buffer, final int count) {
+      if (decoder.getClass() == PlainDecoder.class) {
+        for (int row = 0; row < count; ++row) {
+          final int length = decoder.readInt(buffer);
+          if (length < 0 || length > buffer.remaining()) {
+            throw new BufferUnderflowException();
+          }
+          buffer.position(buffer.position() + length);
+        }
+        return;
+      }
       for (int row = 0; row < count; ++row) {
         decoder.readBinary(buffer);
       }
@@ -439,7 +442,7 @@ enum ColumnKind {
     }
 
     @Override
-    void skipValues(final Decoder decoder, final ByteBuffer buffer, final int count) {
+    void skipEncoded(final Decoder decoder, final ByteBuffer buffer, final int count) {
       for (int row = 0; row < count; ++row) {
         decoder.readInt(buffer);
       }
@@ -450,6 +453,16 @@ enum ColumnKind {
       return true;
     }
   };
+
+  private final int plainWidth;
+
+  ColumnKind() {
+    this(0);
+  }
+
+  ColumnKind(final int plainWidth) {
+    this.plainWidth = plainWidth;
+  }
 
   abstract void decode(ValuePageState state, Object values, int offset, int count);
 
@@ -473,25 +486,35 @@ enum ColumnKind {
     final byte[] marks = nullMarks.getByteArray();
     // Normalize 32 logical rows at once even when a Tablet split shifted the source bitmap.
     while (end - dest >= Integer.SIZE) {
-      int start = state.position;
-      int index = start >>> 3;
-      int shift = start & 7;
-      int word = (int) BITMAP_WORD.get(state.nullBitmap, index);
-      if (shift != 0) {
-        word = (word << shift) | ((state.nullBitmap[index + 4] & 255) >>> (8 - shift));
+      final int start = state.position;
+      final int word = bitmapWord(state.nullBitmap, start);
+      if (word == -1 || word == 0) {
+        int run = Integer.SIZE;
+        while (end - dest - run >= Integer.SIZE
+            && bitmapWord(state.nullBitmap, start + run) == word) {
+          run += Integer.SIZE;
+        }
+        if (word == -1) {
+          decode(state, values, dest, run);
+        } else {
+          Arrays.fill(marks, dest >>> 3, (dest + run) >>> 3, (byte) 0xFF);
+          if (this == BINARY) {
+            Arrays.fill((Binary[]) values, dest, dest + run, Binary.EMPTY_VALUE);
+          }
+          state.position += run;
+        }
+        dest += run;
+        continue;
       }
-      if (word == -1) {
-        decode(state, values, dest, Integer.SIZE);
-      } else {
-        int present = Integer.reverse(word);
-        int out = dest >>> 3;
-        int old = (int) TARGET_WORD.get(marks, out);
-        TARGET_WORD.set(marks, out, old | ~present);
-        if (this == BINARY)
-          Arrays.fill((Binary[]) values, dest, dest + Integer.SIZE, Binary.EMPTY_VALUE);
-        if (present != 0) decodeMixed(state, values, dest, present);
-        state.position = start + Integer.SIZE;
+      final int present = Integer.reverse(word);
+      final int out = dest >>> 3;
+      final int old = (int) TARGET_WORD.get(marks, out);
+      TARGET_WORD.set(marks, out, old | ~present);
+      if (this == BINARY) {
+        fillMissing((Binary[]) values, dest, ~present);
       }
+      decodeMixed(state, values, dest, present);
+      state.position += Integer.SIZE;
       dest += Integer.SIZE;
     }
     while (end - dest >= 8) {
@@ -509,7 +532,7 @@ enum ColumnKind {
         final int present = Integer.reverse(bits) >>> 24;
         marks[dest >>> 3] |= (byte) ~present;
         if (this == BINARY) {
-          Arrays.fill((Binary[]) values, dest, dest + 8, Binary.EMPTY_VALUE);
+          fillMissing((Binary[]) values, dest, ~present & 0xFF);
         }
         if (present != 0) {
           decodeMixed(state, values, dest, present);
@@ -524,6 +547,71 @@ enum ColumnKind {
     }
   }
 
+  private static int bitmapWord(final byte[] bitmap, final int start) {
+    final int index = start >>> 3;
+    final int shift = start & 7;
+    final int word = (int) BITMAP_WORD.get(bitmap, index);
+    return shift == 0 ? word : (word << shift) | ((bitmap[index + 4] & 255) >>> (8 - shift));
+  }
+
+  private static void fillMissing(final Binary[] values, final int dest, final int missing) {
+    for (int mask = missing; mask != 0; mask &= mask - 1) {
+      values[dest + Integer.numberOfTrailingZeros(mask)] = Binary.EMPTY_VALUE;
+    }
+  }
+
+  private static final VarHandle PLAIN_LONG =
+      MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
+  private static final VarHandle PLAIN_FLOAT =
+      MethodHandles.byteArrayViewVarHandle(float[].class, ByteOrder.BIG_ENDIAN);
+  private static final VarHandle PLAIN_DOUBLE =
+      MethodHandles.byteArrayViewVarHandle(double[].class, ByteOrder.BIG_ENDIAN);
+
+  static void readLongs(
+      final ByteBuffer buffer, final long[] target, final int offset, final int count) {
+    final int position = buffer.position();
+    if (buffer.hasArray() && buffer.order() == ByteOrder.BIG_ENDIAN) {
+      final byte[] bytes = buffer.array();
+      final int base = buffer.arrayOffset() + position;
+      for (int i = 0; i < count; ++i) {
+        target[offset + i] = (long) PLAIN_LONG.get(bytes, base + i * Long.BYTES);
+      }
+    } else {
+      buffer.asLongBuffer().get(target, offset, count);
+    }
+    buffer.position(position + count * Long.BYTES);
+  }
+
+  private static void readFloats(
+      final ByteBuffer buffer, final float[] target, final int offset, final int count) {
+    final int position = buffer.position();
+    if (buffer.hasArray() && buffer.order() == ByteOrder.BIG_ENDIAN) {
+      final byte[] bytes = buffer.array();
+      final int base = buffer.arrayOffset() + position;
+      for (int i = 0; i < count; ++i) {
+        target[offset + i] = (float) PLAIN_FLOAT.get(bytes, base + i * Float.BYTES);
+      }
+    } else {
+      buffer.asFloatBuffer().get(target, offset, count);
+    }
+    buffer.position(position + count * Float.BYTES);
+  }
+
+  private static void readDoubles(
+      final ByteBuffer buffer, final double[] target, final int offset, final int count) {
+    final int position = buffer.position();
+    if (buffer.hasArray() && buffer.order() == ByteOrder.BIG_ENDIAN) {
+      final byte[] bytes = buffer.array();
+      final int base = buffer.arrayOffset() + position;
+      for (int i = 0; i < count; ++i) {
+        target[offset + i] = (double) PLAIN_DOUBLE.get(bytes, base + i * Double.BYTES);
+      }
+    } else {
+      buffer.asDoubleBuffer().get(target, offset, count);
+    }
+    buffer.position(position + count * Double.BYTES);
+  }
+
   private static final VarHandle BITMAP_WORD =
       MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
   private static final VarHandle TARGET_WORD =
@@ -535,7 +623,21 @@ enum ColumnKind {
   abstract void decodePartial(
       ValuePageState state, Object values, int offset, int count, BitMap nullMarks);
 
-  abstract void skipValues(Decoder decoder, ByteBuffer buffer, int count);
+  abstract void skipEncoded(Decoder decoder, ByteBuffer buffer, int count);
+
+  final void skipValues(final Decoder decoder, final ByteBuffer buffer, final int count) {
+    if (count <= 0) {
+      return;
+    }
+    if (plainWidth > 0 && decoder.getClass() == PlainDecoder.class) {
+      if (count > buffer.remaining() / plainWidth) {
+        throw new BufferUnderflowException();
+      }
+      buffer.position(buffer.position() + count * plainWidth);
+    } else {
+      skipEncoded(decoder, buffer, count);
+    }
+  }
 
   /** Whether decoding a deleted cell allocates heap objects worth avoiding via skip-and-null. */
   boolean allocatesPerCell() {
@@ -548,16 +650,14 @@ enum ColumnKind {
       return;
     }
     final int present = state.countPresent(state.position, state.position + count);
+    skipValues(state.decoder, state.buffer, present);
     state.position += count;
-    if (present > 0) {
-      skipValues(state.decoder, state.buffer, present);
-    }
   }
 
   private static boolean canBulkDecode(
       final Decoder decoder, final ByteBuffer buffer, final int count, final int elementBytes) {
     return count >= 8
-        && decoder.getType() == TSEncoding.PLAIN
+        && decoder.getClass() == PlainDecoder.class
         && buffer.remaining() >= (long) count * elementBytes;
   }
 

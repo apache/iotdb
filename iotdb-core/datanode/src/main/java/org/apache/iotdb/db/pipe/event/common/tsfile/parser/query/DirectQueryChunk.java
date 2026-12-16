@@ -30,6 +30,7 @@ import org.apache.tsfile.read.common.Chunk;
 import java.io.IOException;
 import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 
 /** Keeps the authenticated header across reservation retries without retaining a chunk body. */
 record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
@@ -40,60 +41,97 @@ record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
 
   private static final int MAX_HEADER_PROBES = 64;
   private static final int PROBE_BYTES = 128;
+  private static final int MAX_PROBE_BYTES = 4096;
+  private static final int MIN_CHUNK_BYTES = 512 * 1024;
   private static final int MIN_PAGE_BYTES = 128 * 1024;
   private static final double MAX_PROBE_SELECTIVITY = 0.65;
 
   // Sorted page times make the overlap a contiguous range. Value chunks use the time
   // chunk's page ordinals (including empty pages), never their own sparse statistics.
-  record Window(int first, int last, int count, int from, int length) {}
+  record Window(int first, int last, int count, int from, int length) {
+    static final Window EMPTY = new Window(-1, -1, 0, 0, 0);
+    static final Window FULL = new Window(-1, -1, 0, 0, -1);
 
-  Window window(TsFileSequenceReader reader, long start, long end, Window time) throws IOException {
-    int size = header.getDataSize();
-    if (size <= 0
-        || (time != null && size / time.count < MIN_PAGE_BYTES)
-        || header.getDataType().isBinary()
+    boolean isEmpty() {
+      return length == 0;
+    }
+  }
+
+  int bodySize(final Window window) {
+    return window == null || window == Window.FULL ? header.getDataSize() : window.length;
+  }
+
+  Window window(
+      final TsFileSequenceReader reader, final long start, final long end, final Window time)
+      throws IOException {
+    final int size = header.getDataSize();
+    if (size <= 0) {
+      return Window.EMPTY;
+    }
+    if (time == Window.FULL || time == Window.EMPTY) {
+      return time;
+    }
+    if (time == null
+        && (start > end || end < metadata.getStartTime() || start > metadata.getEndTime())) {
+      return Window.EMPTY;
+    }
+    if (size < MIN_CHUNK_BYTES
+        || (time != null && (time.count <= 0 || size / time.count < MIN_PAGE_BYTES))
         || (header.getChunkType() & 0x3f) != MetaMarker.CHUNK_HEADER
         || (time == null && start <= metadata.getStartTime() && end >= metadata.getEndTime())) {
-      return null;
+      return Window.FULL;
     }
     final EncryptParameter encryptParam = reader.getEncryptParam();
     if (encryptParam != null && (encryptParam.isTdePageAead() || encryptParam.getKey() != null)) {
       // A page window starts at a non-zero page ordinal, while the direct readers start their
       // crypto page index at 0. Keep the whole chunk for encrypted files so page authentication
       // still uses the original page index.
-      return null;
+      return Window.FULL;
     }
     if (time == null && !isSelectiveEnough(metadata, start, end)) {
-      return null;
+      return Window.FULL;
     }
-    long base = metadata.getOffsetOfChunkHeader() + header.getSerializedSize();
-    int first = -1, last = -1, from = 0, to = 0, ordinal = 0;
-    boolean valueRangeComplete = time == null;
+    final long base = metadata.getOffsetOfChunkHeader() + header.getSerializedSize();
+    int first = -1;
+    int last = -1;
+    int from = 0;
+    int to = 0;
+    int ordinal = 0;
+
     for (int pos = 0; pos < size; ordinal++) {
-      if (time != null && ordinal > time.last) {
-        valueRangeComplete = true;
-        break;
-      }
       // Bounded probe; fall back for longer variable-size statistics or tiny pages.
       if (ordinal >= (time == null ? MAX_HEADER_PROBES : time.count)
           || (ordinal == 1
               && time == null
               && (header.getChunkType() & 0x80) == 0
               && pos < MIN_PAGE_BYTES)) {
-        return null;
+        return Window.FULL;
       }
-      ByteBuffer probe = reader.readChunk(base + pos, Math.min(PROBE_BYTES, size - pos));
-      int initial = probe.position();
+      int length = Math.min(PROBE_BYTES, size - pos);
       PageHeader page;
-      try {
-        page = PageHeader.deserializeFrom(probe, header.getDataType());
-      } catch (BufferUnderflowException | IndexOutOfBoundsException e) {
-        return null;
+      int headerBytes;
+      while (true) {
+        final ByteBuffer probe = reader.readChunk(base + pos, length);
+        final int initial = probe.position();
+        try {
+          page = PageHeader.deserializeFrom(probe, header.getDataType());
+          headerBytes = probe.position() - initial;
+          break;
+        } catch (BufferUnderflowException | IndexOutOfBoundsException e) {
+          if (!header.getDataType().isBinary() || length >= Math.min(MAX_PROBE_BYTES, size - pos)) {
+            return Window.FULL;
+          }
+          length = Math.min(length * 2, size - pos);
+        }
       }
-      long next = (long) pos + probe.position() - initial + page.getCompressedSize();
-      if (next <= pos || next > size || page.getCompressedSize() < 0) return null;
-      if (time == null && (page.getStatistics() == null || page.getStartTime() > page.getEndTime()))
-        return null;
+      final long next = (long) pos + headerBytes + page.getCompressedSize();
+      if (next <= pos || next > size || page.getCompressedSize() < 0) {
+        return Window.FULL;
+      }
+      if (time == null
+          && (page.getStatistics() == null || page.getStartTime() > page.getEndTime())) {
+        return Window.FULL;
+      }
       if (time == null && page.getStartTime() > end) {
         break;
       }
@@ -109,11 +147,19 @@ record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
       }
       pos = (int) next;
       if (time != null && ordinal == time.last) {
-        valueRangeComplete = true;
+        ++ordinal;
         break;
       }
     }
-    if (first < 0 || to - from == size || (time != null && !valueRangeComplete)) return null;
+    if (time != null && last != time.last) {
+      return Window.FULL;
+    }
+    if (first < 0) {
+      return Window.EMPTY;
+    }
+    if (to - from == size) {
+      return Window.FULL;
+    }
     return new Window(first, last, ordinal, from, to - from);
   }
 
@@ -134,42 +180,47 @@ record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
   }
 
   static Window[] windows(
-      TsFileSequenceReader reader, DirectQueryChunk[] chunks, long start, long end)
+      final TsFileSequenceReader reader,
+      final DirectQueryChunk[] chunks,
+      final long start,
+      final long end)
       throws IOException {
-    if (chunks[0].header.getDataSize() <= 0
-        || (start <= chunks[0].metadata.getStartTime() && end >= chunks[0].metadata.getEndTime())) {
+    // A gap in the time pages excludes all values, even binary or tiny columns that cannot
+    // themselves be clipped. Otherwise either every column uses the same ordinals or none do.
+    final Window[] result = new Window[chunks.length];
+    result[0] = chunks[0].window(reader, start, end, null);
+    if (result[0].isEmpty()) {
+      Arrays.fill(result, Window.EMPTY);
+      return result;
+    }
+    if (result[0] == Window.FULL) {
       return null;
     }
-    // Reject ineligible groups before probing even the shared time column.
-    int columns = 0;
-    for (DirectQueryChunk chunk : chunks) {
-      if (chunk != null && chunk.header.getDataSize() > 0) {
-        if (chunk.header.getDataType().isBinary()
-            || (chunk.header.getChunkType() & 0x3f) != MetaMarker.CHUNK_HEADER
-            || ++columns > MAX_HEADER_PROBES) {
-          return null;
-        }
-      }
-    }
-    Window[] result = new Window[chunks.length];
-    for (int i = 0; i < chunks.length; i++) {
+    int probes = result[0].count;
+    for (int i = 1; i < chunks.length; i++) {
       if (chunks[i] == null || chunks[i].header.getDataSize() == 0) {
+        result[i] = Window.EMPTY;
         continue;
       }
+      probes += result[0].count;
+      if (probes > MAX_HEADER_PROBES) {
+        return null;
+      }
       result[i] = chunks[i].window(reader, start, end, result[0]);
-      if (result[i] == null || (i == 0 && result[0].count > MAX_HEADER_PROBES / columns)) {
+      if (result[i] == Window.FULL) {
         return null;
       }
     }
     return result;
   }
 
-  Chunk readBody(final TsFileSequenceReader reader, Window window) throws IOException {
-    long offset = metadata.getOffsetOfChunkHeader() + header.getSerializedSize();
-    ByteBuffer body =
-        window == null
-            ? reader.readChunk(offset, header.getDataSize())
-            : reader.readChunk(offset + window.from, window.length);
+  Chunk readBody(final TsFileSequenceReader reader, final Window window) throws IOException {
+    final int length = bodySize(window);
+    final long offset = metadata.getOffsetOfChunkHeader() + header.getSerializedSize();
+    final ByteBuffer body =
+        length == 0
+            ? ByteBuffer.allocate(0)
+            : reader.readChunk(offset + (window == null ? 0 : window.from), length);
     return new Chunk(
         header,
         body,

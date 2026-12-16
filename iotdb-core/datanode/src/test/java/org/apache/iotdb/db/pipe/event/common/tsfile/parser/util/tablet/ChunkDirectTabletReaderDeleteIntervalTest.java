@@ -68,6 +68,30 @@ public class ChunkDirectTabletReaderDeleteIntervalTest {
   private static final TimeRange DELETED_CELLS = new TimeRange(60, 69);
 
   @Test
+  public void testBitmapDropsMatchMsbFirstOracleForEveryClippedByte() {
+    final RowRuns drops = new RowRuns();
+    for (int present = 0; present <= 0xFF; ++present) {
+      for (int from = 8; from < 16; ++from) {
+        for (int to = from + 1; to <= 16; ++to) {
+          drops.clear();
+          ChunkDirectTabletReader.appendBitmapDrops(drops, present, 8, from, to);
+          for (int row = 8; row < 16; ++row) {
+            Assert.assertEquals(
+                row >= from && row < to && (present & (0x80 >>> (row - 8))) == 0,
+                drops.contains(row));
+          }
+        }
+      }
+    }
+    drops.clear();
+    ChunkDirectTabletReader.appendBitmapDrops(drops, 0xFC, 0, 3, 13);
+    ChunkDirectTabletReader.appendBitmapDrops(drops, 0x1F, 8, 3, 13);
+    Assert.assertEquals(1, drops.size());
+    Assert.assertEquals(6, drops.start(0));
+    Assert.assertEquals(11, drops.end(0));
+  }
+
+  @Test
   public void testChunkDeleteIntervalsDropRowsAndNullCells() throws Exception {
     final File file =
         new File(

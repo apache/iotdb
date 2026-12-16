@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.query;
 
+import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.PrefixTreePattern;
@@ -49,6 +50,7 @@ import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.Assert;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.io.File;
 import java.io.IOException;
@@ -797,36 +799,247 @@ public class DirectAlignedQueryTabletIteratorTest {
 
   @Test
   public void testClippedPageWindowAndWholeChunkFallback() throws Exception {
-    for (boolean aligned : new boolean[] {true, false}) {
-      File file = Files.createTempDirectory("page-window").resolve("data.tsfile").toFile();
-      try (TsFileWriter writer = new TsFileWriter(file)) {
-        if (aligned) writer.registerAlignedTimeseries(new PartialPath("root.sg.d0"), SCHEMAS);
-        else writer.registerTimeseries(new PartialPath("root.sg.d0"), SCHEMAS);
-        Tablet input = new Tablet("root.sg.d0", SCHEMAS, 40000);
-        for (int row = 0; row < 40000; row++) {
-          input.addTimestamp(row, row);
+    final TSFileConfig config = TSFileDescriptor.getInstance().getConfig();
+    final int previous = config.getMaxNumberOfPointsInPage();
+    try {
+      config.setMaxNumberOfPointsInPage(1024);
+      for (int width : new int[] {256, 5000}) {
+        final File file = Files.createTempDirectory("page-window").resolve("data.tsfile").toFile();
+        final List<IMeasurementSchema> fields =
+            List.of(
+                new MeasurementSchema(
+                    "s0", TSDataType.TEXT, TSEncoding.PLAIN, CompressionType.UNCOMPRESSED));
+        try (final TsFileWriter writer = new TsFileWriter(file)) {
+          writer.registerTimeseries(new PartialPath("root.sg.d0"), fields);
+          final Tablet input = new Tablet("root.sg.d0", fields, 3072);
+          final String text = "x".repeat(width);
+          for (int row = 0; row < 3072; ++row) {
+            input.addTimestamp(row, row);
+            input.addValue(row, 0, text);
+          }
+          writer.writeTree(input);
+        }
+        try (final TsFileSequenceReader reader = spy(new TsFileSequenceReader(file.getPath()))) {
+          final var meta =
+              reader.readTimeseriesMetadataForMeasurements(DEVICE, List.of("s0"), true).get("s0");
+          final DirectQueryChunk chunk =
+              new DirectQueryChunk(reader, (ChunkMetadata) meta.getChunkMetadataList().get(0));
+          Assert.assertSame(
+              DirectQueryChunk.Window.FULL,
+              chunk.window(reader, Long.MIN_VALUE, Long.MAX_VALUE, null));
+          final var window = chunk.window(reader, 1200, 1200, null);
+          if (width == 256) {
+            Assert.assertTrue(
+                window.length() > 0 && window.length() < chunk.header().getDataSize());
+          } else {
+            Assert.assertSame(DirectQueryChunk.Window.FULL, window);
+          }
+        }
+      }
+    } finally {
+      config.setMaxNumberOfPointsInPage(previous);
+    }
+  }
+
+  @Test
+  public void testTinyBudgetResumesAlignedColumnSubsets() throws Exception {
+    final File file = Files.createTempDirectory("query-subsets").resolve("data.tsfile").toFile();
+    writeAlignedFile(file);
+    final var config = CommonDescriptor.getInstance().getConfig();
+    final long previous = config.getPipeMaxReaderChunkSize();
+    try {
+      config.setPipeMaxReaderChunkSize(1);
+      try (final TsFileSequenceReader reader = spy(new TsFileSequenceReader(file.getPath()));
+          final DirectAlignedQueryTabletIterator iterator =
+              new DirectAlignedQueryTabletIterator(
+                  reader,
+                  Map.of(
+                      DEVICE + ".s0",
+                      TSDataType.INT64,
+                      DEVICE + ".s1",
+                      TSDataType.DOUBLE,
+                      DEVICE + ".s00",
+                      TSDataType.INT64),
+                  DEVICE,
+                  List.of("s1", "s00", "s0"),
+                  10,
+                  50,
+                  trackingBlock(),
+                  trackingBlock(true),
+                  trackingBlock(true),
+                  trackingBlock(),
+                  null,
+                  new TabletStringInternPool())) {
+        assertMemoryPressure(iterator);
+        assertMemoryPressure(iterator);
+        final long[] next = {10, 10};
+        while (iterator.hasNext()) {
+          final Tablet tablet = iterator.next();
+          Assert.assertEquals(1, tablet.getSchemas().size());
+          final int field = tablet.getSchemas().get(0).getMeasurementName().equals("s0") ? 0 : 1;
+          for (int row = 0; row < tablet.getRowSize(); ++row) {
+            final long time = next[field]++;
+            Assert.assertEquals(time, tablet.getTimestamp(row));
+            Assert.assertEquals(
+                field == 0 ? time : time * 0.5D,
+                ((Number) tablet.getValue(row, 0)).doubleValue(),
+                0D);
+          }
+        }
+        Assert.assertArrayEquals(new long[] {51, 51}, next);
+        verify(reader, times(3)).readChunk(anyLong(), anyInt());
+      }
+    } finally {
+      config.setPipeMaxReaderChunkSize(previous);
+    }
+  }
+
+  @Test
+  public void testWideReverseProjectionUsesPhysicalOrderAcrossPageLimitedSubsets()
+      throws Exception {
+    final int columns = 64;
+    final int rows = 128;
+    final File file = Files.createTempDirectory("query-wide").resolve("data.tsfile").toFile();
+    final List<IMeasurementSchema> fields = new ArrayList<>();
+    final List<String> projection = new ArrayList<>();
+    final Map<String, TSDataType> types = new LinkedHashMap<>();
+    for (int field = columns - 1; field >= 0; --field) {
+      final String name = "s" + (100 + field);
+      fields.add(
+          new MeasurementSchema(name, TSDataType.INT64, TSEncoding.PLAIN, CompressionType.LZ4));
+      projection.add(name);
+      types.put(DEVICE + "." + name, TSDataType.INT64);
+    }
+    try (final TsFileWriter writer = new TsFileWriter(file)) {
+      writer.registerAlignedTimeseries(new PartialPath(DEVICE.toString()), fields);
+      final Tablet input = new Tablet(DEVICE.toString(), fields, rows);
+      for (int row = 0; row < rows; ++row) {
+        input.addTimestamp(row, row);
+        for (int col = 0; col < columns; ++col) {
+          input.addValue(row, col, (columns - 1L - col) * rows + row % 4);
+        }
+      }
+      writer.writeAligned(input);
+    }
+    final var config = CommonDescriptor.getInstance().getConfig();
+    final long previous = config.getPipeMaxReaderChunkSize();
+    final int budget = 4096;
+    final var chunk = trackingBlock(true);
+    final var page = trackingBlock(true);
+    final var tabletBlock = trackingBlock(true);
+    final int[] nextRow = new int[columns];
+    try {
+      config.setPipeMaxReaderChunkSize(budget);
+      try (final TsFileSequenceReader reader = spy(new TsFileSequenceReader(file.getPath()));
+          final DirectAlignedQueryTabletIterator iterator =
+              new DirectAlignedQueryTabletIterator(
+                  reader,
+                  types,
+                  DEVICE,
+                  projection,
+                  Long.MIN_VALUE,
+                  Long.MAX_VALUE,
+                  trackingBlock(),
+                  chunk,
+                  page,
+                  tabletBlock,
+                  null,
+                  new TabletStringInternPool())) {
+        assertMemoryPressure(iterator);
+        assertMemoryPressure(iterator);
+        Assert.assertThrows(LoadRuntimeOutOfMemoryException.class, iterator::next);
+        int batches = 0;
+        while (iterator.hasNext()) {
+          final Tablet result = iterator.next();
+          ++batches;
+          Assert.assertTrue(chunk.getMemoryUsageInBytes() <= budget);
+          Assert.assertTrue(result.getSchemas().size() < columns);
+          int previousField = -1;
+          for (int col = 0; col < result.getSchemas().size(); ++col) {
+            final String name = result.getSchemas().get(col).getMeasurementName();
+            final int field = Integer.parseInt(name.substring(1)) - 100;
+            Assert.assertTrue(field > previousField);
+            previousField = field;
+            for (int row = 0; row < result.getRowSize(); ++row) {
+              final int time = nextRow[field]++;
+              Assert.assertEquals(time, result.getTimestamp(row));
+              Assert.assertEquals((long) field * rows + time % 4, result.getValue(row, col));
+            }
+          }
+        }
+        Assert.assertTrue(batches > 1);
+        for (final int next : nextRow) {
+          Assert.assertEquals(rows, next);
+        }
+        final ArgumentCaptor<Long> headers = ArgumentCaptor.forClass(Long.class);
+        final ArgumentCaptor<Long> bodies = ArgumentCaptor.forClass(Long.class);
+        verify(reader, times(columns + 1)).readChunkHeader(headers.capture());
+        verify(reader, times(columns + 1)).readChunk(bodies.capture(), anyInt());
+        for (int i = 1; i <= columns; ++i) {
+          Assert.assertTrue(headers.getAllValues().get(i - 1) < headers.getAllValues().get(i));
+          Assert.assertTrue(bodies.getAllValues().get(i - 1) < bodies.getAllValues().get(i));
+        }
+      }
+      Assert.assertEquals(0, chunk.getMemoryUsageInBytes());
+      Assert.assertEquals(0, page.getMemoryUsageInBytes());
+    } finally {
+      config.setPipeMaxReaderChunkSize(previous);
+    }
+  }
+
+  @Test
+  public void testTimePageGapSkipsAlignedBodies() throws Exception {
+    final File file = Files.createTempDirectory("query-gap").resolve("data.tsfile").toFile();
+    final TSFileConfig config = TSFileDescriptor.getInstance().getConfig();
+    final int previous = config.getMaxNumberOfPointsInPage();
+    final int previousSize = config.getPageSizeInByte();
+    final String previousEncoder = config.getTimeEncoder();
+    final CompressionType previousCompressor = config.getCompressor();
+    try {
+      config.setMaxNumberOfPointsInPage(20000);
+      config.setPageSizeInByte(1024 * 1024);
+      config.setTimeEncoder(TSEncoding.PLAIN.name());
+      config.setCompressor(CompressionType.UNCOMPRESSED.name());
+      try (final TsFileWriter writer = new TsFileWriter(file)) {
+        writer.registerAlignedTimeseries(new PartialPath("root.sg.d0"), SCHEMAS);
+        final Tablet input = new Tablet("root.sg.d0", SCHEMAS, 120000);
+        for (int row = 0; row < 120000; ++row) {
+          input.addTimestamp(row, row * 2L);
           input.addValue(row, 0, (long) row);
-          input.addValue(row, 1, row * 0.5D);
-          input.addValue(row, 2, "x");
+          input.addValue(row, 1, (double) row);
+          input.addValue(row, 2, "v");
         }
-        if (aligned) writer.writeAligned(input);
-        else writer.writeTree(input);
+        writer.writeAligned(input);
       }
-      try (TsFileSequenceReader reader = new TsFileSequenceReader(file.getPath())) {
-        var meta =
-            reader
-                .readTimeseriesMetadataForMeasurements(
-                    DEVICE, Collections.singletonList(aligned ? "" : "s0"), true)
-                .get(aligned ? "" : "s0");
-        DirectQueryChunk chunk =
-            new DirectQueryChunk(reader, (ChunkMetadata) meta.getChunkMetadataList().get(0));
-        Assert.assertNull(chunk.window(reader, Long.MIN_VALUE, Long.MAX_VALUE, null));
-        if (aligned) {
-          var window = chunk.window(reader, 12000, 12000, null);
-          Assert.assertNotNull(window);
-          Assert.assertTrue(window.length() < chunk.header().getDataSize());
-        }
-      }
+    } finally {
+      config.setMaxNumberOfPointsInPage(previous);
+      config.setPageSizeInByte(previousSize);
+      config.setTimeEncoder(previousEncoder);
+      config.setCompressor(previousCompressor.name());
+    }
+    final TsFileInsertionEventParserMemoryBlock chunk = trackingBlock(true);
+    try (final TsFileSequenceReader reader = spy(new TsFileSequenceReader(file.getPath()));
+        final DirectAlignedQueryTabletIterator iterator =
+            new DirectAlignedQueryTabletIterator(
+                reader,
+                Map.of(DEVICE + ".s2", TSDataType.STRING),
+                DEVICE,
+                List.of("s2"),
+                39999L,
+                39999L,
+                trackingBlock(),
+                chunk,
+                trackingBlock(),
+                trackingBlock(),
+                null,
+                new TabletStringInternPool())) {
+      Assert.assertFalse(iterator.hasNext());
+      verify(chunk, never()).forceResize(anyLong());
+      verify(reader, times(2)).readChunkHeader(anyLong());
+      // The only reads are the two bounded time-page header probes straddling the gap.
+      final ArgumentCaptor<Integer> lengths = ArgumentCaptor.forClass(Integer.class);
+      verify(reader, times(2)).readChunk(anyLong(), lengths.capture());
+      Assert.assertEquals(List.of(128, 128), lengths.getAllValues());
     }
   }
 }

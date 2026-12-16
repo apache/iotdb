@@ -34,12 +34,41 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 
 /** Page header parsing, decompression, skipping and peak memory estimation helpers. */
-final class PageIo {
+public final class PageIo {
 
   private PageIo() {}
 
-  static boolean isSinglePageChunk(final ChunkHeader chunkHeader) {
+  public static boolean isSinglePageChunk(final ChunkHeader chunkHeader) {
     return (chunkHeader.getChunkType() & 0x3F) == MetaMarker.ONLY_ONE_PAGE_CHUNK_HEADER;
+  }
+
+  /** Only prune a chunk when its statistics rule out every page, without consuming its data. */
+  public static boolean hasPageInRange(
+      final Chunk chunk, final long startTime, final long endTime) {
+    if (startTime == Long.MIN_VALUE && endTime == Long.MAX_VALUE) {
+      return true;
+    }
+    try {
+      final ChunkHeader header = chunk.getHeader();
+      if (isSinglePageChunk(header)) {
+        // Single-page chunks omit statistics from their page header.
+        final Statistics<?> stats = chunk.getChunkStatistic();
+        return mayOverlap(stats, startTime, endTime);
+      }
+      final ByteBuffer buffer = chunk.getData().duplicate();
+      buffer.rewind();
+      while (buffer.hasRemaining()) {
+        final PageHeader page = readPageHeader(buffer, header, null);
+        if (page.getUncompressedSize() < 0 || isPageInRange(page, startTime, endTime)) {
+          return true;
+        }
+        skipBody(page, buffer);
+      }
+      return false;
+    } catch (final IOException | RuntimeException e) {
+      // Leave malformed pages for the normal reader to diagnose.
+      return true;
+    }
   }
 
   static PageHeader readPageHeader(
@@ -65,13 +94,15 @@ final class PageIo {
     if (pageHeader.getUncompressedSize() == 0) {
       return false;
     }
-    final Statistics<?> statistics = pageHeader.getStatistics();
-    if (statistics == null) {
-      return true;
-    }
-    return statistics.getCount() > 0
-        && statistics.getEndTime() >= startTime
-        && statistics.getStartTime() <= endTime;
+    return mayOverlap(pageHeader.getStatistics(), startTime, endTime);
+  }
+
+  private static boolean mayOverlap(
+      final Statistics<?> statistics, final long startTime, final long endTime) {
+    return statistics == null
+        || statistics.getCount() <= 0
+        || statistics.getStartTime() > statistics.getEndTime()
+        || (statistics.getEndTime() >= startTime && statistics.getStartTime() <= endTime);
   }
 
   static boolean isPageFullyInsideRange(
@@ -122,17 +153,17 @@ final class PageIo {
    * Estimates the peak RAM of a chunk without decompressing it. A time chunk is also held as a
    * decoded {@code long[]}.
    */
-  static long estimatePageBytes(final Chunk chunk, final boolean isTimeChunk) {
+  public static long estimatePageBytes(final Chunk chunk, final boolean isTimeChunk) {
     final ByteBuffer buffer = chunk.getData().duplicate();
     buffer.rewind();
     final long fallbackBytes = buffer.limit();
     if (!buffer.hasRemaining()) {
       return 0;
     }
+    long maxPageBytes = 0;
     try {
       final ChunkHeader header = chunk.getHeader();
       final boolean singlePageChunk = isSinglePageChunk(header);
-      long maxPageBytes = 0;
       while (buffer.hasRemaining()) {
         final PageHeader pageHeader = readPageHeader(buffer, header, chunk.getChunkStatistic());
         long pageBytes = pageHeader.getUncompressedSize();
@@ -140,15 +171,14 @@ final class PageIo {
           pageBytes = Math.max(pageBytes, (long) expectedRows(pageHeader) * Long.BYTES);
         }
         maxPageBytes = Math.max(maxPageBytes, pageBytes);
-        final int compressedSize = pageHeader.getCompressedSize();
-        if (singlePageChunk || compressedSize < 0 || compressedSize > buffer.remaining()) {
-          break;
+        skipBody(pageHeader, buffer);
+        if (pageHeader.getUncompressedSize() < 0 || (singlePageChunk && buffer.hasRemaining())) {
+          return Math.max(maxPageBytes, fallbackBytes);
         }
-        buffer.position(buffer.position() + compressedSize);
       }
       return maxPageBytes > 0 ? maxPageBytes : fallbackBytes;
-    } catch (final RuntimeException e) {
-      return fallbackBytes;
+    } catch (final IOException | RuntimeException e) {
+      return Math.max(maxPageBytes, fallbackBytes);
     }
   }
 }

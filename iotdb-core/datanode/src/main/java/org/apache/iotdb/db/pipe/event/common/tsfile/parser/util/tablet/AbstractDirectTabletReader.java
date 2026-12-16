@@ -106,43 +106,44 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
     hasPendingCounts = false;
   }
 
-  /** Decodes all the times of the page into the reusable time array. */
   private static final int MAX_INITIAL_TIME_ARRAY_CAPACITY = 65_536;
 
   protected final void decodeTimes(
       final ByteBuffer timePageData, final Decoder timeDecoder, final int expectedCount)
       throws IOException {
-    final int initialCapacity =
-        Math.min(Math.max(0, expectedCount), MAX_INITIAL_TIME_ARRAY_CAPACITY);
-    if (initialCapacity > times.length) {
-      times = new long[initialCapacity];
-    }
-    if (timeDecoder.getClass() == PlainDecoder.class
-        && expectedCount > 0
-        && expectedCount <= times.length
-        && timePageData.remaining() == (long) expectedCount * Long.BYTES) {
-      timePageData.asLongBuffer().get(times, 0, expectedCount);
-      timePageData.position(timePageData.limit());
-      pageRowCount = expectedCount;
+    if (!timePageData.hasRemaining()) {
+      pageRowCount = 0;
       return;
     }
+    // For PLAIN the payload gives the exact row count, even without page statistics.
+    if (timeDecoder.getClass() == PlainDecoder.class
+        && timePageData.remaining() % Long.BYTES == 0) {
+      pageRowCount = timePageData.remaining() / Long.BYTES;
+      if (times.length < pageRowCount) {
+        times = new long[pageRowCount];
+      }
+      ColumnKind.readLongs(timePageData, times, 0, pageRowCount);
+      return;
+    }
+    final int initialCapacity =
+        Math.min(Math.max(0, expectedCount), MAX_INITIAL_TIME_ARRAY_CAPACITY);
+    long[] localTimes = initialCapacity > times.length ? new long[initialCapacity] : times;
     int count = 0;
     while (timeDecoder.hasNext(timePageData)) {
-      if (count == times.length) {
+      if (count == localTimes.length) {
         final int nextLength =
-            times.length >= (Integer.MAX_VALUE >>> 1)
-                ? Integer.MAX_VALUE
-                : Math.max(1024, times.length << 1);
-        times = Arrays.copyOf(times, nextLength);
+            count >= (Integer.MAX_VALUE >>> 1) ? Integer.MAX_VALUE : Math.max(1024, count << 1);
+        localTimes = Arrays.copyOf(localTimes, nextLength);
       }
-      times[count++] = timeDecoder.readLong(timePageData);
+      localTimes[count++] = timeDecoder.readLong(timePageData);
     }
+    times = localTimes;
     pageRowCount = count;
   }
 
   /** Intersects the page with {@code [startTime, endTime]}; its times are sorted. */
   protected final boolean clipPageToRange() {
-    if (pageRowCount <= 0) {
+    if (pageRowCount <= 0 || times[pageRowCount - 1] < startTime || times[0] > endTime) {
       return false;
     }
     if (times[0] >= startTime && times[pageRowCount - 1] <= endTime) {

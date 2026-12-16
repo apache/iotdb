@@ -34,7 +34,6 @@ import org.apache.iotdb.db.exception.load.LoadRuntimeOutOfMemoryException;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.pipe.event.common.PipeInsertionEvent;
-import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils.TabletStringInternPool;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParser;
@@ -42,15 +41,14 @@ import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventP
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryManager;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileParseFailureException;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileParserType;
-import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.CountingTsFileInput;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.ChunkDirectTabletReader;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.PageIo;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.SeriesChunkDirectTabletReader;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.TabletPageReader;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
 import org.apache.iotdb.db.storageengine.load.TsFileStructureCorruptionUtils;
 import org.apache.iotdb.db.storageengine.load.converter.LoadTsFileDataTypeConverter;
-import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -59,14 +57,11 @@ import org.apache.tsfile.common.constant.TsFileConstant;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.MetaMarker;
 import org.apache.tsfile.file.header.ChunkHeader;
-import org.apache.tsfile.file.header.PageHeader;
 import org.apache.tsfile.file.metadata.AlignedChunkMetadata;
 import org.apache.tsfile.file.metadata.IChunkMetadata;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.statistics.Statistics;
-import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.common.Chunk;
-import org.apache.tsfile.read.reader.BufferedTsFileInput;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
@@ -76,7 +71,6 @@ import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -134,9 +128,6 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     }
   }
 
-  private final long startTime;
-  private final long endTime;
-  private final File tsFile;
   private final long scanStartOffset;
   private final long scanEndOffset;
   private final Map<IDeviceID, Set<String>> allowedMeasurements;
@@ -146,18 +137,13 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
   private TabletPageReader reader;
   private boolean pageMemoryReserved;
+  private final long chunkReservationBaseline;
   private Tablet pendingTabletAfterMemoryPressure;
   private boolean pendingTabletIsAligned;
   private TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForBatchData;
   private TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForChunk;
-  private TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForTsFileInput;
-
-  // Opened lazily only for mod-hit series so the forward scan buffer is never disturbed by
-  // chunk-metadata seeks to the file tail.
-  private TsFileSequenceReader metadataReader;
   private final Map<String, Map<Long, Statistics<?>>> deviceModStatsCache = new HashMap<>();
 
-  private final int fileInputBufferSize;
   private IDeviceID currentDevice;
   private String currentDeviceString;
   private boolean currentIsAligned;
@@ -165,9 +151,12 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private final TabletStringInternPool tabletStringInternPool = new TabletStringInternPool();
   private Exception deferredException;
   private final List<ModsOperationUtil.ModsInfo> modsInfos = new ArrayList<>();
+
   // Time chunks of the active aligned chunk group. They are kept until the group ends because
   // compaction may write the value chunks of a time chunk in later measurement batches.
-  private final List<Chunk> timeChunkList = new ArrayList<>();
+  private record CachedTimeChunk(Chunk chunk, long pageBytes) {}
+
+  private final List<CachedTimeChunk> timeChunkList = new ArrayList<>();
   private final Set<Integer> prunedTimeChunkIndexes = new HashSet<>();
   private long cachedTimeChunkBytes;
 
@@ -309,15 +298,10 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
     final ScanOptions scanOptions = parserContext.scanOptions();
     final ParserOptions parserOptions = parserContext.parserOptions();
-    this.tsFile = parserContext.tsFile();
     this.trackPointCounts = scanOptions.trackPointCounts();
-    this.startTime = scanOptions.startTime();
-    this.endTime = scanOptions.endTime();
     this.scanStartOffset = scanOptions.startOffset();
     this.scanEndOffset = scanOptions.endOffset();
     this.allowedMeasurements = scanOptions.allowedMeasurements();
-    this.fileInputBufferSize =
-        resolveFileInputBufferSize(PipeConfig.getInstance().getPipeParserInputBufferSize());
     try {
       this.allocatedMemoryBlockForBatchData =
           allocateTabletMemory(
@@ -326,16 +310,9 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
           allocateWithPreAllocationFallback(
               TsFileInsertionEventScanParser.class.getSimpleName() + "#chunk",
               tsFileParserPreAllocatedMemorySizeInBytes);
-      currentModifications =
-          parserOptions.isWithMod()
-              ? ModsOperationUtil.loadModificationsFromTsFile(parserContext.tsFile())
-              : PatternTreeMapFactory.getModsPatternTreeMap();
-      allocatedMemoryBlockForModifications =
-          allocateTabletMemory(
-              TsFileInsertionEventScanParser.class.getSimpleName() + "#modifications",
-              currentModifications.ramBytesUsed());
-
-      tsFileSequenceReader = createTsFileSequenceReader(parserContext.tsFile(), false);
+      chunkReservationBaseline = allocatedMemoryBlockForChunk.getMemoryUsageInBytes();
+      initializeModifications(parserOptions.isWithMod());
+      openDataReader(false);
       final long dataStart = tsFileSequenceReader.getDataStartOffset();
       final long fileSize = parserContext.tsFile().length();
       if (scanStartOffset >= 0 && scanStartOffset < dataStart
@@ -431,17 +408,6 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         new ScanOptions(pattern, startTime, endTime, false, -1L, Long.MAX_VALUE));
   }
 
-  private TsFileSequenceReader createTsFileSequenceReader(
-      final File tsFile, final boolean hasModifications) throws IOException {
-    allocatedMemoryBlockForTsFileInput =
-        allocateTabletMemory(
-            TsFileInsertionEventScanParser.class.getSimpleName() + "#tsFileInput",
-            fileInputBufferSize);
-    tsFileInput =
-        new CountingTsFileInput(new BufferedTsFileInput(tsFile.toPath(), fileInputBufferSize));
-    return new TsFileSequenceReader(tsFileInput, hasModifications, hasModifications, null);
-  }
-
   @Override
   protected TsFileParserType getParserType() {
     return TsFileParserType.SCAN;
@@ -452,86 +418,11 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     if (tabletInsertionIterable == null) {
       tabletInsertionIterable =
           () ->
-              new Iterator<TabletInsertionEvent>() {
-
+              new ScanTabletIterator<TabletInsertionEvent>() {
                 @Override
-                public boolean hasNext() {
-                  throwIfDeferredException();
-                  retryChunkHeaderAfterMemoryPressureIfNecessary();
-                  final boolean hasNext = Objects.nonNull(reader);
-                  if (hasNext && !parseStartTimeRecorded) {
-                    // Record start time on first hasNext() that returns true
-                    recordParseStartTime();
-                  } else if (!hasNext && parseStartTimeRecorded && !parseEndTimeRecorded) {
-                    // Record end time on last hasNext() that returns false
-                    recordParseEndTime();
-                  }
-                  return hasNext;
-                }
-
-                @Override
-                public TabletInsertionEvent next() {
-                  if (!hasNext()) {
-                    close();
-                    throw new NoSuchElementException();
-                  }
-
-                  // Release the previous parser-owned tablet buffer before allocating the next
-                  // tablet. A tablet retained after memory pressure still owns this block and must
-                  // keep it until the retry has successfully returned the pending event.
-                  if (pendingTabletAfterMemoryPressure == null) {
-                    releaseTabletMemoryBlock();
-                  }
-                  // currentIsAligned is initialized when TsFileInsertionEventScanParser is
-                  // constructed.
-                  // When the getNextTablet function is called, currentIsAligned may be updated,
-                  // causing
-                  // the currentIsAligned information to be inconsistent with the current Tablet
-                  // information.
-                  final boolean isAligned =
-                      pendingTabletAfterMemoryPressure != null
-                          ? pendingTabletIsAligned
-                          : currentIsAligned;
-                  pendingTabletIsAligned = isAligned;
-                  final Tablet tablet = getNextTablet();
-                  // Record tablet metrics
+                TabletInsertionEvent convert(Tablet tablet, boolean aligned, boolean last) {
                   recordTabletMetrics(tablet);
-                  final boolean isLast = isLastTabletWithoutDeferredException();
-                  try {
-                    return sourceEvent == null
-                        ? new PipeRawTabletInsertionEvent(
-                            null,
-                            null,
-                            null,
-                            null,
-                            tablet,
-                            isAligned,
-                            null,
-                            0,
-                            pipeTaskMeta,
-                            sourceEvent,
-                            isLast)
-                        : new PipeRawTabletInsertionEvent(
-                            sourceEvent.getRawIsTableModelEvent(),
-                            sourceEvent.getSourceDatabaseNameFromDataRegion(),
-                            sourceEvent.getRawTableModelDataBase(),
-                            sourceEvent.getRawTreeModelDataBase(),
-                            tablet,
-                            isAligned,
-                            sourceEvent.getPipeName(),
-                            sourceEvent.getCreationTime(),
-                            pipeTaskMeta,
-                            sourceEvent,
-                            isLast);
-                  } finally {
-                    // The raw event owns the generated tablet; only release the parser-side memory
-                    // accounting.
-                    releaseTabletMemoryBlock();
-                    if (isLast) {
-                      recordParseEndTimeIfNecessary();
-                      close();
-                    }
-                  }
+                  return buildTabletInsertionEvent(tablet, aligned, last);
                 }
               };
     }
@@ -540,51 +431,57 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
   public Iterable<Pair<Tablet, Boolean>> toTabletWithIsAligneds() {
     return () ->
-        new Iterator<Pair<Tablet, Boolean>>() {
+        new ScanTabletIterator<Pair<Tablet, Boolean>>() {
           @Override
-          public boolean hasNext() {
-            throwIfDeferredException();
-            retryChunkHeaderAfterMemoryPressureIfNecessary();
-            final boolean hasNext = Objects.nonNull(reader);
-            if (hasNext && !parseStartTimeRecorded) {
-              recordParseStartTime();
-            } else if (!hasNext && parseStartTimeRecorded && !parseEndTimeRecorded) {
-              recordParseEndTime();
-            }
-            return hasNext;
-          }
-
-          @Override
-          public Pair<Tablet, Boolean> next() {
-            if (!hasNext()) {
-              close();
-              throw new NoSuchElementException();
-            }
-
-            if (pendingTabletAfterMemoryPressure == null) {
-              releaseTabletMemoryBlock();
-            }
-            // currentIsAligned is initialized when TsFileInsertionEventScanParser is constructed.
-            // When the getNextTablet function is called, currentIsAligned may be updated, causing
-            // the currentIsAligned information to be inconsistent with the current Tablet
-            // information.
-            final boolean isAligned =
-                pendingTabletAfterMemoryPressure != null
-                    ? pendingTabletIsAligned
-                    : currentIsAligned;
-            pendingTabletIsAligned = isAligned;
-            final Tablet tablet = getNextTablet();
-            try {
-              return new Pair<>(tablet, isAligned);
-            } finally {
-              releaseTabletMemoryBlock();
-              if (isLastTabletWithoutDeferredException()) {
-                recordParseEndTimeIfNecessary();
-                close();
-              }
-            }
+          Pair<Tablet, Boolean> convert(Tablet tablet, boolean aligned, boolean last) {
+            return new Pair<>(tablet, aligned);
           }
         };
+  }
+
+  private abstract class ScanTabletIterator<T> implements Iterator<T> {
+    abstract T convert(Tablet tablet, boolean aligned, boolean last);
+
+    @Override
+    public boolean hasNext() {
+      throwIfDeferredException();
+      // A partially filled tablet must resume in getNextTablet, not advance to another chunk.
+      if (pendingTabletAfterMemoryPressure == null) {
+        retryChunkHeaderAfterMemoryPressureIfNecessary();
+      }
+      if (reader == null) {
+        recordParseEndTimeIfNecessary();
+        return false;
+      }
+      if (!parseStartTimeRecorded) {
+        recordParseStartTime();
+      }
+      return true;
+    }
+
+    @Override
+    public T next() {
+      if (!hasNext()) {
+        close();
+        throw new NoSuchElementException();
+      }
+      // Lookahead may change alignment. A retry still owns the original tablet and reservation.
+      if (pendingTabletAfterMemoryPressure == null) {
+        releaseTabletMemoryBlock();
+        pendingTabletIsAligned = currentIsAligned;
+      }
+      final Tablet tablet = getNextTablet();
+      final boolean last = isLastTabletWithoutDeferredException();
+      try {
+        return convert(tablet, pendingTabletIsAligned, last);
+      } finally {
+        releaseTabletMemoryBlock();
+        if (last) {
+          recordParseEndTimeIfNecessary();
+          close();
+        }
+      }
+    }
   }
 
   @Override
@@ -963,8 +860,17 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
                 break;
               }
 
-              if (filterChunk(currentChunkHeaderOffset, chunkHeader, true, marker)) {
-                break;
+              try {
+                if (filterChunk(currentChunkHeaderOffset, chunkHeader, true, marker)) {
+                  break;
+                }
+              } catch (final PipeRuntimeOutOfMemoryCriticalException
+                  | LoadRuntimeOutOfMemoryException e) {
+                measurementIndexMap.put(measurementID, valueIndex - 1);
+                tsFileSequenceReader.position(currentChunkHeaderOffset + 1);
+                lastMarker = marker;
+                shouldRetryChunkHeaderAfterMemoryPressure = true;
+                throw e;
               }
 
               // Do not record or end current value chunks when there are empty chunks.
@@ -1066,44 +972,6 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     return PipeConfig.getInstance().getPipeMaxReaderChunkSize();
   }
 
-  /**
-   * Scans compressed time-page headers without decompression. A chunk whose pages are all outside
-   * the requested time range can be pruned before any of its value chunks are read.
-   */
-  private boolean hasTimePageInRange(final Chunk timeChunk) {
-    if (startTime == Long.MIN_VALUE && endTime == Long.MAX_VALUE) {
-      return true;
-    }
-    final ByteBuffer buffer = timeChunk.getData().duplicate();
-    buffer.rewind();
-    if (!buffer.hasRemaining()) {
-      return false;
-    }
-    try {
-      while (buffer.hasRemaining()) {
-        final PageHeader pageHeader = PageHeader.deserializeFrom(buffer, TSDataType.INT64);
-        if (pageHeader.getUncompressedSize() > 0) {
-          final Statistics<?> statistics = pageHeader.getStatistics();
-          if (statistics == null
-              || (statistics.getCount() > 0
-                  && statistics.getEndTime() >= startTime
-                  && statistics.getStartTime() <= endTime)) {
-            return true;
-          }
-        }
-        final int compressedSize = pageHeader.getCompressedSize();
-        if (compressedSize < 0 || compressedSize > buffer.remaining()) {
-          return true;
-        }
-        buffer.position(buffer.position() + compressedSize);
-      }
-      return false;
-    } catch (final RuntimeException e) {
-      // Missing or non-standard page statistics must not cause data to be skipped.
-      return true;
-    }
-  }
-
   private boolean filterChunk(
       final long currentChunkHeaderOffset,
       final ChunkHeader chunkHeader,
@@ -1135,13 +1003,14 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
                 chunkHeader,
                 tsFileSequenceReader.readChunk(-1, chunkHeader.getDataSize()),
                 tsFileSequenceReader.getEncryptParam());
-        if (!hasTimePageInRange(timeChunk)) {
+        if (!PageIo.hasPageInRange(timeChunk, startTime, endTime)) {
           timeChunk.close();
           prunedTimeChunkIndexes.add(timeChunkList.size());
           timeChunkList.add(null);
           return true;
         }
-        timeChunkList.add(timeChunk);
+        timeChunkList.add(
+            new CachedTimeChunk(timeChunk, PageIo.estimatePageBytes(timeChunk, true)));
         cachedTimeChunkBytes += PipeMemoryWeightUtil.calculateChunkRamBytesUsed(timeChunk);
         return true;
       }
@@ -1213,7 +1082,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
           continue;
         }
 
-        final Chunk timeChunk = timeChunkList.get(pendingAlignedChunkGroup.timeChunkIndex);
+        final Chunk timeChunk = timeChunkList.get(pendingAlignedChunkGroup.timeChunkIndex).chunk();
         timeChunk.getData().rewind();
         for (final Chunk valueChunk : pendingAlignedChunkGroup.valueChunkList) {
           if (valueChunk != null) {
@@ -1270,6 +1139,8 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         return true;
       }
     } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
+      // A group boundary has already been consumed, but its header is still unread.
+      lastMarker = marker;
       shouldRetryChunkHeaderAfterMemoryPressure = true;
       throw e;
     }
@@ -1332,7 +1203,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     final long timeChunkSize =
         Objects.isNull(pendingAlignedChunkGroup)
             ? PipeMemoryWeightUtil.calculateChunkRamBytesUsed(
-                timeChunkList.get(valueChunk.timeChunkIndex))
+                timeChunkList.get(valueChunk.timeChunkIndex).chunk())
             : 0;
     final long chunkSizeAfterCaching =
         pendingAlignedChunkSize + timeChunkSize + valueChunk.valueChunkSize;
@@ -1354,11 +1225,9 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
     final long pageBytesBeforeCaching =
         Objects.isNull(pendingAlignedChunkGroup)
-            ? ChunkDirectTabletReader.estimateTimePageBytes(
-                timeChunkList.get(valueChunk.timeChunkIndex))
+            ? timeChunkList.get(valueChunk.timeChunkIndex).pageBytes()
             : pendingAlignedChunkGroup.pageBytes;
-    final long pageMemorySizeAfterCaching =
-        pageBytesBeforeCaching + ChunkDirectTabletReader.estimatePageBytes(valueChunk.chunk);
+    final long pageMemorySizeAfterCaching = pageBytesBeforeCaching + valueChunk.pageBytes;
     return pageMemorySizeAfterCaching > getPageDataMemoryLimitInBytes()
         && (!isFirstValueChunkInGroup || !pendingAlignedChunkGroups.isEmpty());
   }
@@ -1382,17 +1251,14 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
     final PendingAlignedChunkGroup existing =
         findPendingAlignedChunkGroup(valueChunk.timeChunkIndex);
-    final Chunk timeChunk = timeChunkList.get(valueChunk.timeChunkIndex);
-    final boolean firstValueChunk = Objects.isNull(existing) || existing.valueChunkList.isEmpty();
+    final CachedTimeChunk timeChunk = timeChunkList.get(valueChunk.timeChunkIndex);
     final long groupChunkSize =
         Objects.isNull(existing)
-            ? PipeMemoryWeightUtil.calculateChunkRamBytesUsed(timeChunk)
+            ? PipeMemoryWeightUtil.calculateChunkRamBytesUsed(timeChunk.chunk())
             : existing.chunkSize;
     final long groupPageBytes =
-        Objects.isNull(existing)
-            ? ChunkDirectTabletReader.estimateTimePageBytes(timeChunk)
-            : existing.pageBytes;
-    final long valuePageBytes = ChunkDirectTabletReader.estimatePageBytes(valueChunk.chunk);
+        Objects.isNull(existing) ? timeChunk.pageBytes() : existing.pageBytes;
+    final long valuePageBytes = valueChunk.pageBytes;
 
     // Reserve for every value chunk, not only the first one of the group: a wide aligned group
     // caches one value chunk per column, and the pending bytes must cover all of them.
@@ -1438,10 +1304,12 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
       return pendingAlignedChunkGroup;
     }
 
-    final Chunk timeChunk = timeChunkList.get(timeChunkIndex);
+    final CachedTimeChunk timeChunk = timeChunkList.get(timeChunkIndex);
     final PendingAlignedChunkGroup newPendingAlignedChunkGroup =
         new PendingAlignedChunkGroup(
-            timeChunkIndex, PipeMemoryWeightUtil.calculateChunkRamBytesUsed(timeChunk), timeChunk);
+            timeChunkIndex,
+            PipeMemoryWeightUtil.calculateChunkRamBytesUsed(timeChunk.chunk()),
+            timeChunk.pageBytes());
     pendingAlignedChunkSize += newPendingAlignedChunkGroup.chunkSize;
 
     for (int i = 0; i < pendingAlignedChunkGroups.size(); ++i) {
@@ -1488,9 +1356,9 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     if (cachedAlignedValueChunk != null) {
       cachedAlignedValueChunk.chunk.close();
     }
-    for (final Chunk chunk : timeChunkList) {
+    for (final CachedTimeChunk chunk : timeChunkList) {
       if (chunk != null) {
-        chunk.close();
+        chunk.chunk().close();
       }
     }
     pendingAlignedChunkGroups.clear();
@@ -1501,14 +1369,15 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     prunedTimeChunkIndexes.clear();
     cachedTimeChunkBytes = 0;
     measurementIndexMap.clear();
-  }
-
-  private boolean isSinglePageValueChunk(final ChunkHeader chunkHeader) {
-    return (chunkHeader.getChunkType() & 0x3F) == MetaMarker.ONLY_ONE_PAGE_CHUNK_HEADER;
+    // A failed pre-allocation leaves a zero baseline. Never grow the block on release.
+    if (allocatedMemoryBlockForChunk != null
+        && allocatedMemoryBlockForChunk.getMemoryUsageInBytes() > chunkReservationBaseline) {
+      allocatedMemoryBlockForChunk.forceResize(chunkReservationBaseline);
+    }
   }
 
   private byte toValueChunkMarker(final ChunkHeader chunkHeader) {
-    return isSinglePageValueChunk(chunkHeader)
+    return PageIo.isSinglePageChunk(chunkHeader)
         ? MetaMarker.ONLY_ONE_PAGE_VALUE_CHUNK_HEADER
         : MetaMarker.VALUE_CHUNK_HEADER;
   }
@@ -1522,15 +1391,6 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     }
     clearCachedAlignedChunkData();
     deviceModStatsCache.clear();
-    if (metadataReader != null) {
-      try {
-        metadataReader.close();
-      } catch (final IOException e) {
-        LOGGER.warn(DataNodePipeMessages.FAILED_TO_CLOSE_TSFILESEQUENCEREADER, e);
-      } finally {
-        metadataReader = null;
-      }
-    }
     super.close();
     pendingTabletAfterMemoryPressure = null;
     cachedAlignedValueChunk = null;
@@ -1543,10 +1403,6 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
     if (allocatedMemoryBlockForChunk != null) {
       allocatedMemoryBlockForChunk.close();
-    }
-
-    if (allocatedMemoryBlockForTsFileInput != null) {
-      allocatedMemoryBlockForTsFileInput.close();
     }
   }
 
@@ -1580,18 +1436,11 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     Map<Long, Statistics<?>> statsByOffset = deviceModStatsCache.get(measurementID);
     if (statsByOffset == null) {
       final List<IChunkMetadata> metadataList =
-          getOrOpenMetadataReader().getIChunkMetadataList(currentDevice, measurementID);
+          getMetadataReader().getIChunkMetadataList(currentDevice, measurementID);
       statsByOffset = indexChunkStatistics(metadataList, isAlignedValueChunk);
       deviceModStatsCache.put(measurementID, statsByOffset);
     }
     return statsByOffset.get(currentChunkHeaderOffset);
-  }
-
-  private TsFileSequenceReader getOrOpenMetadataReader() throws IOException {
-    if (metadataReader == null) {
-      metadataReader = new TsFileSequenceReader(tsFile.getAbsolutePath(), true);
-    }
-    return metadataReader;
   }
 
   private static Map<Long, Statistics<?>> indexChunkStatistics(
@@ -1635,10 +1484,10 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     private long pageBytes;
 
     private PendingAlignedChunkGroup(
-        final int timeChunkIndex, final long timeChunkSize, final Chunk timeChunk) {
+        final int timeChunkIndex, final long timeChunkSize, final long pageBytes) {
       this.timeChunkIndex = timeChunkIndex;
       this.chunkSize = timeChunkSize;
-      this.pageBytes = ChunkDirectTabletReader.estimateTimePageBytes(timeChunk);
+      this.pageBytes = pageBytes;
     }
   }
 
@@ -1647,12 +1496,14 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     private final int timeChunkIndex;
     private final Chunk chunk;
     private final long valueChunkSize;
+    private final long pageBytes;
 
     private CachedAlignedValueChunk(
         final int timeChunkIndex, final Chunk chunk, final long valueChunkSize) {
       this.timeChunkIndex = timeChunkIndex;
       this.chunk = chunk;
       this.valueChunkSize = valueChunkSize;
+      this.pageBytes = PageIo.estimatePageBytes(chunk, false);
     }
   }
 }
