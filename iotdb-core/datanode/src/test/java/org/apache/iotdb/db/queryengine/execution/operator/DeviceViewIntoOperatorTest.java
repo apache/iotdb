@@ -80,7 +80,7 @@ import static org.junit.Assert.assertTrue;
 
 public class DeviceViewIntoOperatorTest {
 
-  private static final String TEST_SG = "root.test";
+  private static final String TEST_DB = "root.test";
 
   private Map<String, Map<PartialPath, Map<String, InputLocation>>>
       deviceToTargetPathSourceInputLocationMap;
@@ -113,7 +113,7 @@ public class DeviceViewIntoOperatorTest {
     deviceColumnIndex = new ArrayList<>();
 
     SeriesReaderTestUtil.setUp(
-        measurementSchemas, deviceIds, seqResources, unSeqResources, TEST_SG);
+        measurementSchemas, deviceIds, seqResources, unSeqResources, TEST_DB);
   }
 
   @After
@@ -158,7 +158,7 @@ public class DeviceViewIntoOperatorTest {
     SingleDeviceViewOperator singleDeviceViewOperator =
         new SingleDeviceViewOperator(
             addOperatorContext(driverContext, sensorNum + 1, SingleDeviceViewOperator.class),
-            TEST_SG + ".device0",
+            TEST_DB + ".device0",
             timeJoinOperator,
             deviceColumnIndex,
             inputColumnTypes);
@@ -220,7 +220,7 @@ public class DeviceViewIntoOperatorTest {
               driverContext, operatorIndex, scanOperators, scanDataTypes, columnMergers);
       operatorIndex++;
 
-      devices.add(IDeviceID.Factory.DEFAULT_FACTORY.create(TEST_SG + "." + device));
+      devices.add(IDeviceID.Factory.DEFAULT_FACTORY.create(TEST_DB + "." + device));
       deviceOperators.add(timeJoinOperator);
       deviceColumnIndexes.add(singleDeviceColumnIndex);
     }
@@ -330,8 +330,8 @@ public class DeviceViewIntoOperatorTest {
    * @param sensorNum Number of path pairs for this device
    */
   private void prepareDeviceData(String device, int sensorNum) throws Exception {
-    String sourceDevicePath = TEST_SG + "." + device;
-    String targetDevicePath = TEST_SG + ".new_" + device;
+    String sourceDevicePath = TEST_DB + "." + device;
+    String targetDevicePath = TEST_DB + ".new_" + device;
 
     Map<PartialPath, Map<String, InputLocation>> targetPathToSourceInputMap =
         deviceToTargetPathSourceInputLocationMap.computeIfAbsent(
@@ -383,7 +383,7 @@ public class DeviceViewIntoOperatorTest {
 
     IFullPath measurementPath =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(TEST_SG + "." + device), measurementSchema);
+            IDeviceID.Factory.DEFAULT_FACTORY.create(TEST_DB + "." + device), measurementSchema);
 
     SeriesScanOperator seriesScanOperator =
         new SeriesScanOperator(

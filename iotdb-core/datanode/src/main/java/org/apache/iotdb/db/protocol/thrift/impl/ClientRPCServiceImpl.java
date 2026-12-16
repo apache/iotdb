@@ -54,6 +54,7 @@ import org.apache.iotdb.commons.queryengine.plan.planner.plan.parameter.InputLoc
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Identifier;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Literal;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullLiteral;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.parser.ParsingException;
 import org.apache.iotdb.commons.utils.PathUtils;
 import org.apache.iotdb.db.audit.DNAuditLogger;
@@ -62,6 +63,7 @@ import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
+import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.protocol.basic.BasicOpenSessionResp;
 import org.apache.iotdb.db.protocol.client.ConfigNodeClient;
@@ -1959,17 +1961,12 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
       String sql = req.getSql();
       String statementName = req.getStatementName();
 
-      org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statement =
-          relationSqlParser.createStatement(sql, clientSession.getZoneId(), clientSession);
-
-      if (statement == null) {
-        return new TSPrepareResp(
-            RpcUtils.getStatus(
-                TSStatusCode.SQL_PARSE_ERROR,
-                String.format(
-                    DataNodeMiscMessages.EXCEPTION_FAILED_TO_PARSE_SQL_ARG_20075759,
-                    Objects.toString(sql))));
-      }
+      Query statement =
+          relationSqlParser.createQueryStatement(
+              sql,
+              clientSession.getZoneId(),
+              clientSession,
+              DataNodeQueryMessages.EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1);
 
       int parameterCount = ParameterExtractor.getParameterCount(statement);
 
@@ -2060,7 +2057,7 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
   }
 
   @Override
-  public TSStatus setStorageGroup(long sessionId, String storageGroup) {
+  public TSStatus setStorageGroup(long sessionId, String database) {
     try {
       IClientSession clientSession = SESSION_MANAGER.getCurrSessionAndUpdateIdleTime();
       if (!SESSION_MANAGER.checkLogin(clientSession)) {
@@ -2068,7 +2065,7 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
       }
 
       // Step 1: Create SetStorageGroupStatement
-      DatabaseSchemaStatement statement = StatementGenerator.createStatement(storageGroup);
+      DatabaseSchemaStatement statement = StatementGenerator.createStatement(database);
       // permission check
       TSStatus status =
           AuthorityChecker.checkAuthority(

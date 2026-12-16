@@ -65,7 +65,7 @@ public class RewriteCrossSpaceCompactionSelector implements ICrossSpaceSelector 
       LoggerFactory.getLogger(IoTDBConstant.COMPACTION_LOGGER_NAME);
   private static final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
 
-  protected String logicalStorageGroupName;
+  protected String logicalDatabaseName;
   protected String dataRegionId;
   protected long timePartition;
   protected TsFileManager tsFileManager;
@@ -82,12 +82,12 @@ public class RewriteCrossSpaceCompactionSelector implements ICrossSpaceSelector 
   private final CompactionScheduleContext context;
 
   public RewriteCrossSpaceCompactionSelector(
-      String logicalStorageGroupName,
+      String logicalDatabaseName,
       String dataRegionId,
       long timePartition,
       TsFileManager tsFileManager,
       CompactionScheduleContext context) {
-    this.logicalStorageGroupName = logicalStorageGroupName;
+    this.logicalDatabaseName = logicalDatabaseName;
     this.dataRegionId = dataRegionId;
     this.timePartition = timePartition;
     this.tsFileManager = tsFileManager;
@@ -379,14 +379,14 @@ public class RewriteCrossSpaceCompactionSelector implements ICrossSpaceSelector 
       } else {
         taskResources = selectOneTaskResources(candidate);
       }
-      String sgDataRegionId = logicalStorageGroupName + "-" + dataRegionId;
+      String databaseDataRegionId = logicalDatabaseName + "-" + dataRegionId;
       if (!taskResources.isValid()) {
         if (!hasPrintedLog) {
           LOGGER.info(
               StorageEngineMessages
                   .STORAGE_LOG_TOTAL_SOURCE_FILES_SEQFILES_UNSEQFILES_CANDIDATE_SOURCE_7511ED9E,
               isInsertionTask ? "InsertionCrossSpaceCompaction" : "CrossSpaceCompaction",
-              sgDataRegionId,
+              databaseDataRegionId,
               sequenceFileList.size(),
               unsequenceFileList.size(),
               candidate.getSeqFiles().size(),
@@ -399,7 +399,7 @@ public class RewriteCrossSpaceCompactionSelector implements ICrossSpaceSelector 
       LOGGER.info(
           StorageEngineMessages
               .STORAGE_LOG_TOTAL_SOURCE_FILES_SEQFILES_UNSEQFILES_CANDIDATE_SOURCE_B8B01FC4,
-          sgDataRegionId,
+          databaseDataRegionId,
           isInsertionTask ? "InsertionCrossSpaceCompaction" : "CrossSpaceCompaction",
           sequenceFileList.size(),
           unsequenceFileList.size(),
@@ -424,9 +424,7 @@ public class RewriteCrossSpaceCompactionSelector implements ICrossSpaceSelector 
         return Collections.emptyList();
       }
       LOGGER.error(
-          StorageEngineMessages.CANNOT_SELECT_FILE_FOR_CROSS_COMPACTION,
-          logicalStorageGroupName,
-          e);
+          StorageEngineMessages.CANNOT_SELECT_FILE_FOR_CROSS_COMPACTION, logicalDatabaseName, e);
     }
     return Collections.emptyList();
   }

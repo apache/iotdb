@@ -76,6 +76,8 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.Pr
 import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PruneTopKColumns;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PruneUnionColumns;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PruneUnionSourceColumns;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PruneUnpivotColumns;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PruneUnpivotSourceColumns;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PruneWindowColumns;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PushDownFilterIntoWindow;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.PushDownLimitIntoWindow;
@@ -110,11 +112,13 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.Tr
 import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.TransformUncorrelatedInPredicateSubqueryToSemiJoin;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.iterative.rule.TransformUncorrelatedSubqueryToJoin;
 
+import org.apache.ratis.thirdparty.com.google.common.base.Suppliers;
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet;
 
 import java.util.List;
 import java.util.Set;
+import java.util.function.Supplier;
 
 public class LogicalOptimizeFactory {
 
@@ -161,8 +165,8 @@ public class LogicalOptimizeFactory {
             new PrunePatternRecognitionSourceColumns(),
             new PruneUnionColumns(),
             new PruneUnionSourceColumns());
-    IterativeOptimizer columnPruningOptimizer =
-        new IterativeOptimizer(plannerContext, ruleStats, columnPruningRules);
+    PlanOptimizer columnPruningOptimizer =
+        createColumnPruningOptimizer(plannerContext, ruleStats, columnPruningRules);
 
     Set<Rule<?>> projectionPushdownRules = ImmutableSet.of(new PushProjectionThroughUnion());
     //        new PushProjectionThroughExchange(),
@@ -221,7 +225,7 @@ public class LogicalOptimizeFactory {
                 .add(new OptimizeRowPattern())
                 .add(new ImplementPatternRecognition())
                 .build()),
-        new IterativeOptimizer(
+        createColumnPruningOptimizer(
             plannerContext,
             ruleStats,
             ImmutableSet.<Rule<?>>builder()
@@ -268,7 +272,7 @@ public class LogicalOptimizeFactory {
         // MergeUnion and related projection pruning rules must run before limit pushdown rules,
         // otherwise
         // an intermediate limit node will prevent unions from being merged later on
-        new IterativeOptimizer(
+        createColumnPruningOptimizer(
             plannerContext,
             ruleStats,
             ImmutableSet.<Rule<?>>builder()
@@ -396,6 +400,27 @@ public class LogicalOptimizeFactory {
         new ParallelizeGrouping());
 
     this.planOptimizers = optimizerBuilder.build();
+  }
+
+  private static AdaptivePlanOptimizer createColumnPruningOptimizer(
+      PlannerContext plannerContext, RuleStatsRecorder ruleStats, Set<Rule<?>> rules) {
+    IterativeOptimizer standard = new IterativeOptimizer(plannerContext, ruleStats, rules);
+    // The Coordinator shares optimizers across queries. Keep the UNPIVOT rule out of ordinary
+    // ProjectNode matches and avoid mutating the shared stats registry on first use.
+    Supplier<IterativeOptimizer> withUnpivot =
+        Suppliers.memoize(
+            () ->
+                new IterativeOptimizer(
+                    plannerContext,
+                    new RuleStatsRecorder(),
+                    ImmutableSet.<Rule<?>>builder()
+                        .add(new PruneUnpivotColumns())
+                        .add(new PruneUnpivotSourceColumns())
+                        .addAll(rules)
+                        .build()));
+    return (plan, context) ->
+        (context.getAnalysis().hasUnpivot() ? withUnpivot.get() : standard)
+            .optimizeAndMarkPlanChanges(plan, context);
   }
 
   public List<PlanOptimizer> getPlanOptimizers() {

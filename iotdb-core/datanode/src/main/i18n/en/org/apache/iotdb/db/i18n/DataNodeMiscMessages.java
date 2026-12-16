@@ -1520,7 +1520,7 @@ public final class DataNodeMiscMessages {
   public static final String DATA_PARTITION_TABLE_GENERATION_FAILED_FMT =
       "DataPartitionTable generation failed: %s";
   public static final String BATCH_PROCESS_FAILED_FMT = "Batch process failed:%s";
-  public static final String STORAGE_GROUP_NOT_READY_FMT =
+  public static final String DATABASE_NOT_READY_FMT =
       "the sg %s may not ready now, please wait and retry later";
   public static final String BAD_NODE_URL_FORMAT_FMT =
       "Node url %s has bad format, which should be {IP/DomainName}:{Port}";
@@ -2016,6 +2016,8 @@ public final class DataNodeMiscMessages {
       LOG_FAILED_TO_CLEAN_UP_INTERNAL_CLIENT_SESSION_AFTER_CONNECTION_CLOSED_9BD1700E =
           "Failed to clean up internal client session after connection closed";
 
+  public static final String LOG_INVALID_PIVOT_CONFIGURATION_VALUE_FOR_ARG_ARG_KEEPING_ARG_FCB21FF0 =
+      "Invalid PIVOT configuration value for {}: {}; keeping {}";
   public static final String
       EXCEPTION_THE_FIRST_RESPONSE_OF_A_FRAGMENTED_FAST_LAST_RESULT_MUST_NOT_BE_COMPLETE_DEF121D5 =
           "The first response of a fragmented Fast LAST result must not be complete";

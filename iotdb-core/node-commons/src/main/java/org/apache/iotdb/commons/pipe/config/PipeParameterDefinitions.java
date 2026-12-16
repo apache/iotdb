@@ -194,12 +194,6 @@ public final class PipeParameterDefinitions {
           return null;
         case SUBSCRIPTION_SINK:
           return "topic".equals(reduced) || "consumer-group".equals(reduced) ? TEXT : null;
-        case OPC_DA_CONNECTOR:
-        case OPC_DA_SINK:
-          return "opcda.clsid".equals(reduced) || "opcda.progid".equals(reduced) ? TEXT : null;
-        case WEBSOCKET_CONNECTOR:
-        case WEBSOCKET_SINK:
-          return "websocket.port".equals(reduced) ? PORT : null;
         case WRITE_BACK_CONNECTOR:
         case WRITE_BACK_SINK:
           if ("database".equals(reduced) || "cli-hostname".equals(reduced)) {

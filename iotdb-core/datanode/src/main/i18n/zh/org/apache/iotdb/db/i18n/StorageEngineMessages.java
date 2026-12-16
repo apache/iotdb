@@ -65,6 +65,11 @@ public final class StorageEngineMessages {
           "设备 %s 的测量值 %s 查询回退点数不匹配：预期 %d 个点，但恢复了 %d 个点。";
   public static final String EXCEPTION_FAILED_TO_ITERATE_TABLETS_WHILE_LOADING_TSFILE_4E6289F3 =
       "加载 TsFile 时迭代 tablet 失败。";
+  public static final String EXCEPTION_FAILED_TO_ITERATE_TABLETS_WHILE_LOADING_TSFILE_ARG_5DB691BC =
+      "加载 TsFile 时迭代 tablet 失败：%s。";
+  public static final String
+      EXCEPTION_POINT_COUNT_MISMATCH_FOR_DEVICE_ARG_MEASUREMENT_ARG_IN_TSFILE_ARG_EXPECTED_ARG_POINTS_BUT_FOUND_ARG_29CEF09B =
+          "设备 %s 的测点 %s 在 TsFile %s 中的点数不匹配：预期 %d 个点，实际发现 %d 个点。";
   public static final String EXCEPTION_USAGE_WALPRINTTOOL_FILE_11D2FB79 = "用法：WALPrintTool <file>";
   public static final String MESSAGE_ARG_ARG_GET_FLUSHQUERYLOCK_WRITE_LOCK_687C85BC =
       "{}：{} 获取 flushQueryLock 写锁";

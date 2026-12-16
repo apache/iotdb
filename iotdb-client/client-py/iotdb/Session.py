@@ -628,18 +628,11 @@ class Session(object):
             string_values = [string_values]
         if type(measurements) == str:
             measurements = [measurements]
-        if self.__has_none_value(string_values):
-            filtered_measurements, filtered_values = zip(
-                *[(m, v) for m, v in zip(measurements, string_values) if v is not None]
-            )
-            measurements = list(filtered_measurements)
-            values = list(filtered_values)
-            if len(measurements) == 0 or len(values) == 0:
-                logger.info("All inserting values are none!")
-                return
         request = self.gen_insert_str_record_req(
             device_id, timestamp, measurements, string_values
         )
+        if request is None:
+            return
         try:
             connection = self.get_connection(device_id)
             request.sessionId = connection.session_id
@@ -668,18 +661,11 @@ class Session(object):
             string_values = [string_values]
         if type(measurements) == str:
             measurements = [measurements]
-        if self.__has_none_value(string_values):
-            filtered_measurements, filtered_values = zip(
-                *[(m, v) for m, v in zip(measurements, string_values) if v is not None]
-            )
-            measurements = list(filtered_measurements)
-            values = list(filtered_values)
-            if len(measurements) == 0 or len(values) == 0:
-                logger.info("All inserting values are none!")
-                return
         request = self.gen_insert_str_record_req(
             device_id, timestamp, measurements, string_values, True
         )
+        if request is None:
+            return
         try:
             connection = self.get_connection(device_id)
             request.sessionId = connection.session_id
@@ -1040,6 +1026,16 @@ class Session(object):
             raise RuntimeError(
                 "length of measurements does not equal to length of values!"
             )
+        if self.__has_none_value(values):
+            filtered_row = [
+                (m, v) for m, v in zip(measurements, values) if v is not None
+            ]
+            if not filtered_row:
+                logger.info("All inserting values are none!")
+                return None
+            filtered_measurements, filtered_values = zip(*filtered_row)
+            measurements = list(filtered_measurements)
+            values = list(filtered_values)
         return TSInsertStringRecordReq(
             self.__session_id, device_id, measurements, values, timestamp, is_aligned
         )
