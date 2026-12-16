@@ -496,8 +496,18 @@ public class SessionConnection {
     }
   }
 
+  // A cached connection to another DataNode can predate a change to the default connection's
+  // time zone. The server parses SQL using the time zone of the connection that executes it.
+  private void syncSessionTimeZone() throws IoTDBConnectionException, StatementExecutionException {
+    ZoneId targetZone = session.zoneId;
+    if (targetZone != null && !targetZone.equals(zoneId)) {
+      setTimeZone(targetZone.getId());
+    }
+  }
+
   protected SessionDataSet executeQueryStatement(String sql, long timeout)
       throws StatementExecutionException, IoTDBConnectionException, RedirectException {
+    syncSessionTimeZone();
     TSExecuteStatementReq execReq = new TSExecuteStatementReq(sessionId, sql, statementId);
     execReq.setFetchSize(session.fetchSize);
     execReq.setTimeout(timeout);
@@ -547,6 +557,7 @@ public class SessionConnection {
 
   protected void executeNonQueryStatement(String sql)
       throws IoTDBConnectionException, StatementExecutionException {
+    syncSessionTimeZone();
     TSExecuteStatementReq request = new TSExecuteStatementReq(sessionId, sql, statementId);
     callWithRetryAndVerify(() -> executeNonQueryStatementInternal(request));
   }

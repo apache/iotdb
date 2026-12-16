@@ -570,6 +570,21 @@ public class SessionConnectionTest {
   }
 
   @Test
+  public void testCachedConnectionSyncsTimeZoneBeforeSql() throws Exception {
+    sessionConnection.setTimeZoneOfSession("UTC");
+    session.zoneId = ZoneId.of("Asia/Shanghai");
+    sessionConnection.executeQueryStatement("show version", 500L).close();
+    sessionConnection.executeQueryStatement("show version", 500L).close();
+    Assert.assertEquals("Asia/Shanghai", sessionConnection.getTimeZone());
+    Mockito.verify(client).setTimeZone(any());
+
+    session.zoneId = ZoneId.of("UTC");
+    sessionConnection.executeNonQueryStatement("flush");
+    Assert.assertEquals("UTC", sessionConnection.getTimeZone());
+    Mockito.verify(client, Mockito.times(2)).setTimeZone(any());
+  }
+
+  @Test
   public void testTimeZone() {
     String zoneId = ZoneId.systemDefault().getId();
     sessionConnection.setTimeZoneOfSession(ZoneId.systemDefault().getId());
