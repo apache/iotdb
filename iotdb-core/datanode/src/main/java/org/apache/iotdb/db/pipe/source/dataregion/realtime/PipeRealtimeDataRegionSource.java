@@ -21,6 +21,7 @@ package org.apache.iotdb.db.pipe.source.dataregion.realtime;
 
 import org.apache.iotdb.commons.consensus.DataRegionId;
 import org.apache.iotdb.commons.consensus.index.ProgressIndex;
+import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeNonCriticalException;
 import org.apache.iotdb.commons.pipe.agent.task.connection.UnboundedBlockingPendingQueue;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
@@ -457,9 +458,9 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
       // progress has been checked against the pending files.
       synchronized (oldEvent) {
         if (pendingQueue.peekLast() == last) {
+          final ProgressIndex oldProgressIndex = oldEvent.getProgressIndex();
           oldEvent.bindProgressIndex(
-              oldEvent
-                  .getProgressIndex()
+              (oldProgressIndex == null ? MinimumProgressIndex.INSTANCE : oldProgressIndex)
                   .updateToMinimumEqualOrIsAfterProgressIndex(event.getProgressIndex()));
           event.decreaseReferenceCount(PipeRealtimeDataRegionSource.class.getName(), false);
           return;
