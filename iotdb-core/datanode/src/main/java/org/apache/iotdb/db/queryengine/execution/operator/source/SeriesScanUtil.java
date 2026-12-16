@@ -215,7 +215,10 @@ public class SeriesScanUtil implements Accountable {
     dataSource.fillOrderIndexes(deviceID, orderUtils.getAscending());
     this.dataSource = dataSource;
 
-    updateFilterUsingTTL(dataSource);
+    // External files do not inherit the TTL of a registered device with the same path.
+    if (!context.isExternalTsFileScan()) {
+      updateFilterUsingTTL(dataSource);
+    }
 
     // init file index
     orderUtils.setCurSeqFileIndex(dataSource);

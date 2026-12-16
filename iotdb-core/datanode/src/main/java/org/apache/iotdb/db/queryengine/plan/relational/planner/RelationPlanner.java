@@ -116,6 +116,8 @@ import org.apache.iotdb.db.queryengine.plan.relational.analyzer.Scope;
 import org.apache.iotdb.db.queryengine.plan.relational.analyzer.tablefunction.TableArgumentAnalysis;
 import org.apache.iotdb.db.queryengine.plan.relational.analyzer.tablefunction.TableFunctionInvocationAnalysis;
 import org.apache.iotdb.db.queryengine.plan.relational.function.DataNodeTableBuiltinTableFunction;
+import org.apache.iotdb.db.queryengine.plan.relational.function.tvf.read_tsfile.ExternalTsFileQueryResource;
+import org.apache.iotdb.db.queryengine.plan.relational.function.tvf.read_tsfile.ReadTreeTsFileTableFunction;
 import org.apache.iotdb.db.queryengine.plan.relational.function.tvf.read_tsfile.ReadTsFileTableFunction;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.TableMetadataImpl;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.TreeDeviceViewSchema;
@@ -1475,8 +1477,11 @@ public class RelationPlanner implements AstVisitor<RelationPlan, Void> {
   public RelationPlan visitTableFunctionInvocation(TableFunctionInvocation node, Void context) {
     TableFunctionInvocationAnalysis functionAnalysis = analysis.getTableFunctionAnalysis(node);
     if (DataNodeTableBuiltinTableFunction.READ_TSFILE
-        .getFunctionName()
-        .equalsIgnoreCase(functionAnalysis.getFunctionName())) {
+            .getFunctionName()
+            .equalsIgnoreCase(functionAnalysis.getFunctionName())
+        || DataNodeTableBuiltinTableFunction.READ_TREE_TSFILE
+            .getFunctionName()
+            .equalsIgnoreCase(functionAnalysis.getFunctionName())) {
       return planExternalTsFileScan(node, functionAnalysis);
     }
 
@@ -1655,6 +1660,15 @@ public class RelationPlanner implements AstVisitor<RelationPlan, Void> {
     QualifiedObjectName qualifiedObjectName =
         createExternalTsFileQualifiedObjectName(handle.getTableName());
 
+    ExternalTsFileQueryResource resource =
+        queryContext.createExternalTsFileQueryResource(
+            handle.getTableName(),
+            handle.getTsFilePaths(),
+            assignments,
+            handle.getDeviceMetadataInfoSwapThreshold());
+    if (handle instanceof ReadTreeTsFileTableFunction.Handle treeHandle) {
+      resource.setTreeDevice(treeHandle.getDevice(), treeHandle.getMeasurementNames());
+    }
     ExternalTsFileScanNode scanNode =
         new ExternalTsFileScanNode(
             idAllocator.genPlanNodeId(),
@@ -1662,11 +1676,7 @@ public class RelationPlanner implements AstVisitor<RelationPlan, Void> {
             outputSymbols,
             assignments,
             tagAndAttributeIndexMap,
-            queryContext.createExternalTsFileQueryResource(
-                handle.getTableName(),
-                handle.getTsFilePaths(),
-                assignments,
-                handle.getDeviceMetadataInfoSwapThreshold()));
+            resource);
 
     return new RelationPlan(scanNode, scope, outputSymbols, outerContext);
   }

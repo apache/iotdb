@@ -55,11 +55,11 @@ import java.util.stream.Collectors;
 public class ReadTsFileTableFunction implements TableFunction {
   static final long DEVICE_TASK_BUCKET_TARGET_SIZE_IN_BYTES = 8L * 1024 * 1024;
   private static final String TABLE_NAME_PARAMETER_NAME = "TABLE_NAME";
-  private static final String PATHS_PARAMETER_NAME = "PATHS";
+  static final String PATHS_PARAMETER_NAME = "PATHS";
   private static final String DEVICE_METADATA_INFO_SWAP_THRESHOLD_PARAMETER_NAME =
       "DEVICE_METADATA_INFO_SWAP_THRESHOLD";
 
-  private MPPQueryContext mppQueryContext;
+  MPPQueryContext mppQueryContext;
 
   public void setMPPQueryContext(MPPQueryContext mppQueryContext) {
     this.mppQueryContext = mppQueryContext;
@@ -84,9 +84,7 @@ public class ReadTsFileTableFunction implements TableFunction {
   @Override
   public TableFunctionAnalysis analyze(Map<String, Argument> arguments) throws UDFException {
     String tableName = getOptionalStringArgument(arguments, TABLE_NAME_PARAMETER_NAME);
-    List<String> tsFilePaths =
-        parseTsFilePaths(getRequiredStringArgument(arguments, PATHS_PARAMETER_NAME));
-    checkTsFilePathsAreOutsideDataDirs(tsFilePaths);
+    List<String> tsFilePaths = getTsFilePaths(arguments);
     TsFileSchemaCollector schemaCollector =
         new TsFileSchemaCollector(tableName.isEmpty() ? null : tableName, mppQueryContext);
     schemaCollector.collect(tsFilePaths);
@@ -136,7 +134,14 @@ public class ReadTsFileTableFunction implements TableFunction {
         DataNodeQueryMessages.READ_TSFILE_MUST_BE_PLANNED_AS_EXTERNAL_TSFILE_SCAN_NODE);
   }
 
-  private static String getRequiredStringArgument(Map<String, Argument> arguments, String name) {
+  static List<String> getTsFilePaths(Map<String, Argument> arguments) {
+    List<String> paths =
+        parseTsFilePaths(getRequiredStringArgument(arguments, PATHS_PARAMETER_NAME));
+    checkTsFilePathsAreOutsideDataDirs(paths);
+    return paths;
+  }
+
+  static String getRequiredStringArgument(Map<String, Argument> arguments, String name) {
     Argument argument = arguments.get(name);
     if (!(argument instanceof ScalarArgument)) {
       throw new UDFArgumentNotValidException(DataNodeQueryMessages.MISSING_SCALAR_ARGUMENT + name);
@@ -149,7 +154,7 @@ public class ReadTsFileTableFunction implements TableFunction {
     return ((String) value).trim();
   }
 
-  private static String getOptionalStringArgument(Map<String, Argument> arguments, String name) {
+  static String getOptionalStringArgument(Map<String, Argument> arguments, String name) {
     Argument argument = arguments.get(name);
     if (argument == null) {
       return "";

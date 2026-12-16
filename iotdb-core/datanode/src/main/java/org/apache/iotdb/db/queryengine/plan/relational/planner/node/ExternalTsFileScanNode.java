@@ -122,6 +122,10 @@ public class ExternalTsFileScanNode extends DeviceTableScanNode {
         schemaFilter);
   }
 
+  public boolean isTreeDeviceScan() {
+    return externalTsFileQueryResource.isTreeDeviceScan();
+  }
+
   public List<String> getTsFilePaths() {
     return externalTsFileQueryResource.getTsFilePaths();
   }

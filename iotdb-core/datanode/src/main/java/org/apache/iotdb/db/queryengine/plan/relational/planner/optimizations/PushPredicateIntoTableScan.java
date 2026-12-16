@@ -523,8 +523,12 @@ public class PushPredicateIntoTableScan implements PlanOptimizer {
         if (Boolean.TRUE.equals(hasValueFilter)) {
           if (pushDownPredicate instanceof LogicalExpression
               && ((LogicalExpression) pushDownPredicate).getTerms().size() == 1) {
-            tableScanNode.setPushDownPredicate(
-                ((LogicalExpression) pushDownPredicate).getTerms().get(0));
+            pushDownPredicate = ((LogicalExpression) pushDownPredicate).getTerms().get(0);
+          }
+          if (tableScanNode instanceof ExternalTsFileScanNode external
+              && external.isTreeDeviceScan()) {
+            // Tree value filters must see the merged row, including nulls from sparse series.
+            splitExpression.getExpressionsCannotPushDown().add(pushDownPredicate);
           } else {
             tableScanNode.setPushDownPredicate(pushDownPredicate);
           }

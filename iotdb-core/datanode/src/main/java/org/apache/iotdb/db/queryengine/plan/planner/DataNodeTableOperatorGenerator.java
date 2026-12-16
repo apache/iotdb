@@ -92,6 +92,7 @@ import org.apache.iotdb.db.queryengine.execution.operator.schema.source.DevicePr
 import org.apache.iotdb.db.queryengine.execution.operator.schema.source.SchemaSourceFactory;
 import org.apache.iotdb.db.queryengine.execution.operator.sink.IdentitySinkOperator;
 import org.apache.iotdb.db.queryengine.execution.operator.source.AbstractDataSourceOperator;
+import org.apache.iotdb.db.queryengine.execution.operator.source.AlignedSeriesScanOperator;
 import org.apache.iotdb.db.queryengine.execution.operator.source.ExchangeOperator;
 import org.apache.iotdb.db.queryengine.execution.operator.source.SeriesScanOperator;
 import org.apache.iotdb.db.queryengine.execution.operator.source.relational.AbstractAggTableScanOperator;
@@ -607,22 +608,10 @@ public class DataNodeTableOperatorGenerator
               }
             }
 
-            // Using getSeriesScanOptionsBuilder to create SeriesScanBuilder will cause multiple
-            // calls to setTimeFilterForTableModel and generate a deeply nested Or filter.
-            // Therefore, a separate setting is made here
-            Filter timeFilter = null;
-            if (node.getTimePredicate().isPresent()) {
-              Expression timePredicate = node.getTimePredicate().get();
-              timeFilter =
-                  timePredicate.accept(
-                      new ConvertPredicateToTimeFilterVisitor(
-                          context.getZoneId(), TimestampPrecisionUtils.currPrecision),
-                      null);
-              context
-                  .getDriverContext()
-                  .getFragmentInstanceContext()
-                  .setTimeFilterForTableModel(timeFilter);
-            }
+            Filter timeFilter =
+                node.getTimePredicate()
+                    .map(predicate -> registerTimeFilter(context, predicate))
+                    .orElse(null);
 
             boolean canPushDownLimit = cannotPushDownConjuncts.isEmpty();
             // only use full outer time join
@@ -735,7 +724,10 @@ public class DataNodeTableOperatorGenerator
                 generateInnerTimeJoinOperator(childrenWithPushDownPredicate, innerJoinDataTypeList);
             Operator rightChild =
                 generateFullOuterTimeJoinOperator(
-                    childrenWithoutPushDownPredicate, fullOuterTimeJoinDataTypeList);
+                    operatorContext,
+                    node.getScanOrder(),
+                    childrenWithoutPushDownPredicate,
+                    fullOuterTimeJoinDataTypeList);
             return generateLeftOuterTimeJoinOperator(
                 leftChild,
                 rightChild,
@@ -776,34 +768,6 @@ public class DataNodeTableOperatorGenerator
               }
             }
             return currentOperator;
-          }
-
-          private Operator generateFullOuterTimeJoinOperator(
-              List<Operator> operators, List<TSDataType> dataTypes) {
-            if (operators.isEmpty()) {
-              return null;
-            }
-            if (operators.size() == 1) {
-              return operators.get(0);
-            }
-            List<ColumnMerger> columnMergers = new ArrayList<>(operators.size());
-            for (int i = 0; i < operators.size(); i++) {
-              columnMergers.add(
-                  new SingleColumnMerger(
-                      new InputLocation(i, 0),
-                      node.getScanOrder() == Ordering.ASC
-                          ? new AscTimeComparator()
-                          : new DescTimeComparator()));
-            }
-            return new FullOuterTimeJoinOperator(
-                operatorContext,
-                operators,
-                node.getScanOrder(),
-                dataTypes,
-                columnMergers,
-                node.getScanOrder() == Ordering.ASC
-                    ? new AscTimeComparator()
-                    : new DescTimeComparator());
           }
 
           private Operator generateLeftOuterTimeJoinOperator(
@@ -1293,6 +1257,18 @@ public class DataNodeTableOperatorGenerator
       return new EmptyDataOperator(operatorContext);
     }
 
+    context.getInstanceContext().collectTable(node.getQualifiedObjectName().getObjectName());
+    DataDriverContext dataDriverContext = (DataDriverContext) context.getDriverContext();
+    dataDriverContext.setQueryDataSourceType(QueryDataSourceType.EXTERNAL_TSFILE_SCAN);
+    dataDriverContext.setInputDriver(true);
+    context
+        .getInstanceContext()
+        .addExternalTsFileQueryResource(node.getExternalTsFileQueryResource());
+
+    if (node.isTreeDeviceScan()) {
+      return createExternalTreeScan(node, context, dataDriverContext);
+    }
+
     TopKRuntimeFilter topKRuntimeFilter = resolveTopKRuntimeFilterForDeviceScan(node, context);
     AbstractTableScanOperator.AbstractTableScanOperatorParameter parameter =
         constructAbstractTableScanOperatorParameter(
@@ -1306,33 +1282,126 @@ public class DataNodeTableOperatorGenerator
     AbstractTableScanOperator externalTsFileTableScanOperator =
         new ExternalTsFileTableScanOperator(parameter, node.getDeviceTaskPartitionIndex());
 
-    context.getInstanceContext().collectTable(node.getQualifiedObjectName().getObjectName());
-
-    DataDriverContext dataDriverContext = (DataDriverContext) context.getDriverContext();
     dataDriverContext.addSourceOperator(externalTsFileTableScanOperator);
-    dataDriverContext.setQueryDataSourceType(QueryDataSourceType.EXTERNAL_TSFILE_SCAN);
-    dataDriverContext.setInputDriver(true);
-    context
-        .getInstanceContext()
-        .addExternalTsFileQueryResource(node.getExternalTsFileQueryResource());
-
     return externalTsFileTableScanOperator;
+  }
+
+  private Operator createExternalTreeScan(
+      ExternalTsFileScanNode node, LocalExecutionPlanContext context, DataDriverContext driver) {
+    // A fragment for an external scan owns exactly one file resource. Tree readers must
+    // apply tree modifications and omit timestamps with no selected values.
+    context.getInstanceContext().setIgnoreAllNullRows(true);
+    DeviceEntry device = node.getDeviceEntries().get(0);
+    CommonTableScanOperatorParameters columns =
+        new CommonTableScanOperatorParameters(
+            node, node.getExternalTsFileQueryResource().getTreeMeasurementNames(), false);
+    OperatorContext operatorContext =
+        addOperatorContext(
+            context, node.getPlanNodeId(), ExternalTsFileScanNode.class.getSimpleName());
+    Set<String> sensors = new HashSet<>(columns.measurementColumnNames);
+    Filter timeFilter =
+        node.getTimePredicate()
+            .map(predicate -> registerTimeFilter(context, predicate))
+            .orElse(null);
+    List<TSDataType> types = IMeasurementSchema.getDataTypeList(columns.measurementSchemas);
+    Operator result;
+    if (device instanceof NonAlignedDeviceEntry) {
+      List<Operator> scans = new ArrayList<>();
+      for (IMeasurementSchema schema : columns.measurementSchemas) {
+        SeriesScanOperator scan =
+            new SeriesScanOperator(
+                operatorContext,
+                node.getPlanNodeId(),
+                new NonAlignedFullPath(device.getDeviceID(), schema),
+                node.getScanOrder(),
+                treeFileScanOptions(timeFilter, sensors));
+        driver.addSourceOperator(scan);
+        scans.add(scan);
+      }
+      result =
+          generateFullOuterTimeJoinOperator(operatorContext, node.getScanOrder(), scans, types);
+    } else {
+      sensors.add("");
+      AlignedFullPath path =
+          new AlignedFullPath(
+              device.getDeviceID(),
+              columns.measurementColumnNames,
+              columns.measurementSchemas,
+              sensors);
+      AlignedSeriesScanOperator scan =
+          new AlignedSeriesScanOperator(
+              operatorContext,
+              node.getPlanNodeId(),
+              path,
+              node.getScanOrder(),
+              treeFileScanOptions(timeFilter, sensors),
+              false,
+              types,
+              TSFileDescriptor.getInstance().getConfig().getMaxTsBlockLineNumber());
+      driver.addSourceOperator(scan);
+      result = scan;
+    }
+    if (node.getPushDownOffset() > 0) {
+      result = new OffsetOperator(operatorContext, node.getPushDownOffset(), result);
+    }
+    if (node.getPushDownLimit() > 0) {
+      result = new LimitOperator(operatorContext, node.getPushDownLimit(), result);
+    }
+    return new TreeToTableViewAdaptorOperator(
+        operatorContext, device, columns.columnsIndexArray, columns.columnSchemas, result, null);
+  }
+
+  private static SeriesScanOptions treeFileScanOptions(Filter timeFilter, Set<String> sensors) {
+    SeriesScanOptions.Builder builder = new SeriesScanOptions.Builder();
+    if (timeFilter != null) {
+      builder.withGlobalTimeFilter(timeFilter.copy());
+    }
+    builder.withAllSensors(sensors);
+    return builder.build();
+  }
+
+  private static Operator generateFullOuterTimeJoinOperator(
+      OperatorContext operatorContext,
+      Ordering order,
+      List<Operator> operators,
+      List<TSDataType> dataTypes) {
+    if (operators.isEmpty()) {
+      return null;
+    }
+    if (operators.size() == 1) {
+      return operators.get(0);
+    }
+    List<ColumnMerger> columnMergers = new ArrayList<>(operators.size());
+    for (int i = 0; i < operators.size(); i++) {
+      columnMergers.add(
+          new SingleColumnMerger(
+              new InputLocation(i, 0),
+              order == Ordering.ASC ? new AscTimeComparator() : new DescTimeComparator()));
+    }
+    return new FullOuterTimeJoinOperator(
+        operatorContext,
+        operators,
+        order,
+        dataTypes,
+        columnMergers,
+        order == Ordering.ASC ? new AscTimeComparator() : new DescTimeComparator());
   }
 
   private SeriesScanOptions.Builder getSeriesScanOptionsBuilder(
       LocalExecutionPlanContext context, @Nonnull Expression timePredicate) {
-    SeriesScanOptions.Builder scanOptionsBuilder = new SeriesScanOptions.Builder();
+    return new SeriesScanOptions.Builder()
+        .withGlobalTimeFilter(registerTimeFilter(context, timePredicate).copy());
+  }
 
+  private Filter registerTimeFilter(LocalExecutionPlanContext context, Expression timePredicate) {
     Filter timeFilter =
         timePredicate.accept(
             new ConvertPredicateToTimeFilterVisitor(
                 context.getZoneId(), TimestampPrecisionUtils.currPrecision),
             null);
     context.getDriverContext().getFragmentInstanceContext().setTimeFilterForTableModel(timeFilter);
-    // time filter may be stateful, so we need to copy it
-    scanOptionsBuilder.withGlobalTimeFilter(timeFilter.copy());
-
-    return scanOptionsBuilder;
+    // Register once per scan and give each series its own copy of the stateful filter.
+    return timeFilter;
   }
 
   @Override

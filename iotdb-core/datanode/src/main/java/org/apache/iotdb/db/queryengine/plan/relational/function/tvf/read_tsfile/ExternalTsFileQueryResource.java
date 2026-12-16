@@ -95,6 +95,7 @@ public class ExternalTsFileQueryResource {
   private final List<DeviceEntry> sharedDeviceEntries = new ArrayList<>();
   private final List<DeviceTaskPartition> deviceTaskPartitions = new ArrayList<>();
   private Comparator<DeviceEntry> deviceEntryComparator;
+  private Map<String, String> treeMeasurementNames;
 
   // Counts FragmentInstances that have entered runtime datasource initialization and may read
   // files under queryTempRoot. QueryExecution cleanup only closes this resource when the count is
@@ -129,6 +130,19 @@ public class ExternalTsFileQueryResource {
     }
   }
 
+  public void setTreeDevice(DeviceEntry device, Map<String, String> measurementNames) {
+    sharedDeviceEntries.add(device);
+    treeMeasurementNames = measurementNames;
+  }
+
+  public boolean isTreeDeviceScan() {
+    return treeMeasurementNames != null;
+  }
+
+  public Map<String, String> getTreeMeasurementNames() {
+    return treeMeasurementNames;
+  }
+
   public void collectDeviceEntries(
       SchemaFilter schemaFilter, Comparator<DeviceEntry> comparator, int partitionCount) {
     if (partitionCount <= 0) {
@@ -137,6 +151,12 @@ public class ExternalTsFileQueryResource {
     }
     this.deviceEntryComparator = comparator;
     acquireMemoryForTsFileReaders();
+    if (isTreeDeviceScan()) {
+      // The exact device and its files were resolved during analysis. Native series scans use
+      // the file list directly and do not need a device iterator or spilled offset tasks.
+      getOrCreateDeviceTaskPartition(0).deviceEntryIndexes.add(0);
+      return;
+    }
     ExternalTsFileDeviceFilterVisitor deviceFilterVisitor = new ExternalTsFileDeviceFilterVisitor();
     try (DeviceCollector deviceCollector = new DeviceCollector()) {
       while (deviceCollector.hasNextDevice()) {

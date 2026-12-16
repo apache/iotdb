@@ -23,8 +23,6 @@ import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.udf.api.exception.UDFArgumentNotValidException;
 
-import org.apache.tsfile.common.conf.TSFileConfig;
-import org.apache.tsfile.common.constant.TsFileConstant;
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.TableSchema;
@@ -33,101 +31,37 @@ import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 
 import java.io.File;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.stream.Stream;
 
 import static org.apache.iotdb.commons.schema.table.TsTable.TIME_COLUMN_NAME;
 
-final class TsFileSchemaCollector {
+final class TsFileSchemaCollector extends AbstractTsFileSchemaCollector<TableSchema> {
   private final String specifiedTableName;
-  private final MPPQueryContext mppQueryContext;
   private String tableName;
-  private final List<File> tsFiles = new ArrayList<>();
   private MergedTableSchemaBuilder schemaBuilder;
   private TableSchema mergedTableSchema;
 
   TsFileSchemaCollector(String specifiedTableName, MPPQueryContext mppQueryContext) {
+    super(mppQueryContext);
     this.specifiedTableName =
         specifiedTableName == null ? null : specifiedTableName.toLowerCase(Locale.ENGLISH);
-    this.mppQueryContext = mppQueryContext;
     this.tableName = this.specifiedTableName;
-  }
-
-  void collect(List<String> tsFilePaths) {
-    for (String tsFilePath : tsFilePaths) {
-      Path path = new File(tsFilePath).toPath();
-      if (!Files.exists(path)) {
-        throw new UDFArgumentNotValidException(
-            DataNodeQueryMessages.TSFILE_PATH_DOES_NOT_EXIST + tsFilePath);
-      }
-      if (Files.isRegularFile(path)) {
-        checkTimeOutIfNeeded();
-        TableSchema tableSchema = readTableSchema(specifiedTableName, path.toFile(), true);
-        collect(path.toFile(), tableSchema);
-        continue;
-      }
-      if (!Files.isDirectory(path)) {
-        throw new UDFArgumentNotValidException(
-            DataNodeQueryMessages.TSFILE_PATH_IS_NEITHER_A_FILE_NOR_A_DIRECTORY + tsFilePath);
-      }
-      collectFromDirectory(tsFilePath, path);
-    }
-    if (tsFiles.isEmpty()) {
-      throw new UDFArgumentNotValidException(DataNodeQueryMessages.NO_VALID_TSFILES_FOUND);
-    }
   }
 
   String getTableName() {
     return tableName;
   }
 
-  List<File> getTsFiles() {
-    return tsFiles;
-  }
-
   TableSchema getMergedTableSchema() {
     return mergedTableSchema;
   }
 
-  private void collectFromDirectory(String tsFilePath, Path path) {
-    try (Stream<Path> walkedPaths = Files.walk(path)) {
-      Iterator<Path> iterator =
-          walkedPaths.filter(Files::isRegularFile).filter(this::hasTsFileSuffix).iterator();
-      while (iterator.hasNext()) {
-        Path filePath = iterator.next();
-        checkTimeOutIfNeeded();
-        TableSchema tableSchema = readTableSchema(specifiedTableName, filePath.toFile(), false);
-        collect(filePath.toFile(), tableSchema);
-      }
-    } catch (IOException e) {
-      throw new UDFArgumentNotValidException(
-          DataNodeQueryMessages.FAILED_TO_SCAN_TSFILE_PATH + tsFilePath);
-    }
-  }
-
-  private boolean hasTsFileSuffix(Path filePath) {
-    Path fileName = filePath.getFileName();
-    return fileName != null && fileName.toString().endsWith(TsFileConstant.TSFILE_SUFFIX);
-  }
-
-  private void checkTimeOutIfNeeded() {
-    if (mppQueryContext != null) {
-      mppQueryContext.checkTimeOut();
-    }
-  }
-
-  private void collect(File tsFile, TableSchema tableSchema) {
-    if (tableSchema == null) {
-      return;
-    }
+  @Override
+  void merge(TableSchema tableSchema) {
     String currentTableName = tableSchema.getTableName().toLowerCase(Locale.ENGLISH);
     if (tableName == null) {
       tableName = currentTableName;
@@ -138,7 +72,6 @@ final class TsFileSchemaCollector {
               tableName,
               currentTableName));
     }
-    tsFiles.add(tsFile);
     if (schemaBuilder == null) {
       schemaBuilder = new MergedTableSchemaBuilder(tableName, tableSchema);
     } else {
@@ -147,34 +80,8 @@ final class TsFileSchemaCollector {
     mergedTableSchema = schemaBuilder.build();
   }
 
-  private TableSchema readTableSchema(
-      String specifiedTableName, File tsFile, boolean failOnInvalidTsFile) {
-    if (!tsFile.canRead()) {
-      if (failOnInvalidTsFile) {
-        throw invalidTsFileException(tsFile);
-      }
-      return null;
-    }
-    try (TsFileSequenceReader reader = new TsFileSequenceReader(tsFile.getAbsolutePath())) {
-      if (!isValidTsFile(reader)) {
-        if (failOnInvalidTsFile) {
-          throw invalidTsFileException(tsFile);
-        }
-        return null;
-      }
-      return readTableSchemaFromValidTsFile(specifiedTableName, tsFile, reader);
-    } catch (UDFArgumentNotValidException e) {
-      throw e;
-    } catch (Exception e) {
-      if (failOnInvalidTsFile) {
-        throw invalidTsFileException(tsFile);
-      }
-      return null;
-    }
-  }
-
-  private TableSchema readTableSchemaFromValidTsFile(
-      String specifiedTableName, File tsFile, TsFileSequenceReader reader) {
+  @Override
+  TableSchema readSchema(File tsFile, TsFileSequenceReader reader) {
     try {
       return selectTableSchema(specifiedTableName, tsFile, reader.getTableSchemaMap());
     } catch (UDFArgumentNotValidException e) {
@@ -206,17 +113,6 @@ final class TsFileSchemaCollector {
     } catch (Exception e) {
       throw failedToReadTableSchemaException(tsFile);
     }
-  }
-
-  private boolean isValidTsFile(TsFileSequenceReader reader) throws IOException {
-    return TSFileConfig.MAGIC_STRING.equals(reader.readHeadMagic())
-        && reader.readVersionNumber() == TSFileConfig.VERSION_NUMBER
-        && TSFileConfig.MAGIC_STRING.equals(reader.readTailMagic());
-  }
-
-  private UDFArgumentNotValidException invalidTsFileException(File tsFile) {
-    return new UDFArgumentNotValidException(
-        DataNodeQueryMessages.FILE_IS_NOT_A_VALID_TSFILE + tsFile.getAbsolutePath());
   }
 
   private UDFArgumentNotValidException failedToReadTableSchemaException(File tsFile) {
