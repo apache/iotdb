@@ -20,6 +20,8 @@
 package org.apache.iotdb.db.utils;
 
 import org.apache.iotdb.commons.exception.IoTDBException;
+import org.apache.iotdb.db.conf.IoTDBDescriptor;
+import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.plan.execution.IQueryExecution;
 import org.apache.iotdb.db.queryengine.plan.execution.PendingResultFragment;
@@ -49,6 +51,11 @@ import java.util.Optional;
 public class QueryDataSetUtils {
 
   private static final int FLAG = 0x01;
+
+  private static final long ARRAY_HEADER_SIZE = 16;
+  private static final long ARRAY_REFERENCE_SIZE = 8;
+  private static final long BINARY_INSTANCE_SIZE_ESTIMATE = 32;
+  private static final long BITMAP_INSTANCE_SIZE_ESTIMATE = 32;
 
   private static final TSFileConfig TSFLE_CONFIG = TSFileDescriptor.getInstance().getConfig();
 
@@ -459,6 +466,15 @@ public class QueryDataSetUtils {
   }
 
   public static long[] readTimesFromBuffer(ByteBuffer buffer, int size) {
+    return readTimesFromBuffer(buffer, size, null);
+  }
+
+  public static long[] readTimesFromBuffer(
+      ByteBuffer buffer, int size, DecodedSizeBudget decodedSizeBudget) {
+    validateBufferSize((long) size * Long.BYTES, buffer.remaining());
+    if (decodedSizeBudget != null) {
+      decodedSizeBudget.consume(getArrayAllocationSize(size, Long.BYTES));
+    }
     long[] times = new long[size];
     for (int i = 0; i < size; i++) {
       times[i] = buffer.getLong();
@@ -475,14 +491,37 @@ public class QueryDataSetUtils {
   }
 
   public static Optional<BitMap[]> readBitMapsFromBuffer(ByteBuffer buffer, int columns, int size) {
+    return readBitMapsFromBuffer(buffer, columns, size, null);
+  }
+
+  public static Optional<BitMap[]> readBitMapsFromBuffer(
+      ByteBuffer buffer, int columns, int size, DecodedSizeBudget decodedSizeBudget) {
+    validateRowCount(columns, Integer.MAX_VALUE);
+    validateRowCount(size, Integer.MAX_VALUE);
     if (!buffer.hasRemaining()) {
       return Optional.empty();
+    }
+    validateBufferSize(columns, buffer.remaining());
+    ByteBuffer validationBuffer = buffer.duplicate();
+    long allocationSize = getArrayAllocationSize(columns, ARRAY_REFERENCE_SIZE);
+    for (int i = 0; i < columns; i++) {
+      boolean hasBitMap = BytesUtils.byteToBool(validationBuffer.get());
+      if (hasBitMap) {
+        int bitmapSize = getBitmapSizeInBytes(size);
+        validateBufferSize(bitmapSize, validationBuffer.remaining());
+        validationBuffer.position(validationBuffer.position() + bitmapSize);
+        allocationSize +=
+            BITMAP_INSTANCE_SIZE_ESTIMATE + getArrayAllocationSize(bitmapSize, Byte.BYTES);
+      }
+    }
+    if (decodedSizeBudget != null) {
+      decodedSizeBudget.consume(allocationSize);
     }
     BitMap[] bitMaps = new BitMap[columns];
     for (int i = 0; i < columns; i++) {
       boolean hasBitMap = BytesUtils.byteToBool(buffer.get());
       if (hasBitMap) {
-        byte[] bytes = new byte[BitMap.getSizeOfBytes(size)];
+        byte[] bytes = new byte[getBitmapSizeInBytes(size)];
         buffer.get(bytes);
         bitMaps[i] = new BitMap(size, bytes);
       }
@@ -499,7 +538,7 @@ public class QueryDataSetUtils {
     for (int i = 0; i < columns; i++) {
       boolean hasBitMap = BytesUtils.byteToBool(stream.readByte());
       if (hasBitMap) {
-        byte[] bytes = new byte[BitMap.getSizeOfBytes(size)];
+        byte[] bytes = new byte[getBitmapSizeInBytes(size)];
         stream.readFully(bytes);
         bitMaps[i] = new BitMap(size, bytes);
       }
@@ -528,6 +567,50 @@ public class QueryDataSetUtils {
   @SuppressWarnings("squid:S3776") // Suppress high Cognitive Complexity warning
   public static Object[] readTabletValuesFromBuffer(
       ByteBuffer buffer, TSDataType[] types, int columns, int size) {
+    return readTabletValuesFromBuffer(buffer, types, columns, size, Long.MAX_VALUE);
+  }
+
+  public static Object[] readTabletValuesFromBuffer(
+      ByteBuffer buffer, TSDataType[] types, int columns, int size, long maximumDecodedSize) {
+    validateTabletRowCount(size, types, maximumDecodedSize);
+    return readTabletValuesFromBuffer(
+        buffer, types, columns, size, new DecodedSizeBudget(maximumDecodedSize));
+  }
+
+  public static Object[] readTabletValuesFromBuffer(
+      ByteBuffer buffer,
+      TSDataType[] types,
+      int columns,
+      int size,
+      DecodedSizeBudget decodedSizeBudget) {
+    if (columns != types.length) {
+      throw new IllegalArgumentException(
+          String.format(
+              DataNodeMiscMessages.EXCEPTION_INVALID_TABLET_COLUMN_COUNT_ARG_EXPECTED_ARG_31028900,
+              columns,
+              types.length));
+    }
+    validateRowCount(size, Integer.MAX_VALUE);
+    long allocationSize = getArrayAllocationSize(columns, ARRAY_REFERENCE_SIZE);
+    ByteBuffer validationBuffer = buffer.duplicate();
+    for (TSDataType type : types) {
+      allocationSize += getTabletColumnAllocationSize(type, size);
+      if (type.isBinary()) {
+        for (int index = 0; index < size; index++) {
+          validateBufferSize(Integer.BYTES, validationBuffer.remaining());
+          int binarySize = validationBuffer.getInt();
+          validateBufferSize(binarySize, validationBuffer.remaining());
+          allocationSize += binarySize;
+          validationBuffer.position(validationBuffer.position() + binarySize);
+        }
+      } else {
+        long columnSize = (long) size * getMinimumBytesPerValue(type);
+        validateBufferSize(columnSize, validationBuffer.remaining());
+        validationBuffer.position(validationBuffer.position() + (int) columnSize);
+      }
+    }
+    decodedSizeBudget.consume(allocationSize);
+
     Object[] values = new Object[columns];
     for (int i = 0; i < columns; i++) {
       values[i] =
@@ -536,6 +619,130 @@ public class QueryDataSetUtils {
               .apply(buffer, size);
     }
     return values;
+  }
+
+  public static void validateTabletRowCount(int size, TSDataType[] types, long maximumDecodedSize) {
+    validateRowCount(size, maximumDecodedSize / getMinimumMemoryBytesPerRow(types));
+  }
+
+  public static long getMaximumRpcTabletDecodedSize() {
+    // Limit decoded data per RPC request. This does not bound aggregate memory from concurrent
+    // requests.
+    return IoTDBDescriptor.getInstance().getConfig().getThriftMaxFrameSize();
+  }
+
+  private static long getMinimumMemoryBytesPerRow(TSDataType[] types) {
+    long bytesPerRow = Long.BYTES;
+    for (TSDataType type : types) {
+      bytesPerRow += getMinimumMemoryBytesPerValue(type);
+    }
+    return bytesPerRow;
+  }
+
+  private static int getMinimumBytesPerValue(TSDataType type) {
+    return switch (type) {
+      case BOOLEAN -> Byte.BYTES;
+      case INT32, DATE, FLOAT, TEXT, BLOB, STRING, OBJECT -> Integer.BYTES;
+      case INT64, TIMESTAMP, DOUBLE -> Long.BYTES;
+      case VECTOR, UNKNOWN ->
+          throw new UnSupportedDataTypeException(
+              String.format(
+                  DataNodeMiscMessages
+                      .MISC_EXCEPTION_DATA_TYPE_S_IS_NOT_SUPPORTED_WHEN_CONVERT_DATA_AT_CLIENT_405429CC,
+                  type));
+    };
+  }
+
+  private static long getMinimumMemoryBytesPerValue(TSDataType type) {
+    return switch (type) {
+      case BOOLEAN -> Byte.BYTES;
+      case INT32, DATE, FLOAT -> Integer.BYTES;
+      case INT64, TIMESTAMP, DOUBLE -> Long.BYTES;
+      case TEXT, BLOB, STRING, OBJECT -> {
+        // Account for each value's reference, Binary wrapper, and empty byte array.
+        yield ARRAY_REFERENCE_SIZE + BINARY_INSTANCE_SIZE_ESTIMATE + ARRAY_HEADER_SIZE;
+      }
+      case VECTOR, UNKNOWN ->
+          throw new UnSupportedDataTypeException(
+              String.format(
+                  DataNodeMiscMessages
+                      .MISC_EXCEPTION_DATA_TYPE_S_IS_NOT_SUPPORTED_WHEN_CONVERT_DATA_AT_CLIENT_405429CC,
+                  type));
+    };
+  }
+
+  public static void validateRowCount(long size, long maximum) {
+    if (size < 0 || size > maximum) {
+      throw new IllegalArgumentException(
+          String.format(
+              DataNodeMiscMessages.EXCEPTION_INVALID_TABLET_ROW_COUNT_ARG_MAXIMUM_ARG_607C841E,
+              size,
+              maximum));
+    }
+  }
+
+  public static void validateBufferSize(long size, long available) {
+    if (size < 0 || size > available) {
+      throw new IllegalArgumentException(
+          String.format(
+              DataNodeMiscMessages.EXCEPTION_INVALID_TABLET_BUFFER_SIZE_ARG_AVAILABLE_ARG_198A42BC,
+              size,
+              available));
+    }
+  }
+
+  private static int getBitmapSizeInBytes(int size) {
+    validateRowCount(size, Integer.MAX_VALUE);
+    return (int) (((long) size + Byte.SIZE - 1) / Byte.SIZE);
+  }
+
+  private static long getTabletColumnAllocationSize(TSDataType type, int size) {
+    long allocationSize = getTabletColumnArrayAllocationSize(type, size);
+    if (type.isBinary()) {
+      allocationSize += (long) size * (BINARY_INSTANCE_SIZE_ESTIMATE + ARRAY_HEADER_SIZE);
+    }
+    return allocationSize;
+  }
+
+  static long getTabletValuesArrayAllocationSize(int columns) {
+    return getArrayAllocationSize(columns, ARRAY_REFERENCE_SIZE);
+  }
+
+  static long getTabletColumnArrayAllocationSize(TSDataType type, int size) {
+    return getArrayAllocationSize(
+        size, type.isBinary() ? ARRAY_REFERENCE_SIZE : getMinimumBytesPerValue(type));
+  }
+
+  static long getBinaryValueAllocationSize(int binarySize) {
+    return BINARY_INSTANCE_SIZE_ESTIMATE + getArrayAllocationSize(binarySize, Byte.BYTES);
+  }
+
+  private static long getArrayAllocationSize(int length, long elementSize) {
+    return ARRAY_HEADER_SIZE + (long) length * elementSize;
+  }
+
+  public static final class DecodedSizeBudget {
+    private long remainingSize;
+
+    public DecodedSizeBudget(long maximumSize) {
+      this.remainingSize = maximumSize;
+    }
+
+    public long getRemainingSize() {
+      return remainingSize;
+    }
+
+    public void consume(long size) {
+      if (size < 0 || size > remainingSize) {
+        throw new IllegalArgumentException(
+            String.format(
+                DataNodeMiscMessages
+                    .EXCEPTION_DECODED_TABLET_ALLOCATION_ARG_BYTES_EXCEEDS_REMAINING_BUDGET_ARG_BYTES_E1B36295,
+                size,
+                remainingSize));
+      }
+      remainingSize -= size;
+    }
   }
 
   public static Object[] readTabletValuesFromStream(

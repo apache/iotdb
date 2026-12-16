@@ -1961,6 +1961,19 @@ public final class DataNodeMiscMessages {
   public static final String LOG_TIMESERIES_ARG_OVERLAP_WITHIN_ONE_PAGE_A712F779 =
       "-------- 时间序列 %s 在同一 Page 内存在重叠";
 
+  public static final String EXCEPTION_INVALID_TABLET_ROW_COUNT_ARG_MAXIMUM_ARG_607C841E =
+      "Tablet 行数 %s 无效，最大允许值为 %s";
+  public static final String EXCEPTION_INVALID_TABLET_BUFFER_SIZE_ARG_AVAILABLE_ARG_198A42BC =
+      "Tablet 缓冲区大小 %s 字节无效，可用字节数为 %s";
+  public static final String EXCEPTION_INVALID_TABLET_COLUMN_COUNT_ARG_EXPECTED_ARG_31028900 =
+      "Tablet 列数 %s 无效，预期值为 %s";
+  public static final String
+      EXCEPTION_INVALID_TABLET_UNCOMPRESSED_LENGTH_ARG_MAXIMUM_ALLOWED_ARG_59F6680B =
+          "Tablet 解压后长度 %s 字节无效，最大允许长度为 %s 字节";
+  public static final String
+      EXCEPTION_DECODED_TABLET_ALLOCATION_ARG_BYTES_EXCEEDS_REMAINING_BUDGET_ARG_BYTES_E1B36295 =
+          "Tablet 解码分配大小 %s 字节超出剩余预算 %s 字节";
+
   public static final String
       LOG_FAILED_TO_CLEAN_UP_INTERNAL_CLIENT_SESSION_AFTER_CONNECTION_CLOSED_9BD1700E =
           "连接关闭后清理内部客户端会话失败";

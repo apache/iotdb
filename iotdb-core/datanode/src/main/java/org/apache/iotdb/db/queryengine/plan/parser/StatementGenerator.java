@@ -334,14 +334,18 @@ public class StatementGenerator {
 
   public static InsertTabletStatement createStatement(TSInsertTabletReq insertTabletReq)
       throws IllegalPathException {
+    return createStatement(insertTabletReq, createTabletStatementShell(insertTabletReq));
+  }
+
+  /**
+   * Decodes a tablet request into an existing statement. The statement may be the shell used for a
+   * pre-decode authorization check, so its path, measurements, and column categories are
+   * intentionally preserved.
+   */
+  public static InsertTabletStatement createStatement(
+      TSInsertTabletReq insertTabletReq, InsertTabletStatement insertStatement)
+      throws IllegalPathException {
     final long startTime = System.nanoTime();
-    // construct insert statement
-    InsertTabletStatement insertStatement = new InsertTabletStatement();
-    insertStatement.setDevicePath(
-        insertTabletReq.isWriteToTable()
-            ? new PartialPath(insertTabletReq.getPrefixPath(), false)
-            : DEVICE_PATH_CACHE.getPartialPath(insertTabletReq.getPrefixPath()));
-    insertStatement.setMeasurements(insertTabletReq.getMeasurements().toArray(new String[0]));
     TSDataType[] dataTypes = deserializeDataTypes(insertTabletReq.types);
     insertStatement.setDataTypes(dataTypes);
 
@@ -356,7 +360,20 @@ public class StatementGenerator {
                     .map(TSEncoding::deserialize)
                     .collect(Collectors.toList())
                 : Collections.nCopies(dataTypes.length + 1, TSEncoding.PLAIN),
-            insertTabletReq.size);
+            insertTabletReq.size,
+            QueryDataSetUtils.getMaximumRpcTabletDecodedSize());
+
+    if (insertTabletReq.size == 0
+        || insertTabletReq.getMeasurementsSize() == 0
+        || dataTypes.length == 0) {
+      insertStatement.setTimes(new long[0]);
+      insertStatement.setColumns(new Object[0]);
+      insertStatement.setRowCount(insertTabletReq.size);
+      insertStatement.setAligned(insertTabletReq.isAligned);
+      insertStatement.setWriteToTable(insertTabletReq.isWriteToTable());
+      PERFORMANCE_OVERVIEW_METRICS.recordParseCost(System.nanoTime() - startTime);
+      return insertStatement;
+    }
 
     long[] timestamps = tabletDecoder.decodeTime(insertTabletReq.timestamps);
     Pair<Object[], ByteBuffer> valueAndRemainingBuffer =
@@ -364,7 +381,8 @@ public class StatementGenerator {
     insertStatement.setTimes(timestamps);
     insertStatement.setColumns(valueAndRemainingBuffer.left);
     insertStatement.setBitMaps(
-        QueryDataSetUtils.readBitMapsFromBuffer(
+        tabletDecoder
+            .decodeBitMaps(
                 valueAndRemainingBuffer.right, insertTabletReq.types.size(), insertTabletReq.size)
             .orElse(null));
 
@@ -372,57 +390,112 @@ public class StatementGenerator {
 
     insertStatement.setAligned(insertTabletReq.isAligned);
     insertStatement.setWriteToTable(insertTabletReq.isWriteToTable());
-    if (insertTabletReq.isWriteToTable()) {
-      if (!insertTabletReq.isSetColumnCategories()
-          || insertTabletReq.getColumnCategoriesSize() != insertTabletReq.getMeasurementsSize()) {
+    PERFORMANCE_OVERVIEW_METRICS.recordParseCost(System.nanoTime() - startTime);
+    return insertStatement;
+  }
+
+  public static boolean shouldCheckTabletAuthorization(TSInsertTabletReq req) {
+    return req.size > 0 && req.getMeasurementsSize() > 0;
+  }
+
+  public static InsertTabletStatement createStatementForAuthorization(TSInsertTabletReq req)
+      throws IllegalPathException {
+    return createTabletStatementShell(req);
+  }
+
+  private static InsertTabletStatement createTabletStatementShell(TSInsertTabletReq req)
+      throws IllegalPathException {
+    InsertTabletStatement statement = new InsertTabletStatement();
+    statement.setDevicePath(
+        req.isWriteToTable()
+            ? new PartialPath(req.getPrefixPath(), false)
+            : DEVICE_PATH_CACHE.getPartialPath(req.getPrefixPath()));
+    statement.setMeasurements(req.getMeasurements().toArray(new String[0]));
+    statement.setWriteToTable(req.isWriteToTable());
+    if (req.isWriteToTable()) {
+      if (!req.isSetColumnCategories()
+          || req.getColumnCategoriesSize() != req.getMeasurementsSize()) {
         throw new IllegalArgumentException(
             DataNodeQueryMessages
                 .QUERY_EXCEPTION_MISSING_OR_INVALID_COLUMN_CATEGORIES_FOR_TABLE_INSERTION_5DF990B9);
       }
       TsTableColumnCategory[] columnCategories =
-          new TsTableColumnCategory[insertTabletReq.columnCategories.size()];
+          new TsTableColumnCategory[req.columnCategories.size()];
       for (int i = 0; i < columnCategories.length; i++) {
         columnCategories[i] =
             TsTableColumnCategory.fromTsFileColumnCategory(
-                ColumnCategory.values()[insertTabletReq.columnCategories.get(i).intValue()]);
+                ColumnCategory.values()[req.columnCategories.get(i).intValue()]);
       }
-      insertStatement.setColumnCategories(columnCategories);
-      if (insertTabletReq.isSetDatabase()) {
-        String database = insertTabletReq.getDatabase().toLowerCase(Locale.ENGLISH);
+      statement.setColumnCategories(columnCategories);
+      if (req.isSetDatabase()) {
+        String database = req.getDatabase().toLowerCase(Locale.ENGLISH);
         TableConfigTaskVisitor.validateDatabaseName(database);
-        insertStatement.setDatabaseName(database);
+        statement.setDatabaseName(database);
       }
     }
-    PERFORMANCE_OVERVIEW_METRICS.recordParseCost(System.nanoTime() - startTime);
-    return insertStatement;
+    return statement;
+  }
+
+  public static boolean shouldCheckTableModelTabletAuthorization(TSInsertTabletReq req) {
+    return req.size > 0 && req.getMeasurementsSize() > 0 && req.getTypesSize() > 0;
   }
 
   public static InsertMultiTabletsStatement createStatement(TSInsertTabletsReq req)
       throws IllegalPathException {
+    return createStatement(req, null);
+  }
+
+  /**
+   * Decodes a batch request into the statements already created for authorization when possible.
+   * Entries omitted from authorization because they are empty are skipped without decoding their
+   * tablet data.
+   */
+  public static InsertMultiTabletsStatement createStatement(
+      TSInsertTabletsReq req, InsertMultiTabletsStatement authorizationStatement)
+      throws IllegalPathException {
     final long startTime = System.nanoTime();
-    // construct insert statement
-    InsertMultiTabletsStatement insertStatement = new InsertMultiTabletsStatement();
+    InsertMultiTabletsStatement insertStatement =
+        authorizationStatement == null ? new InsertMultiTabletsStatement() : authorizationStatement;
     int tabletCount = req.prefixPaths.size();
     List<InsertTabletStatement> insertTabletStatementList = new ArrayList<>(tabletCount);
+    List<InsertTabletStatement> authorizationTabletStatements =
+        authorizationStatement == null
+            ? Collections.emptyList()
+            : authorizationStatement.getInsertTabletStatementList();
+    int authorizationTabletIndex = 0;
+    QueryDataSetUtils.DecodedSizeBudget decodedSizeBudget =
+        new QueryDataSetUtils.DecodedSizeBudget(QueryDataSetUtils.getMaximumRpcTabletDecodedSize());
     for (int i = 0; i < tabletCount; i++) {
       List<String> measurements = req.measurementsList.get(i);
       TSDataType[] dataTypes = deserializeDataTypes(req.typesList.get(i));
       int rowCount = req.sizeList.get(i);
-      InsertTabletStatement insertTabletStatement = new InsertTabletStatement();
-      insertTabletStatement.setDevicePath(DEVICE_PATH_CACHE.getPartialPath(req.prefixPaths.get(i)));
-      insertTabletStatement.setMeasurements(measurements.toArray(new String[0]));
+      QueryDataSetUtils.validateTabletRowCount(
+          rowCount, dataTypes, decodedSizeBudget.getRemainingSize());
+      if (rowCount == 0 || measurements.isEmpty() || dataTypes.length == 0) {
+        continue;
+      }
+      InsertTabletStatement insertTabletStatement;
+      if (authorizationStatement != null) {
+        insertTabletStatement = authorizationTabletStatements.get(authorizationTabletIndex++);
+      } else {
+        insertTabletStatement = new InsertTabletStatement();
+        insertTabletStatement.setDevicePath(
+            DEVICE_PATH_CACHE.getPartialPath(req.prefixPaths.get(i)));
+        insertTabletStatement.setMeasurements(measurements.toArray(new String[0]));
+      }
       long[] timestamps =
-          QueryDataSetUtils.readTimesFromBuffer(req.timestampsList.get(i), rowCount);
+          QueryDataSetUtils.readTimesFromBuffer(
+              req.timestampsList.get(i), rowCount, decodedSizeBudget);
       if (timestamps.length != 0) {
         TimestampPrecisionUtils.checkTimestampPrecision(timestamps[timestamps.length - 1]);
       }
       insertTabletStatement.setTimes(timestamps);
       insertTabletStatement.setColumns(
           QueryDataSetUtils.readTabletValuesFromBuffer(
-              req.valuesList.get(i), dataTypes, measurements.size(), rowCount));
+              req.valuesList.get(i), dataTypes, measurements.size(), rowCount, decodedSizeBudget));
       insertTabletStatement.setBitMaps(
           QueryDataSetUtils.readBitMapsFromBuffer(
-                  req.valuesList.get(i), measurements.size(), rowCount)
+                  req.valuesList.get(i), measurements.size(), rowCount, decodedSizeBudget)
               .orElse(null));
       insertTabletStatement.setRowCount(rowCount);
       insertTabletStatement.setDataTypes(dataTypes);
@@ -436,6 +509,24 @@ public class StatementGenerator {
     insertStatement.setInsertTabletStatementList(insertTabletStatementList);
     PERFORMANCE_OVERVIEW_METRICS.recordParseCost(System.nanoTime() - startTime);
     return insertStatement;
+  }
+
+  public static InsertMultiTabletsStatement createStatementForAuthorization(TSInsertTabletsReq req)
+      throws IllegalPathException {
+    InsertMultiTabletsStatement statement = new InsertMultiTabletsStatement();
+    List<InsertTabletStatement> tabletStatements = new ArrayList<>(req.prefixPaths.size());
+    for (int i = 0; i < req.prefixPaths.size(); i++) {
+      List<String> measurements = req.measurementsList.get(i);
+      if (req.sizeList.get(i) <= 0 || measurements.isEmpty() || req.typesList.get(i).isEmpty()) {
+        continue;
+      }
+      InsertTabletStatement tabletStatement = new InsertTabletStatement();
+      tabletStatement.setDevicePath(DEVICE_PATH_CACHE.getPartialPath(req.prefixPaths.get(i)));
+      tabletStatement.setMeasurements(measurements.toArray(new String[0]));
+      tabletStatements.add(tabletStatement);
+    }
+    statement.setInsertTabletStatementList(tabletStatements);
+    return statement;
   }
 
   private static TSDataType[] deserializeDataTypes(List<Integer> serializedDataTypes) {

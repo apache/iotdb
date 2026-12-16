@@ -121,6 +121,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -327,6 +328,7 @@ public class StatementGeneratorTest {
     assertEquals(1000L, statement.getTime());
   }
 
+  // A one-row tablet uses a four-byte INT32 value and an eight-byte timestamp.
   @Test
   public void testInsertTablet() throws IllegalPathException {
     TSInsertTabletReq req =
@@ -334,12 +336,67 @@ public class StatementGeneratorTest {
             101L,
             "root.sg.d1",
             Collections.singletonList("s1"),
-            ByteBuffer.wrap(new byte[] {0, 0, 0, 0}),
-            ByteBuffer.wrap(new byte[] {0, 0, 0, 0, 0, 0, 0, 0}),
+            ByteBuffer.allocate(Integer.BYTES).putInt(0).flip(),
+            ByteBuffer.allocate(Long.BYTES).putLong(0L).flip(),
             Collections.singletonList(1),
             1);
     InsertTabletStatement statement = StatementGenerator.createStatement(req);
     assertEquals(0L, statement.getMinTime());
+  }
+
+  // Decoding after authorization reuses the parsed statement and its authorization target.
+  @Test
+  public void testInsertTabletReusesAuthorizationStatement() throws IllegalPathException {
+    TSInsertTabletReq req =
+        new TSInsertTabletReq(
+            101L,
+            "root.sg.d1",
+            Collections.singletonList("s1"),
+            ByteBuffer.allocate(Integer.BYTES).putInt(1).flip(),
+            ByteBuffer.allocate(Long.BYTES).putLong(0L).flip(),
+            Collections.singletonList(1),
+            1);
+    InsertTabletStatement authorizationStatement =
+        StatementGenerator.createStatementForAuthorization(req);
+
+    assertSame(
+        authorizationStatement, StatementGenerator.createStatement(req, authorizationStatement));
+  }
+
+  // A tablet with no measurements returns empty without reading its payload buffers.
+  @Test
+  public void testInsertTabletSkipsValueDecodingWhenEmpty() throws IllegalPathException {
+    TSInsertTabletReq req =
+        new TSInsertTabletReq(
+            101L,
+            "table1",
+            Collections.emptyList(),
+            ByteBuffer.allocate(Long.BYTES).putLong(1L).flip(),
+            ByteBuffer.allocate(0),
+            Collections.singletonList((int) TSDataType.INT64.serialize()),
+            1);
+    req.setWriteToTable(true);
+    req.setColumnCategories(Collections.emptyList());
+
+    InsertTabletStatement statement = StatementGenerator.createStatement(req);
+
+    assertTrue(statement.isEmpty());
+  }
+
+  // A zero-row tablet returns empty without requiring a timestamp payload.
+  @Test
+  public void testInsertTabletSkipsValueDecodingWhenRowCountIsZero() throws IllegalPathException {
+    TSInsertTabletReq req =
+        new TSInsertTabletReq(
+            101L,
+            "root.sg.d1",
+            Collections.singletonList("s1"),
+            ByteBuffer.allocate(0),
+            ByteBuffer.allocate(0),
+            Collections.singletonList((int) TSDataType.INT64.serialize()),
+            0);
+
+    assertTrue(StatementGenerator.createStatement(req).isEmpty());
   }
 
   @Test
@@ -534,6 +591,7 @@ public class StatementGeneratorTest {
         ArrayIndexOutOfBoundsException.class, () -> insertTabletStatement.swapColumn(1, 3));
   }
 
+  // A one-row multi-tablet request uses an INT32 value and an eight-byte timestamp.
   @Test
   public void testInsertTablets() throws IllegalPathException {
     TSInsertTabletsReq req =
@@ -541,12 +599,52 @@ public class StatementGeneratorTest {
             101L,
             Collections.singletonList("root.sg.d1"),
             Collections.singletonList(Collections.singletonList("s1")),
-            Collections.singletonList(ByteBuffer.wrap(new byte[] {0, 0, 0, 0})),
-            Collections.singletonList(ByteBuffer.wrap(new byte[] {0, 0, 0, 0, 0, 0, 0, 0})),
+            Collections.singletonList(ByteBuffer.allocate(Integer.BYTES).putInt(1).flip()),
+            Collections.singletonList(ByteBuffer.allocate(Long.BYTES).putLong(0L).flip()),
             Collections.singletonList(Collections.singletonList(1)),
             Collections.singletonList(1));
     InsertMultiTabletsStatement statement = StatementGenerator.createStatement(req);
     assertEquals(Collections.singletonList(new PartialPath("root.sg.d1.s1")), statement.getPaths());
+  }
+
+  // Batch decoding reuses the tablet statements created for the authorization check.
+  @Test
+  public void testInsertTabletsReuseAuthorizationStatements() throws IllegalPathException {
+    TSInsertTabletsReq req =
+        new TSInsertTabletsReq(
+            101L,
+            Collections.singletonList("root.sg.d1"),
+            Collections.singletonList(Collections.singletonList("s1")),
+            Collections.singletonList(ByteBuffer.allocate(Integer.BYTES).putInt(1).flip()),
+            Collections.singletonList(ByteBuffer.allocate(Long.BYTES).putLong(0L).flip()),
+            Collections.singletonList(Collections.singletonList(1)),
+            Collections.singletonList(1));
+    InsertMultiTabletsStatement authorizationStatement =
+        StatementGenerator.createStatementForAuthorization(req);
+    InsertTabletStatement authorizedTablet =
+        authorizationStatement.getInsertTabletStatementList().get(0);
+
+    InsertMultiTabletsStatement statement =
+        StatementGenerator.createStatement(req, authorizationStatement);
+
+    assertSame(authorizationStatement, statement);
+    assertSame(authorizedTablet, statement.getInsertTabletStatementList().get(0));
+  }
+
+  // A batch entry with no measurements returns empty without decoding its buffers.
+  @Test
+  public void testInsertTabletsSkipsValueDecodingWhenEmpty() throws IllegalPathException {
+    TSInsertTabletsReq req =
+        new TSInsertTabletsReq(
+            101L,
+            Collections.singletonList("root.sg.d1"),
+            Collections.singletonList(Collections.singletonList("s1")),
+            Collections.singletonList(ByteBuffer.allocate(0)),
+            Collections.singletonList(ByteBuffer.allocate(0)),
+            Collections.singletonList(Collections.singletonList(1)),
+            Collections.singletonList(0));
+
+    assertTrue(StatementGenerator.createStatement(req).isEmpty());
   }
 
   @Test

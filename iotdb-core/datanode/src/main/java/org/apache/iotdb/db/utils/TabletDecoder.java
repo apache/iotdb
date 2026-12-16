@@ -29,11 +29,14 @@ import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.Pair;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.Optional;
 
 public class TabletDecoder {
 
@@ -43,6 +46,10 @@ public class TabletDecoder {
   private final IUnCompressor unCompressor;
   private final int rowSize;
   private final boolean allValueColumnsPlain;
+  // Known limitation: this RPC budget cannot account for decoder-internal arrays and binary
+  // dictionary entries that TSFile decoders allocate from encoded block metadata. Bounds for
+  // those decoder-internal allocations are deferred to the corresponding TSFile fix.
+  private final QueryDataSetUtils.DecodedSizeBudget decodedSizeBudget;
 
   /**
    * @param compressionType the overall compression
@@ -55,12 +62,31 @@ public class TabletDecoder {
       TSDataType[] dataTypes,
       List<TSEncoding> columnEncodings,
       int rowSize) {
+    this(compressionType, dataTypes, columnEncodings, rowSize, Long.MAX_VALUE);
+  }
+
+  /**
+   * @param compressionType the overall compression
+   * @param dataTypes data types of each column
+   * @param columnEncodings encoding method of each column, the first column is the time column
+   * @param rowSize number of rows
+   * @param maximumDecodedSize maximum bytes allowed for decoded data, or {@link Long#MAX_VALUE}
+   *     when the caller does not impose an RPC allocation budget
+   */
+  public TabletDecoder(
+      CompressionType compressionType,
+      TSDataType[] dataTypes,
+      List<TSEncoding> columnEncodings,
+      int rowSize,
+      long maximumDecodedSize) {
     this.compressionType = compressionType;
     this.dataTypes = dataTypes;
     this.columnEncodings = columnEncodings;
     this.unCompressor = IUnCompressor.getUnCompressor(compressionType);
     this.rowSize = rowSize;
+    this.decodedSizeBudget = new QueryDataSetUtils.DecodedSizeBudget(maximumDecodedSize);
     this.allValueColumnsPlain = allValueColumnsPlain(dataTypes, columnEncodings);
+    QueryDataSetUtils.validateTabletRowCount(rowSize, dataTypes, maximumDecodedSize);
   }
 
   public long[] decodeTime(ByteBuffer buffer) {
@@ -89,8 +115,21 @@ public class TabletDecoder {
     if (compressionType == CompressionType.UNCOMPRESSED) {
       return compressedBuffer;
     }
+    if (compressedBuffer.remaining() < Integer.BYTES) {
+      QueryDataSetUtils.validateBufferSize(Integer.BYTES, compressedBuffer.remaining());
+    }
     try {
       int uncompressedLength = compressedBuffer.getInt(compressedBuffer.limit() - 4);
+      long maximumUncompressedLength = decodedSizeBudget.getRemainingSize();
+      if (uncompressedLength < 0 || uncompressedLength > maximumUncompressedLength) {
+        throw new IllegalArgumentException(
+            String.format(
+                DataNodeMiscMessages
+                    .EXCEPTION_INVALID_TABLET_UNCOMPRESSED_LENGTH_ARG_MAXIMUM_ALLOWED_ARG_59F6680B,
+                uncompressedLength,
+                maximumUncompressedLength));
+      }
+      decodedSizeBudget.consume(uncompressedLength);
       byte[] uncompressedBytes = new byte[uncompressedLength];
       unCompressor.uncompress(
           compressedBuffer.array(),
@@ -115,10 +154,11 @@ public class TabletDecoder {
     TSEncoding encodingType = columnEncodings.get(0);
 
     if (encodingType == TSEncoding.PLAIN) {
-      return QueryDataSetUtils.readTimesFromBuffer(buffer, rowCount);
+      return QueryDataSetUtils.readTimesFromBuffer(buffer, rowCount, decodedSizeBudget);
     }
 
     Decoder decoder = Decoder.getDecoderByType(encodingType, dataType);
+    decodedSizeBudget.consume(16L + (long) rowCount * Long.BYTES);
     long[] result = new long[rowCount];
     for (int i = 0; i < rowCount; i++) {
       result[i] = decoder.readLong(buffer);
@@ -138,8 +178,10 @@ public class TabletDecoder {
     if (allValueColumnsPlain) {
       columns =
           QueryDataSetUtils.readTabletValuesFromBuffer(
-              uncompressed, dataTypes, dataTypes.length, rowSize);
+              uncompressed, dataTypes, dataTypes.length, rowSize, decodedSizeBudget);
     } else {
+      decodedSizeBudget.consume(
+          QueryDataSetUtils.getTabletValuesArrayAllocationSize(dataTypes.length));
       columns = new Object[dataTypes.length];
       for (int i = 0; i < dataTypes.length; i++) {
         columns[i] = decodeColumn(uncompressed, i);
@@ -149,6 +191,10 @@ public class TabletDecoder {
     RPCServiceThriftHandlerMetrics.getInstance()
         .recordDecodeLatencyTimer(System.nanoTime() - startDecodeTime);
     return new Pair<>(columns, uncompressed);
+  }
+
+  public Optional<BitMap[]> decodeBitMaps(ByteBuffer buffer, int columns, int size) {
+    return QueryDataSetUtils.readBitMapsFromBuffer(buffer, columns, size, decodedSizeBudget);
   }
 
   private static boolean allValueColumnsPlain(
@@ -170,9 +216,36 @@ public class TabletDecoder {
     TSDataType dataType = dataTypes[columnIndex];
     TSEncoding encoding = columnEncodings.get(columnIndex + 1);
 
+    decodedSizeBudget.consume(
+        QueryDataSetUtils.getTabletColumnArrayAllocationSize(dataType, rowSize));
+    if (encoding == TSEncoding.PLAIN && dataType.isBinary()) {
+      return decodePlainBinaryColumn(uncompressed);
+    }
     Decoder decoder = Decoder.getDecoderByType(encoding, dataType);
     return TypeServices.StorageEngine.TABLET_COLUMN_DECODER_SERVICE
         .call(Type.fromTsDataType(dataType))
         .decode(decoder, uncompressed, rowSize, encoding);
+  }
+
+  private Binary[] decodePlainBinaryColumn(ByteBuffer buffer) {
+    ByteBuffer validationBuffer = buffer.duplicate();
+    long allocationSize = 0;
+    for (int i = 0; i < rowSize; i++) {
+      QueryDataSetUtils.validateBufferSize(Integer.BYTES, validationBuffer.remaining());
+      int binarySize = validationBuffer.getInt();
+      QueryDataSetUtils.validateBufferSize(binarySize, validationBuffer.remaining());
+      allocationSize += QueryDataSetUtils.getBinaryValueAllocationSize(binarySize);
+      validationBuffer.position(validationBuffer.position() + binarySize);
+    }
+    decodedSizeBudget.consume(allocationSize);
+
+    Binary[] values = new Binary[rowSize];
+    for (int i = 0; i < rowSize; i++) {
+      int binarySize = buffer.getInt();
+      byte[] binaryValue = new byte[binarySize];
+      buffer.get(binaryValue);
+      values[i] = new Binary(binaryValue);
+    }
+    return values;
   }
 }
