@@ -114,6 +114,98 @@ public class ColumnKindPlainTest {
   }
 
   @Test
+  public void testMixedHeapDecodeHonorsNonZeroBufferPosition() {
+    final byte[] bitmap = {(byte) 0b1010_0101};
+    final ByteBuffer data = ByteBuffer.allocate(8 * Long.BYTES + 3);
+    data.position(3);
+    for (int row = 0; row < 8; ++row) {
+      if (ValuePageState.isValuePresent(bitmap, row)) {
+        data.putLong(900L + row);
+      }
+    }
+    data.flip().position(3);
+    final ValuePageState state = new ValuePageState();
+    state.nullBitmap = bitmap;
+    state.buffer = data;
+    state.decoder = new PlainDecoder();
+    final long[] values = new long[8];
+    final BitMap nulls = new BitMap(8);
+    ColumnKind.LONG.decodeWithNulls(state, values, 0, 8, nulls);
+    for (int row = 0; row < 8; ++row) {
+      final boolean present = ValuePageState.isValuePresent(bitmap, row);
+      assertEquals(!present, nulls.isMarked(row));
+      assertEquals(present ? 900L + row : 0L, values[row]);
+    }
+    assertEquals(3 + Long.BYTES * Long.bitCount(bitmap[0] & 0xFF), data.position());
+    assertEquals(8, state.position);
+  }
+
+  @Test
+  public void testPlainLongMixedHeapDecoding() {
+    final byte[] bitmap = {(byte) 0b1010_0101};
+    final ByteBuffer data = ByteBuffer.allocate(8 * Long.BYTES);
+    for (int row = 0; row < 8; ++row) {
+      if (ValuePageState.isValuePresent(bitmap, row)) {
+        data.putLong(100L + row);
+      }
+    }
+    data.flip();
+    final ValuePageState state = new ValuePageState();
+    state.nullBitmap = bitmap;
+    state.buffer = data;
+    state.decoder = new PlainDecoder();
+    final long[] values = new long[8];
+    final BitMap nulls = new BitMap(8);
+    ColumnKind.LONG.decodeWithNulls(state, values, 0, 8, nulls);
+    for (int row = 0; row < 8; ++row) {
+      final boolean present = ValuePageState.isValuePresent(bitmap, row);
+      assertEquals(!present, nulls.isMarked(row));
+      assertEquals(present ? 100L + row : 0L, values[row]);
+    }
+    assertEquals(8, state.position);
+    assertEquals(0, data.remaining());
+  }
+
+  @Test
+  public void testPlainBooleanBulkAndMixedDecoding() {
+    final ByteBuffer data = ByteBuffer.allocate(32);
+    for (int i = 0; i < 16; ++i) {
+      data.put((byte) (i % 2));
+    }
+    final ValuePageState state = new ValuePageState();
+    state.initSeries(data.flip(), new PlainDecoder(), 16);
+    final boolean[] values = new boolean[16];
+    ColumnKind.BOOLEAN.decode(state, values, 0, values.length);
+    for (int i = 0; i < values.length; ++i) {
+      assertEquals(i % 2 != 0, values[i]);
+    }
+    assertEquals(0, data.remaining());
+
+    final byte[] bitmap = {(byte) 0b1010_0101, (byte) 0b0101_1010};
+    final ByteBuffer mixedData = ByteBuffer.allocate(8);
+    for (int i = 0; i < 8; ++i) {
+      if (ValuePageState.isValuePresent(bitmap, i)) {
+        mixedData.put((byte) (i & 1));
+      }
+    }
+    final ValuePageState mixed = new ValuePageState();
+    mixed.nullBitmap = bitmap;
+    mixed.buffer = mixedData.flip();
+    mixed.decoder = new PlainDecoder();
+    mixed.position = 0;
+    final boolean[] mixedValues = new boolean[8];
+    final BitMap nulls = new BitMap(8);
+    ColumnKind.BOOLEAN.decodeWithNulls(mixed, mixedValues, 0, 8, nulls);
+    for (int i = 0; i < mixedValues.length; ++i) {
+      final boolean present = ValuePageState.isValuePresent(bitmap, i);
+      assertEquals(!present, nulls.isMarked(i));
+      if (present) {
+        assertEquals((i & 1) != 0, mixedValues[i]);
+      }
+    }
+  }
+
+  @Test
   public void testUnalignedPlainViews() {
     for (final ByteBuffer base :
         new ByteBuffer[] {ByteBuffer.allocate(256), ByteBuffer.allocateDirect(256)}) {

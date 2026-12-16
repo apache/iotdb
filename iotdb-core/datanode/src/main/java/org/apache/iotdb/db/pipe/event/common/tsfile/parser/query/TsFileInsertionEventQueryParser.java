@@ -232,7 +232,7 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
         memoryManager);
     try {
       initializeModifications(isWithMod);
-      openDataReader(true);
+      openDataReader(false);
 
       final PipeTsFileResourceManager tsFileResourceManager = PipeDataNodeResourceManager.tsfile();
       final Map<IDeviceID, List<String>> deviceMeasurementsMap;
@@ -536,6 +536,7 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                         tabletIterator =
                             new DirectAlignedQueryTabletIterator(
                                 tsFileSequenceReader,
+                                getMetadataReader(),
                                 measurementDataTypeMap,
                                 entry.getKey(),
                                 entry.getValue(),
@@ -553,6 +554,7 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                         tabletIterator =
                             new DirectNonalignedQueryTabletIterator(
                                 tsFileSequenceReader,
+                                getMetadataReader(),
                                 measurementDataTypeMap,
                                 entry.getKey(),
                                 entry.getValue(),

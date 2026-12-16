@@ -34,10 +34,12 @@ import java.util.Arrays;
 abstract class AbstractDirectTabletReader implements TabletPageReader {
 
   private static final long[] EMPTY_LONGS = new long[0];
+  private static final int MAX_INITIAL_TIME_ARRAY_CAPACITY = 65_536;
 
   protected final long startTime;
   protected final long endTime;
   protected final boolean trackPointCounts;
+  private final boolean unboundedTimeRange;
 
   protected long[] times = EMPTY_LONGS;
   protected int pageRowCount;
@@ -59,6 +61,7 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
     this.startTime = startTime;
     this.endTime = endTime;
     this.trackPointCounts = trackPointCounts;
+    this.unboundedTimeRange = startTime == Long.MIN_VALUE && endTime == Long.MAX_VALUE;
   }
 
   @Override
@@ -106,8 +109,6 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
     hasPendingCounts = false;
   }
 
-  private static final int MAX_INITIAL_TIME_ARRAY_CAPACITY = 65_536;
-
   protected final void decodeTimes(
       final ByteBuffer timePageData, final Decoder timeDecoder, final int expectedCount)
       throws IOException {
@@ -143,7 +144,15 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
 
   /** Intersects the page with {@code [startTime, endTime]}; its times are sorted. */
   protected final boolean clipPageToRange() {
-    if (pageRowCount <= 0 || times[pageRowCount - 1] < startTime || times[0] > endTime) {
+    if (pageRowCount <= 0) {
+      return false;
+    }
+    if (unboundedTimeRange) {
+      cursor = 0;
+      endRow = pageRowCount;
+      return true;
+    }
+    if (times[pageRowCount - 1] < startTime || times[0] > endTime) {
       return false;
     }
     if (times[0] >= startTime && times[pageRowCount - 1] <= endTime) {
@@ -237,6 +246,9 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
     currentPageRamBytes = 0;
     droppedRows.clear();
     nextDropRun = 0;
+    if (times.length > MAX_INITIAL_TIME_ARRAY_CAPACITY) {
+      times = EMPTY_LONGS;
+    }
     clearPageValues();
   }
 

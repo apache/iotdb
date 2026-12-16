@@ -146,6 +146,8 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
   private IDeviceID currentDevice;
   private String currentDeviceString;
+  private ModsOperationUtil.ModsInfo currentDeviceTimeMods;
+  private boolean currentDeviceTimeModsLoaded;
   private boolean currentIsAligned;
   private final List<IMeasurementSchema> currentMeasurements = new ArrayList<>();
   private final TabletStringInternPool tabletStringInternPool = new TabletStringInternPool();
@@ -924,6 +926,8 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
             final IDeviceID deviceID = tsFileSequenceReader.readChunkGroupHeader().getDeviceID();
             if (!Objects.equals(currentDevice, deviceID)) {
               deviceModStatsCache.clear();
+              currentDeviceTimeMods = null;
+              currentDeviceTimeModsLoaded = false;
             }
             currentDevice = treePattern.mayOverlapWithDevice(deviceID) ? deviceID : null;
             currentDeviceString =
@@ -1003,15 +1007,26 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
                 chunkHeader,
                 tsFileSequenceReader.readChunk(-1, chunkHeader.getDataSize()),
                 tsFileSequenceReader.getEncryptParam());
-        if (!PageIo.hasPageInRange(timeChunk, startTime, endTime)) {
+        final long retainedBytes = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(timeChunk);
+        final long retainedReservation =
+            cachedTimeChunkBytes + pendingAlignedValueChunkBytes + retainedBytes;
+        try {
+          if (retainedReservation > allocatedMemoryBlockForChunk.getMemoryUsageInBytes()) {
+            allocatedMemoryBlockForChunk.forceResize(retainedReservation);
+          }
+          if (!PageIo.hasPageInRange(timeChunk, startTime, endTime)) {
+            timeChunk.close();
+            prunedTimeChunkIndexes.add(timeChunkList.size());
+            timeChunkList.add(null);
+            return true;
+          }
+          timeChunkList.add(
+              new CachedTimeChunk(timeChunk, PageIo.estimatePageBytes(timeChunk, true)));
+          cachedTimeChunkBytes += retainedBytes;
+        } catch (final RuntimeException | Error failure) {
           timeChunk.close();
-          prunedTimeChunkIndexes.add(timeChunkList.size());
-          timeChunkList.add(null);
-          return true;
+          throw failure;
         }
-        timeChunkList.add(
-            new CachedTimeChunk(timeChunk, PageIo.estimatePageBytes(timeChunk, true)));
-        cachedTimeChunkBytes += PipeMemoryWeightUtil.calculateChunkRamBytesUsed(timeChunk);
         return true;
       }
     }
@@ -1102,6 +1117,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
                 pendingAlignedChunkGroup.valueChunkList,
                 fieldDataTypes,
                 pendingAlignedChunkGroup.modsInfos,
+                getCurrentDeviceTimeMods(),
                 startTime,
                 endTime,
                 !currentModifications.isEmpty(),
@@ -1150,11 +1166,24 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   /**
    * Builds the aligned reader from retained chunk views; a failure leaves the pending group intact.
    */
+  private ModsOperationUtil.ModsInfo getCurrentDeviceTimeMods() {
+    if (currentDevice == null || currentModifications.isEmpty()) {
+      return null;
+    }
+    if (!currentDeviceTimeModsLoaded) {
+      currentDeviceTimeMods =
+          ModsOperationUtil.initializeTimeMods(currentDevice, currentModifications, false);
+      currentDeviceTimeModsLoaded = true;
+    }
+    return currentDeviceTimeMods;
+  }
+
   TabletPageReader createAlignedReader(
       final Chunk timeChunk,
       final List<Chunk> valueChunks,
       final List<TSDataType> fieldDataTypes,
       final List<ModsOperationUtil.ModsInfo> modsInfos,
+      final ModsOperationUtil.ModsInfo timeModsInfo,
       final long startTime,
       final long endTime,
       final boolean hasMods,
@@ -1175,7 +1204,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
           endTime,
           hasMods,
           modsInfos,
-          null,
+          timeModsInfo,
           ChunkDirectTabletReader.RowRetention.DROP_ROWS_WITHOUT_KEPT_CELL,
           trackPointCounts);
     } catch (final RuntimeException | Error failure) {
@@ -1416,6 +1445,13 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     if (allocatedMemoryBlockForBatchData != null
         && allocatedMemoryBlockForBatchData.getMemoryUsageInBytes() > 0) {
       allocatedMemoryBlockForBatchData.forceResize(0);
+    }
+    if (allocatedMemoryBlockForChunk != null
+        && timeChunkList.isEmpty()
+        && pendingAlignedChunkGroups.isEmpty()
+        && cachedAlignedValueChunk == null
+        && allocatedMemoryBlockForChunk.getMemoryUsageInBytes() > chunkReservationBaseline) {
+      allocatedMemoryBlockForChunk.forceResize(chunkReservationBaseline);
     }
   }
 

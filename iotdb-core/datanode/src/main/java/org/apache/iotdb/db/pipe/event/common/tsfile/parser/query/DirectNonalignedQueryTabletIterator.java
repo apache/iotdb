@@ -80,7 +80,8 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
   private final TsFileInsertionEventParserMemoryBlock pageBlock;
   private final TsFileInsertionEventParserMemoryBlock allocatedBlockForTablet;
   private final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modificationMap;
-  private final TsFileSequenceReader fileReader;
+  private final TsFileSequenceReader dataReader;
+  private final TsFileSequenceReader metadataReader;
 
   private final PriorityQueue<SeriesCursor> entries =
       new PriorityQueue<>(
@@ -114,6 +115,7 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
       throws IOException {
     this(
         reader,
+        reader,
         measurementDataTypeMap,
         deviceId,
         measurements,
@@ -129,7 +131,8 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
   }
 
   DirectNonalignedQueryTabletIterator(
-      final TsFileSequenceReader reader,
+      final TsFileSequenceReader dataReader,
+      final TsFileSequenceReader metadataReader,
       final Map<String, TSDataType> measurementDataTypeMap,
       final IDeviceID deviceId,
       final List<String> measurements,
@@ -168,7 +171,8 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
     this.pageBlock = pageBlock;
     this.allocatedBlockForTablet = Objects.requireNonNull(allocatedBlockForTablet);
     this.modificationMap = modifications;
-    this.fileReader = reader;
+    this.dataReader = dataReader;
+    this.metadataReader = metadataReader;
     this.statistics = statistics;
     initialize();
   }
@@ -257,7 +261,7 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
     long metadataBytes = 0L;
     final boolean hasMods = modificationMap != null && !modificationMap.isEmpty();
     final Map<String, TimeseriesMetadata> selected =
-        fileReader.readTimeseriesMetadataForMeasurements(deviceId, measurements, true);
+        metadataReader.readTimeseriesMetadataForMeasurements(deviceId, measurements, true);
     for (int field = 0; field < measurements.size(); ++field) {
       final String measurement = measurements.get(field);
       final TimeseriesMetadata series = selected.get(measurement);
@@ -305,10 +309,10 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
     while (!entries.isEmpty()) {
       final SeriesCursor entry = entries.element();
       if (pendingChunk == null) {
-        pendingChunk = new DirectQueryChunk(fileReader, entry.metadata);
+        pendingChunk = new DirectQueryChunk(dataReader, entry.metadata);
       }
       if (!pendingWindowResolved) {
-        pendingWindow = pendingChunk.window(fileReader, startTime, endTime, null);
+        pendingWindow = pendingChunk.window(dataReader, startTime, endTime, null);
         pendingWindowResolved = true;
       }
       if (pendingWindow != null && pendingWindow.isEmpty()) {
@@ -352,7 +356,7 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
       if (pendingBody == null) {
         pendingBodyMemory = pendingChunk.bodySize(window);
         chunkBlock.forceResize(pendingBodyMemory);
-        pendingBody = pendingChunk.readBody(fileReader, window);
+        pendingBody = pendingChunk.readBody(dataReader, window);
       }
       final long chunkMemory = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(pendingBody);
       if (chunkBlock.getMemoryUsageInBytes() != chunkMemory) {

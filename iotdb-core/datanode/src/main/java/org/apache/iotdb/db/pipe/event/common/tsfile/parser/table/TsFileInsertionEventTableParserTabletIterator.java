@@ -38,6 +38,7 @@ import org.apache.iotdb.pipe.api.exception.PipeException;
 
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.header.ChunkHeader;
 import org.apache.tsfile.file.metadata.AbstractAlignedChunkMetadata;
 import org.apache.tsfile.file.metadata.ChunkMetadata;
 import org.apache.tsfile.file.metadata.IChunkMetadata;
@@ -66,6 +67,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.function.Predicate;
 
@@ -84,6 +86,7 @@ public class TsFileInsertionEventTableParserTabletIterator
 
   // Used to read or record TSFileMeta tools or meta information
   private final TsFileSequenceReader reader;
+  private final TsFileSequenceReader metadataReader;
   private final IMetadataQuerier metadataQuerier;
   private final TsFileMetadata fileMetadata;
   private final Iterator<Map.Entry<String, TableSchema>> filteredTableSchemaIterator;
@@ -191,13 +194,41 @@ public class TsFileInsertionEventTableParserTabletIterator
       final long startTime,
       final long endTime)
       throws IOException {
+    this(
+        tsFileSequenceReader,
+        tsFileSequenceReader,
+        predicate,
+        allocatedMemoryBlockForTablet,
+        allocatedMemoryBlockForBatchData,
+        allocatedMemoryBlockForChunk,
+        allocatedMemoryBlockForChunkMeta,
+        allocatedMemoryBlockForTableSchema,
+        modifications,
+        startTime,
+        endTime);
+  }
+
+  public TsFileInsertionEventTableParserTabletIterator(
+      final TsFileSequenceReader dataReader,
+      final TsFileSequenceReader metadataReader,
+      final Predicate<Map.Entry<String, TableSchema>> predicate,
+      final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForTablet,
+      final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForBatchData,
+      final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForChunk,
+      final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForChunkMeta,
+      final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForTableSchema,
+      final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
+      final long startTime,
+      final long endTime)
+      throws IOException {
 
     this.startTime = startTime;
     this.endTime = endTime;
     this.modifications = modifications;
     this.hasMods = modifications != null && !modifications.isEmpty();
-    this.reader = tsFileSequenceReader;
-    this.metadataQuerier = new MetadataQuerierByFileImpl(reader);
+    this.reader = dataReader;
+    this.metadataReader = metadataReader;
+    this.metadataQuerier = new MetadataQuerierByFileImpl(metadataReader);
     fileMetadata = this.metadataQuerier.getWholeFileMetadata();
     final List<Map.Entry<String, TableSchema>> tableSchemaList =
         new ArrayList<>(fileMetadata.getTableSchemaMap().size());
@@ -353,7 +384,7 @@ public class TsFileInsertionEventTableParserTabletIterator
       final List<AbstractAlignedChunkMetadata> groups = new ArrayList<>();
       pendingMetadataBytes = 0;
       for (final AbstractAlignedChunkMetadata group :
-          reader.getAlignedChunkMetadata(deviceID, false)) {
+          metadataReader.getAlignedChunkMetadata(deviceID, false)) {
         if (group == null) {
           throw new PipeException(DataNodePipeMessages.TABLE_MODEL_TSFILE_PARSING_DOES_NOT_SUPPORT);
         }
@@ -429,6 +460,9 @@ public class TsFileInsertionEventTableParserTabletIterator
 
   @Override
   public Tablet next() {
+    if (!hasNext()) {
+      throw new NoSuchElementException();
+    }
     return buildNextTablet();
   }
 
@@ -633,8 +667,15 @@ public class TsFileInsertionEventTableParserTabletIterator
   private void initChunkReader(final AbstractAlignedChunkMetadata alignedChunkMetadata)
       throws IOException {
     if (Objects.isNull(timeChunk)) {
-      final Chunk loadedTimeChunk =
-          reader.readMemChunk((ChunkMetadata) alignedChunkMetadata.getTimeChunkMetadata());
+      final ChunkMetadata timeMetadata =
+          (ChunkMetadata) alignedChunkMetadata.getTimeChunkMetadata();
+      final ChunkHeader timeHeader =
+          metadataReader.readChunkHeader(timeMetadata.getOffsetOfChunkHeader());
+      final long timeReservation = chunkBaseline + timeHeader.getDataSize();
+      if (allocatedMemoryBlockForChunk.getMemoryUsageInBytes() < timeReservation) {
+        allocatedMemoryBlockForChunk.forceResize(timeReservation);
+      }
+      final Chunk loadedTimeChunk = reader.readMemChunk(timeMetadata);
       ++chunkCount;
       if (!PageIo.hasPageInRange(loadedTimeChunk, startTime, endTime)) {
         loadedTimeChunk.close();
@@ -690,7 +731,15 @@ public class TsFileInsertionEventTableParserTabletIterator
           clearPendingBoundary();
         } else {
           closePendingSubsetBoundaryChunk();
-          chunk = reader.readMemChunk((ChunkMetadata) metadata);
+          final ChunkMetadata chunkMetadata = (ChunkMetadata) metadata;
+          final ChunkHeader valueHeader =
+              metadataReader.readChunkHeader(chunkMetadata.getOffsetOfChunkHeader());
+          final long requiredBytes = size + valueHeader.getDataSize();
+          final boolean reserved = reserveChunkMemory(requiredBytes, hasSelectedNonNullChunk);
+          if (!reserved) {
+            break;
+          }
+          chunk = reader.readMemChunk(chunkMetadata);
           ++chunkCount;
           try {
             chunkBytes = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk);
@@ -906,8 +955,7 @@ public class TsFileInsertionEventTableParserTabletIterator
     if (previous != null) {
       previous.close();
     }
-    final long limit = PipeConfig.getInstance().getPipeMaxReaderChunkSize();
-    if (limit > 0 && allocatedMemoryBlockForBatchData.getMemoryUsageInBytes() > limit) {
+    if (allocatedMemoryBlockForBatchData.getMemoryUsageInBytes() > 0) {
       allocatedMemoryBlockForBatchData.forceResize(0);
     }
   }
@@ -958,12 +1006,25 @@ public class TsFileInsertionEventTableParserTabletIterator
       final ModsOperationUtil.ModsInfo info, final long min, final long max) {
     final long from = Math.max(startTime, min);
     final long to = Math.min(endTime, max);
-    for (final ModEntry mod : info.getMods()) {
-      if (mod.getTimeRange().getMax() >= from) {
-        return mod.getTimeRange().getMin() <= from && mod.getTimeRange().getMax() >= to;
+    if (from > to || info == null || info.getMods().isEmpty()) {
+      return false;
+    }
+    final List<ModEntry> mods = info.getMods();
+    int low = 0;
+    int high = mods.size();
+    while (low < high) {
+      final int middle = (low + high) >>> 1;
+      if (mods.get(middle).getTimeRange().getMax() < from) {
+        low = middle + 1;
+      } else {
+        high = middle;
       }
     }
-    return false;
+    if (low >= mods.size()) {
+      return false;
+    }
+    final ModEntry candidate = mods.get(low);
+    return candidate.getTimeRange().getMin() <= from && candidate.getTimeRange().getMax() >= to;
   }
 
   private String internMeasurementName(final IMeasurementSchema schema) {

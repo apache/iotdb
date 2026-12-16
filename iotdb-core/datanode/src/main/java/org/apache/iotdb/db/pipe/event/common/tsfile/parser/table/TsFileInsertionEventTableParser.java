@@ -124,7 +124,7 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
       this.allocatedMemoryBlockForTableSchemas =
           allocateTabletMemory(
               TsFileInsertionEventTableParser.class.getSimpleName() + "#tableSchemas", 0);
-      openDataReader(true);
+      openDataReader(false);
     } catch (final Exception e) {
       close();
       throw e;
@@ -338,6 +338,7 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
                   tabletIterator =
                       new TsFileInsertionEventTableParserTabletIterator(
                           tsFileSequenceReader,
+                          getMetadataReader(),
                           entry ->
                               (Objects.isNull(tablePattern)
                                       || tablePattern.matchesTable(entry.getKey()))

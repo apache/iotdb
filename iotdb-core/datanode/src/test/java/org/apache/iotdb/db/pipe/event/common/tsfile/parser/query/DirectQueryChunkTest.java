@@ -100,6 +100,25 @@ public class DirectQueryChunkTest {
   }
 
   @Test
+  public void testProbeBudgetFallsBackBeforeReadingValueHeaders() throws IOException {
+    final DirectQueryChunk time = chunk(8 * PAGE_BYTES, 0, 10_000);
+    when(reader.readChunk(anyLong(), anyInt()))
+        .thenAnswer(
+            invocation -> {
+              final long offset = invocation.getArgument(0);
+              return page(offset / PAGE_BYTES * 100);
+            });
+    final DirectQueryChunk[] chunks = new DirectQueryChunk[9];
+    chunks[0] = time;
+    for (int i = 1; i < chunks.length; i++) {
+      chunks[i] = chunk(8 * PAGE_BYTES, 0, 10_000);
+    }
+
+    Assert.assertNull(DirectQueryChunk.windows(reader, chunks, 0, 7 * 100));
+    verify(reader, times(8)).readChunk(anyLong(), anyInt());
+  }
+
+  @Test
   public void testAlignedFallbackWhenValueCannotBeClipped() throws IOException {
     final DirectQueryChunk time = chunk(2 * PAGE_BYTES);
     when(reader.readChunk(0L, 128)).thenReturn(page(0));
@@ -119,9 +138,13 @@ public class DirectQueryChunkTest {
   }
 
   private static DirectQueryChunk chunk(final int size) {
+    return chunk(size, 0, 109);
+  }
+
+  private static DirectQueryChunk chunk(final int size, final long startTime, final long endTime) {
     final ChunkMetadata metadata = mock(ChunkMetadata.class);
-    when(metadata.getStartTime()).thenReturn(0L);
-    when(metadata.getEndTime()).thenReturn(109L);
+    when(metadata.getStartTime()).thenReturn(startTime);
+    when(metadata.getEndTime()).thenReturn(endTime);
     final ChunkHeader header = mock(ChunkHeader.class);
     when(header.getDataSize()).thenReturn(size);
     when(header.getDataType()).thenReturn(TSDataType.INT64);

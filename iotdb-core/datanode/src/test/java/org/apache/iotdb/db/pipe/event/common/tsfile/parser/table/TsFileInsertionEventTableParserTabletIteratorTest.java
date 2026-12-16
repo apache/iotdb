@@ -140,6 +140,28 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
   }
 
   @Test
+  public void testNextAfterExhaustionThrowsNoSuchElementException() throws Exception {
+    final File file = new File(Files.createTempDirectory("table-empty").toFile(), "empty.tsfile");
+    writeTableModelTsFile(file, 0, 0);
+    try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getAbsolutePath());
+        final TsFileInsertionEventTableParserTabletIterator iterator =
+            new TsFileInsertionEventTableParserTabletIterator(
+                reader,
+                entry -> false,
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                PatternTreeMapFactory.getModsPatternTreeMap(),
+                Long.MIN_VALUE,
+                Long.MAX_VALUE)) {
+      Assert.assertFalse(iterator.hasNext());
+      Assert.assertThrows(java.util.NoSuchElementException.class, iterator::next);
+    }
+  }
+
+  @Test
   public void testOutOfRangeFieldKeepsTagRowsAcrossDevices() throws Exception {
     final File file = new File(Files.createTempDirectory("tag-rows").toFile(), "tags.tsfile");
     final List<ColumnCategory> categories = List.of(ColumnCategory.TAG, ColumnCategory.FIELD);

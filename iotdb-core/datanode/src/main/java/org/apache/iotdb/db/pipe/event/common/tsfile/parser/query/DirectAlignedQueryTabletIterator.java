@@ -63,7 +63,8 @@ import java.util.stream.Collectors;
 /** Reads the selected chunks of one aligned device directly into tablets. */
 final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCloseable {
 
-  private final TsFileSequenceReader reader;
+  private final TsFileSequenceReader dataReader;
+  private final TsFileSequenceReader metadataReader;
   private final IDeviceID deviceId;
   private final String deviceIdString;
   private final List<String> measurements;
@@ -73,6 +74,9 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
   private final long startTime;
   private final long endTime;
   private final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications;
+  private final boolean hasMods;
+  private final ModsOperationUtil.ModsInfo timeModsInfo;
+  private final Map<String, ModsOperationUtil.ModsInfo> fieldModsCache = new HashMap<>();
   private final TsFileInsertionEventParserMemoryBlock metadataBlock;
   private final TsFileInsertionEventParserMemoryBlock chunkBlock;
   private final TsFileInsertionEventParserMemoryBlock pageBlock;
@@ -94,7 +98,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
   private int currentSubsetTablets;
 
   DirectAlignedQueryTabletIterator(
-      final TsFileSequenceReader reader,
+      final TsFileSequenceReader dataReader,
       final Map<String, TSDataType> measurementDataTypeMap,
       final IDeviceID deviceId,
       final List<String> measurements,
@@ -108,7 +112,8 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
       final TabletStringInternPool tabletStringInternPool)
       throws IOException {
     this(
-        reader,
+        dataReader,
+        dataReader,
         measurementDataTypeMap,
         deviceId,
         measurements,
@@ -124,7 +129,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
   }
 
   DirectAlignedQueryTabletIterator(
-      final TsFileSequenceReader reader,
+      final TsFileSequenceReader dataReader,
       final Map<String, TSDataType> measurementDataTypeMap,
       final IDeviceID deviceId,
       final List<String> measurements,
@@ -138,7 +143,41 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
       final TabletStringInternPool tabletStringInternPool,
       final TsFileInsertionEventQueryParser.QueryStatistics statistics)
       throws IOException {
-    this.reader = reader;
+    this(
+        dataReader,
+        dataReader,
+        measurementDataTypeMap,
+        deviceId,
+        measurements,
+        startTime,
+        endTime,
+        metadataBlock,
+        chunkBlock,
+        pageBlock,
+        allocatedBlockForTablet,
+        modifications,
+        tabletStringInternPool,
+        statistics);
+  }
+
+  DirectAlignedQueryTabletIterator(
+      final TsFileSequenceReader dataReader,
+      final TsFileSequenceReader metadataReader,
+      final Map<String, TSDataType> measurementDataTypeMap,
+      final IDeviceID deviceId,
+      final List<String> measurements,
+      final long startTime,
+      final long endTime,
+      final TsFileInsertionEventParserMemoryBlock metadataBlock,
+      final TsFileInsertionEventParserMemoryBlock chunkBlock,
+      final TsFileInsertionEventParserMemoryBlock pageBlock,
+      final TsFileInsertionEventParserMemoryBlock allocatedBlockForTablet,
+      final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
+      final TabletStringInternPool tabletStringInternPool,
+      final TsFileInsertionEventQueryParser.QueryStatistics statistics)
+      throws IOException {
+    this.dataReader = dataReader;
+    this.metadataReader = metadataReader;
     this.deviceId = deviceId;
     this.deviceIdString = tabletStringInternPool.intern(deviceId.toString());
     this.measurements =
@@ -164,11 +203,14 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     this.allocatedBlockForTablet = Objects.requireNonNull(allocatedBlockForTablet);
     this.modifications = modifications;
     this.statistics = statistics;
+    this.hasMods = modifications != null && !modifications.isEmpty();
+    this.timeModsInfo =
+        hasMods ? ModsOperationUtil.initializeTimeMods(deviceId, modifications, false) : null;
     final List<String> projection = new ArrayList<>(this.measurements.size() + 1);
     projection.addAll(this.measurements);
     projection.add("");
     final Map<String, TimeseriesMetadata> selected =
-        reader.readTimeseriesMetadataForMeasurements(deviceId, projection, true);
+        metadataReader.readTimeseriesMetadataForMeasurements(deviceId, projection, true);
     final TimeseriesMetadata time = selected.get("");
     final List<TimeseriesMetadata> values = new ArrayList<>(this.measurements.size());
     for (final String name : this.measurements) {
@@ -291,6 +333,55 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     return tablet;
   }
 
+  private ModsOperationUtil.ModsInfo getFieldMods(final String measurement) {
+    return fieldModsCache.computeIfAbsent(
+        measurement,
+        name ->
+            ModsOperationUtil.initializeMeasurementMods(
+                    deviceId, Collections.singletonList(name), modifications, false)
+                .get(0));
+  }
+
+  private boolean isFieldFullyDeleted(
+      final String measurement, final long rangeStart, final long rangeEnd) {
+    if (!hasMods) {
+      return false;
+    }
+    return isCoveredByMods(getFieldMods(measurement), rangeStart, rangeEnd);
+  }
+
+  private boolean isTimeRangeFullyDeleted(final long rangeStart, final long rangeEnd) {
+    return hasMods && isCoveredByMods(timeModsInfo, rangeStart, rangeEnd);
+  }
+
+  private boolean isCoveredByMods(
+      final ModsOperationUtil.ModsInfo info, final long min, final long max) {
+    if (info == null || info.getMods().isEmpty()) {
+      return false;
+    }
+    final long from = Math.max(startTime, min);
+    final long to = Math.min(endTime, max);
+    if (from > to) {
+      return false;
+    }
+    final List<ModEntry> mods = info.getMods();
+    int low = 0;
+    int high = mods.size();
+    while (low < high) {
+      final int middle = (low + high) >>> 1;
+      if (mods.get(middle).getTimeRange().getMax() < from) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    if (low >= mods.size()) {
+      return false;
+    }
+    final var range = mods.get(low).getTimeRange();
+    return range.getMin() <= from && range.getMax() >= to;
+  }
+
   private void openNextReader() throws IOException {
     while (nextChunkMetadataIndex < chunkMetadataList.size()) {
       final AbstractAlignedChunkMetadata chunkMetadata =
@@ -312,11 +403,16 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
               && value.getStatistics().getCount() > 0
               && value.getEndTime() >= startTime
               && value.getStartTime() <= endTime
-              && fieldIndexes.containsKey(value.getMeasurementUid())) {
+              && fieldIndexes.containsKey(value.getMeasurementUid())
+              && !isFieldFullyDeleted(
+                  value.getMeasurementUid(), value.getStartTime(), value.getEndTime())) {
             values.add(value);
           }
         }
-        if (values.isEmpty()) {
+        if (values.isEmpty()
+            || isTimeRangeFullyDeleted(
+                chunkMetadata.getTimeChunkMetadata().getStartTime(),
+                chunkMetadata.getTimeChunkMetadata().getEndTime())) {
           ++nextChunkMetadataIndex;
           continue;
         }
@@ -325,10 +421,10 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
         values.sort(Comparator.comparingLong(IChunkMetadata::getOffsetOfChunkHeader));
         final DirectQueryChunk[] chunks = new DirectQueryChunk[values.size() + 1];
         chunks[0] =
-            new DirectQueryChunk(reader, (ChunkMetadata) chunkMetadata.getTimeChunkMetadata());
+            new DirectQueryChunk(dataReader, (ChunkMetadata) chunkMetadata.getTimeChunkMetadata());
         selectedFields = new ArrayList<>(values.size());
         for (final IChunkMetadata value : values) {
-          final DirectQueryChunk chunk = new DirectQueryChunk(reader, (ChunkMetadata) value);
+          final DirectQueryChunk chunk = new DirectQueryChunk(dataReader, (ChunkMetadata) value);
           if (chunk.header().getDataSize() > 0) {
             selectedFields.add(fieldIndexes.get(value.getMeasurementUid()));
             chunks[selectedFields.size()] = chunk;
@@ -338,7 +434,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
           ++nextChunkMetadataIndex;
           continue;
         }
-        pendingWindows = DirectQueryChunk.windows(reader, chunks, startTime, endTime);
+        pendingWindows = DirectQueryChunk.windows(dataReader, chunks, startTime, endTime);
         if (pendingWindows != null && pendingWindows[0].isEmpty()) {
           pendingWindows = null;
           Arrays.fill(chunks, null);
@@ -363,7 +459,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
           chunkBlock.forceResize(timeBytes + pendingChunks[first].bodySize(windowAt(first)));
         }
         if (sharedTimeChunk == null) {
-          sharedTimeChunk = pendingChunks[0].readBody(reader, timeWindow);
+          sharedTimeChunk = pendingChunks[0].readBody(dataReader, timeWindow);
         }
         timeChunk =
             new Chunk(
@@ -386,11 +482,18 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
             if (budget > 0 && (reservation > budget || pageBytes >= budget)) {
               break;
             }
-            chunkBlock.forceResize(reservation);
+            try {
+              chunkBlock.forceResize(reservation);
+            } catch (final RuntimeException e) {
+              if (i > nextField && LoadTsFileDataTypeConverter.isMemoryPressureException(e)) {
+                break;
+              }
+              throw e;
+            }
           }
           final Chunk value =
               deferredValue == null
-                  ? pendingChunks[index].readBody(reader, windowAt(index))
+                  ? pendingChunks[index].readBody(dataReader, windowAt(index))
                   : deferredValue;
           deferredValue = null;
           valueChunks.add(value);
@@ -427,16 +530,10 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
           subsetSchemas.add(schemas.get(field));
           subsetTypes.add(dataTypes.get(field));
         }
-        final boolean hasMods = modifications != null && !modifications.isEmpty();
         final List<ModsOperationUtil.ModsInfo> fieldModsInfos =
             hasMods
-                ? ModsOperationUtil.initializeMeasurementMods(
-                    deviceId, subsetMeasurements, modifications, false)
+                ? subsetMeasurements.stream().map(this::getFieldMods).collect(Collectors.toList())
                 : Collections.emptyList();
-        final ModsOperationUtil.ModsInfo timeModsInfo =
-            hasMods
-                ? ModsOperationUtil.initializeTimeMods(deviceId, modifications, false)
-                : new ModsOperationUtil.ModsInfo(Collections.emptyList(), 0);
         currentReader =
             new ChunkDirectTabletReader(
                 timeChunk,
@@ -529,6 +626,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     pendingWindows = null;
     chunkMetadataList = Collections.emptyList();
     fieldIndexes.clear();
+    fieldModsCache.clear();
     metadataBlock.forceResize(0);
   }
 }

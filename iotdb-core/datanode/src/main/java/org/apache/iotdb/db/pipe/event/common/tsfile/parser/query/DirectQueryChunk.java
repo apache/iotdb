@@ -34,6 +34,8 @@ import java.util.Arrays;
 
 /** Keeps the authenticated header across reservation retries without retaining a chunk body. */
 record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
+  private static final byte[] EMPTY_BYTES = new byte[0];
+
   DirectQueryChunk(final TsFileSequenceReader reader, final ChunkMetadata metadata)
       throws IOException {
     this(metadata, reader.readChunkHeader(metadata.getOffsetOfChunkHeader()));
@@ -100,7 +102,7 @@ record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
 
     for (int pos = 0; pos < size; ordinal++) {
       // Bounded probe; fall back for longer variable-size statistics or tiny pages.
-      if (ordinal >= (time == null ? MAX_HEADER_PROBES : time.count)
+      if (ordinal >= (time == null ? MAX_HEADER_PROBES : time.last + 1)
           || (ordinal == 1
               && time == null
               && (header.getChunkType() & 0x80) == 0
@@ -196,15 +198,22 @@ record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
     if (result[0] == Window.FULL) {
       return null;
     }
-    int probes = result[0].count;
+    int nonEmptyValueColumns = 0;
+    for (int i = 1; i < chunks.length; i++) {
+      if (chunks[i] != null && chunks[i].header.getDataSize() > 0) {
+        nonEmptyValueColumns++;
+      }
+    }
+    final long estimatedProbes =
+        result[0].count + (long) nonEmptyValueColumns * (result[0].last + 1);
+    if (estimatedProbes > MAX_HEADER_PROBES) {
+      return null;
+    }
+
     for (int i = 1; i < chunks.length; i++) {
       if (chunks[i] == null || chunks[i].header.getDataSize() == 0) {
         result[i] = Window.EMPTY;
         continue;
-      }
-      probes += result[0].count;
-      if (probes > MAX_HEADER_PROBES) {
-        return null;
       }
       result[i] = chunks[i].window(reader, start, end, result[0]);
       if (result[i] == Window.FULL) {
@@ -219,7 +228,7 @@ record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
     final long offset = metadata.getOffsetOfChunkHeader() + header.getSerializedSize();
     final ByteBuffer body =
         length == 0
-            ? ByteBuffer.allocate(0)
+            ? ByteBuffer.wrap(EMPTY_BYTES)
             : reader.readChunk(offset + (window == null ? 0 : window.from), length);
     return new Chunk(
         header,

@@ -68,6 +68,21 @@ enum ColumnKind {
       final long[] target = (long[]) values;
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
+      if (isHeapBigEndianPlain(decoder, buffer)) {
+        final int neededBytes = Integer.bitCount(present) * Long.BYTES;
+        if (buffer.remaining() >= neededBytes) {
+          final byte[] bytes = buffer.array();
+          final int startPosition = buffer.position();
+          int byteOffset = buffer.arrayOffset() + startPosition;
+          for (int mask = present; mask != 0; mask &= mask - 1) {
+            target[offset + Integer.numberOfTrailingZeros(mask)] =
+                (long) PLAIN_LONG.get(bytes, byteOffset);
+            byteOffset += Long.BYTES;
+          }
+          buffer.position(startPosition + neededBytes);
+          return;
+        }
+      }
       for (int mask = present; mask != 0; mask &= mask - 1) {
         target[offset + Integer.numberOfTrailingZeros(mask)] = decoder.readLong(buffer);
       }
@@ -180,6 +195,21 @@ enum ColumnKind {
       final float[] target = (float[]) values;
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
+      if (isHeapBigEndianPlain(decoder, buffer)) {
+        final int neededBytes = Integer.bitCount(present) * Float.BYTES;
+        if (buffer.remaining() >= neededBytes) {
+          final byte[] bytes = buffer.array();
+          final int startPosition = buffer.position();
+          int byteOffset = buffer.arrayOffset() + startPosition;
+          for (int mask = present; mask != 0; mask &= mask - 1) {
+            target[offset + Integer.numberOfTrailingZeros(mask)] =
+                (float) PLAIN_FLOAT.get(bytes, byteOffset);
+            byteOffset += Float.BYTES;
+          }
+          buffer.position(startPosition + neededBytes);
+          return;
+        }
+      }
       for (int mask = present; mask != 0; mask &= mask - 1) {
         target[offset + Integer.numberOfTrailingZeros(mask)] = decoder.readFloat(buffer);
       }
@@ -238,6 +268,21 @@ enum ColumnKind {
       final double[] target = (double[]) values;
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
+      if (isHeapBigEndianPlain(decoder, buffer)) {
+        final int neededBytes = Integer.bitCount(present) * Double.BYTES;
+        if (buffer.remaining() >= neededBytes) {
+          final byte[] bytes = buffer.array();
+          final int startPosition = buffer.position();
+          int byteOffset = buffer.arrayOffset() + startPosition;
+          for (int mask = present; mask != 0; mask &= mask - 1) {
+            target[offset + Integer.numberOfTrailingZeros(mask)] =
+                (double) PLAIN_DOUBLE.get(bytes, byteOffset);
+            byteOffset += Double.BYTES;
+          }
+          buffer.position(startPosition + neededBytes);
+          return;
+        }
+      }
       for (int mask = present; mask != 0; mask &= mask - 1) {
         target[offset + Integer.numberOfTrailingZeros(mask)] = decoder.readDouble(buffer);
       }
@@ -279,6 +324,19 @@ enum ColumnKind {
       final boolean[] target = (boolean[]) values;
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
+      if (decoder.getClass() == PlainDecoder.class
+          && buffer.hasArray()
+          && buffer.remaining() >= count) {
+        final byte[] bytes = buffer.array();
+        final int startPosition = buffer.position();
+        final int base = buffer.arrayOffset() + startPosition;
+        for (int row = 0; row < count; ++row) {
+          target[offset + row] = bytes[base + row] != 0;
+        }
+        buffer.position(startPosition + count);
+        state.position += count;
+        return;
+      }
       for (int row = 0; row < count; ++row) {
         target[offset + row] = decoder.readBoolean(buffer);
       }
@@ -291,6 +349,19 @@ enum ColumnKind {
       final boolean[] target = (boolean[]) values;
       final Decoder decoder = state.decoder;
       final ByteBuffer buffer = state.buffer;
+      if (decoder.getClass() == PlainDecoder.class && buffer.hasArray()) {
+        final int neededBytes = Integer.bitCount(present);
+        if (buffer.remaining() >= neededBytes) {
+          final byte[] bytes = buffer.array();
+          final int startPosition = buffer.position();
+          int byteOffset = buffer.arrayOffset() + startPosition;
+          for (int mask = present; mask != 0; mask &= mask - 1) {
+            target[offset + Integer.numberOfTrailingZeros(mask)] = bytes[byteOffset++] != 0;
+          }
+          buffer.position(startPosition + neededBytes);
+          return;
+        }
+      }
       for (int mask = present; mask != 0; mask &= mask - 1) {
         target[offset + Integer.numberOfTrailingZeros(mask)] = decoder.readBoolean(buffer);
       }
@@ -560,6 +631,12 @@ enum ColumnKind {
     }
   }
 
+  private static boolean isHeapBigEndianPlain(final Decoder decoder, final ByteBuffer buffer) {
+    return decoder.getClass() == PlainDecoder.class
+        && buffer.hasArray()
+        && buffer.order() == ByteOrder.BIG_ENDIAN;
+  }
+
   private static final VarHandle PLAIN_LONG =
       MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
   private static final VarHandle PLAIN_FLOAT =
@@ -656,9 +733,9 @@ enum ColumnKind {
 
   private static boolean canBulkDecode(
       final Decoder decoder, final ByteBuffer buffer, final int count, final int elementBytes) {
-    return count >= 8
-        && decoder.getClass() == PlainDecoder.class
-        && buffer.remaining() >= (long) count * elementBytes;
+    return decoder.getClass() == PlainDecoder.class
+        && buffer.remaining() >= (long) count * elementBytes
+        && ((buffer.hasArray() && buffer.order() == ByteOrder.BIG_ENDIAN) || count >= 8);
   }
 
   // The arch rule forbids switching on TSDataType outside TypeService.

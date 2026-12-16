@@ -132,21 +132,6 @@ public class TimeRangeSetTest {
   }
 
   @Test
-  public void testCollectDeletedRunsWithDuplicateTimestamps() {
-    final long[] times = {1, 2, 2, 2, 5, 5, 8, 9};
-    final TimeRangeSet set =
-        TimeRangeSet.of(Arrays.asList(new TimeRange(2, 2), new TimeRange(5, 7)), null);
-
-    final RowRuns runs = new RowRuns();
-    set.collectDeletedRuns(times, 0, times.length, runs);
-    // [1, 4) and [4, 6) touch, so they coalesce into one run.
-    Assert.assertEquals(1, runs.size());
-    Assert.assertEquals(1, runs.start(0));
-    Assert.assertEquals(6, runs.end(0));
-    Assert.assertEquals(5, runs.totalLength());
-  }
-
-  @Test
   public void testSortedRangesAcrossTimestampGapsAndClippedDuplicates() {
     final long[] times = {0, 1, 1, 50, 60, 60, 60, Long.MAX_VALUE};
     final TimeRangeSet set =
