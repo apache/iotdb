@@ -27,7 +27,7 @@ import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 import java.io.BufferedInputStream;
 import java.io.EOFException;
@@ -186,7 +186,7 @@ public class SchemaLogReader<T> implements AutoCloseable {
     }
 
     @Override
-    public int read(@NotNull byte[] b) throws IOException {
+    public int read(@Nonnull byte[] b) throws IOException {
       int num = inputStream.read(b);
       if (num < 0) {
         return num;
@@ -196,7 +196,7 @@ public class SchemaLogReader<T> implements AutoCloseable {
     }
 
     @Override
-    public int read(@NotNull byte[] b, int off, int len) throws IOException {
+    public int read(@Nonnull byte[] b, int off, int len) throws IOException {
       int num = inputStream.read(b, off, len);
       if (num < 0) {
         return num;

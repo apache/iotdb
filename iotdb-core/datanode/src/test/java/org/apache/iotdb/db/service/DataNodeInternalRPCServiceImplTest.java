@@ -242,6 +242,34 @@ public class DataNodeInternalRPCServiceImplTest {
   }
 
   @Test
+  public void testHeartbeatWithoutOptionalSamplingDoesNotReadDataConsensus() throws Exception {
+    final TDataNodeHeartbeatReq request =
+        new TDataNodeHeartbeatReq()
+            .setHeartbeatTimestamp(123L)
+            .setNeedJudgeLeader(false)
+            .setNeedSamplingLoad(false)
+            .setTimeSeriesQuotaRemain(-1L)
+            .setDeviceQuotaRemain(-1L)
+            .setLogicalClock(0L);
+    final TDataNodeHeartbeatReq originalRequest = request.deepCopy();
+    final IConsensus previous = DataRegionConsensusImpl.getInstance();
+    final IConsensus consensus = Mockito.mock(IConsensus.class);
+    try {
+      DataRegionConsensusImpl.setInstance(consensus);
+      final TDataNodeHeartbeatResp response =
+          dataNodeInternalRPCServiceImpl.getDataNodeHeartBeat(request);
+      Assert.assertEquals(request.getHeartbeatTimestamp(), response.getHeartbeatTimestamp());
+      Assert.assertNotNull(response.getStatus());
+      Assert.assertFalse(response.isSetJudgedLeaders());
+      Assert.assertFalse(response.isSetLoadSample());
+      Assert.assertEquals(originalRequest, request);
+      Mockito.verifyZeroInteractions(consensus);
+    } finally {
+      DataRegionConsensusImpl.setInstance(previous);
+    }
+  }
+
+  @Test
   public void testHeartbeatSkipsSchemaUsageWhenMetadataLeaseIsFenced() throws Exception {
     final MetadataLeaseManager leaseManager = MetadataLeaseManager.getInstance();
     final Field hasPullTaskNowRefField =

@@ -31,7 +31,7 @@ import org.apache.iotdb.db.queryengine.plan.expression.visitor.ExpressionVisitor
 import org.apache.tsfile.utils.RamUsageEstimator;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -85,7 +85,7 @@ public class InExpression extends UnaryExpression {
     return appendValuesToBuild(stringBuilder).toString();
   }
 
-  @NotNull
+  @Nonnull
   private StringBuilder appendValuesToBuild(StringBuilder stringBuilder) {
     Iterator<String> iterator = values.iterator();
     if (iterator.hasNext()) {

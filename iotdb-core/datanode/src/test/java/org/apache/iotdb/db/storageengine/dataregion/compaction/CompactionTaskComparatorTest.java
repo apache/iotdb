@@ -38,7 +38,7 @@ import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.utils.datastructure.FixedPriorityBlockingQueue;
 
-import com.google.common.collect.MinMaxPriorityQueue;
+import org.apache.ratis.thirdparty.com.google.common.collect.MinMaxPriorityQueue;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -337,8 +337,8 @@ public class CompactionTaskComparatorTest {
       for (int i = 0; i < 10; ++i) {
         AbstractCompactionTask task = compactionTaskQueue.take();
         String id =
-            CompactionTaskManager.getSgWithRegionId(
-                task.getStorageGroupName(), task.getDataRegionId());
+            CompactionTaskManager.getDatabaseWithRegionId(
+                task.getDatabaseName(), task.getDataRegionId());
         taskCount.get(id).incrementAndGet();
       }
       cnt++;
@@ -493,7 +493,7 @@ public class CompactionTaskComparatorTest {
   private static class FakedInnerSpaceCompactionTask extends InnerSpaceCompactionTask {
 
     public FakedInnerSpaceCompactionTask(
-        String storageGroupName,
+        String databaseName,
         long timePartition,
         TsFileManager tsFileManager,
         boolean sequence,

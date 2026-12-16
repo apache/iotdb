@@ -199,7 +199,17 @@ public class IoTDBTablePreparedStatement extends IoTDBStatement implements Prepa
       return false;
     }
     String trimmedSql = sql.trim().toUpperCase();
-    return trimmedSql.startsWith("SELECT") || trimmedSql.startsWith("WITH");
+    return trimmedSql.startsWith("SELECT")
+        || trimmedSql.startsWith("WITH")
+        || startsWithKeyword(trimmedSql, "PIVOT")
+        || startsWithKeyword(trimmedSql, "UNPIVOT");
+  }
+
+  private boolean startsWithKeyword(String sql, String keyword) {
+    return sql.startsWith(keyword)
+        && sql.length() > keyword.length()
+        && (Character.isWhitespace(sql.charAt(keyword.length()))
+            || sql.charAt(keyword.length()) == '(');
   }
 
   @Override
@@ -277,7 +287,7 @@ public class IoTDBTablePreparedStatement extends IoTDBStatement implements Prepa
                 resp.tracingInfo,
                 (long) queryTimeout * 1000,
                 resp.isSetMoreData() && resp.isMoreData(),
-                zoneId,
+                getResultTimeZone(resp),
                 charset,
                 resp.isSetTableModel() && resp.isTableModel(),
                 resp.getColumnIndex2TsBlockColumnIndexList() == null

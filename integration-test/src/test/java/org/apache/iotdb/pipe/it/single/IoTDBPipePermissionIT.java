@@ -145,31 +145,12 @@ public class IoTDBPipePermissionIT extends AbstractPipeSingleIT {
   private static void resetCatalog(final BaseEnv env) throws SQLException {
     try (final Connection connection = env.getConnection(BaseEnv.TABLE_SQL_DIALECT);
         final Statement statement = connection.createStatement()) {
-      final List<String> databases = new ArrayList<>();
-      try (final ResultSet result = statement.executeQuery("show databases")) {
-        while (result.next()) {
-          final String database = result.getString(1);
-          if (!"information_schema".equals(database)) {
-            databases.add(database);
-          }
-        }
-      }
-      for (final String database : databases) {
-        TestUtils.dropDatabaseWithRetry(statement, "\"" + database.replace("\"", "\"\"") + "\"");
-      }
+      TestUtils.cleanUserDatabases(statement, true);
     }
 
     try (final Connection connection = env.getConnection();
         final Statement statement = connection.createStatement()) {
-      final List<String> databases = new ArrayList<>();
-      try (final ResultSet result = statement.executeQuery("show databases")) {
-        while (result.next()) {
-          databases.add(result.getString(1));
-        }
-      }
-      for (final String database : databases) {
-        statement.execute("delete database " + database);
-      }
+      TestUtils.cleanUserDatabases(statement, false);
 
       for (final String type : new String[] {"user", "role"}) {
         final List<String> names = new ArrayList<>();

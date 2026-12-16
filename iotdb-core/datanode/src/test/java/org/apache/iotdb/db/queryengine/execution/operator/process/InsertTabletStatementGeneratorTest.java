@@ -127,7 +127,8 @@ public class InsertTabletStatementGeneratorTest {
             Collections.nCopies(measurements.length, TsTableColumnCategory.FIELD),
             true,
             3,
-            "time");
+            "time",
+            TSDataType.INT64);
 
     final TSDataType[] inputTypes = new TSDataType[dataTypes.length + 1];
     inputTypes[0] = TSDataType.INT64; // the time column of the target table
@@ -201,7 +202,8 @@ public class InsertTabletStatementGeneratorTest {
             Arrays.asList(TsTableColumnCategory.TAG, TsTableColumnCategory.FIELD),
             true,
             10,
-            "time");
+            "time",
+            TSDataType.INT64);
 
     TsBlockBuilder builder =
         new TsBlockBuilder(Arrays.asList(TSDataType.INT64, TSDataType.STRING, TSDataType.DOUBLE));
@@ -299,7 +301,8 @@ public class InsertTabletStatementGeneratorTest {
         Collections.singletonList(TsTableColumnCategory.FIELD),
         false,
         10,
-        "time");
+        "time",
+        TSDataType.INT64);
   }
 
   private static TsBlockBuilder createBlockBuilder() {

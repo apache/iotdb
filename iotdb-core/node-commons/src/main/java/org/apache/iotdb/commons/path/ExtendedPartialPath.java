@@ -27,6 +27,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 
+import static org.apache.iotdb.commons.conf.IoTDBConstant.ONE_LEVEL_PATH_WILDCARD;
+
 public class ExtendedPartialPath extends PartialPath {
   private final Map<Integer, List<Function<String, Boolean>>> matchFunctions = new HashMap<>();
   private final Map<Integer, Set<String>> multiExactMatchNodes = new HashMap<>();
@@ -39,6 +41,12 @@ public class ExtendedPartialPath extends PartialPath {
 
   public boolean isRestrict() {
     return isRestrict;
+  }
+
+  public boolean isUnconstrainedWildcard(final int index) {
+    return ONE_LEVEL_PATH_WILDCARD.equals(getNodes()[index])
+        && !hasMultiExactMatch(index)
+        && !matchFunctions.containsKey(index);
   }
 
   public boolean match(final int index, final String value) {

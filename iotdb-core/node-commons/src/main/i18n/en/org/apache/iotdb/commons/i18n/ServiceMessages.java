@@ -144,6 +144,9 @@ public final class ServiceMessages {
 
   private ServiceMessages() {}
 
+  public static final String LOG_CANNOT_LISTEN_FOR_WINDOWS_SHUTDOWN_EVENT_ARG_A8F828EF =
+      "Cannot listen for Windows shutdown event {}";
+
   public static final String UNKNOWN_SERVICE_TYPE = "Unknown ServiceType: ";
   public static final String UNKNOWN_STATE = "Unknown State: ";
 }

@@ -30,22 +30,22 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.WithQuery;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.rpc.TSStatusCode;
 
-import com.google.common.collect.ImmutableMap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
 
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Predicate;
 
-import static com.google.common.base.MoreObjects.toStringHelper;
-import static com.google.common.base.Preconditions.checkArgument;
-import static com.google.common.collect.Iterables.getOnlyElement;
 import static java.util.Objects.requireNonNull;
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.ExpressionTreeUtils.asQualifiedName;
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.Scope.BasisType.FIELD;
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.Scope.BasisType.TABLE;
+import static org.apache.ratis.thirdparty.com.google.common.base.MoreObjects.toStringHelper;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
+import static org.apache.ratis.thirdparty.com.google.common.collect.Iterables.getOnlyElement;
 
 public class Scope {
 
@@ -337,6 +337,23 @@ public class Scope {
     return false;
   }
 
+  /** Collect only at a discovery site, after preceding WITH definitions have been analyzed. */
+  List<WithQuery> getVisibleWithQueries() {
+    Map<String, WithQuery> visible = new LinkedHashMap<>();
+    collectVisibleWithQueries(visible);
+    return List.copyOf(visible.values());
+  }
+
+  private void collectVisibleWithQueries(Map<String, WithQuery> visible) {
+    parent.ifPresent(scope -> scope.collectVisibleWithQueries(visible));
+    namedQueries.forEach(
+        (name, query) -> {
+          // A shadowing declaration takes its position in the inner declaration order.
+          visible.remove(name);
+          visible.put(name, query);
+        });
+  }
+
   public Optional<WithQuery> getNamedQuery(String name) {
     if (namedQueries.containsKey(name)) {
       return Optional.of(namedQueries.get(name));
@@ -357,7 +374,7 @@ public class Scope {
   public static final class Builder {
     private RelationId relationId = RelationId.anonymous();
     private RelationType relationType = new RelationType();
-    private final Map<String, WithQuery> namedQueries = new HashMap<>();
+    private Map<String, WithQuery> namedQueries = ImmutableMap.of();
     private final List<Identifier> tables = new ArrayList<>();
     private Optional<Scope> parent = Optional.empty();
     private boolean queryBoundary;
@@ -365,7 +382,9 @@ public class Scope {
     public Builder like(Scope other) {
       relationId = other.relationId;
       relationType = other.relation;
-      namedQueries.putAll(other.namedQueries);
+      if (!other.namedQueries.isEmpty()) {
+        mutableNamedQueries().putAll(other.namedQueries);
+      }
       tables.addAll(other.tables);
       parent = other.parent;
       queryBoundary = other.queryBoundary;
@@ -401,8 +420,15 @@ public class Scope {
           !containsNamedQuery(name),
           DataNodeQueryMessages.EXCEPTION_QUERY_QUOTE_ARG_QUOTE_IS_ALREADY_ADDED_F3D47DBD,
           name);
-      namedQueries.put(name, withQuery);
+      mutableNamedQueries().put(name, withQuery);
       return this;
+    }
+
+    private Map<String, WithQuery> mutableNamedQueries() {
+      if (namedQueries.isEmpty()) {
+        namedQueries = new LinkedHashMap<>();
+      }
+      return namedQueries;
     }
 
     public Builder withTables(List<Identifier> tables) {

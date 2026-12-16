@@ -129,7 +129,8 @@ public class CommitProgressSyncProcedure extends AbstractOperateSubscriptionProc
       throws SubscriptionException {
     if (requireAllDataNodes) {
       for (final Map.Entry<Integer, TPullCommitProgressResp> entry : respMap.entrySet()) {
-        if (!isSuccessfulResponse(entry.getValue())) {
+        if (!isSuccessfulResponse(entry.getValue())
+            && !isOfflineTransportFailure(env, entry.getKey(), entry.getValue())) {
           throw new SubscriptionException(
               String.format(
                   ProcedureMessages
@@ -148,7 +149,8 @@ public class CommitProgressSyncProcedure extends AbstractOperateSubscriptionProc
       final TPullCommitProgressResp resp = entry.getValue();
       if (!isSuccessfulResponse(resp)) {
         // DataNodes with subscription disabled are expected to reject best-effort pulls.
-        if (!isUnsupportedOperationResponse(resp)) {
+        if (!isUnsupportedOperationResponse(resp)
+            && !isOfflineTransportFailure(env, entry.getKey(), resp)) {
           LOGGER.warn(
               ProcedureMessages.LOG_FAILED_PULL_COMMIT_PROGRESS_DATANODE_ARG_STATUS_ARG_33037B29,
               entry.getKey(),
@@ -199,6 +201,20 @@ public class CommitProgressSyncProcedure extends AbstractOperateSubscriptionProc
     return Objects.nonNull(response)
         && response.isSetStatus()
         && response.getStatus().getCode() == TSStatusCode.UNSUPPORTED_OPERATION.getStatusCode();
+  }
+
+  private static boolean isOfflineTransportFailure(
+      final ConfigNodeProcedureEnv env,
+      final int dataNodeId,
+      final TPullCommitProgressResp response) {
+    return Objects.nonNull(response)
+        && response.isSetStatus()
+        && isOfflineDataNodeTransportFailure(
+            env,
+            dataNodeId,
+            response.getStatus(),
+            TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode(),
+            false);
   }
 
   @Override

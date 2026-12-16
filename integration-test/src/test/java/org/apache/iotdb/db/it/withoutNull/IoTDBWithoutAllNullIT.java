@@ -40,7 +40,7 @@ import static org.junit.Assert.fail;
 
 @RunWith(IoTDBTestRunner.class)
 @Category({LocalStandaloneIT.class, ClusterIT.class})
-public class IoTDBWithoutAllNullIT {
+public class IoTDBWithoutAllNullIT extends IoTDBWithoutAnyNullTestBase {
   private static final String[] dataSet =
       new String[] {
         "CREATE DATABASE root.testWithoutAllNull",
@@ -64,6 +64,7 @@ public class IoTDBWithoutAllNullIT {
   @BeforeClass
   public static void setUp() throws Exception {
     EnvFactory.getEnv().initClusterEnvironment();
+    IoTDBWithoutAnyNullTestBase.prepareAnyNullData();
     prepareData();
   }
 
@@ -85,6 +86,7 @@ public class IoTDBWithoutAllNullIT {
     EnvFactory.getEnv().cleanClusterEnvironment();
   }
 
+  // The aggregate window is retained when any measurement has a non-null last value.
   @Test
   public void withoutAllNullTest1() {
     String[] retArray1 = new String[] {"6,20,true,null", "11,24,true,55.5"};
@@ -116,6 +118,7 @@ public class IoTDBWithoutAllNullIT {
     }
   }
 
+  // Windows with only null aggregate values are removed from the result.
   @Test
   public void withoutAllNullTest2() {
     String[] retArray1 = new String[] {"11,24,true,55.5"};
@@ -147,6 +150,7 @@ public class IoTDBWithoutAllNullIT {
     }
   }
 
+  // HAVING keeps windows where at least one selected aggregate is non-null.
   @Test
   public void withoutAllNullTest3() {
     String[] retArray1 = new String[] {"11,24,true,55.5"};
@@ -178,6 +182,7 @@ public class IoTDBWithoutAllNullIT {
     }
   }
 
+  // An empty window is retained when a selected aggregate returns a value.
   @Test
   public void withoutAllNullTest4() {
     String[] retArray1 = new String[] {"11,root.testWithoutAllNull.d1,24,true,55.5"};
@@ -211,6 +216,7 @@ public class IoTDBWithoutAllNullIT {
     }
   }
 
+  // A window is excluded only when all selected aggregate values are null.
   @Test
   public void withoutAllNullTest5() {
     String[] retArray1 = new String[] {"6,root.testWithoutAllNull.d1,20,true,null"};

@@ -19,21 +19,34 @@
 
 package org.apache.iotdb.confignode.procedure.impl.subscription.consumer;
 
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.cluster.NodeStatus;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerGroupMeta;
 import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerMeta;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
+import org.apache.iotdb.confignode.client.async.DataNodeTransportFailureUtils;
 import org.apache.iotdb.confignode.consensus.request.write.subscription.consumer.AlterConsumerGroupPlan;
 import org.apache.iotdb.confignode.consensus.request.write.subscription.topic.CreateTopicPlan;
+import org.apache.iotdb.confignode.manager.ConfigManager;
+import org.apache.iotdb.confignode.manager.load.LoadManager;
+import org.apache.iotdb.confignode.manager.subscription.SubscriptionManager;
+import org.apache.iotdb.confignode.manager.subscription.SubscriptionReadyDataNodeTracker;
 import org.apache.iotdb.confignode.persistence.subscription.SubscriptionInfo;
+import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
 import org.apache.iotdb.confignode.procedure.impl.subscription.AbstractOperateSubscriptionProcedure;
 import org.apache.iotdb.confignode.procedure.store.ProcedureFactory;
 import org.apache.iotdb.confignode.rpc.thrift.TCloseConsumerReq;
+import org.apache.iotdb.mpp.rpc.thrift.TPushConsumerGroupMetaResp;
+import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.config.ConsumerConstant;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
+import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
 
 import org.apache.tsfile.utils.PublicBAOS;
+import org.junit.Assert;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 import java.io.DataOutputStream;
 import java.lang.reflect.Field;
@@ -48,6 +61,33 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class DropConsumerProcedureTest {
+  @Test
+  public void dropConsumerShouldIgnoreOfflineTransportFailuresOnDataNodes() throws Exception {
+    final TSStatus status =
+        DataNodeTransportFailureUtils.markTransportFailure(
+            new TSStatus(TSStatusCode.CONSUMER_PUSH_META_ERROR.getStatusCode())
+                .setMessage("Connection refused"));
+    final DropConsumerProcedure procedure = newDropConsumerProcedure();
+    final ConfigNodeProcedureEnv env = mockEnvWithDataNodeResponse(NodeStatus.Unknown, status);
+
+    procedure.executeFromOperateOnDataNodes(env);
+    procedure.rollbackFromOperateOnDataNodes(env);
+  }
+
+  @Test
+  public void dropConsumerShouldNotIgnoreOtherDataNodeFailures() throws Exception {
+    final TSStatus offlineRequestFailure =
+        new TSStatus(TSStatusCode.CONSUMER_PUSH_META_ERROR.getStatusCode())
+            .setMessage("local dispatch failure");
+    assertDropConsumerProcedureFails(NodeStatus.Unknown, offlineRequestFailure);
+
+    final TSStatus onlineTransportFailure =
+        DataNodeTransportFailureUtils.markTransportFailure(
+            new TSStatus(TSStatusCode.CONSUMER_PUSH_META_ERROR.getStatusCode())
+                .setMessage("Connection refused"));
+    assertDropConsumerProcedureFails(NodeStatus.Running, onlineTransportFailure);
+  }
+
   @Test
   public void testClosingLastConsumerPersistsConfiguredInitialRuntimeMarker() throws Exception {
     for (final boolean retain : new boolean[] {false, true}) {
@@ -134,5 +174,45 @@ public class DropConsumerProcedureTest {
     } catch (Exception e) {
       fail();
     }
+  }
+
+  private static void assertDropConsumerProcedureFails(
+      final NodeStatus nodeStatus, final TSStatus responseStatus) throws Exception {
+    final DropConsumerProcedure procedure = newDropConsumerProcedure();
+    final ConfigNodeProcedureEnv env = mockEnvWithDataNodeResponse(nodeStatus, responseStatus);
+
+    Assert.assertThrows(
+        SubscriptionException.class, () -> procedure.executeFromOperateOnDataNodes(env));
+    Assert.assertThrows(
+        SubscriptionException.class, () -> procedure.rollbackFromOperateOnDataNodes(env));
+  }
+
+  private static DropConsumerProcedure newDropConsumerProcedure() throws Exception {
+    final ConsumerGroupMeta existingMeta =
+        new ConsumerGroupMeta("group", 1, new ConsumerMeta("consumer", 1, Collections.emptyMap()));
+    final ConsumerGroupMeta updatedMeta = existingMeta.deepCopy();
+    updatedMeta.removeConsumer("consumer");
+    final DropConsumerProcedure procedure =
+        new DropConsumerProcedure(new TCloseConsumerReq("consumer", "group"));
+    procedure.setExistingConsumerGroupMeta(existingMeta);
+    procedure.setUpdatedConsumerGroupMeta(updatedMeta);
+    return procedure;
+  }
+
+  private static ConfigNodeProcedureEnv mockEnvWithDataNodeResponse(
+      final NodeStatus nodeStatus, final TSStatus responseStatus) {
+    final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
+    final ConfigManager configManager = Mockito.mock(ConfigManager.class);
+    final LoadManager loadManager = Mockito.mock(LoadManager.class);
+    final SubscriptionManager subscriptionManager = Mockito.mock(SubscriptionManager.class);
+    Mockito.when(env.getConfigManager()).thenReturn(configManager);
+    Mockito.when(configManager.getLoadManager()).thenReturn(loadManager);
+    Mockito.when(loadManager.getNodeStatus(1)).thenReturn(nodeStatus);
+    Mockito.when(configManager.getSubscriptionManager()).thenReturn(subscriptionManager);
+    Mockito.when(subscriptionManager.getSubscriptionReadyDataNodeTracker())
+        .thenReturn(Mockito.mock(SubscriptionReadyDataNodeTracker.class));
+    Mockito.when(env.pushSingleConsumerGroupOnDataNode(Mockito.any(ByteBuffer.class)))
+        .thenReturn(Collections.singletonMap(1, new TPushConsumerGroupMetaResp(responseStatus)));
+    return env;
   }
 }

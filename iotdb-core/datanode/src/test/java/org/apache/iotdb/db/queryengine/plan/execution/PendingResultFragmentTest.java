@@ -41,19 +41,21 @@ public class PendingResultFragmentTest {
     PendingResultFragment fragment = new PendingResultFragment(account);
     ByteBuffer block = ByteBuffer.allocate(100);
 
-    fragment.reset(block, 30);
+    fragment.reset(block, 30, 2);
     assertEquals(List.of(100L), account.reserved);
     assertEquals(0, account.releases);
 
     // continuing the same block must not reserve again
-    fragment.reset(block, 60);
+    fragment.reset(block, 60, 2);
     assertEquals(List.of(100L), account.reserved);
     assertSame(block, fragment.getBlock());
     assertEquals(60, fragment.getNextOffset());
+    assertEquals(2, fragment.getRowCount());
 
     fragment.clear();
     assertEquals(1, account.releases);
     assertNull(fragment.getBlock());
+    assertEquals(0, fragment.getRowCount());
   }
 
   @Test
@@ -61,19 +63,20 @@ public class PendingResultFragmentTest {
     RecordingAccount account = new RecordingAccount();
     PendingResultFragment fragment = new PendingResultFragment(account);
 
-    fragment.reset(ByteBuffer.allocate(100), 30);
-    fragment.reset(ByteBuffer.allocate(50), 10);
+    fragment.reset(ByteBuffer.allocate(100), 30, 1);
+    fragment.reset(ByteBuffer.allocate(50), 10, 3);
 
     // the previous reservation is released before the new one is taken
     assertEquals(List.of(100L, 50L), account.reserved);
     assertEquals(1, account.releases);
     assertEquals(50L, account.accounted);
+    assertEquals(3, fragment.getRowCount());
   }
 
   @Test
   public void testNullAccountDisablesAccounting() {
     PendingResultFragment fragment = new PendingResultFragment(null);
-    fragment.reset(ByteBuffer.allocate(100), 30);
+    fragment.reset(ByteBuffer.allocate(100), 30, 1);
     fragment.clear();
     assertNull(fragment.getBlock());
   }
@@ -88,7 +91,7 @@ public class PendingResultFragmentTest {
         new Thread(
             () -> {
               try {
-                fragment.reset(ByteBuffer.allocate(100), 30);
+                fragment.reset(ByteBuffer.allocate(100), 30, 1);
               } catch (IllegalStateException expected) {
                 // the reservation was cancelled by the cleanup
                 failure.set(expected);

@@ -307,6 +307,20 @@ public class WALFileUtils {
     return bestSearchIndex[0];
   }
 
+  public static long getMaxWriterPhysicalTime(
+      final File logDir, final WALMetaData currentWalMetaData) {
+    final long[] maxPhysicalTime = {
+      currentWalMetaData == null ? 0L : currentWalMetaData.getMaxWriterPhysicalTime()
+    };
+    forEachSealedSearchableRequest(
+        logDir,
+        request -> {
+          maxPhysicalTime[0] = Math.max(maxPhysicalTime[0], request.physicalTime);
+          return true;
+        });
+    return maxPhysicalTime[0];
+  }
+
   private interface SearchableRequestVisitor {
     /**
      * @return {@code true} to continue scanning the following searchable requests, {@code false} to

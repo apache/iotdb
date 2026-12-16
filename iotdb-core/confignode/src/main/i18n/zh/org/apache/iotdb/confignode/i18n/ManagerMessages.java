@@ -20,6 +20,21 @@
 package org.apache.iotdb.confignode.i18n;
 
 public final class ManagerMessages {
+  public static final String MESSAGE_INVALID_PIVOT_CONFIGURATION_VALUE_FOR_ARG_ARG_AB194F23 =
+      "无效的 PIVOT 配置值 %s：%s";
+  public static final String EXCEPTION_DB_FIXED_ORDER_ONLY_ALLOCATES_NEW_REGIONGROUPS_CC123FDF =
+      "DB_FIXED_ORDER 仅用于新建 RegionGroup。";
+
+  public static final String
+      LOG_USING_PGP_FOR_NEW_REGIONGROUPS_IN_DATABASE_ARG_BECAUSE_DATANODE_ARG_IN_THE_DB_FIXED_ORDER_WINDOW_ARG_IS_INELIGIBLE_36527B92 =
+          "数据库 {} 的新 RegionGroup 回退到 PGP，因为 DataNode {} 不符合 DB_FIXED_ORDER 窗口 {} 的放置条件";
+
+  public static final String
+      EXCEPTION_FAILED_TO_CREATE_OR_ALTER_TOPIC_REALTIME_MODE_ARG_CONFLICTS_WITH_ARG_ARG_D08CF59B =
+          "创建或修改主题失败，realtime.mode=%s 与 %s=%s 冲突";
+  public static final String
+      EXCEPTION_FAILED_TO_CREATE_OR_ALTER_TOPIC_UNSUPPORTED_REALTIME_MODE_ARG_EXPECTED_ONE_OF_STREAM_BATCH_79399284 =
+          "创建或修改主题失败，不支持 realtime.mode=%s，预期值为 [stream, batch] 之一";
 
   public static final String ACTIVATEDATAALLOTTABLE_ACTIVATE_SERIESPARTITIONSLOT =
       "[ActivateDataAllotTable] 激活 SeriesPartitionSlot {} ";
@@ -116,6 +131,8 @@ public final class ManagerMessages {
       "执行共识层读写 API 失败：";
   public static final String FAILED_TO_ACQUIRE_LOCK_WHEN_PARSEHEARTBEAT_FROM_NODE_ID =
       "解析来自节点 (id={}) 的心跳时获取锁失败。";
+  public static final String LOG_FAILED_TO_PARSE_SHUTDOWN_PROGRESS_HEARTBEAT_FROM_DATANODE_ARG_3E30F09E =
+      "解析来自 DataNode {} 的停机进度心跳失败。";
   public static final String FAILED_TO_ACQUIRE_PIPE_LOCK_FOR_AUTO_RESTART_PIPE_TASK =
       "为自动重启 pipe task 获取 pipe 锁失败。";
   public static final String FAILED_TO_ACQUIRE_PIPE_LOCK_FOR_HANDLING_SUCCESSFUL_RESTART =

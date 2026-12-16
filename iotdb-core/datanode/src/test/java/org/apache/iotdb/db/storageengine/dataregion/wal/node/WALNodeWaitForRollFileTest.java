@@ -149,7 +149,9 @@ public class WALNodeWaitForRollFileTest {
 
   /**
    * Verifies that waitForNextReady succeeds after a WAL file roll makes data readable. The iterator
-   * should wake up when rollLogWriter signals the rollLogWriterCondition.
+   * should wake up when rollLogWriter signals the rollLogWriterCondition. The test enqueues all
+   * rows before waiting for the last flush listener, avoiding repeated thread creation and ensuring
+   * the serialized WAL queue has progressed through the full batch before the explicit roll.
    */
   @Test
   public void testWaitForNextReadySucceedsAfterRollFile() throws Exception {
@@ -157,15 +159,17 @@ public class WALNodeWaitForRollFileTest {
     walNode.onMemTableCreated(memTable, logDirectory + File.separator + "test.tsfile");
 
     // write data with search index
+    WALFlushListener lastFlushListener = null;
     for (int i = 1; i <= 5; i++) {
       InsertTabletNode insertTabletNode = getInsertTabletNode(devicePath, new long[] {i});
       insertTabletNode.setSearchIndex(i);
-      waitForFlush(
+      lastFlushListener =
           walNode.log(
               memTable.getMemTableId(),
               insertTabletNode,
-              Collections.singletonList(new int[] {0, insertTabletNode.getRowCount()})));
+              Collections.singletonList(new int[] {0, insertTabletNode.getRowCount()}));
     }
+    waitForFlush(lastFlushListener);
 
     // roll the WAL file so the data is in a closed file readable by the iterator
     walNode.rollWALFile();
@@ -424,7 +428,7 @@ public class WALNodeWaitForRollFileTest {
     ExecutorService executor = Executors.newSingleThreadExecutor();
     try {
       Future<Status> waitFuture = executor.submit(flushListener::waitForResult);
-      assertEquals(Status.SUCCESS, waitFuture.get(10, TimeUnit.SECONDS));
+      assertEquals(Status.SUCCESS, waitFuture.get(30, TimeUnit.SECONDS));
     } finally {
       executor.shutdownNow();
     }

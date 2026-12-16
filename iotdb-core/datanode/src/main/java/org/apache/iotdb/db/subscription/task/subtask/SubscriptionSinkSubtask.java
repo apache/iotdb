@@ -27,14 +27,17 @@ import org.apache.iotdb.db.subscription.broker.consensus.ConsensusSubscriptionSe
 import org.apache.iotdb.pipe.api.PipeConnector;
 import org.apache.iotdb.pipe.api.event.Event;
 
-import com.google.common.util.concurrent.Futures;
-import com.google.common.util.concurrent.ListenableFuture;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.Futures;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import java.util.concurrent.atomic.AtomicLong;
 
 public class SubscriptionSinkSubtask extends PipeSinkSubtask {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(SubscriptionSinkSubtask.class);
+  private static final AtomicLong NEXT_METRIC_ID = new AtomicLong();
 
   private final String topicName;
   private final String consumerGroupId;
@@ -53,7 +56,8 @@ public class SubscriptionSinkSubtask extends PipeSinkSubtask {
         taskID,
         creationTime,
         attributeSortedString,
-        attributeSortedString,
+        PipeSinkSubtask.SINK_METRIC_NAME,
+        "subscription_sink_" + NEXT_METRIC_ID.getAndIncrement(),
         connectorIndex,
         inputPendingQueue,
         outputPipeConnector,

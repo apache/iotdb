@@ -272,7 +272,15 @@ public class QueryDataSetUtils {
    * Fetches query results with a bounded payload size. A serialized TsBlock larger than {@code
    * maxPayloadSize} is cut into fragments: the response only carries the bytes that fit into the
    * payload, and the remaining bytes are kept in {@link PendingResultFragment} on the query
-   * execution, to be sent by the following request carrying the returned offset.
+   * execution, to be sent by the following request carrying the returned offset. The response that
+   * completes a pending fragment keeps packing subsequent TsBlocks that are already available while
+   * the payload and the fetch size still have room, so a fragmented block does not cost an extra
+   * round trip; a block that does not fit into the remaining space is left whole for the next
+   * response instead of being fragmented.
+   *
+   * <p>{@code fetchSize} is a soft bound, like {@link #convertQueryResultByFetchSize(
+   * IQueryExecution, int)}: it is checked before pulling each block, so one response can exceed it
+   * by up to the rows of the last block it carries.
    */
   public static ResultChunk convertQueryResultByFetchSize(
       IQueryExecution queryExecution, int fetchSize, int requestOffset, int maxPayloadSize)
@@ -298,8 +306,14 @@ public class QueryDataSetUtils {
       return ResultChunk.complete(pair.left, pair.right);
     }
     ByteBuffer pendingBlock = pendingFragment.getBlock();
+    // whether this response continues a pending fragment; such a response is not delayed by
+    // blocks that are still being produced, and it keeps a whole block that does not fit into the
+    // remaining payload for the next response instead of fragmenting it
+    boolean continuation = false;
     if (pendingBlock != null) {
+      continuation = true;
       int nextOffset = pendingFragment.getNextOffset();
+      int pendingRowCount = pendingFragment.getRowCount();
       if (requestOffset != nextOffset) {
         throw new IllegalArgumentException(
             String.format(
@@ -310,15 +324,22 @@ public class QueryDataSetUtils {
       }
       int fragmentSize = Math.min(remainingPayloadSize, pendingBlock.limit() - nextOffset);
       res.add(slice(pendingBlock, nextOffset, fragmentSize));
-      if (nextOffset + fragmentSize == pendingBlock.limit()) {
-        pendingFragment.clear();
-        // Do not fetch new blocks in the same response, otherwise the response would carry the
-        // tail of the big block plus up to fetchSize new rows, whose row count is not accounted
-        // for. One response either continues a fragmented block or delivers new blocks.
-        return ResultChunk.complete(res, !queryExecution.hasNextResult());
+      if (nextOffset + fragmentSize < pendingBlock.limit()) {
+        pendingFragment.reset(pendingBlock, nextOffset + fragmentSize, pendingRowCount);
+        // A block held whole starts its fragment in this response, and the client has no
+        // reassembly buffer for it yet, so it needs the total length; when a fragment is
+        // continued, the client already holds the total length of the response that started it.
+        return ResultChunk.fragment(
+            res, nextOffset + fragmentSize, nextOffset == 0 ? pendingBlock.limit() : -1, false);
       }
-      pendingFragment.reset(pendingBlock, nextOffset + fragmentSize);
-      return ResultChunk.fragment(res, nextOffset + fragmentSize, -1, false);
+      // The tail completes the fragmented block, but it usually leaves room in this response.
+      // The rows of the completed block count against fetchSize, then the response continues with
+      // new blocks instead of ending here, so an ordinary block that got fragmented does not cost
+      // an extra round trip.
+      rowCount = pendingRowCount;
+      pendingFragment.clear();
+      remainingPayloadSize -= fragmentSize;
+      memorySize += fragmentSize;
     } else if (requestOffset != 0) {
       throw new IllegalArgumentException(
           String.format(
@@ -328,6 +349,12 @@ public class QueryDataSetUtils {
     }
 
     while (rowCount < fetchSize && memorySize < MAX_RETURN_SIZE && remainingPayloadSize > 0) {
+      // A continuation already carries the tail the client waits for; blocking here on a block
+      // that is still being produced would delay that response, so end it and let the following
+      // request wait for the block instead.
+      if (continuation && !queryExecution.isResultAvailable()) {
+        break;
+      }
       Optional<ByteBuffer> optionalByteBuffer = queryExecution.getByteBufferBatchResult();
       if (!optionalByteBuffer.isPresent()) {
         break;
@@ -346,9 +373,16 @@ public class QueryDataSetUtils {
         remainingPayloadSize -= blockSize;
         memorySize += blockSize;
         pendingFragment.clear();
+      } else if (continuation) {
+        // The block does not fit into what is left of this response. Keep it whole for the next
+        // response instead of fragmenting it: fragmenting it here would leave the next response
+        // the same leftover space, and so fragment every following block again. A block larger
+        // than a whole payload is fragmented by the next response as usual.
+        pendingFragment.reset(byteBuffer, 0, positionCount);
+        return ResultChunk.complete(res, false);
       } else {
         res.add(slice(byteBuffer, 0, remainingPayloadSize));
-        pendingFragment.reset(byteBuffer, remainingPayloadSize);
+        pendingFragment.reset(byteBuffer, remainingPayloadSize, positionCount);
         return ResultChunk.fragment(res, remainingPayloadSize, blockSize, false);
       }
     }

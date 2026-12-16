@@ -92,21 +92,6 @@ public class InsertValues extends InsertRows {
     this.zoneId = requireNonNull(zoneId, DataNodeQueryMessages.EXCEPTION_ZONEID_IS_NULL_7DAA5E2C);
   }
 
-  private InsertValues(InsertValues original) {
-    super(createPlaceholderStatement(original.databaseName), null);
-    this.databaseName = original.databaseName;
-    this.tableName = original.tableName;
-    this.columnNames = original.columnNames;
-    this.rows = original.rows;
-    this.zoneId = original.zoneId;
-  }
-
-  @Override
-  public InsertValues copyForPreparedExecution() {
-    // Only the immutable parsed expressions are shared. Each execution materializes fresh rows.
-    return new InsertValues(this);
-  }
-
   @Override
   public long ramBytesUsed() {
     long size =

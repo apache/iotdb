@@ -45,6 +45,14 @@ public interface IQueryExecution {
 
   Optional<ByteBuffer> getByteBufferBatchResult() throws IoTDBException;
 
+  /**
+   * Returns whether {@link #getByteBufferBatchResult()} can provide a batch without waiting for the
+   * producer. Executions whose results are already materialized never block, hence the default.
+   */
+  default boolean isResultAvailable() {
+    return true;
+  }
+
   /** Returns the pending fragment holder, or null if this execution does not fragment results. */
   default PendingResultFragment getPendingResultFragment() {
     return null;

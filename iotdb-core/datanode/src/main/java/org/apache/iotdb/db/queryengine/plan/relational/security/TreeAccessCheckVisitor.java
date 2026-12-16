@@ -86,6 +86,10 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowClusterIdStat
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowClusterStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowConfigNodesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowContinuousQueriesStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateContinuousQueryStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateDatabaseStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateFunctionStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateTriggerStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCurrentTimestampStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowDataNodesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowDatabaseStatement;
@@ -116,6 +120,8 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipePl
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.DropPipePluginStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.DropPipeStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePipePluginStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipeMemoryStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipePluginsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipesStatement;
@@ -129,6 +135,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.Alte
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.CreateTopicStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.DropSubscriptionStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.DropTopicStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowCreateTopicStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowSubscriptionsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowTopicsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ActivateTemplateStatement;
@@ -138,6 +145,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.CreateSc
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.DeactivateTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.DropSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.SetSchemaTemplateStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowCreateSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowNodesInSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowPathSetTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowPathsUsingTemplateStatement;
@@ -177,7 +185,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.sys.quota.ShowThrottleQuot
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 
-import com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -359,6 +367,13 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
   public TSStatus visitShowSchemaTemplate(
       ShowSchemaTemplateStatement showSchemaTemplateStatement, TreeAccessCheckContext context) {
     return checkTemplateShowRelated(showSchemaTemplateStatement, context);
+  }
+
+  @Override
+  public TSStatus visitShowCreateSchemaTemplate(
+      ShowCreateSchemaTemplateStatement showCreateSchemaTemplateStatement,
+      TreeAccessCheckContext context) {
+    return checkTemplateShowRelated(showCreateSchemaTemplateStatement, context);
   }
 
   @Override
@@ -832,6 +847,13 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
         () -> statement.getPaths().toString());
   }
 
+  @Override
+  public TSStatus visitShowCreateContinuousQuery(
+      ShowCreateContinuousQueryStatement statement, TreeAccessCheckContext context) {
+    return checkCQManagement(
+        context.setAuditLogOperation(AuditLogOperation.QUERY), statement::getCqId);
+  }
+
   private TSStatus checkCQManagement(IAuditEntity auditEntity, Supplier<String> auditObject) {
     if (AuthorityChecker.SUPER_USER.equals(auditEntity.getUsername())) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
@@ -862,6 +884,15 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
     // anyone can show functions
     AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
         context.setAuditLogOperation(AuditLogOperation.QUERY).setResult(true), null);
+    return SUCCEED;
+  }
+
+  @Override
+  public TSStatus visitShowCreateFunction(
+      ShowCreateFunctionStatement statement, TreeAccessCheckContext context) {
+    AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
+        context.setAuditLogOperation(AuditLogOperation.QUERY).setResult(true),
+        statement::getFunctionName);
     return SUCCEED;
   }
 
@@ -947,6 +978,13 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
         context.setAuditLogOperation(AuditLogOperation.DDL), () -> statement.getPaths().toString());
   }
 
+  @Override
+  public TSStatus visitShowCreatePipePlugin(
+      ShowCreatePipePluginStatement statement, TreeAccessCheckContext context) {
+    return checkPipeManagement(
+        context.setAuditLogOperation(AuditLogOperation.QUERY), statement::getPluginName);
+  }
+
   // =============================== pipe related ========================================
 
   @Override
@@ -959,6 +997,13 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
   public TSStatus visitShowPipes(ShowPipesStatement statement, TreeAccessCheckContext context) {
     // This query cannot be rejected, but will be filtered at configNode
     // Does not need auth check here
+    return StatusUtils.OK;
+  }
+
+  @Override
+  public TSStatus visitShowCreatePipe(
+      ShowCreatePipeStatement statement, TreeAccessCheckContext context) {
+    // ConfigNode filters pipe metadata by user.
     return StatusUtils.OK;
   }
 
@@ -1030,6 +1075,13 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
   }
 
   @Override
+  public TSStatus visitShowCreateTopic(
+      ShowCreateTopicStatement statement, TreeAccessCheckContext context) {
+    return checkPipeManagement(
+        context.setAuditLogOperation(AuditLogOperation.QUERY), statement::getTopicName);
+  }
+
+  @Override
   public TSStatus visitDropTopic(DropTopicStatement statement, TreeAccessCheckContext context) {
     return checkPipeManagement(
         context.setAuditLogOperation(AuditLogOperation.DDL), statement::getTopicName);
@@ -1078,6 +1130,13 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
   public TSStatus visitShowTriggers(
       ShowTriggersStatement statement, TreeAccessCheckContext context) {
     return checkTriggerManagement(context.setAuditLogOperation(AuditLogOperation.QUERY), () -> "");
+  }
+
+  @Override
+  public TSStatus visitShowCreateTrigger(
+      ShowCreateTriggerStatement statement, TreeAccessCheckContext context) {
+    return checkTriggerManagement(
+        context.setAuditLogOperation(AuditLogOperation.QUERY), statement::getTriggerName);
   }
 
   private TSStatus checkTriggerManagement(IAuditEntity auditEntity, Supplier<String> auditObject) {
@@ -1174,20 +1233,28 @@ public class TreeAccessCheckVisitor extends StatementVisitor<TSStatus, TreeAcces
   @Override
   public TSStatus visitShowDatabase(
       ShowDatabaseStatement showDatabaseStatement, TreeAccessCheckContext context) {
+    return checkShowDatabasePermission(showDatabaseStatement, context);
+  }
+
+  @Override
+  public TSStatus visitShowCreateDatabase(
+      ShowCreateDatabaseStatement statement, TreeAccessCheckContext context) {
+    return checkShowDatabasePermission(statement, context);
+  }
+
+  private TSStatus checkShowDatabasePermission(
+      AuthorityInformationStatement statement, TreeAccessCheckContext context) {
     context
         .setAuditLogOperation(AuditLogOperation.QUERY)
         .setDatabase(
-            showDatabaseStatement.getPaths().stream()
-                .distinct()
-                .collect(Collectors.toList())
-                .toString());
+            statement.getPaths().stream().distinct().collect(Collectors.toList()).toString());
     if (AuthorityChecker.SUPER_USER.equals(context.getUsername())) {
       AUDIT_LOGGER.recordObjectAuthenticationAuditLog(
           context.setPrivilegeType(PrivilegeType.SYSTEM).setResult(true), context::getDatabase);
       return SUCCEED;
     }
-    setCanSeeAuditDB(showDatabaseStatement, context);
-    return checkShowOrCountDatabasePermission(showDatabaseStatement, context);
+    setCanSeeAuditDB(statement, context);
+    return checkShowOrCountDatabasePermission(statement, context);
   }
 
   @Override
