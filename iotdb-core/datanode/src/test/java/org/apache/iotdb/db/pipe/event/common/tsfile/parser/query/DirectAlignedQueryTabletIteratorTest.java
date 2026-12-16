@@ -1045,14 +1045,14 @@ public class DirectAlignedQueryTabletIteratorTest {
         for (final int next : nextRow) {
           Assert.assertEquals(rows, next);
         }
-        final ArgumentCaptor<Long> headers = ArgumentCaptor.forClass(Long.class);
+        // All chunks except the final one are coalesced into one run; the final chunk falls back
+        // to an independent body read.
+        verify(reader, times(1)).readChunkHeader(anyLong());
         final ArgumentCaptor<Long> bodies = ArgumentCaptor.forClass(Long.class);
-        verify(reader, times(columns + 1)).readChunkHeader(headers.capture());
-        verify(reader, times(columns + 1)).readChunk(bodies.capture(), anyInt());
-        for (int i = 1; i <= columns; ++i) {
-          Assert.assertTrue(headers.getAllValues().get(i - 1) < headers.getAllValues().get(i));
-          Assert.assertTrue(bodies.getAllValues().get(i - 1) < bodies.getAllValues().get(i));
-        }
+        verify(reader, times(2)).readChunk(bodies.capture(), anyInt());
+        Assert.assertTrue(bodies.getAllValues().get(0) > 0L);
+        // The final body continues from the buffered stream position set by its header read.
+        Assert.assertEquals(-1L, bodies.getAllValues().get(1).longValue());
       }
       Assert.assertEquals(0, chunk.getMemoryUsageInBytes());
       Assert.assertEquals(0, page.getMemoryUsageInBytes());

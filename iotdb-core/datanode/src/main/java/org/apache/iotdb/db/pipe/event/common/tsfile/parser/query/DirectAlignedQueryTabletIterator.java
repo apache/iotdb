@@ -230,6 +230,18 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
         group ->
             group.getTimeChunkMetadata().getEndTime() < startTime
                 || group.getTimeChunkMetadata().getStartTime() > endTime);
+    if (hasFullyCoveredChunkGroup(chunkMetadataList)) {
+      // A fully covered chunk group can merge its header and body reads. Resolve every chunk in
+      // the group (including unselected columns) so the next header offset is an exact chunk
+      // boundary rather than the end of the next selected column.
+      chunkMetadataList = new ArrayList<>(metadataReader.getAlignedChunkMetadata(deviceId, false));
+      chunkMetadataList.removeIf(
+          group ->
+              group == null
+                  || group.getTimeChunkMetadata() == null
+                  || group.getTimeChunkMetadata().getEndTime() < startTime
+                  || group.getTimeChunkMetadata().getStartTime() > endTime);
+    }
     long metadataBytes = 0;
     for (final AbstractAlignedChunkMetadata metadata : chunkMetadataList) {
       metadataBytes += PipeMemoryWeightUtil.calculateAlignedChunkMetaBytesUsed(metadata);
@@ -419,13 +431,29 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
         // Keep headers, page probes and subset boundaries in file order. Only the final tablet
         // columns need to be in logical order.
         values.sort(Comparator.comparingLong(IChunkMetadata::getOffsetOfChunkHeader));
+        final boolean sequential =
+            startTime <= chunkMetadata.getStartTime()
+                && endTime >= chunkMetadata.getEndTime()
+                && !DirectQueryChunk.isEncrypted(dataReader);
+        final List<IChunkMetadata> allChunks =
+            sequential ? sortedChunkMetadata(chunkMetadata) : Collections.emptyList();
+        final Map<Long, Long> nextChunkOffsets =
+            sequential ? nextChunkOffsets(allChunks) : Collections.emptyMap();
+        final boolean fullGroupSelected = sequential && allChunks.size() == values.size() + 1;
+        final long lastChunkOffset =
+            fullGroupSelected ? allChunks.get(allChunks.size() - 1).getOffsetOfChunkHeader() : -1L;
         final DirectQueryChunk[] chunks = new DirectQueryChunk[values.size() + 1];
         chunks[0] =
-            new DirectQueryChunk(dataReader, (ChunkMetadata) chunkMetadata.getTimeChunkMetadata());
+            newDirectChunk(
+                (ChunkMetadata) chunkMetadata.getTimeChunkMetadata(),
+                nextChunkOffsets,
+                sequential,
+                lastChunkOffset);
         selectedFields = new ArrayList<>(values.size());
         for (final IChunkMetadata value : values) {
-          final DirectQueryChunk chunk = new DirectQueryChunk(dataReader, (ChunkMetadata) value);
-          if (chunk.header().getDataSize() > 0) {
+          final DirectQueryChunk chunk =
+              newDirectChunk((ChunkMetadata) value, nextChunkOffsets, sequential, lastChunkOffset);
+          if (chunk.header() == null || chunk.header().getDataSize() > 0) {
             selectedFields.add(fieldIndexes.get(value.getMeasurementUid()));
             chunks[selectedFields.size()] = chunk;
           }
@@ -434,7 +462,18 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
           ++nextChunkMetadataIndex;
           continue;
         }
-        pendingWindows = DirectQueryChunk.windows(dataReader, chunks, startTime, endTime);
+        pendingWindows =
+            sequential ? null : DirectQueryChunk.windows(dataReader, chunks, startTime, endTime);
+        final DirectQueryChunk.Run run = sequential ? attachChunkRun(allChunks, chunks) : null;
+        if (run != null) {
+          // Read the run before materializing the final chunk header. The previous order read the
+          // final header first, jumped back to the group start, and then returned to the final
+          // chunk body; this makes the group read sequential.
+          run.load(dataReader);
+        }
+        if (fullGroupSelected && chunks[chunks.length - 1].header() == null) {
+          chunks[chunks.length - 1].ensureHeader(dataReader);
+        }
         if (pendingWindows != null && pendingWindows[0].isEmpty()) {
           pendingWindows = null;
           Arrays.fill(chunks, null);
@@ -578,6 +617,97 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
         throw failure;
       }
     }
+  }
+
+  private boolean hasFullyCoveredChunkGroup(
+      final List<AbstractAlignedChunkMetadata> chunkMetadataList) {
+    for (final AbstractAlignedChunkMetadata metadata : chunkMetadataList) {
+      if (metadata != null
+          && metadata.getTimeChunkMetadata() != null
+          && startTime <= metadata.getTimeChunkMetadata().getStartTime()
+          && endTime >= metadata.getTimeChunkMetadata().getEndTime()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static List<IChunkMetadata> sortedChunkMetadata(
+      final AbstractAlignedChunkMetadata chunkMetadata) {
+    final List<IChunkMetadata> chunks = new ArrayList<>();
+    if (chunkMetadata.getTimeChunkMetadata() != null) {
+      chunks.add(chunkMetadata.getTimeChunkMetadata());
+    }
+    for (final IChunkMetadata value : chunkMetadata.getValueChunkMetadataList()) {
+      if (value != null) {
+        chunks.add(value);
+      }
+    }
+    chunks.sort(Comparator.comparingLong(IChunkMetadata::getOffsetOfChunkHeader));
+    return chunks;
+  }
+
+  private static Map<Long, Long> nextChunkOffsets(final List<IChunkMetadata> chunks) {
+    final Map<Long, Long> result = new HashMap<>();
+    for (int i = 0; i + 1 < chunks.size(); ++i) {
+      result.put(
+          chunks.get(i).getOffsetOfChunkHeader(), chunks.get(i + 1).getOffsetOfChunkHeader());
+    }
+    return result;
+  }
+
+  private DirectQueryChunk newDirectChunk(
+      final ChunkMetadata metadata,
+      final Map<Long, Long> nextChunkOffsets,
+      final boolean sequential,
+      final long lastChunkOffset)
+      throws IOException {
+    if (sequential) {
+      final Long endOffset = nextChunkOffsets.get(metadata.getOffsetOfChunkHeader());
+      if (endOffset != null
+          && endOffset > metadata.getOffsetOfChunkHeader()
+          && endOffset - metadata.getOffsetOfChunkHeader() <= Integer.MAX_VALUE) {
+        return DirectQueryChunk.sequential(metadata, endOffset);
+      }
+      if (metadata.getOffsetOfChunkHeader() == lastChunkOffset) {
+        return DirectQueryChunk.deferred(metadata);
+      }
+    }
+    return new DirectQueryChunk(dataReader, metadata);
+  }
+
+  private DirectQueryChunk.Run attachChunkRun(
+      final List<IChunkMetadata> allChunks, final DirectQueryChunk[] selectedChunks)
+      throws IOException {
+    if (allChunks.size() < 2 || selectedChunks.length != allChunks.size()) {
+      return null;
+    }
+    final long runStart = allChunks.get(0).getOffsetOfChunkHeader();
+    final long runEnd = allChunks.get(allChunks.size() - 1).getOffsetOfChunkHeader();
+    final long runLength = runEnd - runStart;
+    final long budget = PipeConfig.getInstance().getPipeMaxReaderChunkSize();
+    if (runLength <= 0 || runLength > Integer.MAX_VALUE || (budget > 0 && runLength > budget)) {
+      return null;
+    }
+    final Map<Long, DirectQueryChunk> byOffset = new HashMap<>();
+    for (final DirectQueryChunk chunk : selectedChunks) {
+      if (chunk != null) {
+        byOffset.put(chunk.metadata().getOffsetOfChunkHeader(), chunk);
+      }
+    }
+    final DirectQueryChunk[] members = new DirectQueryChunk[allChunks.size() - 1];
+    for (int i = 0; i < members.length; ++i) {
+      final DirectQueryChunk member = byOffset.get(allChunks.get(i).getOffsetOfChunkHeader());
+      if (member == null || !member.canReadSequentially()) {
+        return null;
+      }
+      members[i] = member;
+    }
+    final DirectQueryChunk.Run run = new DirectQueryChunk.Run(members);
+    for (final DirectQueryChunk member : members) {
+      member.attachRun(run);
+    }
+    return run;
   }
 
   private DirectQueryChunk.Window windowAt(int index) {

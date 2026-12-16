@@ -28,25 +28,85 @@ import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.common.Chunk;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
-/** Keeps the authenticated header across reservation retries without retaining a chunk body. */
-record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
+/**
+ * Keeps the authenticated header across reservation retries without retaining a chunk body.
+ *
+ * <p>A chunk whose end offset is known can defer both the header and body read until the body is
+ * actually needed. In that case one contiguous read covers the header and body; the header is
+ * parsed from the beginning of that buffer. This is used for chunks that are fully covered by the
+ * query time range, where page-window probing is unnecessary.
+ */
+final class DirectQueryChunk {
+  private final ChunkMetadata metadata;
+  private ChunkHeader header;
+  private final long endOffset;
+  private Run run;
+  private ByteBuffer sharedBody;
+  private boolean sequentialBody;
+
   private static final byte[] EMPTY_BYTES = new byte[0];
-
-  DirectQueryChunk(final TsFileSequenceReader reader, final ChunkMetadata metadata)
-      throws IOException {
-    this(metadata, reader.readChunkHeader(metadata.getOffsetOfChunkHeader()));
-  }
-
   private static final int MAX_HEADER_PROBES = 64;
   private static final int PROBE_BYTES = 128;
   private static final int MAX_PROBE_BYTES = 4096;
   private static final int MIN_CHUNK_BYTES = 512 * 1024;
   private static final int MIN_PAGE_BYTES = 128 * 1024;
   private static final double MAX_PROBE_SELECTIVITY = 0.65;
+
+  DirectQueryChunk(final TsFileSequenceReader reader, final ChunkMetadata metadata)
+      throws IOException {
+    this(metadata, reader.readChunkHeader(metadata.getOffsetOfChunkHeader()), -1L);
+  }
+
+  DirectQueryChunk(final ChunkMetadata metadata, final ChunkHeader header) {
+    this(metadata, header, -1L);
+  }
+
+  DirectQueryChunk(final ChunkMetadata metadata, final ChunkHeader header, final long endOffset) {
+    this.metadata = metadata;
+    this.header = header;
+    this.endOffset = endOffset;
+  }
+
+  static DirectQueryChunk sequential(final ChunkMetadata metadata, final long endOffset) {
+    return new DirectQueryChunk(metadata, null, endOffset);
+  }
+
+  static DirectQueryChunk deferred(final ChunkMetadata metadata) {
+    final DirectQueryChunk chunk = new DirectQueryChunk(metadata, null, -1L);
+    chunk.sequentialBody = true;
+    return chunk;
+  }
+
+  void attachRun(final Run run) {
+    this.run = run;
+  }
+
+  static boolean isEncrypted(final TsFileSequenceReader reader) throws IOException {
+    final EncryptParameter encryptParam = reader.getEncryptParam();
+    return encryptParam != null && (encryptParam.isTdePageAead() || encryptParam.getKey() != null);
+  }
+
+  ChunkMetadata metadata() {
+    return metadata;
+  }
+
+  ChunkHeader header() {
+    return header;
+  }
+
+  /**
+   * Returns true when this chunk can read header and body in one contiguous read. The caller must
+   * know the exact end offset of the chunk (the next chunk's header offset).
+   */
+  boolean canReadSequentially() {
+    final long offset = metadata.getOffsetOfChunkHeader();
+    return header == null && endOffset > offset && endOffset - offset <= Integer.MAX_VALUE;
+  }
 
   // Sorted page times make the overlap a contiguous range. Value chunks use the time
   // chunk's page ordinals (including empty pages), never their own sparse statistics.
@@ -60,12 +120,22 @@ record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
   }
 
   int bodySize(final Window window) {
-    return window == null || window == Window.FULL ? header.getDataSize() : window.length;
+    if (window == null || window == Window.FULL) {
+      if (header != null) {
+        return header.getDataSize();
+      }
+      // A sequential chunk includes its header in the known range. The small header
+      // over-reservation is corrected after readBody returns the actual Chunk.
+      final long range = endOffset - metadata.getOffsetOfChunkHeader();
+      return range > 0 ? (int) range : 0;
+    }
+    return window.length;
   }
 
   Window window(
       final TsFileSequenceReader reader, final long start, final long end, final Window time)
       throws IOException {
+    ensureHeader(reader);
     final int size = header.getDataSize();
     if (size <= 0) {
       return Window.EMPTY;
@@ -83,8 +153,7 @@ record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
         || (time == null && start <= metadata.getStartTime() && end >= metadata.getEndTime())) {
       return Window.FULL;
     }
-    final EncryptParameter encryptParam = reader.getEncryptParam();
-    if (encryptParam != null && (encryptParam.isTdePageAead() || encryptParam.getKey() != null)) {
+    if (isEncrypted(reader)) {
       // A page window starts at a non-zero page ordinal, while the direct readers start their
       // crypto page index at 0. Keep the whole chunk for encrypted files so page authentication
       // still uses the original page index.
@@ -165,6 +234,17 @@ record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
     return new Window(first, last, ordinal, from, to - from);
   }
 
+  void ensureHeader(final TsFileSequenceReader reader) throws IOException {
+    if (header == null && run != null) {
+      if (!run.load(reader)) {
+        run = null;
+      }
+    }
+    if (header == null) {
+      header = reader.readChunkHeader(metadata.getOffsetOfChunkHeader());
+    }
+  }
+
   private static boolean isSelectiveEnough(
       final ChunkMetadata metadata, final long startTime, final long endTime) {
     final long chunkStart = metadata.getStartTime();
@@ -200,8 +280,11 @@ record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
     }
     int nonEmptyValueColumns = 0;
     for (int i = 1; i < chunks.length; i++) {
-      if (chunks[i] != null && chunks[i].header.getDataSize() > 0) {
-        nonEmptyValueColumns++;
+      if (chunks[i] != null) {
+        chunks[i].ensureHeader(reader);
+        if (chunks[i].header.getDataSize() > 0) {
+          nonEmptyValueColumns++;
+        }
       }
     }
     final long estimatedProbes =
@@ -224,17 +307,192 @@ record DirectQueryChunk(ChunkMetadata metadata, ChunkHeader header) {
   }
 
   Chunk readBody(final TsFileSequenceReader reader, final Window window) throws IOException {
+    if (run != null) {
+      if (run.load(reader)) {
+        if (sharedBody != null) {
+          return new Chunk(
+              header,
+              sharedBody.duplicate(),
+              metadata.getDeleteIntervalList(),
+              metadata.getStatistics(),
+              reader.getEncryptParam());
+        }
+      } else {
+        run = null;
+      }
+    }
+    if (header == null
+        && (window == null || window == Window.FULL)
+        && canReadSequentially()
+        && !isEncrypted(reader)) {
+      final Chunk combined = readSequentialBody(reader);
+      if (combined != null) {
+        return combined;
+      }
+    }
+    ensureHeader(reader);
     final int length = bodySize(window);
     final long offset = metadata.getOffsetOfChunkHeader() + header.getSerializedSize();
-    final ByteBuffer body =
-        length == 0
-            ? ByteBuffer.wrap(EMPTY_BYTES)
-            : reader.readChunk(offset + (window == null ? 0 : window.from), length);
+    final ByteBuffer body;
+    if (sequentialBody && (window == null || window == Window.FULL)) {
+      // The final header read leaves the preceding bytes in the buffered input. Continue from the
+      // current logical position instead of issuing an overlapping absolute read.
+      reader.position(offset);
+      body = length == 0 ? ByteBuffer.wrap(EMPTY_BYTES) : reader.readChunk(-1L, length);
+    } else {
+      body =
+          length == 0
+              ? ByteBuffer.wrap(EMPTY_BYTES)
+              : reader.readChunk(offset + (window == null ? 0 : window.from), length);
+    }
     return new Chunk(
         header,
         body,
         metadata.getDeleteIntervalList(),
         metadata.getStatistics(),
         reader.getEncryptParam());
+  }
+
+  private Chunk readSequentialBody(final TsFileSequenceReader reader) throws IOException {
+    final long offset = metadata.getOffsetOfChunkHeader();
+    final int rangeLength = (int) (endOffset - offset);
+    final ByteBuffer raw = reader.readChunk(offset, rangeLength);
+    final ByteBuffer headerView = raw.duplicate();
+    if (!headerView.hasRemaining()) {
+      return null;
+    }
+    final byte chunkType = headerView.get();
+    final ChunkHeader parsed =
+        ChunkHeader.deserializeFrom(new ByteBufferInputStream(headerView), chunkType);
+    final int headerSize = parsed.getSerializedSize();
+    if (headerSize <= 0
+        || headerSize > raw.remaining()
+        || parsed.getDataSize() != raw.remaining() - headerSize) {
+      // The metadata range was not an exact chunk boundary (for example an unsupported layout).
+      // Fall back to the legacy independent header/body reads.
+      return null;
+    }
+    header = parsed;
+    final ByteBuffer body = raw.duplicate();
+    body.position(headerSize);
+    return new Chunk(
+        parsed,
+        body.slice(),
+        metadata.getDeleteIntervalList(),
+        metadata.getStatistics(),
+        reader.getEncryptParam());
+  }
+
+  private static ChunkHeader parseHeader(final ByteBuffer raw, final int position)
+      throws IOException {
+    final ByteBuffer view = raw.duplicate();
+    if (position >= view.limit()) {
+      throw new BufferUnderflowException();
+    }
+    view.position(position);
+    final byte chunkType = view.get();
+    return ChunkHeader.deserializeFrom(new ByteBufferInputStream(view), chunkType);
+  }
+
+  /**
+   * A physical run of adjacent chunks read through one I/O. Only chunks whose next header offset is
+   * known are members; the last chunk in a chunk group remains on the fallback path.
+   */
+  static final class Run {
+    private final DirectQueryChunk[] chunks;
+    private final long startOffset;
+    private final long endOffset;
+    private boolean attempted;
+    private boolean loaded;
+
+    Run(final DirectQueryChunk[] chunks) {
+      this.chunks = chunks;
+      this.startOffset = chunks[0].metadata.getOffsetOfChunkHeader();
+      this.endOffset = chunks[chunks.length - 1].endOffset;
+    }
+
+    boolean load(final TsFileSequenceReader reader) throws IOException {
+      if (attempted) {
+        return loaded;
+      }
+      attempted = true;
+      final long range = endOffset - startOffset;
+      if (chunks.length == 0 || range <= 0 || range > Integer.MAX_VALUE) {
+        return false;
+      }
+      try {
+        final ByteBuffer raw = reader.readChunk(startOffset, (int) range);
+        final int base = raw.position();
+        final int limit = raw.limit();
+        int pos = 0;
+        for (final DirectQueryChunk chunk : chunks) {
+          if (chunk.metadata.getOffsetOfChunkHeader() != startOffset + pos) {
+            clear();
+            return false;
+          }
+          final ChunkHeader parsed = parseHeader(raw, base + pos);
+          final int headerSize = parsed.getSerializedSize();
+          final int dataSize = parsed.getDataSize();
+          if (headerSize <= 0 || dataSize < 0 || base + pos + headerSize + dataSize > limit) {
+            clear();
+            return false;
+          }
+          if (chunk.endOffset != startOffset + pos + headerSize + dataSize) {
+            clear();
+            return false;
+          }
+          chunk.header = parsed;
+          final ByteBuffer body = raw.duplicate();
+          body.position(base + pos + headerSize);
+          body.limit(base + pos + headerSize + dataSize);
+          chunk.sharedBody = body.slice();
+          pos += headerSize + dataSize;
+        }
+        if (pos != limit - base) {
+          clear();
+          return false;
+        }
+        loaded = true;
+        return true;
+      } catch (final IOException | RuntimeException e) {
+        clear();
+        return false;
+      }
+    }
+
+    private void clear() {
+      for (final DirectQueryChunk chunk : chunks) {
+        chunk.header = null;
+        chunk.sharedBody = null;
+      }
+    }
+  }
+
+  private static final class ByteBufferInputStream extends InputStream {
+    private final ByteBuffer buffer;
+
+    private ByteBufferInputStream(final ByteBuffer buffer) {
+      this.buffer = buffer;
+    }
+
+    @Override
+    public int read() {
+      return buffer.hasRemaining() ? buffer.get() & 0xFF : -1;
+    }
+
+    @Override
+    public int read(final byte[] bytes, final int offset, final int length) {
+      if (!buffer.hasRemaining()) {
+        return -1;
+      }
+      final int count = Math.min(length, buffer.remaining());
+      buffer.get(bytes, offset, count);
+      return count;
+    }
+
+    @Override
+    public int available() {
+      return buffer.remaining();
+    }
   }
 }
