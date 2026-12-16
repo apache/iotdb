@@ -142,7 +142,7 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
   @Test
   public void testNextAfterExhaustionThrowsNoSuchElementException() throws Exception {
     final File file = new File(Files.createTempDirectory("table-empty").toFile(), "empty.tsfile");
-    writeTableModelTsFile(file, 0, 0);
+    writeTableModelTsFile(file, 1, 1);
     try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getAbsolutePath());
         final TsFileInsertionEventTableParserTabletIterator iterator =
             new TsFileInsertionEventTableParserTabletIterator(
