@@ -60,6 +60,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -1053,10 +1054,12 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
     sinkAttributes.put("sink.ip", receiverIp);
     sinkAttributes.put("sink.port", Integer.toString(receiverPort));
 
-    final AtomicInteger successCount = new AtomicInteger(0);
+    final HashSet<String> requestedPipeNames = new HashSet<>(pipeCount);
     final List<Thread> threads = new ArrayList<>();
     for (int i = 0; i < pipeCount; ++i) {
       final int finalI = i;
+      final String pipeName = "p" + finalI;
+      requestedPipeNames.add(pipeName);
       final Thread t =
           new Thread(
               () -> {
@@ -1064,12 +1067,11 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
                     (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
                   final TSStatus status =
                       client.createPipe(
-                          new TCreatePipeReq("p" + finalI, sinkAttributes)
+                          new TCreatePipeReq(pipeName, sinkAttributes)
                               .setExtractorAttributes(sourceAttributes)
                               .setProcessorAttributes(processorAttributes));
                   Assert.assertEquals(
                       TSStatusCode.SUCCESS_STATUS.getStatusCode(), status.getCode());
-                  successCount.incrementAndGet();
                 } catch (final InterruptedException e) {
                   e.printStackTrace();
                   Thread.currentThread().interrupt();
@@ -1090,14 +1092,40 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
 
     try (final SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
-      List<TShowPipeInfo> showPipeResult =
-          client.showPipe(new TShowPipeReq().setUserName(SessionConfig.DEFAULT_USER)).pipeInfoList;
-      showPipeResult.removeIf(i -> i.getId().startsWith("__consensus"));
-      Assert.assertEquals(successCount.get(), showPipeResult.size());
-      showPipeResult =
-          client.showPipe(new TShowPipeReq().setPipeName("p1").setWhereClause(true)).pipeInfoList;
-      showPipeResult.removeIf(i -> i.getId().startsWith("__consensus"));
-      Assert.assertEquals(successCount.get(), showPipeResult.size());
+      await()
+          .atMost(120, TimeUnit.SECONDS)
+          .untilAsserted(
+              () -> {
+                // A timed-out RPC can still finish on the ConfigNode after its response is lost.
+                List<TShowPipeInfo> showPipeResult =
+                    client.showPipe(new TShowPipeReq().setUserName(SessionConfig.DEFAULT_USER))
+                        .pipeInfoList;
+                showPipeResult.removeIf(i -> i.getId().startsWith("__consensus"));
+                final HashSet<String> shownPipeNames = new HashSet<>();
+                for (final TShowPipeInfo pipeInfo : showPipeResult) {
+                  Assert.assertTrue(
+                      "Unexpected pipe " + pipeInfo.getId(),
+                      requestedPipeNames.contains(pipeInfo.getId()));
+                  Assert.assertTrue(
+                      "Duplicate pipe " + pipeInfo.getId(), shownPipeNames.add(pipeInfo.getId()));
+                }
+                Assert.assertEquals(requestedPipeNames, shownPipeNames);
+
+                List<TShowPipeInfo> sameConnectorPipeResult =
+                    client.showPipe(new TShowPipeReq().setPipeName("p1").setWhereClause(true))
+                        .pipeInfoList;
+                sameConnectorPipeResult.removeIf(i -> i.getId().startsWith("__consensus"));
+                final HashSet<String> sameConnectorPipeNames = new HashSet<>();
+                for (final TShowPipeInfo pipeInfo : sameConnectorPipeResult) {
+                  Assert.assertTrue(
+                      "Unexpected same-connector pipe " + pipeInfo.getId(),
+                      requestedPipeNames.contains(pipeInfo.getId()));
+                  Assert.assertTrue(
+                      "Duplicate same-connector pipe " + pipeInfo.getId(),
+                      sameConnectorPipeNames.add(pipeInfo.getId()));
+                }
+                Assert.assertEquals(requestedPipeNames, sameConnectorPipeNames);
+              });
     }
   }
 
