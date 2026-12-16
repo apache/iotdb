@@ -64,6 +64,7 @@ import org.apache.tsfile.write.schema.Schema;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -91,6 +92,8 @@ public class FastCompactionPerformer
       IoTDBDescriptor.getInstance().getConfig().getSubCompactionTaskNum();
 
   private Map<TsFileResource, TsFileSequenceReader> readerCacheMap = new ConcurrentHashMap<>();
+
+  private Map<TsFileResource, File> sourceFileReaderOverrides = Collections.emptyMap();
 
   private FastCompactionTaskSummary subTaskSummary;
 
@@ -159,7 +162,8 @@ public class FastCompactionPerformer
   public void perform() throws Exception {
     this.subTaskSummary.setTemporalFileNum(targetFiles.size());
     try (MultiTsFileDeviceIterator deviceIterator =
-            new MultiTsFileDeviceIterator(seqFiles, unseqFiles, readerCacheMap);
+            new MultiTsFileDeviceIterator(
+                seqFiles, unseqFiles, readerCacheMap, sourceFileReaderOverrides);
         AbstractCompactionWriter compactionWriter =
             isCrossCompaction
                 ? new FastCrossCompactionWriter(
@@ -358,6 +362,12 @@ public class FastCompactionPerformer
   @Override
   public void setTargetFiles(List<TsFileResource> targetFiles) {
     this.targetFiles = targetFiles;
+  }
+
+  @Override
+  public void setSourceFileReaderOverrides(Map<TsFileResource, File> sourceFileReaderOverrides) {
+    this.sourceFileReaderOverrides =
+        sourceFileReaderOverrides == null ? Collections.emptyMap() : sourceFileReaderOverrides;
   }
 
   @Override

@@ -228,7 +228,7 @@ public class SizeTieredCompactionSelector
                 tsFileManager,
                 resource,
                 sequence,
-                tsFileManager.getNextCompactionTaskId()));
+                CompactionTaskManager.getInstance().getNextCompactionTaskSerialId()));
       }
     }
     return taskList;
@@ -266,6 +266,6 @@ public class SizeTieredCompactionSelector
         fileResources,
         sequence,
         createCompactionPerformer(),
-        tsFileManager.getNextCompactionTaskId());
+        CompactionTaskManager.getInstance().getNextCompactionTaskSerialId());
   }
 }

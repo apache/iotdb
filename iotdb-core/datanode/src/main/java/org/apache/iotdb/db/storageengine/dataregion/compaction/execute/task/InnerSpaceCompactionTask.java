@@ -25,8 +25,9 @@ import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.service.metrics.CompactionMetrics;
-import org.apache.iotdb.db.service.metrics.FileMetrics;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.adaptor.CompactionComponentFactory;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.adaptor.IInnerSpaceCompactionTaskAdaptor;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.CompactionRecoverException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.CompactionSourceFileDeletedException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.ICompactionPerformer;
@@ -38,7 +39,6 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.log
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.log.CompactionLogger;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.log.SimpleCompactionLogger;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.log.TsFileIdentifier;
-import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskManager;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.selector.estimator.AbstractInnerSpaceEstimator;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.selector.estimator.CompactionEstimateUtils;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileManager;
@@ -49,23 +49,19 @@ import org.apache.iotdb.db.storageengine.dataregion.utils.tableDiskUsageIndex.Ta
 
 import org.apache.tsfile.common.constant.TsFileConstant;
 import org.apache.tsfile.exception.StopReadTsFileByInterruptException;
-import org.apache.tsfile.utils.TsFileUtils;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 public class InnerSpaceCompactionTask extends AbstractCompactionTask {
   protected InnerCompactionTaskFilesView filesView;
+  protected IInnerSpaceCompactionTaskAdaptor taskAdaptor;
   protected File logFile;
-  protected boolean[] isHoldingWriteLock;
   protected AbstractInnerSpaceEstimator innerSpaceEstimator;
 
   public InnerSpaceCompactionTask(
@@ -81,8 +77,12 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
         timePartition,
         tsFileManager,
         serialId);
-    filesView = new InnerCompactionTaskFilesView(selectedTsFileResourceList, sequence);
-    this.performer = performer;
+    filesView =
+        CompactionComponentFactory.getInstance()
+            .createFilesView(selectedTsFileResourceList, sequence);
+    taskAdaptor =
+        CompactionComponentFactory.getInstance().createTaskAdaptor(filesView, taskContext);
+    taskContext.performer = performer;
     this.hashCode = this.hashCode();
     createSummary();
   }
@@ -102,107 +102,47 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
         tsFileManager,
         serialId);
     this.filesView =
-        new InnerCompactionTaskFilesView(
-            selectedTsFileResourceList, skippedTsFileResourceList, sequence);
+        CompactionComponentFactory.getInstance()
+            .createFilesView(selectedTsFileResourceList, skippedTsFileResourceList, sequence);
+    taskAdaptor =
+        CompactionComponentFactory.getInstance().createTaskAdaptor(filesView, taskContext);
     // may be modified later
-    this.performer = performer;
+    taskContext.performer = performer;
     this.hashCode = this.hashCode();
     createSummary();
   }
 
   public InnerSpaceCompactionTask(
       String databaseName, String dataRegionId, TsFileManager tsFileManager, File logFile) {
-    super(databaseName, dataRegionId, 0L, tsFileManager, 0L);
-    this.logFile = logFile;
-    this.needRecoverTaskInfoFromLogFile = true;
-    this.filesView = new InnerCompactionTaskFilesView();
+    this(
+        databaseName,
+        dataRegionId,
+        Long.parseLong(logFile.getParentFile().getName()),
+        tsFileManager,
+        logFile);
   }
 
-  protected static class InnerCompactionTaskFilesView {
-    protected List<TsFileResource> sortedAllSourceFilesInTask = Collections.emptyList();
-    protected List<TsFileResource> sourceFilesInCompactionPerformer = Collections.emptyList();
-    protected List<TsFileResource> skippedSourceFiles = Collections.emptyList();
-    protected boolean sequence;
-    protected List<TsFileResource> sourceFilesInLog = Collections.emptyList();
-    protected List<TsFileResource> targetFilesInLog = Collections.emptyList();
-    protected List<TsFileResource> targetFilesInPerformer = Collections.emptyList();
-    protected List<TsFileResource> renamedTargetFiles = Collections.emptyList();
-
-    protected long selectedFileSize;
-    protected int sumOfCompactionCount;
-    protected long maxFileVersion;
-    protected int maxCompactionCount;
-
-    protected InnerCompactionTaskFilesView(
-        List<TsFileResource> selectedFiles, List<TsFileResource> skippedFiles, boolean sequence) {
-      this.sourceFilesInCompactionPerformer = selectedFiles;
-      this.skippedSourceFiles = skippedFiles;
-      this.sequence = sequence;
-      this.sortedAllSourceFilesInTask =
-          Stream.concat(sourceFilesInCompactionPerformer.stream(), skippedSourceFiles.stream())
-              .sorted(TsFileResource::compareFileName)
-              .collect(Collectors.toList());
-      collectSelectedFilesInfo();
-    }
-
-    protected InnerCompactionTaskFilesView(List<TsFileResource> selectedFiles, boolean sequence) {
-      this(selectedFiles, Collections.emptyList(), sequence);
-      this.sourceFilesInLog = selectedFiles;
-    }
-
-    protected InnerCompactionTaskFilesView() {}
-
-    private void collectSelectedFilesInfo() {
-      selectedFileSize = 0L;
-      sumOfCompactionCount = 0;
-      maxFileVersion = -1L;
-      maxCompactionCount = -1;
-      if (sourceFilesInCompactionPerformer == null) {
-        return;
-      }
-      for (TsFileResource resource : sourceFilesInCompactionPerformer) {
-        try {
-          selectedFileSize += resource.getTsFileSize();
-          TsFileNameGenerator.TsFileName fileName =
-              TsFileNameGenerator.getTsFileName(resource.getTsFile().getName());
-          sumOfCompactionCount += fileName.getInnerCompactionCnt();
-          if (fileName.getInnerCompactionCnt() > maxCompactionCount) {
-            maxCompactionCount = fileName.getInnerCompactionCnt();
-          }
-          if (fileName.getVersion() > maxFileVersion) {
-            maxFileVersion = fileName.getVersion();
-          }
-        } catch (IOException e) {
-          LOGGER.warn(StorageEngineMessages.FAIL_TO_GET_TSFILE_NAME, resource.getTsFile(), e);
-        }
-      }
-    }
-
-    protected void setSourceFilesForRecover(List<TsFileResource> sourceFiles) {
-      sourceFilesInCompactionPerformer = sourceFiles;
-      sourceFilesInLog = sourceFiles;
-      sortedAllSourceFilesInTask = sourceFiles;
-    }
-
-    protected void setTargetFileForRecover(TsFileResource resource) {
-      targetFilesInLog = Collections.singletonList(resource);
-      targetFilesInPerformer = targetFilesInLog;
-      renamedTargetFiles = Collections.emptyList();
-    }
-
-    protected void setTargetFileForRecover(List<TsFileResource> resources) {
-      targetFilesInLog = resources;
-      targetFilesInPerformer = resources;
-      renamedTargetFiles = Collections.emptyList();
-    }
+  public InnerSpaceCompactionTask(
+      String databaseName,
+      String dataRegionId,
+      long timePartition,
+      TsFileManager tsFileManager,
+      File logFile) {
+    super(databaseName, dataRegionId, timePartition, tsFileManager, 0L);
+    this.logFile = logFile;
+    this.needRecoverTaskInfoFromLogFile = true;
+    this.filesView =
+        CompactionComponentFactory.getInstance().createFilesView(Collections.emptyList(), false);
+    taskAdaptor =
+        CompactionComponentFactory.getInstance().createTaskAdaptor(filesView, taskContext);
   }
 
   protected void prepare() throws IOException, DiskSpaceInsufficientException {
+    filesView.prepareForExecution();
     calculateSourceFilesAndTargetFiles();
     CompactionUtils.prepareCompactionModFiles(
-        filesView.targetFilesInPerformer, filesView.sourceFilesInLog);
-    isHoldingWriteLock = new boolean[this.filesView.sourceFilesInLog.size()];
-    Arrays.fill(isHoldingWriteLock, false);
+        filesView.targetFilesForCompactionMods, filesView.sourceFilesInLog);
+    filesView.isHoldingWriteLock = new boolean[filesView.sourceFilesInLog.size()];
     String dataDirectory =
         filesView.sourceFilesInCompactionPerformer.get(0).getTsFile().getParent();
     String logSuffix =
@@ -219,9 +159,6 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
   @Override
   @SuppressWarnings({"squid:S6541", "squid:S3776", "squid:S2142"})
   protected boolean doCompaction() {
-    if (!tsFileManager.isAllowCompaction()) {
-      return true;
-    }
     if ((this.getCompactionTaskType() != CompactionTaskType.REPAIR)
         && ((filesView.sequence
                 && !IoTDBDescriptor.getInstance().getConfig().isEnableSeqSpaceCompaction())
@@ -229,8 +166,7 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
                 && !IoTDBDescriptor.getInstance().getConfig().isEnableUnseqSpaceCompaction()))) {
       return true;
     }
-    if (this.compactionConfigVersion
-        < CompactionTaskManager.getInstance().getCurrentCompactionConfigVersion()) {
+    if (!taskAdaptor.isCompactionAdmissionAllowed()) {
       return true;
     }
     long startTime = System.currentTimeMillis();
@@ -239,8 +175,8 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
     LOGGER.info(
         StorageEngineMessages
             .STORAGE_LOG_COMPACTION_INNERSPACECOMPACTION_TASK_STARTS_WITH_FILES_TOTAL_934B562F,
-        databaseName,
-        dataRegionId,
+        taskContext.databaseName,
+        taskContext.dataRegionId,
         filesView.sequence ? "Sequence" : "Unsequence",
         filesView.sourceFilesInCompactionPerformer.size(),
         filesView.selectedFileSize / 1024 / 1024,
@@ -250,15 +186,13 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
     try {
       prepare();
       try (SimpleCompactionLogger compactionLogger = new SimpleCompactionLogger(logFile)) {
-        // Here is tmpTargetFile, which is xxx.target
-        compactionLogger.logSourceFiles(filesView.sourceFilesInLog);
-        compactionLogger.logTargetFiles(filesView.targetFilesInLog);
-        compactionLogger.force();
+        taskAdaptor.logInnerCompactionFiles(
+            compactionLogger, filesView.sourceFilesInLog, filesView.targetFilesInLog);
         LOGGER.info(
             StorageEngineMessages
                 .STORAGE_LOG_COMPACTION_COMPACTION_WITH_SELECTED_FILES_SKIPPED_FILES_ACC66872,
-            databaseName,
-            dataRegionId,
+            taskContext.databaseName,
+            taskContext.dataRegionId,
             filesView.sourceFilesInCompactionPerformer,
             filesView.skippedSourceFiles);
         compact(compactionLogger);
@@ -266,13 +200,13 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
         LOGGER.info(
             StorageEngineMessages
                 .STORAGE_LOG_COMPACTION_INNERSPACECOMPACTION_TASK_FINISHES_SUCCESSFULLY_08475DE4,
-            databaseName,
-            dataRegionId,
+            taskContext.databaseName,
+            taskContext.dataRegionId,
             filesView.sequence ? "Sequence" : "Unsequence",
             filesView.targetFilesInLog,
             String.format("%.2f", costTime),
             String.format("%.2f", filesView.selectedFileSize / 1024.0d / 1024.0d / costTime),
-            summary);
+            taskContext.summary);
       }
     } catch (Exception e) {
       isSuccess = false;
@@ -280,17 +214,14 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
       recover();
     } finally {
       releaseAllLocks();
-      try {
-        if (logFile != null) {
-          Files.deleteIfExists(logFile.toPath());
-        }
-      } catch (IOException e) {
-        handleException(LOGGER, e);
+      if (isSuccess) {
+        deleteCompactionLog();
       }
       // may fail to set status if the status of target resource is DELETED
       for (TsFileResource targetTsFileResource : filesView.targetFilesInLog) {
-        targetTsFileResource.setStatus(TsFileResourceStatus.NORMAL);
+        targetTsFileResource.toNormalStatus();
       }
+      filesView.cleanup();
     }
     return isSuccess;
   }
@@ -320,7 +251,6 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
             filesView.sortedAllSourceFilesInTask.size());
     boolean needToAdjustSourceFilesPosition =
         requiredPositionNum > availablePositionForTargetFiles.size();
-    filesView.targetFilesInLog = new ArrayList<>();
 
     if (needToAdjustSourceFilesPosition) {
       filesView.sourceFilesInLog = filesView.sortedAllSourceFilesInTask;
@@ -332,34 +262,36 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
     // may affect subsequent compaction task selections. The number of cross space compaction has
     // no practical effect, so we choose to modify the number of cross space compaction to avoid the
     // problem of the same file name.
-    calculateRenamedTargetFiles(needToAdjustSourceFilesPosition);
+    List<TsFileResource> renamedTargetFilesForReplacement =
+        calculateRenamedTargetFiles(needToAdjustSourceFilesPosition);
 
+    List<TsFileResource> targetFilesInPerformerForReplacement;
     if (needToAdjustSourceFilesPosition) {
-      filesView.targetFilesInPerformer =
-          TsFileNameGenerator.getNewInnerCompactionTargetFileResources(
+      targetFilesInPerformerForReplacement =
+          taskAdaptor.createInnerCompactionTargetTsFileResources(
               filesView.sortedAllSourceFilesInTask.subList(
-                  filesView.renamedTargetFiles.size(),
+                  renamedTargetFilesForReplacement.size(),
                   Math.min(
-                      filesView.renamedTargetFiles.size() + requiredPositionNum,
+                      renamedTargetFilesForReplacement.size() + requiredPositionNum,
                       filesView.sortedAllSourceFilesInTask.size())),
-              filesView.sequence);
+              getCompactionTaskType());
     } else {
-      filesView.targetFilesInPerformer =
-          TsFileNameGenerator.getNewInnerCompactionTargetFileResources(
-              availablePositionForTargetFiles.subList(0, requiredPositionNum), filesView.sequence);
+      targetFilesInPerformerForReplacement =
+          taskAdaptor.createInnerCompactionTargetTsFileResources(
+              availablePositionForTargetFiles.subList(0, requiredPositionNum),
+              getCompactionTaskType());
     }
-    filesView.targetFilesInLog =
-        new ArrayList<>(
-            filesView.targetFilesInPerformer.size() + filesView.renamedTargetFiles.size());
-    filesView.targetFilesInLog.addAll(filesView.renamedTargetFiles);
-    filesView.targetFilesInLog.addAll(filesView.targetFilesInPerformer);
+    filesView.setTargetFilesForCompaction(
+        targetFilesInPerformerForReplacement,
+        renamedTargetFilesForReplacement,
+        getCompactionTaskType());
   }
 
-  private void calculateRenamedTargetFiles(boolean needAdjustSourceFilePosition)
+  private List<TsFileResource> calculateRenamedTargetFiles(boolean needAdjustSourceFilePosition)
       throws IOException {
-    filesView.renamedTargetFiles = new ArrayList<>();
+    List<TsFileResource> renamedTargetFilesForReplacement = new ArrayList<>();
     if (!needAdjustSourceFilePosition) {
-      return;
+      return renamedTargetFilesForReplacement;
     }
     for (int i = 0; i < filesView.skippedSourceFiles.size(); i++) {
       TsFileResource resource = filesView.sortedAllSourceFilesInTask.get(i);
@@ -375,45 +307,80 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
               tsFileName.getVersion(),
               skippedSourceFileName.getInnerCompactionCnt(),
               tsFileName.getCrossCompactionCnt() + 1);
-      TsFileResource renamedTargetFile =
+      renamedTargetFilesForReplacement.add(
           new TsFileResource(
               new File(skippedSourceFile.getParentFile().getPath() + File.separator + newFileName),
-              TsFileResourceStatus.COMPACTING);
-      filesView.renamedTargetFiles.add(renamedTargetFile);
+              TsFileResourceStatus.COMPACTING));
     }
+    return renamedTargetFilesForReplacement;
   }
 
   protected void compact(SimpleCompactionLogger compactionLogger) throws Exception {
-    // carry out the compaction
-    performer.setSourceFiles(filesView.sourceFilesInCompactionPerformer);
-    // As elements in targetFiles may be removed in performer, we should use a mutable list
-    // instead of Collections.singletonList()
-    performer.setTargetFiles(filesView.targetFilesInPerformer);
-    performer.setSummary(summary);
-    performer.perform();
+    taskAdaptor.perform();
 
     prepareTargetFiles();
 
-    if (Thread.currentThread().isInterrupted() || summary.isCancel()) {
+    if (Thread.currentThread().isInterrupted() || taskContext.summary.isCancel()) {
       throw new InterruptedException(
           String.format(
               StorageEngineMessages.STORAGE_EXCEPTION_S_S_COMPACTION_ABORT_7D0CB1E5,
-              databaseName,
-              dataRegionId));
+              taskContext.databaseName,
+              taskContext.dataRegionId));
     }
 
+    validateTargets();
+
+    taskAdaptor.publishTargets();
+
+    replace();
+
+    processTargets(compactionLogger);
+
+    taskAdaptor.retireSources(recoverMemoryStatus);
+
+    updateTableSizeCache();
+
+    CompactionMetrics.getInstance().recordSummaryInfo(taskContext.summary);
+  }
+
+  protected void prepareTargetFiles() throws IOException {
+    CompactionUtils.updateProgressIndexAndMark(
+        filesView.targetFilesInPerformer,
+        filesView.sequence ? filesView.sourceFilesInCompactionPerformer : Collections.emptyList(),
+        filesView.sequence ? Collections.emptyList() : filesView.sourceFilesInCompactionPerformer);
+    for (int i = 0; i < filesView.renamedTargetFiles.size(); i++) {
+      TsFileResource oldFile = filesView.skippedSourceFiles.get(i);
+      TsFileResource newFile = filesView.renamedTargetFiles.get(i);
+
+      fileOperationAdaptor.link(oldFile, newFile);
+
+      newFile.deserialize();
+    }
+    CompactionUtils.moveTargetFile(
+        filesView.targetFilesInPerformer,
+        getCompactionTaskType(),
+        taskContext.databaseName + "-" + taskContext.dataRegionId);
+
+    CompactionUtils.combineModsInInnerCompaction(
+        filesView.sourceFilesInCompactionPerformer, filesView.targetFilesForCompactionMods);
+  }
+
+  protected void validateTargets() throws IOException {
     validateCompactionResult(
         filesView.sequence ? filesView.sourceFilesInLog : Collections.emptyList(),
         filesView.sequence ? Collections.emptyList() : filesView.sourceFilesInLog,
-        filesView.targetFilesInLog);
+        filesView.targetFilesBeforePublish);
+  }
 
-    // replace the old files with new file, the new is in same position as the old
-    tsFileManager.replace(
+  protected void replace() throws IOException {
+    taskContext.tsFileManager.replace(
         filesView.sequence ? filesView.sourceFilesInLog : Collections.emptyList(),
         filesView.sequence ? Collections.emptyList() : filesView.sourceFilesInLog,
         filesView.targetFilesInLog,
-        timePartition);
+        taskContext.timePartition);
+  }
 
+  protected void processTargets(SimpleCompactionLogger compactionLogger) throws IOException {
     // Some target files are not used in the performer, so these files are not generated during
     // compaction.
     // If we delete source files before recording the deleted target files and encounter a crash
@@ -426,60 +393,39 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
         // target resource is empty after compaction, then delete it
         compactionLogger.logEmptyTargetFile(targetTsFileResource);
         compactionLogger.force();
-        targetTsFileResource.remove();
+        if (!fileOperationAdaptor.remove(targetTsFileResource)) {
+          throw new IOException(
+              String.format(
+                  StorageEngineMessages
+                      .STORAGE_EXCEPTION_FAILED_TO_DELETE_EMPTY_TARGET_FILE_S_324EF900,
+                  targetTsFileResource));
+        }
       }
     }
-    // get the write lock of them to delete them
-    for (int i = 0; i < filesView.sourceFilesInLog.size(); ++i) {
-      filesView.sourceFilesInLog.get(i).writeLock();
-      isHoldingWriteLock[i] = true;
-    }
-
-    CompactionUtils.deleteSourceTsFileAndUpdateFileMetrics(filesView.sourceFilesInLog);
-    updateTableSizeCache();
-    CompactionMetrics.getInstance().recordSummaryInfo(summary);
-  }
-
-  protected void prepareTargetFiles() throws IOException {
-    CompactionUtils.updateProgressIndexAndMark(
-        filesView.targetFilesInPerformer,
-        filesView.sequence ? filesView.sourceFilesInCompactionPerformer : Collections.emptyList(),
-        filesView.sequence ? Collections.emptyList() : filesView.sourceFilesInCompactionPerformer);
-    for (int i = 0; i < filesView.renamedTargetFiles.size(); i++) {
-      TsFileResource oldFile = filesView.skippedSourceFiles.get(i);
-      TsFileResource newFile = filesView.renamedTargetFiles.get(i);
-
-      oldFile.link(newFile);
-
-      newFile.deserialize();
-    }
-    CompactionUtils.moveTargetFile(
-        filesView.targetFilesInPerformer,
-        getCompactionTaskType(),
-        databaseName + "-" + dataRegionId);
-
-    CompactionUtils.combineModsInInnerCompaction(
-        filesView.sourceFilesInCompactionPerformer, filesView.targetFilesInPerformer);
   }
 
   protected void updateTableSizeCache() {
-    if (!PathUtils.isTableModelDatabase(this.databaseName)) {
+    if (!PathUtils.isTableModelDatabase(this.taskContext.databaseName)) {
       return;
     }
     for (int i = 0; i < filesView.renamedTargetFiles.size(); i++) {
       TableDiskUsageIndex.getInstance()
           .write(
-              this.databaseName,
+              this.taskContext.databaseName,
               filesView.skippedSourceFiles.get(i).getTsFileID(),
-              filesView.renamedTargetFiles.get(i).getTsFileID());
+              filesView.targetFilesInLog.get(i).getTsFileID());
     }
-    for (TsFileResource resource : filesView.targetFilesInPerformer) {
-      if (!resource.isDeleted()) {
+    for (int i = 0; i < filesView.targetFilesInPerformer.size(); i++) {
+      TsFileResource temporaryTargetFile = filesView.targetFilesInPerformer.get(i);
+      if (!temporaryTargetFile.isDeleted()) {
+        TsFileResource replacementTargetFile =
+            filesView.targetFilesInLog.get(filesView.renamedTargetFiles.size() + i);
         TableDiskUsageIndex.getInstance()
             .write(
-                this.databaseName,
-                resource.getTsFileID(),
-                summary.getTableSizeMapOfTargetResource(resource.getTsFileID()));
+                this.taskContext.databaseName,
+                replacementTargetFile.getTsFileID(),
+                taskContext.summary.getTableSizeMapOfTargetResource(
+                    temporaryTargetFile.getTsFileID()));
       }
     }
   }
@@ -492,11 +438,13 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
       if (shouldRollback()) {
         rollback();
       } else {
-        // That finishTask() is revoked means
         finishTask();
       }
+      deleteCompactionLog();
     } catch (Exception e) {
       handleRecoverException(e);
+    } finally {
+      releaseAllLocks();
     }
   }
 
@@ -509,18 +457,24 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
 
     // recover source files
     List<TsFileResource> selectedTsFileResourceList = new ArrayList<>();
-    sourceFileIdentifiers.forEach(
-        f -> selectedTsFileResourceList.add(new TsFileResource(f.getFileFromDataDirs())));
+    for (TsFileIdentifier sourceFileIdentifier : sourceFileIdentifiers) {
+      selectedTsFileResourceList.add(recoverTsFileResource(sourceFileIdentifier));
+    }
 
     filesView.setSourceFilesForRecover(selectedTsFileResourceList);
     // recover target files
     recoverTargetResource(targetFileIdentifiers, deletedTargetFileIdentifiers);
     this.taskStage = logAnalyzer.getTaskStage();
+    taskAdaptor =
+        CompactionComponentFactory.getInstance()
+            .createTaskAdaptorForRecovery(filesView, taskContext, logAnalyzer);
+    taskAdaptor.prepareRecovery(logAnalyzer);
   }
 
   protected void recoverTargetResource(
       List<TsFileIdentifier> targetFileIdentifiers,
-      List<TsFileIdentifier> deletedTargetFileIdentifiers) {
+      List<TsFileIdentifier> deletedTargetFileIdentifiers)
+      throws IOException {
     List<TsFileResource> targetResources = new ArrayList<>(targetFileIdentifiers.size());
     for (TsFileIdentifier targetIdentifier : targetFileIdentifiers) {
       File tmpTargetFile = targetIdentifier.getFileFromDataDirsIfAnyAdjuvantFileExists();
@@ -530,19 +484,20 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
               .replace(
                   CompactionUtils.getTmpFileSuffix(getCompactionTaskType()),
                   TsFileConstant.TSFILE_SUFFIX));
+      boolean targetFileDeleted = deletedTargetFileIdentifiers.contains(targetIdentifier);
       File targetFile = targetIdentifier.getFileFromDataDirsIfAnyAdjuvantFileExists();
       TsFileResource resource;
       if (tmpTargetFile != null) {
-        resource = new TsFileResource(tmpTargetFile);
+        resource = recoverTsFileResource(tmpTargetFile);
       } else if (targetFile != null) {
-        resource = new TsFileResource(targetFile);
+        resource = recoverTsFileResource(targetFile);
       } else {
         // target file does not exist, then create empty resource
         resource = new TsFileResource(new File(targetIdentifier.getFilePath()));
       }
       // check if target file is deleted after compaction or not
       targetResources.add(resource);
-      if (deletedTargetFileIdentifiers.contains(targetIdentifier)) {
+      if (targetFileDeleted) {
         // target file is deleted after compaction
         resource.forceMarkDeleted();
       }
@@ -550,29 +505,48 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
     filesView.setTargetFileForRecover(targetResources);
   }
 
+  protected TsFileResource recoverTsFileResource(TsFileIdentifier identifier) throws IOException {
+    File file = identifier.getFileFromDataDirsIfAnyAdjuvantFileExists();
+    return file == null
+        ? new TsFileResource(new File(identifier.getFilePath()))
+        : recoverTsFileResource(file);
+  }
+
+  private TsFileResource recoverTsFileResource(File file) throws IOException {
+    TsFileResource resource = new TsFileResource(file);
+    if (resource.resourceFileExists()) {
+      resource.deserialize();
+    }
+    return resource;
+  }
+
+  protected void deleteCompactionLog() {
+    try {
+      if (logFile != null) {
+        Files.deleteIfExists(logFile.toPath());
+      }
+    } catch (IOException e) {
+      handleException(LOGGER, e);
+    }
+  }
+
   protected void rollback() throws IOException {
     List<TsFileResource> targetFiles =
         filesView.targetFilesInLog == null ? Collections.emptyList() : filesView.targetFilesInLog;
     // if the task has started,
+    // delete target file
     if (recoverMemoryStatus) {
       replaceTsFileInMemory(targetFiles, filesView.sourceFilesInLog);
     }
     deleteCompactionModsFile(filesView.sortedAllSourceFilesInTask);
-    // delete target file
-    for (TsFileResource targetTsFileResource : targetFiles) {
-      if (targetTsFileResource != null && !deleteTsFileOnDisk(targetTsFileResource)) {
-        throw new CompactionRecoverException(
-            String.format(
-                StorageEngineMessages.FAILED_TO_DELETE_TARGET_FILE, targetTsFileResource));
-      }
-    }
+    taskAdaptor.rollbackTargets();
   }
 
   protected void finishTask() throws IOException {
     for (TsFileResource targetTsFileResource : filesView.targetFilesInLog) {
       if (targetTsFileResource.isDeleted()) {
         // it means the target file is empty after compaction
-        if (!targetTsFileResource.remove()) {
+        if (!fileOperationAdaptor.remove(targetTsFileResource)) {
           throw new CompactionRecoverException(
               String.format(
                   StorageEngineMessages
@@ -580,25 +554,20 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
                   targetTsFileResource));
         }
       } else {
-        File targetFile = targetTsFileResource.getTsFile();
-        if (targetFile == null
-            || !targetFile.exists()
-            || !TsFileUtils.isTsFileComplete(targetTsFileResource.getTsFile())) {
+        if (!fileOperationAdaptor.resourceFileExists(targetTsFileResource)
+            || !fileOperationAdaptor.isTsFileComplete(targetTsFileResource)) {
           throw new CompactionRecoverException(
               String.format(
                   StorageEngineMessages.STORAGE_EXCEPTION_TARGET_FILE_IS_NOT_COMPLETED_S_E65150DB,
-                  targetFile));
+                  targetTsFileResource.getTsFile()));
         }
         if (recoverMemoryStatus) {
-          targetTsFileResource.setStatus(TsFileResourceStatus.NORMAL);
+          targetTsFileResource.toNormalStatus();
         }
       }
     }
-    if (!deleteTsFilesOnDisk(filesView.sourceFilesInLog)) {
+    if (!taskAdaptor.retireSources(recoverMemoryStatus)) {
       throw new CompactionRecoverException(StorageEngineMessages.SOURCE_FILES_CANNOT_BE_DELETED);
-    }
-    if (recoverMemoryStatus) {
-      FileMetrics.getInstance().deleteTsFile(filesView.sourceFilesInLog);
     }
   }
 
@@ -613,7 +582,7 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
     }
     InnerSpaceCompactionTask task = (InnerSpaceCompactionTask) otherTask;
     return getAllSourceTsFiles().equals(task.getAllSourceTsFiles())
-        && this.performer.getClass().isInstance(task.performer);
+        && taskContext.performer.getClass().isInstance(task.taskContext.performer);
   }
 
   @Override
@@ -657,11 +626,11 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
 
   @Override
   public String toString() {
-    return databaseName
+    return taskContext.databaseName
         + "-"
-        + dataRegionId
+        + taskContext.dataRegionId
         + "-"
-        + timePartition
+        + taskContext.timePartition
         + " task file num is "
         + filesView.sourceFilesInCompactionPerformer.size()
         + ", files is "
@@ -688,13 +657,14 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
    * selected files to false.
    */
   protected void releaseAllLocks() {
-    if (isHoldingWriteLock == null) {
+    if (filesView.isHoldingWriteLock == null) {
       return;
     }
     for (int i = 0; i < filesView.sourceFilesInLog.size(); ++i) {
       TsFileResource resource = filesView.sourceFilesInLog.get(i);
-      if (isHoldingWriteLock[i]) {
+      if (filesView.isHoldingWriteLock[i]) {
         resource.writeUnlock();
+        filesView.isHoldingWriteLock[i] = false;
       }
     }
   }
@@ -703,7 +673,7 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
   public long getEstimatedMemoryCost() {
     if (innerSpaceEstimator == null) {
       innerSpaceEstimator =
-          ((IInnerCompactionPerformer) this.performer).getInnerSpaceEstimator().orElse(null);
+          ((IInnerCompactionPerformer) taskContext.performer).getInnerSpaceEstimator().orElse(null);
     }
     if (innerSpaceEstimator != null && memoryCost == 0L) {
       try {
@@ -722,7 +692,7 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
         }
         innerSpaceEstimator.cleanup();
         // This exception may be caused by drop database
-        if (!tsFileManager.isAllowCompaction()) {
+        if (!taskContext.tsFileManager.isAllowCompaction()) {
           return -1;
         }
         LOGGER.error(StorageEngineMessages.ERROR_ESTIMATE_INNER_COMPACTION_MEMORY, e);
@@ -739,10 +709,10 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
 
   @Override
   protected void createSummary() {
-    if (performer instanceof FastCompactionPerformer) {
-      this.summary = new FastCompactionTaskSummary();
+    if (taskContext.performer instanceof FastCompactionPerformer) {
+      taskContext.summary = new FastCompactionTaskSummary();
     } else {
-      this.summary = new CompactionTaskSummary();
+      taskContext.summary = new CompactionTaskSummary();
     }
   }
 
@@ -757,11 +727,12 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
 
   @Override
   public long getCompactionConfigVersion() {
-    return this.compactionConfigVersion;
+    return taskContext.compactionConfigVersion;
   }
 
   @Override
   public void setCompactionConfigVersion(long compactionConfigVersion) {
-    this.compactionConfigVersion = Math.min(this.compactionConfigVersion, compactionConfigVersion);
+    taskContext.compactionConfigVersion =
+        Math.min(taskContext.compactionConfigVersion, compactionConfigVersion);
   }
 }

@@ -29,7 +29,6 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.Abst
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.SettleCompactionTask;
-import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskManager;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.comparator.DefaultCompactionTaskComparatorImpl;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.constant.CompactionPriority;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.utils.CompactionConfigRestorer;
@@ -51,10 +50,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
@@ -310,8 +306,8 @@ public class CompactionTaskComparatorTest {
   }
 
   @Test
-  public void testSerialId() throws InterruptedException {
-    AbstractCompactionTask[] compactionTasks = new AbstractCompactionTask[100];
+  public void testSerialId() {
+    List<AbstractCompactionTask> tasks = new ArrayList<>();
     TsFileManager[] tsFileManagers = new TsFileManager[10];
     for (int i = 0; i < 10; ++i) {
       tsFileManagers[i] = new TsFileManager("fakeSg" + i, "0", "/");
@@ -319,32 +315,19 @@ public class CompactionTaskComparatorTest {
         List<TsFileResource> resources = new ArrayList<>();
         // the j th compaction task for i th sg
         for (int k = 0; k < 10; ++k) {
-          resources.add(
-              new FakedTsFileResource(
-                  new File(String.format("%d-%d-0-0.tsfile", j * 10 + k, j * 10 + k)), 10));
+          resources.add(new FakedTsFileResource(new File(String.format("%d-0-0-0.tsfile", k)), 10));
         }
-        compactionTaskQueue.put(
+        tasks.add(
             new FakedInnerSpaceCompactionTask(
-                "fakeSg" + i, 0, tsFileManagers[i], true, resources, j));
+                "fakeSg" + i, 0, tsFileManagers[i], true, resources, j * 10L + i));
       }
     }
-    Map<String, AtomicInteger> taskCount = new HashMap<>();
-    for (int i = 0; i < 10; ++i) {
-      taskCount.put("fakeSg" + i + "-0", new AtomicInteger(0));
-    }
-    long cnt = 0;
-    while (compactionTaskQueue.size() > 0) {
-      for (int i = 0; i < 10; ++i) {
-        AbstractCompactionTask task = compactionTaskQueue.take();
-        String id =
-            CompactionTaskManager.getDatabaseWithRegionId(
-                task.getDatabaseName(), task.getDataRegionId());
-        taskCount.get(id).incrementAndGet();
-      }
-      cnt++;
-      for (int i = 0; i < 10; ++i) {
-        assertEquals(cnt, taskCount.get("fakeSg" + i + "-0").get());
-      }
+
+    tasks.sort(new DefaultCompactionTaskComparatorImpl());
+    for (int serialId = 0; serialId < tasks.size(); ++serialId) {
+      AbstractCompactionTask task = tasks.get(serialId);
+      assertEquals(serialId, task.getSerialId());
+      assertEquals("fakeSg" + serialId % 10, task.getDatabaseName());
     }
   }
 

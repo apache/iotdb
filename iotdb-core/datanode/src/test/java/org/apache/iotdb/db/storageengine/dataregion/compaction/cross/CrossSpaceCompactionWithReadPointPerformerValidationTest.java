@@ -40,6 +40,7 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.Cros
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.CompactionUtils;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionScheduleContext;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskManager;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.selector.ICrossSpaceSelector;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.selector.impl.RewriteCrossSpaceCompactionSelector;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.selector.impl.SizeTieredCompactionSelector;
@@ -140,7 +141,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -184,7 +185,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -228,7 +229,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -280,7 +281,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -329,7 +330,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -376,7 +377,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -426,7 +427,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -475,7 +476,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -524,7 +525,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -574,7 +575,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -624,7 +625,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -674,7 +675,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -725,7 +726,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -777,7 +778,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -829,7 +830,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -882,7 +883,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -936,7 +937,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -990,7 +991,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1044,7 +1045,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1098,7 +1099,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1151,7 +1152,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1200,7 +1201,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1250,7 +1251,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1300,7 +1301,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1350,7 +1351,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1401,7 +1402,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1453,7 +1454,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1505,7 +1506,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1558,7 +1559,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1612,7 +1613,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1666,7 +1667,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1720,7 +1721,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1774,7 +1775,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1827,7 +1828,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1878,7 +1879,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1925,7 +1926,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -1977,7 +1978,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -2030,7 +2031,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);
@@ -2084,7 +2085,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
             selected.get(0).getUnseqFiles(),
             performer,
             0,
-            tsFileManager.getNextCompactionTaskId())
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId())
         .doCompaction();
 
     validateSeqFiles(true);

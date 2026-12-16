@@ -309,7 +309,7 @@ public class SettleRequestHandler {
               tsFileResources,
               hasSeqFiles,
               performer,
-              tsFileManager.getNextCompactionTaskId());
+              CompactionTaskManager.getInstance().getNextCompactionTaskSerialId());
       try {
         CompactionTaskManager.getInstance().addTaskToWaitingQueue(task);
       } catch (InterruptedException e) {

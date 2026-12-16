@@ -42,6 +42,7 @@ import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.FileTimeInd
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.ITimeIndex;
 import org.apache.iotdb.db.utils.ModificationUtils;
 import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskManager;
 
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.slf4j.Logger;
@@ -349,7 +350,7 @@ public class SettleSelectorImpl implements ISettleSelector {
               settleTaskResource.getPartiallyDirtyResources(),
               isSeq,
               createCompactionPerformer(),
-              tsFileManager.getNextCompactionTaskId());
+              CompactionTaskManager.getInstance().getNextCompactionTaskSerialId());
       tasks.add(task);
     }
     return tasks;

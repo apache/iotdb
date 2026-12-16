@@ -32,6 +32,7 @@ import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.storageengine.rescon.memory.SystemInfo;
 import org.apache.iotdb.metrics.utils.MetricLevel;
 import org.apache.iotdb.metrics.utils.SystemMetric;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskManager;
 
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.slf4j.Logger;
@@ -372,7 +373,7 @@ public class NewSizeTieredCompactionSelector extends SizeTieredCompactionSelecto
           currentSkippedResources,
           sequence,
           createCompactionPerformer(),
-          tsFileManager.getNextCompactionTaskId());
+          CompactionTaskManager.getInstance().getNextCompactionTaskSerialId());
     }
 
     private List<InnerSpaceCompactionTask> getSelectedTaskList() {

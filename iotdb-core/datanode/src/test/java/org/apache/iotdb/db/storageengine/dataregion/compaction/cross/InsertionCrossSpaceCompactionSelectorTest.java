@@ -27,6 +27,7 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.AbstractCompactio
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InsertionCrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionScheduleContext;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionScheduler;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskManager;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.selector.impl.RewriteCrossSpaceCompactionSelector;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.selector.utils.CrossSpaceCompactionCandidate;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.selector.utils.InsertionCrossCompactionTaskResource;
@@ -1114,7 +1115,7 @@ public class InsertionCrossSpaceCompactionSelectorTest extends AbstractCompactio
               0,
               tsFileManager,
               taskResource,
-              tsFileManager.getNextCompactionTaskId());
+              CompactionTaskManager.getInstance().getNextCompactionTaskSerialId());
       task.start();
       i++;
     }
@@ -1603,7 +1604,7 @@ public class InsertionCrossSpaceCompactionSelectorTest extends AbstractCompactio
               0,
               tsFileManager,
               taskResource,
-              tsFileManager.getNextCompactionTaskId());
+              CompactionTaskManager.getInstance().getNextCompactionTaskSerialId());
       task.start();
       i++;
     }

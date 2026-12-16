@@ -27,6 +27,7 @@ import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.service.metrics.CompactionMetrics;
 import org.apache.iotdb.db.service.metrics.DataNodeExceptionMetrics;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.adaptor.CompactionComponentFactory;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.AbstractCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
@@ -102,6 +103,7 @@ public class CompactionScheduler {
     if (!tsFileManager.isAllowCompaction()) {
       return;
     }
+    context.beginPartitionCompactionSelection(tsFileManager, timePartition);
     // the name of this variable is trySubmitCount, because the task submitted to the queue could be
     // evicted due to the low priority of the task
     try {
@@ -117,6 +119,7 @@ public class CompactionScheduler {
       }
       tryToSubmitCrossSpaceCompactionTask(tsFileManager, timePartition, context);
       tryToSubmitSettleCompactionTask(tsFileManager, timePartition, context, false);
+      context.finishPartitionCompactionSelection(tsFileManager, timePartition);
     } catch (InterruptedException e) {
       throw e;
     } catch (Throwable e) {
@@ -131,8 +134,10 @@ public class CompactionScheduler {
     scheduleCompaction(
         tsFileManager,
         timePartition,
-        new CompactionScheduleContext(
-            EncryptDBUtils.getFirstEncryptParamFromDatabase(tsFileManager.getDatabaseName())));
+        CompactionComponentFactory.getInstance()
+            .createScheduleContext(
+                EncryptDBUtils.getFirstEncryptParamFromDatabase(
+                    tsFileManager.getDatabaseName())));
   }
 
   public static int tryToSubmitInnerSpaceCompactionTask(
@@ -171,6 +176,7 @@ public class CompactionScheduler {
         .updateCompactionTaskSelectionTimeCost(
             sequence ? CompactionTaskType.INNER_SEQ : CompactionTaskType.INNER_UNSEQ,
             System.currentTimeMillis() - startTime);
+    context.recordSelectedCompactionTaskCount(innerSpaceTaskList.size());
     innerSpaceTaskList.forEach(
         task -> task.setCompactionConfigVersion(compactionConfigVersionWhenSelectTask));
     // the name of this variable is trySubmitCount, because the task submitted to the queue could be
@@ -255,6 +261,7 @@ public class CompactionScheduler {
     if (selectedTasks.isEmpty()) {
       return 0;
     }
+    context.recordSelectedCompactionTaskCount(selectedTasks.size());
 
     InsertionCrossSpaceCompactionTask task =
         new InsertionCrossSpaceCompactionTask(
@@ -262,7 +269,7 @@ public class CompactionScheduler {
             timePartition,
             tsFileManager,
             (InsertionCrossCompactionTaskResource) selectedTasks.get(0),
-            tsFileManager.getNextCompactionTaskId());
+            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId());
     insertionTaskPhaser.register();
     if (!CompactionTaskManager.getInstance().addTaskToWaitingQueue(task)) {
       insertionTaskPhaser.arrive();
@@ -294,6 +301,7 @@ public class CompactionScheduler {
         crossSpaceCompactionSelector.selectCrossSpaceTask(
             tsFileManager.getTsFileListSnapshot(timePartition, true),
             tsFileManager.getTsFileListSnapshot(timePartition, false));
+    context.recordSelectedCompactionTaskCount(taskList.size());
     List<Long> memoryCost =
         taskList.stream()
             .map(CrossCompactionTaskResource::getTotalMemoryCost)
@@ -310,7 +318,7 @@ public class CompactionScheduler {
               taskList.get(i).getUnseqFiles(),
               context.getCrossCompactionPerformer(),
               memoryCost.get(i),
-              tsFileManager.getNextCompactionTaskId());
+              CompactionTaskManager.getInstance().getNextCompactionTaskSerialId());
       task.setCompactionConfigVersion(compactionConfigVersionWhenSelectTask);
       trySubmitCount = addTaskToWaitingQueue(Collections.singletonList(task));
     }
@@ -344,6 +352,7 @@ public class CompactionScheduler {
           settleSelector.selectSettleTask(
               tsFileManager.getTsFileListSnapshot(timePartition, false)));
     }
+    context.recordSelectedCompactionTaskCount(taskList.size());
     CompactionMetrics.getInstance()
         .updateCompactionTaskSelectionTimeCost(
             CompactionTaskType.SETTLE, System.currentTimeMillis() - startTime);

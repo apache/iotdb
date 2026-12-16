@@ -110,7 +110,8 @@ public class DefaultCompactionTaskComparatorImpl implements ICompactionTaskCompa
     // if the time partition of o1 and o2 are different
     // we prefer to execute task with greater time partition
     // because we want to compact files with new data
-    if (o1.getTimePartition() != o2.getTimePartition()) {
+    if (o1.getDatabaseName().equals(o2.getDatabaseName())
+        && o1.getTimePartition() != o2.getTimePartition()) {
       return o2.getTimePartition() > o1.getTimePartition() ? 1 : -1;
     }
 
@@ -136,7 +137,10 @@ public class DefaultCompactionTaskComparatorImpl implements ICompactionTaskCompa
     // if the number of selected files is roughly the same,
     // we prefer to execute the one with the smaller total
     // file size
-    return o2.getSelectedFileSize() > o1.getSelectedFileSize() ? -1 : 1;
+    int fileSizeComparison = Long.compare(o1.getSelectedFileSize(), o2.getSelectedFileSize());
+    return fileSizeComparison != 0
+        ? fileSizeComparison
+        : Long.compare(o1.getSerialId(), o2.getSerialId());
   }
 
   public int compareCrossSpaceCompactionTask(
@@ -154,15 +158,14 @@ public class DefaultCompactionTaskComparatorImpl implements ICompactionTaskCompa
       return o1.getSelectedSequenceFiles().size() - o2.getSelectedSequenceFiles().size();
     }
 
-    // if the serial id of the tasks are different
-    // we prefer task with small serial id
-    if (o1.getSerialId() != o2.getSerialId()) {
-      return o1.getSerialId() > o2.getSerialId() ? 1 : -1;
-    }
-
     // we prefer the task with more unsequence files
     // because this type of tasks reduce more unsequence files
-    return o2.getSelectedUnsequenceFiles().size() - o1.getSelectedUnsequenceFiles().size();
+    int unsequenceFileCountComparison =
+        o2.getSelectedUnsequenceFiles().size() - o1.getSelectedUnsequenceFiles().size();
+
+    return unsequenceFileCountComparison != 0
+        ? unsequenceFileCountComparison
+        : Long.compare(o1.getSerialId(), o2.getSerialId());
   }
 
   public int compareSettleCompactionTask(SettleCompactionTask o1, SettleCompactionTask o2) {

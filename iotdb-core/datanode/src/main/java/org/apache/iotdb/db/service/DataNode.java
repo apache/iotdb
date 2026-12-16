@@ -796,7 +796,7 @@ public class DataNode extends ServerCommandLine implements DataNodeMBean {
     }
   }
 
-  private void cleanupSortTmpDir() {
+  protected void cleanupTmpDir() {
     String sortTmpDir = config.getSortTmpDir();
     File tmpDir = new File(sortTmpDir);
     if (tmpDir.exists()) {
@@ -861,8 +861,8 @@ public class DataNode extends ServerCommandLine implements DataNodeMBean {
     registerManager.register(new JMXService());
     JMXService.registerMBean(getInstance(), mbeanName);
 
-    // Clean up stale sort temp files left from previous runs
-    cleanupSortTmpDir();
+    // Clean up stale temporary files left from previous runs
+    cleanupTmpDir();
 
     // Get resources for trigger,udf,pipe...
     prepareResources();

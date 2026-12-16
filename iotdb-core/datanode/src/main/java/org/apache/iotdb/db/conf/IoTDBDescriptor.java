@@ -1748,11 +1748,7 @@ public class IoTDBDescriptor {
     if (newConfigCompactionThreadCount == conf.getCompactionThreadCount()) {
       return false;
     }
-    conf.setCompactionThreadCount(
-        Integer.parseInt(
-            properties.getProperty(
-                "compaction_thread_count",
-                ConfigurationFileUtils.getConfigurationDefaultValue("compaction_thread_count"))));
+    conf.setCompactionThreadCount(newConfigCompactionThreadCount);
     return true;
   }
 

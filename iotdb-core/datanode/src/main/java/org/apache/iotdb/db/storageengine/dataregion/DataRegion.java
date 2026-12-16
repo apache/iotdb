@@ -117,6 +117,7 @@ import org.apache.iotdb.db.storageengine.buffer.BloomFilterCache;
 import org.apache.iotdb.db.storageengine.buffer.ChunkCache;
 import org.apache.iotdb.db.storageengine.buffer.TimeSeriesMetadataCache;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.adaptor.CompactionComponentFactory;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.recover.CompactionRecoverManager;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.AbstractCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.RepairUnsortedFileCompactionTask;
@@ -1223,7 +1224,7 @@ public class DataRegion implements IDataRegionForQuery {
       if (fileTimeIndexMap.containsKey(tsFileResource.getTsFileID())
           && tsFileResource.resourceFileExists()) {
         tsFileResource.setTimeIndex(fileTimeIndexMap.get(tsFileResource.getTsFileID()));
-        tsFileResource.setStatus(TsFileResourceStatus.NORMAL);
+        tsFileResource.toNormalStatus();
         resourceListForAsyncRecover.add(tsFileResource);
       } else {
         resourceListForSyncRecover.add(tsFileResource);
@@ -4512,8 +4513,9 @@ public class DataRegion implements IDataRegionForQuery {
       return 0;
     }
     CompactionScheduleContext context =
-        new CompactionScheduleContext(
-            EncryptDBUtils.getFirstEncryptParamFromDatabase(databaseName));
+        CompactionComponentFactory.getInstance()
+            .createScheduleContext(
+                EncryptDBUtils.getFirstEncryptParamFromDatabase(databaseName));
     try {
       List<Long> timePartitions = new ArrayList<>(tsFileManager.getTimePartitions());
       // Sort the time partition from largest to smallest
@@ -4570,8 +4572,9 @@ public class DataRegion implements IDataRegionForQuery {
           databaseName,
           dataRegionIdString);
       CompactionScheduleContext context =
-          new CompactionScheduleContext(
-              EncryptDBUtils.getFirstEncryptParamFromDatabase(databaseName));
+          CompactionComponentFactory.getInstance()
+              .createScheduleContext(
+                  EncryptDBUtils.getFirstEncryptParamFromDatabase(databaseName));
       List<Long> timePartitions = new ArrayList<>(tsFileManager.getTimePartitions());
       // Sort the time partition from smallest to largest
       Collections.sort(timePartitions);
@@ -4659,12 +4662,15 @@ public class DataRegion implements IDataRegionForQuery {
         int currentSubmitCount = 0;
         for (int i = 0; i < timePartitions.size(); i++) {
           long timePartition = timePartitions.get(i);
-          int selectedTaskNum =
-              CompactionScheduler.scheduleInsertionCompaction(
-                  tsFileManager, timePartition, context);
-          currentSubmitCount += selectedTaskNum;
-          trySubmitCountOfTimePartitions[i] += selectedTaskNum;
-          context.clearTimePartitionDeviceInfoCache();
+          try {
+            int selectedTaskNum =
+                CompactionScheduler.scheduleInsertionCompaction(
+                    tsFileManager, timePartition, context);
+            currentSubmitCount += selectedTaskNum;
+            trySubmitCountOfTimePartitions[i] += selectedTaskNum;
+          } finally {
+            context.clearTimePartitionDeviceInfoCache();
+          }
         }
         if (currentSubmitCount <= 0) {
           break;

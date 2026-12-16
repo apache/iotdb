@@ -38,7 +38,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -59,7 +58,6 @@ public class TsFileManager {
   private final TreeMap<Long, ModFileManagement> modFileManagementMap = new TreeMap<>();
 
   private volatile boolean allowCompaction = true;
-  private final AtomicLong currentCompactionTaskSerialId = new AtomicLong(0);
 
   public TsFileManager(String databaseName, String dataRegionId, String dataRegionSysDir) {
     this.databaseName = databaseName;
@@ -495,10 +493,6 @@ public class TsFileManager {
 
   public void setDataRegionId(String dataRegionId) {
     this.dataRegionId = dataRegionId;
-  }
-
-  public long getNextCompactionTaskId() {
-    return currentCompactionTaskSerialId.getAndIncrement();
   }
 
   public boolean hasNextTimePartition(long timePartition, boolean sequence) {
