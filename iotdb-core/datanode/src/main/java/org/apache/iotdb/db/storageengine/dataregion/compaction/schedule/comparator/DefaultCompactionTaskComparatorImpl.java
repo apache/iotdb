@@ -40,7 +40,7 @@ public class DefaultCompactionTaskComparatorImpl implements ICompactionTaskCompa
   public int compare(AbstractCompactionTask o1, AbstractCompactionTask o2) {
     if (o1 instanceof RepairUnsortedFileCompactionTask
         && o2 instanceof RepairUnsortedFileCompactionTask) {
-      return o1.getSerialId() < o2.getSerialId() ? -1 : 1;
+      return Long.compare(o1.getSerialId(), o2.getSerialId());
     } else if (o1 instanceof RepairUnsortedFileCompactionTask) {
       return -1;
     } else if (o2 instanceof RepairUnsortedFileCompactionTask) {
@@ -48,7 +48,7 @@ public class DefaultCompactionTaskComparatorImpl implements ICompactionTaskCompa
     }
     if (o1 instanceof InsertionCrossSpaceCompactionTask
         && o2 instanceof InsertionCrossSpaceCompactionTask) {
-      return o1.getSerialId() < o2.getSerialId() ? -1 : 1;
+      return Long.compare(o1.getSerialId(), o2.getSerialId());
     } else if (o1 instanceof InsertionCrossSpaceCompactionTask) {
       return -1;
     } else if (o2 instanceof InsertionCrossSpaceCompactionTask) {
@@ -74,7 +74,7 @@ public class DefaultCompactionTaskComparatorImpl implements ICompactionTaskCompa
       } else {
         // priority is BALANCE
         if (o1.getSerialId() != o2.getSerialId()) {
-          return o1.getSerialId() < o2.getSerialId() ? -1 : 1;
+          return Long.compare(o1.getSerialId(), o2.getSerialId());
         } else {
           return o1 instanceof CrossSpaceCompactionTask ? -1 : 1;
         }
@@ -110,8 +110,7 @@ public class DefaultCompactionTaskComparatorImpl implements ICompactionTaskCompa
     // if the time partition of o1 and o2 are different
     // we prefer to execute task with greater time partition
     // because we want to compact files with new data
-    if (o1.getDatabaseName().equals(o2.getDatabaseName())
-        && o1.getTimePartition() != o2.getTimePartition()) {
+    if (o1.getTimePartition() != o2.getTimePartition()) {
       return o2.getTimePartition() > o1.getTimePartition() ? 1 : -1;
     }
 
@@ -191,7 +190,7 @@ public class DefaultCompactionTaskComparatorImpl implements ICompactionTaskCompa
     }
     // we prefer task with smaller serial id
     if (o1.getSerialId() != o2.getSerialId()) {
-      return o1.getSerialId() < o2.getSerialId() ? -1 : 1;
+      return Long.compare(o1.getSerialId(), o2.getSerialId());
     }
     return 0;
   }
