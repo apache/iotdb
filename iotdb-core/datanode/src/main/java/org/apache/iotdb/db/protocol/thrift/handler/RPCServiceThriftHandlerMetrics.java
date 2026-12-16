@@ -21,6 +21,8 @@ package org.apache.iotdb.db.protocol.thrift.handler;
 
 import org.apache.iotdb.commons.service.metric.enums.Metric;
 import org.apache.iotdb.commons.service.metric.enums.Tag;
+import org.apache.iotdb.db.conf.IoTDBConfig;
+import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.metrics.AbstractMetricService;
 import org.apache.iotdb.metrics.impl.DoNothingMetricManager;
 import org.apache.iotdb.metrics.metricsets.IMetricSet;
@@ -83,6 +85,13 @@ public class RPCServiceThriftHandlerMetrics implements IMetricSet {
           AtomicLong::get,
           Tag.NAME.toString(),
           "ClientRPC");
+      metricService.createAutoGauge(
+          Metric.THRIFT_MAX_CONNECTIONS.toString(),
+          MetricLevel.CORE,
+          IoTDBDescriptor.getInstance().getConfig(),
+          IoTDBConfig::getRpcMaxConcurrentClientNum,
+          Tag.NAME.toString(),
+          "ClientRPC");
       return;
     }
 
@@ -128,6 +137,11 @@ public class RPCServiceThriftHandlerMetrics implements IMetricSet {
       metricService.remove(
           MetricType.AUTO_GAUGE,
           Metric.THRIFT_CONNECTIONS.toString(),
+          Tag.NAME.toString(),
+          "ClientRPC");
+      metricService.remove(
+          MetricType.AUTO_GAUGE,
+          Metric.THRIFT_MAX_CONNECTIONS.toString(),
           Tag.NAME.toString(),
           "ClientRPC");
       return;

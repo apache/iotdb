@@ -220,12 +220,23 @@ public interface ITimeIndex {
 
   static ITimeIndex createTimeIndex(InputStream inputStream, IDeviceID.Deserializer deserializer)
       throws IOException {
+    return createTimeIndex(inputStream, deserializer, true);
+  }
+
+  static ITimeIndex createTemporaryTimeIndex(
+      InputStream inputStream, IDeviceID.Deserializer deserializer) throws IOException {
+    return createTimeIndex(inputStream, deserializer, false);
+  }
+
+  static ITimeIndex createTimeIndex(
+      InputStream inputStream, IDeviceID.Deserializer deserializer, boolean canonicalize)
+      throws IOException {
     byte timeIndexType = ReadWriteIOUtils.readByte(inputStream);
     if (timeIndexType == -1) {
       throw new IOException(StorageEngineMessages.END_OF_STREAM_REACHED);
     }
     return TimeIndexLevel.valueOf(timeIndexType)
-        .getTimeIndex()
+        .getTimeIndex(canonicalize)
         .deserialize(inputStream, deserializer);
   }
 }

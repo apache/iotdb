@@ -153,8 +153,10 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
   private Set<String> tableNames;
   private String tsFileDedupScopeID;
   private String tsFileParser;
-  // False when generated tablet events should wait for an external progress report.
-  private volatile boolean shouldReportGeneratedEventsOnCommit = true;
+  // The memory that the parser of this pipe pre-allocates for the chunks of a chunk group, carried
+  // by the event so that the parse, which may start long after the source customized the pipe,
+  // still reserves what the pipe asked for
+  private long tsFileParserPreAllocatedMemorySizeInBytes;
 
   // This is set to check the tsFile paths by privilege
   private Map<IDeviceID, String[]> treeSchemaMap;
@@ -641,20 +643,9 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
     return resource.getMaxProgressIndex();
   }
 
+  @Override
   public PipeTsFileInsertionEvent skipReportOnCommitAndGeneratedEvents() {
-    return setShouldReportGeneratedEventsOnCommit(false);
-  }
-
-  public boolean shouldReportGeneratedEventsOnCommit() {
-    return shouldReportGeneratedEventsOnCommit;
-  }
-
-  private PipeTsFileInsertionEvent setShouldReportGeneratedEventsOnCommit(
-      final boolean shouldReportGeneratedEventsOnCommit) {
-    this.shouldReportGeneratedEventsOnCommit = shouldReportGeneratedEventsOnCommit;
-    if (!shouldReportGeneratedEventsOnCommit) {
-      skipReportOnCommit();
-    }
+    super.skipReportOnCommitAndGeneratedEvents();
     return this;
   }
 
@@ -812,6 +803,15 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
     this.tsFileParser = tsFileParser;
   }
 
+  public long getTsFileParserPreAllocatedMemorySizeInBytes() {
+    return tsFileParserPreAllocatedMemorySizeInBytes;
+  }
+
+  public void setTsFileParserPreAllocatedMemorySizeInBytes(
+      final long tsFileParserPreAllocatedMemorySizeInBytes) {
+    this.tsFileParserPreAllocatedMemorySizeInBytes = tsFileParserPreAllocatedMemorySizeInBytes;
+  }
+
   @Override
   public PipeTsFileInsertionEvent shallowCopySelfAndBindPipeTaskMetaForProgressReport(
       final String pipeName,
@@ -847,9 +847,11 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
                 startTime,
                 endTime,
                 isTsFileSealed)
-            .bindTsFileDedupScopeID(tsFileDedupScopeID)
-            .setShouldReportGeneratedEventsOnCommit(shouldReportGeneratedEventsOnCommit);
+            .bindTsFileDedupScopeID(tsFileDedupScopeID);
+    copiedEvent.inheritProgressReportPolicy(this);
     copiedEvent.setTsFileParser(tsFileParser);
+    copiedEvent.setTsFileParserPreAllocatedMemorySizeInBytes(
+        tsFileParserPreAllocatedMemorySizeInBytes);
     return copiedEvent;
   }
 

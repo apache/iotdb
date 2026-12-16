@@ -40,10 +40,46 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
-// For aggregator that supports removeInputs, only SUM is tested, others are similar
 public class AggregationWindowFunctionTest {
   private final List<TSDataType> inputDataTypes = Collections.singletonList(TSDataType.INT32);
   private final int[] inputs = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+
+  @Test
+  public void testVarianceAfterRemovingLastValue() {
+    TsBlock input =
+        TableWindowOperatorTestUtils.createIntsTsBlockWithNulls(
+            new int[] {10, -1, -1, -1, 20, 24}, 3);
+    assertSlidingVariance(input, TAggregationType.VAR_POP, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0);
+    assertSlidingVariance(input, TAggregationType.VAR_SAMP, null, null, null, null, null, 8.0);
+    assertSlidingVariance(input, TAggregationType.STDDEV_POP, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0);
+    assertSlidingVariance(
+        input, TAggregationType.STDDEV_SAMP, null, null, null, null, null, Math.sqrt(8));
+  }
+
+  private void assertSlidingVariance(TsBlock input, TAggregationType type, Double... expected) {
+    AggregationWindowFunction function =
+        FunctionTestUtils.createAggregationWindowFunction(
+            type, TSDataType.INT32, TSDataType.DOUBLE, true);
+    FrameInfo frame =
+        new FrameInfo(
+            FrameInfo.FrameType.ROWS,
+            FrameInfo.FrameBoundType.PRECEDING,
+            1,
+            FrameInfo.FrameBoundType.CURRENT_ROW);
+    PartitionExecutor executor =
+        FunctionTestUtils.createPartitionExecutor(input, inputDataTypes, function, frame);
+    TsBlockBuilder output = new TsBlockBuilder(Arrays.asList(TSDataType.INT32, TSDataType.DOUBLE));
+    while (executor.hasNext()) {
+      executor.processNextRow(output);
+    }
+
+    Column result = output.getColumnBuilder(1).build();
+    Assert.assertEquals(expected.length, result.getPositionCount());
+    for (int i = 0; i < expected.length; i++) {
+      Assert.assertEquals(
+          type + " at row " + (i + 1), expected[i], result.isNull(i) ? null : result.getDouble(i));
+    }
+  }
 
   @Test
   public void testFrameExpansion() {

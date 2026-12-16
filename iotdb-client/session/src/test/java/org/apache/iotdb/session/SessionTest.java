@@ -28,10 +28,18 @@ import org.apache.iotdb.isession.util.Version;
 import org.apache.iotdb.rpc.IoTDBConnectionException;
 import org.apache.iotdb.rpc.StatementExecutionException;
 import org.apache.iotdb.service.rpc.thrift.TSCreateMultiTimeseriesReq;
+import org.apache.iotdb.service.rpc.thrift.TSInsertRecordsOfOneDeviceReq;
+import org.apache.iotdb.service.rpc.thrift.TSInsertStringRecordsOfOneDeviceReq;
 import org.apache.iotdb.service.rpc.thrift.TSQueryTemplateResp;
+import org.apache.iotdb.service.rpc.thrift.TSTestInsertReq;
+import org.apache.iotdb.service.rpc.thrift.TestInsertStage;
+import org.apache.iotdb.session.i18n.SessionMessages;
 
 import org.apache.tsfile.common.conf.TSFileConfig;
+import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.IDeviceID;
+import org.apache.tsfile.file.metadata.StringArrayDeviceID;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.utils.Binary;
@@ -60,6 +68,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 
 import static org.junit.Assert.assertEquals;
@@ -759,6 +768,49 @@ public class SessionTest {
   }
 
   @Test
+  public void testInsertRecordsOfOneDeviceWithReusedTimestamps() throws Exception {
+    List<Long> times = Arrays.asList(2L, 1L);
+    List<List<String>> measurements = List.of(List.of("s"), List.of("s"));
+    List<List<TSDataType>> types = List.of(List.of(TSDataType.INT32), List.of(TSDataType.INT32));
+    List<List<Object>> values = List.of(List.of(20), List.of(10));
+
+    session.insertRecordsOfOneDevice("device1", times, measurements, types, values);
+    session.insertRecordsOfOneDevice("device1", times, measurements, types, values);
+
+    ArgumentCaptor<TSInsertRecordsOfOneDeviceReq> requests =
+        ArgumentCaptor.forClass(TSInsertRecordsOfOneDeviceReq.class);
+    Mockito.verify(sessionConnection, Mockito.times(2))
+        .insertRecordsOfOneDevice(requests.capture());
+    for (TSInsertRecordsOfOneDeviceReq request : requests.getAllValues()) {
+      assertEquals(List.of(1L, 2L), request.getTimestamps());
+      // Each encoded row starts with the data type byte.
+      assertEquals(10, request.getValuesList().get(0).getInt(Byte.BYTES));
+      assertEquals(20, request.getValuesList().get(1).getInt(Byte.BYTES));
+    }
+    assertEquals(List.of(2L, 1L), times);
+  }
+
+  @Test
+  public void testInsertStringRecordsOfOneDeviceWithReusedTimestamps() throws Exception {
+    List<Long> times = Arrays.asList(2L, 1L);
+    List<List<String>> measurements = List.of(List.of("s"), List.of("s"));
+    List<List<String>> values = List.of(List.of("20"), List.of("10"));
+
+    session.insertStringRecordsOfOneDevice("device1", times, measurements, values);
+    session.insertStringRecordsOfOneDevice("device1", times, measurements, values);
+
+    ArgumentCaptor<TSInsertStringRecordsOfOneDeviceReq> requests =
+        ArgumentCaptor.forClass(TSInsertStringRecordsOfOneDeviceReq.class);
+    Mockito.verify(sessionConnection, Mockito.times(2))
+        .insertStringRecordsOfOneDevice(requests.capture());
+    for (TSInsertStringRecordsOfOneDeviceReq request : requests.getAllValues()) {
+      assertEquals(List.of(1L, 2L), request.getTimestamps());
+      assertEquals(List.of(List.of("10"), List.of("20")), request.getValuesList());
+    }
+    assertEquals(List.of(2L, 1L), times);
+  }
+
+  @Test
   public void testInsertRecordsRawException()
       throws IoTDBConnectionException, StatementExecutionException {
     List<Long> timeList = Arrays.asList(2L, 3L);
@@ -940,6 +992,76 @@ public class SessionTest {
   public void testSetSchemaTemplateException()
       throws IoTDBConnectionException, StatementExecutionException {
     session.setSchemaTemplate("template1", "prefixPath");
+  }
+
+  @Test
+  public void testStagedTabletsRejectFilteredEmptyRequests() throws Exception {
+    Tablet tableTablet =
+        new Tablet(
+            "t",
+            Collections.singletonList("v"),
+            Collections.singletonList(TSDataType.INT64),
+            Collections.singletonList(ColumnCategory.FIELD));
+    tableTablet.addTimestamp(0, 1);
+    tableTablet.addValue("v", 0, null);
+    Tablet treeTablet =
+        new Tablet(
+            "root.sg.d", Collections.singletonList(new MeasurementSchema("v", TSDataType.INT64)));
+    treeTablet.addTimestamp(0, 1);
+    treeTablet.addValue("v", 0, null);
+    TableSession tableSession = new TableSession((Session) session);
+    String expectedMessage =
+        SessionMessages.EXCEPTION_TEST_INSERTION_HAS_NO_NON_NULL_VALUES_40F5D116;
+    assertEquals(
+        expectedMessage,
+        Assert.assertThrows(
+                StatementExecutionException.class, () -> tableSession.testInsert(tableTablet))
+            .getMessage());
+    for (TestInsertStage stage : TestInsertStage.values()) {
+      assertEquals(
+          expectedMessage,
+          Assert.assertThrows(
+                  StatementExecutionException.class,
+                  () -> tableSession.testInsert(tableTablet, stage))
+              .getMessage());
+      assertEquals(
+          expectedMessage,
+          Assert.assertThrows(
+                  StatementExecutionException.class,
+                  () -> session.testInsertTablet(treeTablet, stage))
+              .getMessage());
+      assertEquals(
+          expectedMessage,
+          Assert.assertThrows(
+                  StatementExecutionException.class,
+                  () ->
+                      session.testInsertTablets(
+                          Collections.singletonMap("root.sg.d", treeTablet), stage))
+              .getMessage());
+    }
+    Mockito.verifyZeroInteractions(sessionConnection);
+  }
+
+  @Test
+  public void testStagedTableTabletKeepsFilteredColumnCategories() throws Exception {
+    Tablet tablet =
+        new Tablet(
+            "t",
+            Arrays.asList("id", "empty", "value"),
+            Arrays.asList(TSDataType.STRING, TSDataType.INT64, TSDataType.INT64),
+            Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD, ColumnCategory.FIELD));
+    tablet.addTimestamp(0, 1);
+    tablet.addValue("id", 0, "d");
+    tablet.addValue("empty", 0, null);
+    tablet.addValue("value", 0, 1L);
+    new TableSession((Session) session).testInsert(tablet, TestInsertStage.UNTIL_DECODED);
+    ArgumentCaptor<TSTestInsertReq> request = ArgumentCaptor.forClass(TSTestInsertReq.class);
+    Mockito.verify(sessionConnection).testInsert(request.capture());
+    Assert.assertTrue(request.getValue().getTablet().isWriteToTable());
+    assertEquals(Arrays.asList("id", "value"), request.getValue().getTablet().getMeasurements());
+    assertEquals(
+        Arrays.asList((byte) ColumnCategory.TAG.ordinal(), (byte) ColumnCategory.FIELD.ordinal()),
+        request.getValue().getTablet().getColumnCategories());
   }
 
   @Test
@@ -1391,5 +1513,117 @@ public class SessionTest {
         }
       }
     }
+  }
+
+  @Test
+  public void testRemoveBrokenSessionConnectionWhenRedirectionDisabled() {
+    Session testSession =
+        new Session.Builder()
+            .nodeUrls(Collections.singletonList("127.0.0.1:6667"))
+            .username("root")
+            .password("root")
+            .enableRedirection(false)
+            .enableAutoFetch(false)
+            .build();
+    Assert.assertFalse(testSession.enableRedirection);
+
+    TEndPoint ep1 = new TEndPoint("127.0.0.1", 6667);
+    TEndPoint ep2 = new TEndPoint("127.0.0.1", 6668);
+    TEndPoint ep3 = new TEndPoint("127.0.0.1", 6669);
+    SessionConnection brokenConnection = Mockito.mock(SessionConnection.class);
+    SessionConnection healthyConnection = Mockito.mock(SessionConnection.class);
+
+    Map<TEndPoint, SessionConnection> endPointMap = new ConcurrentHashMap<>();
+    endPointMap.put(ep1, brokenConnection);
+    endPointMap.put(ep2, brokenConnection);
+    endPointMap.put(ep3, healthyConnection);
+    testSession.endPointToSessionConnection = endPointMap;
+
+    Map<String, TEndPoint> deviceMap = new HashMap<>();
+    deviceMap.put("root.sg.d1", ep1);
+    deviceMap.put("root.sg.d2", ep2);
+    deviceMap.put("root.sg.d3", ep3);
+    testSession.deviceIdToEndpoint = Collections.unmodifiableMap(deviceMap);
+
+    Map<IDeviceID, TEndPoint> tableDeviceMap = new HashMap<>();
+    IDeviceID dev1 = new StringArrayDeviceID("t1", "d1");
+    IDeviceID dev2 = new StringArrayDeviceID("t1", "d2");
+    IDeviceID dev3 = new StringArrayDeviceID("t1", "d3");
+    tableDeviceMap.put(dev1, ep1);
+    tableDeviceMap.put(dev2, ep2);
+    tableDeviceMap.put(dev3, ep3);
+    Map<String, Map<IDeviceID, TEndPoint>> tableMap = new HashMap<>();
+    tableMap.put("db1", Collections.unmodifiableMap(tableDeviceMap));
+    testSession.tableModelDeviceIdToEndpoint = Collections.unmodifiableMap(tableMap);
+
+    testSession.removeBrokenSessionConnection(brokenConnection);
+
+    Assert.assertFalse(testSession.endPointToSessionConnection.containsKey(ep1));
+    Assert.assertFalse(testSession.endPointToSessionConnection.containsKey(ep2));
+    Assert.assertSame(healthyConnection, testSession.endPointToSessionConnection.get(ep3));
+
+    // Device route caches must remain untouched when write redirection is disabled.
+    Assert.assertEquals(ep1, testSession.deviceIdToEndpoint.get("root.sg.d1"));
+    Assert.assertEquals(ep2, testSession.deviceIdToEndpoint.get("root.sg.d2"));
+    Assert.assertEquals(ep3, testSession.deviceIdToEndpoint.get("root.sg.d3"));
+    Assert.assertEquals(ep1, testSession.tableModelDeviceIdToEndpoint.get("db1").get(dev1));
+    Assert.assertEquals(ep2, testSession.tableModelDeviceIdToEndpoint.get("db1").get(dev2));
+    Assert.assertEquals(ep3, testSession.tableModelDeviceIdToEndpoint.get("db1").get(dev3));
+  }
+
+  @Test
+  public void testRemoveBrokenSessionConnectionCleansDeviceRoutesWhenRedirectionEnabled() {
+    Session testSession =
+        new Session.Builder()
+            .nodeUrls(Collections.singletonList("127.0.0.1:6667"))
+            .username("root")
+            .password("root")
+            .enableRedirection(true)
+            .enableAutoFetch(false)
+            .build();
+    Assert.assertTrue(testSession.enableRedirection);
+
+    TEndPoint ep1 = new TEndPoint("127.0.0.1", 6667);
+    TEndPoint ep2 = new TEndPoint("127.0.0.1", 6668);
+    TEndPoint ep3 = new TEndPoint("127.0.0.1", 6669);
+    SessionConnection brokenConnection = Mockito.mock(SessionConnection.class);
+    SessionConnection healthyConnection = Mockito.mock(SessionConnection.class);
+
+    Map<TEndPoint, SessionConnection> endPointMap = new ConcurrentHashMap<>();
+    endPointMap.put(ep1, brokenConnection);
+    endPointMap.put(ep2, brokenConnection);
+    endPointMap.put(ep3, healthyConnection);
+    testSession.endPointToSessionConnection = endPointMap;
+
+    Map<String, TEndPoint> deviceMap = new ConcurrentHashMap<>();
+    deviceMap.put("root.sg.d1", ep1);
+    deviceMap.put("root.sg.d2", ep2);
+    deviceMap.put("root.sg.d3", ep3);
+    testSession.deviceIdToEndpoint = deviceMap;
+
+    Map<IDeviceID, TEndPoint> tableDeviceMap = new ConcurrentHashMap<>();
+    IDeviceID dev1 = new StringArrayDeviceID("t1", "d1");
+    IDeviceID dev2 = new StringArrayDeviceID("t1", "d2");
+    IDeviceID dev3 = new StringArrayDeviceID("t1", "d3");
+    tableDeviceMap.put(dev1, ep1);
+    tableDeviceMap.put(dev2, ep2);
+    tableDeviceMap.put(dev3, ep3);
+    Map<String, Map<IDeviceID, TEndPoint>> tableMap = new ConcurrentHashMap<>();
+    tableMap.put("db1", tableDeviceMap);
+    testSession.tableModelDeviceIdToEndpoint = tableMap;
+
+    testSession.removeBrokenSessionConnection(brokenConnection);
+
+    Assert.assertFalse(testSession.endPointToSessionConnection.containsKey(ep1));
+    Assert.assertFalse(testSession.endPointToSessionConnection.containsKey(ep2));
+    Assert.assertSame(healthyConnection, testSession.endPointToSessionConnection.get(ep3));
+
+    Assert.assertFalse(testSession.deviceIdToEndpoint.containsKey("root.sg.d1"));
+    Assert.assertFalse(testSession.deviceIdToEndpoint.containsKey("root.sg.d2"));
+    Assert.assertEquals(ep3, testSession.deviceIdToEndpoint.get("root.sg.d3"));
+
+    Assert.assertFalse(testSession.tableModelDeviceIdToEndpoint.get("db1").containsKey(dev1));
+    Assert.assertFalse(testSession.tableModelDeviceIdToEndpoint.get("db1").containsKey(dev2));
+    Assert.assertEquals(ep3, testSession.tableModelDeviceIdToEndpoint.get("db1").get(dev3));
   }
 }

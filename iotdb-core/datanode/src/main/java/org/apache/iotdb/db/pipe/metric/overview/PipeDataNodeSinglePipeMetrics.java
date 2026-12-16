@@ -27,6 +27,7 @@ import org.apache.iotdb.commons.service.metric.enums.Tag;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.resource.PipeDataNodeResourceManager;
+import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryBlockCategory;
 import org.apache.iotdb.db.pipe.resource.tsfile.PipeTsFileResourceManager;
 import org.apache.iotdb.db.pipe.source.dataregion.IoTDBDataRegionSource;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.PipeRealtimeDataRegionSource;
@@ -50,6 +51,8 @@ import java.util.concurrent.TimeUnit;
 public class PipeDataNodeSinglePipeMetrics implements IMetricSet {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeDataNodeSinglePipeMetrics.class);
+  private static final String PARSER_MEMORY_TYPE = "parser";
+  private static final String TABLET_MEMORY_TYPE = "tablet";
 
   @SuppressWarnings("java:S3077")
   private volatile AbstractMetricService metricService;
@@ -119,6 +122,32 @@ public class PipeDataNodeSinglePipeMetrics implements IMetricSet {
         operator.getPipeName(),
         Tag.CREATION_TIME.toString(),
         String.valueOf(operator.getCreationTime()));
+    metricService.createAutoGauge(
+        Metric.PIPE_MEMORY_USAGE.toString(),
+        MetricLevel.IMPORTANT,
+        PipeDataNodeResourceManager.memory(),
+        memoryManager ->
+            memoryManager.getUsedMemorySizeInBytesByPipe(
+                operator.getPipeName(), operator.getCreationTime(), PipeMemoryBlockCategory.PARSER),
+        Tag.NAME.toString(),
+        operator.getPipeName(),
+        Tag.CREATION_TIME.toString(),
+        String.valueOf(operator.getCreationTime()),
+        Tag.TYPE.toString(),
+        PARSER_MEMORY_TYPE);
+    metricService.createAutoGauge(
+        Metric.PIPE_MEMORY_USAGE.toString(),
+        MetricLevel.IMPORTANT,
+        PipeDataNodeResourceManager.memory(),
+        memoryManager ->
+            memoryManager.getUsedMemorySizeInBytesByPipe(
+                operator.getPipeName(), operator.getCreationTime(), PipeMemoryBlockCategory.TABLET),
+        Tag.NAME.toString(),
+        operator.getPipeName(),
+        Tag.CREATION_TIME.toString(),
+        String.valueOf(operator.getCreationTime()),
+        Tag.TYPE.toString(),
+        TABLET_MEMORY_TYPE);
     metricService.createAutoGauge(
         Metric.PIPE_LINKED_TSFILE_COUNT.toString(),
         MetricLevel.IMPORTANT,
@@ -201,6 +230,24 @@ public class PipeDataNodeSinglePipeMetrics implements IMetricSet {
         operator.getPipeName(),
         Tag.CREATION_TIME.toString(),
         String.valueOf(operator.getCreationTime()));
+    metricService.remove(
+        MetricType.AUTO_GAUGE,
+        Metric.PIPE_MEMORY_USAGE.toString(),
+        Tag.NAME.toString(),
+        operator.getPipeName(),
+        Tag.CREATION_TIME.toString(),
+        String.valueOf(operator.getCreationTime()),
+        Tag.TYPE.toString(),
+        PARSER_MEMORY_TYPE);
+    metricService.remove(
+        MetricType.AUTO_GAUGE,
+        Metric.PIPE_MEMORY_USAGE.toString(),
+        Tag.NAME.toString(),
+        operator.getPipeName(),
+        Tag.CREATION_TIME.toString(),
+        String.valueOf(operator.getCreationTime()),
+        Tag.TYPE.toString(),
+        TABLET_MEMORY_TYPE);
     metricService.remove(
         MetricType.AUTO_GAUGE,
         Metric.PIPE_LINKED_TSFILE_COUNT.toString(),
@@ -385,6 +432,22 @@ public class PipeDataNodeSinglePipeMetrics implements IMetricSet {
 
     if (transferTime > 0) {
       operator.getInsertNodeTransferTimer().update(transferTime, TimeUnit.NANOSECONDS);
+    }
+  }
+
+  public void increaseDeletionEventCount(final String pipeName, final long creationTime) {
+    final PipeDataNodeRemainingEventAndTimeOperator operator =
+        getOrCreateOperatorIfPipeAlive(pipeName, creationTime);
+    if (Objects.nonNull(operator)) {
+      operator.increaseDeletionEventCount();
+    }
+  }
+
+  public void decreaseDeletionEventCount(final String pipeName, final long creationTime) {
+    final PipeDataNodeRemainingEventAndTimeOperator operator =
+        remainingEventAndTimeOperatorMap.get(generatePipeID(pipeName, creationTime));
+    if (Objects.nonNull(operator)) {
+      operator.decreaseDeletionEventCount();
     }
   }
 

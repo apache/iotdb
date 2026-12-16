@@ -85,7 +85,7 @@ public class IoTDBPartitionGetterIT {
   private static final long testTimePartitionInterval = 604800000;
   private static final int testDataRegionGroupPerDatabase = 5;
 
-  private static final String sg = "root.sg";
+  private static final String database = "root.sg";
   private static final int databaseNum = 2;
   private static final int testSeriesPartitionSlotNum = 1000;
   private static final int seriesPartitionBatchSize = 10;
@@ -120,18 +120,18 @@ public class IoTDBPartitionGetterIT {
         (SyncConfigNodeIServiceClient) EnvFactory.getEnv().getLeaderConfigNodeConnection()) {
       /* Set Databases */
       for (int i = 0; i < databaseNum; i++) {
-        TSStatus status = client.setDatabase(new TDatabaseSchema(sg + i));
+        TSStatus status = client.setDatabase(new TDatabaseSchema(database + i));
         Assert.assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), status.getCode());
       }
 
       /* Create SchemaPartitions */
-      final String sg0 = "root.sg0";
-      final String sg1 = "root.sg1";
+      final String database0 = "root.sg0";
+      final String database1 = "root.sg1";
 
-      final String d00 = sg0 + ".d0.s";
-      final String d01 = sg0 + ".d1.s";
-      final String d10 = sg1 + ".d0.s";
-      final String d11 = sg1 + ".d1.s";
+      final String d00 = database0 + ".d0.s";
+      final String d01 = database0 + ".d1.s";
+      final String d10 = database1 + ".d0.s";
+      final String d11 = database1 + ".d1.s";
 
       TSchemaPartitionReq schemaPartitionReq = new TSchemaPartitionReq();
       TSchemaPartitionTableResp schemaPartitionTableResp;
@@ -146,13 +146,13 @@ public class IoTDBPartitionGetterIT {
       Assert.assertEquals(2, schemaPartitionTableResp.getSchemaPartitionTableSize());
       schemaPartitionTable = schemaPartitionTableResp.getSchemaPartitionTable();
       for (int i = 0; i < 2; i++) {
-        Assert.assertTrue(schemaPartitionTable.containsKey(sg + i));
-        Assert.assertEquals(2, schemaPartitionTable.get(sg + i).size());
+        Assert.assertTrue(schemaPartitionTable.containsKey(database + i));
+        Assert.assertEquals(2, schemaPartitionTable.get(database + i).size());
       }
 
       /* Create DataPartitions */
       for (int i = 0; i < databaseNum; i++) {
-        String database = sg + i;
+        String database = IoTDBPartitionGetterIT.database + i;
         for (int j = 0; j < testSeriesPartitionSlotNum; j += seriesPartitionBatchSize) {
           for (long k = 0; k < testTimePartitionSlotsNum; k += timePartitionBatchSize) {
             Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> partitionSlotsMap =
@@ -204,11 +204,11 @@ public class IoTDBPartitionGetterIT {
 
   @Test
   public void testGetSchemaPartition() throws Exception {
-    final String sg = "root.sg";
-    final String sg0 = "root.sg0";
-    final String sg1 = "root.sg1";
+    final String database = "root.sg";
+    final String database0 = "root.sg0";
+    final String database1 = "root.sg1";
 
-    final String d11 = sg1 + ".d1.s";
+    final String d11 = database1 + ".d1.s";
 
     final String allPaths = "root.sg*";
     final String allSg0 = "root.sg0.**";
@@ -242,8 +242,8 @@ public class IoTDBPartitionGetterIT {
       Assert.assertEquals(2, schemaPartitionTableResp.getSchemaPartitionTableSize());
       schemaPartitionTable = schemaPartitionTableResp.getSchemaPartitionTable();
       for (int i = 0; i < 2; i++) {
-        Assert.assertTrue(schemaPartitionTable.containsKey(sg + i));
-        Assert.assertEquals(2, schemaPartitionTable.get(sg + i).size());
+        Assert.assertTrue(schemaPartitionTable.containsKey(database + i));
+        Assert.assertEquals(2, schemaPartitionTable.get(database + i).size());
       }
 
       // Test getSchemaPartition, when a device path matches with a Database and end with "*",
@@ -257,11 +257,11 @@ public class IoTDBPartitionGetterIT {
       Assert.assertEquals(2, schemaPartitionTableResp.getSchemaPartitionTableSize());
       schemaPartitionTable = schemaPartitionTableResp.getSchemaPartitionTable();
       // Check "root.sg0"
-      Assert.assertTrue(schemaPartitionTable.containsKey(sg0));
-      Assert.assertEquals(2, schemaPartitionTable.get(sg0).size());
+      Assert.assertTrue(schemaPartitionTable.containsKey(database0));
+      Assert.assertEquals(2, schemaPartitionTable.get(database0).size());
       // Check "root.sg1"
-      Assert.assertTrue(schemaPartitionTable.containsKey(sg1));
-      Assert.assertEquals(1, schemaPartitionTable.get(sg1).size());
+      Assert.assertTrue(schemaPartitionTable.containsKey(database1));
+      Assert.assertEquals(1, schemaPartitionTable.get(database1).size());
     }
   }
 
@@ -278,7 +278,7 @@ public class IoTDBPartitionGetterIT {
       // Prepare partitionSlotsMap
       Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> partitionSlotsMap =
           ConfigNodeTestUtils.constructPartitionSlotsMap(
-              sg + 10, 0, 10, 0, 10, testTimePartitionInterval);
+              database + 10, 0, 10, 0, 10, testTimePartitionInterval);
 
       // Test getDataPartitionTable, the result should be empty
       dataPartitionReq = new TDataPartitionReq(partitionSlotsMap);
@@ -301,7 +301,7 @@ public class IoTDBPartitionGetterIT {
       leastDataRegionGroupNum = Math.min(leastDataRegionGroupNum, testDataRegionGroupPerDatabase);
 
       for (int i = 0; i < databaseNum; i++) {
-        String database = sg + i;
+        String database = IoTDBPartitionGetterIT.database + i;
         for (int j = 0; j < testSeriesPartitionSlotNum; j += seriesPartitionBatchSize) {
           for (long k = 0; k < testTimePartitionSlotsNum; k += timePartitionBatchSize) {
             partitionSlotsMap =
@@ -346,13 +346,13 @@ public class IoTDBPartitionGetterIT {
 
   @Test
   public void testGetSlots() throws Exception {
-    final String sg0 = "root.sg0";
-    final String sg1 = "root.sg1";
+    final String database0 = "root.sg0";
+    final String database1 = "root.sg1";
 
-    final IDeviceID d00 = Factory.DEFAULT_FACTORY.create(sg0 + ".d0.s");
-    final IDeviceID d01 = Factory.DEFAULT_FACTORY.create(sg0 + ".d1.s");
-    final IDeviceID d10 = Factory.DEFAULT_FACTORY.create(sg1 + ".d0.s");
-    final IDeviceID d11 = Factory.DEFAULT_FACTORY.create(sg1 + ".d1.s");
+    final IDeviceID d00 = Factory.DEFAULT_FACTORY.create(database0 + ".d0.s");
+    final IDeviceID d01 = Factory.DEFAULT_FACTORY.create(database0 + ".d1.s");
+    final IDeviceID d10 = Factory.DEFAULT_FACTORY.create(database1 + ".d0.s");
+    final IDeviceID d11 = Factory.DEFAULT_FACTORY.create(database1 + ".d1.s");
 
     IDeviceID[] devices = new IDeviceID[] {d00, d01, d10, d11};
 
@@ -365,7 +365,7 @@ public class IoTDBPartitionGetterIT {
 
       // Get RegionIds of specified database and timestamp
       getRegionIdReq = new TGetRegionIdReq(TConsensusGroupType.DataRegion);
-      getRegionIdReq.setDatabase(sg0);
+      getRegionIdReq.setDatabase(database0);
       getRegionIdReq.setStartTimeSlot(new TTimePartitionSlot(0));
       getRegionIdReq.setEndTimeSlot(new TTimePartitionSlot(0));
       getRegionIdResp = client.getRegionId(getRegionIdReq);
@@ -396,7 +396,7 @@ public class IoTDBPartitionGetterIT {
 
       // Get all RegionIds within database
       for (int i = 0; i < databaseNum; i++) {
-        String curSg = sg + i;
+        String curSg = database + i;
         getRegionIdReq = new TGetRegionIdReq(TConsensusGroupType.DataRegion);
         getRegionIdReq.setDatabase(curSg);
         getRegionIdResp = client.getRegionId(getRegionIdReq);
@@ -445,7 +445,7 @@ public class IoTDBPartitionGetterIT {
       }
 
       // Get RegionId of SchemaPartition
-      getRegionIdReq.setDatabase(sg0);
+      getRegionIdReq.setDatabase(database0);
       getRegionIdReq.setType(TConsensusGroupType.SchemaRegion);
       getRegionIdResp = client.getRegionId(getRegionIdReq);
       Assert.assertEquals(
@@ -455,7 +455,7 @@ public class IoTDBPartitionGetterIT {
       TGetTimeSlotListReq getTimeSlotListReq;
       TGetTimeSlotListResp getTimeSlotListResp;
       getTimeSlotListReq = new TGetTimeSlotListReq();
-      getTimeSlotListReq.setDatabase(sg0);
+      getTimeSlotListReq.setDatabase(database0);
       getTimeSlotListResp = client.getTimeSlotList(getTimeSlotListReq);
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(), getTimeSlotListResp.status.getCode());
@@ -482,7 +482,7 @@ public class IoTDBPartitionGetterIT {
       TCountTimeSlotListReq countTimeSlotListReq;
       TCountTimeSlotListResp countTimeSlotListResp;
       countTimeSlotListReq = new TCountTimeSlotListReq();
-      countTimeSlotListReq.setDatabase(sg0);
+      countTimeSlotListReq.setDatabase(database0);
       countTimeSlotListResp = client.countTimeSlotList(countTimeSlotListReq);
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(), countTimeSlotListResp.status.getCode());
@@ -506,7 +506,7 @@ public class IoTDBPartitionGetterIT {
       TGetSeriesSlotListReq getSeriesSlotListReq;
       TGetSeriesSlotListResp getSeriesSlotListResp;
 
-      getSeriesSlotListReq = new TGetSeriesSlotListReq(sg0, TConsensusGroupType.DataRegion);
+      getSeriesSlotListReq = new TGetSeriesSlotListReq(database0, TConsensusGroupType.DataRegion);
       getSeriesSlotListResp = client.getSeriesSlotList(getSeriesSlotListReq);
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(), getSeriesSlotListResp.status.getCode());
@@ -523,13 +523,13 @@ public class IoTDBPartitionGetterIT {
 
   @Test
   public void testGetRegionGroupsByTime() throws Exception {
-    final String sg0 = "root.sg0";
+    final String database0 = "root.sg0";
 
     try (SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) EnvFactory.getEnv().getLeaderConfigNodeConnection()) {
 
       // Get all region groups covering the full time range
-      TGetRegionGroupsByTimeReq req = new TGetRegionGroupsByTimeReq(sg0, 0L, Long.MAX_VALUE);
+      TGetRegionGroupsByTimeReq req = new TGetRegionGroupsByTimeReq(database0, 0L, Long.MAX_VALUE);
       TGetRegionGroupsByTimeResp resp = client.getRegionGroupsByTime(req);
       Assert.assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), resp.getStatus().getCode());
       Assert.assertNotNull(resp.getRegionReplicaSets());
@@ -547,7 +547,7 @@ public class IoTDBPartitionGetterIT {
 
       // Query with a single time slot range should return a subset
       TGetRegionGroupsByTimeReq singleSlotReq =
-          new TGetRegionGroupsByTimeReq(sg0, 0L, testTimePartitionInterval - 1);
+          new TGetRegionGroupsByTimeReq(database0, 0L, testTimePartitionInterval - 1);
       TGetRegionGroupsByTimeResp singleSlotResp = client.getRegionGroupsByTime(singleSlotReq);
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(), singleSlotResp.getStatus().getCode());
@@ -558,7 +558,7 @@ public class IoTDBPartitionGetterIT {
       // Query with a disjoint time range should return empty result
       TGetRegionGroupsByTimeReq disjointReq =
           new TGetRegionGroupsByTimeReq(
-              sg0,
+              database0,
               testTimePartitionSlotsNum * testTimePartitionInterval * 2,
               testTimePartitionSlotsNum * testTimePartitionInterval * 3);
       TGetRegionGroupsByTimeResp disjointResp = client.getRegionGroupsByTime(disjointReq);
@@ -583,7 +583,7 @@ public class IoTDBPartitionGetterIT {
       for (long t = 0; t < testTimePartitionSlotsNum; t++) {
         TGetRegionGroupsByTimeReq perSlotReq =
             new TGetRegionGroupsByTimeReq(
-                sg0, t * testTimePartitionInterval, t * testTimePartitionInterval);
+                database0, t * testTimePartitionInterval, t * testTimePartitionInterval);
         TGetRegionGroupsByTimeResp perSlotResp = client.getRegionGroupsByTime(perSlotReq);
         Assert.assertEquals(
             TSStatusCode.SUCCESS_STATUS.getStatusCode(), perSlotResp.getStatus().getCode());

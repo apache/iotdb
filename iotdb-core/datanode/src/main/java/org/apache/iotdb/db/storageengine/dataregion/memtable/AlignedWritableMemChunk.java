@@ -82,12 +82,23 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
 
   private EncryptParameter encryptParameter;
 
+  /** Capacity reserved by a column container on its first materialization. */
+  private int preallocatedBlockNum;
+
+  /** Region of this memchunk, used to recompute the pre-allocation hint on every handover. */
+  private final String dataRegionId;
+
   public AlignedWritableMemChunk(List<IMeasurementSchema> schemaList) {
-    this(schemaList, EncryptUtils.getEncryptParameter());
+    this(schemaList, EncryptUtils.getEncryptParameter(), null);
   }
 
   public AlignedWritableMemChunk(
       List<IMeasurementSchema> schemaList, EncryptParameter encryptParameter) {
+    this(schemaList, encryptParameter, null);
+  }
+
+  public AlignedWritableMemChunk(
+      List<IMeasurementSchema> schemaList, EncryptParameter encryptParameter, String dataRegionId) {
     this.measurementIndexMap = new LinkedHashMap<>();
     this.dataTypes = new ArrayList<>();
     this.schemaList = schemaList;
@@ -95,7 +106,9 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
       measurementIndexMap.put(schemaList.get(i).getMeasurementName(), i);
       dataTypes.add(schemaList.get(i).getType());
     }
-    this.list = AlignedTVList.newAlignedList(dataTypes);
+    this.dataRegionId = dataRegionId;
+    this.preallocatedBlockNum = TVList.getDefaultArrayNum(dataRegionId);
+    this.list = AlignedTVList.newAlignedList(dataTypes, true, preallocatedBlockNum);
     this.sortedList = new ArrayList<>();
     this.encryptParameter = encryptParameter;
   }
@@ -106,6 +119,7 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
 
   private AlignedWritableMemChunk(
       List<IMeasurementSchema> schemaList, AlignedTVList list, EncryptParameter encryptParameter) {
+    this.dataRegionId = null;
     this.measurementIndexMap = new LinkedHashMap<>();
     this.schemaList = schemaList;
     for (int i = 0; i < schemaList.size(); i++) {
@@ -217,16 +231,44 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     }
     sortedList.add(list);
     this.sortedRowCount += list.rowCount();
-    this.list = AlignedTVList.newAlignedList(new ArrayList<>(dataTypes));
+    // Re-resolve the hint for the new list, so a hot reload and the cold-start guard apply here.
+    this.preallocatedBlockNum = TVList.getDefaultArrayNum(dataRegionId);
+    this.list =
+        AlignedTVList.newAlignedList(new ArrayList<>(dataTypes), true, preallocatedBlockNum);
     this.dataTypes = list.getTsDataTypes();
   }
 
   @Override
   public void writeAlignedPoints(
       long insertTime, Object[] objectValue, List<IMeasurementSchema> schemaList) {
-    Object[] reorderedValue =
-        checkAndReorderColumnValuesInInsertPlan(schemaList, objectValue, null).left;
-    putAlignedRow(insertTime, reorderedValue);
+    int columnCount = ensureColumnsAndCount(schemaList);
+    if (columnCount == list.getTsDataTypes().size() && schemaList.size() == columnCount) {
+      // Full coverage: pass the values through with only the destination mapping.
+      if (isIdentityColumnMapping(schemaList, columnCount)) {
+        list.putAlignedValue(insertTime, objectValue);
+      } else {
+        int[] destColumns = new int[columnCount];
+        for (int i = 0; i < columnCount; i++) {
+          destColumns[i] = measurementIndexMap.get(schemaList.get(i).getMeasurementName());
+        }
+        list.putAlignedValue(insertTime, objectValue, destColumns);
+      }
+    } else {
+      // Missing columns: compact the written values.
+      int[] destColumns = new int[columnCount];
+      Object[] sparseValues = new Object[columnCount];
+      int position = 0;
+      for (int i = 0; i < schemaList.size(); i++) {
+        IMeasurementSchema measurementSchema = schemaList.get(i);
+        if (measurementSchema == null) {
+          continue;
+        }
+        destColumns[position] = measurementIndexMap.get(measurementSchema.getMeasurementName());
+        sparseValues[position] = objectValue[i];
+        position++;
+      }
+      list.putAlignedValue(insertTime, sparseValues, destColumns);
+    }
     if (TVLIST_SORT_THRESHOLD > 0 && list.rowCount() >= TVLIST_SORT_THRESHOLD) {
       handoverAlignedTvList();
     }
@@ -241,49 +283,63 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
       int start,
       int end,
       TSStatus[] results) {
-    Pair<Object[], BitMap[]> pair =
-        checkAndReorderColumnValuesInInsertPlan(schemaList, valueList, bitMaps);
-    Object[] reorderedColumnValues = pair.left;
-    BitMap[] reorderedBitMaps = pair.right;
-    putAlignedTablet(times, reorderedColumnValues, reorderedBitMaps, start, end, results);
+    int columnCount = ensureColumnsAndCount(schemaList);
+    int[] destColumns = new int[columnCount];
+    Object[] sparseValues = new Object[columnCount];
+    BitMap[] sparseBitMaps = bitMaps == null ? null : new BitMap[columnCount];
+    int position = 0;
+    for (int i = 0; i < schemaList.size(); i++) {
+      IMeasurementSchema measurementSchema = schemaList.get(i);
+      if (measurementSchema == null) {
+        continue;
+      }
+      destColumns[position] = measurementIndexMap.get(measurementSchema.getMeasurementName());
+      sparseValues[position] = valueList[i];
+      if (sparseBitMaps != null) {
+        sparseBitMaps[position] = bitMaps[i];
+      }
+      position++;
+    }
+    list.putAlignedValues(times, sparseValues, sparseBitMaps, destColumns, start, end, results);
     if (TVLIST_SORT_THRESHOLD > 0 && list.rowCount() >= TVLIST_SORT_THRESHOLD) {
       handoverAlignedTvList();
     }
   }
 
-  /**
-   * Register missing measurements in insertion order, then reorder values and bitmaps into the
-   * memchunk's column order.
-   *
-   * @param schemaListInInsertPlan Contains all existed schema in InsertPlan. If some timeseries
-   *     have been deleted, there will be null in its slot.
-   * @return values and bitmaps aligned with this memchunk's schema list
-   */
-  private Pair<Object[], BitMap[]> checkAndReorderColumnValuesInInsertPlan(
-      List<IMeasurementSchema> schemaListInInsertPlan, Object[] columnValues, BitMap[] bitMaps) {
-    Object[] reorderedColumnValues = new Object[schemaList.size()];
-    BitMap[] reorderedBitMaps = bitMaps == null ? null : new BitMap[schemaList.size()];
+  /** Registers missing measurements and returns the plan column count. */
+  private int ensureColumnsAndCount(List<IMeasurementSchema> schemaListInInsertPlan) {
     for (int i = 0; i < schemaListInInsertPlan.size(); i++) {
       IMeasurementSchema measurementSchema = schemaListInInsertPlan.get(i);
-      if (measurementSchema != null) {
-        Integer index = measurementIndexMap.get(measurementSchema.getMeasurementName());
-        if (index == null) {
-          // Keep writes without new measurements on a single-pass path. Only the first missing
-          // measurement triggers a batch extension and one resize of the reordered arrays.
-          extendColumnsInInsertPlan(schemaListInInsertPlan, i);
-          reorderedColumnValues = Arrays.copyOf(reorderedColumnValues, schemaList.size());
-          if (reorderedBitMaps != null) {
-            reorderedBitMaps = Arrays.copyOf(reorderedBitMaps, schemaList.size());
-          }
-          index = measurementIndexMap.get(measurementSchema.getMeasurementName());
-        }
-        reorderedColumnValues[index] = columnValues[i];
-        if (bitMaps != null) {
-          reorderedBitMaps[index] = bitMaps[i];
-        }
+      if (measurementSchema != null
+          && !measurementIndexMap.containsKey(measurementSchema.getMeasurementName())) {
+        // Only the first missing measurement triggers a batch extension.
+        extendColumnsInInsertPlan(schemaListInInsertPlan, i);
+        break;
       }
     }
-    return new Pair<>(reorderedColumnValues, reorderedBitMaps);
+    int columnCount = 0;
+    for (int i = 0; i < schemaListInInsertPlan.size(); i++) {
+      if (schemaListInInsertPlan.get(i) != null) {
+        columnCount++;
+      }
+    }
+    return columnCount;
+  }
+
+  /** Whether the plan maps to device columns in the same order. */
+  private boolean isIdentityColumnMapping(
+      List<IMeasurementSchema> schemaListInInsertPlan, int columnCount) {
+    if (schemaListInInsertPlan.size() != columnCount) {
+      return false;
+    }
+    for (int i = 0; i < schemaListInInsertPlan.size(); i++) {
+      IMeasurementSchema measurementSchema = schemaListInInsertPlan.get(i);
+      if (measurementSchema == null
+          || measurementIndexMap.get(measurementSchema.getMeasurementName()) != i) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private void extendColumnsInInsertPlan(
@@ -299,6 +355,7 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
       }
     }
     list.extendColumns(newDataTypes);
+    this.dataTypes = list.getTsDataTypes();
   }
 
   public long[] getAnySatisfiedTimestamp(
@@ -463,6 +520,7 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
   @Override
   public void setWorkingTVList(TVList list) {
     this.list = (AlignedTVList) list;
+    this.dataTypes = ((AlignedTVList) list).getTsDataTypes();
   }
 
   @Override
@@ -589,6 +647,8 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     if (activeSchemaList.isEmpty() && ignoreAllNullRows) {
       return;
     }
+    // Flush reads raw containers, so materialize the open-block null tails.
+    ((AlignedTVList) workingListForFlush).materializeOpenBlockForRead();
 
     BitMap allValueColDeletedMap;
     AlignedTVList alignedWorkingListForFlush = (AlignedTVList) workingListForFlush;
@@ -609,6 +669,11 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     for (int sortedRowIndex = 0;
         sortedRowIndex < alignedWorkingListForFlush.rowCount();
         sortedRowIndex++) {
+      int valueIndex = alignedWorkingListForFlush.getValueIndex(sortedRowIndex);
+      if ((allValueColDeletedMap != null && allValueColDeletedMap.isMarked(valueIndex))
+          || alignedWorkingListForFlush.isTimeDeleted(valueIndex, false)) {
+        continue;
+      }
       long time = alignedWorkingListForFlush.getTime(sortedRowIndex);
       if (pointNumInPage == 0) {
         pageRange.add(sortedRowIndex);
@@ -723,6 +788,7 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
         valueChunkWriters[columnIndex] = alignedChunkWriter.getValueChunkWriterByIndex(columnIndex);
       }
       int pageCount = pageRange.size() / 2;
+      int chunkPointCount = 0;
       for (int pageNum = 0; pageNum < pageCount; pageNum++) {
         int pageStart = pageRange.get(pageNum * 2);
         int pageEnd = pageRange.get(pageNum * 2 + 1);
@@ -791,14 +857,19 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
           hasPendingGroup = false;
         }
 
-        alignedChunkWriter.write(times, pointsInPage, 0);
+        if (pointsInPage > 0) {
+          alignedChunkWriter.write(times, pointsInPage, 0);
+          chunkPointCount += pointsInPage;
+        }
       }
-      alignedChunkWriter.sealCurrentPage();
-      alignedChunkWriter.clearPageWriter();
-      try {
-        ioTaskQueue.put(alignedChunkWriter);
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
+      if (chunkPointCount > 0) {
+        alignedChunkWriter.sealCurrentPage();
+        alignedChunkWriter.clearPageWriter();
+        try {
+          ioTaskQueue.put(alignedChunkWriter);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
       }
     }
   }
@@ -973,9 +1044,11 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     long originalMaxNumberOfPointsInChunk = encodeInfo.maxNumberOfPointsInChunk;
     try {
       encodeInfo.maxNumberOfPointsInChunk =
-          Math.min(
-              originalMaxNumberOfPointsInChunk,
-              (encodeInfo.targetChunkSize / getAvgPointSizeOfLargestColumn()));
+          Math.max(
+              1L,
+              Math.min(
+                  originalMaxNumberOfPointsInChunk,
+                  (encodeInfo.targetChunkSize / getAvgPointSizeOfLargestColumn())));
       encodeWithComputedChunkCap(ioTaskQueue, encodeInfo, times, ignoreAllNullRows);
     } finally {
       encodeInfo.maxNumberOfPointsInChunk = originalMaxNumberOfPointsInChunk;
@@ -1000,7 +1073,6 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     if (activeSchemaList.isEmpty() && ignoreAllNullRows) {
       return;
     }
-
     AlignedChunkWriterImpl alignedChunkWriter =
         new AlignedChunkWriterImpl(activeSchemaList, encryptParameter);
 
@@ -1160,6 +1232,9 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     AlignedTVList list = AlignedTVList.deserialize(stream);
     AlignedWritableMemChunk chunk = new AlignedWritableMemChunk(schemaList, list);
     chunk.sortedList = sortedList;
+    for (AlignedTVList sortedTvList : sortedList) {
+      chunk.sortedRowCount += sortedTvList.rowCount();
+    }
     return chunk;
   }
 

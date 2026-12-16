@@ -827,13 +827,28 @@ public class IoTDBPipeSyntaxIT extends AbstractPipeTreeModelSharedClusterIT {
 
   // The compact CREATE PIPE form must accept a sink without an explicit WITH SINK clause.
   @Test
-  public void testValidPipeWithoutWithSink() {
+  public void testValidPipeWithoutWithSink() throws SQLException {
     try (final Connection connection = senderEnv.getConnection();
         final Statement statement = connection.createStatement()) {
-      statement.execute("create pipe p1('sink'='do-nothing-sink')");
-    } catch (SQLException e) {
-      e.printStackTrace();
-      fail(e.getMessage());
+      statement.execute("CREATE PIPE `show-create-pipe` ('sink'='do-nothing-sink')");
+      final String showSql = "SHOW CREATE PIPE `show-create-pipe`";
+      final String createSql;
+      try (final ResultSet resultSet = statement.executeQuery(showSql)) {
+        Assert.assertTrue(resultSet.next());
+        Assert.assertEquals("show-create-pipe", resultSet.getString("Pipe"));
+        createSql = resultSet.getString("Create Pipe");
+        Assert.assertEquals(
+            "CREATE PIPE `show-create-pipe` WITH SINK ('sink'='do-nothing-sink')", createSql);
+        Assert.assertFalse(resultSet.next());
+      }
+
+      statement.execute("DROP PIPE `show-create-pipe`");
+      final SQLException missing =
+          Assert.assertThrows(SQLException.class, () -> statement.executeQuery(showSql));
+      Assert.assertTrue(
+          missing.getMessage(),
+          missing.getMessage().startsWith(TSStatusCode.PIPE_NOT_EXIST_ERROR.getStatusCode() + ":"));
+      statement.execute(createSql);
     }
   }
 

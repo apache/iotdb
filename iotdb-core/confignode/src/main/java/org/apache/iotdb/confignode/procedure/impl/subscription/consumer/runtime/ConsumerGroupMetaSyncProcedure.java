@@ -133,7 +133,13 @@ public class ConsumerGroupMetaSyncProcedure extends AbstractOperateSubscriptionP
     LOGGER.info(ProcedureMessages.CONSUMERGROUPMETASYNCPROCEDURE_EXECUTEFROMOPERATEONDATANODES);
 
     Map<Integer, TPushConsumerGroupMetaResp> respMap =
-        pushConsumerGroupMetaToDataNodesBestEffort(env);
+        filterOfflineDataNodeTransportFailures(
+            env,
+            pushConsumerGroupMetaToDataNodesBestEffort(env),
+            TSStatusCode.CONSUMER_PUSH_META_ERROR.getStatusCode(),
+            TPushConsumerGroupMetaResp::getStatus,
+            response ->
+                response.isSetExceptionMessages() && !response.getExceptionMessages().isEmpty());
     if (pushConsumerGroupMetaHasException(respMap)) {
       throw new SubscriptionException(
           String.format(

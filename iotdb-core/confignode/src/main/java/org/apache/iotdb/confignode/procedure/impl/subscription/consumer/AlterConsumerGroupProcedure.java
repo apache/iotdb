@@ -127,7 +127,7 @@ public class AlterConsumerGroupProcedure extends AbstractOperateSubscriptionProc
   @Override
   public void executeFromOperateOnDataNodes(ConfigNodeProcedureEnv env)
       throws SubscriptionException, IOException {
-    executeFromOperateOnDataNodes(env, false);
+    executeFromOperateOnDataNodes(env, true);
   }
 
   public void executeFromOperateOnDataNodesForUnsubscribe(ConfigNodeProcedureEnv env)
@@ -136,7 +136,7 @@ public class AlterConsumerGroupProcedure extends AbstractOperateSubscriptionProc
   }
 
   protected void executeFromOperateOnDataNodes(
-      ConfigNodeProcedureEnv env, boolean ignoreOfflineDataNodeTransportFailures)
+      final ConfigNodeProcedureEnv env, final boolean ignoreOfflineDataNodeTransportFailures)
       throws SubscriptionException, IOException {
     LOGGER.info(
         ProcedureMessages.ALTERCONSUMERGROUPPROCEDURE_EXECUTEFROMOPERATEONDATANODES,
@@ -148,20 +148,18 @@ public class AlterConsumerGroupProcedure extends AbstractOperateSubscriptionProc
         .getSubscriptionManager()
         .getSubscriptionReadyDataNodeTracker()
         .recordSinglePush(existingConsumerGroupMeta, updatedConsumerGroupMeta, responseMap);
+    final Map<Integer, TPushConsumerGroupMetaResp> responseMapToCheck =
+        ignoreOfflineDataNodeTransportFailures
+            ? filterOfflineDataNodeTransportFailures(
+                env,
+                responseMap,
+                TSStatusCode.CONSUMER_PUSH_META_ERROR.getStatusCode(),
+                TPushConsumerGroupMetaResp::getStatus,
+                response ->
+                    response.isSetExceptionMessages() && !response.getExceptionMessages().isEmpty())
+            : responseMap;
     final List<TSStatus> statuses =
-        responseMap.entrySet().stream()
-            .filter(
-                entry ->
-                    !ignoreOfflineDataNodeTransportFailures
-                        || !isOfflineDataNodeTransportFailure(
-                            env,
-                            entry.getKey(),
-                            entry.getValue().getStatus(),
-                            TSStatusCode.CONSUMER_PUSH_META_ERROR.getStatusCode(),
-                            entry.getValue().isSetExceptionMessages()
-                                && !entry.getValue().getExceptionMessages().isEmpty()))
-            .map(entry -> entry.getValue().getStatus())
-            .toList();
+        responseMapToCheck.values().stream().map(TPushConsumerGroupMetaResp::getStatus).toList();
     if (RpcUtils.squashResponseStatusList(statuses).getCode()
         != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       // throw exception instead of logging warn, do not rely on metadata synchronization
@@ -211,7 +209,7 @@ public class AlterConsumerGroupProcedure extends AbstractOperateSubscriptionProc
   @Override
   public void rollbackFromOperateOnDataNodes(ConfigNodeProcedureEnv env)
       throws SubscriptionException, IOException {
-    rollbackFromOperateOnDataNodes(env, false);
+    rollbackFromOperateOnDataNodes(env, true);
   }
 
   public void rollbackFromOperateOnDataNodesForUnsubscribe(ConfigNodeProcedureEnv env)
@@ -220,7 +218,7 @@ public class AlterConsumerGroupProcedure extends AbstractOperateSubscriptionProc
   }
 
   protected void rollbackFromOperateOnDataNodes(
-      ConfigNodeProcedureEnv env, boolean ignoreOfflineDataNodeTransportFailures)
+      final ConfigNodeProcedureEnv env, final boolean ignoreOfflineDataNodeTransportFailures)
       throws SubscriptionException, IOException {
     LOGGER.info(ProcedureMessages.ALTERCONSUMERGROUPPROCEDURE_ROLLBACKFROMOPERATEONDATANODES);
 
@@ -230,20 +228,18 @@ public class AlterConsumerGroupProcedure extends AbstractOperateSubscriptionProc
         .getSubscriptionManager()
         .getSubscriptionReadyDataNodeTracker()
         .recordSinglePush(updatedConsumerGroupMeta, existingConsumerGroupMeta, responseMap);
+    final Map<Integer, TPushConsumerGroupMetaResp> responseMapToCheck =
+        ignoreOfflineDataNodeTransportFailures
+            ? filterOfflineDataNodeTransportFailures(
+                env,
+                responseMap,
+                TSStatusCode.CONSUMER_PUSH_META_ERROR.getStatusCode(),
+                TPushConsumerGroupMetaResp::getStatus,
+                response ->
+                    response.isSetExceptionMessages() && !response.getExceptionMessages().isEmpty())
+            : responseMap;
     final List<TSStatus> statuses =
-        responseMap.entrySet().stream()
-            .filter(
-                entry ->
-                    !ignoreOfflineDataNodeTransportFailures
-                        || !isOfflineDataNodeTransportFailure(
-                            env,
-                            entry.getKey(),
-                            entry.getValue().getStatus(),
-                            TSStatusCode.CONSUMER_PUSH_META_ERROR.getStatusCode(),
-                            entry.getValue().isSetExceptionMessages()
-                                && !entry.getValue().getExceptionMessages().isEmpty()))
-            .map(entry -> entry.getValue().getStatus())
-            .toList();
+        responseMapToCheck.values().stream().map(TPushConsumerGroupMetaResp::getStatus).toList();
     if (RpcUtils.squashResponseStatusList(statuses).getCode()
         != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       // throw exception instead of logging warn, do not rely on metadata synchronization

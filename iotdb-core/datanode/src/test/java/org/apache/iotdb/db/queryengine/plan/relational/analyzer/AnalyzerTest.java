@@ -47,6 +47,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.Project
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QualifiedName;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.StringLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
@@ -180,6 +181,40 @@ public class AnalyzerTest {
   @BeforeClass
   public static void setUp() {
     IoTDBDescriptor.getInstance().getConfig().setDataNodeId(1);
+  }
+
+  @Test
+  public void testInvalidTupleIn() {
+    String query = "SELECT s1 FROM table1 WHERE (tag1, tag2) IN ";
+    TestUtils.assertAnalyzeSemanticException(
+        query + "(('a','b'),('a','b','c'))", "Values rows have mismatched sizes: 2 vs 3");
+    String invalidOperands =
+        "Tuple IN requires column references on the left and rows of string literals or NULL on the right";
+    TestUtils.assertAnalyzeSemanticException(query + "(('a','b'),('a',tag2))", invalidOperands);
+    TestUtils.assertAnalyzeSemanticException(query + "(('a','b'),'c')", invalidOperands);
+    TestUtils.assertAnalyzeSemanticException(
+        "SELECT s1 FROM table1 WHERE (lower(tag1),tag2) IN (('a','b'))", invalidOperands);
+    String unsupportedRow =
+        "Subquery must return only one column for now. Row Type is not supported for now.";
+    TestUtils.assertAnalyzeSemanticException(
+        query + "(SELECT tag1, tag2 FROM table1)", unsupportedRow);
+    TestUtils.assertAnalyzeSemanticException(
+        "SELECT (tag1, tag2) IN (('a','b')) FROM table1", unsupportedRow);
+  }
+
+  @Test
+  public void testColumnsExpansionPreservesTupleIn() {
+    String tuple = "(t.tag1, t.tag2) IN (('a','b'), ('c',NULL))";
+    String query = "SELECT s1 FROM table1 t WHERE COLUMNS('^s[12]$') > 1 AND " + tuple;
+    Analysis result =
+        analyzeSQL(query, metadata, new MPPQueryContext(query, queryId, sessionInfo, null, null));
+    Query statement = (Query) result.getStatement();
+    SqlParser parser = new SqlParser();
+    assertEquals(
+        LogicalExpression.and(
+            parser.createExpression("s1 > 1 AND " + tuple, ZoneId.systemDefault()),
+            parser.createExpression("s2 > 1 AND " + tuple, ZoneId.systemDefault())),
+        result.getWhere(statement.getQueryBody()));
   }
 
   @Test

@@ -117,6 +117,11 @@ public class StringLiteral extends Literal {
   }
 
   @Override
+  public String getLiteralTypeName() {
+    return "STRING";
+  }
+
+  @Override
   public long ramBytesUsed() {
     return INSTANCE_SIZE
         + AstMemoryEstimationHelper.getEstimatedSizeOfNodeLocation(getLocationInternal())

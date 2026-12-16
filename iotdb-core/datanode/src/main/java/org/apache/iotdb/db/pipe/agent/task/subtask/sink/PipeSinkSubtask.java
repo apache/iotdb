@@ -57,20 +57,28 @@ import java.util.Objects;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 
 public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeSinkSubtask.class);
+  public static final String SINK_METRIC_NAME = "sink";
+  public static final String METRIC_TAG_NO_PIPE = "none";
+  public static final String METRIC_TAG_SHARED_REGION = "shared";
+  private static final AtomicLong NEXT_DISPLAY_ID = new AtomicLong();
 
   // For input
   protected final UnboundedBlockingPendingQueue<Event> inputPendingQueue;
 
-  // Record these variables to provide corresponding value to tag key of monitoring metrics
+  // Keep configuration identity separate from the fixed name used by monitoring metrics.
   private final String pipeName;
   private final String attributeSortedString;
   private final String attributeDisplayString;
+  private final String metricName;
+  private final Integer metricRegionId;
+  private final long displayId;
   private final int sinkIndex;
   private final boolean isExternalSink;
 
@@ -94,7 +102,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
         taskID,
         creationTime,
         attributeSortedString,
-        attributeSortedString,
+        SINK_METRIC_NAME,
         sinkIndex,
         inputPendingQueue,
         outputPipeConnector,
@@ -114,7 +122,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
         taskID,
         creationTime,
         attributeSortedString,
-        attributeSortedString,
+        SINK_METRIC_NAME,
         sinkIndex,
         inputPendingQueue,
         outputPipeConnector,
@@ -172,10 +180,63 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
       final UnboundedBlockingPendingQueue<Event> inputPendingQueue,
       final PipeConnector outputPipeConnector,
       final boolean isExternalSink) {
+    this(
+        pipeName,
+        taskID,
+        creationTime,
+        attributeSortedString,
+        attributeDisplayString,
+        SINK_METRIC_NAME,
+        sinkIndex,
+        inputPendingQueue,
+        outputPipeConnector,
+        isExternalSink);
+  }
+
+  protected PipeSinkSubtask(
+      final String pipeName,
+      final String taskID,
+      final long creationTime,
+      final String attributeSortedString,
+      final String attributeDisplayString,
+      final String metricName,
+      final int sinkIndex,
+      final UnboundedBlockingPendingQueue<Event> inputPendingQueue,
+      final PipeConnector outputPipeConnector,
+      final boolean isExternalSink) {
+    this(
+        pipeName,
+        taskID,
+        creationTime,
+        attributeSortedString,
+        attributeDisplayString,
+        metricName,
+        null,
+        sinkIndex,
+        inputPendingQueue,
+        outputPipeConnector,
+        isExternalSink);
+  }
+
+  protected PipeSinkSubtask(
+      final String pipeName,
+      final String taskID,
+      final long creationTime,
+      final String attributeSortedString,
+      final String attributeDisplayString,
+      final String metricName,
+      final Integer metricRegionId,
+      final int sinkIndex,
+      final UnboundedBlockingPendingQueue<Event> inputPendingQueue,
+      final PipeConnector outputPipeConnector,
+      final boolean isExternalSink) {
     super(taskID, creationTime, outputPipeConnector);
     this.pipeName = pipeName;
     this.attributeSortedString = attributeSortedString;
     this.attributeDisplayString = attributeDisplayString;
+    this.metricName = metricName;
+    this.metricRegionId = metricRegionId;
+    this.displayId = NEXT_DISPLAY_ID.getAndIncrement();
     this.sinkIndex = sinkIndex;
     this.isExternalSink = isExternalSink;
     this.inputPendingQueue = inputPendingQueue;
@@ -591,6 +652,18 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
     return attributeSortedString;
   }
 
+  public String getAttributeDisplayString() {
+    return attributeDisplayString;
+  }
+
+  public String getMetricName() {
+    return metricName;
+  }
+
+  public Integer getMetricRegionId() {
+    return metricRegionId;
+  }
+
   public int getSinkIndex() {
     return sinkIndex;
   }
@@ -714,7 +787,9 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
 
   @Override
   public String getDisplayTaskID() {
-    return generateDisplayTaskID(attributeDisplayString, creationTime, sinkIndex);
+    final String displayName = pipeName == null ? metricName : pipeName;
+    final String region = metricRegionId == null ? "" : "_region_" + metricRegionId;
+    return generateDisplayTaskID(displayName + region + "_" + displayId, creationTime, sinkIndex);
   }
 
   static String generateDisplayTaskID(

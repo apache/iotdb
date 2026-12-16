@@ -19,19 +19,13 @@
 
 package org.apache.iotdb.relational.it.query.old.query;
 
+import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.it.env.EnvFactory;
-import org.apache.iotdb.it.framework.IoTDBTestRunner;
-import org.apache.iotdb.itbase.category.TableClusterIT;
-import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.itbase.env.BaseEnv;
 import org.apache.iotdb.rpc.TSStatusCode;
 
-import org.junit.AfterClass;
 import org.junit.Assert;
-import org.junit.BeforeClass;
 import org.junit.Test;
-import org.junit.experimental.categories.Category;
-import org.junit.runner.RunWith;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -50,10 +44,12 @@ import static org.apache.iotdb.db.it.utils.TestUtils.tableAssertTestFail;
 import static org.apache.iotdb.db.it.utils.TestUtils.tableResultSetEqualTest;
 import static org.junit.Assert.fail;
 
-@RunWith(IoTDBTestRunner.class)
-@Category({TableLocalStandaloneIT.class, TableClusterIT.class})
-public class IoTDBInTableIT {
-  private static final String DATABASE_NAME = "test";
+public abstract class IoTDBInTableIT extends IoTDBOldQueryITBase {
+  public static void prepareInTableFixture() {
+    prepareTableData(sqls);
+  }
+
+  private static final String DATABASE_NAME = "test_in_table";
   private static String[] sqls =
       new String[] {
         "CREATE DATABASE " + DATABASE_NAME,
@@ -72,19 +68,10 @@ public class IoTDBInTableIT {
         "insert into sg(time,device1,device2,qrcode,date_v,blob_v,timestamp_v) values(1509465900000,'d2','s1','qrcode004', '2024-08-11', X'abca',1509465900000)",
         "insert into sg(time,device1,device2,qrcode,date_v,blob_v,timestamp_v) values(1509465960000,'d2','s1','qrcode005', '2024-08-12', X'abcb',1509465960000)",
         "CREATE TABLE table1(device STRING TAG, s1 INT32 FIELD, s2 INT64 FIELD, s3 FLOAT FIELD, s4 DOUBLE FIELD, s5 BOOLEAN FIELD)",
+        "insert into table1(time, device, s1, s2, s3, s4, s5) values(1, 'd1', 10, 100, 10.5, 10.5, true)",
+        "insert into table1(time, device, s1, s2, s3, s4, s5) values(2, 'd2', 20, 200, 20.5, 20.5, false)",
+        "insert into table1(time, device, s1, s2, s3, s4, s5) values(3, 'd3', 30, 300, 30.5, 30.5, true)",
       };
-
-  @BeforeClass
-  public static void setUp() throws Exception {
-    EnvFactory.getEnv().initClusterEnvironment();
-
-    prepareTableData(sqls);
-  }
-
-  @AfterClass
-  public static void tearDown() throws Exception {
-    EnvFactory.getEnv().cleanClusterEnvironment();
-  }
 
   @Test
   public void testCastException() {
@@ -112,6 +99,54 @@ public class IoTDBInTableIT {
         "select * from table1 where s5 in ('test')",
         TSStatusCode.SEMANTIC_ERROR.getStatusCode()
             + ": IN value and list items must be the same type or coercible to a common type.",
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testInExpressionTypeMismatch() {
+    // In expression context (not pushed down into the table scan filter) the IN transformer
+    // casts every list item to the column type. Items of a different literal kind cannot be
+    // converted there and must be reported as a semantic error instead of a raw
+    // ClassCastException. Shapes follow the originally reported failures:
+    //   CASE WHEN temperature = 18 OR temperature = 27 THEN ... (normalized to IN (18, 27))
+    //   COUNT(DISTINCT CASE WHEN temperature = 18 OR temperature = 27 THEN ...)
+    //   SUM(CASE WHEN temperature = 21 OR temperature = 30 THEN ...)
+    String intToFloat =
+        TSStatusCode.SEMANTIC_ERROR.getStatusCode()
+            + ": "
+            + String.format(
+                CalcMessages.IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE, "INT32", "FLOAT");
+    String intToDouble =
+        TSStatusCode.SEMANTIC_ERROR.getStatusCode()
+            + ": "
+            + String.format(
+                CalcMessages.IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE, "INT32", "DOUBLE");
+    String doubleToInt64 =
+        TSStatusCode.SEMANTIC_ERROR.getStatusCode()
+            + ": "
+            + String.format(
+                CalcMessages.IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE, "DOUBLE", "INT64");
+    tableAssertTestFail(
+        "select case when s3 = 18 or s3 = 27 then 1 else 0 end from table1",
+        intToFloat,
+        DATABASE_NAME);
+    tableAssertTestFail(
+        "select case when s3 in (18, 27) then 1 else 0 end from table1", intToFloat, DATABASE_NAME);
+    tableAssertTestFail(
+        "select count(device), sum(case when s4 = 21 or s4 = 30 then 1 else 0 end) from table1 group by device",
+        intToDouble,
+        DATABASE_NAME);
+    tableAssertTestFail("select s3 in (18, 27) from table1", intToFloat, DATABASE_NAME);
+    tableAssertTestFail("select s3 in (18, 27.5) from table1", intToFloat, DATABASE_NAME);
+    tableAssertTestFail(
+        "select case when s2 in (1.5, 2.5) then 1 else 0 end from table1",
+        doubleToInt64,
+        DATABASE_NAME);
+    // Pushed down as a table scan filter, the items are converted by column type. Unchanged.
+    tableResultSetEqualTest(
+        "select count(*) from table1 where s3 in (18, 27)",
+        new String[] {"_col0"},
+        new String[] {"0,"},
         DATABASE_NAME);
   }
 
