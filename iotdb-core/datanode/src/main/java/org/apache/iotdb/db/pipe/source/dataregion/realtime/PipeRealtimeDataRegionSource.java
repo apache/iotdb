@@ -615,15 +615,18 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
   }
 
   private void maySkipProgressIndexForRealtimeEvent(final PipeRealtimeEvent event) {
+    // A realtime event without a progress index cannot be compared against pending TsFiles.
+    final ProgressIndex progressIndex = getProgressIndex4RealtimeEvent(event);
+    if (progressIndex == null) {
+      return;
+    }
+
     // Deletes without a TsFile epoch and standalone reports must be checked against every pending
     // TsFile.
     final TsFileEpoch epoch = event.getTsFileEpoch();
     if (PipeTsFileEpochProgressIndexKeeper.getInstance()
         .isProgressIndexAfterOrEquals(
-            dataRegionId,
-            pipeName,
-            epoch == null ? null : epoch.getFilePath(),
-            getProgressIndex4RealtimeEvent(event))) {
+            dataRegionId, pipeName, epoch == null ? null : epoch.getFilePath(), progressIndex)) {
       if (event.getEvent() instanceof PipeTsFileInsertionEvent) {
         final PipeTsFileInsertionEvent file = (PipeTsFileInsertionEvent) event.getEvent();
         file.skipReportOnCommitAndGeneratedEvents();

@@ -1266,6 +1266,48 @@ public class PipeRealtimeExtractTest {
   }
 
   @Test
+  public void testDeleteWithoutProgressIndexWithPendingTsFile() throws Exception {
+    final PipeTsFileEpochProgressIndexKeeper keeper =
+        PipeTsFileEpochProgressIndexKeeper.getInstance();
+    final PipeTaskMeta meta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1);
+    try (final PipeRealtimeDataRegionTsFileSource source =
+        new PipeRealtimeDataRegionTsFileSource()) {
+      final PipeParameters parameters =
+          new PipeParameters(
+              Map.of(
+                  PipeSourceConstant.SOURCE_PATH_KEY, "root.sg.d.s1",
+                  PipeSourceConstant.SOURCE_INCLUSION_KEY, "data.insert,data.delete"));
+      source.validate(new PipeParameterValidator(parameters));
+      source.customize(
+          parameters,
+          new PipeTaskRuntimeConfiguration(
+              new PipeTaskSourceRuntimeEnvironment(
+                  TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1Id, meta)));
+      registerPendingFile(source);
+
+      final DeleteDataNode node =
+          new DeleteDataNode(
+              new PlanNodeId("delete"),
+              Collections.singletonList(new MeasurementPath("root.sg.d.s1")),
+              Long.MIN_VALUE,
+              Long.MAX_VALUE);
+      final PipeRealtimeEvent event =
+          bindToTestPipe(PipeRealtimeEventFactory.createRealtimeEvent(node), source, meta);
+      Assert.assertNull(event.getProgressIndex());
+      Assert.assertTrue(event.increaseReferenceCount(TEST_REFERENCE_HOLDER));
+      source.extract(event);
+
+      final PipeSchemaRegionWritePlanEvent delete =
+          (PipeSchemaRegionWritePlanEvent) source.supply();
+      Assert.assertSame(event.getEvent(), delete);
+      Assert.assertNull(delete.getProgressIndex());
+      releaseSuppliedEvent(delete);
+    } finally {
+      keeper.clearProgressIndex(dataRegion1, TEST_PIPE_NAME);
+    }
+  }
+
+  @Test
   public void testFilteredDeleteCannotPassAnUnsealedTsFile() throws Exception {
     final PipeEventCommitManager manager = PipeEventCommitManager.getInstance();
     manager.register(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1Id, "test");
