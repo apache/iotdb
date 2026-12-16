@@ -25,9 +25,9 @@ import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.AbstractCompactionTest;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.FileCannotTransitToCompactingException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionScheduleContext;
-import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskManager;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.selector.impl.SizeTieredCompactionSelector;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
 import org.apache.iotdb.db.storageengine.dataregion.modification.TreeDeletionEntry;
@@ -177,7 +177,7 @@ public class InnerSpaceCompactionSelectorTest extends AbstractCompactionTest {
                           task,
                           true,
                           new FastCompactionPerformer(false),
-                          CompactionTaskManager.getInstance().getNextCompactionTaskSerialId());
+                          CompactionTaskSerialID.next(tsFileManager));
                   // set file status to COMPACTION_CANDIDATE
                   if (idx == 0) {
                     if (innerSpaceCompactionTask.setSourceFilesToCompactionCandidate()) {
@@ -278,7 +278,7 @@ public class InnerSpaceCompactionSelectorTest extends AbstractCompactionTest {
                           task,
                           true,
                           new FastCompactionPerformer(false),
-                          CompactionTaskManager.getInstance().getNextCompactionTaskSerialId());
+                          CompactionTaskSerialID.next(tsFileManager));
 
                   if (!innerSpaceCompactionTask.setSourceFilesToCompactionCandidate()) {
                     throw new RuntimeException("set status should be true");
@@ -476,7 +476,7 @@ public class InnerSpaceCompactionSelectorTest extends AbstractCompactionTest {
                           task,
                           true,
                           new FastCompactionPerformer(false),
-                          CompactionTaskManager.getInstance().getNextCompactionTaskSerialId());
+                          CompactionTaskSerialID.next(tsFileManager));
                   // set file status to COMPACTION_CANDIDATE
                   if (idx == 0) {
                     if (innerSpaceCompactionTask.setSourceFilesToCompactionCandidate()) {
@@ -581,7 +581,7 @@ public class InnerSpaceCompactionSelectorTest extends AbstractCompactionTest {
                           task,
                           true,
                           new FastCompactionPerformer(false),
-                          CompactionTaskManager.getInstance().getNextCompactionTaskSerialId());
+                          CompactionTaskSerialID.next(tsFileManager));
 
                   if (!innerSpaceCompactionTask.setSourceFilesToCompactionCandidate()) {
                     throw new RuntimeException("set status should be true");
