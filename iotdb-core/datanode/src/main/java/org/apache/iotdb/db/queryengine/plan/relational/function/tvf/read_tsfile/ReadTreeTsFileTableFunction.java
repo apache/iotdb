@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
 import org.apache.iotdb.commons.udf.utils.UDFDataTypeTransformer;
+import org.apache.iotdb.commons.utils.PathUtils;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.plan.relational.function.DataNodeTableBuiltinTableFunction;
@@ -66,7 +67,9 @@ import static org.apache.iotdb.commons.schema.table.TsTable.TIME_COLUMN_NAME;
  * <p>{@code read_tree_tsfile(PATHS => '/data/', DEVICE_PATH => 'root.sg.d1', MEASUREMENTS =>
  * 's2,s1')} returns {@code time, s2, s1}. Without MEASUREMENTS, columns are the union of the
  * device's measurements sorted by name. Rows cover the union of selected timestamps, with nulls for
- * missing values.
+ * missing values. For conflicting points, the larger file version wins, then the later file
+ * timestamp, then the lexicographically greater absolute path. Backtick-quoted measurement names
+ * may contain commas, dots and literal asterisks.
  */
 public final class ReadTreeTsFileTableFunction extends ReadTsFileTableFunction {
   private static final String DEVICE_PATH = "DEVICE_PATH";
@@ -153,20 +156,50 @@ public final class ReadTreeTsFileTableFunction extends ReadTsFileTableFunction {
   }
 
   private static Set<String> parseMeasurements(String measurements) {
+    if (measurements.isEmpty()) {
+      return Set.of();
+    }
     Set<String> names = new LinkedHashSet<>();
-    if (!measurements.isEmpty()) {
-      for (String token : measurements.split(",", -1)) {
-        String name = token.trim();
-        if (name.isEmpty() || name.contains("*") || name.contains(".") || !names.add(name)) {
-          throw new UDFArgumentNotValidException(
-              String.format(
-                  DataNodeQueryMessages
-                      .EXCEPTION_MEASUREMENTS_MUST_CONTAIN_DISTINCT_MEASUREMENT_NAMES_WITHOUT_WILDCARDS_ARG_F8B3CD30,
-                  measurements));
+    int start = 0;
+    boolean quoted = false;
+    for (int i = 0; i <= measurements.length(); i++) {
+      if (i < measurements.length()) {
+        char c = measurements.charAt(i);
+        if (c == TsFileConstant.BACK_QUOTE) {
+          // A doubled backtick toggles twice, leaving the quote state unchanged.
+          quoted = !quoted;
+        }
+        if (c != ',' || quoted) {
+          continue;
         }
       }
+      String name = measurements.substring(start, i).trim();
+      if (quoted || name.isEmpty()) {
+        throw invalidMeasurements(measurements);
+      }
+      if (name.indexOf(TsFileConstant.BACK_QUOTE) >= 0) {
+        try {
+          name = PathUtils.checkAndReturnSingleMeasurement(name);
+        } catch (IllegalPathException e) {
+          throw invalidMeasurements(measurements);
+        }
+      } else if (name.contains("*") || name.contains(".")) {
+        throw invalidMeasurements(measurements);
+      }
+      if (!names.add(name)) {
+        throw invalidMeasurements(measurements);
+      }
+      start = i + 1;
     }
     return names;
+  }
+
+  private static UDFArgumentNotValidException invalidMeasurements(String measurements) {
+    return new UDFArgumentNotValidException(
+        String.format(
+            DataNodeQueryMessages
+                .EXCEPTION_MEASUREMENTS_MUST_CONTAIN_DISTINCT_MEASUREMENT_NAMES_WITHOUT_WILDCARDS_ARG_F8B3CD30,
+            measurements));
   }
 
   public static final class Handle extends ReadTsFileTableFunctionHandle {

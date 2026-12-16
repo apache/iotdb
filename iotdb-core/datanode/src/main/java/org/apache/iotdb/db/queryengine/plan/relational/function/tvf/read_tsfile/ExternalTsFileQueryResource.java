@@ -36,6 +36,7 @@ import org.apache.iotdb.db.queryengine.plan.planner.memory.NotThreadSafeMemoryRe
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.AlignedDeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
 import org.apache.iotdb.db.service.metrics.DataNodeExceptionMetrics;
+import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
 import org.apache.iotdb.db.storageengine.dataregion.read.QueryDataSource;
 import org.apache.iotdb.db.storageengine.dataregion.read.control.FileReaderManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
@@ -133,6 +134,22 @@ public class ExternalTsFileQueryResource {
   public void setTreeDevice(DeviceEntry device, Map<String, String> measurementNames) {
     sharedDeviceEntries.add(device);
     treeMeasurementNames = measurementNames;
+
+    // Unmanaged files can have identical TsFileIDs. Give each query-local resource a unique
+    // version for both the modification cache and the merge reader. Preserve native file priority
+    // first, then break ties by path independently of discovery order and scan direction.
+    List<TsFileResource> byPriority = new ArrayList<>(sharedTsFileResources);
+    byPriority.sort(
+        Comparator.comparingLong(TsFileResource::getVersion)
+            .thenComparingLong(resource -> resource.getTsFileID().getTimestamp())
+            .thenComparing(TsFileResource::getTsFilePath));
+    for (int i = 0; i < byPriority.size(); i++) {
+      TsFileResource resource = byPriority.get(i);
+      resource.setVersion(i);
+      // External file names may contain dots that are not temporary suffixes.
+      resource.setExclusiveModFile(
+          new ModificationFile(ModificationFile.getExclusiveMods(resource.getTsFile()), false));
+    }
   }
 
   public boolean isTreeDeviceScan() {

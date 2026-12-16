@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.queryengine.plan.relational.function.tvf.read_tsfile;
 
 import org.apache.iotdb.calc.execution.operator.Operator;
+import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
@@ -45,6 +46,8 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.SymbolAllocator;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.TableLogicalPlanner;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.distribute.TableDistributedPlanGenerator;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.distribute.TableDistributedPlanner;
+import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
+import org.apache.iotdb.db.storageengine.dataregion.modification.TreeDeletionEntry;
 import org.apache.iotdb.udf.api.exception.UDFArgumentNotValidException;
 import org.apache.iotdb.udf.api.relational.table.argument.ScalarArgument;
 import org.apache.iotdb.udf.api.type.Type;
@@ -176,7 +179,7 @@ public class ReadTreeTsFileTableFunctionTest {
                   .EXCEPTION_DEVICE_PATH_MUST_BE_AN_EXACT_DEVICE_PATH_STARTING_WITH_ROOT_ARG_33C5FD2A,
               device));
     }
-    for (String names : List.of("S1,S1", "S1,", "*", "d1.S1")) {
+    for (String names : List.of("S1,S1", "S1,", "*", "s*", "d1.S1", "S1,`S1`", "`a,b", "`a`b`c`")) {
       assertInvalid(
           path,
           DEVICE,
@@ -359,6 +362,120 @@ public class ReadTreeTsFileTableFunctionTest {
     assertEquals(
         List.of(List.of(2L, 41L)),
         query("SELECT time, reading FROM " + source + " WHERE time > 1 AND reading < 42"));
+  }
+
+  @Test(timeout = 30000)
+  public void testOverlappingValuesIndependentOfScanOrder() throws Exception {
+    for (boolean aligned : new boolean[] {false, true}) {
+      File directory = folder.newFolder();
+      File first = new File(directory, "a.tsfile");
+      File second = new File(directory, "b.tsfile");
+      writePoints(first, aligned, 1, 100, 3);
+      writePoints(second, aligned, 2, 200, 3);
+      String sql = "SELECT * FROM read_tree_tsfile('%s', '%s') ORDER BY time ";
+      for (String paths :
+          List.of(
+              sqlPath(first) + "," + sqlPath(second),
+              sqlPath(second) + "," + sqlPath(first),
+              sqlPath(directory))) {
+        assertEquals(
+            List.of(List.of(1L, 101L), List.of(2L, 202L), List.of(3L, 203L), List.of(4L, 204L)),
+            query(sql.formatted(paths, DEVICE) + "ASC"));
+        assertEquals(
+            List.of(List.of(4L, 204L), List.of(3L, 203L), List.of(2L, 202L), List.of(1L, 101L)),
+            query(sql.formatted(paths, DEVICE) + "DESC"));
+      }
+    }
+  }
+
+  @Test(timeout = 30000)
+  public void testFileVersionThenTimestampTakePrecedenceOverPath() throws Exception {
+    // The lexicographically last file has the smallest version. For version 2, 10 is newer than 2.
+    writePoints(new File(folder.getRoot(), "99-1-0-0.tsfile"), false, 1, 100, 2);
+    writePoints(new File(folder.getRoot(), "2-2-0-0.tsfile"), false, 1, 200, 2);
+    writePoints(new File(folder.getRoot(), "10-2-0-0.tsfile"), false, 2, 300, 1);
+    assertEquals(
+        List.of(List.of(1L, 201L), List.of(2L, 302L)),
+        query(
+            "SELECT * FROM read_tree_tsfile('%s', '%s') ORDER BY time"
+                .formatted(sqlPath(folder.getRoot()), DEVICE)));
+  }
+
+  @Test(timeout = 30000)
+  public void testDistinctModificationsForOrdinaryFileNames() throws Exception {
+    for (boolean aligned : new boolean[] {false, true}) {
+      File directory = folder.newFolder();
+      File first = new File(directory, "a.tsfile");
+      File second = new File(directory, "b.tsfile");
+      writePoints(first, aligned, 1, 100, 2);
+      writePoints(second, aligned, 3, 200, 2);
+      deletePoint(first, 1);
+      deletePoint(second, 4);
+      String sql = "SELECT * FROM read_tree_tsfile('%s', '%s') ORDER BY time";
+      assertEquals(List.of(List.of(2L, 102L)), query(sql.formatted(sqlPath(first), DEVICE)));
+      assertEquals(List.of(List.of(3L, 203L)), query(sql.formatted(sqlPath(second), DEVICE)));
+      for (String paths :
+          List.of(sqlPath(first) + "," + sqlPath(second), sqlPath(second) + "," + sqlPath(first))) {
+        assertEquals(
+            List.of(List.of(2L, 102L), List.of(3L, 203L)), query(sql.formatted(paths, DEVICE)));
+      }
+    }
+  }
+
+  @Test(timeout = 30000)
+  public void testModificationsUseCompleteExternalFileName() throws Exception {
+    File part = new File(folder.getRoot(), "device.part1.tsfile");
+    File other = new File(folder.getRoot(), "device.tsfile");
+    writePoints(part, false, 1, 100, 2);
+    writePoints(other, false, 1, 200, 2);
+    deletePoint(other, 2);
+    String sql =
+        "SELECT * FROM read_tree_tsfile('%s', '%s') ORDER BY time".formatted(sqlPath(part), DEVICE);
+    assertEquals(List.of(List.of(1L, 101L), List.of(2L, 102L)), query(sql));
+    deletePoint(part, 1);
+    assertEquals(List.of(List.of(2L, 102L)), query(sql));
+  }
+
+  @Test(timeout = 30000)
+  public void testExplicitQuotedTreeMeasurement() throws Exception {
+    File file = new File(folder.getRoot(), "quoted.tsfile");
+    List<String> names = List.of("`a*b`", "`s.1`", "`a,b`", "`x``,y`", "S1");
+    try (TsFileWriter writer = new TsFileWriter(file)) {
+      TSRecord row = new TSRecord(DEVICE, 1);
+      for (int i = 0; i < names.size(); i++) {
+        String name = names.get(i);
+        writer.registerTimeseries(DEVICE, new MeasurementSchema(name, TSDataType.INT64));
+        row.addPoint(name, 10L + i);
+      }
+      writer.writeRecord(row);
+    }
+    assertEquals(
+        List.of(List.of(1L, 12L, 14L, 13L, 10L, 11L)),
+        query(
+            "SELECT * FROM read_tree_tsfile('%s', '%s', '`a,b`, S1, `x``,y`, `a*b`, `s.1`')"
+                .formatted(sqlPath(file), DEVICE)));
+  }
+
+  private static void writePoints(File file, boolean aligned, long start, long base, int count)
+      throws Exception {
+    try (TsFileWriter writer = new TsFileWriter(file)) {
+      MeasurementSchema schema = new MeasurementSchema("s1", TSDataType.INT64);
+      if (aligned) {
+        writer.registerAlignedTimeseries(DEVICE, List.of(schema));
+      } else {
+        writer.registerTimeseries(DEVICE, schema);
+      }
+      for (long time = start; time < start + count; time++) {
+        writer.writeRecord(new TSRecord(DEVICE, time).addPoint("s1", base + time));
+      }
+    }
+  }
+
+  private static void deletePoint(File file, long time) throws Exception {
+    try (ModificationFile mods =
+        new ModificationFile(ModificationFile.getExclusiveMods(file), false)) {
+      mods.write(new TreeDeletionEntry(new MeasurementPath(DEVICE + ".s1"), time, time));
+    }
   }
 
   private static ReadTreeTsFileTableFunction.Handle analyze(
