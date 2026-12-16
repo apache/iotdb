@@ -842,6 +842,80 @@ public class DirectAlignedQueryTabletIteratorTest {
   }
 
   @Test
+  public void testClippedPageWindowDecodesExactlySelectedRows() throws Exception {
+    final File file =
+        Files.createTempDirectory("query-page-window-decode").resolve("data.tsfile").toFile();
+    final TSFileConfig config = TSFileDescriptor.getInstance().getConfig();
+    final int previousPoints = config.getMaxNumberOfPointsInPage();
+    final int previousPageSize = config.getPageSizeInByte();
+    final String previousEncoder = config.getTimeEncoder();
+    final CompressionType previousCompressor = config.getCompressor();
+    try {
+      config.setMaxNumberOfPointsInPage(32_768);
+      config.setPageSizeInByte(1024 * 1024);
+      config.setTimeEncoder(TSEncoding.PLAIN.name());
+      config.setCompressor(CompressionType.UNCOMPRESSED.name());
+      try (final TsFileWriter writer = new TsFileWriter(file)) {
+        final List<IMeasurementSchema> fields =
+            List.of(
+                new MeasurementSchema(
+                    "s0", TSDataType.INT64, TSEncoding.PLAIN, CompressionType.UNCOMPRESSED));
+        writer.registerAlignedTimeseries(new PartialPath("root.sg.d0"), fields);
+        final Tablet input = new Tablet("root.sg.d0", fields, 90_000);
+        for (int row = 0; row < 90_000; ++row) {
+          input.addTimestamp(row, row);
+          input.addValue(row, 0, (long) row);
+        }
+        writer.writeAligned(input);
+      }
+    } finally {
+      config.setMaxNumberOfPointsInPage(previousPoints);
+      config.setPageSizeInByte(previousPageSize);
+      config.setTimeEncoder(previousEncoder);
+      config.setCompressor(previousCompressor.name());
+    }
+
+    try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getPath())) {
+      final var metadata =
+          reader.readTimeseriesMetadataForMeasurements(DEVICE, List.of("s0"), true).get("s0");
+      final DirectQueryChunk chunk =
+          new DirectQueryChunk(reader, (ChunkMetadata) metadata.getChunkMetadataList().get(0));
+      final DirectQueryChunk.Window window = chunk.window(reader, 40_000, 50_000, null);
+      Assert.assertNotSame(DirectQueryChunk.Window.FULL, window);
+      Assert.assertEquals(1, window.first());
+      Assert.assertEquals(1, window.last());
+      Assert.assertTrue(window.length() < chunk.header().getDataSize());
+    }
+
+    try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getPath());
+        final DirectAlignedQueryTabletIterator iterator =
+            new DirectAlignedQueryTabletIterator(
+                reader,
+                Map.of("root.sg.d0.s0", TSDataType.INT64),
+                DEVICE,
+                List.of("s0"),
+                40_000,
+                50_000,
+                trackingBlock(),
+                trackingBlock(),
+                trackingBlock(),
+                trackingBlock(),
+                null,
+                new TabletStringInternPool())) {
+      long expected = 40_000;
+      while (iterator.hasNext()) {
+        final Tablet tablet = iterator.next();
+        for (int row = 0; row < tablet.getRowSize(); ++row) {
+          Assert.assertEquals(expected, tablet.getTimestamp(row));
+          Assert.assertEquals(expected, ((Number) tablet.getValue(row, 0)).longValue());
+          ++expected;
+        }
+      }
+      Assert.assertEquals(50_001, expected);
+    }
+  }
+
+  @Test
   public void testTinyBudgetResumesAlignedColumnSubsets() throws Exception {
     final File file = Files.createTempDirectory("query-subsets").resolve("data.tsfile").toFile();
     writeAlignedFile(file);
