@@ -592,7 +592,7 @@ public class QueryDataSetUtils {
     }
     validateRowCount(size, Integer.MAX_VALUE);
     long allocationSize = getArrayAllocationSize(columns, ARRAY_REFERENCE_SIZE);
-    ByteBuffer validationBuffer = buffer.duplicate();
+    ByteBuffer validationBuffer = buffer.duplicate().order(buffer.order());
     for (TSDataType type : types) {
       allocationSize += getTabletColumnAllocationSize(type, size);
       if (type.isBinary()) {
@@ -640,35 +640,16 @@ public class QueryDataSetUtils {
   }
 
   private static int getMinimumBytesPerValue(TSDataType type) {
-    return switch (type) {
-      case BOOLEAN -> Byte.BYTES;
-      case INT32, DATE, FLOAT, TEXT, BLOB, STRING, OBJECT -> Integer.BYTES;
-      case INT64, TIMESTAMP, DOUBLE -> Long.BYTES;
-      case VECTOR, UNKNOWN ->
-          throw new UnSupportedDataTypeException(
-              String.format(
-                  DataNodeMiscMessages
-                      .MISC_EXCEPTION_DATA_TYPE_S_IS_NOT_SUPPORTED_WHEN_CONVERT_DATA_AT_CLIENT_405429CC,
-                  type));
-    };
+    return TypeServices.StorageEngine.TABLET_MINIMUM_SERIALIZED_BYTES_PER_VALUE_SERVICE.call(
+        Type.fromTsDataType(type));
   }
 
   private static long getMinimumMemoryBytesPerValue(TSDataType type) {
-    return switch (type) {
-      case BOOLEAN -> Byte.BYTES;
-      case INT32, DATE, FLOAT -> Integer.BYTES;
-      case INT64, TIMESTAMP, DOUBLE -> Long.BYTES;
-      case TEXT, BLOB, STRING, OBJECT -> {
-        // Account for each value's reference, Binary wrapper, and empty byte array.
-        yield ARRAY_REFERENCE_SIZE + BINARY_INSTANCE_SIZE_ESTIMATE + ARRAY_HEADER_SIZE;
-      }
-      case VECTOR, UNKNOWN ->
-          throw new UnSupportedDataTypeException(
-              String.format(
-                  DataNodeMiscMessages
-                      .MISC_EXCEPTION_DATA_TYPE_S_IS_NOT_SUPPORTED_WHEN_CONVERT_DATA_AT_CLIENT_405429CC,
-                  type));
-    };
+    if (type.isBinary()) {
+      // Account for each value's reference, Binary wrapper, and empty byte array.
+      return ARRAY_REFERENCE_SIZE + BINARY_INSTANCE_SIZE_ESTIMATE + ARRAY_HEADER_SIZE;
+    }
+    return getMinimumBytesPerValue(type);
   }
 
   public static void validateRowCount(long size, long maximum) {

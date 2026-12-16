@@ -228,7 +228,7 @@ public class TabletDecoder {
   }
 
   private Binary[] decodePlainBinaryColumn(ByteBuffer buffer) {
-    ByteBuffer validationBuffer = buffer.duplicate();
+    ByteBuffer validationBuffer = buffer.duplicate().order(buffer.order());
     long allocationSize = 0;
     for (int i = 0; i < rowSize; i++) {
       QueryDataSetUtils.validateBufferSize(Integer.BYTES, validationBuffer.remaining());

@@ -41,6 +41,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -207,6 +208,23 @@ public class QueryDataSetUtilsTest {
                   stream, dataTypes, dataTypes.length, 2)));
       assertEquals(-1, stream.read());
     }
+  }
+
+  @Test
+  public void testReadTabletValuesPreservesByteOrderDuringValidation() {
+    Binary expected = new Binary("value", TSFileConfig.STRING_CHARSET);
+    ByteBuffer values =
+        ByteBuffer.allocate(Integer.BYTES + expected.getLength())
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(expected.getLength())
+            .put(expected.getValues())
+            .flip();
+
+    assertArrayEquals(
+        new Binary[] {expected},
+        (Binary[])
+            QueryDataSetUtils.readTabletValuesFromBuffer(
+                values, new TSDataType[] {TSDataType.TEXT}, 1, 1)[0]);
   }
 
   @Test

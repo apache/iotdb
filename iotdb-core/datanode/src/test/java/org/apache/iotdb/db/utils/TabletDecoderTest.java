@@ -31,6 +31,7 @@ import org.junit.Test;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.Collections;
 
@@ -194,5 +195,26 @@ public class TabletDecoderTest {
         (Binary[]) result.left[5]);
     assertEquals(valueBuffer, result.right);
     assertFalse(result.right.hasRemaining());
+  }
+
+  @Test
+  public void testDecodeUncompressedPlainBinaryPreservesByteOrderDuringValidation() {
+    TabletDecoder decoder =
+        new TabletDecoder(
+            CompressionType.UNCOMPRESSED,
+            new TSDataType[] {TSDataType.TEXT},
+            Collections.nCopies(2, TSEncoding.PLAIN),
+            1);
+    Binary expected = new Binary(new byte[] {'v', 'a', 'l', 'u', 'e'});
+    ByteBuffer values =
+        ByteBuffer.allocate(Integer.BYTES + expected.getLength())
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(expected.getLength())
+            .put(expected.getValues())
+            .flip();
+
+    Pair<Object[], ByteBuffer> result = decoder.decodeValues(values);
+
+    assertArrayEquals(new Binary[] {expected}, (Binary[]) result.left[0]);
   }
 }
