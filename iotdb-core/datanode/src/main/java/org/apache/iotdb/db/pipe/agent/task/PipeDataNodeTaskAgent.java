@@ -1002,7 +1002,12 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
             failure.addSuppressed(e);
           }
           interrupted = true;
+          break;
         }
+      }
+      if (interrupted) {
+        pipeFutures.forEach(futureToCancel -> futureToCancel.cancel(true));
+        break;
       }
     }
 
