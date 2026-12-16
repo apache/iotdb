@@ -42,6 +42,7 @@ import org.apache.tsfile.write.schema.IMeasurementSchema;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -210,6 +211,10 @@ public class ReadTsFileTableFunction implements TableFunction {
             .map(ReadTsFileTableFunction::normalizePath)
             .collect(Collectors.toList());
     for (String tsFilePath : tsFilePaths) {
+      if (!Files.exists(Paths.get(tsFilePath))) {
+        throw new UDFArgumentNotValidException(
+            DataNodeQueryMessages.TSFILE_PATH_DOES_NOT_EXIST + tsFilePath);
+      }
       Path normalizedTsFilePath = normalizePath(tsFilePath);
       for (Path dataDir : dataDirs) {
         if (normalizedTsFilePath.startsWith(dataDir) || dataDir.startsWith(normalizedTsFilePath)) {

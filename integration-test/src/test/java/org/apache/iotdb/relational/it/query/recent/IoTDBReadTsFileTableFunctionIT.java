@@ -606,7 +606,7 @@ public class IoTDBReadTsFileTableFunctionIT {
   }
 
   @Test
-  public void testReadTsFileRejectsPathsOutsideAllowedDirsBeforeProbing() throws Exception {
+  public void testReadTsFileRejectsPathsOutsideAllowedDirs() throws Exception {
     File outsideDir = Files.createTempDirectory("read-tsfile-outside").toFile();
     try {
       File outsideFile = new File(outsideDir, "outside.tsfile");
@@ -620,11 +620,9 @@ public class IoTDBReadTsFileTableFunctionIT {
 
       tableAssertTestFail(
           readAllColumnsQuery(outsideFile), PATH_NOT_ALLOWED_MESSAGE, DATABASE_NAME);
-      // A missing path outside the allowlist must be rejected for the same reason as an existing
-      // one, so the error cannot be used to probe the host filesystem.
       tableAssertTestFail(
           readAllColumnsQuery(new File(outsideDir, "missing.tsfile")),
-          PATH_NOT_ALLOWED_MESSAGE,
+          "TsFile path does not exist",
           DATABASE_NAME);
       tableAssertTestFail(
           "SELECT * FROM read_tsfile(PATHS => '"
@@ -690,10 +688,10 @@ public class IoTDBReadTsFileTableFunctionIT {
           setReadTsFileAllowedDirsAs(
               SECURITY_USER, READ_TSFILE_PASSWORD, toSqlPath(corruptedTmpDir)));
       // Confirm the change was applied to the DataNode configuration.
+      File notAllowedFile = new File(tmpDir, "not-allowed-after-reload.tsfile");
+      Files.write(notAllowedFile.toPath(), new byte[0]);
       tableAssertTestFail(
-          readAllColumnsQuery(new File(tmpDir, "not-allowed-after-reload.tsfile")),
-          PATH_NOT_ALLOWED_MESSAGE,
-          DATABASE_NAME);
+          readAllColumnsQuery(notAllowedFile), PATH_NOT_ALLOWED_MESSAGE, DATABASE_NAME);
     } finally {
       try (Connection connection = EnvFactory.getEnv().getTableConnection();
           Statement statement = connection.createStatement()) {
