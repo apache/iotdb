@@ -180,10 +180,15 @@ class IoTDBRpcDataSet(object):
     def _pop_rows(self, max_rows=None):
         rows = []
         while max_rows is None or len(rows) < max_rows:
-            row = self._pop_row()
-            if row is None:
+            if not self.__row_buffer and not self._fill_row_buffer():
                 break
-            rows.append(row)
+            if max_rows is None or len(self.__row_buffer) <= max_rows - len(rows):
+                rows.extend(self.__row_buffer)
+                self.__row_buffer.clear()
+                self.__current_block = None
+            else:
+                remaining = max_rows - len(rows)
+                rows.extend(self.__row_buffer.popleft() for _ in range(remaining))
         return rows
 
     def _fill_row_buffer(self):
@@ -336,8 +341,7 @@ class IoTDBRpcDataSet(object):
             if buffer_len >= self.__fetch_size:
                 # We have enough rows, return a chunk
                 break
-            if not self._has_next_result_set():
-                # No more data to fetch
+            if not self.next():
                 break
             # Process and accumulate
             start = self._row_offset()
@@ -386,12 +390,15 @@ class IoTDBRpcDataSet(object):
             result[i] = []
 
         self.__row_buffer.clear()
-        while self.__current_block is not None or self.__query_result_index < len(
-            self.__query_result
+        while self.__current_block is not None or (
+            self.__query_result is not None
+            and self.__query_result_index < len(self.__query_result)
         ):
             block = self.__current_block or self._read_block()
             self.__current_block = None
             time_array, column_arrays, null_indicators, array_length = block
+            if array_length == 0:
+                continue
             if self.ignore_timestamp is None or self.ignore_timestamp is False:
                 if time_array.dtype.byteorder == ">" and len(time_array) > 0:
                     time_array = time_array.byteswap().view(
