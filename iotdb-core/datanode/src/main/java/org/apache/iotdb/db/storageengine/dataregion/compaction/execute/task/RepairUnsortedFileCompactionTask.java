@@ -69,6 +69,20 @@ public class RepairUnsortedFileCompactionTask extends InnerSpaceCompactionTask {
       TsFileResource sourceFile,
       boolean sequence,
       long serialId) {
+    this(
+        timePartition,
+        tsFileManager,
+        sourceFile,
+        sequence,
+        CompactionTaskSerialID.fromPacked(serialId));
+  }
+
+  public RepairUnsortedFileCompactionTask(
+      long timePartition,
+      TsFileManager tsFileManager,
+      TsFileResource sourceFile,
+      boolean sequence,
+      CompactionTaskSerialID serialId) {
     super(
         timePartition,
         tsFileManager,
@@ -91,6 +105,22 @@ public class RepairUnsortedFileCompactionTask extends InnerSpaceCompactionTask {
       CountDownLatch latch,
       boolean sequence,
       long serialId) {
+    this(
+        timePartition,
+        tsFileManager,
+        sourceFile,
+        latch,
+        sequence,
+        CompactionTaskSerialID.fromPacked(serialId));
+  }
+
+  public RepairUnsortedFileCompactionTask(
+      long timePartition,
+      TsFileManager tsFileManager,
+      TsFileResource sourceFile,
+      CountDownLatch latch,
+      boolean sequence,
+      CompactionTaskSerialID serialId) {
     super(
         timePartition,
         tsFileManager,

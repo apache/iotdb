@@ -81,8 +81,6 @@ public class CompactionTaskManager implements IService {
   private final Map<String, Map<AbstractCompactionTask, Future<CompactionTaskSummary>>>
       databaseTasks = new ConcurrentHashMap<>();
   private final AtomicInteger finishedTaskNum = new AtomicInteger(0);
-  // DataNode-wide enqueue order for deterministic cross-region task comparison.
-  private final AtomicLong compactionTaskSerialId = new AtomicLong(0);
 
   private final RateLimiter mergeWriteRateLimiter =
       RateLimiter.create(
@@ -117,10 +115,6 @@ public class CompactionTaskManager implements IService {
 
   public void incrCompactionConfigVersion() {
     this.compactionConfigVersion.incrementAndGet();
-  }
-
-  public long getNextCompactionTaskSerialId() {
-    return compactionTaskSerialId.getAndIncrement();
   }
 
   @Override

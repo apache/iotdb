@@ -71,6 +71,22 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
       boolean sequence,
       ICompactionPerformer performer,
       long serialId) {
+    this(
+        timePartition,
+        tsFileManager,
+        selectedTsFileResourceList,
+        sequence,
+        performer,
+        CompactionTaskSerialID.fromPacked(serialId));
+  }
+
+  public InnerSpaceCompactionTask(
+      long timePartition,
+      TsFileManager tsFileManager,
+      List<TsFileResource> selectedTsFileResourceList,
+      boolean sequence,
+      ICompactionPerformer performer,
+      CompactionTaskSerialID serialId) {
     super(
         tsFileManager.getDatabaseName(),
         tsFileManager.getDataRegionId(),
@@ -95,6 +111,24 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
       boolean sequence,
       ICompactionPerformer performer,
       long serialId) {
+    this(
+        timePartition,
+        tsFileManager,
+        selectedTsFileResourceList,
+        skippedTsFileResourceList,
+        sequence,
+        performer,
+        CompactionTaskSerialID.fromPacked(serialId));
+  }
+
+  public InnerSpaceCompactionTask(
+      long timePartition,
+      TsFileManager tsFileManager,
+      List<TsFileResource> selectedTsFileResourceList,
+      List<TsFileResource> skippedTsFileResourceList,
+      boolean sequence,
+      ICompactionPerformer performer,
+      CompactionTaskSerialID serialId) {
     super(
         tsFileManager.getDatabaseName(),
         tsFileManager.getDataRegionId(),
@@ -128,7 +162,7 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
       long timePartition,
       TsFileManager tsFileManager,
       File logFile) {
-    super(databaseName, dataRegionId, timePartition, tsFileManager, 0L);
+    super(databaseName, dataRegionId, timePartition, tsFileManager, CompactionTaskSerialID.ZERO);
     this.logFile = logFile;
     this.needRecoverTaskInfoFromLogFile = true;
     this.filesView =

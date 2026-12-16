@@ -29,6 +29,7 @@ import org.apache.iotdb.db.service.metrics.DataNodeExceptionMetrics;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.adaptor.CompactionComponentFactory;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.AbstractCompactionTask;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InsertionCrossSpaceCompactionTask;
@@ -268,7 +269,7 @@ public class CompactionScheduler {
             timePartition,
             tsFileManager,
             (InsertionCrossCompactionTaskResource) selectedTasks.get(0),
-            CompactionTaskManager.getInstance().getNextCompactionTaskSerialId());
+            CompactionTaskSerialID.next(tsFileManager));
     insertionTaskPhaser.register();
     if (!CompactionTaskManager.getInstance().addTaskToWaitingQueue(task)) {
       insertionTaskPhaser.arrive();
@@ -317,7 +318,7 @@ public class CompactionScheduler {
               taskList.get(i).getUnseqFiles(),
               context.getCrossCompactionPerformer(),
               memoryCost.get(i),
-              CompactionTaskManager.getInstance().getNextCompactionTaskSerialId());
+              CompactionTaskSerialID.next(tsFileManager));
       task.setCompactionConfigVersion(compactionConfigVersionWhenSelectTask);
       trySubmitCount = addTaskToWaitingQueue(Collections.singletonList(task));
     }

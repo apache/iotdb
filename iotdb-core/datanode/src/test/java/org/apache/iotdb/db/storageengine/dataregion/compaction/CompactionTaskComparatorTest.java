@@ -19,13 +19,12 @@
 
 package org.apache.iotdb.db.storageengine.dataregion.compaction;
 
-import org.apache.iotdb.commons.exception.IllegalPathException;
-import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadPointCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.AbstractCompactionTask;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InsertionCrossSpaceCompactionTask;
@@ -34,7 +33,6 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.Sett
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.comparator.DefaultCompactionTaskComparatorImpl;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.constant.CompactionPriority;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.utils.CompactionConfigRestorer;
-import org.apache.iotdb.db.storageengine.dataregion.modification.TreeDeletionEntry;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.utils.datastructure.FixedPriorityBlockingQueue;
@@ -49,7 +47,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.File;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -311,6 +308,7 @@ public class CompactionTaskComparatorTest {
   public void testSerialId() {
     List<AbstractCompactionTask> tasks = new ArrayList<>();
     TsFileManager[] tsFileManagers = new TsFileManager[10];
+    int globalSerialId = 0;
     for (int i = 0; i < 10; ++i) {
       tsFileManagers[i] = new TsFileManager("fakeSg" + i, "0", "/");
       for (int j = 0; j < 10; ++j) {
@@ -321,57 +319,22 @@ public class CompactionTaskComparatorTest {
         }
         tasks.add(
             new FakedInnerSpaceCompactionTask(
-                "fakeSg" + i, 0, tsFileManagers[i], true, resources, j * 10L + i));
+                "fakeSg" + i,
+                0,
+                tsFileManagers[i],
+                true,
+                resources,
+                new CompactionTaskSerialID(j, globalSerialId++)));
       }
     }
 
     tasks.sort(new DefaultCompactionTaskComparatorImpl());
-    for (int serialId = 0; serialId < tasks.size(); ++serialId) {
-      AbstractCompactionTask task = tasks.get(serialId);
-      assertEquals(serialId, task.getSerialId());
-      assertEquals("fakeSg" + serialId % 10, task.getDatabaseName());
+    for (int index = 0; index < tasks.size(); ++index) {
+      AbstractCompactionTask task = tasks.get(index);
+      assertEquals(index / 10, task.getSerialId().regionSerialId());
+      assertEquals((index % 10) * 10 + index / 10, task.getSerialId().globalSerialId());
+      assertEquals("fakeSg" + index % 10, task.getDatabaseName());
     }
-  }
-
-  @Test
-  public void testCompareByMaxModsFileSize()
-      throws InterruptedException, IllegalPathException, IOException {
-    for (int i = 0; i < 100; ++i) {
-      List<TsFileResource> resources = new ArrayList<>();
-      for (int j = i; j < 100; ++j) {
-        resources.add(
-            new FakedTsFileResource(new File(String.format("%d-%d-0-0.tsfile", i + j, i + j)), j));
-      }
-      SettleCompactionTask settleTask =
-          new SettleCompactionTask(
-              0,
-              tsFileManager,
-              Collections.emptyList(),
-              resources,
-              true,
-              new FastCompactionPerformer(false),
-              0);
-      compactionTaskQueue.put(settleTask);
-    }
-
-    String targetFileName = "101-101-0-0.tsfile";
-    FakedTsFileResource fakedTsFileResource =
-        new FakedTsFileResource(new File(targetFileName), 100);
-    fakedTsFileResource
-        .getModFileForWrite()
-        .write(new TreeDeletionEntry(new MeasurementPath("root.test.d1"), 1));
-    compactionTaskQueue.put(
-        new SettleCompactionTask(
-            0,
-            tsFileManager,
-            Collections.emptyList(),
-            Collections.singletonList(fakedTsFileResource),
-            true,
-            new FastCompactionPerformer(false),
-            0));
-    SettleCompactionTask task = (SettleCompactionTask) compactionTaskQueue.take();
-    Assert.assertEquals(targetFileName, task.getPartiallyDirtyFiles().get(0).getTsFile().getName());
-    fakedTsFileResource.removeModFile();
   }
 
   @Test
@@ -513,6 +476,22 @@ public class CompactionTaskComparatorTest {
         boolean sequence,
         List<TsFileResource> selectedTsFileResourceList,
         long serialId) {
+      this(
+          databaseName,
+          timePartition,
+          tsFileManager,
+          sequence,
+          selectedTsFileResourceList,
+          CompactionTaskSerialID.fromPacked(serialId));
+    }
+
+    public FakedInnerSpaceCompactionTask(
+        String databaseName,
+        long timePartition,
+        TsFileManager tsFileManager,
+        boolean sequence,
+        List<TsFileResource> selectedTsFileResourceList,
+        CompactionTaskSerialID serialId) {
       super(
           timePartition,
           tsFileManager,

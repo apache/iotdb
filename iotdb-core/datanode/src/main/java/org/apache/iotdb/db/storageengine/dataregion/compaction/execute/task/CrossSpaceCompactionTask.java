@@ -66,7 +66,6 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
   protected double selectedSeqFileSize = 0;
   protected double selectedUnseqFileSize = 0;
 
-  @SuppressWarnings("squid:S107")
   public CrossSpaceCompactionTask(
       long timePartition,
       TsFileManager tsFileManager,
@@ -75,6 +74,25 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
       ICrossCompactionPerformer performer,
       long memoryCost,
       long serialId) {
+    this(
+        timePartition,
+        tsFileManager,
+        selectedSequenceFiles,
+        selectedUnsequenceFiles,
+        performer,
+        memoryCost,
+        CompactionTaskSerialID.fromPacked(serialId));
+  }
+
+  @SuppressWarnings("squid:S107")
+  public CrossSpaceCompactionTask(
+      long timePartition,
+      TsFileManager tsFileManager,
+      List<TsFileResource> selectedSequenceFiles,
+      List<TsFileResource> selectedUnsequenceFiles,
+      ICrossCompactionPerformer performer,
+      long memoryCost,
+      CompactionTaskSerialID serialId) {
     super(
         tsFileManager.getDatabaseName(),
         tsFileManager.getDataRegionId(),
@@ -98,7 +116,7 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
 
   public CrossSpaceCompactionTask(
       String databaseName, String dataRegionId, TsFileManager tsFileManager, File logFile) {
-    super(databaseName, dataRegionId, 0L, tsFileManager, 0L);
+    super(databaseName, dataRegionId, 0L, tsFileManager, CompactionTaskSerialID.ZERO);
     this.logFile = logFile;
     this.needRecoverTaskInfoFromLogFile = true;
   }

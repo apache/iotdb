@@ -58,6 +58,20 @@ public class InsertionCrossSpaceCompactionTask extends AbstractCompactionTask {
       TsFileManager tsFileManager,
       InsertionCrossCompactionTaskResource taskResource,
       long serialId) {
+    this(
+        phaser,
+        timePartition,
+        tsFileManager,
+        taskResource,
+        CompactionTaskSerialID.fromPacked(serialId));
+  }
+
+  public InsertionCrossSpaceCompactionTask(
+      Phaser phaser,
+      long timePartition,
+      TsFileManager tsFileManager,
+      InsertionCrossCompactionTaskResource taskResource,
+      CompactionTaskSerialID serialId) {
     super(
         tsFileManager.getDatabaseName(),
         tsFileManager.getDataRegionId(),
@@ -86,7 +100,7 @@ public class InsertionCrossSpaceCompactionTask extends AbstractCompactionTask {
 
   public InsertionCrossSpaceCompactionTask(
       String databaseName, String dataRegionId, TsFileManager tsFileManager, File logFile) {
-    super(databaseName, dataRegionId, 0L, tsFileManager, 0L);
+    super(databaseName, dataRegionId, 0L, tsFileManager, CompactionTaskSerialID.ZERO);
     this.logFile = logFile;
     this.needRecoverTaskInfoFromLogFile = true;
     this.selectedSeqFiles = Collections.emptyList();

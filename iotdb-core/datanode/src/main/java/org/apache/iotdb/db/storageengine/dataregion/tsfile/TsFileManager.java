@@ -38,6 +38,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -58,6 +59,9 @@ public class TsFileManager {
   private final TreeMap<Long, ModFileManagement> modFileManagementMap = new TreeMap<>();
 
   private volatile boolean allowCompaction = true;
+
+  // Per-DataRegion enqueue sequence used for fair cross-Region compaction scheduling.
+  private final AtomicInteger currentCompactionTaskSerialId = new AtomicInteger(0);
 
   public TsFileManager(String databaseName, String dataRegionId, String dataRegionSysDir) {
     this.databaseName = databaseName;
@@ -525,6 +529,10 @@ public class TsFileManager {
     } finally {
       readUnlock();
     }
+  }
+
+  public int getNextCompactionTaskSerialId() {
+    return currentCompactionTaskSerialId.getAndIncrement();
   }
 
   public long getMaxFileTimestampOfUnSequenceFile() {

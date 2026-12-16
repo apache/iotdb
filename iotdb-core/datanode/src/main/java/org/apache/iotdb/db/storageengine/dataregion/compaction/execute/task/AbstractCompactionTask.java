@@ -90,7 +90,7 @@ public abstract class AbstractCompactionTask implements ICompactionRecoverTask {
     public final String databaseName;
     public final String dataRegionId;
     public final long timePartition;
-    public final long serialId;
+    public final CompactionTaskSerialID serialId;
     public final TsFileManager tsFileManager;
     public long compactionConfigVersion = Long.MAX_VALUE;
     public ICompactionPerformer performer;
@@ -100,7 +100,7 @@ public abstract class AbstractCompactionTask implements ICompactionRecoverTask {
         String databaseName,
         String dataRegionId,
         long timePartition,
-        long serialId,
+        CompactionTaskSerialID serialId,
         TsFileManager tsFileManager,
         AbstractCompactionTask task) {
       this.task = task;
@@ -123,7 +123,7 @@ public abstract class AbstractCompactionTask implements ICompactionRecoverTask {
       return timePartition;
     }
 
-    public long getSerialId() {
+    public CompactionTaskSerialID getSerialId() {
       return serialId;
     }
 
@@ -151,7 +151,7 @@ public abstract class AbstractCompactionTask implements ICompactionRecoverTask {
       String dataRegionId,
       long timePartition,
       TsFileManager tsFileManager,
-      long serialId) {
+      CompactionTaskSerialID serialId) {
     this.taskContext =
         new CompactionTaskContext(
             databaseName, dataRegionId, timePartition, serialId, tsFileManager, this);
@@ -518,7 +518,7 @@ public abstract class AbstractCompactionTask implements ICompactionRecoverTask {
     return taskContext.summary.isFinished();
   }
 
-  public long getSerialId() {
+  public CompactionTaskSerialID getSerialId() {
     return taskContext.serialId;
   }
 

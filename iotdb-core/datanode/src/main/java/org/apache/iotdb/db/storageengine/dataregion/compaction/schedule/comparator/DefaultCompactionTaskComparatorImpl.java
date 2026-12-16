@@ -40,7 +40,7 @@ public class DefaultCompactionTaskComparatorImpl implements ICompactionTaskCompa
   public int compare(AbstractCompactionTask o1, AbstractCompactionTask o2) {
     if (o1 instanceof RepairUnsortedFileCompactionTask
         && o2 instanceof RepairUnsortedFileCompactionTask) {
-      return Long.compare(o1.getSerialId(), o2.getSerialId());
+      return o1.getSerialId().compareTo(o2.getSerialId());
     } else if (o1 instanceof RepairUnsortedFileCompactionTask) {
       return -1;
     } else if (o2 instanceof RepairUnsortedFileCompactionTask) {
@@ -48,7 +48,7 @@ public class DefaultCompactionTaskComparatorImpl implements ICompactionTaskCompa
     }
     if (o1 instanceof InsertionCrossSpaceCompactionTask
         && o2 instanceof InsertionCrossSpaceCompactionTask) {
-      return Long.compare(o1.getSerialId(), o2.getSerialId());
+      return o1.getSerialId().compareTo(o2.getSerialId());
     } else if (o1 instanceof InsertionCrossSpaceCompactionTask) {
       return -1;
     } else if (o2 instanceof InsertionCrossSpaceCompactionTask) {
@@ -73,8 +73,9 @@ public class DefaultCompactionTaskComparatorImpl implements ICompactionTaskCompa
         return o1 instanceof InnerSpaceCompactionTask ? -1 : 1;
       } else {
         // priority is BALANCE
-        if (o1.getSerialId() != o2.getSerialId()) {
-          return Long.compare(o1.getSerialId(), o2.getSerialId());
+        int serialIdComparison = o1.getSerialId().compareTo(o2.getSerialId());
+        if (serialIdComparison != 0) {
+          return serialIdComparison;
         } else {
           return o1 instanceof CrossSpaceCompactionTask ? -1 : 1;
         }
@@ -139,7 +140,7 @@ public class DefaultCompactionTaskComparatorImpl implements ICompactionTaskCompa
     int fileSizeComparison = Long.compare(o1.getSelectedFileSize(), o2.getSelectedFileSize());
     return fileSizeComparison != 0
         ? fileSizeComparison
-        : Long.compare(o1.getSerialId(), o2.getSerialId());
+        : o1.getSerialId().compareTo(o2.getSerialId());
   }
 
   public int compareCrossSpaceCompactionTask(
@@ -164,7 +165,7 @@ public class DefaultCompactionTaskComparatorImpl implements ICompactionTaskCompa
 
     return unsequenceFileCountComparison != 0
         ? unsequenceFileCountComparison
-        : Long.compare(o1.getSerialId(), o2.getSerialId());
+        : o1.getSerialId().compareTo(o2.getSerialId());
   }
 
   public int compareSettleCompactionTask(SettleCompactionTask o1, SettleCompactionTask o2) {
@@ -189,9 +190,6 @@ public class DefaultCompactionTaskComparatorImpl implements ICompactionTaskCompa
       return o1.getPartiallyDirtyFileSize() > o2.getPartiallyDirtyFileSize() ? -1 : 1;
     }
     // we prefer task with smaller serial id
-    if (o1.getSerialId() != o2.getSerialId()) {
-      return Long.compare(o1.getSerialId(), o2.getSerialId());
-    }
-    return 0;
+    return o1.getSerialId().compareTo(o2.getSerialId());
   }
 }

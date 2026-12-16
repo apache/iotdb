@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.storageengine.dataregion.compaction.repair;
 
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.RepairUnsortedFileCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileManager;
@@ -133,7 +134,7 @@ public class RepairTimePartitionScanTask implements Callable<Void> {
               sourceFile,
               latch,
               sourceFile.isSeq(),
-              CompactionTaskManager.getInstance().getNextCompactionTaskSerialId());
+              CompactionTaskSerialID.next(tsFileManager));
       if (!submitRepairFileTaskSafely(task)) {
         latch.countDown();
       }
@@ -166,7 +167,7 @@ public class RepairTimePartitionScanTask implements Callable<Void> {
               overlapFile,
               latch,
               true,
-              CompactionTaskManager.getInstance().getNextCompactionTaskSerialId());
+              CompactionTaskSerialID.next(timePartition.getTsFileManager()));
       LOGGER.info(
           StorageEngineMessages
               .STORAGE_LOG_REPAIRSCHEDULER_NEED_TO_REPAIR_BECAUSE_IT_IS_OVERLAPPED_F1AC0C78,
