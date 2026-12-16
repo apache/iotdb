@@ -752,22 +752,36 @@ public class SessionPool implements ISessionPool {
   }
 
   private ISession getSession() throws IoTDBConnectionException {
-    ISession session = borrowSession();
-    // A session may have been busy or still opening when the pool time zone changed. Only
-    // synchronize it while we have exclusive access, before the caller can execute any SQL.
-    ZoneId targetZone = zoneId;
-    try {
-      if (targetZone != null && !targetZone.getId().equals(session.getTimeZone())) {
-        session.setTimeZone(targetZone.getId());
+    for (int attempt = 0; ; attempt++) {
+      ISession session = borrowSession();
+      // A session may have been busy or still opening when the pool time zone changed.
+      ZoneId targetZone = zoneId;
+      try {
+        if (targetZone != null && !hasTimeZone(session, targetZone)) {
+          session.setTimeZone(targetZone.getId());
+        }
+        return session;
+      } catch (IoTDBConnectionException e) {
+        // Checkout precedes the caller's retry block. Replace the broken session and throw on
+        // the final attempt, before the caller has executed any operation.
+        LOGGER.warn(SessionMessages.SET_TIMEZONE_FAILED, targetZone, e);
+        cleanSessionAndMayThrowConnectionException(session, attempt, e);
+      } catch (StatementExecutionException e) {
+        releaseSession(session, false);
+        throw new IoTDBConnectionException(e);
+      } catch (RuntimeException e) {
+        releaseSession(session, false);
+        throw e;
       }
-      return session;
-    } catch (StatementExecutionException e) {
-      releaseSession(session, false);
-      throw new IoTDBConnectionException(e);
-    } catch (IoTDBConnectionException | RuntimeException e) {
-      releaseSession(session, false);
-      throw e;
     }
+  }
+
+  private static boolean hasTimeZone(ISession session, ZoneId targetZone)
+      throws IoTDBConnectionException {
+    if (session instanceof Session pooledSession) {
+      return targetZone.equals(pooledSession.getConfiguredZoneId());
+    }
+    return targetZone.getId().equals(session.getTimeZone());
   }
 
   // if this method throws an exception, either the server is broken, or the ip/port/user/password

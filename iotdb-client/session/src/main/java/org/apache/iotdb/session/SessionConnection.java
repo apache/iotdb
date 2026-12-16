@@ -115,7 +115,7 @@ public class SessionConnection {
   protected IClientRPCService.Iface client;
   private long sessionId;
   private long statementId;
-  private ZoneId zoneId;
+  private volatile ZoneId zoneId;
   private volatile TEndPoint endPoint;
   private List<TEndPoint> endPointList = new ArrayList<>();
   // A newly created connection inherits the session setting, including while it is being cached.
@@ -263,7 +263,12 @@ public class SessionConnection {
     TSOpenSessionReq openReq = new TSOpenSessionReq();
     openReq.setUsername(session.username);
     openReq.setPassword(session.password);
-    openReq.setZoneId(zoneId.toString());
+    // Even a write can reconnect a cached connection before its next query synchronizes the zone.
+    ZoneId configuredZone = session.zoneId;
+    if (configuredZone != null) {
+      zoneId = configuredZone;
+    }
+    openReq.setZoneId(zoneId.getId());
     openReq.putToConfiguration("version", session.version.toString());
     openReq.putToConfiguration("sql_dialect", sqlDialect);
     // this client can assemble fragmented query results, see TSFetchResultsReq#offset
@@ -496,8 +501,8 @@ public class SessionConnection {
     }
   }
 
-  // A cached connection to another DataNode can predate a change to the default connection's
-  // time zone. The server parses SQL using the time zone of the connection that executes it.
+  // Cached connections may predate a time zone change. Both the server and the resulting
+  // SessionDataSet use the zone of the connection that executes the query.
   private void syncSessionTimeZone() throws IoTDBConnectionException, StatementExecutionException {
     ZoneId targetZone = session.zoneId;
     if (targetZone != null && !targetZone.equals(zoneId)) {
@@ -585,6 +590,7 @@ public class SessionConnection {
   protected SessionDataSet executeRawDataQuery(
       List<String> paths, long startTime, long endTime, long timeOut)
       throws StatementExecutionException, IoTDBConnectionException, RedirectException {
+    syncSessionTimeZone();
     TSRawDataQueryReq execReq =
         new TSRawDataQueryReq(sessionId, paths, startTime, endTime, statementId);
     execReq.setFetchSize(session.fetchSize);
@@ -630,6 +636,7 @@ public class SessionConnection {
 
   protected SessionDataSet executeLastDataQueryForOnePrefixPath(final List<String> prefixes)
       throws StatementExecutionException, IoTDBConnectionException, RedirectException {
+    syncSessionTimeZone();
     TSFastLastDataQueryForOnePrefixPathReq req =
         new TSFastLastDataQueryForOnePrefixPathReq(sessionId, prefixes, statementId);
     req.setFetchSize(session.fetchSize);
@@ -674,6 +681,7 @@ public class SessionConnection {
   protected Pair<SessionDataSet, TEndPoint> executeLastDataQueryForOneDevice(
       String db, String device, List<String> sensors, boolean isLegalPathNodes, long timeOut)
       throws StatementExecutionException, IoTDBConnectionException {
+    syncSessionTimeZone();
     TSFastLastDataQueryForOneDeviceReq req =
         new TSFastLastDataQueryForOneDeviceReq(sessionId, db, device, sensors, statementId);
     req.setFetchSize(session.fetchSize);
@@ -727,6 +735,7 @@ public class SessionConnection {
 
   protected SessionDataSet executeLastDataQuery(List<String> paths, long time, long timeOut)
       throws StatementExecutionException, IoTDBConnectionException, RedirectException {
+    syncSessionTimeZone();
     TSLastDataQueryReq tsLastDataQueryReq =
         new TSLastDataQueryReq(sessionId, paths, time, statementId);
     tsLastDataQueryReq.setFetchSize(session.fetchSize);
@@ -818,6 +827,7 @@ public class SessionConnection {
 
   private SessionDataSet executeAggregationQuery(TSAggregationQueryReq tsAggregationQueryReq)
       throws StatementExecutionException, IoTDBConnectionException, RedirectException {
+    syncSessionTimeZone();
     RetryResult<TSExecuteStatementResp> result =
         callWithRetryAndReconnect(
             () -> {
