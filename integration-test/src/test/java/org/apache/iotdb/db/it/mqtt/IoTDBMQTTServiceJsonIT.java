@@ -28,7 +28,6 @@ import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 import org.apache.iotdb.itbase.env.BaseEnv;
 import org.apache.iotdb.rpc.StatementExecutionException;
-import org.apache.iotdb.service.rpc.thrift.TSConnectionType;
 
 import org.apache.tsfile.read.common.Field;
 import org.apache.tsfile.read.common.RowRecord;
@@ -74,9 +73,6 @@ public class IoTDBMQTTServiceJsonIT {
     BaseEnv baseEnv = EnvFactory.getEnv();
     baseEnv.getConfig().getDataNodeConfig().setEnableMQTTService(true);
     baseEnv.getConfig().getDataNodeConfig().setMqttPayloadFormatter(FORMATTER);
-    // Keep the PUBLISH callback behind the rest of the CONNECT callback once its session is
-    // visible to fetchAllConnections().
-    baseEnv.getConfig().getDataNodeConfig().setMqttHandlerPoolSize(1);
     baseEnv.initClusterEnvironment();
   }
 
@@ -87,36 +83,27 @@ public class IoTDBMQTTServiceJsonIT {
 
   @Before
   public void setUp() throws Exception {
+    // A delayed disconnect must not remove the next test's broker session. Keep IDs within the
+    // 23-character MQTT 3.1 limit.
+    connection = createMqtt(newClientId(), USER, PASSWORD).blockingConnection();
+    connection.connect();
+  }
+
+  private MQTT createMqtt(String clientId, String user, String password) throws Exception {
     DataNodeWrapper dataNodeWrapper = EnvFactory.getEnv().getDataNodeWrapper(0);
     MQTT mqtt = new MQTT();
     mqtt.setHost(
         System.getProperty("RemoteIp", dataNodeWrapper.getIp()), dataNodeWrapper.getMqttPort());
-    mqtt.setUserName(USER);
-    mqtt.setPassword(PASSWORD);
+    mqtt.setUserName(user);
+    mqtt.setPassword(password);
     mqtt.setConnectAttemptsMax(3);
     mqtt.setReconnectDelay(1000);
-    // A delayed disconnect must not remove the next test's broker session. Keep IDs within the
-    // 23-character MQTT 3.1 limit.
-    String clientId = "client-" + UUID.randomUUID().toString().substring(0, 16);
     mqtt.setClientId(clientId);
+    return mqtt;
+  }
 
-    connection = mqtt.blockingConnection();
-    connection.connect();
-    // CONNACK can arrive before the CONNECT interceptor registers the IoTDB session.
-    try (ISession session =
-        EnvFactory.getEnv().getSessionConnection(List.of(dataNodeWrapper.getIpAndPortString()))) {
-      Awaitility.await("MQTT session " + clientId + " on " + dataNodeWrapper.getIpAndPortString())
-          .atMost(1, TimeUnit.MINUTES)
-          .pollDelay(0, TimeUnit.MILLISECONDS)
-          .pollInterval(100, TimeUnit.MILLISECONDS)
-          .until(
-              () ->
-                  session.fetchAllConnections().getConnectionInfoList().stream()
-                      .anyMatch(
-                          info ->
-                              info.getType() == TSConnectionType.MQTT_BASED
-                                  && clientId.equals(info.getConnectionId())));
-    }
+  private static String newClientId() {
+    return "client-" + UUID.randomUUID().toString().substring(0, 16);
   }
 
   @After
@@ -544,6 +531,57 @@ public class IoTDBMQTTServiceJsonIT {
       }
       assertEquals(1, timeseriesCount);
       assertFalse(session.checkTimeseriesExists("root.sg.invalid.a.b"));
+    }
+  }
+
+  /**
+   * Connect and publish with QoS 1 right after CONNACK without waiting for the broker session to
+   * appear in the connection list; the published message must be written with the new session.
+   */
+  @Test
+  public void testPublishImmediatelyAfterConnect() throws Exception {
+    BlockingConnection immediateConnection =
+        createMqtt(newClientId(), USER, PASSWORD).blockingConnection();
+    immediateConnection.connect();
+    try (final ISession session = EnvFactory.getEnv().getSessionConnection()) {
+      String payload =
+          "{"
+              + "\"device\":\"root.sg.immediate\","
+              + "\"timestamp\":1,"
+              + "\"measurements\":[\"s1\"],"
+              + "\"values\":[42.5]"
+              + "}";
+
+      immediateConnection.publish(
+          "root.sg.immediate", payload.getBytes(), QoS.AT_LEAST_ONCE, false);
+      Awaitility.await()
+          .atMost(3, TimeUnit.MINUTES)
+          .pollDelay(0, TimeUnit.MILLISECONDS)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(
+              () -> {
+                try (final SessionDataSet dataSet =
+                    session.executeQueryStatement(
+                        "select s1 from root.sg.immediate where time = 1")) {
+                  return dataSet.hasNext()
+                      && Math.abs(dataSet.next().getFields().get(0).getDoubleV() - 42.5) < 0.001;
+                } catch (StatementExecutionException e) {
+                  if (e.getMessage() != null && e.getMessage().contains("does not exist")) {
+                    return false;
+                  } else {
+                    throw e;
+                  }
+                }
+              });
+      try (final SessionDataSet dataSet =
+          session.executeQueryStatement("select s1 from root.sg.immediate where time = 1")) {
+        assertTrue(dataSet.hasNext());
+        assertEquals(42.5, dataSet.next().getFields().get(0).getDoubleV(), 0.001);
+      }
+    } finally {
+      if (immediateConnection.isConnected()) {
+        immediateConnection.disconnect();
+      }
     }
   }
 }

@@ -25,6 +25,7 @@ import org.apache.iotdb.externalservice.api.IExternalService;
 import org.apache.iotdb.mqtt.i18n.MqttMessages;
 
 import io.moquette.BrokerConstants;
+import io.moquette.broker.ClientDescriptor;
 import io.moquette.broker.Server;
 import io.moquette.broker.config.IConfig;
 import io.moquette.broker.config.MemoryConfig;
@@ -42,6 +43,7 @@ import java.util.Properties;
 public class MQTTService implements IExternalService {
   private static final Logger LOG = LoggerFactory.getLogger(MQTTService.class);
   private final Server server = new Server();
+  private MqttSessionRegistry sessionRegistry;
 
   @Override
   public void start() {
@@ -56,13 +58,18 @@ public class MQTTService implements IExternalService {
   public void startup() {
     IoTDBConfig iotDBConfig = IoTDBDescriptor.getInstance().getConfig();
     IConfig config = createBrokerConfig(iotDBConfig);
+    MqttSessionRegistry sessionRegistry =
+        new MqttSessionRegistry(iotDBConfig, this::isClientConnected);
+    this.sessionRegistry = sessionRegistry;
     List<InterceptHandler> handlers = new ArrayList<>(1);
-    handlers.add(new MPPPublishHandler(iotDBConfig));
-    IAuthenticator authenticator = new BrokerAuthenticator();
+    handlers.add(new MPPPublishHandler(iotDBConfig, sessionRegistry));
+    IAuthenticator authenticator = new BrokerAuthenticator(sessionRegistry);
 
     try {
       server.startServer(config, handlers, null, authenticator, null);
     } catch (IOException e) {
+      sessionRegistry.shutdown();
+      this.sessionRegistry = null;
       throw new RuntimeException(MqttMessages.SERVER_START_EXCEPTION, e);
     }
 
@@ -102,5 +109,30 @@ public class MQTTService implements IExternalService {
 
   public void shutdown() {
     server.stopServer();
+    if (sessionRegistry != null) {
+      sessionRegistry.shutdown();
+      sessionRegistry = null;
+    }
+  }
+
+  /**
+   * Returns whether a client with the given client ID is currently connected to the Moquette
+   * broker. Used to ignore a late disconnect notification of an old connection when a newer
+   * connection with the same client ID is already active.
+   */
+  private boolean isClientConnected(String clientId) {
+    try {
+      for (ClientDescriptor descriptor : server.listConnectedClients()) {
+        if (clientId.equals(descriptor.getClientID())) {
+          return true;
+        }
+      }
+    } catch (IllegalStateException e) {
+      // The broker is starting up or has been stopped; no client is reported as connected.
+      LOG.debug(
+          MqttMessages.LOG_MQTT_BROKER_IS_NOT_STARTED_TREATING_CLIENT_ARG_AS_DISCONNECTED_04566A4C,
+          clientId);
+    }
+    return false;
   }
 }
