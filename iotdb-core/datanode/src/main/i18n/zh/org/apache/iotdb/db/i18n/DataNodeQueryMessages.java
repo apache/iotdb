@@ -1051,6 +1051,8 @@ public final class DataNodeQueryMessages {
       "DEVICE_PATH 必须是以 root 开头的完整设备路径：%s";
   public static final String EXCEPTION_MEASUREMENTS_MUST_CONTAIN_DISTINCT_MEASUREMENT_NAMES_WITHOUT_WILDCARDS_ARG_F8B3CD30 =
       "MEASUREMENTS 必须包含不重复且不带通配符的测点名：%s";
+  public static final String EXCEPTION_OUTPUT_FORMAT_MUST_BE_WIDE_OR_PAIRED_ARG_B136179A =
+      "OUTPUT_FORMAT 必须为 WIDE 或 PAIRED：%s";
   public static final String EXCEPTION_MEASUREMENT_ARG_WAS_NOT_FOUND_FOR_DEVICE_ARG_IN_THE_SPECIFIED_TSFILES_AF954284 =
       "指定的 TsFile 中未找到测点 %s，设备为 %s";
   public static final String EXCEPTION_MEASUREMENT_ARG_CONFLICTS_WITH_ANOTHER_OUTPUT_COLUMN_084B3072 =

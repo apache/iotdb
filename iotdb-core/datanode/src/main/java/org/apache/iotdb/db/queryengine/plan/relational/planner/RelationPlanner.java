@@ -1667,7 +1667,8 @@ public class RelationPlanner implements AstVisitor<RelationPlan, Void> {
             assignments,
             handle.getDeviceMetadataInfoSwapThreshold());
     if (handle instanceof ReadTreeTsFileTableFunction.Handle treeHandle) {
-      resource.setTreeDevice(treeHandle.getDevice(), treeHandle.getMeasurementNames());
+      resource.setTreeDevice(
+          treeHandle.getDevice(), treeHandle.getMeasurementNames(), treeHandle.isPaired());
     }
     ExternalTsFileScanNode scanNode =
         new ExternalTsFileScanNode(

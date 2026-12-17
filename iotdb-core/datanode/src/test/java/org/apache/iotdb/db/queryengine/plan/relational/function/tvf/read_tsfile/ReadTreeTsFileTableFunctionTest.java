@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OutputNode;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
@@ -49,6 +50,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.distribute.TableD
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
 import org.apache.iotdb.db.storageengine.dataregion.modification.TreeDeletionEntry;
 import org.apache.iotdb.udf.api.exception.UDFArgumentNotValidException;
+import org.apache.iotdb.udf.api.relational.table.argument.Argument;
 import org.apache.iotdb.udf.api.relational.table.argument.ScalarArgument;
 import org.apache.iotdb.udf.api.type.Type;
 
@@ -73,6 +75,7 @@ import java.nio.file.Files;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -129,6 +132,166 @@ public class ReadTreeTsFileTableFunctionTest {
               "SELECT * FROM read_tree_tsfile('%s', '%s', 'S1') WHERE time >= 2 AND S1 < 50"
                   .formatted(sqlPath(file), DEVICE)));
     }
+  }
+
+  @Test(timeout = 30000)
+  public void testPairedScans() throws Exception {
+    for (boolean aligned : new boolean[] {false, true}) {
+      File file = new File(folder.getRoot(), "paired-" + aligned + ".tsfile");
+      MeasurementSchema first = new MeasurementSchema("S1", TSDataType.INT64);
+      MeasurementSchema second = new MeasurementSchema("s2", TSDataType.DOUBLE);
+      try (TsFileWriter writer = new TsFileWriter(file)) {
+        if (aligned) {
+          writer.registerAlignedTimeseries(DEVICE, List.of(first, second));
+        } else {
+          writer.registerTimeseries(DEVICE, first);
+          writer.registerTimeseries(DEVICE, second);
+        }
+        writer.writeRecord(new TSRecord(DEVICE, 1).addPoint("S1", 10L));
+        writer.writeRecord(new TSRecord(DEVICE, 2).addPoint("s2", 20.5));
+        writer.writeRecord(new TSRecord(DEVICE, 3).addPoint("S1", 30L).addPoint("s2", 31.5));
+        writer.writeRecord(new TSRecord(DEVICE, 5).addPoint("S1", 50L));
+      }
+      String base =
+          "read_tree_tsfile(PATHS => '%s', DEVICE_PATH => '%s'".formatted(sqlPath(file), DEVICE);
+      String paired = base + ", MEASUREMENTS => 's2,S1', OUTPUT_FORMAT => 'paired')";
+      ReadTreeTsFileTableFunction.Handle handle =
+          analyze(file.getAbsolutePath(), DEVICE, "s2,S1", "PAIRED");
+      assertEquals(List.of("s2_time", "s2", "s1_time", "s1"), handle.getOutputColumnNames());
+      assertEquals(
+          List.of(Type.TIMESTAMP, Type.DOUBLE, Type.TIMESTAMP, Type.INT64),
+          handle.getOutputColumnTypes());
+      assertEquals(
+          List.of(
+              List.of(2L, 20.5, 1L, 10L),
+              List.of(3L, 31.5, 3L, 30L),
+              Arrays.asList(null, null, 5L, 50L)),
+          query("SELECT * FROM " + paired));
+      // Omitting MEASUREMENTS uses the same sorted measurement order as the default format.
+      assertEquals(
+          List.of(
+              List.of(1L, 10L, 2L, 20.5),
+              List.of(3L, 30L, 3L, 31.5),
+              Arrays.asList(5L, 50L, null, null)),
+          query("SELECT * FROM " + base + ", OUTPUT_FORMAT => 'PAIRED')"));
+      assertEquals(
+          query("SELECT * FROM " + base + ")"),
+          query("SELECT * FROM " + base + ", OUTPUT_FORMAT => 'WIDE')"));
+      assertEquals(
+          List.of(List.of(3L, 2L, 2L)),
+          query("SELECT count(*), count(s2_time), count(s2) FROM " + paired));
+      // Projecting just the shorter series must retain its padding. A time predicate
+      // applied to one scan before pairing would shift the point at time 3 to row 1.
+      assertEquals(
+          List.of(Arrays.asList(null, null)),
+          query("SELECT s2_time,s2 FROM " + paired + " WHERE s2_time IS NULL"));
+      assertEquals(
+          List.of(List.of(3L, 30L, 31.5)),
+          query("SELECT s1_time,s1,s2 FROM " + paired + " WHERE s2_time > 2"));
+      assertEquals(
+          List.of(List.of(3L, 31.5)),
+          query("SELECT s1_time,s2 FROM " + paired + " ORDER BY s1_time DESC LIMIT 1 OFFSET 1"));
+      assertEquals(
+          List.of(List.of(2L, 20.5), List.of(3L, 31.5)),
+          query(
+              "SELECT * FROM read_tree_tsfile('%s','%s','s2','PAIRED')"
+                  .formatted(sqlPath(file), DEVICE)));
+    }
+  }
+
+  @Test(timeout = 30000)
+  public void testPairedAcrossBlocks() throws Exception {
+    File file = new File(folder.getRoot(), "blocks.tsfile");
+    int size = 4101;
+    long base = 1L << 55;
+    try (TsFileWriter writer = new TsFileWriter(file)) {
+      writer.registerTimeseries(DEVICE, new MeasurementSchema("x", TSDataType.INT64));
+      writer.registerTimeseries(DEVICE, new MeasurementSchema("flag", TSDataType.BOOLEAN));
+      for (int i = 0; i < size; i++) {
+        TSRecord row = new TSRecord(DEVICE, i).addPoint("x", base + i);
+        if (i % 2 == 0) {
+          row.addPoint("flag", i % 4 == 0);
+        }
+        writer.writeRecord(row);
+        if (i == 1751) {
+          writer.flush();
+        }
+      }
+    }
+    List<List<Object>> rows =
+        query(
+            "SELECT * FROM read_tree_tsfile('%s','%s','x,flag','PAIRED')"
+                .formatted(sqlPath(file), DEVICE));
+    assertEquals(size, rows.size());
+    for (int i = 0; i < size; i++) {
+      assertEquals(
+          2 * i < size
+              ? List.of((long) i, base + i, 2L * i, i % 2 == 0)
+              : Arrays.asList((long) i, base + i, null, null),
+          rows.get(i));
+    }
+  }
+
+  @Test(timeout = 30000)
+  public void testPairedFileMergeAndEmptySeries() throws Exception {
+    File first = new File(folder.getRoot(), "a.tsfile");
+    File second = new File(folder.getRoot(), "b.tsfile");
+    writePoints(first, false, 1, 100, 3);
+    writePoints(second, false, 2, 200, 3);
+    writeSeries(new File(folder.getRoot(), "c.tsfile"), DEVICE, "s2", false);
+    String paired =
+        "read_tree_tsfile('%s','%s','s1,s2','PAIRED')".formatted(sqlPath(folder.getRoot()), DEVICE);
+    assertEquals(
+        List.of(
+            List.of(1L, 101L, 1L, 1L),
+            Arrays.asList(2L, 202L, null, null),
+            Arrays.asList(3L, 203L, null, null),
+            Arrays.asList(4L, 204L, null, null)),
+        query("SELECT * FROM " + paired));
+    deletePoint(first, 1);
+    assertEquals(
+        List.of(List.of(2L, 202L, 1L, 1L)), query("SELECT * FROM " + paired + " WHERE s2=1"));
+    deletePoint(new File(folder.getRoot(), "c.tsfile"), "s2", 1);
+    assertEquals(
+        List.of(List.of(3L, 0L, 0L)),
+        query("SELECT count(*),count(s2_time),count(s2) FROM " + paired));
+    assertEquals(
+        List.of(),
+        query(
+            "SELECT * FROM read_tree_tsfile('%s','%s','s2','PAIRED')"
+                .formatted(sqlPath(folder.getRoot()), DEVICE)));
+  }
+
+  @Test
+  public void testPairedValidation() throws Exception {
+    File file = new File(folder.getRoot(), "conflict.tsfile");
+    try (TsFileWriter writer = new TsFileWriter(file)) {
+      writer.registerTimeseries(DEVICE, new MeasurementSchema("S", TSDataType.INT64));
+      writer.registerTimeseries(DEVICE, new MeasurementSchema("s_TIME", TSDataType.INT64));
+      writer.writeRecord(new TSRecord(DEVICE, 1).addPoint("S", 10L).addPoint("s_TIME", 20L));
+    }
+    String path = file.getAbsolutePath();
+    assertEquals(
+        List.of("time", "s", "s_time"), analyze(path, DEVICE, "S,s_TIME").getOutputColumnNames());
+    for (String names : List.of("S,s_TIME", "s_TIME,S")) {
+      UDFArgumentNotValidException conflict =
+          assertThrows(
+              UDFArgumentNotValidException.class, () -> analyze(path, DEVICE, names, "PAIRED"));
+      assertEquals(
+          String.format(
+              DataNodeQueryMessages
+                  .EXCEPTION_MEASUREMENT_ARG_CONFLICTS_WITH_ANOTHER_OUTPUT_COLUMN_084B3072,
+              names.split(",")[1]),
+          conflict.getMessage());
+    }
+    UDFArgumentNotValidException badFormat =
+        assertThrows(
+            UDFArgumentNotValidException.class, () -> analyze(path, DEVICE, "S", "unknown"));
+    assertEquals(
+        String.format(
+            DataNodeQueryMessages.EXCEPTION_OUTPUT_FORMAT_MUST_BE_WIDE_OR_PAIRED_ARG_B136179A,
+            "unknown"),
+        badFormat.getMessage());
   }
 
   @Test(timeout = 30000)
@@ -229,6 +392,8 @@ public class ReadTreeTsFileTableFunctionTest {
                   .EXCEPTION_MEASUREMENT_ARG_CONFLICTS_WITH_ANOTHER_OUTPUT_COLUMN_084B3072,
               name));
     }
+    assertThrows(
+        UDFArgumentNotValidException.class, () -> analyze(path, DEVICE, "S1,s1", "PAIRED"));
     assertEquals(Map.of("s1", "S1"), analyze(path, DEVICE, "S1").getMeasurementNames());
     assertEquals(Map.of("s1", "s1"), analyze(path, DEVICE, "s1").getMeasurementNames());
   }
@@ -472,22 +637,33 @@ public class ReadTreeTsFileTableFunctionTest {
   }
 
   private static void deletePoint(File file, long time) throws Exception {
+    deletePoint(file, "s1", time);
+  }
+
+  private static void deletePoint(File file, String measurement, long time) throws Exception {
     try (ModificationFile mods =
         new ModificationFile(ModificationFile.getExclusiveMods(file), false)) {
-      mods.write(new TreeDeletionEntry(new MeasurementPath(DEVICE + ".s1"), time, time));
+      mods.write(
+          new TreeDeletionEntry(new MeasurementPath(DEVICE + "." + measurement), time, time));
     }
   }
 
   private static ReadTreeTsFileTableFunction.Handle analyze(
       String paths, String device, String names) {
+    return analyze(paths, device, names, null);
+  }
+
+  private static ReadTreeTsFileTableFunction.Handle analyze(
+      String paths, String device, String names, String format) {
+    Map<String, Argument> arguments = new HashMap<>();
+    arguments.put("PATHS", new ScalarArgument(Type.STRING, paths));
+    arguments.put("DEVICE_PATH", new ScalarArgument(Type.STRING, device));
+    arguments.put("MEASUREMENTS", new ScalarArgument(Type.STRING, names));
+    if (format != null) {
+      arguments.put("OUTPUT_FORMAT", new ScalarArgument(Type.STRING, format));
+    }
     return (ReadTreeTsFileTableFunction.Handle)
-        new ReadTreeTsFileTableFunction()
-            .analyze(
-                Map.of(
-                    "PATHS", new ScalarArgument(Type.STRING, paths),
-                    "DEVICE_PATH", new ScalarArgument(Type.STRING, device),
-                    "MEASUREMENTS", new ScalarArgument(Type.STRING, names)))
-            .getTableFunctionHandle();
+        new ReadTreeTsFileTableFunction().analyze(arguments).getTableFunctionHandle();
   }
 
   private static void assertInvalid(String paths, String device, String names, String expected) {
@@ -550,7 +726,11 @@ public class ReadTreeTsFileTableFunctionTest {
         for (DataSourceOperator source : driver.getSourceOperators()) {
           source.initQueryDataSource(fragment.getSharedQueryDataSource().clone());
         }
-        return readRows(operator);
+        // OutputNode can reorder columns without a physical projection. Apply the same
+        // column mapping as TableDistributedPlanner before handing results to the client.
+        analysis.getRespDatasetHeader().setTableColumnToTsBlockIndexMap((OutputNode) root);
+        return readRows(
+            operator, analysis.getRespDatasetHeader().getColumnIndex2TsBlockColumnIndexList());
       }
     } finally {
       fragment.releaseResource();
@@ -559,7 +739,8 @@ public class ReadTreeTsFileTableFunctionTest {
     }
   }
 
-  private static List<List<Object>> readRows(Operator operator) throws Exception {
+  private static List<List<Object>> readRows(Operator operator, List<Integer> columnIndexes)
+      throws Exception {
     List<List<Object>> rows = new ArrayList<>();
     while (!operator.isFinished()) {
       // Time joins use isBlocked() to mark which children are ready to advance.
@@ -573,7 +754,8 @@ public class ReadTreeTsFileTableFunctionTest {
       }
       for (int i = 0; i < block.getPositionCount(); i++) {
         List<Object> row = new ArrayList<>();
-        for (Column column : block.getValueColumns()) {
+        for (int index : columnIndexes) {
+          Column column = block.getColumn(index);
           row.add(column.isNull(i) ? null : column.getObject(i));
         }
         rows.add(row);

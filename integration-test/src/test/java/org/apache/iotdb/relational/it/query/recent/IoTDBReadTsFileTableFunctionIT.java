@@ -160,6 +160,48 @@ public class IoTDBReadTsFileTableFunctionIT {
   }
 
   @Test
+  public void testReadTreeTsFilePaired() throws Exception {
+    File file = new File(tmpDir, "paired.tsfile");
+    String device = "root.sg.d1";
+    try (TsFileWriter writer = new TsFileWriter(file)) {
+      writer.registerTimeseries(device, new MeasurementSchema("S1", TSDataType.INT64));
+      writer.registerTimeseries(device, new MeasurementSchema("s2", TSDataType.DOUBLE));
+      writer.writeRecord(new TSRecord(device, 1).addPoint("S1", 10L));
+      writer.writeRecord(new TSRecord(device, 2).addPoint("s2", 20.5));
+      writer.writeRecord(new TSRecord(device, 3).addPoint("S1", 30L).addPoint("s2", 31.5));
+      writer.writeRecord(new TSRecord(device, 4).addPoint("S1", 40L));
+    }
+    String src =
+        "read_tree_tsfile(PATHS => '"
+            + toSqlPath(file)
+            + "', DEVICE_PATH => 'root.sg.d1', MEASUREMENTS => 's2,S1', OUTPUT_FORMAT => 'PAIRED')";
+    tableResultSetEqualTest(
+        "SELECT * FROM " + src + " ORDER BY s1_time",
+        new String[] {"s2_time", "s2", "s1_time", "s1"},
+        new String[] {
+          "1970-01-01T00:00:00.002Z,20.5,1970-01-01T00:00:00.001Z,10,",
+          "1970-01-01T00:00:00.003Z,31.5,1970-01-01T00:00:00.003Z,30,",
+          "null,null,1970-01-01T00:00:00.004Z,40,"
+        },
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "SELECT s1_time, s1, s2 FROM " + src + " WHERE s2_time > 2",
+        new String[] {"s1_time", "s1", "s2"},
+        new String[] {"1970-01-01T00:00:00.003Z,30,31.5,"},
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "SELECT count(*) AS n, count(s2_time) AS n2 FROM " + src,
+        new String[] {"n", "n2"},
+        new String[] {"3,2,"},
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "SELECT s1, s2 FROM " + src + " WHERE s1_time >= 3 ORDER BY s1_time DESC LIMIT 1 OFFSET 1",
+        new String[] {"s1", "s2"},
+        new String[] {"30,31.5,"},
+        DATABASE_NAME);
+  }
+
+  @Test
   public void testReadTreeTsFileSchemaUnion() throws Exception {
     File first = new File(tmpDir, "first.tsfile");
     File second = new File(tmpDir, "second.tsfile");

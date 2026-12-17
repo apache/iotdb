@@ -51,6 +51,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -70,10 +71,18 @@ import static org.apache.iotdb.commons.schema.table.TsTable.TIME_COLUMN_NAME;
  * missing values. For conflicting points, the larger file version wins, then the later file
  * timestamp, then the lexicographically greater absolute path. Backtick-quoted measurement names
  * may contain commas, dots and literal asterisks.
+ *
+ * <p>With {@code OUTPUT_FORMAT => 'PAIRED'}, the same selection returns {@code s2_time, s2,
+ * s1_time, s1}. Each pair contains the points of its own measurement in ascending time order.
+ * Shorter series are padded with null pairs. A row denotes a point ordinal, not a common
+ * observation time.
  */
 public final class ReadTreeTsFileTableFunction extends ReadTsFileTableFunction {
   private static final String DEVICE_PATH = "DEVICE_PATH";
   private static final String MEASUREMENTS = "MEASUREMENTS";
+  private static final String OUTPUT_FORMAT = "OUTPUT_FORMAT";
+  private static final String WIDE = "WIDE";
+  private static final String PAIRED = "PAIRED";
 
   @Override
   public List<ParameterSpecification> getArgumentsSpecifications() {
@@ -84,6 +93,11 @@ public final class ReadTreeTsFileTableFunction extends ReadTsFileTableFunction {
             .name(MEASUREMENTS)
             .type(Type.STRING)
             .defaultValue("")
+            .build(),
+        ScalarParameterSpecification.builder()
+            .name(OUTPUT_FORMAT)
+            .type(Type.STRING)
+            .defaultValue(WIDE)
             .build());
   }
 
@@ -91,13 +105,28 @@ public final class ReadTreeTsFileTableFunction extends ReadTsFileTableFunction {
   public TableFunctionAnalysis analyze(Map<String, Argument> arguments) {
     IDeviceID device = parseDevice(getRequiredStringArgument(arguments, DEVICE_PATH));
     Set<String> requested = parseMeasurements(getOptionalStringArgument(arguments, MEASUREMENTS));
+    String format =
+        arguments.containsKey(OUTPUT_FORMAT)
+            ? getOptionalStringArgument(arguments, OUTPUT_FORMAT)
+            : WIDE;
+    boolean paired = PAIRED.equalsIgnoreCase(format);
+    if (!paired && !WIDE.equalsIgnoreCase(format)) {
+      throw new UDFArgumentNotValidException(
+          String.format(
+              DataNodeQueryMessages.EXCEPTION_OUTPUT_FORMAT_MUST_BE_WIDE_OR_PAIRED_ARG_B136179A,
+              format));
+    }
     TreeSchemaCollector collector = new TreeSchemaCollector(mppQueryContext, device, requested);
     collector.collect(getTsFilePaths(arguments));
 
-    DescribedSchema.Builder schema =
-        DescribedSchema.builder().addField(TIME_COLUMN_NAME, Type.TIMESTAMP);
+    DescribedSchema.Builder schema = DescribedSchema.builder();
     List<TsTableColumnCategory> categories = new ArrayList<>();
-    categories.add(TsTableColumnCategory.TIME);
+    Set<String> outputNames = new HashSet<>();
+    if (!paired) {
+      schema.addField(TIME_COLUMN_NAME, Type.TIMESTAMP);
+      categories.add(TsTableColumnCategory.TIME);
+      outputNames.add(TIME_COLUMN_NAME);
+    }
     Map<String, String> measurementNames = new HashMap<>();
     for (String name : requested.isEmpty() ? collector.types.keySet() : requested) {
       TSDataType type = collector.types.get(name);
@@ -111,12 +140,19 @@ public final class ReadTreeTsFileTableFunction extends ReadTsFileTableFunction {
       }
       // SQL column names are case-insensitive, while tree measurement names are case-sensitive.
       String columnName = name.toLowerCase(Locale.ENGLISH);
-      if (TIME_COLUMN_NAME.equals(columnName) || measurementNames.put(columnName, name) != null) {
+      String timeName = columnName + "_time";
+      if (!outputNames.add(columnName) || (paired && !outputNames.add(timeName))) {
         throw new UDFArgumentNotValidException(
             String.format(
                 DataNodeQueryMessages
                     .EXCEPTION_MEASUREMENT_ARG_CONFLICTS_WITH_ANOTHER_OUTPUT_COLUMN_084B3072,
                 name));
+      }
+      measurementNames.put(columnName, name);
+      if (paired) {
+        // No shared time key: ordering and filtering apply to the assembled rows.
+        schema.addField(timeName, Type.TIMESTAMP);
+        categories.add(TsTableColumnCategory.FIELD);
       }
       schema.addField(columnName, UDFDataTypeTransformer.transformToUDFDataType(type));
       categories.add(TsTableColumnCategory.FIELD);
@@ -133,7 +169,8 @@ public final class ReadTreeTsFileTableFunction extends ReadTsFileTableFunction {
             categories,
             output,
             entry,
-            measurementNames);
+            measurementNames,
+            paired);
     return TableFunctionAnalysis.builder().properColumnSchema(output).handle(handle).build();
   }
 
@@ -204,6 +241,7 @@ public final class ReadTreeTsFileTableFunction extends ReadTsFileTableFunction {
 
   public static final class Handle extends ReadTsFileTableFunctionHandle {
     private final DeviceEntry device;
+    private final boolean paired;
     private final Map<String, String> measurementNames;
 
     private Handle(
@@ -211,7 +249,8 @@ public final class ReadTreeTsFileTableFunction extends ReadTsFileTableFunction {
         List<TsTableColumnCategory> categories,
         DescribedSchema output,
         DeviceEntry device,
-        Map<String, String> measurementNames) {
+        Map<String, String> measurementNames,
+        boolean paired) {
       super(
           DataNodeTableBuiltinTableFunction.READ_TREE_TSFILE.getFunctionName(),
           paths,
@@ -219,7 +258,12 @@ public final class ReadTreeTsFileTableFunction extends ReadTsFileTableFunction {
           output,
           DEVICE_TASK_BUCKET_TARGET_SIZE_IN_BYTES);
       this.device = device;
+      this.paired = paired;
       this.measurementNames = Map.copyOf(measurementNames);
+    }
+
+    public boolean isPaired() {
+      return paired;
     }
 
     public DeviceEntry getDevice() {

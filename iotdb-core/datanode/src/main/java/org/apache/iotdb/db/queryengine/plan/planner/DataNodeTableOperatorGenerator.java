@@ -104,6 +104,7 @@ import org.apache.iotdb.db.queryengine.execution.operator.source.relational.Exte
 import org.apache.iotdb.db.queryengine.execution.operator.source.relational.ExternalTsFileTableScanOperator;
 import org.apache.iotdb.db.queryengine.execution.operator.source.relational.InformationSchemaTableScanOperator;
 import org.apache.iotdb.db.queryengine.execution.operator.source.relational.LastQueryAggTableScanOperator;
+import org.apache.iotdb.db.queryengine.execution.operator.source.relational.PairedSeriesScanOperator;
 import org.apache.iotdb.db.queryengine.execution.operator.source.relational.TableScanOperator;
 import org.apache.iotdb.db.queryengine.execution.operator.source.relational.TreeAlignedDeviceViewAggregationScanOperator;
 import org.apache.iotdb.db.queryengine.execution.operator.source.relational.TreeAlignedDeviceViewScanOperator;
@@ -1292,12 +1293,19 @@ public class DataNodeTableOperatorGenerator
     // apply tree modifications and omit timestamps with no selected values.
     context.getInstanceContext().setIgnoreAllNullRows(true);
     DeviceEntry device = node.getDeviceEntries().get(0);
-    CommonTableScanOperatorParameters columns =
-        new CommonTableScanOperatorParameters(
-            node, node.getExternalTsFileQueryResource().getTreeMeasurementNames(), false);
     OperatorContext operatorContext =
         addOperatorContext(
             context, node.getPlanNodeId(), ExternalTsFileScanNode.class.getSimpleName());
+    Map<String, String> measurementNames =
+        node.getExternalTsFileQueryResource().getTreeMeasurementNames();
+    if (node.getExternalTsFileQueryResource().isPairedTreeScan()) {
+      return applyExternalTreeOffsetAndLimit(
+          node,
+          operatorContext,
+          createPairedTreeScan(node, driver, device, operatorContext, measurementNames));
+    }
+    CommonTableScanOperatorParameters columns =
+        new CommonTableScanOperatorParameters(node, measurementNames, false);
     Set<String> sensors = new HashSet<>(columns.measurementColumnNames);
     Filter timeFilter =
         node.getTimePredicate()
@@ -1341,14 +1349,74 @@ public class DataNodeTableOperatorGenerator
       driver.addSourceOperator(scan);
       result = scan;
     }
+    return new TreeToTableViewAdaptorOperator(
+        operatorContext,
+        device,
+        columns.columnsIndexArray,
+        columns.columnSchemas,
+        applyExternalTreeOffsetAndLimit(node, operatorContext, result),
+        null);
+  }
+
+  private static Operator createPairedTreeScan(
+      ExternalTsFileScanNode node,
+      DataDriverContext driver,
+      DeviceEntry device,
+      OperatorContext context,
+      Map<String, String> measurementNames) {
+    List<Operator> scans = new ArrayList<>();
+    List<TSDataType> types = new ArrayList<>();
+    Set<String> sensors = new HashSet<>(measurementNames.values());
+    if (!(device instanceof NonAlignedDeviceEntry)) {
+      sensors.add("");
+    }
+    // Only value columns map to physical measurements. Keep the declared order, independent
+    // of the projection above this scan. Each child reads exactly one series in ascending order.
+    for (Symbol symbol : node.getOutputSymbols()) {
+      ColumnSchema column = node.getAssignments().get(symbol);
+      String name = measurementNames.get(column.getName());
+      if (name == null) {
+        continue;
+      }
+      TSDataType type = getTSDataType(column.getType());
+      types.add(type);
+      MeasurementSchema schema = new MeasurementSchema(name, type);
+      AbstractDataSourceOperator scan;
+      if (device instanceof NonAlignedDeviceEntry) {
+        scan =
+            new SeriesScanOperator(
+                context,
+                node.getPlanNodeId(),
+                new NonAlignedFullPath(device.getDeviceID(), schema),
+                Ordering.ASC,
+                treeFileScanOptions(null, sensors));
+      } else {
+        scan =
+            new AlignedSeriesScanOperator(
+                context,
+                node.getPlanNodeId(),
+                new AlignedFullPath(device.getDeviceID(), List.of(name), List.of(schema), sensors),
+                Ordering.ASC,
+                treeFileScanOptions(null, sensors),
+                false,
+                List.of(type),
+                TSFileDescriptor.getInstance().getConfig().getMaxTsBlockLineNumber());
+      }
+      driver.addSourceOperator(scan);
+      scans.add(scan);
+    }
+    return new PairedSeriesScanOperator(context, scans, types);
+  }
+
+  private static Operator applyExternalTreeOffsetAndLimit(
+      ExternalTsFileScanNode node, OperatorContext operatorContext, Operator result) {
     if (node.getPushDownOffset() > 0) {
       result = new OffsetOperator(operatorContext, node.getPushDownOffset(), result);
     }
     if (node.getPushDownLimit() > 0) {
       result = new LimitOperator(operatorContext, node.getPushDownLimit(), result);
     }
-    return new TreeToTableViewAdaptorOperator(
-        operatorContext, device, columns.columnsIndexArray, columns.columnSchemas, result, null);
+    return result;
   }
 
   private static SeriesScanOptions treeFileScanOptions(Filter timeFilter, Set<String> sensors) {

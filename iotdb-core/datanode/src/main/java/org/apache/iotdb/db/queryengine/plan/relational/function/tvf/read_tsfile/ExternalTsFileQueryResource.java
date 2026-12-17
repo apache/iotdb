@@ -97,6 +97,7 @@ public class ExternalTsFileQueryResource {
   private final List<DeviceTaskPartition> deviceTaskPartitions = new ArrayList<>();
   private Comparator<DeviceEntry> deviceEntryComparator;
   private Map<String, String> treeMeasurementNames;
+  private boolean pairedTreeScan;
 
   // Counts FragmentInstances that have entered runtime datasource initialization and may read
   // files under queryTempRoot. QueryExecution cleanup only closes this resource when the count is
@@ -131,7 +132,9 @@ public class ExternalTsFileQueryResource {
     }
   }
 
-  public void setTreeDevice(DeviceEntry device, Map<String, String> measurementNames) {
+  public void setTreeDevice(
+      DeviceEntry device, Map<String, String> measurementNames, boolean paired) {
+    pairedTreeScan = paired;
     sharedDeviceEntries.add(device);
     treeMeasurementNames = measurementNames;
 
@@ -150,6 +153,10 @@ public class ExternalTsFileQueryResource {
       resource.setExclusiveModFile(
           new ModificationFile(ModificationFile.getExclusiveMods(resource.getTsFile()), false));
     }
+  }
+
+  public boolean isPairedTreeScan() {
+    return pairedTreeScan;
   }
 
   public boolean isTreeDeviceScan() {

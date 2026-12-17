@@ -64,8 +64,8 @@ public class PruneTableScanColumns extends ProjectOffPushDownRule<TableScanNode>
     if (node instanceof AggregationTableScanNode) {
       return Optional.empty();
     }
-    // The union of the selected tree measurements determines the rows, even for count(*)
-    // or a projection that only references time.
+    // Every selected tree measurement contributes rows (timestamp union or longest series),
+    // even for count(*) or a projection that only references another measurement.
     if (node instanceof ExternalTsFileScanNode external && external.isTreeDeviceScan()) {
       return Optional.empty();
     }

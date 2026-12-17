@@ -493,6 +493,10 @@ public class PushPredicateIntoTableScan implements PlanOptimizer {
         return tableScanNode;
       }
 
+      // Filtering any one series before pairing would shift all subsequent point ordinals.
+      if (tableScanNode.getExternalTsFileQueryResource().isPairedTreeScan()) {
+        return new FilterNode(queryId.genPlanNodeId(), tableScanNode, context.inheritedPredicate);
+      }
       return combineFilterAndScan(tableScanNode, context.inheritedPredicate);
     }
 

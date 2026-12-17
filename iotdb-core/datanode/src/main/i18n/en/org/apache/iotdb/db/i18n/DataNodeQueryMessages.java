@@ -1071,6 +1071,8 @@ public final class DataNodeQueryMessages {
       "DEVICE_PATH must be an exact device path starting with root: %s";
   public static final String EXCEPTION_MEASUREMENTS_MUST_CONTAIN_DISTINCT_MEASUREMENT_NAMES_WITHOUT_WILDCARDS_ARG_F8B3CD30 =
       "MEASUREMENTS must contain distinct measurement names without wildcards: %s";
+  public static final String EXCEPTION_OUTPUT_FORMAT_MUST_BE_WIDE_OR_PAIRED_ARG_B136179A =
+      "OUTPUT_FORMAT must be WIDE or PAIRED: %s";
   public static final String EXCEPTION_MEASUREMENT_ARG_WAS_NOT_FOUND_FOR_DEVICE_ARG_IN_THE_SPECIFIED_TSFILES_AF954284 =
       "Measurement %s was not found for device %s in the specified TsFiles";
   public static final String EXCEPTION_MEASUREMENT_ARG_CONFLICTS_WITH_ANOTHER_OUTPUT_COLUMN_084B3072 =
