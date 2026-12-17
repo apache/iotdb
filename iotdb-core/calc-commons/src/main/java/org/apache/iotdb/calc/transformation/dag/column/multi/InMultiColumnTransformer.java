@@ -25,6 +25,8 @@ import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.read.common.type.BooleanType;
 
+import javax.annotation.Nullable;
+
 import java.util.List;
 
 public abstract class InMultiColumnTransformer extends MultiColumnTransformer {
@@ -41,26 +43,28 @@ public abstract class InMultiColumnTransformer extends MultiColumnTransformer {
   @Override
   protected void doTransform(
       List<Column> childrenColumns, ColumnBuilder builder, int positionCount) {
-    for (int i = 0; i < positionCount; i++) {
-      if (!childrenColumns.get(0).isNull(i)) {
-        builder.writeBoolean(satisfy(childrenColumns, i));
-      } else {
-        builder.appendNull();
-      }
-    }
+    doTransform(childrenColumns, builder, positionCount, null);
   }
 
   @Override
   protected void doTransform(
       List<Column> childrenColumns, ColumnBuilder builder, int positionCount, boolean[] selection) {
+    Column input = childrenColumns.get(0);
     for (int i = 0; i < positionCount; i++) {
-      if (selection[i] && !childrenColumns.get(0).isNull(i)) {
-        builder.writeBoolean(satisfy(childrenColumns, i));
-      } else {
+      if ((selection != null && !selection[i]) || input.isNull(i)) {
         builder.appendNull();
+        continue;
+      }
+      Boolean result = satisfy(childrenColumns, i);
+      if (result == null) {
+        builder.appendNull();
+      } else {
+        builder.writeBoolean(result);
       }
     }
   }
 
-  protected abstract boolean satisfy(List<Column> childrenColumns, int index);
+  /** A match takes precedence over NULL. Without a match, any NULL candidate makes IN unknown. */
+  @Nullable
+  protected abstract Boolean satisfy(List<Column> childrenColumns, int index);
 }

@@ -106,7 +106,19 @@ public class InMultiColumnTransformerTest {
     // A null slot can contain 0 or false in the underlying array.
     InMultiColumnTransformer in = transformer(List.of(), column(b, a), column(null, a));
     in.evaluate();
-    assertResult(in.getColumn(), false, true);
+    assertResult(in.getColumn(), null, true);
+  }
+
+  @Test
+  public void testNullableCandidatesWithSelection() {
+    InMultiColumnTransformer in =
+        transformer(
+            List.of(),
+            column(a, a, a, a, a),
+            column(null, b, null, b, a),
+            column(b, null, a, b, a));
+    in.evaluateWithSelection(new boolean[] {true, true, true, true, false});
+    assertResult(in.getColumn(), null, null, true, false, null);
   }
 
   @Test

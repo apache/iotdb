@@ -106,6 +106,53 @@ public abstract class IoTDBInTableIT extends IoTDBOldQueryITBase {
   }
 
   @Test
+  public void testDynamicInAndNotInWithNullCandidate() {
+    tableResultSetEqualTest(
+        "SELECT x IN (y, 1.0) AS hit, x NOT IN (y, 1.0) AS miss FROM dynamic_in ORDER BY time",
+        new String[] {"hit", "miss"},
+        new String[] {"true,false,", "false,true,", "true,false,", "null,null,"},
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testDynamicNotInFiltersUnknown() {
+    tableResultSetEqualTest(
+        "SELECT x FROM dynamic_in WHERE x NOT IN (y, 1.0) ORDER BY time DESC",
+        new String[] {"x"},
+        new String[] {"-2.0,"},
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testInWithNullLiteral() {
+    tableResultSetEqualTest(
+        "SELECT x IN (NULL, y) AS hit, x NOT IN (NULL, 1.0) AS miss "
+            + "FROM dynamic_in ORDER BY time",
+        new String[] {"hit", "miss"},
+        new String[] {"null,false,", "null,null,", "true,false,", "null,null,"},
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testInWithNullLiteralInFilter() {
+    tableResultSetEqualTest(
+        "SELECT x FROM dynamic_in WHERE x IN (NULL, 1.0) ORDER BY time",
+        new String[] {"x"},
+        new String[] {"1.0,", "1.0,"},
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "SELECT x FROM dynamic_in WHERE time IN (2, NULL)",
+        new String[] {"x"},
+        new String[] {"-2.0,"},
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "SELECT COUNT(*) AS n FROM dynamic_in WHERE id NOT IN ('other', NULL)",
+        new String[] {"n"},
+        new String[] {"0,"},
+        DATABASE_NAME);
+  }
+
+  @Test
   public void testInWithConstantsOnly() {
     tableResultSetEqualTest(
         "SELECT x IN (1.0, 99.0) AS hit FROM dynamic_in ORDER BY time",
