@@ -31,20 +31,19 @@ import org.junit.After;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongConsumer;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
@@ -56,16 +55,17 @@ public class MqttSessionRegistryTest {
 
   private static final String CLIENT_ID = "client";
   private static final String USER = "user";
+  private static final String OTHER_USER = "other-user";
   private static final String PASSWORD = "password";
 
   private SessionManager sessionManager;
   private MqttSessionRegistry registry;
 
-  private void mockSuccessfulLogin(String username) {
+  private void mockSuccessfulLogin() {
     sessionManager = mock(SessionManager.class);
     when(sessionManager.login(
             any(IClientSession.class),
-            eq(username),
+            anyString(),
             anyString(),
             anyString(),
             eq(TSProtocolVersion.IOTDB_SERVICE_PROTOCOL_V3),
@@ -74,7 +74,7 @@ public class MqttSessionRegistryTest {
         .thenAnswer(
             invocation -> {
               IClientSession session = invocation.getArgument(0);
-              session.setUsername(username);
+              session.setUsername(invocation.getArgument(1));
               session.setLogin(true);
               BasicOpenSessionResp response = new BasicOpenSessionResp();
               response.setCode(TSStatusCode.SUCCESS_STATUS.getStatusCode());
@@ -82,20 +82,19 @@ public class MqttSessionRegistryTest {
             });
   }
 
-  private MqttSessionRegistry createRegistry(AtomicBoolean clientConnected) {
-    return new MqttSessionRegistry(
-        sessionManager, SqlDialect.TREE, clientId -> clientConnected.get(), queryId -> {}, 0L);
+  private MqttSessionRegistry createRegistry() {
+    return new MqttSessionRegistry(sessionManager, SqlDialect.TREE, queryId -> {}, 0L);
   }
 
   private MqttSessionRegistry createRegistry(
-      AtomicBoolean clientConnected, long cleanupDelayMillis, long connectCompletionTimeoutMillis) {
+      AtomicBoolean clientConnected, long cleanupDelayMillis, long connectTimeoutMillis) {
     return new MqttSessionRegistry(
         sessionManager,
         SqlDialect.TREE,
-        clientId -> clientConnected.get(),
+        ignored -> clientConnected.get(),
         queryId -> {},
         cleanupDelayMillis,
-        connectCompletionTimeoutMillis);
+        connectTimeoutMillis);
   }
 
   @After
@@ -106,16 +105,16 @@ public class MqttSessionRegistryTest {
   }
 
   @Test
-  public void loginIfAbsentLogsInAndRegistersSessionOnce() {
-    mockSuccessfulLogin(USER);
-    registry = createRegistry(new AtomicBoolean(false));
+  public void loginLogsInAndRegistersSession() {
+    mockSuccessfulLogin();
+    registry = createRegistry();
 
-    assertTrue(registry.loginIfAbsent(CLIENT_ID, USER, PASSWORD));
-    assertTrue(registry.loginIfAbsent(CLIENT_ID, USER, PASSWORD));
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
 
     MqttClientSession session = registry.getSession(CLIENT_ID);
     assertNotNull(session);
     assertEquals(USER, session.getUsername());
+    assertSame(session, registry.getSession(CLIENT_ID, USER));
     verify(sessionManager, times(1))
         .login(
             any(IClientSession.class),
@@ -126,6 +125,29 @@ public class MqttSessionRegistryTest {
             eq(ClientVersion.V_1_0),
             eq(SqlDialect.TREE));
     verify(sessionManager, times(1)).registerSessionForMqtt(session);
+  }
+
+  @Test
+  public void loginCreatesSeparateConnectionGenerations() {
+    mockSuccessfulLogin();
+    registry = createRegistry();
+
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
+    registry.connectionEstablished(CLIENT_ID, USER);
+    MqttClientSession firstSession = registry.getSession(CLIENT_ID);
+    assertTrue(registry.login(CLIENT_ID, OTHER_USER, PASSWORD));
+    registry.connectionEstablished(CLIENT_ID, OTHER_USER);
+    MqttClientSession secondSession = registry.getSession(CLIENT_ID);
+
+    assertNotSame(firstSession, secondSession);
+    assertEquals(OTHER_USER, secondSession.getUsername());
+    verify(sessionManager, times(2)).registerSessionForMqtt(any(IClientSession.class));
+    assertSame(firstSession, registry.getSession(CLIENT_ID, USER));
+    assertSame(secondSession, registry.getSession(CLIENT_ID, OTHER_USER));
+    verify(sessionManager, never()).removeCurrSessionForMqtt(firstSession);
+    verify(sessionManager, never()).closeSession(eq(firstSession), any(LongConsumer.class));
+    verify(sessionManager, never()).removeCurrSessionForMqtt(secondSession);
+    verify(sessionManager, never()).closeSession(eq(secondSession), any(LongConsumer.class));
   }
 
   @Test
@@ -142,20 +164,46 @@ public class MqttSessionRegistryTest {
             any(ClientVersion.class),
             any(SqlDialect.class)))
         .thenReturn(response);
-    registry = createRegistry(new AtomicBoolean(false));
+    registry = createRegistry();
 
-    assertFalse(registry.loginIfAbsent(CLIENT_ID, USER, PASSWORD));
+    assertFalse(registry.login(CLIENT_ID, USER, PASSWORD));
     assertNull(registry.getSession(CLIENT_ID));
     verify(sessionManager, never()).registerSessionForMqtt(any());
   }
 
   @Test
-  public void logoutClosesDisconnectedSession() {
-    mockSuccessfulLogin(USER);
-    registry = createRegistry(new AtomicBoolean(false));
-    assertTrue(registry.loginIfAbsent(CLIENT_ID, USER, PASSWORD));
-    registry.connectionEstablished(CLIENT_ID, USER);
+  public void loginFailureKeepsExistingSession() {
+    mockSuccessfulLogin();
+    BasicOpenSessionResp failure = new BasicOpenSessionResp();
+    failure.setCode(TSStatusCode.USER_LOGIN_LOCKED.getStatusCode());
+    when(sessionManager.login(
+            any(IClientSession.class),
+            eq(OTHER_USER),
+            anyString(),
+            anyString(),
+            any(TSProtocolVersion.class),
+            any(ClientVersion.class),
+            any(SqlDialect.class)))
+        .thenReturn(failure);
+    registry = createRegistry();
+
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
     MqttClientSession session = registry.getSession(CLIENT_ID);
+    registry.connectionEstablished(CLIENT_ID, USER);
+    assertFalse(registry.login(CLIENT_ID, OTHER_USER, PASSWORD));
+
+    assertSame(session, registry.getSession(CLIENT_ID));
+    verify(sessionManager, never()).removeCurrSessionForMqtt(any());
+    verify(sessionManager, never()).closeSession(any(), any(LongConsumer.class));
+  }
+
+  @Test
+  public void logoutClosesDisconnectedSession() {
+    mockSuccessfulLogin();
+    registry = createRegistry();
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
+    MqttClientSession session = registry.getSession(CLIENT_ID);
+    registry.connectionEstablished(CLIENT_ID, USER);
 
     registry.logout(CLIENT_ID, USER);
 
@@ -166,11 +214,13 @@ public class MqttSessionRegistryTest {
 
   @Test
   public void logoutIgnoresNotificationOfAnotherUser() throws Exception {
-    mockSuccessfulLogin(USER);
-    registry = createRegistry(new AtomicBoolean(false));
-    assertTrue(registry.loginIfAbsent(CLIENT_ID, USER, PASSWORD));
+    mockSuccessfulLogin();
+    registry = createRegistry();
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
+    registry.connectionEstablished(CLIENT_ID, USER);
 
-    registry.logout(CLIENT_ID, "other-user");
+    // A late connection-lost notification of an earlier connection with another user.
+    registry.logout(CLIENT_ID, OTHER_USER);
 
     Thread.sleep(100);
     verify(sessionManager, never()).removeCurrSessionForMqtt(any());
@@ -179,45 +229,136 @@ public class MqttSessionRegistryTest {
   }
 
   @Test
-  public void logoutKeepsSessionWhileClientIsConnected() throws Exception {
-    mockSuccessfulLogin(USER);
-    AtomicBoolean clientConnected = new AtomicBoolean(true);
-    registry = createRegistry(clientConnected);
-    assertTrue(registry.loginIfAbsent(CLIENT_ID, USER, PASSWORD));
+  public void queuedPublishAfterDisconnectKeepsItsOriginalLoginDuringGracePeriod() {
+    mockSuccessfulLogin();
+    registry = new MqttSessionRegistry(sessionManager, SqlDialect.TREE, queryId -> {}, 200L);
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
     registry.connectionEstablished(CLIENT_ID, USER);
+    MqttClientSession oldSession = registry.getSession(CLIENT_ID);
+    assertTrue(registry.login(CLIENT_ID, OTHER_USER, PASSWORD));
+    registry.connectionEstablished(CLIENT_ID, OTHER_USER);
+    MqttClientSession newSession = registry.getSession(CLIENT_ID);
 
     registry.logout(CLIENT_ID, USER);
 
-    verify(sessionManager, after(200).never()).removeCurrSessionForMqtt(any());
-    assertNotNull(registry.getSession(CLIENT_ID));
+    // A queued callback still carries the old username after the disconnect callback runs.
+    assertSame(oldSession, registry.getSession(CLIENT_ID, USER));
+    assertSame(newSession, registry.getSession(CLIENT_ID, OTHER_USER));
+    verify(sessionManager, timeout(2000)).closeSession(eq(oldSession), any(LongConsumer.class));
+    assertNull(registry.getSession(CLIENT_ID, USER));
+    assertSame(newSession, registry.getSession(CLIENT_ID, OTHER_USER));
+    verify(sessionManager, never()).closeSession(eq(newSession), any(LongConsumer.class));
+  }
 
-    clientConnected.set(false);
+  @Test
+  public void delayedLogoutClosesOldGenerationWhenUsernameIsUnchanged() {
+    mockSuccessfulLogin();
+    registry = new MqttSessionRegistry(sessionManager, SqlDialect.TREE, queryId -> {}, 200L);
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
+    registry.connectionEstablished(CLIENT_ID, USER);
+    MqttClientSession firstSession = registry.getSession(CLIENT_ID);
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
+    registry.connectionEstablished(CLIENT_ID, USER);
+    MqttClientSession secondSession = registry.getSession(CLIENT_ID);
+
+    // New publishes use the replacement generation, while the old connection's delayed
+    // notification still retires the oldest generation for the shared username.
+    assertSame(secondSession, registry.getSession(CLIENT_ID, USER));
+
     registry.logout(CLIENT_ID, USER);
-    verify(sessionManager, timeout(2000)).removeCurrSessionForMqtt(any());
+
+    verify(sessionManager, timeout(2000)).removeCurrSessionForMqtt(firstSession);
+    verify(sessionManager, timeout(2000)).closeSession(eq(firstSession), any(LongConsumer.class));
+    assertSame(secondSession, registry.getSession(CLIENT_ID));
+    assertSame(secondSession, registry.getSession(CLIENT_ID, USER));
+    verify(sessionManager, never()).removeCurrSessionForMqtt(secondSession);
+    verify(sessionManager, never()).closeSession(eq(secondSession), any(LongConsumer.class));
+  }
+
+  @Test
+  public void cleanupOfOldGenerationPreservesReplacementConnectedDuringGracePeriod() {
+    mockSuccessfulLogin();
+    registry = new MqttSessionRegistry(sessionManager, SqlDialect.TREE, queryId -> {}, 200L);
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
+    registry.connectionEstablished(CLIENT_ID, USER);
+    MqttClientSession firstSession = registry.getSession(CLIENT_ID);
+
+    registry.logout(CLIENT_ID, USER);
+    // A replacement session is created before the old generation is cleaned up.
+    assertTrue(registry.login(CLIENT_ID, OTHER_USER, PASSWORD));
+    registry.connectionEstablished(CLIENT_ID, OTHER_USER);
+    MqttClientSession secondSession = registry.getSession(CLIENT_ID);
+
+    verify(sessionManager, timeout(2000)).removeCurrSessionForMqtt(firstSession);
+    assertSame(secondSession, registry.getSession(CLIENT_ID));
+    assertSame(secondSession, registry.getSession(CLIENT_ID, OTHER_USER));
+  }
+
+  @Test
+  public void delayedCleanupDoesNotCloseReplacedSession() throws Exception {
+    mockSuccessfulLogin();
+    registry = new MqttSessionRegistry(sessionManager, SqlDialect.TREE, queryId -> {}, 200L);
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
+    registry.connectionEstablished(CLIENT_ID, USER);
+    MqttClientSession firstSession = registry.getSession(CLIENT_ID);
+
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
+    registry.connectionEstablished(CLIENT_ID, USER);
+    MqttClientSession secondSession = registry.getSession(CLIENT_ID);
+    registry.logout(CLIENT_ID, USER);
+
+    assertNotSame(firstSession, secondSession);
+    Thread.sleep(400);
+    verify(sessionManager, times(1)).closeSession(eq(firstSession), any(LongConsumer.class));
+    verify(sessionManager, never()).closeSession(eq(secondSession), any(LongConsumer.class));
+    assertSame(secondSession, registry.getSession(CLIENT_ID));
+  }
+
+  @Test
+  public void incompleteConnectClosesItsSessionAfterTimeout() {
+    mockSuccessfulLogin();
+    registry = createRegistry(new AtomicBoolean(false), 20L, 50L);
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
+    MqttClientSession session = registry.getSession(CLIENT_ID);
+
+    verify(sessionManager, timeout(2000)).closeSession(eq(session), any(LongConsumer.class));
     assertNull(registry.getSession(CLIENT_ID));
   }
 
   @Test
-  public void cleanupIsCancelledWhenClientConnectsDuringGracePeriod() {
-    mockSuccessfulLogin(USER);
-    AtomicBoolean clientConnected = new AtomicBoolean(false);
-    registry = createRegistry(clientConnected, 200L, 30000L);
-    assertTrue(registry.loginIfAbsent(CLIENT_ID, USER, PASSWORD));
+  public void completedConnectKeepsItsSessionAfterTimeout() throws Exception {
+    mockSuccessfulLogin();
+    registry = createRegistry(new AtomicBoolean(false), 20L, 50L);
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
+    MqttClientSession session = registry.getSession(CLIENT_ID);
     registry.connectionEstablished(CLIENT_ID, USER);
 
-    registry.logout(CLIENT_ID, USER);
-    // A newer connection completes its handshake before the grace period expires.
-    clientConnected.set(true);
+    Thread.sleep(120L);
+    verify(sessionManager, never()).closeSession(eq(session), any(LongConsumer.class));
+    assertSame(session, registry.getSession(CLIENT_ID));
+  }
 
-    verify(sessionManager, after(500).never()).removeCurrSessionForMqtt(any());
-    assertNotNull(registry.getSession(CLIENT_ID));
+  @Test
+  public void incompleteConnectIsClosedAfterConnectedSocketDisconnects() throws Exception {
+    mockSuccessfulLogin();
+    AtomicBoolean clientConnected = new AtomicBoolean(true);
+    registry = createRegistry(clientConnected, 20L, 50L);
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
+    MqttClientSession session = registry.getSession(CLIENT_ID);
+
+    Thread.sleep(100L);
+    verify(sessionManager, never()).closeSession(eq(session), any(LongConsumer.class));
+
+    clientConnected.set(false);
+    verify(sessionManager, timeout(2000)).closeSession(eq(session), any(LongConsumer.class));
+    assertNull(registry.getSession(CLIENT_ID));
   }
 
   @Test
   public void shutdownClosesRemainingSessions() {
-    mockSuccessfulLogin(USER);
-    registry = createRegistry(new AtomicBoolean(false));
-    assertTrue(registry.loginIfAbsent(CLIENT_ID, USER, PASSWORD));
+    mockSuccessfulLogin();
+    registry = createRegistry();
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
     ArgumentCaptor<IClientSession> sessionCaptor = ArgumentCaptor.forClass(IClientSession.class);
 
     registry.shutdown();
@@ -225,77 +366,6 @@ public class MqttSessionRegistryTest {
     verify(sessionManager).removeCurrSessionForMqtt(any());
     verify(sessionManager).closeSession(sessionCaptor.capture(), any(LongConsumer.class));
     assertTrue(sessionCaptor.getValue() instanceof MqttClientSession);
-    assertNull(registry.getSession(CLIENT_ID));
-  }
-
-  @Test
-  public void incompleteConnectClosesItsSessionAfterTimeout() {
-    mockSuccessfulLogin(USER);
-    registry = createRegistry(new AtomicBoolean(false), 0L, 100L);
-
-    assertTrue(registry.loginIfAbsent(CLIENT_ID, USER, PASSWORD));
-    MqttClientSession session = registry.getSession(CLIENT_ID);
-
-    verify(sessionManager, timeout(2000)).removeCurrSessionForMqtt(session);
-    verify(sessionManager, timeout(2000)).closeSession(eq(session), any(LongConsumer.class));
-    assertNull(registry.getSession(CLIENT_ID));
-  }
-
-  @Test
-  public void completedConnectKeepsItsSessionAfterTimeout() {
-    mockSuccessfulLogin(USER);
-    registry = createRegistry(new AtomicBoolean(false), 0L, 100L);
-
-    assertTrue(registry.loginIfAbsent(CLIENT_ID, USER, PASSWORD));
-    MqttClientSession session = registry.getSession(CLIENT_ID);
-    registry.connectionEstablished(CLIENT_ID, USER);
-
-    verify(sessionManager, after(300).never()).removeCurrSessionForMqtt(any());
-    assertEquals(session, registry.getSession(CLIENT_ID));
-  }
-
-  @Test
-  public void incompleteConnectIsClosedAfterConnectedSocketDisconnects() {
-    mockSuccessfulLogin(USER);
-    AtomicBoolean clientConnected = new AtomicBoolean(true);
-    CountDownLatch connectivityChecks = new CountDownLatch(2);
-    CountDownLatch disconnectedCheck = new CountDownLatch(1);
-    registry =
-        new MqttSessionRegistry(
-            sessionManager,
-            SqlDialect.TREE,
-            clientId -> {
-              boolean connected = clientConnected.get();
-              if (connected) {
-                connectivityChecks.countDown();
-              } else {
-                disconnectedCheck.countDown();
-              }
-              return connected;
-            },
-            queryId -> {},
-            100L,
-            100L);
-
-    assertTrue(registry.loginIfAbsent(CLIENT_ID, USER, PASSWORD));
-    MqttClientSession session = registry.getSession(CLIENT_ID);
-
-    try {
-      assertTrue(connectivityChecks.await(2, TimeUnit.SECONDS));
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new AssertionError(e);
-    }
-    clientConnected.set(false);
-    try {
-      assertTrue(disconnectedCheck.await(2, TimeUnit.SECONDS));
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new AssertionError(e);
-    }
-
-    verify(sessionManager, timeout(2000)).removeCurrSessionForMqtt(session);
-    verify(sessionManager, timeout(2000)).closeSession(eq(session), any(LongConsumer.class));
     assertNull(registry.getSession(CLIENT_ID));
   }
 }

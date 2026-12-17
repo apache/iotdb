@@ -48,6 +48,7 @@ import org.apache.iotdb.rpc.TSStatusCode;
 
 import io.moquette.interception.AbstractInterceptHandler;
 import io.moquette.interception.messages.InterceptConnectMessage;
+import io.moquette.interception.messages.InterceptConnectionLostMessage;
 import io.moquette.interception.messages.InterceptDisconnectMessage;
 import io.moquette.interception.messages.InterceptPublishMessage;
 import io.netty.buffer.ByteBuf;
@@ -104,10 +105,15 @@ public class MPPPublishHandler extends AbstractInterceptHandler {
   }
 
   @Override
+  public void onConnectionLost(InterceptConnectionLostMessage msg) {
+    sessionRegistry.logout(msg.getClientID(), msg.getUsername());
+  }
+
+  @Override
   public void onPublish(InterceptPublishMessage msg) {
     try {
       String clientId = msg.getClientID();
-      MqttClientSession session = sessionRegistry.getSession(clientId);
+      MqttClientSession session = sessionRegistry.getSession(clientId, msg.getUsername());
       if (session == null) {
         LOG.warn(
             MqttMessages
