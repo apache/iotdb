@@ -66,5 +66,10 @@ public final class MqttMessages {
       + " {}, because ";
   public static final String LOG_MEET_ERROR_INSERTING_DEVICE_ARG_MEASUREMENTS_ARG_AT_TIME_ARG_680D67D2 = "meet error when inserting device {}, measurements {}, at time {}, because ";
   public static final String LOG_START_MQTT_SERVICE_SUCCESSFULLY_LISTENING_IP_ARG_PORT_ARG_47CE46D5 = "Start MQTT service successfully, listening on ip {} port {}";
+  public static final String LOG_DROP_PUBLISH_MESSAGE_FROM_CLIENT_ARG_ON_TOPIC_ARG_NO_MQTT_SESSION_IS_REGISTERED_FOR_THE_CLIENT_E20BD10D = "Drop publish message from client {} on topic {}: no MQTT session is registered for the client.";
+  public static final String LOG_FAILED_TO_LOG_IN_MQTT_CLIENT_ARG_USER_ARG_LOGIN_RETURNED_CODE_ARG_WITH_MESSAGE_ARG_6D3734AF = "Failed to log in MQTT client {}, user {}: login returned code {} with message {}.";
+  public static final String LOG_FAILED_TO_CREATE_MQTT_SESSION_FOR_CLIENT_ARG_USER_ARG_7A5C4C20 = "Failed to create MQTT session for client {}, user {}.";
+  public static final String LOG_FAILED_TO_CLOSE_MQTT_SESSION_FOR_CLIENT_ARG_9FCDD14E = "Failed to close MQTT session for client {}.";
+  public static final String LOG_MQTT_BROKER_IS_NOT_STARTED_TREATING_CLIENT_ARG_AS_DISCONNECTED_04566A4C = "MQTT broker is not started; treating client {} as disconnected.";
 
 }
