@@ -85,7 +85,6 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
 
   private int nextChunkMetadataIndex;
   private DirectQueryChunk[] pendingChunks;
-  private long retainedRunBytes;
   private long[] globalChunkHeaderOffsets = new long[0];
   private DirectQueryChunk.Window[] pendingWindows;
   private Chunk sharedTimeChunk;
@@ -446,32 +445,37 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
             sequential ? sortedChunkMetadata(chunkMetadata) : Collections.emptyList();
         final Map<Long, Long> nextChunkOffsets =
             sequential ? nextChunkOffsets(allChunks) : Collections.emptyMap();
-        if (sequential && !allChunks.isEmpty()) {
-          final long finalChunkOffset =
-              allChunks.get(allChunks.size() - 1).getOffsetOfChunkHeader();
-          if (globalChunkHeaderOffsets.length > 0) {
-            final int index = Arrays.binarySearch(globalChunkHeaderOffsets, finalChunkOffset);
-            if (index >= 0
-                && index + 1 < globalChunkHeaderOffsets.length
-                && globalChunkHeaderOffsets[index + 1] > finalChunkOffset) {
-              nextChunkOffsets.put(finalChunkOffset, globalChunkHeaderOffsets[index + 1]);
-            }
+        final long finalChunkOffset =
+            sequential && !allChunks.isEmpty()
+                ? allChunks.get(allChunks.size() - 1).getOffsetOfChunkHeader()
+                : -1L;
+        if (finalChunkOffset >= 0 && globalChunkHeaderOffsets.length > 0) {
+          final int index = Arrays.binarySearch(globalChunkHeaderOffsets, finalChunkOffset);
+          if (index >= 0
+              && index + 1 < globalChunkHeaderOffsets.length
+              && globalChunkHeaderOffsets[index + 1] > finalChunkOffset) {
+            nextChunkOffsets.put(finalChunkOffset, globalChunkHeaderOffsets[index + 1]);
           }
         }
         final boolean fullGroupSelected = sequential && allChunks.size() == values.size() + 1;
-        final long lastChunkOffset =
-            fullGroupSelected ? allChunks.get(allChunks.size() - 1).getOffsetOfChunkHeader() : -1L;
+        final long lastChunkOffset = fullGroupSelected ? finalChunkOffset : -1L;
         final DirectQueryChunk[] chunks = new DirectQueryChunk[values.size() + 1];
         chunks[0] =
             newDirectChunk(
                 (ChunkMetadata) chunkMetadata.getTimeChunkMetadata(),
                 nextChunkOffsets,
                 sequential,
-                lastChunkOffset);
+                lastChunkOffset,
+                finalChunkOffset);
         selectedFields = new ArrayList<>(values.size());
         for (final IChunkMetadata value : values) {
           final DirectQueryChunk chunk =
-              newDirectChunk((ChunkMetadata) value, nextChunkOffsets, sequential, lastChunkOffset);
+              newDirectChunk(
+                  (ChunkMetadata) value,
+                  nextChunkOffsets,
+                  sequential,
+                  lastChunkOffset,
+                  finalChunkOffset);
           if (chunk.header() == null || chunk.header().getDataSize() > 0) {
             selectedFields.add(fieldIndexes.get(value.getMeasurementUid()));
             chunks[selectedFields.size()] = chunk;
@@ -483,23 +487,6 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
         }
         pendingWindows =
             sequential ? null : DirectQueryChunk.windows(dataReader, chunks, startTime, endTime);
-        final DirectQueryChunk.Run run = sequential ? attachChunkRun(allChunks, chunks) : null;
-        if (run != null) {
-          // Charge the whole run before reading it, and keep the charge until the last chunk
-          // referring to the buffer is released. Charging only the current subset would let the
-          // pipe memory manager miss most of the retained run when a wide group is split.
-          final long previousRetainedRunBytes = retainedRunBytes;
-          final long runBytes = run.length();
-          chunkBlock.forceResize(runBytes);
-          retainedRunBytes = runBytes;
-          if (!run.load(dataReader)) {
-            retainedRunBytes = previousRetainedRunBytes;
-            chunkBlock.forceResize(previousRetainedRunBytes);
-          }
-        }
-        if (fullGroupSelected && chunks[chunks.length - 1].header() == null) {
-          chunks[chunks.length - 1].ensureHeader(dataReader);
-        }
         if (pendingWindows != null && pendingWindows[0].isEmpty()) {
           pendingWindows = null;
           Arrays.fill(chunks, null);
@@ -686,14 +673,16 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
       final ChunkMetadata metadata,
       final Map<Long, Long> nextChunkOffsets,
       final boolean sequential,
-      final long lastChunkOffset)
+      final long lastChunkOffset,
+      final long finalChunkOffset)
       throws IOException {
     if (sequential) {
       final Long endOffset = nextChunkOffsets.get(metadata.getOffsetOfChunkHeader());
       if (endOffset != null
           && endOffset > metadata.getOffsetOfChunkHeader()
           && endOffset - metadata.getOffsetOfChunkHeader() <= Integer.MAX_VALUE) {
-        return DirectQueryChunk.sequential(metadata, endOffset);
+        return DirectQueryChunk.sequential(
+            metadata, endOffset, metadata.getOffsetOfChunkHeader() == finalChunkOffset);
       }
       if (metadata.getOffsetOfChunkHeader() == lastChunkOffset) {
         return DirectQueryChunk.deferred(metadata);
@@ -702,49 +691,8 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     return new DirectQueryChunk(dataReader, metadata);
   }
 
-  private DirectQueryChunk.Run attachChunkRun(
-      final List<IChunkMetadata> allChunks, final DirectQueryChunk[] selectedChunks)
-      throws IOException {
-    if (allChunks.size() < 2 || selectedChunks.length != allChunks.size()) {
-      return null;
-    }
-    final Map<Long, DirectQueryChunk> byOffset = new HashMap<>();
-    for (final DirectQueryChunk chunk : selectedChunks) {
-      if (chunk != null) {
-        byOffset.put(chunk.metadata().getOffsetOfChunkHeader(), chunk);
-      }
-    }
-    final DirectQueryChunk finalChunk =
-        byOffset.get(allChunks.get(allChunks.size() - 1).getOffsetOfChunkHeader());
-    final boolean includeFinalChunk = finalChunk != null && finalChunk.canReadSequentially();
-    final DirectQueryChunk[] members =
-        new DirectQueryChunk[allChunks.size() - (includeFinalChunk ? 0 : 1)];
-    for (int i = 0; i < members.length; ++i) {
-      final DirectQueryChunk member = byOffset.get(allChunks.get(i).getOffsetOfChunkHeader());
-      if (member == null || !member.canReadSequentially()) {
-        return null;
-      }
-      members[i] = member;
-    }
-    final long runStart = members[0].metadata().getOffsetOfChunkHeader();
-    final long runEnd =
-        includeFinalChunk
-            ? finalChunk.endOffset()
-            : allChunks.get(allChunks.size() - 1).getOffsetOfChunkHeader();
-    final long runLength = runEnd - runStart;
-    final long budget = PipeConfig.getInstance().getPipeMaxReaderChunkSize();
-    if (runLength <= 0 || runLength > Integer.MAX_VALUE || (budget > 0 && runLength > budget)) {
-      return null;
-    }
-    final DirectQueryChunk.Run run = new DirectQueryChunk.Run(members, includeFinalChunk);
-    for (final DirectQueryChunk member : members) {
-      member.attachRun(run);
-    }
-    return run;
-  }
-
   private void resizeChunkBlock(final long bytes) {
-    chunkBlock.forceResize(Math.max(bytes, retainedRunBytes));
+    chunkBlock.forceResize(bytes);
   }
 
   private DirectQueryChunk.Window windowAt(int index) {
@@ -767,7 +715,6 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
   }
 
   private void releaseTimeChunk() {
-    retainedRunBytes = 0;
     if (deferredValue != null) {
       deferredValue.close();
       deferredValue = null;
@@ -795,10 +742,6 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     chunkMetadataList = Collections.emptyList();
     fieldIndexes.clear();
     fieldModsCache.clear();
-    if (retainedRunBytes != 0) {
-      retainedRunBytes = 0;
-      chunkBlock.forceResize(0);
-    }
     metadataBlock.forceResize(0);
   }
 }

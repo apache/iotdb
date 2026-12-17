@@ -1046,14 +1046,14 @@ public class DirectAlignedQueryTabletIteratorTest {
         for (final int next : nextRow) {
           Assert.assertEquals(rows, next);
         }
-        // All chunks except the final one are coalesced into one run; the final chunk falls back
-        // to an independent body read.
+        // Values are read one by one under the reader budget, not preloaded as a whole group.
+        // Only the final chunk has no next header offset and uses the header fallback.
         verify(reader, times(1)).readChunkHeader(anyLong());
         final ArgumentCaptor<Long> bodies = ArgumentCaptor.forClass(Long.class);
-        verify(reader, times(2)).readChunk(bodies.capture(), anyInt());
+        verify(reader, times(columns + 1)).readChunk(bodies.capture(), anyInt());
         Assert.assertTrue(bodies.getAllValues().get(0) > 0L);
         // The final body continues from the buffered stream position set by its header read.
-        Assert.assertEquals(-1L, bodies.getAllValues().get(1).longValue());
+        Assert.assertEquals(-1L, bodies.getAllValues().get(columns).longValue());
       }
       Assert.assertEquals(0, chunk.getMemoryUsageInBytes());
       Assert.assertEquals(0, page.getMemoryUsageInBytes());
@@ -1063,7 +1063,7 @@ public class DirectAlignedQueryTabletIteratorTest {
   }
 
   @Test
-  public void testFinalChunkIsCoalescedIntoRunWhenNextGroupOffsetIsKnown() throws Exception {
+  public void testFinalChunkUsesSequentialReadWhenNextGroupOffsetIsKnown() throws Exception {
     final File file = Files.createTempDirectory("query-final-run").resolve("data.tsfile").toFile();
     try (final TsFileWriter writer = new TsFileWriter(file)) {
       for (final String device : Arrays.asList(DEVICE.toString(), "root.sg.d1")) {
@@ -1123,7 +1123,7 @@ public class DirectAlignedQueryTabletIteratorTest {
         }
         Assert.assertEquals(8, rows);
         verify(reader, never()).readChunkHeader(anyLong());
-        verify(reader, times(1)).readChunk(anyLong(), anyInt());
+        verify(reader, times(4)).readChunk(anyLong(), anyInt());
       }
     }
   }

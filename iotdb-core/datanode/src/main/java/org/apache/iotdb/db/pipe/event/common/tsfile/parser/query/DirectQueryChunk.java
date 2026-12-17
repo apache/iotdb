@@ -45,8 +45,7 @@ final class DirectQueryChunk {
   private final ChunkMetadata metadata;
   private ChunkHeader header;
   private final long endOffset;
-  private Run run;
-  private ByteBuffer sharedBody;
+  private final boolean allowGroupHeaderTrailingBytes;
   private boolean sequentialBody;
 
   private static final byte[] EMPTY_BYTES = new byte[0];
@@ -60,31 +59,35 @@ final class DirectQueryChunk {
 
   DirectQueryChunk(final TsFileSequenceReader reader, final ChunkMetadata metadata)
       throws IOException {
-    this(metadata, reader.readChunkHeader(metadata.getOffsetOfChunkHeader()), -1L);
+    this(metadata, reader.readChunkHeader(metadata.getOffsetOfChunkHeader()), -1L, false);
   }
 
   DirectQueryChunk(final ChunkMetadata metadata, final ChunkHeader header) {
-    this(metadata, header, -1L);
+    this(metadata, header, -1L, false);
   }
 
-  DirectQueryChunk(final ChunkMetadata metadata, final ChunkHeader header, final long endOffset) {
+  DirectQueryChunk(
+      final ChunkMetadata metadata,
+      final ChunkHeader header,
+      final long endOffset,
+      final boolean allowGroupHeaderTrailingBytes) {
     this.metadata = metadata;
     this.header = header;
     this.endOffset = endOffset;
+    this.allowGroupHeaderTrailingBytes = allowGroupHeaderTrailingBytes;
   }
 
-  static DirectQueryChunk sequential(final ChunkMetadata metadata, final long endOffset) {
-    return new DirectQueryChunk(metadata, null, endOffset);
+  static DirectQueryChunk sequential(
+      final ChunkMetadata metadata,
+      final long endOffset,
+      final boolean allowGroupHeaderTrailingBytes) {
+    return new DirectQueryChunk(metadata, null, endOffset, allowGroupHeaderTrailingBytes);
   }
 
   static DirectQueryChunk deferred(final ChunkMetadata metadata) {
-    final DirectQueryChunk chunk = new DirectQueryChunk(metadata, null, -1L);
+    final DirectQueryChunk chunk = new DirectQueryChunk(metadata, null, -1L, false);
     chunk.sequentialBody = true;
     return chunk;
-  }
-
-  void attachRun(final Run run) {
-    this.run = run;
   }
 
   static boolean isEncrypted(final TsFileSequenceReader reader) throws IOException {
@@ -240,11 +243,6 @@ final class DirectQueryChunk {
   }
 
   void ensureHeader(final TsFileSequenceReader reader) throws IOException {
-    if (header == null && run != null) {
-      if (!run.load(reader)) {
-        run = null;
-      }
-    }
     if (header == null) {
       header = reader.readChunkHeader(metadata.getOffsetOfChunkHeader());
     }
@@ -312,20 +310,6 @@ final class DirectQueryChunk {
   }
 
   Chunk readBody(final TsFileSequenceReader reader, final Window window) throws IOException {
-    if (run != null) {
-      if (run.load(reader)) {
-        if (sharedBody != null) {
-          return new Chunk(
-              header,
-              sharedBody.duplicate(),
-              metadata.getDeleteIntervalList(),
-              metadata.getStatistics(),
-              reader.getEncryptParam());
-        }
-      } else {
-        run = null;
-      }
-    }
     if (header == null
         && (window == null || window == Window.FULL)
         && canReadSequentially()
@@ -370,9 +354,13 @@ final class DirectQueryChunk {
     final ChunkHeader parsed =
         ChunkHeader.deserializeFrom(new ByteBufferInputStream(headerView), chunkType);
     final int headerSize = parsed.getSerializedSize();
+    final int dataSize = parsed.getDataSize();
+    final int trailingBytes = raw.remaining() - headerSize - dataSize;
     if (headerSize <= 0
-        || headerSize > raw.remaining()
-        || parsed.getDataSize() != raw.remaining() - headerSize) {
+        || dataSize < 0
+        || trailingBytes < 0
+        || (trailingBytes != 0
+            && (!allowGroupHeaderTrailingBytes || trailingBytes > MAX_CHUNK_GROUP_HEADER_BYTES))) {
       // The metadata range was not an exact chunk boundary (for example an unsupported layout).
       // Fall back to the legacy independent header/body reads.
       return null;
@@ -380,120 +368,13 @@ final class DirectQueryChunk {
     header = parsed;
     final ByteBuffer body = raw.duplicate();
     body.position(headerSize);
+    body.limit(headerSize + dataSize);
     return new Chunk(
         parsed,
         body.slice(),
         metadata.getDeleteIntervalList(),
         metadata.getStatistics(),
         reader.getEncryptParam());
-  }
-
-  private static ChunkHeader parseHeader(final ByteBuffer raw, final int position)
-      throws IOException {
-    final ByteBuffer view = raw.duplicate();
-    if (position >= view.limit()) {
-      throw new BufferUnderflowException();
-    }
-    view.position(position);
-    final byte chunkType = view.get();
-    return ChunkHeader.deserializeFrom(new ByteBufferInputStream(view), chunkType);
-  }
-
-  /**
-   * A physical run of adjacent chunks read through one I/O. Only chunks whose next header offset is
-   * known are members; the last chunk in a chunk group remains on the fallback path.
-   */
-  static final class Run {
-    private final DirectQueryChunk[] chunks;
-    private final long startOffset;
-    private final long endOffset;
-    private final boolean allowGroupHeaderTrailingBytes;
-    private boolean attempted;
-    private boolean loaded;
-
-    Run(final DirectQueryChunk[] chunks, final boolean allowGroupHeaderTrailingBytes) {
-      this.chunks = chunks;
-      this.startOffset = chunks[0].metadata.getOffsetOfChunkHeader();
-      this.endOffset = chunks[chunks.length - 1].endOffset;
-      this.allowGroupHeaderTrailingBytes = allowGroupHeaderTrailingBytes;
-    }
-
-    long length() {
-      return endOffset - startOffset;
-    }
-
-    boolean load(final TsFileSequenceReader reader) throws IOException {
-      if (attempted) {
-        return loaded;
-      }
-      attempted = true;
-      final long range = endOffset - startOffset;
-      if (chunks.length == 0 || range <= 0 || range > Integer.MAX_VALUE) {
-        return false;
-      }
-      try {
-        final ByteBuffer raw = reader.readChunk(startOffset, (int) range);
-        final int base = raw.position();
-        final int limit = raw.limit();
-        int pos = 0;
-        for (int i = 0; i < chunks.length; ++i) {
-          final DirectQueryChunk chunk = chunks[i];
-          if (chunk.metadata.getOffsetOfChunkHeader() != startOffset + pos) {
-            clear();
-            return false;
-          }
-          final ChunkHeader parsed = parseHeader(raw, base + pos);
-          final int headerSize = parsed.getSerializedSize();
-          final int dataSize = parsed.getDataSize();
-          if (headerSize <= 0 || dataSize < 0 || base + pos + headerSize + dataSize > limit) {
-            clear();
-            return false;
-          }
-          final long actualEnd = startOffset + pos + headerSize + dataSize;
-          if (i == chunks.length - 1 && allowGroupHeaderTrailingBytes) {
-            // The next chunk's header offset is preceded by the next chunk group's device header.
-            // Reading through that header avoids a separate small read; the chunk itself still
-            // ends at actualEnd and its body slice is limited to the header's dataSize.
-            final long trailingBytes = chunk.endOffset - actualEnd;
-            if (trailingBytes < 0 || trailingBytes > MAX_CHUNK_GROUP_HEADER_BYTES) {
-              clear();
-              return false;
-            }
-          } else if (chunk.endOffset != actualEnd) {
-            clear();
-            return false;
-          }
-          chunk.header = parsed;
-          final ByteBuffer body = raw.duplicate();
-          body.position(base + pos + headerSize);
-          body.limit(base + pos + headerSize + dataSize);
-          chunk.sharedBody = body.slice();
-          pos += headerSize + dataSize;
-        }
-        if (allowGroupHeaderTrailingBytes) {
-          final int trailingBytes = limit - base - pos;
-          if (trailingBytes < 0 || trailingBytes > MAX_CHUNK_GROUP_HEADER_BYTES) {
-            clear();
-            return false;
-          }
-        } else if (pos != limit - base) {
-          clear();
-          return false;
-        }
-        loaded = true;
-        return true;
-      } catch (final IOException | RuntimeException e) {
-        clear();
-        return false;
-      }
-    }
-
-    private void clear() {
-      for (final DirectQueryChunk chunk : chunks) {
-        chunk.header = null;
-        chunk.sharedBody = null;
-      }
-    }
   }
 
   private static final class ByteBufferInputStream extends InputStream {
