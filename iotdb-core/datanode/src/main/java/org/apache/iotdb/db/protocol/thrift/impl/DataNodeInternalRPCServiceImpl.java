@@ -22,6 +22,7 @@ package org.apache.iotdb.db.protocol.thrift.impl;
 import org.apache.iotdb.calc.exception.QueryProcessException;
 import org.apache.iotdb.common.rpc.thrift.TConfigNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TConsensusGroupId;
+import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
 import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TExternalServiceEntry;
@@ -48,6 +49,7 @@ import org.apache.iotdb.commons.audit.AuditLogOperation;
 import org.apache.iotdb.commons.audit.UserEntity;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.client.request.AsyncRequestContext;
+import org.apache.iotdb.commons.client.sync.SyncDataNodeInternalServiceClient;
 import org.apache.iotdb.commons.cluster.NodeStatus;
 import org.apache.iotdb.commons.concurrent.Await;
 import org.apache.iotdb.commons.concurrent.AwaitTimeoutException;
@@ -216,6 +218,8 @@ import org.apache.iotdb.db.service.externalservice.ExternalServiceManagementServ
 import org.apache.iotdb.db.service.metrics.FileMetrics;
 import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
+import org.apache.iotdb.db.storageengine.dataregion.IQueryReadLeaseHandler;
+import org.apache.iotdb.db.storageengine.dataregion.QueryReadLeaseHandlers;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.repair.RepairTaskStatus;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionScheduleTaskManager;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskManager;
@@ -310,6 +314,8 @@ import org.apache.iotdb.mpp.rpc.thrift.TLoadCommandReq;
 import org.apache.iotdb.mpp.rpc.thrift.TLoadResp;
 import org.apache.iotdb.mpp.rpc.thrift.TMaintainPeerReq;
 import org.apache.iotdb.mpp.rpc.thrift.TNotifyRegionMigrationReq;
+import org.apache.iotdb.mpp.rpc.thrift.TPinQueryReadReq;
+import org.apache.iotdb.mpp.rpc.thrift.TPinQueryReadResp;
 import org.apache.iotdb.mpp.rpc.thrift.TPipeHeartbeatReq;
 import org.apache.iotdb.mpp.rpc.thrift.TPullCommitProgressReq;
 import org.apache.iotdb.mpp.rpc.thrift.TPullCommitProgressResp;
@@ -351,6 +357,8 @@ import org.apache.iotdb.mpp.rpc.thrift.TTableDeviceDeletionWithPatternAndFilterR
 import org.apache.iotdb.mpp.rpc.thrift.TTableDeviceDeletionWithPatternOrModReq;
 import org.apache.iotdb.mpp.rpc.thrift.TTableDeviceInvalidateCacheReq;
 import org.apache.iotdb.mpp.rpc.thrift.TTsFilePieceReq;
+import org.apache.iotdb.mpp.rpc.thrift.TUnpinQueryReadReq;
+import org.apache.iotdb.mpp.rpc.thrift.TUnpinQueryReadResp;
 import org.apache.iotdb.mpp.rpc.thrift.TUpdateClusterTopologyReq;
 import org.apache.iotdb.mpp.rpc.thrift.TUpdateTableReq;
 import org.apache.iotdb.mpp.rpc.thrift.TUpdateTemplateReq;
@@ -519,6 +527,74 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
   @Override
   public TQueryAdmissionToken fetchQueryAdmissionToken(long validityMs) {
     return FragmentInstanceManager.getInstance().fetchQueryAdmissionToken(validityMs);
+  }
+
+  @Override
+  public TPinQueryReadResp pinQueryRead(TPinQueryReadReq req) {
+    if (req == null
+        || !req.isSetRegionId()
+        || req.getRegionId().getType() != TConsensusGroupType.DataRegion) {
+      return new TPinQueryReadResp(RpcUtils.getStatus(TSStatusCode.REGION_NOT_EXIST));
+    }
+    if (req.getPinId() == null
+        || req.getPinId().isEmpty()
+        || req.getWaitMs() < SyncDataNodeInternalServiceClient.RENEW_QUERY_READ_PIN
+        || req.getTtlMs() <= 0) {
+      return new TPinQueryReadResp(RpcUtils.getStatus(TSStatusCode.ILLEGAL_PARAMETER));
+    }
+    DataRegion region = storageEngine.getDataRegion(new DataRegionId(req.getRegionId().getId()));
+    if (region == null) {
+      return new TPinQueryReadResp(RpcUtils.getStatus(TSStatusCode.REGION_NOT_EXIST));
+    }
+    IQueryReadLeaseHandler handler = QueryReadLeaseHandlers.getHandler();
+    if (handler == null) {
+      return new TPinQueryReadResp(
+          RpcUtils.getStatus(
+              TSStatusCode.UNSUPPORTED_OPERATION,
+              DataNodeQueryMessages
+                  .EXCEPTION_QUERY_READ_LEASE_IS_NOT_ENABLED_ON_THIS_DATANODE_39385D6D));
+    }
+    boolean pinned =
+        req.getWaitMs() == SyncDataNodeInternalServiceClient.RENEW_QUERY_READ_PIN
+            ? handler.renew(region, req.getPinId(), req.getTtlMs())
+            : handler.tryPin(region, req.getPinId(), req.getWaitMs(), req.getTtlMs());
+    if (pinned) {
+      return new TPinQueryReadResp(RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS));
+    }
+    return new TPinQueryReadResp(
+        RpcUtils.getStatus(
+            TSStatusCode.QUERY_TIMEOUT,
+            String.format(
+                DataNodeQueryMessages
+                    .EXCEPTION_QUERY_READ_LEASE_TIMED_OUT_FOR_REGION_ARG_WITH_PIN_ARG_3C03684B,
+                req.getRegionId().getId(),
+                req.getPinId())));
+  }
+
+  @Override
+  public TUnpinQueryReadResp unpinQueryRead(TUnpinQueryReadReq req) {
+    if (req == null
+        || !req.isSetRegionId()
+        || req.getRegionId().getType() != TConsensusGroupType.DataRegion) {
+      return new TUnpinQueryReadResp(RpcUtils.getStatus(TSStatusCode.REGION_NOT_EXIST));
+    }
+    if (req.getPinId() == null || req.getPinId().isEmpty()) {
+      return new TUnpinQueryReadResp(RpcUtils.getStatus(TSStatusCode.ILLEGAL_PARAMETER));
+    }
+    DataRegion region = storageEngine.getDataRegion(new DataRegionId(req.getRegionId().getId()));
+    if (region == null) {
+      return new TUnpinQueryReadResp(RpcUtils.getStatus(TSStatusCode.REGION_NOT_EXIST));
+    }
+    IQueryReadLeaseHandler handler = QueryReadLeaseHandlers.getHandler();
+    if (handler == null) {
+      return new TUnpinQueryReadResp(
+          RpcUtils.getStatus(
+              TSStatusCode.UNSUPPORTED_OPERATION,
+              DataNodeQueryMessages
+                  .EXCEPTION_QUERY_READ_LEASE_IS_NOT_ENABLED_ON_THIS_DATANODE_39385D6D));
+    }
+    handler.unpin(region, req.getPinId());
+    return new TUnpinQueryReadResp(RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS));
   }
 
   @Override

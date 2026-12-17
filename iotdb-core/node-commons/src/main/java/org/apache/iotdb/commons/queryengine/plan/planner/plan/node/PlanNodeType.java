@@ -20,6 +20,7 @@
 package org.apache.iotdb.commons.queryengine.plan.planner.plan.node;
 
 import org.apache.iotdb.commons.i18n.QueryMessages;
+import org.apache.iotdb.commons.utils.TestOnly;
 
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 
@@ -27,7 +28,12 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Objects;
 import java.util.ServiceLoader;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 public enum PlanNodeType {
   AGGREGATE((short) 0),
@@ -215,6 +221,9 @@ public enum PlanNodeType {
   ;
 
   private static final IPlanNodeDeserializer DESERIALIZER;
+  private static final Map<Short, IPlanNodeExtensionDeserializer> EXTENSION_DESERIALIZERS =
+      new ConcurrentHashMap<>();
+  private static final Set<Short> BUILT_IN_NODE_TYPES = new HashSet<>();
 
   static {
     IPlanNodeDeserializer deserializer = null;
@@ -227,6 +236,9 @@ public enum PlanNodeType {
       deserializer = provider.getDeserializer();
     }
     DESERIALIZER = deserializer == null ? CommonPlanNodeDeserializer.INSTANCE : deserializer;
+    for (PlanNodeType planNodeType : values()) {
+      BUILT_IN_NODE_TYPES.add(planNodeType.nodeType);
+    }
   }
 
   public static final int BYTES = Short.BYTES;
@@ -263,5 +275,38 @@ public enum PlanNodeType {
 
   public static PlanNode deserialize(ByteBuffer buffer, short nodeType) {
     return DESERIALIZER.deserialize(buffer, nodeType);
+  }
+
+  /**
+   * Registers a deserializer for a node type that is not declared in this enum.
+   *
+   * @throws IllegalArgumentException if {@code nodeType} is reserved by a built-in node type
+   * @throws IllegalStateException if {@code nodeType} has already been registered
+   */
+  public static void registerExtensionNodeType(
+      short nodeType, IPlanNodeExtensionDeserializer deserializer) {
+    Objects.requireNonNull(deserializer);
+    if (BUILT_IN_NODE_TYPES.contains(nodeType)) {
+      throw new IllegalArgumentException(
+          String.format(
+              QueryMessages
+                  .EXCEPTION_PLAN_NODE_TYPE_ID_ARG_IS_RESERVED_BY_BUILT_IN_NODE_TYPES_A736D4EC,
+              nodeType));
+    }
+    if (EXTENSION_DESERIALIZERS.putIfAbsent(nodeType, deserializer) != null) {
+      throw new IllegalStateException(
+          String.format(
+              QueryMessages.EXCEPTION_PLAN_NODE_TYPE_ID_ARG_IS_ALREADY_REGISTERED_2C6B2D77,
+              nodeType));
+    }
+  }
+
+  public static IPlanNodeExtensionDeserializer getExtensionDeserializer(short nodeType) {
+    return EXTENSION_DESERIALIZERS.get(nodeType);
+  }
+
+  @TestOnly
+  public static void clearExtensionNodeTypes() {
+    EXTENSION_DESERIALIZERS.clear();
   }
 }

@@ -199,16 +199,21 @@ public class QueryExecution implements IQueryExecution {
 
   @Override
   public void start() {
+    startWithPreDispatch(null);
+  }
+
+  @Override
+  public void startWithPreDispatch(Runnable beforeDispatch) {
     boolean failed = false;
     try {
       UDFClassLoaderManager classLoaderManager = UDFClassLoaderManager.getInstance();
       if (classLoaderManager == null || udfQueryScope == null) {
-        startInternalWithPlanCleanup();
+        startInternalWithPlanCleanup(beforeDispatch);
       } else {
         classLoaderManager.withQueryScope(
             udfQueryScope,
             () -> {
-              startInternalWithPlanCleanup();
+              startInternalWithPlanCleanup(beforeDispatch);
               return null;
             });
       }
@@ -238,7 +243,7 @@ public class QueryExecution implements IQueryExecution {
     }
   }
 
-  private void startInternalWithPlanCleanup() {
+  private void startInternalWithPlanCleanup(Runnable beforeDispatch) {
     final long startTime = System.nanoTime();
     if (skipExecute()) {
       LOGGER.debug(DataNodeQueryMessages.SKIP_EXECUTE);
@@ -276,7 +281,7 @@ public class QueryExecution implements IQueryExecution {
       initResultHandle();
     }
     PERFORMANCE_OVERVIEW_METRICS.recordPlanCost(System.nanoTime() - startTime);
-    schedule();
+    schedule(beforeDispatch);
 
     // The last batch of memory reserved by the front end
     context.reserveMemoryForFrontEndImmediately();
@@ -389,8 +394,11 @@ public class QueryExecution implements IQueryExecution {
     }
   }
 
-  private void schedule() {
+  private void schedule(Runnable beforeDispatch) {
     final long startTime = System.nanoTime();
+    if (beforeDispatch != null) {
+      beforeDispatch.run();
+    }
     SchedulingAttempt attempt = schedulingAttempt.get();
     IScheduler scheduler =
         planner.createScheduler(analysis, distributedPlan, context, stateMachine);

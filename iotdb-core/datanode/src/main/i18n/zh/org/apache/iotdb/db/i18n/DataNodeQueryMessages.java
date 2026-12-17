@@ -5840,4 +5840,17 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_EXECUTE_IMMEDIATE_ONLY_SUPPORTS_QUERY_STATEMENTS_8AB6F313 =
       "EXECUTE IMMEDIATE 仅支持查询语句";
+
+  public static final String EXCEPTION_QUERY_DISPATCH_EXTENSION_IS_ALREADY_REGISTERED_B35169AD =
+      "查询派发扩展已注册。";
+
+  public static final String EXCEPTION_QUERY_READ_LEASE_HANDLER_IS_ALREADY_REGISTERED_74A744D8 =
+      "查询读租约处理器已注册。";
+
+  public static final String EXCEPTION_QUERY_READ_LEASE_IS_NOT_ENABLED_ON_THIS_DATANODE_39385D6D =
+      "当前 DataNode 未启用查询读租约。";
+
+  public static final String
+      EXCEPTION_QUERY_READ_LEASE_TIMED_OUT_FOR_REGION_ARG_WITH_PIN_ARG_3C03684B =
+          "区域 %d（pin %s）的查询读租约超时。";
 }

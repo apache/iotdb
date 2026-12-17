@@ -46,6 +46,11 @@ public final class QueryMessages {
 
   public static final String MULTIPLE_PLAN_NODE_DESERIALIZER_PROVIDER =
       "发现多个 IPlanNodeDeserializerProvider";
+  public static final String
+      EXCEPTION_PLAN_NODE_TYPE_ID_ARG_IS_RESERVED_BY_BUILT_IN_NODE_TYPES_A736D4EC =
+          "Plan 节点类型 ID %d 已被内置节点类型保留。";
+  public static final String EXCEPTION_PLAN_NODE_TYPE_ID_ARG_IS_ALREADY_REGISTERED_2C6B2D77 =
+      "Plan 节点类型 ID %d 已被注册。";
 
   // ======================== Row Pattern ========================
 
