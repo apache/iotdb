@@ -861,8 +861,20 @@ public class RouteBalancer implements IClusterStatusSubscriber {
     }
   }
 
-  public void startLeaderEpochFromPersistentState(Path systemDir, BooleanSupplier isCurrentEpoch)
-      throws IOException {
+  public void startLeaderEpochFromPersistentState(Path systemDir, BooleanSupplier isCurrentEpoch) {
+    try {
+      startLeaderEpochFromPersistentStateInternal(systemDir, isCurrentEpoch);
+    } catch (IOException e) {
+      LOGGER.warn(
+          ManagerMessages
+              .LOG_FAILED_TO_PERSIST_THE_REGION_ROUTE_MAP_EPOCH_USING_AN_IN_MEMORY_EPOCH_CF94621D,
+          e);
+      startLeaderEpochWithoutPersistentState(isCurrentEpoch);
+    }
+  }
+
+  private void startLeaderEpochFromPersistentStateInternal(
+      Path systemDir, BooleanSupplier isCurrentEpoch) throws IOException {
     Files.createDirectories(systemDir);
     final Path epochFile = systemDir.resolve(REGION_ROUTE_MAP_EPOCH_FILE_NAME);
     final Path temporaryFile = systemDir.resolve(REGION_ROUTE_MAP_EPOCH_FILE_NAME + ".tmp");
@@ -914,6 +926,26 @@ public class RouteBalancer implements IClusterStatusSubscriber {
       Files.deleteIfExists(temporaryFile);
     }
     startLeaderEpoch(nextEpoch, isCurrentEpoch);
+  }
+
+  private void startLeaderEpochWithoutPersistentState(BooleanSupplier isCurrentEpoch) {
+    priorityMapLock.writeLock().lock();
+    try {
+      if (!isCurrentEpoch.getAsBoolean()) {
+        return;
+      }
+      final long fallbackEpoch = Math.min(regionRouteMapEpoch + 1, MAX_REGION_ROUTE_MAP_EPOCH);
+      pendingLeaderEpoch = null;
+      if (fallbackEpoch > regionRouteMapEpoch) {
+        regionRouteMapSequence = 0;
+      }
+      regionRouteMapEpoch = fallbackEpoch;
+      publishedReplicaSetVersion = -1;
+      regionPriorityMap.clear();
+      currentLeaderEpoch = isCurrentEpoch;
+    } finally {
+      priorityMapLock.writeLock().unlock();
+    }
   }
 
   private void updateRegionRouteMapTimestamp() {

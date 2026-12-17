@@ -54,7 +54,6 @@ import org.apache.iotdb.consensus.ConsensusFactory;
 
 import org.apache.tsfile.utils.Pair;
 
-import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -179,12 +178,8 @@ public class LoadManager {
     final ConsensusManager consensusManager = configManager.getConsensusManager();
     if (ConsensusFactory.SIMPLE_CONSENSUS.equals(
         ConfigNodeDescriptor.getInstance().getConf().getConfigNodeConsensusProtocolClass())) {
-      try {
-        routeBalancer.startLeaderEpochFromPersistentState(
-            Path.of(ConfigNodeDescriptor.getInstance().getConf().getSystemDir()), isCurrentEpoch);
-      } catch (IOException e) {
-        throw new IllegalStateException(e);
-      }
+      routeBalancer.startLeaderEpochFromPersistentState(
+          Path.of(ConfigNodeDescriptor.getInstance().getConf().getSystemDir()), isCurrentEpoch);
     } else {
       routeBalancer.startLeaderEpoch(
           () ->

@@ -226,6 +226,22 @@ public class RouteBalancerTest {
   }
 
   @Test
+  public void testLeaderEpochFallsBackToIncreasingInMemoryEpochWhenPersistenceFails()
+      throws Exception {
+    final Path systemFile = temporaryFolder.newFile().toPath();
+    final RouteBalancer balancer = newRouteBalancer();
+
+    balancer.startLeaderEpochFromPersistentState(systemFile, () -> true);
+    balancer.refreshRegionPriorityIfNeeded();
+    final long firstVersion = assertPublished(balancer, 1, Set.of());
+
+    balancer.startLeaderEpochFromPersistentState(systemFile, () -> true);
+    balancer.refreshRegionPriorityIfNeeded();
+
+    assertTrue(assertPublished(balancer, 2, Set.of()) > firstVersion);
+  }
+
+  @Test
   public void testLeaderEpochRetriesWhenLogicalClockIsInitiallyUnavailable() {
     final AtomicLong logicalClock = new AtomicLong();
     final RouteBalancer balancer = newRouteBalancer();

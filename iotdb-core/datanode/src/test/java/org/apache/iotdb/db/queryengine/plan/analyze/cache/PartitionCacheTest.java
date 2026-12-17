@@ -355,6 +355,43 @@ public class PartitionCacheTest {
   }
 
   @Test
+  public void testOlderLeaderPullReplacesRouteMapAfterEpochReset() throws Exception {
+    final TConsensusGroupId cachedRegionId =
+        new TConsensusGroupId(TConsensusGroupType.DataRegion, 9000);
+    final TConsensusGroupId missingRegionId =
+        new TConsensusGroupId(TConsensusGroupType.DataRegion, 9001);
+    final TRegionReplicaSet cachedLocation =
+        new TRegionReplicaSet(cachedRegionId, List.of(new TDataNodeLocation().setDataNodeId(99)));
+    final TRegionReplicaSet newLeaderLocation =
+        new TRegionReplicaSet(cachedRegionId, List.of(new TDataNodeLocation().setDataNodeId(98)));
+    final TRegionReplicaSet missingLocation =
+        new TRegionReplicaSet(missingRegionId, List.of(new TDataNodeLocation().setDataNodeId(100)));
+    final long latestVersion = 5_000;
+    final long olderVersion = 4_000;
+
+    assertTrue(
+        partitionCache.updateGroupIdToReplicaSetMap(
+            latestVersion, Map.of(cachedRegionId, cachedLocation)));
+    when(routeClient.getLatestRegionRouteMap())
+        .thenReturn(
+            new TRegionRouteMapResp(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()))
+                .setTimestamp(olderVersion)
+                .setRegionRouteMap(Map.of(missingRegionId, missingLocation)),
+            new TRegionRouteMapResp(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()))
+                .setTimestamp(latestVersion + 1)
+                .setRegionRouteMap(Map.of(cachedRegionId, newLeaderLocation)));
+
+    assertEquals(
+        List.of(missingLocation), partitionCache.getRegionReplicaSet(List.of(missingRegionId)));
+    assertFalse(
+        partitionCache.updateGroupIdToReplicaSetMap(
+            olderVersion + 1, Map.of(cachedRegionId, cachedLocation)));
+    assertEquals(
+        newLeaderLocation, partitionCache.getRegionReplicaSet(List.of(cachedRegionId)).get(0));
+    verify(routeClient, times(2)).getLatestRegionRouteMap();
+  }
+
+  @Test
   public void testNewPushWinsWhileOlderPullIsInFlight() throws Exception {
     final TConsensusGroupId regionId = new TConsensusGroupId(TConsensusGroupType.DataRegion, 9000);
     final TRegionReplicaSet stale = new TRegionReplicaSet(regionId, List.of());

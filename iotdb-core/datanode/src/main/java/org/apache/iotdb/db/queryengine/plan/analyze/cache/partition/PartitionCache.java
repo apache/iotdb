@@ -120,7 +120,7 @@ public class PartitionCache {
   /** the latest time when groupIdToReplicaSetMap updated. */
   private final AtomicLong latestUpdateTime = new AtomicLong(0);
 
-  private final AtomicLong regionReplicaSetCacheInvalidationVersion = new AtomicLong();
+  private final AtomicLong regionReplicaSetCacheVersion = new AtomicLong();
 
   /** TConsensusGroupId -> TRegionReplicaSet */
   private final Map<TConsensusGroupId, TRegionReplicaSet> groupIdToReplicaSetMap = new HashMap<>();
@@ -693,15 +693,21 @@ public class PartitionCache {
         return result;
       }
 
-      final long invalidationVersion = regionReplicaSetCacheInvalidationVersion.get();
+      final long cacheVersion = regionReplicaSetCacheVersion.get();
+      result = getCachedRegionReplicaSets(consensusGroupIds);
+      if (!result.isEmpty()) {
+        return result;
+      }
+      boolean routeMapUpdated = false;
       try (ConfigNodeClient client =
           configNodeClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
         TRegionRouteMapResp resp = client.getLatestRegionRouteMap();
         if (TSStatusCode.SUCCESS_STATUS.getStatusCode() == resp.getStatus().getCode()
             && resp.isSetTimestamp()
             && resp.isSetRegionRouteMap()) {
-          updateGroupIdToReplicaSetMap(
-              resp.getTimestamp(), resp.getRegionRouteMap(), invalidationVersion);
+          routeMapUpdated =
+              updateGroupIdToReplicaSetMap(
+                  resp.getTimestamp(), resp.getRegionRouteMap(), cacheVersion);
         } else if (isRetryableRegionRouteMapStatus(resp.getStatus())
             && attempt + 1 < MAX_REGION_ROUTE_MAP_FETCH_ATTEMPTS) {
           continue;
@@ -713,7 +719,7 @@ public class PartitionCache {
         if (!result.isEmpty()) {
           return result;
         }
-        if (invalidationVersion != regionReplicaSetCacheInvalidationVersion.get()
+        if (cacheVersion != regionReplicaSetCacheVersion.get()
             && attempt + 1 < MAX_REGION_ROUTE_MAP_FETCH_ATTEMPTS) {
           continue;
         }
@@ -729,7 +735,7 @@ public class PartitionCache {
       if (!result.isEmpty()) {
         return result;
       }
-      if (invalidationVersion != regionReplicaSetCacheInvalidationVersion.get()
+      if (cacheVersion + (routeMapUpdated ? 1 : 0) != regionReplicaSetCacheVersion.get()
           && attempt + 1 < MAX_REGION_ROUTE_MAP_FETCH_ATTEMPTS) {
         continue;
       }
@@ -785,22 +791,26 @@ public class PartitionCache {
   }
 
   private boolean updateGroupIdToReplicaSetMap(
-      long timestamp,
-      Map<TConsensusGroupId, TRegionReplicaSet> map,
-      long expectedInvalidationVersion) {
+      long timestamp, Map<TConsensusGroupId, TRegionReplicaSet> map, long expectedCacheVersion) {
     regionReplicaSetLock.writeLock().lock();
     try {
-      if (expectedInvalidationVersion >= 0
-          && expectedInvalidationVersion != regionReplicaSetCacheInvalidationVersion.get()) {
+      if (expectedCacheVersion >= 0 && expectedCacheVersion != regionReplicaSetCacheVersion.get()) {
         return false;
       }
-      boolean result = (timestamp == latestUpdateTime.accumulateAndGet(timestamp, Math::max));
-      // if timestamp is greater than latestUpdateTime, then update
-      if (result) {
-        groupIdToReplicaSetMap.clear();
-        groupIdToReplicaSetMap.putAll(map);
+      if (timestamp < latestUpdateTime.get()) {
+        if (expectedCacheVersion < 0) {
+          return false;
+        }
+        // A successful pull may come from the current ConfigNode leader after its route-map epoch
+        // restarted. Accept that authoritative snapshot only if no cache mutation happened while
+        // fetching it, and keep the high-water mark so delayed pushes cannot replace it.
       }
-      return result;
+
+      latestUpdateTime.accumulateAndGet(timestamp, Math::max);
+      groupIdToReplicaSetMap.clear();
+      groupIdToReplicaSetMap.putAll(map);
+      regionReplicaSetCacheVersion.incrementAndGet();
+      return true;
     } finally {
       regionReplicaSetLock.writeLock().unlock();
     }
@@ -810,7 +820,7 @@ public class PartitionCache {
   public void invalidReplicaSetCache() {
     regionReplicaSetLock.writeLock().lock();
     try {
-      regionReplicaSetCacheInvalidationVersion.incrementAndGet();
+      regionReplicaSetCacheVersion.incrementAndGet();
       groupIdToReplicaSetMap.clear();
     } finally {
       regionReplicaSetLock.writeLock().unlock();
@@ -821,7 +831,7 @@ public class PartitionCache {
   public void invalidReplicaSetCache(final TConsensusGroupId regionId) {
     regionReplicaSetLock.writeLock().lock();
     try {
-      regionReplicaSetCacheInvalidationVersion.incrementAndGet();
+      regionReplicaSetCacheVersion.incrementAndGet();
       groupIdToReplicaSetMap.remove(regionId);
     } finally {
       regionReplicaSetLock.writeLock().unlock();
