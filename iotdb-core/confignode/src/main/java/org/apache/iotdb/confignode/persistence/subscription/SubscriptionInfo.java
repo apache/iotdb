@@ -56,6 +56,7 @@ import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.consensus.common.DataSet;
 import org.apache.iotdb.db.subscription.tagfilter.TagFilterParser;
 import org.apache.iotdb.mpp.rpc.thrift.TTopicOwnerLeaseEntry;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.config.TopicConfig;
@@ -566,7 +567,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
   private static boolean onlySelectsAuditTableDatabase(final TopicConfig topicConfig) {
     final Map<String, String> sourceAttributes =
         new HashMap<>(topicConfig.getAttributesWithSourceDatabaseAndTableName());
-    sourceAttributes.putAll(topicConfig.getAttributesWithSourcePrefix());
+    mergeSourcePrefixAttributes(sourceAttributes, topicConfig.getAttributesWithSourcePrefix());
 
     try {
       return TABLE_MODEL_AUDIT_DATABASE.equalsIgnoreCase(
@@ -585,7 +586,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
   private static boolean onlySelectsAuditTreePaths(final TopicConfig topicConfig) {
     final Map<String, String> sourceAttributes =
         new HashMap<>(topicConfig.getAttributesWithSourcePathOrPattern());
-    sourceAttributes.putAll(topicConfig.getAttributesWithSourcePrefix());
+    mergeSourcePrefixAttributes(sourceAttributes, topicConfig.getAttributesWithSourcePrefix());
 
     try {
       final TreePattern treePattern =
@@ -614,6 +615,24 @@ public class SubscriptionInfo implements SnapshotProcessor {
   private static boolean isTreeExclusionAttribute(final String key) {
     return PipeSourceConstant.SOURCE_PATTERN_EXCLUSION_KEY.equalsIgnoreCase(key)
         || PipeSourceConstant.SOURCE_PATH_EXCLUSION_KEY.equalsIgnoreCase(key);
+  }
+
+  private static void mergeSourcePrefixAttributes(
+      final Map<String, String> sourceAttributes, final Map<String, String> overrides) {
+    for (final String overrideKey : overrides.keySet()) {
+      final String reducedOverrideKey = reducePipeAttributeKey(overrideKey);
+      sourceAttributes
+          .keySet()
+          .removeIf(key -> Objects.equals(reducedOverrideKey, reducePipeAttributeKey(key)));
+    }
+    sourceAttributes.putAll(overrides);
+  }
+
+  private static String reducePipeAttributeKey(final String key) {
+    if (key == null) {
+      return null;
+    }
+    return PipeParameters.KeyReducer.reduce(key.trim().toLowerCase(Locale.ROOT));
   }
 
   private void validateIncrementalTopicAttributes(final TopicConfig topicConfig)

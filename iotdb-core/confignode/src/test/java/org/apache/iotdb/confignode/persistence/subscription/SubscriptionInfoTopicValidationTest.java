@@ -193,6 +193,17 @@ public class SubscriptionInfoTopicValidationTest {
     treeAttributes.put(TopicConstant.PATH_KEY, "root.__audit.**,root.user.**");
     assertCreateAccepted(subscriptionInfo, "tree_topic", treeAttributes);
 
+    final Map<String, String> treeSourcePathOverrideAttributes = new HashMap<>();
+    treeSourcePathOverrideAttributes.put(TopicConstant.PATH_KEY, "root.__audit.**");
+    treeSourcePathOverrideAttributes.put(PipeSourceConstant.SOURCE_PATH_KEY, "root.user.**");
+    assertCreateAccepted(
+        subscriptionInfo, "tree_source_path_override_topic", treeSourcePathOverrideAttributes);
+
+    treeSourcePathOverrideAttributes.put(TopicConstant.PATH_KEY, "root.user.**");
+    treeSourcePathOverrideAttributes.put(PipeSourceConstant.SOURCE_PATH_KEY, "root.__audit.**");
+    assertCreateRejected(
+        subscriptionInfo, treeSourcePathOverrideAttributes, "only to the __audit database");
+
     treeAttributes.put(TopicConstant.PATH_KEY, "root.__audit_data.**");
     assertCreateAccepted(subscriptionInfo, "tree_similar_name_topic", treeAttributes);
 

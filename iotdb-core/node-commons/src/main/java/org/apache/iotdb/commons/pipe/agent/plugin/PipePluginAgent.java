@@ -272,6 +272,11 @@ public abstract class PipePluginAgent {
         normalizedAttributes.put(key, value);
         continue;
       }
+      if (isPluginNameKey(key.trim(), pluginNameKeys)
+          && (value == null || value.trim().isEmpty())) {
+        // Blank selectors are treated as absent when resolving the default plugin.
+        continue;
+      }
 
       final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
       final String reducedKey = PipeParameters.KeyReducer.reduce(normalizedKey);

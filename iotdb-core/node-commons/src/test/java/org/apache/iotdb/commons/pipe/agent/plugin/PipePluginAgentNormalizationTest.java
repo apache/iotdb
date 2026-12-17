@@ -19,6 +19,7 @@
 package org.apache.iotdb.commons.pipe.agent.plugin;
 
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
+import org.apache.iotdb.commons.pipe.config.constant.PipeProcessorConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
@@ -157,6 +158,27 @@ public class PipePluginAgentNormalizationTest {
     Assert.assertEquals(
         "127.0.0.1:6667",
         normalizedSinkParameters.getString(PipeSinkConstant.CONNECTOR_IOTDB_NODE_URLS_KEY));
+  }
+
+  @Test
+  public void testBlankSourceAndProcessorSelectorsUseDefaults() {
+    final PipeParameters normalizedSourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            new PipeParameters(Map.of(PipeSourceConstant.SOURCE_KEY, " ")));
+    Assert.assertEquals(
+        BuiltinPipePlugin.IOTDB_EXTRACTOR.getPipePluginName(),
+        normalizedSourceParameters.getStringOrDefault(
+            List.of(PipeSourceConstant.EXTRACTOR_KEY, PipeSourceConstant.SOURCE_KEY),
+            BuiltinPipePlugin.IOTDB_EXTRACTOR.getPipePluginName()));
+
+    final PipeParameters normalizedProcessorParameters =
+        PipePluginAgent.normalizeProcessorParameters(
+            new PipeParameters(Map.of(PipeProcessorConstant.PROCESSOR_KEY, " ")));
+    Assert.assertEquals(
+        BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName(),
+        normalizedProcessorParameters.getStringOrDefault(
+            PipeProcessorConstant.PROCESSOR_KEY,
+            BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName()));
   }
 
   @Test
