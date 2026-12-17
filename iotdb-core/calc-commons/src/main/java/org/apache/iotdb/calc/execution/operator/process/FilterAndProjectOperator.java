@@ -111,6 +111,8 @@ public class FilterAndProjectOperator implements ProcessOperator {
     this.filterCacheTransformers = ColumnTransformer.collectTransformers(filterRoots);
     this.projectCacheTransformers =
         ColumnTransformer.collectTransformers(projectOutputTransformerList);
+    // Start with a clean projection even if the supplied transformers have been used before.
+    ColumnTransformer.clearCachesForNewInput(projectCacheTransformers);
   }
 
   public FilterAndProjectOperator(
@@ -280,16 +282,21 @@ public class FilterAndProjectOperator implements ProcessOperator {
   private TsBlock getTransformedTsBlock(TsBlock input) {
     final Column originTimeColumn = input.getTimeColumn();
     final int positionCount = originTimeColumn.getPositionCount();
-    ColumnTransformer.clearCachesForNewInput(projectCacheTransformers);
     // feed pre calculated data
     for (LeafColumnTransformer leafColumnTransformer : projectLeafColumnTransformerList) {
       leafColumnTransformer.initFromTsBlock(input);
     }
 
     List<Column> resultColumns = new ArrayList<>(projectOutputTransformerList.size());
-    for (ColumnTransformer columnTransformer : projectOutputTransformerList) {
-      columnTransformer.tryEvaluate();
-      resultColumns.add(columnTransformer.getColumn());
+    try {
+      for (ColumnTransformer columnTransformer : projectOutputTransformerList) {
+        columnTransformer.tryEvaluate();
+        resultColumns.add(columnTransformer.getColumn());
+      }
+    } finally {
+      // Recomputing a masked CASE input can restore references already consumed by earlier
+      // outputs. The collected columns no longer depend on the transformer caches.
+      ColumnTransformer.clearCachesForNewInput(projectCacheTransformers);
     }
     return TsBlock.wrapBlocksWithoutCopy(
         positionCount, originTimeColumn, resultColumns.toArray(new Column[0]));

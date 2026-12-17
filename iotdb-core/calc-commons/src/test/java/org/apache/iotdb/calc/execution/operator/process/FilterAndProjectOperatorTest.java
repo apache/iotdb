@@ -33,6 +33,7 @@ import org.apache.iotdb.calc.transformation.dag.column.leaf.LeafColumnTransforme
 import org.apache.iotdb.calc.transformation.dag.column.leaf.NullColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.multi.MappableUDFColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.udf.UDTFExecutor;
+import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 
 import org.apache.tsfile.block.column.Column;
@@ -56,6 +57,7 @@ import static org.apache.tsfile.read.common.type.BooleanType.BOOLEAN;
 import static org.apache.tsfile.read.common.type.DoubleType.DOUBLE;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class FilterAndProjectOperatorTest {
@@ -224,6 +226,41 @@ public class FilterAndProjectOperatorTest {
       assertEquals(0, condition.getColumnCachePositionCount());
       assertEquals(0, shared.getColumnCachePositionCount());
       assertEquals(2, input.evaluationCount);
+    }
+  }
+
+  @Test
+  public void testProjectionReleasesSharedColumnRecomputedAfterMaskedCase() throws Exception {
+    Graph graph = new Graph();
+    ColumnTransformer input = graph.input(0);
+    ColumnTransformer shared = graph.add(input, 1);
+    ColumnTransformer first =
+        graph.caseWhen(graph.greaterThan(input, 0), shared, graph.constant(0));
+    ColumnTransformer second =
+        graph.caseWhen(graph.greaterThan(shared, -2), graph.constant(1), graph.constant(0));
+    // Recomputing the shared expression for all rows restarts its reference count even though
+    // the first CASE has already consumed its selected rows.
+    try (Operator operator =
+        project(graph, new TsBlock[] {block(-2, 3), block(), block(-4)}, first, second)) {
+      assertBlock(operator.next(), new Double[] {0.0, 4.0}, new Double[] {1.0, 1.0});
+      assertEquals(0, shared.getColumnCachePositionCount());
+      assertBlock(operator.next(), new Double[0], new Double[0]);
+      assertEquals(0, shared.getColumnCachePositionCount());
+      assertBlock(operator.next(), new Double[] {0.0}, new Double[] {0.0});
+      assertEquals(0, shared.getColumnCachePositionCount());
+    }
+    assertEquals(0, shared.getColumnCachePositionCount());
+  }
+
+  @Test
+  public void testProjectionReleasesPendingColumnsOnFailure() throws Exception {
+    Graph graph = new Graph();
+    ColumnTransformer shared = graph.add(graph.input(0), 1);
+    ColumnTransformer failure = new FailFunctionColumnTransformer(DOUBLE, "Projection failed");
+    try (Operator operator =
+        project(graph, new TsBlock[] {block(1)}, shared, failure, graph.add(shared, 1))) {
+      assertThrows(SemanticException.class, operator::next);
+      assertEquals(0, shared.getColumnCachePositionCount());
     }
   }
 
