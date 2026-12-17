@@ -27,6 +27,9 @@ import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.confignode.i18n.ManagerMessages;
 import org.apache.iotdb.confignode.manager.ConfigManager;
 import org.apache.iotdb.confignode.manager.ProcedureManager;
+import org.apache.iotdb.confignode.procedure.impl.subscription.consumer.runtime.CommitProgressSyncProcedure;
+import org.apache.iotdb.confignode.procedure.impl.subscription.consumer.runtime.ConsumerGroupMetaSyncProcedure;
+import org.apache.iotdb.confignode.procedure.impl.subscription.topic.runtime.TopicMetaSyncProcedure;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.slf4j.Logger;
@@ -75,15 +78,16 @@ public class SubscriptionMetaSyncer {
     }
   }
 
-  private synchronized void sync() {
-    if (isLastSubscriptionSyncSuccessful
-        && configManager.getSubscriptionManager().getSubscriptionCoordinator().canSkipNextSync()) {
+  synchronized void sync() {
+    final SubscriptionCoordinator coordinator =
+        configManager.getSubscriptionManager().getSubscriptionCoordinator();
+    if (isLastSubscriptionSyncSuccessful && coordinator.canSkipNextSync()) {
       return;
     }
 
     isLastSubscriptionSyncSuccessful = false;
 
-    if (configManager.getSubscriptionManager().getSubscriptionCoordinator().isLocked()) {
+    if (coordinator.isLocked()) {
       LOGGER.warn(
           ManagerMessages.SUBSCRIPTIONCOORDINATORLOCK_IS_HELD_BY_ANOTHER_THREAD_SKIP_THIS_ROUND_OF);
       return;
@@ -93,14 +97,18 @@ public class SubscriptionMetaSyncer {
 
     // sync topic meta firstly
     // TODO: consider drop the topic which is subscribed by consumers
-    final TSStatus topicMetaSyncStatus = procedureManager.topicMetaSync();
+    final TopicMetaSyncProcedure topicMetaSyncProcedure = new TopicMetaSyncProcedure();
+    final TSStatus topicMetaSyncStatus = procedureManager.topicMetaSync(topicMetaSyncProcedure);
     if (topicMetaSyncStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       LOGGER.warn(ManagerMessages.FAILED_TO_SYNC_TOPIC_META_RESULT_STATUS, topicMetaSyncStatus);
       return;
     }
 
     // sync consumer meta if syncing topic meta successfully
-    final TSStatus consumerGroupMetaSyncStatus = procedureManager.consumerGroupMetaSync();
+    final ConsumerGroupMetaSyncProcedure consumerGroupMetaSyncProcedure =
+        new ConsumerGroupMetaSyncProcedure();
+    final TSStatus consumerGroupMetaSyncStatus =
+        procedureManager.consumerGroupMetaSync(consumerGroupMetaSyncProcedure);
     if (consumerGroupMetaSyncStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       LOGGER.warn(
           ManagerMessages.FAILED_TO_SYNC_CONSUMER_GROUP_META_RESULT_STATUS,
@@ -109,7 +117,10 @@ public class SubscriptionMetaSyncer {
     }
 
     // sync commit progress if syncing consumer group meta successfully
-    final TSStatus commitProgressSyncStatus = procedureManager.commitProgressSync();
+    final CommitProgressSyncProcedure commitProgressSyncProcedure =
+        new CommitProgressSyncProcedure();
+    final TSStatus commitProgressSyncStatus =
+        procedureManager.commitProgressSync(commitProgressSyncProcedure);
     if (commitProgressSyncStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       LOGGER.warn(
           ManagerMessages.LOG_FAILED_SYNC_COMMIT_PROGRESS_RESULT_STATUS_ARG_A9E46E80,
@@ -117,9 +128,36 @@ public class SubscriptionMetaSyncer {
       return;
     }
 
+    if (!canMarkSyncRoundClean(
+        topicMetaSyncProcedure,
+        consumerGroupMetaSyncProcedure,
+        commitProgressSyncProcedure,
+        coordinator)) {
+      return;
+    }
+
     LOGGER.info(
         ManagerMessages.AFTER_THIS_SUCCESSFUL_SYNC_IF_SUBSCRIPTIONINFO_IS_EMPTY_DURING_THIS);
     isLastSubscriptionSyncSuccessful = true;
+  }
+
+  private static boolean canMarkSyncRoundClean(
+      final TopicMetaSyncProcedure topicMetaSyncProcedure,
+      final ConsumerGroupMetaSyncProcedure consumerGroupMetaSyncProcedure,
+      final CommitProgressSyncProcedure commitProgressSyncProcedure,
+      final SubscriptionCoordinator coordinator) {
+    if (!topicMetaSyncProcedure.isSyncCompleted()
+        || !consumerGroupMetaSyncProcedure.isSyncCompleted()
+        || !commitProgressSyncProcedure.isSyncCompleted()) {
+      return false;
+    }
+    if (consumerGroupMetaSyncProcedure.getVersionBeforeSync()
+            != topicMetaSyncProcedure.getVersionAfterSync()
+        || commitProgressSyncProcedure.getVersionBeforeSync()
+            != consumerGroupMetaSyncProcedure.getVersionAfterSync()) {
+      return false;
+    }
+    return coordinator.tryMarkSyncedVersion(commitProgressSyncProcedure.getVersionAfterSync());
   }
 
   public synchronized void stop() {

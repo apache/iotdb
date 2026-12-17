@@ -23,6 +23,7 @@ import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.ICompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.AbstractCompactionTask;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSummary;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
@@ -78,9 +79,11 @@ public class CompactionTaskManagerTest extends InnerCompactionTest {
         new TsFileManager("root.compactionTest", "0", tempSGDir.getAbsolutePath());
     tsFileManager.addAll(seqResources, true);
     InnerSpaceCompactionTask task1 =
-        new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, performer, 0);
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, seqResources, true, performer, CompactionTaskSerialID.ZERO);
     InnerSpaceCompactionTask task2 =
-        new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, performer, 0);
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, seqResources, true, performer, CompactionTaskSerialID.ZERO);
     seqResources.get(0).readLock();
     CompactionTaskManager manager = CompactionTaskManager.getInstance();
     Future<CompactionTaskSummary> summaryFuture = null;
@@ -117,9 +120,11 @@ public class CompactionTaskManagerTest extends InnerCompactionTest {
         new TsFileManager("root.compactionTest", "0", tempSGDir.getAbsolutePath());
     tsFileManager.addAll(seqResources, true);
     InnerSpaceCompactionTask task1 =
-        new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, performer, 0);
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, seqResources, true, performer, CompactionTaskSerialID.ZERO);
     InnerSpaceCompactionTask task2 =
-        new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, performer, 0);
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, seqResources, true, performer, CompactionTaskSerialID.ZERO);
     seqResources.get(0).readLock();
     Future<CompactionTaskSummary> summaryFuture = null;
     try {
@@ -157,9 +162,11 @@ public class CompactionTaskManagerTest extends InnerCompactionTest {
         new TsFileManager("root.compactionTest", "0", tempSGDir.getAbsolutePath());
     tsFileManager.addAll(seqResources, true);
     InnerSpaceCompactionTask task1 =
-        new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, performer, 0);
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, seqResources, true, performer, CompactionTaskSerialID.ZERO);
     InnerSpaceCompactionTask task2 =
-        new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, performer, 0);
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, seqResources, true, performer, CompactionTaskSerialID.ZERO);
     CompactionTaskManager manager = CompactionTaskManager.getInstance();
     seqResources.get(0).readLock();
     Assert.assertTrue(manager.addTaskToWaitingQueue(task1));
@@ -183,7 +190,8 @@ public class CompactionTaskManagerTest extends InnerCompactionTest {
         new TsFileManager("root.compactionTest", "0", tempSGDir.getAbsolutePath());
     tsFileManager.addAll(seqResources, true);
     InnerSpaceCompactionTask task1 =
-        new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, performer, 0);
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, seqResources, true, performer, CompactionTaskSerialID.ZERO);
     CompactionTaskManager manager = CompactionTaskManager.getInstance();
     manager.restart();
     seqResources.get(0).readLock();
@@ -212,7 +220,8 @@ public class CompactionTaskManagerTest extends InnerCompactionTest {
         new TsFileManager("root.compactionTest", "0", tempSGDir.getAbsolutePath());
     tsFileManager.addAll(seqResources, true);
     InnerSpaceCompactionTask task =
-        new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, performer, 0);
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, seqResources, true, performer, CompactionTaskSerialID.ZERO);
     seqResources.get(0).readLock();
     CompactionTaskManager.getInstance().addTaskToWaitingQueue(task);
 
@@ -243,7 +252,7 @@ public class CompactionTaskManagerTest extends InnerCompactionTest {
             unseqResources,
             new FastCompactionPerformer(true),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
 
     for (TsFileResource resource : seqResources) {
       Assert.assertFalse(resource.isCompactionCandidate());

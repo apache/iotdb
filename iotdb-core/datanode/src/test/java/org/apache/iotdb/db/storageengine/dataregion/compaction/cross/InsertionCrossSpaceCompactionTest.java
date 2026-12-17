@@ -27,6 +27,7 @@ import org.apache.iotdb.db.service.metrics.FileMetrics;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.AbstractCompactionTest;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.AbstractCompactionTask;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InsertionCrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionScheduleContext;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionWorker;
@@ -119,7 +120,7 @@ public class InsertionCrossSpaceCompactionTest extends AbstractCompactionTest {
             0,
             tsFileManager,
             (InsertionCrossCompactionTaskResource) tasks.get(0),
-            0);
+            CompactionTaskSerialID.ZERO);
     task.setSourceFilesToCompactionCandidate();
     candidateCompactionTaskQueue.put(task);
     Assert.assertTrue(worker.processOneCompactionTask(candidateCompactionTaskQueue.take()));
@@ -164,7 +165,7 @@ public class InsertionCrossSpaceCompactionTest extends AbstractCompactionTest {
             0,
             tsFileManager,
             (InsertionCrossCompactionTaskResource) tasks.get(0),
-            0);
+            CompactionTaskSerialID.ZERO);
     task.setSourceFilesToCompactionCandidate();
     candidateCompactionTaskQueue.put(task);
     Assert.assertTrue(worker.processOneCompactionTask(candidateCompactionTaskQueue.take()));
@@ -208,7 +209,7 @@ public class InsertionCrossSpaceCompactionTest extends AbstractCompactionTest {
             0,
             tsFileManager,
             (InsertionCrossCompactionTaskResource) tasks.get(0),
-            0);
+            CompactionTaskSerialID.ZERO);
     task.setSourceFilesToCompactionCandidate();
     candidateCompactionTaskQueue.put(task);
     Assert.assertTrue(worker.processOneCompactionTask(candidateCompactionTaskQueue.take()));
@@ -257,7 +258,7 @@ public class InsertionCrossSpaceCompactionTest extends AbstractCompactionTest {
             0,
             tsFileManager,
             (InsertionCrossCompactionTaskResource) tasks.get(0),
-            0);
+            CompactionTaskSerialID.ZERO);
     task.setSourceFilesToCompactionCandidate();
     candidateCompactionTaskQueue.put(task);
     Assert.assertTrue(worker.processOneCompactionTask(candidateCompactionTaskQueue.take()));
@@ -297,7 +298,7 @@ public class InsertionCrossSpaceCompactionTest extends AbstractCompactionTest {
             0,
             tsFileManager,
             (InsertionCrossCompactionTaskResource) tasks.get(0),
-            0);
+            CompactionTaskSerialID.ZERO);
     task.setSourceFilesToCompactionCandidate();
     candidateCompactionTaskQueue.put(task);
     Assert.assertTrue(worker.processOneCompactionTask(candidateCompactionTaskQueue.take()));
@@ -572,7 +573,8 @@ public class InsertionCrossSpaceCompactionTest extends AbstractCompactionTest {
     InsertionCrossCompactionTaskResource taskResource = new InsertionCrossCompactionTaskResource();
     taskResource.setToInsertUnSeqFile(unseqResource1);
     InsertionCrossSpaceCompactionTask task =
-        new InsertionCrossSpaceCompactionTask(null, 0, tsFileManager, taskResource, 0);
+        new InsertionCrossSpaceCompactionTask(
+            null, 0, tsFileManager, taskResource, CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(
         seqFileNumBeforeCompaction + 1, FileMetrics.getInstance().getFileCount(true));
@@ -589,7 +591,9 @@ public class InsertionCrossSpaceCompactionTest extends AbstractCompactionTest {
 
     taskResource = new InsertionCrossCompactionTaskResource();
     taskResource.setToInsertUnSeqFile(unseqResource2);
-    task = new InsertionCrossSpaceCompactionTask(null, 0, tsFileManager, taskResource, 0);
+    task =
+        new InsertionCrossSpaceCompactionTask(
+            null, 0, tsFileManager, taskResource, CompactionTaskSerialID.ZERO);
     // .resource file not found
     Files.deleteIfExists(
         Paths.get(unseqResource2.getTsFilePath() + TsFileResource.RESOURCE_SUFFIX));

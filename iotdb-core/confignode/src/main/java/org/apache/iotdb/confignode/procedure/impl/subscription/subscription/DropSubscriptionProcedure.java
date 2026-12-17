@@ -50,7 +50,6 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -195,18 +194,14 @@ public class DropSubscriptionProcedure extends AbstractOperateSubscriptionAndPip
       // An empty Pipe metadata batch triggers full reconciliation and drops every local Pipe.
       final Map<Integer, TPushPipeMetaResp> responseMap =
           dropMultiPipeOnDataNodes(dropPipeProcedures, env);
-      final Map<Integer, TPushPipeMetaResp> responseMapToCheck = new HashMap<>(responseMap);
-      responseMapToCheck
-          .entrySet()
-          .removeIf(
-              entry ->
-                  isOfflineDataNodeTransportFailure(
-                      env,
-                      entry.getKey(),
-                      entry.getValue().getStatus(),
-                      TSStatusCode.PIPE_PUSH_META_ERROR.getStatusCode(),
-                      entry.getValue().isSetExceptionMessages()
-                          && !entry.getValue().getExceptionMessages().isEmpty()));
+      final Map<Integer, TPushPipeMetaResp> responseMapToCheck =
+          filterOfflineDataNodeTransportFailures(
+              env,
+              responseMap,
+              TSStatusCode.PIPE_PUSH_META_ERROR.getStatusCode(),
+              TPushPipeMetaResp::getStatus,
+              response ->
+                  response.isSetExceptionMessages() && !response.getExceptionMessages().isEmpty());
       final String exceptionMessage =
           AbstractOperatePipeProcedureV2.parsePushPipeMetaExceptionForPipe(
               null, responseMapToCheck);

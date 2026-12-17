@@ -27,6 +27,7 @@ import org.apache.iotdb.db.queryengine.plan.analyze.cache.schema.DataNodeTTLCach
 import org.apache.iotdb.db.storageengine.dataregion.compaction.AbstractCompactionTest;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.SettleCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.subtask.FastCompactionTaskSummary;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.CompactionUtils;
@@ -98,7 +99,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
             partialDeletedFiles,
             false,
             new FastCompactionPerformer(false),
-            0);
+            CompactionTaskSerialID.ZERO);
 
     // delete the first all_deleted file
     task.setRecoverMemoryStatus(true);
@@ -153,7 +154,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
             partialDeletedFiles,
             false,
             new FastCompactionPerformer(false),
-            0);
+            CompactionTaskSerialID.ZERO);
 
     // delete the first all_deleted file
     task.setRecoverMemoryStatus(true);
@@ -206,7 +207,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
             partialDeletedFiles,
             false,
             new FastCompactionPerformer(false),
-            0);
+            CompactionTaskSerialID.ZERO);
     // add compaction mods
     generateDeviceCompactionMods(3);
 
@@ -295,7 +296,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
             partialDeletedFiles,
             false,
             new FastCompactionPerformer(false),
-            0);
+            CompactionTaskSerialID.ZERO);
     // add compaction mods
     generateDeviceCompactionMods(3);
 
@@ -390,7 +391,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
             partialDeletedFiles,
             false,
             new FastCompactionPerformer(false),
-            0);
+            CompactionTaskSerialID.ZERO);
     // add compaction mods
     generateDeviceCompactionMods(3);
 
@@ -482,7 +483,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
             partialDeletedFiles,
             false,
             new FastCompactionPerformer(false),
-            0);
+            CompactionTaskSerialID.ZERO);
     // add compaction mods
     generateDeviceCompactionMods(3);
 
@@ -573,7 +574,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
             partialDeletedFiles,
             false,
             new FastCompactionPerformer(false),
-            0);
+            CompactionTaskSerialID.ZERO);
 
     // add compaction mods
     generateDeviceCompactionMods(3);
@@ -635,7 +636,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
             partialDeletedFiles,
             false,
             new FastCompactionPerformer(false),
-            0);
+            CompactionTaskSerialID.ZERO);
 
     // add compaction mods
     generateDeviceCompactionMods(3);
@@ -701,7 +702,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
             partialDeletedFiles,
             false,
             new FastCompactionPerformer(false),
-            0);
+            CompactionTaskSerialID.ZERO);
     // add compaction mods
     generateDeviceCompactionMods(3);
 
@@ -791,7 +792,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
             partialDeletedFiles,
             false,
             new FastCompactionPerformer(false),
-            0);
+            CompactionTaskSerialID.ZERO);
     // add compaction mods
     generateDeviceCompactionMods(3);
 
@@ -869,7 +870,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
             partialDeletedFiles,
             false,
             new FastCompactionPerformer(false),
-            0);
+            CompactionTaskSerialID.ZERO);
     // add compaction mods
     generateDeviceCompactionMods(3);
 
@@ -958,7 +959,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
             partialDeletedFiles,
             false,
             new FastCompactionPerformer(false),
-            0);
+            CompactionTaskSerialID.ZERO);
     // add compaction mods
     generateDeviceCompactionMods(3);
 
@@ -1053,7 +1054,7 @@ public class SettleCompactionRecoverTest extends AbstractCompactionTest {
             partialDeletedFiles,
             false,
             new FastCompactionPerformer(false),
-            0);
+            CompactionTaskSerialID.ZERO);
     // add compaction mods
     generateDeviceCompactionMods(3);
 

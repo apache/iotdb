@@ -41,7 +41,7 @@ public class MemoryReader implements CteDataReader {
   public MemoryReader(CteDataStore dataStore, QueryId queryId, boolean isHighestPriority) {
     this.dataStore = dataStore;
     this.tsBlockIndex = 0;
-    if (dataStore.incrementAndGetCount() == 1) {
+    if (dataStore.incrementAndGetCount() == 1 && !dataStore.isMemoryReservedByOwner()) {
       long actualReserved =
           LOCAL_EXECUTION_PLANNER.reserveFromFreeMemoryForOperators(
               dataStore.ramBytesUsed(),
@@ -68,7 +68,7 @@ public class MemoryReader implements CteDataReader {
 
   @Override
   public void close() throws IoTDBException {
-    if (dataStore.decrementAndGetCount() == 0) {
+    if (dataStore.decrementAndGetCount() == 0 && !dataStore.isMemoryReservedByOwner()) {
       long reservedBytes = dataStore.getActualReservedBytes();
       if (reservedBytes > 0) {
         LOCAL_EXECUTION_PLANNER.releaseToFreeMemoryForOperators(reservedBytes);

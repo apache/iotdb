@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.schema.table.column.FieldColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TagColumnSchema;
 import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.tablemodel.AbstractTableModelCompactionTest;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
@@ -129,7 +130,12 @@ public class CompactionDataTypeAlterTableTest extends AbstractCompactionAlterDat
     generateDataTypeNotMatchedFiles(true);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, getPerformer(performerType), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            getPerformer(performerType),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResource target = tsFileManager.getTsFileList(true).get(0);
 
@@ -143,7 +149,12 @@ public class CompactionDataTypeAlterTableTest extends AbstractCompactionAlterDat
     generateDataTypeNotMatchedFiles(false);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, getPerformer(performerType), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            getPerformer(performerType),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResource target = tsFileManager.getTsFileList(true).get(0);
     TimeseriesMetadata timeseriesMetadata = getTimeseriesMetadata(target, tableDevice, "s1");

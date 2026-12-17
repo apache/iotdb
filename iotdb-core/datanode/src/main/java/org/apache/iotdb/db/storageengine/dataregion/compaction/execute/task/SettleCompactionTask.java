@@ -22,6 +22,7 @@ import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.service.metrics.FileMetrics;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.adaptor.CompactionComponentFactory;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.CompactionRecoverException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.ICompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.CompactionUtils;
@@ -31,14 +32,10 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.log
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.log.TsFileIdentifier;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
-import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResourceStatus;
-import org.apache.iotdb.db.storageengine.dataregion.tsfile.generator.TsFileNameGenerator;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -65,7 +62,7 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
       List<TsFileResource> partiallyDirtyFiles,
       boolean isSequence,
       ICompactionPerformer performer,
-      long serialId) {
+      CompactionTaskSerialID serialId) {
     super(timePartition, tsFileManager, partiallyDirtyFiles, isSequence, performer, serialId);
     this.fullyDirtyFiles = fullyDirtyFiles;
     fullyDirtyFiles.forEach(x -> fullyDirtyFileSize += x.getTsFileSize());
@@ -79,7 +76,21 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
 
   public SettleCompactionTask(
       String databaseName, String dataRegionId, TsFileManager tsFileManager, File logFile) {
-    super(databaseName, dataRegionId, tsFileManager, logFile);
+    this(
+        databaseName,
+        dataRegionId,
+        Long.parseLong(logFile.getParentFile().getName()),
+        tsFileManager,
+        logFile);
+  }
+
+  public SettleCompactionTask(
+      String databaseName,
+      String dataRegionId,
+      long timePartition,
+      TsFileManager tsFileManager,
+      File logFile) {
+    super(databaseName, dataRegionId, timePartition, tsFileManager, logFile);
   }
 
   @Override
@@ -91,38 +102,38 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
 
   @Override
   protected void calculateSourceFilesAndTargetFiles() throws IOException {
-    filesView.renamedTargetFiles = Collections.emptyList();
-    filesView.targetFilesInLog =
+    filesView.setTargetFilesForCompaction(
         filesView.sourceFilesInCompactionPerformer.isEmpty()
             ? Collections.emptyList()
             : Collections.singletonList(
-                TsFileNameGenerator.getSettleCompactionTargetFileResources(
-                    filesView.sourceFilesInCompactionPerformer, filesView.sequence));
-    filesView.targetFilesInPerformer = filesView.targetFilesInLog;
+                taskAdaptor.createSettleCompactionTargetTsFileResource(
+                    filesView.sourceFilesInCompactionPerformer)),
+        Collections.emptyList(),
+        getCompactionTaskType());
   }
 
   @Override
   protected boolean doCompaction() {
     recoverMemoryStatus = true;
-    boolean isSuccess;
+    boolean isSuccess = false;
 
-    if (!tsFileManager.isAllowCompaction()) {
+    if (!taskAdaptor.isCompactionAdmissionAllowed()) {
       return true;
     }
     if (fullyDirtyFiles.isEmpty() && filesView.sourceFilesInCompactionPerformer.isEmpty()) {
       LOGGER.info(
           StorageEngineMessages
               .STORAGE_LOG_COMPACTION_SETTLE_COMPACTION_FILE_LIST_IS_EMPTY_END_IT_56CF079D,
-          databaseName,
-          dataRegionId);
+          taskContext.databaseName,
+          taskContext.dataRegionId);
     }
     long startTime = System.currentTimeMillis();
 
     LOGGER.info(
         StorageEngineMessages
             .STORAGE_LOG_COMPACTION_SETTLECOMPACTION_TASK_STARTS_WITH_FULLY_DIRTY_0962C95A,
-        databaseName,
-        dataRegionId,
+        taskContext.databaseName,
+        taskContext.dataRegionId,
         fullyDirtyFiles.size(),
         filesView.sourceFilesInCompactionPerformer.size(),
         fullyDirtyFiles,
@@ -138,17 +149,17 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
                 + CompactionLogger.SETTLE_COMPACTION_LOG_NAME_SUFFIX);
 
     try (SimpleCompactionLogger compactionLogger = new SimpleCompactionLogger(logFile)) {
+      filesView.prepareForExecution();
       calculateSourceFilesAndTargetFiles();
       CompactionUtils.prepareCompactionModFiles(
-          filesView.targetFilesInPerformer, filesView.sourceFilesInCompactionPerformer);
+          filesView.targetFilesForCompactionMods, filesView.sourceFilesInCompactionPerformer);
 
-      isHoldingWriteLock = new boolean[this.filesView.sourceFilesInLog.size()];
-      Arrays.fill(isHoldingWriteLock, false);
-      compactionLogger.logSourceFiles(fullyDirtyFiles);
-      compactionLogger.logEmptyTargetFiles(fullyDirtyFiles);
-      compactionLogger.logSourceFiles(filesView.sourceFilesInCompactionPerformer);
-      compactionLogger.logTargetFiles(filesView.targetFilesInLog);
-      compactionLogger.force();
+      filesView.isHoldingWriteLock = new boolean[filesView.sourceFilesInLog.size()];
+      taskAdaptor.logSettleCompactionFiles(
+          compactionLogger,
+          fullyDirtyFiles,
+          filesView.sourceFilesInCompactionPerformer,
+          filesView.targetFilesInLog);
 
       isSuccess = settleWithFullyDirtyFiles();
       // In order to prevent overlap of sequence files after settle task, partially_dirty files can
@@ -164,16 +175,16 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
           LOGGER.info(
               StorageEngineMessages
                   .STORAGE_LOG_COMPACTION_SETTLECOMPACTION_TASK_FINISHES_SUCCESSFULLY_TIME_2BD3839A,
-              databaseName,
-              dataRegionId,
+              taskContext.databaseName,
+              taskContext.dataRegionId,
               String.format("%.2f", costTime),
               fullyDirtyFiles.size());
         } else {
           LOGGER.info(
               StorageEngineMessages
                   .STORAGE_LOG_COMPACTION_SETTLECOMPACTION_TASK_FINISHES_SUCCESSFULLY_TIME_4FEB0F56,
-              databaseName,
-              dataRegionId,
+              taskContext.databaseName,
+              taskContext.dataRegionId,
               String.format("%.2f", costTime),
               String.format("%.2f", (partiallyDirtyFileSize) / 1024.0d / 1024.0d / costTime),
               fullyDirtyFiles.size(),
@@ -183,8 +194,8 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
         LOGGER.info(
             StorageEngineMessages
                 .STORAGE_LOG_COMPACTION_SETTLECOMPACTION_TASK_FINISHES_WITH_SOME_ERROR_A8A15439,
-            databaseName,
-            dataRegionId,
+            taskContext.databaseName,
+            taskContext.dataRegionId,
             String.format("%.2f", costTime),
             fullyDirtyFiles.size(),
             allSourceFiles.size() - fullyDeletedSuccessNum);
@@ -195,15 +206,14 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
       recover();
     } finally {
       releaseAllLocks();
-      try {
-        Files.deleteIfExists(logFile.toPath());
-      } catch (IOException e) {
-        handleException(LOGGER, e);
+      if (isSuccess) {
+        deleteCompactionLog();
       }
       // may fail to set status if the status of target resource is DELETED
       for (TsFileResource resource : filesView.targetFilesInLog) {
-        resource.setStatus(TsFileResourceStatus.NORMAL);
+        resource.toNormalStatus();
       }
+      filesView.cleanup();
     }
     return isSuccess;
   }
@@ -215,10 +225,10 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
     boolean isSuccess = true;
     for (TsFileResource resource : fullyDirtyFiles) {
       if (recoverMemoryStatus) {
-        tsFileManager.remove(resource, resource.isSeq());
+        taskContext.tsFileManager.remove(resource, resource.isSeq());
       }
 
-      boolean res = deleteTsFileOnDisk(resource);
+      boolean res = taskAdaptor.retireSource(resource);
       if (res) {
         fullyDeletedSuccessNum++;
         LOGGER.debug(
@@ -236,6 +246,7 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
       }
       isSuccess = isSuccess && res;
     }
+    taskAdaptor.retireSourcesWithoutTargets();
     return isSuccess;
   }
 
@@ -247,8 +258,8 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
     LOGGER.info(
         StorageEngineMessages
             .STORAGE_LOG_COMPACTION_START_TO_SETTLE_PARTIALLY_DIRTY_FILES_TOTAL_FILE_BAC113C4,
-        databaseName,
-        dataRegionId,
+        taskContext.databaseName,
+        taskContext.dataRegionId,
         filesView.sourceFilesInCompactionPerformer.size(),
         filesView.sequence ? "Sequence" : "Unsequence",
         filesView.selectedFileSize / 1024 / 1024);
@@ -258,14 +269,14 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
     LOGGER.info(
         StorageEngineMessages
             .STORAGE_LOG_COMPACTION_FINISH_TO_SETTLE_PARTIALLY_DIRTY_FILES_SUCCESSFULLY_9ACFD5C0,
-        databaseName,
-        dataRegionId,
+        taskContext.databaseName,
+        taskContext.dataRegionId,
         filesView.sourceFilesInCompactionPerformer.size(),
         filesView.sequence ? "Sequence" : "Unsequence",
         filesView.targetFilesInLog.get(0).getTsFile().getName(),
         String.format("%.2f", costTime),
         String.format("%.2f", filesView.selectedFileSize / 1024.0d / 1024.0d / costTime),
-        summary);
+        taskContext.summary);
   }
 
   @Override
@@ -273,8 +284,8 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
     LOGGER.info(
         StorageEngineMessages
             .STORAGE_LOG_COMPACTION_RECOVER_START_TO_RECOVER_SETTLE_COMPACTION_C342241D,
-        databaseName,
-        dataRegionId);
+        taskContext.databaseName,
+        taskContext.dataRegionId);
     try {
       if (needRecoverTaskInfoFromLogFile) {
         recoverSettleTaskInfoFromLogFile();
@@ -284,13 +295,13 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
       LOGGER.info(
           StorageEngineMessages
               .STORAGE_LOG_COMPACTION_RECOVER_FINISH_TO_RECOVER_SETTLE_COMPACTION_SUCCESSFULLY_714EF642,
-          databaseName,
-          dataRegionId);
-      if (needRecoverTaskInfoFromLogFile) {
-        Files.deleteIfExists(logFile.toPath());
-      }
+          taskContext.databaseName,
+          taskContext.dataRegionId);
+      deleteCompactionLog();
     } catch (Exception e) {
       handleRecoverException(e);
+    } finally {
+      releaseAllLocks();
     }
   }
 
@@ -311,8 +322,8 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
   public void recoverSettleTaskInfoFromLogFile() throws IOException {
     LOGGER.info(
         StorageEngineMessages.STORAGE_LOG_COMPACTION_RECOVER_COMPACTION_LOG_IS_DF6FD183,
-        databaseName,
-        dataRegionId,
+        taskContext.databaseName,
+        taskContext.dataRegionId,
         logFile);
     CompactionLogAnalyzer logAnalyzer = new CompactionLogAnalyzer(this.logFile);
     logAnalyzer.analyze();
@@ -324,14 +335,7 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
     List<TsFileResource> selectedTsFileResourceList = new ArrayList<>();
     // recover source files, including fully_dirty files and partially_dirty files
     for (TsFileIdentifier x : sourceFileIdentifiers) {
-      File sourceFile = x.getFileFromDataDirsIfAnyAdjuvantFileExists();
-      TsFileResource resource;
-      if (sourceFile == null) {
-        // source file has been deleted, create empty resource
-        resource = new TsFileResource(new File(x.getFilePath()));
-      } else {
-        resource = new TsFileResource(sourceFile);
-      }
+      TsFileResource resource = recoverTsFileResource(x);
       if (deletedTargetFileIdentifiers.contains(x)) {
         fullyDirtyFiles.add(resource);
       } else {
@@ -340,8 +344,13 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
     }
 
     filesView.setSourceFilesForRecover(selectedTsFileResourceList);
+    filesView.setSourceFilesInCompactionPerformerForRecover(selectedTsFileResourceList);
     // recover target file
     recoverTargetResource(targetFileIdentifiers, deletedTargetFileIdentifiers);
+    taskAdaptor =
+        CompactionComponentFactory.getInstance()
+            .createTaskAdaptorForRecovery(filesView, taskContext, logAnalyzer);
+    taskAdaptor.prepareRecovery(logAnalyzer);
   }
 
   @Override
@@ -379,11 +388,11 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
 
   @Override
   public String toString() {
-    return databaseName
+    return taskContext.databaseName
         + "-"
-        + dataRegionId
+        + taskContext.dataRegionId
         + "-"
-        + timePartition
+        + taskContext.timePartition
         + " fully_dirty file num is "
         + fullyDirtyFiles.size()
         + ", partially_dirty file num is "
@@ -412,7 +421,10 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
     return this.fullyDirtyFiles.equals(otherSettleCompactionTask.fullyDirtyFiles)
         && filesView.sourceFilesInCompactionPerformer.equals(
             otherSettleCompactionTask.filesView.sourceFilesInCompactionPerformer)
-        && this.performer.getClass().isInstance(otherSettleCompactionTask.performer);
+        && taskContext
+            .performer
+            .getClass()
+            .isInstance(otherSettleCompactionTask.taskContext.performer);
   }
 
   @Override
@@ -422,6 +434,7 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
 
   @Override
   public int hashCode() {
-    return Objects.hash(fullyDirtyFiles, filesView.sourceFilesInCompactionPerformer, performer);
+    return Objects.hash(
+        fullyDirtyFiles, filesView.sourceFilesInCompactionPerformer, taskContext.performer);
   }
 }
