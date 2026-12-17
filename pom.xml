@@ -118,7 +118,7 @@
         <reactor.version>3.7.19</reactor.version>
         <reflections.version>0.10.2</reflections.version>
         <slf4j.version>2.0.20</slf4j.version>
-        <snappy-java.version>1.1.10.9</snappy-java.version>
+        <snappy-java.version>1.1.10.12</snappy-java.version>
         <sonar.coverage.exclusions>**/generated-sources/**</sonar.coverage.exclusions>
         <sonar.coverage.jacoco.xmlReportPaths>${maven.multiModuleProjectDirectory}/code-coverage/target/jacoco-merged-reports/jacoco.xml,target/jacoco-merged-reports/jacoco.xml,target/jacoco-unit-reports/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
         <!-- Exclude all generated code -->
@@ -138,7 +138,7 @@
         <thrift.exec.absolute.path/>
         <thrift.version>0.25.0</thrift.version>
         <xz.version>1.9</xz.version>
-        <zstd-jni.version>1.5.6-3</zstd-jni.version>
+        <zstd-jni.version>1.6.0-2</zstd-jni.version>
         <tsfile.version>2.5.2-261216-SNAPSHOT</tsfile.version>
         <i18n.locale>en</i18n.locale>
         <tsfile.locale.opt/>
