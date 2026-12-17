@@ -53,6 +53,7 @@ jobs:
           filters: |
             cpp:
               - 'iotdb-client/client-cpp/**'
+              - 'example/client-cpp-example/src/**'
               - 'iotdb-client/pom.xml'
               - 'iotdb-protocol/thrift-datanode/src/main/thrift/client.thrift'
               - 'iotdb-protocol/thrift-commons/src/main/thrift/common.thrift'
@@ -212,6 +213,15 @@ jobs:
             ${{ steps.pkg.outputs.path }}
             ${{ steps.pkg.outputs.sha512_path }}
           if-no-files-found: error
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Verify packaged examples
+        timeout-minutes: 40
+        shell: bash
+        run: bash .github/scripts/package-client-cpp-examples.sh "${{ steps.pkg.outputs.path }}"
 
   package-linux-aarch64-glibc228:
     name: Package (linux-aarch64-glibc2.28)
@@ -270,6 +280,15 @@ jobs:
             ${{ steps.pkg.outputs.path }}
             ${{ steps.pkg.outputs.sha512_path }}
           if-no-files-found: error
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Verify packaged examples
+        timeout-minutes: 40
+        shell: bash
+        run: bash .github/scripts/package-client-cpp-examples.sh "${{ steps.pkg.outputs.path }}"
 
   package-macos:
     name: Package (${{ matrix.name }})
@@ -343,6 +362,10 @@ jobs:
             ${{ steps.pkg.outputs.path }}
             ${{ steps.pkg.outputs.sha512_path }}
           if-no-files-found: error
+      - name: Verify packaged examples
+        timeout-minutes: 40
+        shell: bash
+        run: bash .github/scripts/package-client-cpp-examples.sh "${{ steps.pkg.outputs.path }}"
 
   package-windows:
     name: Package (${{ matrix.name }})
@@ -452,3 +475,9 @@ jobs:
             ${{ steps.pkg.outputs.path }}
             ${{ steps.pkg.outputs.sha512_path }}
           if-no-files-found: error
+      - name: Verify packaged examples
+        timeout-minutes: 40
+        shell: bash
+        env:
+          CMAKE_GENERATOR: ${{ matrix.cmake_generator }}
+        run: bash .github/scripts/package-client-cpp-examples.sh "${{ steps.pkg.outputs.path }}"

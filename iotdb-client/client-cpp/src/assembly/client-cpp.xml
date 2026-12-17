@@ -21,7 +21,7 @@
   The CMake build installs the SDK into ${cmake.install.prefix} = target/install.
   Package layout:
   iotdb-session-cpp-<version>-<classifier>.zip ->
-  iotdb-session-cpp-<version>-<classifier>/{include,lib,cmake,pkgconfig,...}.
+  iotdb-session-cpp-<version>-<classifier>/{include,lib,cmake,pkgconfig,examples,...}.
 -->
 <assembly>
     <id>${client.cpp.package.classifier}</id>
@@ -89,6 +89,15 @@
                 <include>**</include>
             </includes>
             <outputDirectory>pkgconfig</outputDirectory>
+        </fileSet>
+        <fileSet>
+            <directory>${project.basedir}/../../example/client-cpp-example/src</directory>
+            <includes>
+                <include>CMakeLists.txt</include>
+                <include>*.cpp</include>
+                <include>*.c</include>
+            </includes>
+            <outputDirectory>examples</outputDirectory>
         </fileSet>
     </fileSets>
 </assembly>
