@@ -24,6 +24,7 @@ import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
 import org.apache.iotdb.commons.cluster.NodeStatus;
 import org.apache.iotdb.commons.cluster.NodeType;
 import org.apache.iotdb.commons.cluster.RegionStatus;
+import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
 import org.apache.iotdb.confignode.manager.ConfigManager;
 import org.apache.iotdb.confignode.manager.IManager;
 import org.apache.iotdb.confignode.manager.load.cache.LoadCache;
@@ -44,10 +45,12 @@ import org.junit.Test;
 
 import java.io.IOException;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -291,5 +294,89 @@ public class LoadManagerTest {
     Assert.assertEquals(
         new Pair<>(new ConsensusGroupStatistics(newLeaderId), null),
         differentConsensusGroupStatisticsMap.get(regionGroupId));
+  }
+
+  @Test
+  public void testLoadWarmUpRequiresOnlyConfigNodeAndDataNodeSamples() {
+    LoadCache loadCache = new LoadCache();
+    TConsensusGroupId regionGroupId = new TConsensusGroupId(TConsensusGroupType.DataRegion, 100);
+    Set<Integer> dataNodeIds = Stream.of(11, 12).collect(Collectors.toSet());
+
+    loadCache.createNodeHeartbeatCache(NodeType.ConfigNode, 10);
+    dataNodeIds.forEach(
+        dataNodeId -> loadCache.createNodeHeartbeatCache(NodeType.DataNode, dataNodeId));
+    loadCache.createNodeHeartbeatCache(NodeType.AINode, 13);
+    loadCache.createRegionGroupHeartbeatCache("root.warmup", regionGroupId, dataNodeIds);
+
+    Assert.assertEquals(
+        Collections.singletonList(
+            String.format(ConfigNodeMessages.MESSAGE_UNREADY_NODES_ARG_144B31E1, "[10, 11, 12]")),
+        loadCache.getNodeHeartbeatUnreadyReasons());
+
+    loadCache.cacheConfigNodeHeartbeatSample(10, new NodeHeartbeatSample(NodeStatus.Unknown));
+
+    dataNodeIds.forEach(
+        dataNodeId ->
+            loadCache.cacheDataNodeHeartbeatSample(
+                dataNodeId, new NodeHeartbeatSample(NodeStatus.Running)));
+    loadCache.updateNodeStatistics(false);
+
+    Assert.assertTrue(loadCache.getNodeHeartbeatUnreadyReasons().isEmpty());
+  }
+
+  @Test
+  public void testRegionAndConsensusGroupsDoNotBlockLoadWarmUp() {
+    LoadCache loadCache = new LoadCache();
+    TConsensusGroupId regionGroupId = new TConsensusGroupId(TConsensusGroupType.SchemaRegion, 101);
+    Set<Integer> dataNodeIds = Stream.of(21, 22).collect(Collectors.toSet());
+
+    dataNodeIds.forEach(
+        dataNodeId -> loadCache.createNodeHeartbeatCache(NodeType.DataNode, dataNodeId));
+    loadCache.createRegionGroupHeartbeatCache("root.warmup", regionGroupId, dataNodeIds);
+    dataNodeIds.forEach(
+        dataNodeId -> {
+          loadCache.cacheDataNodeHeartbeatSample(
+              dataNodeId, new NodeHeartbeatSample(NodeStatus.Running));
+        });
+    loadCache.updateNodeStatistics(false);
+    loadCache.updateRegionGroupStatistics();
+    loadCache.updateConsensusGroupStatistics();
+
+    Assert.assertTrue(loadCache.getNodeHeartbeatUnreadyReasons().isEmpty());
+  }
+
+  @Test
+  public void testLoadWarmUpToleratesMissingFirstHeartbeatAfterThirtySeconds() {
+    LOAD_CACHE.clearHeartbeatCache();
+    LOAD_CACHE.createNodeHeartbeatCache(NodeType.DataNode, 31);
+    List<String> missingHeartbeats =
+        Collections.singletonList(
+            String.format(ConfigNodeMessages.MESSAGE_UNREADY_NODES_ARG_144B31E1, "[31]"));
+
+    try {
+      LOAD_MANAGER.markLoadServicesStartedForTest(System.currentTimeMillis());
+
+      Assert.assertFalse(LOAD_MANAGER.isLoadReady());
+      Assert.assertEquals(
+          String.format(
+              ConfigNodeMessages
+                  .MESSAGE_CONFIGNODE_LEADER_WAITING_FOR_FIRST_HEARTBEAT_FROM_REGISTERED_CONFIGNODES_DATANODES_ARG_2FD3F6FA,
+              String.join(", ", missingHeartbeats)),
+          LOAD_MANAGER.getLoadReadyReason());
+
+      LOAD_MANAGER.markLoadServicesStartedForTest(
+          System.currentTimeMillis() - TimeUnit.SECONDS.toMillis(31));
+
+      Assert.assertTrue(LOAD_MANAGER.isLoadReady());
+      Assert.assertEquals(
+          String.format(
+              ConfigNodeMessages
+                  .MESSAGE_CONFIGNODE_LEADER_LOAD_SERVICES_READY_AFTER_WAITING_ARG_MS_FOR_FIRST_HEARTBEAT_MISSING_HEARTBEATS_ARG_A3AEA8B4,
+              TimeUnit.SECONDS.toMillis(30),
+              String.join(", ", missingHeartbeats)),
+          LOAD_MANAGER.getLoadReadyReason());
+    } finally {
+      LOAD_MANAGER.stopLoadServices();
+    }
   }
 }
