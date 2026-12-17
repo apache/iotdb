@@ -292,6 +292,34 @@ public class PropertiesTest {
   }
 
   @Test
+  public void testHotReloadReadTsFileAllowedDirs() throws Exception {
+    final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
+    final String[] originalDirs = descriptor.getConfig().getReadTsFileAllowedDirs().clone();
+    final TrimProperties properties = new TrimProperties();
+
+    try {
+      Assert.assertEquals(0, new IoTDBConfig().getReadTsFileAllowedDirs().length);
+
+      properties.setProperty("read_tsfile_allowed_dirs", " read-tsfile-a , ,read-tsfile-b, ");
+      descriptor.loadHotModifiedProps(properties);
+      final String[] reloadedDirs = descriptor.getConfig().getReadTsFileAllowedDirs();
+      Assert.assertEquals(2, reloadedDirs.length);
+      Assert.assertTrue(reloadedDirs[0], reloadedDirs[0].endsWith("read-tsfile-a"));
+      Assert.assertTrue(reloadedDirs[1], reloadedDirs[1].endsWith("read-tsfile-b"));
+
+      properties.setProperty("read_tsfile_allowed_dirs", "");
+      descriptor.loadHotModifiedProps(properties);
+      Assert.assertEquals(0, descriptor.getConfig().getReadTsFileAllowedDirs().length);
+
+      properties.remove("read_tsfile_allowed_dirs");
+      descriptor.loadHotModifiedProps(properties);
+      Assert.assertEquals(0, descriptor.getConfig().getReadTsFileAllowedDirs().length);
+    } finally {
+      descriptor.getConfig().setReadTsFileAllowedDirs(originalDirs);
+    }
+  }
+
+  @Test
   public void testHotReloadTsFileParserInFlightLimits() throws Exception {
     final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
     final CommonConfig commonConfig = CommonDescriptor.getInstance().getConfig();
