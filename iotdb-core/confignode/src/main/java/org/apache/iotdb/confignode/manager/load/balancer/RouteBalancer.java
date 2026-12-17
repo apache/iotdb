@@ -901,29 +901,36 @@ public class RouteBalancer implements IClusterStatusSubscriber {
     }
 
     try {
-      try (FileChannel channel =
-          FileChannel.open(
-              temporaryFile,
-              StandardOpenOption.CREATE,
-              StandardOpenOption.TRUNCATE_EXISTING,
-              StandardOpenOption.WRITE)) {
-        final ByteBuffer buffer = StandardCharsets.UTF_8.encode(Long.toString(nextEpoch));
-        while (buffer.hasRemaining()) {
-          channel.write(buffer);
-        }
-        channel.force(true);
-      }
       try {
-        Files.move(
-            temporaryFile,
-            epochFile,
-            StandardCopyOption.ATOMIC_MOVE,
-            StandardCopyOption.REPLACE_EXISTING);
-      } catch (AtomicMoveNotSupportedException e) {
-        Files.move(temporaryFile, epochFile, StandardCopyOption.REPLACE_EXISTING);
+        try (FileChannel channel =
+            FileChannel.open(
+                temporaryFile,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.TRUNCATE_EXISTING,
+                StandardOpenOption.WRITE)) {
+          final ByteBuffer buffer = StandardCharsets.UTF_8.encode(Long.toString(nextEpoch));
+          while (buffer.hasRemaining()) {
+            channel.write(buffer);
+          }
+          channel.force(true);
+        }
+        try {
+          Files.move(
+              temporaryFile,
+              epochFile,
+              StandardCopyOption.ATOMIC_MOVE,
+              StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+          Files.move(temporaryFile, epochFile, StandardCopyOption.REPLACE_EXISTING);
+        }
+      } finally {
+        Files.deleteIfExists(temporaryFile);
       }
-    } finally {
-      Files.deleteIfExists(temporaryFile);
+    } catch (IOException e) {
+      LOGGER.warn(
+          ManagerMessages
+              .LOG_FAILED_TO_PERSIST_THE_REGION_ROUTE_MAP_EPOCH_USING_AN_IN_MEMORY_EPOCH_CF94621D,
+          e);
     }
     startLeaderEpoch(nextEpoch, isCurrentEpoch);
   }

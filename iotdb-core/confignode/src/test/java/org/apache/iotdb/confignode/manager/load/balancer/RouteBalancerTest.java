@@ -43,6 +43,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -223,6 +224,26 @@ public class RouteBalancerTest {
     restartedProcess.refreshRegionPriorityIfNeeded();
 
     assertTrue(assertPublished(restartedProcess, 2, Set.of()) > firstVersion);
+  }
+
+  @Test
+  public void testLeaderEpochUsesParsedValueWhenPersistenceFailsAfterRestart() throws Exception {
+    final Path systemDir = temporaryFolder.newFolder().toPath();
+    final Path epochFile = systemDir.resolve("region_route_map_epoch");
+    Files.writeString(epochFile, "10");
+    Files.createDirectory(systemDir.resolve("region_route_map_epoch.tmp"));
+
+    final RouteBalancer previousProcess = newRouteBalancer();
+    previousProcess.startLeaderEpoch(10, () -> true);
+    previousProcess.refreshRegionPriorityIfNeeded();
+    final long previousVersion = assertPublished(previousProcess, 1, Set.of());
+
+    final RouteBalancer restartedProcess = newRouteBalancer();
+    restartedProcess.startLeaderEpochFromPersistentState(systemDir, () -> true);
+    restartedProcess.refreshRegionPriorityIfNeeded();
+
+    assertTrue(assertPublished(restartedProcess, 2, Set.of()) > previousVersion);
+    assertEquals("10", Files.readString(epochFile));
   }
 
   @Test
