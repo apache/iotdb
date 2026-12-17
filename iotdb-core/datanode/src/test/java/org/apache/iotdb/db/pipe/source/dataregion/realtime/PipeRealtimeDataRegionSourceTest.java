@@ -69,6 +69,24 @@ public class PipeRealtimeDataRegionSourceTest {
   }
 
   @Test
+  public void mergedProgressReportEventWithNullProgressIndexReleasesNewEvent() throws Exception {
+    try (final ProgressReportTestSource source = new ProgressReportTestSource()) {
+      final PipeRealtimeEvent firstProgressReportEvent = createProgressReportEvent(false);
+      final PipeRealtimeEvent secondProgressReportEvent = createProgressReportEvent();
+
+      source.extract(firstProgressReportEvent);
+      source.extract(secondProgressReportEvent);
+
+      Assert.assertSame(
+          MinimumProgressIndex.INSTANCE,
+          ((ProgressReportEvent) firstProgressReportEvent.getEvent()).getProgressIndex());
+      Assert.assertFalse(firstProgressReportEvent.getEvent().isReleased());
+      Assert.assertTrue(secondProgressReportEvent.getEvent().isReleased());
+      Assert.assertEquals(1, source.getEventCount());
+    }
+  }
+
+  @Test
   public void completionBarrierIsNeverDroppedByProgressOrHeartbeatMerging() throws Exception {
     try (final ProgressReportTestSource source = new ProgressReportTestSource()) {
       final PipeRealtimeEvent heartbeatEvent = createHeartbeatEvent();
@@ -94,8 +112,14 @@ public class PipeRealtimeDataRegionSourceTest {
   }
 
   private static PipeRealtimeEvent createProgressReportEvent() {
+    return createProgressReportEvent(true);
+  }
+
+  private static PipeRealtimeEvent createProgressReportEvent(final boolean bindProgressIndex) {
     final ProgressReportEvent progressReportEvent = new ProgressReportEvent("pipe", 1L, null);
-    progressReportEvent.bindProgressIndex(MinimumProgressIndex.INSTANCE);
+    if (bindProgressIndex) {
+      progressReportEvent.bindProgressIndex(MinimumProgressIndex.INSTANCE);
+    }
 
     final PipeRealtimeEvent event =
         PipeRealtimeEventFactory.createRealtimeEvent(progressReportEvent);
