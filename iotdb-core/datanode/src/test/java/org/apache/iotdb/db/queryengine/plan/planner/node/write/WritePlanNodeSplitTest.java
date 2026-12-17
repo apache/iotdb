@@ -32,10 +32,12 @@ import org.apache.iotdb.commons.partition.DataPartition;
 import org.apache.iotdb.commons.partition.DataPartitionQueryParam;
 import org.apache.iotdb.commons.partition.executor.SeriesPartitionExecutor;
 import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
 import org.apache.iotdb.commons.utils.TimePartitionUtils;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
+import org.apache.iotdb.db.pipe.event.common.tablet.PipeInsertNodeTabletInsertionEvent;
 import org.apache.iotdb.db.queryengine.plan.analyze.Analysis;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.WritePlanNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertMultiTabletsNode;
@@ -49,6 +51,8 @@ import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertTabletStatement
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
+import org.apache.tsfile.write.record.Tablet;
+import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -408,6 +412,81 @@ public class WritePlanNodeSplitTest {
       } else {
         Assert.assertNull(tabletNode.getBitMaps());
       }
+    }
+  }
+
+  @Test
+  public void testInterleavedDevicesKeepTimeOrderForPipe() throws IllegalPathException {
+    Binary a = new Binary("a", StandardCharsets.UTF_8);
+    Binary b = new Binary("b", StandardCharsets.UTF_8);
+    BitMap nulls = new BitMap(5);
+    nulls.mark(1);
+    RelationalInsertTabletNode node =
+        new RelationalInsertTabletNode(
+            new PlanNodeId("insert"),
+            new PartialPath("dst", false),
+            true,
+            new String[] {"id", "v"},
+            new TSDataType[] {TSDataType.STRING, TSDataType.INT32},
+            new MeasurementSchema[] {
+              new MeasurementSchema("id", TSDataType.STRING),
+              new MeasurementSchema("v", TSDataType.INT32)
+            },
+            new long[] {10, 20, 90, 110, 120},
+            new BitMap[] {null, nulls},
+            new Object[] {new Binary[] {a, b, a, a, a}, new int[] {1, 2, 3, 4, 5}},
+            5,
+            new TsTableColumnCategory[] {TsTableColumnCategory.TAG, TsTableColumnCategory.FIELD});
+
+    // Only a crosses the partition boundary. All its rows redirect to the second region.
+    TEndPoint first = new TEndPoint("127.0.0.1", 6667);
+    TEndPoint second = new TEndPoint("127.0.0.1", 6668);
+    dataPartitionMap
+        .get("root.sg1")
+        .get(partitionExecutor.getSeriesPartitionSlot(node.getDeviceID(0)))
+        .get(TimePartitionUtils.getTimePartitionSlot(110))
+        .get(0)
+        .setDataNodeLocations(List.of(new TDataNodeLocation().setClientRpcEndPoint(second)));
+    Analysis analysis = new Analysis();
+    analysis.setDatabaseName("root.sg1");
+    analysis.setDataPartitionInfo(
+        new DataPartition(dataPartitionMap, executorClassName, seriesSlotPartitionNum));
+    List<WritePlanNode> splits = node.splitByPartition(analysis);
+    Assert.assertEquals(2, splits.size());
+    Assert.assertEquals(
+        List.of(second, first, second, second, second), analysis.getRedirectNodeList());
+    for (WritePlanNode split : splits) {
+      RelationalInsertTabletNode tablet = (RelationalInsertTabletNode) split;
+      if (tablet.getDataRegionReplicaSet().getRegionId().getId() == getRegionIdByTime(110)) {
+        Assert.assertArrayEquals(new long[] {110, 120}, tablet.getTimes());
+        continue;
+      }
+      // Grouping by device would move time 90 before time 20 and hide it from the Pipe filter.
+      try (PipeInsertNodeTabletInsertionEvent event =
+          new PipeInsertNodeTabletInsertionEvent(
+              true,
+              "root.sg1",
+              tablet,
+              null,
+              0L,
+              null,
+              null,
+              new TablePattern(true, null, null),
+              null,
+              null,
+              null,
+              true,
+              80L,
+              95L)) {
+        Assert.assertTrue(event.mayEventTimeOverlappedWithTimeRange());
+        Tablet filtered = event.convertToTablets().get(0);
+        Assert.assertEquals(1, filtered.getRowSize());
+        Assert.assertEquals(90L, filtered.getTimestamp(0));
+      }
+      Assert.assertArrayEquals(new long[] {10, 20, 90}, tablet.getTimes());
+      Assert.assertArrayEquals(new Binary[] {a, b, a}, (Binary[]) tablet.getColumns()[0]);
+      Assert.assertArrayEquals(new int[] {1, 2, 3}, (int[]) tablet.getColumns()[1]);
+      Assert.assertTrue(tablet.getBitMaps()[1].isMarked(1));
     }
   }
 

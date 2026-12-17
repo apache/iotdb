@@ -263,34 +263,40 @@ public class RelationalInsertTabletNode extends InsertTabletNode {
     return split;
   }
 
+  @Override
   protected Map<TRegionReplicaSet, List<Integer>> splitByReplicaSet(
       final Map<IDeviceID, PartitionSplitInfo> deviceIDSplitInfoMap, final IAnalysis analysis) {
-    final Map<TRegionReplicaSet, List<Integer>> splitMap = new HashMap<>();
-    final Map<IDeviceID, TDataNodeLocation> dataNodeLocationMap = new HashMap<>();
-
     for (final Map.Entry<IDeviceID, PartitionSplitInfo> entry : deviceIDSplitInfoMap.entrySet()) {
-      final IDeviceID deviceID = entry.getKey();
       final PartitionSplitInfo splitInfo = entry.getValue();
-      final List<TRegionReplicaSet> replicaSets =
+      splitInfo.replicaSets =
           analysis
               .getDataPartitionInfo()
               .getDataRegionReplicaSetForWriting(
-                  deviceID, splitInfo.timePartitionSlots, analysis.getDatabaseName());
-      splitInfo.replicaSets = replicaSets;
-      // collect redirectInfo
-      dataNodeLocationMap.put(
-          deviceID, replicaSets.get(replicaSets.size() - 1).getDataNodeLocations().get(0));
-      for (int i = 0; i < replicaSets.size(); i++) {
-        final List<Integer> subRanges =
-            splitMap.computeIfAbsent(replicaSets.get(i), x -> new ArrayList<>());
-        subRanges.add(splitInfo.ranges.get(2 * i));
-        subRanges.add(splitInfo.ranges.get(2 * i + 1));
-      }
+                  entry.getKey(), splitInfo.timePartitionSlots, analysis.getDatabaseName());
     }
+
+    // Look up partitions by device, then visit ranges in tablet order. Grouping interleaved
+    // devices within a region would break the time order required by TTL checks and Pipe filters.
+    final Map<TRegionReplicaSet, List<Integer>> splitMap = new HashMap<>();
     final List<TDataNodeLocation> redirectNodeList = new ArrayList<>(rowCount);
-    for (int i = 0; i < rowCount; i++) {
-      final IDeviceID deviceId = getDeviceID(i);
-      redirectNodeList.add(dataNodeLocationMap.get(deviceId));
+    int start = 0;
+    while (start < rowCount) {
+      final PartitionSplitInfo splitInfo = deviceIDSplitInfoMap.get(getDeviceID(start));
+      final int index = splitInfo.nextRangeIndex++;
+      final List<TRegionReplicaSet> replicaSets = splitInfo.replicaSets;
+      final List<Integer> subRanges =
+          splitMap.computeIfAbsent(replicaSets.get(index), x -> new ArrayList<>());
+      final Integer end = splitInfo.ranges.get(2 * index + 1);
+      subRanges.add(splitInfo.ranges.get(2 * index));
+      subRanges.add(end);
+
+      // Redirect all rows of a device to its last partition.
+      final TDataNodeLocation redirect =
+          replicaSets.get(replicaSets.size() - 1).getDataNodeLocations().get(0);
+      for (int row = start; row < end; row++) {
+        redirectNodeList.add(redirect);
+      }
+      start = end;
     }
     analysis.setRedirectNodeList(redirectNodeList);
     return splitMap;
