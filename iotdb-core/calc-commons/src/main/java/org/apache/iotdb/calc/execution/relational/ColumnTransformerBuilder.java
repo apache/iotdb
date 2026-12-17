@@ -1558,7 +1558,7 @@ public class ColumnTransformerBuilder
     return new RowInColumnTransformer(inputs, tuples);
   }
 
-  private static InMultiColumnTransformer constructInColumnTransformer(
+  private static InMultiColumnTransformer<?> constructInColumnTransformer(
       Type childType, List<ColumnTransformer> valueColumnTransformerList, List<Literal> values) {
     try {
       return TypeServices.IN_MULTI_COLUMN_TRANSFORMER_SERVICE
@@ -1601,7 +1601,7 @@ public class ColumnTransformerBuilder
   }
 
   @TestOnly
-  public static InMultiColumnTransformer constructInColumnTransformerForTest(
+  public static InMultiColumnTransformer<?> constructInColumnTransformerForTest(
       Type childType, List<ColumnTransformer> valueColumnTransformerList, List<Literal> values) {
     return constructInColumnTransformer(childType, valueColumnTransformerList, values);
   }

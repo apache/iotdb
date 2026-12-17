@@ -27,35 +27,20 @@ import org.apache.tsfile.read.common.type.Type;
 import java.util.List;
 import java.util.Set;
 
-public class InInt32MultiColumnTransformer extends InMultiColumnTransformer {
-
-  private final Set<Integer> constantSet;
+public class InInt32MultiColumnTransformer extends InMultiColumnTransformer<Integer> {
 
   public InInt32MultiColumnTransformer(
       Set<Integer> constantSet, List<ColumnTransformer> columnTransformerList) {
-    super(columnTransformerList);
-    this.constantSet = constantSet;
+    super(constantSet, columnTransformerList);
   }
 
   @Override
-  protected Boolean satisfy(List<Column> childrenColumns, int index) {
-    int value = childrenColumns.get(0).getInt(index);
-    if (constantSet.contains(value)) {
-      return true;
-    } else {
-      boolean hasNull = false;
-      for (int i = 1, size = childrenColumns.size(); i < size; i++) {
-        Column valueColumn = childrenColumns.get(i);
-        if (valueColumn.isNull(index)) {
-          hasNull = true;
-        } else {
-          Type valueType = columnTransformerList.get(i).getType();
-          if (valueType.getInt(valueColumn, index) == value) {
-            return true;
-          }
-        }
-      }
-      return hasNull ? null : false;
-    }
+  protected Integer getValue(Column input, int index) {
+    return input.getInt(index);
+  }
+
+  @Override
+  protected boolean matches(Integer value, Type candidateType, Column candidate, int index) {
+    return candidateType.getInt(candidate, index) == value;
   }
 }

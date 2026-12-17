@@ -27,35 +27,20 @@ import org.apache.tsfile.read.common.type.Type;
 import java.util.List;
 import java.util.Set;
 
-public class InInt64MultiColumnTransformer extends InMultiColumnTransformer {
-
-  private final Set<Long> constantSet;
+public class InInt64MultiColumnTransformer extends InMultiColumnTransformer<Long> {
 
   public InInt64MultiColumnTransformer(
       Set<Long> constantSet, List<ColumnTransformer> columnTransformerList) {
-    super(columnTransformerList);
-    this.constantSet = constantSet;
+    super(constantSet, columnTransformerList);
   }
 
   @Override
-  protected Boolean satisfy(List<Column> childrenColumns, int index) {
-    long value = childrenColumns.get(0).getLong(index);
-    if (constantSet.contains(value)) {
-      return true;
-    } else {
-      boolean hasNull = false;
-      for (int i = 1, size = childrenColumns.size(); i < size; i++) {
-        Column valueColumn = childrenColumns.get(i);
-        if (valueColumn.isNull(index)) {
-          hasNull = true;
-        } else {
-          Type valueType = columnTransformerList.get(i).getType();
-          if (valueType.getLong(valueColumn, index) == value) {
-            return true;
-          }
-        }
-      }
-      return hasNull ? null : false;
-    }
+  protected Long getValue(Column input, int index) {
+    return input.getLong(index);
+  }
+
+  @Override
+  protected boolean matches(Long value, Type candidateType, Column candidate, int index) {
+    return candidateType.getLong(candidate, index) == value;
   }
 }

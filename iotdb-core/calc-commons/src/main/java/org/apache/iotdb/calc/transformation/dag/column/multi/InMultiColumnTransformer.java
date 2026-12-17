@@ -24,15 +24,23 @@ import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.read.common.type.BooleanType;
-
-import javax.annotation.Nullable;
+import org.apache.tsfile.read.common.type.Type;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 
-public abstract class InMultiColumnTransformer extends MultiColumnTransformer {
+public abstract class InMultiColumnTransformer<T> extends MultiColumnTransformer {
 
-  protected InMultiColumnTransformer(List<ColumnTransformer> columnTransformerList) {
+  private static final Optional<Boolean> MATCH = Optional.of(true);
+  private static final Optional<Boolean> NO_MATCH = Optional.of(false);
+
+  private final Set<T> constantSet;
+
+  protected InMultiColumnTransformer(
+      Set<T> constantSet, List<ColumnTransformer> columnTransformerList) {
     super(BooleanType.BOOLEAN, columnTransformerList);
+    this.constantSet = constantSet;
   }
 
   @Override
@@ -55,16 +63,35 @@ public abstract class InMultiColumnTransformer extends MultiColumnTransformer {
         builder.appendNull();
         continue;
       }
-      Boolean result = satisfy(childrenColumns, i);
-      if (result == null) {
+      Optional<Boolean> result = satisfy(childrenColumns, i);
+      if (result.isEmpty()) {
         builder.appendNull();
       } else {
-        builder.writeBoolean(result);
+        builder.writeBoolean(result.get());
       }
     }
   }
 
   /** A match takes precedence over NULL. Without a match, any NULL candidate makes IN unknown. */
-  @Nullable
-  protected abstract Boolean satisfy(List<Column> childrenColumns, int index);
+  protected final Optional<Boolean> satisfy(List<Column> childrenColumns, int index) {
+    T value = getValue(childrenColumns.get(0), index);
+    if (constantSet.contains(value)) {
+      return MATCH;
+    }
+
+    boolean hasNull = false;
+    for (int i = 1, size = childrenColumns.size(); i < size; i++) {
+      Column candidate = childrenColumns.get(i);
+      if (candidate.isNull(index)) {
+        hasNull = true;
+      } else if (matches(value, columnTransformerList.get(i).getType(), candidate, index)) {
+        return MATCH;
+      }
+    }
+    return hasNull ? Optional.empty() : NO_MATCH;
+  }
+
+  protected abstract T getValue(Column input, int index);
+
+  protected abstract boolean matches(T value, Type candidateType, Column candidate, int index);
 }
