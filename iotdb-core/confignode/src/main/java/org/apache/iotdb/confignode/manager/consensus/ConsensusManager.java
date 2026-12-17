@@ -461,6 +461,12 @@ public class ConsensusManager {
           ManagerMessages
               .MESSAGE_CURRENT_CONFIGNODE_LEADER_BUT_NOT_READY_YET_PLEASE_TRY_AGAIN_F0B10645);
     }
+    if (stateMachine.hasLeaderServicesTransitionFailed()) {
+      return new TSStatus(TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode())
+          .setMessage(
+              ManagerMessages
+                  .MESSAGE_CONFIGNODE_LEADER_SERVICE_TRANSITION_FAILED_SEE_CONFIGNODE_LOGS_FOR_DETAILS_7D99694F);
+    }
     if (!stateMachine.areLeaderServicesReady(forInternalProcedure)) {
       return getLeaderWarmingUpStatus(
           ManagerMessages.MESSAGE_CURRENT_CONFIGNODE_LEADER_SERVICE_NOT_READY);

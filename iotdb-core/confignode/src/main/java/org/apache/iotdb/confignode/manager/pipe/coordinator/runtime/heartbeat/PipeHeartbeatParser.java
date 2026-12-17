@@ -69,6 +69,7 @@ public class PipeHeartbeatParser {
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeHeartbeatParser.class);
   private static final long SHUTDOWN_HEARTBEAT_PERSIST_TIMEOUT_IN_MS = 4_000;
   private static final long SHUTDOWN_HEARTBEAT_LOCK_RETRY_INTERVAL_MS = 100;
+  private static final int SHUTDOWN_HEARTBEAT_LOCK_MAX_ATTEMPTS = 40;
 
   private final ConfigManager configManager;
 
@@ -94,7 +95,7 @@ public class PipeHeartbeatParser {
       getProcedureSubmitter()
           .submit(
               () -> {
-                processHeartbeat(nodeId, pipeHeartbeat, shouldSubmitMetaChange, null);
+                processHeartbeat(nodeId, pipeHeartbeat, shouldSubmitMetaChange, null, 0);
               });
     }
   }
@@ -123,6 +124,9 @@ public class PipeHeartbeatParser {
     } catch (final TimeoutException e) {
       return RpcUtils.getStatus(TSStatusCode.INTERNAL_REQUEST_TIME_OUT);
     } catch (final ExecutionException e) {
+      if (e.getCause() instanceof TimeoutException) {
+        return RpcUtils.getStatus(TSStatusCode.INTERNAL_REQUEST_TIME_OUT);
+      }
       return RpcUtils.getStatus(TSStatusCode.PIPE_ERROR, e.getCause().toString());
     } catch (final RuntimeException e) {
       logShutdownHeartbeatFailure(nodeId, e);
@@ -135,16 +139,17 @@ public class PipeHeartbeatParser {
     isHeartbeatRoundComplete();
     final CompletableFuture<PipeHandleMetaChangeProcedure> submission = new CompletableFuture<>();
     getProcedureSubmitter()
-        .execute(() -> processShutdownHeartbeat(nodeId, heartbeatSupplier, submission));
+        .execute(() -> processShutdownHeartbeat(nodeId, heartbeatSupplier, submission, 1));
     return submission;
   }
 
   private void processShutdownHeartbeat(
       final int nodeId,
       final Supplier<PipeHeartbeat> heartbeatSupplier,
-      final CompletableFuture<PipeHandleMetaChangeProcedure> submission) {
+      final CompletableFuture<PipeHandleMetaChangeProcedure> submission,
+      final int lockAttempts) {
     try {
-      processHeartbeat(nodeId, heartbeatSupplier.get(), true, submission);
+      processHeartbeat(nodeId, heartbeatSupplier.get(), true, submission, lockAttempts);
     } catch (final RuntimeException | Error e) {
       logShutdownHeartbeatFailure(nodeId, e);
       submission.completeExceptionally(e);
@@ -175,7 +180,8 @@ public class PipeHeartbeatParser {
       final int nodeId,
       final PipeHeartbeat pipeHeartbeat,
       final boolean shouldSubmitMetaChange,
-      final CompletableFuture<PipeHandleMetaChangeProcedure> shutdownSubmission) {
+      final CompletableFuture<PipeHandleMetaChangeProcedure> shutdownSubmission,
+      final int shutdownLockAttempts) {
     final boolean isShutdownReport = shutdownSubmission != null;
     final PipeTaskCoordinator pipeTaskCoordinator =
         configManager.getPipeManager().getPipeTaskCoordinator();
@@ -183,13 +189,22 @@ public class PipeHeartbeatParser {
         isShutdownReport ? pipeTaskCoordinator.tryLockImmediately() : pipeTaskCoordinator.tryLock();
     if (pipeTaskInfo == null) {
       if (isShutdownReport) {
-        // Yield the shared submitter. Retry the decoded report even if its RPC has timed out.
+        if (shutdownLockAttempts >= SHUTDOWN_HEARTBEAT_LOCK_MAX_ATTEMPTS) {
+          failShutdownHeartbeatAfterMaxAttempts(nodeId, shutdownSubmission, shutdownLockAttempts);
+          return;
+        }
         CompletableFuture.delayedExecutor(
-                SHUTDOWN_HEARTBEAT_LOCK_RETRY_INTERVAL_MS,
-                TimeUnit.MILLISECONDS,
-                getProcedureSubmitter())
+                SHUTDOWN_HEARTBEAT_LOCK_RETRY_INTERVAL_MS, TimeUnit.MILLISECONDS)
             .execute(
-                () -> processShutdownHeartbeat(nodeId, () -> pipeHeartbeat, shutdownSubmission));
+                () ->
+                    getProcedureSubmitter()
+                        .execute(
+                            () ->
+                                processShutdownHeartbeat(
+                                    nodeId,
+                                    () -> pipeHeartbeat,
+                                    shutdownSubmission,
+                                    shutdownLockAttempts + 1)));
         return;
       }
       PipeLogger.log(
@@ -210,6 +225,21 @@ public class PipeHeartbeatParser {
     if (isShutdownReport) {
       shutdownSubmission.complete(procedure);
     }
+  }
+
+  private void failShutdownHeartbeatAfterMaxAttempts(
+      final int nodeId,
+      final CompletableFuture<PipeHandleMetaChangeProcedure> shutdownSubmission,
+      final int lockAttempts) {
+    final TimeoutException timeoutException =
+        new TimeoutException(
+            String.format(
+                ManagerMessages
+                    .EXCEPTION_SHUTDOWN_HEARTBEAT_FROM_DATANODE_ARG_COULD_NOT_ACQUIRE_THE_PIPETASKCOORDINATOR_LOCK_AFTER_ARG_ATTEMPTS_56B4BF98,
+                nodeId,
+                lockAttempts));
+    logShutdownHeartbeatFailure(nodeId, timeoutException);
+    shutdownSubmission.completeExceptionally(timeoutException);
   }
 
   private PipeHandleMetaChangeProcedure parseAndSubmitMetaChange(

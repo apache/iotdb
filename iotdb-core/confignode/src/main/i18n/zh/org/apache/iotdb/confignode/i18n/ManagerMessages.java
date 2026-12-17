@@ -1033,6 +1033,12 @@ public final class ManagerMessages {
       "表删除任务 %s 已提交，将异步执行。请查询 information_schema.drop_table_procedures 查看进度。";
   public static final String MESSAGE_THE_ASYNCHRONOUS_TIMESERIES_DELETION_QUEUE_IS_FULL_ARG_WAITING_TASKS_RETRY_LATER_93F6F407 =
       "异步时间序列删除队列已满（%s 个等待任务），请稍后重试。";
+  public static final String
+      MESSAGE_CONFIGNODE_LEADER_SERVICE_TRANSITION_FAILED_SEE_CONFIGNODE_LOGS_FOR_DETAILS_7D99694F =
+          "ConfigNode Leader 服务切换失败。请查看 ConfigNode 日志了解详情。";
+  public static final String
+      EXCEPTION_SHUTDOWN_HEARTBEAT_FROM_DATANODE_ARG_COULD_NOT_ACQUIRE_THE_PIPETASKCOORDINATOR_LOCK_AFTER_ARG_ATTEMPTS_56B4BF98 =
+          "DataNode %d 的关闭心跳在尝试 %d 次后仍未能获取 PipeTaskCoordinator 锁。";
   public static final String MESSAGE_SOME_OTHER_ASYNCHRONOUS_TASK_IS_DELETING_TARGET_TIMESERIES_USE_SHOW_DELETE_TIMESERIES_PROGRESS_TO_CHECK_ITS_PROGRESS_AND_RETRY_LATER_A799B41E =
       "其他异步任务正在删除目标时间序列。请使用 SHOW DELETE TIMESERIES PROGRESS 查看进度，并稍后重试。";
 }

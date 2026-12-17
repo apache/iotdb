@@ -60,6 +60,7 @@ import org.mockito.InOrder;
 import org.mockito.Mockito;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -70,8 +71,10 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -346,7 +349,7 @@ public class PipeHeartbeatParserTest {
   }
 
   @Test
-  public void testShutdownHeartbeatSubmitsProcedureAfterRpcTimeout() throws Exception {
+  public void testShutdownHeartbeatContinuesAfterRpcTimeout() throws Exception {
     final ParserTestContext context = createParserTestContext(1);
     setMetaChangeFlags(context.parser, true, false);
     final List<Runnable> queuedHeartbeats = new ArrayList<>();
@@ -366,9 +369,38 @@ public class PipeHeartbeatParserTest {
     assertEquals(TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode(), status.getCode());
     assertEquals(1, queuedHeartbeats.size());
     queuedHeartbeats.get(0).run();
+    verify(context.pipeTaskCoordinator).tryLockImmediately();
     verify(context.pipeTaskCoordinator).unlock();
     verify(context.procedureManager).submitPipeHandleMetaChange(true, false);
     verify(context.procedureManager, never()).waitForPipeHandleMetaChange(any(), anyLong());
+  }
+
+  @Test
+  public void testShutdownHeartbeatCompletesAfterMaxLockAttempts() throws Exception {
+    final ParserTestContext context = createParserTestContext(1);
+    final CompletableFuture<PipeHandleMetaChangeProcedure> submission = new CompletableFuture<>();
+    final Method processHeartbeat =
+        PipeHeartbeatParser.class.getDeclaredMethod(
+            "processHeartbeat",
+            int.class,
+            PipeHeartbeat.class,
+            boolean.class,
+            CompletableFuture.class,
+            int.class);
+    processHeartbeat.setAccessible(true);
+    when(context.pipeTaskCoordinator.tryLockImmediately()).thenReturn(null);
+
+    processHeartbeat.invoke(context.parser, DATA_NODE_ID, emptyHeartbeat(), true, submission, 40);
+
+    Assert.assertTrue(submission.isCompletedExceptionally());
+    try {
+      submission.get();
+      Assert.fail();
+    } catch (ExecutionException e) {
+      Assert.assertTrue(e.getCause() instanceof TimeoutException);
+    }
+    verify(context.pipeTaskCoordinator).tryLockImmediately();
+    verify(context.procedureSubmitter, never()).execute(any(Runnable.class));
   }
 
   @Test

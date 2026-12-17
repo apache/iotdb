@@ -1084,6 +1084,12 @@ public final class ManagerMessages {
       "Table deletion task %s has been submitted for asynchronous execution. Query information_schema.drop_table_procedures to check its progress.";
   public static final String MESSAGE_THE_ASYNCHRONOUS_TIMESERIES_DELETION_QUEUE_IS_FULL_ARG_WAITING_TASKS_RETRY_LATER_93F6F407 =
       "The asynchronous timeseries deletion queue is full (%s waiting tasks). Retry later.";
+  public static final String
+      MESSAGE_CONFIGNODE_LEADER_SERVICE_TRANSITION_FAILED_SEE_CONFIGNODE_LOGS_FOR_DETAILS_7D99694F =
+          "ConfigNode leader service transition failed. See the ConfigNode logs for details.";
+  public static final String
+      EXCEPTION_SHUTDOWN_HEARTBEAT_FROM_DATANODE_ARG_COULD_NOT_ACQUIRE_THE_PIPETASKCOORDINATOR_LOCK_AFTER_ARG_ATTEMPTS_56B4BF98 =
+          "Shutdown heartbeat from DataNode %d could not acquire the PipeTaskCoordinator lock after %d attempts.";
   public static final String MESSAGE_SOME_OTHER_ASYNCHRONOUS_TASK_IS_DELETING_TARGET_TIMESERIES_USE_SHOW_DELETE_TIMESERIES_PROGRESS_TO_CHECK_ITS_PROGRESS_AND_RETRY_LATER_A799B41E =
       "Some other asynchronous task is deleting target timeseries. Use SHOW DELETE TIMESERIES PROGRESS to check its progress and retry later.";
 }
