@@ -26,9 +26,7 @@ import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
-import org.junit.Rule;
 import org.junit.Test;
-import org.junit.rules.TemporaryFolder;
 
 import java.io.ByteArrayInputStream;
 import java.util.Collections;
@@ -49,30 +47,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 public class UpdateContainerSerializationTest {
-
-  @Rule public final TemporaryFolder folder = new TemporaryFolder();
-
-  @Test
-  public void testInvalidationVersionAcrossWritesAndSnapshot() throws Exception {
-    MemSchemaRegionStatistics statistics = mock(MemSchemaRegionStatistics.class);
-    when(statistics.isAllowToCreateNewSeries()).thenReturn(true);
-    DeviceAttributeCacheUpdater updater = new DeviceAttributeCacheUpdater(statistics, "db");
-    updater.afterUpdate();
-    assertEquals(Long.MIN_VALUE, updater.getAttributeInvalidationVersion());
-    updater.invalidate(new String[] {"root", "db", "table", "id"});
-    assertEquals(1L, updater.getAttributeInvalidationVersion());
-    updater.afterUpdate();
-    assertEquals(1L, updater.getAttributeInvalidationVersion());
-
-    assertTrue(updater.createSnapshot(folder.getRoot()));
-    DeviceAttributeCacheUpdater restored = new DeviceAttributeCacheUpdater(statistics, "db");
-    restored.loadFromSnapshot(folder.getRoot());
-    assertEquals(2L, restored.getAttributeInvalidationVersion());
-    restored.afterUpdate();
-    assertEquals(2L, restored.getAttributeInvalidationVersion());
-    restored.invalidate("table", "label");
-    assertEquals(3L, restored.getAttributeInvalidationVersion());
-  }
 
   @Test
   public void testBatchVersionWhenAttributeChangesDuringSerialization() {

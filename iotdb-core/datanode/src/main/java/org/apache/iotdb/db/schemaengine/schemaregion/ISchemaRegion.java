@@ -417,10 +417,6 @@ public interface ISchemaRegion {
       final String table, final List<Object[]> devicePathList) throws MetadataException;
 
   // region Interfaces for AttributeUpdate
-  default long getAttributeInvalidationVersion() {
-    return Long.MIN_VALUE;
-  }
-
   Pair<Long, Map<TDataNodeLocation, byte[]>> getAttributeUpdateInfo(
       final AtomicInteger limit, final AtomicBoolean hasRemaining);
 

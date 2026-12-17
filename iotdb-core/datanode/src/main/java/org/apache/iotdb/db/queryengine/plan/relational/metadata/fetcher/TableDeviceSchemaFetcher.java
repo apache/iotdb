@@ -53,7 +53,6 @@ import org.apache.iotdb.db.queryengine.plan.relational.metadata.NonAlignedDevice
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.DeviceSchemaRequestCache;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.IDeviceSchema;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceSchemaCache;
-import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceSchemaCache.AttributeFetch;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TreeDeviceNormalSchema;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.AbstractDeviceEntryMaterializer;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryDataSet;
@@ -142,8 +141,7 @@ public class TableDeviceSchemaFetcher {
 
     // For the correctness of attribute remote update
     final Set<Long> queryIdSet = attributeGuard.addFetchQueryId(queryId);
-    try (AttributeFetch fetch =
-        cache.beginAttributeFetch(database, tableInstance, statement.getPartitionKeyList())) {
+    try {
       final ExecutionResult executionResult =
           coordinator.executeForTableModel(
               statement,
@@ -207,7 +205,7 @@ public class TableDeviceSchemaFetcher {
         }
 
         schema.setResult(fetchedDeviceSchema);
-        fetchedDeviceSchema.forEach(fetch::cacheAttributes);
+        fetchedDeviceSchema.forEach((key, value) -> cache.putAttributes(database, key, value));
 
         return fetchedDeviceSchema;
       } else {
@@ -716,18 +714,16 @@ public class TableDeviceSchemaFetcher {
     final long queryId = SessionManager.getInstance().requestQueryId();
     // For the correctness of attribute remote update
     Set<Long> queryIdSet = null;
-    final List<IDeviceID> keys =
-        statement instanceof FetchDevice fetch
-            ? fetch.getPartitionKeyList()
-            : statement instanceof ShowDevice show && !TreeViewSchema.isTreeViewTable(tableInstance)
-                ? show.getPartitionKeyList()
-                : null;
-    if (keys != null) {
+    final boolean cacheResult =
+        statement instanceof FetchDevice
+            || (statement instanceof ShowDevice show
+                && show.getPartitionKeyList() != null
+                && !TreeViewSchema.isTreeViewTable(tableInstance));
+    if (cacheResult) {
       queryIdSet = attributeGuard.addFetchQueryId(queryId);
     }
 
-    try (AttributeFetch fetch =
-        keys == null ? null : cache.beginAttributeFetch(database, tableInstance, keys)) {
+    try {
       long start = System.currentTimeMillis();
       long timeoutDuration =
           mppQueryContext == null
@@ -785,7 +781,8 @@ public class TableDeviceSchemaFetcher {
                 tsBlock.get(),
                 columnHeaderList,
                 tableInstance,
-                fetch,
+                database,
+                cacheResult,
                 attributeColumns,
                 deviceEntryMap.get(database),
                 fetchContext);
@@ -820,7 +817,8 @@ public class TableDeviceSchemaFetcher {
       final TsBlock tsBlock,
       final List<ColumnHeader> columnHeaderList,
       final TsTable tableInstance,
-      final AttributeFetch fetch,
+      final String database,
+      final boolean cacheResult,
       final List<String> attributeColumns,
       final List<DeviceEntry> deviceEntryList,
       final DeviceEntryFetchContext fetchContext) {
@@ -840,8 +838,8 @@ public class TableDeviceSchemaFetcher {
           i);
       final IDeviceID deviceID = IDeviceID.Factory.DEFAULT_FACTORY.create(nodes);
       // FetchDevice reads complete attributes. Cache them even if this query rejects the entry.
-      if (fetch != null) {
-        fetch.cacheAttributes(deviceID, attributeMap);
+      if (cacheResult) {
+        cache.putAttributes(database, deviceID, attributeMap);
       }
       final AlignedDeviceEntry deviceEntry =
           new AlignedDeviceEntry(

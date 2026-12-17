@@ -20,36 +20,15 @@
 package org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema;
 
 import org.apache.iotdb.commons.consensus.ConsensusGroupId;
-import org.apache.iotdb.commons.consensus.SchemaRegionId;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metadata.read.TableDeviceSourceNode;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.TableDeviceSchemaFetcher;
-import org.apache.iotdb.db.schemaengine.SchemaEngine;
-import org.apache.iotdb.db.schemaengine.schemaregion.ISchemaRegion;
 
 public class TableSchemaQuerySuccessfulCallbackVisitor
     extends AbstractTableSchemaQueryAttributeSecurityVisitor<Void> {
-  private final long invalidationVersion;
-
-  public TableSchemaQuerySuccessfulCallbackVisitor(long invalidationVersion) {
-    this.invalidationVersion = invalidationVersion;
-  }
-
-  public static long getLocalInvalidationVersion(ConsensusGroupId groupId) {
-    if (groupId instanceof SchemaRegionId regionId) {
-      ISchemaRegion region = SchemaEngine.getInstance().getSchemaRegion(regionId);
-      if (region != null) {
-        return region.getAttributeInvalidationVersion();
-      }
-    }
-    return Long.MIN_VALUE;
-  }
-
   @Override
   protected Void visitTableDeviceSourceNode(
       final TableDeviceSourceNode node, final ConsensusGroupId context) {
-    TableDeviceSchemaFetcher.getInstance()
-        .getAttributeGuard()
-        .addFetchedRegion(context.getId(), invalidationVersion);
+    TableDeviceSchemaFetcher.getInstance().getAttributeGuard().addFetchedRegion(context.getId());
     return null;
   }
 }

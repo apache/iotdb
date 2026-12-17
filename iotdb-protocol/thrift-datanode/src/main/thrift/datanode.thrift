@@ -161,8 +161,6 @@ struct TSendFragmentInstanceResp {
   2: optional string message
   3: optional bool needRetry
   4: optional common.TSStatus status
-  // Detail batches up to this SchemaRegion version may refer to deleted devices or attributes.
-  5: optional i64 attributeInvalidationVersion
 }
 
 struct TSendSinglePlanNodeReq {

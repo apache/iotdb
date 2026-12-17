@@ -64,10 +64,6 @@ public final class MetadataFaultAgent {
       "org/apache/iotdb/db/protocol/thrift/impl/DataNodeInternalRPCServiceImpl";
   private static final String FETCHER =
       "org/apache/iotdb/db/queryengine/plan/relational/metadata/fetcher/";
-  private static final String DISPATCH =
-      "org/apache/iotdb/db/queryengine/plan/relational/planner/node/schema/AbstractTableSchemaQueryAttributeSecurityVisitor";
-  private static final String FETCH_SOURCE =
-      "org/apache/iotdb/db/queryengine/execution/operator/schema/source/TableDeviceFetchSource";
   private static final String UPDATER =
       "org/apache/iotdb/db/schemaengine/schemaregion/attribute/update/";
   private static final String LEASE = "org/apache/iotdb/db/schemaengine/lease/MetadataLeaseManager";
@@ -451,19 +447,13 @@ public final class MetadataFaultAgent {
   }
 
   private static boolean selected(String owner, String method, boolean exit) {
-    if (owner.equals(DISPATCH)) {
-      return method.equals("processFragment") && !exit;
-    }
-    if (owner.equals(FETCH_SOURCE)) {
-      return method.equals("transformToTsBlockColumns") && exit;
-    }
     if (owner.equals(RPC)) {
       return method.equals(INVALIDATE)
           || method.equals(UPDATE)
           || method.equals("deleteColumnData");
     }
     if (owner.equals(FETCHER + "cache/TableDeviceSchemaCache")) {
-      return (method.equals(FILL) || method.equals("invalidateAttributes")) && !exit;
+      return method.equals(FILL) && !exit;
     }
     if (owner.equals(FETCHER + "TableDeviceCacheAttributeGuard")) {
       return (method.equals("handleAttributeUpdate") && exit)
@@ -491,8 +481,6 @@ public final class MetadataFaultAgent {
         ProtectionDomain domain,
         byte[] bytes) {
       if (!(name.equals(RPC)
-          || name.equals(DISPATCH)
-          || name.equals(FETCH_SOURCE)
           || name.startsWith(FETCHER)
           || name.startsWith(UPDATER)
           || name.equals(LEASE))) {

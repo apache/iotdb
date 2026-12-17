@@ -43,31 +43,16 @@ public class TableDeviceCacheAttributeGuard {
 
   // Unbounded queue
   private final LinkedBlockingDeque<Set<?>> applyQueue = new LinkedBlockingDeque<>();
-
-  // Version fields are accessed under the guard monitor. A schema read proves that an
-  // invalidation happened, but does not acknowledge unrelated updates in the same region.
-  private static final class RegionVersions {
-    private long accepted = Long.MIN_VALUE;
-    private long invalidatedThrough = Long.MIN_VALUE;
-  }
-
-  private final Map<Integer, RegionVersions> regionVersions = new ConcurrentHashMap<>();
+  private final Map<Integer, Long> acceptedRegionVersions = new ConcurrentHashMap<>();
   private final TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
 
   public boolean isRegionFetched(final Integer schemaRegionId) {
-    return regionVersions.containsKey(schemaRegionId);
+    return acceptedRegionVersions.containsKey(schemaRegionId);
   }
 
   public void addFetchedRegion(final Integer schemaRegionId) {
-    addFetchedRegion(schemaRegionId, Long.MIN_VALUE);
-  }
-
-  public synchronized void addFetchedRegion(
-      final Integer schemaRegionId, final long invalidationVersion) {
-    final RegionVersions versions =
-        regionVersions.computeIfAbsent(schemaRegionId, ignored -> new RegionVersions());
-    // Successful dispatch callbacks can arrive out of order.
-    versions.invalidatedThrough = Math.max(versions.invalidatedThrough, invalidationVersion);
+    // Later schema reads must not let delayed updates bypass the accepted version.
+    acceptedRegionVersions.putIfAbsent(schemaRegionId, Long.MIN_VALUE);
   }
 
   @SuppressWarnings("unchecked")
@@ -87,45 +72,33 @@ public class TableDeviceCacheAttributeGuard {
   }
 
   public synchronized void handleAttributeUpdate(final TAttributeUpdateReq updateReq) {
-    // A batch queued behind any read can outlive a deletion and a new cache fill for the
-    // same TAGs. Its values are unsafe to replay, even if its region version is new to us.
-    final boolean deferred = !applyQueue.isEmpty();
     final Set<Runnable> updates = new HashSet<>();
     updateReq
         .getAttributeUpdateMap()
         .entrySet()
         .removeIf(
             entry -> {
-              final RegionVersions versions = regionVersions.get(entry.getKey());
+              final Long acceptedVersion = acceptedRegionVersions.get(entry.getKey());
               final TSchemaRegionAttributeInfo info = entry.getValue();
-              if (versions == null) {
-                // The owner subscribes us before the dispatch callback records the region.
-                // Revoke overlapping fills without marking a possibly failed dispatch successful.
-                if (deferred) {
-                  updates.add(() -> applyBatch(info.getDatabase(), info.getBody(), true));
-                }
+              if (acceptedVersion == null || info.getVersion() < acceptedVersion) {
                 return true;
               }
-              if (info.getVersion() < versions.accepted) {
-                return true;
+              final boolean sameVersion = info.getVersion() == acceptedVersion;
+              if (!sameVersion) {
+                acceptedRegionVersions.put(entry.getKey(), info.getVersion());
               }
-              final boolean sameVersion = info.getVersion() == versions.accepted;
-              versions.accepted = info.getVersion();
-              // An RPC can first arrive after a recreated device has already been fetched.
-              final boolean invalidateOnly =
-                  deferred || sameVersion || info.getVersion() <= versions.invalidatedThrough;
               final String database = info.getDatabase();
               final byte[] body = info.getBody();
-              updates.add(() -> applyBatch(database, body, invalidateOnly));
+              updates.add(() -> applyBatch(database, body, sameVersion));
               return sameVersion;
             });
     applyQueue.add(updates);
     tryUpdateCache();
   }
 
-  private void applyBatch(final String database, final byte[] body, final boolean invalidateOnly) {
+  private void applyBatch(final String database, final byte[] body, final boolean sameVersion) {
     final UpdateContainer container = DeviceAttributeCacheUpdater.getContainer(body);
-    if (invalidateOnly && container instanceof UpdateDetailContainer detail) {
+    if (sameVersion && container instanceof UpdateDetailContainer detail) {
       // Several size-limited batches can share one write version. Invalidate the affected
       // devices after older fetches finish. This also makes a delayed retry safe when a newer
       // value has already been fetched.
@@ -163,10 +136,8 @@ public class TableDeviceCacheAttributeGuard {
   // This must be synchronized with "handleUpdate" to avoid unordered execution
   // with region migration's "handleContainer" and stale "handleUpdate" logic
   public synchronized void setVersion(final int schemaRegionId, final long newVersion) {
-    final RegionVersions versions = regionVersions.get(schemaRegionId);
-    if (versions != null) {
-      versions.accepted = Math.max(versions.accepted, newVersion);
-    }
+    acceptedRegionVersions.computeIfPresent(
+        schemaRegionId, (id, version) -> Math.max(version, newVersion));
   }
 
   public void handleContainer(final String database, final UpdateContainer container) {

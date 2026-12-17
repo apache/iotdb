@@ -19,7 +19,6 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache;
 
-import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
 import org.apache.iotdb.commons.schema.filter.impl.DeviceFilterUtil;
 import org.apache.iotdb.commons.schema.filter.impl.singlechild.TagFilter;
@@ -414,128 +413,6 @@ public class TableDeviceSchemaCacheTest {
     } finally {
       DataNodeTableCache.getInstance().preUpdateTable(database1, tableWithAttributes, null);
       DataNodeTableCache.getInstance().commitUpdateTable(database1, table1, null, null);
-    }
-  }
-
-  @Test
-  public void testAttributeFillAfterLocalWrite() {
-    TableDeviceSchemaCache cache = TableDeviceSchemaCache.createForTest(100_000L);
-    TsTable table = DataNodeTableCache.getInstance().getTable(database1, table1);
-    IDeviceID changed = convertTagValuesToDeviceID(table1, new String[] {"changed"});
-    IDeviceID untouched = convertTagValuesToDeviceID(table1, new String[] {"untouched"});
-    Map<String, Binary> value =
-        Map.of(attributeName1, new Binary("new", TSFileConfig.STRING_CHARSET));
-    try (TableDeviceSchemaCache.AttributeFetch first =
-            cache.beginAttributeFetch(database1, table, List.of(changed, untouched));
-        TableDeviceSchemaCache.AttributeFetch second =
-            cache.beginAttributeFetch(database1, table, List.of(changed))) {
-      // The device need not have a cache entry when the update happens.
-      cache.updateAttributes(database1, changed, value);
-      try (TableDeviceSchemaCache.AttributeFetch newer =
-          cache.beginAttributeFetch(database1, table, List.of(changed))) {
-        newer.cacheAttributes(changed, value);
-      }
-      first.cacheAttributes(changed, Map.of());
-      second.cacheAttributes(
-          changed, Map.of(attributeName1, new Binary("old", TSFileConfig.STRING_CHARSET)));
-      first.cacheAttributes(untouched, Map.of());
-      Assert.assertEquals(value, cache.getDeviceAttribute(database1, changed));
-      Assert.assertNotNull(cache.getDeviceAttribute(database1, untouched));
-    }
-  }
-
-  @Test
-  public void testDeleteRevokesColdAttributeFetches() {
-    String[] prefix = {"root", database1, table1};
-    List<PartialPath> exact =
-        List.of(new PartialPath(new String[] {"root", database1, table1, "a", "rack-1", "z"}));
-    List<PartialPath> wildcard =
-        DeviceFilterUtil.convertToDevicePattern(
-            prefix,
-            3,
-            List.of(List.of(new TagFilter(new LikeFilter("rack-%", Optional.empty()), 1))),
-            true);
-    List<PartialPath> allTags =
-        DeviceFilterUtil.convertToDevicePattern(prefix, 3, List.of(List.of()), true);
-    assertDeleteRevokesColdAttributeFetches(exact, false);
-    assertDeleteRevokesColdAttributeFetches(wildcard, false);
-    assertDeleteRevokesColdAttributeFetches(allTags, true);
-    assertDeleteRevokesColdAttributeFetches(List.of(), true);
-  }
-
-  private static void assertDeleteRevokesColdAttributeFetches(
-      List<PartialPath> patterns, boolean deletesAll) {
-    IDeviceID deleted = convertTagValuesToDeviceID(table1, new String[] {"a", "rack-1", "z"});
-    IDeviceID kept = convertTagValuesToDeviceID(table1, new String[] {"b", "plain", "z"});
-    TableDeviceSchemaCache cache = TableDeviceSchemaCache.createForTest(100_000L);
-    TsTable table = DataNodeTableCache.getInstance().getTable(database1, table1);
-    TsTable otherTable = DataNodeTableCache.getInstance().getTable(database2, table1);
-    try (TableDeviceSchemaCache.AttributeFetch old =
-            cache.beginAttributeFetch(database1, table, List.of(deleted, kept));
-        TableDeviceSchemaCache.AttributeFetch other =
-            cache.beginAttributeFetch(database2, otherTable, List.of(deleted))) {
-      cache.invalidate(database1, table1, patterns);
-      old.cacheAttributes(deleted, Map.of());
-      old.cacheAttributes(kept, Map.of());
-      other.cacheAttributes(deleted, Map.of());
-      Assert.assertNull(cache.getDeviceAttribute(database1, deleted));
-      Assert.assertEquals(deletesAll, cache.getDeviceAttribute(database1, kept) == null);
-      Assert.assertNotNull(cache.getDeviceAttribute(database2, deleted));
-    }
-  }
-
-  @Test
-  public void testDeferredUpdateCannotOverwriteNewDevice() {
-    TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
-    String[] tags = {"site", "rack", "reused"};
-    IDeviceID device = convertTagValuesToDeviceID(table1, tags);
-    Map<String, Binary> old =
-        Map.of(attributeName1, new Binary("old", TSFileConfig.STRING_CHARSET));
-    for (boolean registered : List.of(true, false)) {
-      TableDeviceCacheAttributeGuard guard = new TableDeviceCacheAttributeGuard();
-      if (registered) {
-        guard.addFetchedRegion(1);
-      }
-      Set<Long> fetches = guard.addFetchQueryId(42L);
-      guard.handleAttributeUpdate(attributeBatch(tags, old));
-      Assert.assertEquals(registered, guard.isRegionFetched(1));
-      guard.addFetchedRegion(1);
-      // A new generation can be filled while an unrelated lookup blocks the queue.
-      cache.putAttributes(database1, device, Map.of());
-      Assert.assertEquals(Map.of(), cache.getDeviceAttribute(database1, device));
-      fetches.remove(42L);
-      guard.tryUpdateCache();
-      Assert.assertNull(cache.getDeviceAttribute(database1, device));
-    }
-  }
-
-  @Test
-  public void testDelayedDetailsAfterDeletionAndNewerIncrementalUpdate() {
-    TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
-    TableDeviceCacheAttributeGuard guard = new TableDeviceCacheAttributeGuard();
-    guard.addFetchedRegion(1, 4L);
-    // An older callback must not move the deletion boundary backwards.
-    guard.addFetchedRegion(1, 2L);
-    guard.addFetchedRegion(2, 7L);
-    String[] tags = {"site", "rack", "delayed"};
-    IDeviceID device = convertTagValuesToDeviceID(table1, tags);
-    Map<String, Binary> delta =
-        Map.of(attributeName1, new Binary("updated", TSFileConfig.STRING_CHARSET));
-    Map<String, Binary> snapshot =
-        Map.of(attributeName2, new Binary("retained", TSFileConfig.STRING_CHARSET));
-    for (long version : new long[] {3, 4, 5}) {
-      cache.putAttributes(database1, device, snapshot);
-      TAttributeUpdateReq request = attributeBatch(tags, delta);
-      request.getAttributeUpdateMap().get(1).setVersion(version);
-      guard.handleAttributeUpdate(request);
-      if (version <= 4) {
-        // The read did not acknowledge these batches. We must invalidate, not ignore them.
-        Assert.assertNull(cache.getDeviceAttribute(database1, device));
-      } else {
-        Map<String, Binary> expected = new HashMap<>(snapshot);
-        expected.putAll(delta);
-        Assert.assertEquals(expected, cache.getDeviceAttribute(database1, device));
-      }
     }
   }
 
