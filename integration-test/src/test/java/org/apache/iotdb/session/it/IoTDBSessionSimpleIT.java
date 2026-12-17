@@ -467,8 +467,8 @@ public class IoTDBSessionSimpleIT {
 
       assertThrows(
           StatementExecutionException.class,
-          ()
-              -> session.createMultiTimeseries(
+          () ->
+              session.createMultiTimeseries(
                   Collections.singletonList("root.sg.d2.s2"),
                   Collections.singletonList(TSDataType.INT64),
                   Collections.singletonList(TSEncoding.PLAIN),
