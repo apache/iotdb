@@ -18,23 +18,30 @@
 
 package org.apache.iotdb.metrics.core;
 
+import org.apache.iotdb.metrics.core.type.IoTDBHistogram;
 import org.apache.iotdb.metrics.core.type.IoTDBTimer;
+import org.apache.iotdb.metrics.impl.DoNothingHistogramSnapshot;
 import org.apache.iotdb.metrics.impl.DoNothingMetricManager;
 import org.apache.iotdb.metrics.reporter.prometheus.PrometheusReporter;
+import org.apache.iotdb.metrics.type.Histogram;
+import org.apache.iotdb.metrics.type.HistogramSnapshot;
 import org.apache.iotdb.metrics.type.IMetric;
 import org.apache.iotdb.metrics.type.Timer;
 import org.apache.iotdb.metrics.utils.MetricInfo;
 import org.apache.iotdb.metrics.utils.MetricType;
 
 import io.micrometer.core.instrument.MockClock;
+import io.micrometer.core.instrument.cumulative.CumulativeDistributionSummary;
 import io.micrometer.core.instrument.cumulative.CumulativeTimer;
 import io.micrometer.core.instrument.distribution.DistributionStatisticConfig;
 import io.micrometer.core.instrument.distribution.pause.NoPauseDetector;
 import org.junit.Test;
 
+import javax.management.ObjectName;
+
 import java.lang.reflect.Method;
 import java.time.Duration;
-import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -62,45 +69,117 @@ public class PrometheusEmptyTimerQuantileTest {
             TimeUnit.SECONDS,
             false);
     Timer timer = new IoTDBTimer(micrometerTimer);
-    String metricName = "empty_window_timer_probe";
-    MetricInfo metricInfo =
+    String timerMetricName = "empty_window_timer_probe";
+    MetricInfo timerMetricInfo =
         new MetricInfo(
-            MetricType.TIMER, metricName, "interface", "executeQueryStatement", "type", "SHOW");
+            MetricType.TIMER,
+            timerMetricName,
+            "interface",
+            "executeQueryStatement",
+            "type",
+            "SHOW");
+
+    io.micrometer.core.instrument.DistributionSummary micrometerHistogram =
+        new CumulativeDistributionSummary(null, clock, distributionStatisticConfig, 1.0, false);
+    Histogram histogram = new IoTDBHistogram(micrometerHistogram);
+    String histogramMetricName = "empty_window_histogram_probe";
+    MetricInfo histogramMetricInfo = new MetricInfo(MetricType.HISTOGRAM, histogramMetricName);
+
+    Map<MetricInfo, IMetric> registeredMetrics = new HashMap<>();
+    registeredMetrics.put(timerMetricInfo, timer);
+    registeredMetrics.put(histogramMetricInfo, histogram);
     PrometheusReporter reporter =
         new PrometheusReporter(
             new DoNothingMetricManager() {
               @Override
               public Map<MetricInfo, IMetric> getAllMetrics() {
-                return Collections.singletonMap(metricInfo, timer);
+                return registeredMetrics;
               }
             });
 
     String emptyWindowMetrics = collectMetrics(reporter);
-    assertTrue(findMetricSample(emptyWindowMetrics, metricName + "_seconds_count").endsWith(" 0"));
-    assertFalse(hasQuantileSample(emptyWindowMetrics, metricName + "_seconds", "0.5"));
-    assertFalse(hasQuantileSample(emptyWindowMetrics, metricName + "_seconds", "0.99"));
+    assertTrue(
+        findMetricSample(emptyWindowMetrics, timerMetricName + "_seconds_count").endsWith(" 0"));
+    assertTrue(findMetricSample(emptyWindowMetrics, histogramMetricName + "_count").endsWith(" 0"));
+    assertFalse(hasQuantileSample(emptyWindowMetrics, timerMetricName + "_seconds", "0.5"));
+    assertFalse(hasQuantileSample(emptyWindowMetrics, timerMetricName + "_seconds", "0.99"));
+    assertFalse(hasQuantileSample(emptyWindowMetrics, histogramMetricName, "0.5"));
+    assertFalse(hasQuantileSample(emptyWindowMetrics, histogramMetricName, "0.99"));
 
     timer.update(0, TimeUnit.NANOSECONDS);
+    histogram.update(0);
     String zeroDurationMetrics = collectMetrics(reporter);
-    assertTrue(hasQuantileSample(zeroDurationMetrics, metricName + "_seconds", "0.5"));
-    assertTrue(hasQuantileSample(zeroDurationMetrics, metricName + "_seconds", "0.99"));
+    assertTrue(hasQuantileSample(zeroDurationMetrics, timerMetricName + "_seconds", "0.5"));
+    assertTrue(hasQuantileSample(zeroDurationMetrics, timerMetricName + "_seconds", "0.99"));
+    assertTrue(hasQuantileSample(zeroDurationMetrics, histogramMetricName, "0.5"));
+    assertTrue(hasQuantileSample(zeroDurationMetrics, histogramMetricName, "0.99"));
     assertTrue(
-        sampleValue(findQuantileSample(zeroDurationMetrics, metricName + "_seconds", "0.99"))
+        sampleValue(findQuantileSample(zeroDurationMetrics, timerMetricName + "_seconds", "0.99"))
             == 0.0);
+    assertTrue(
+        sampleValue(findQuantileSample(zeroDurationMetrics, histogramMetricName, "0.99")) == 0.0);
 
     timer.update(100, TimeUnit.MILLISECONDS);
+    histogram.update(100);
     String populatedWindowMetrics = collectMetrics(reporter);
-    assertTrue(hasQuantileSample(populatedWindowMetrics, metricName + "_seconds", "0.5"));
-    assertTrue(hasQuantileSample(populatedWindowMetrics, metricName + "_seconds", "0.99"));
+    assertTrue(hasQuantileSample(populatedWindowMetrics, timerMetricName + "_seconds", "0.5"));
+    assertTrue(hasQuantileSample(populatedWindowMetrics, timerMetricName + "_seconds", "0.99"));
+    assertTrue(hasQuantileSample(populatedWindowMetrics, histogramMetricName, "0.5"));
+    assertTrue(hasQuantileSample(populatedWindowMetrics, histogramMetricName, "0.99"));
 
     clock.add(Duration.ofMinutes(3));
     String expiredWindowMetrics = collectMetrics(reporter);
-    assertFalse(hasQuantileSample(expiredWindowMetrics, metricName + "_seconds", "0.5"));
-    assertFalse(hasQuantileSample(expiredWindowMetrics, metricName + "_seconds", "0.99"));
+    assertFalse(hasQuantileSample(expiredWindowMetrics, timerMetricName + "_seconds", "0.5"));
+    assertFalse(hasQuantileSample(expiredWindowMetrics, timerMetricName + "_seconds", "0.99"));
+    assertFalse(hasQuantileSample(expiredWindowMetrics, histogramMetricName, "0.5"));
+    assertFalse(hasQuantileSample(expiredWindowMetrics, histogramMetricName, "0.99"));
     assertTrue(
-        findMetricSample(expiredWindowMetrics, metricName + "_seconds_count").endsWith(" 2"));
+        findMetricSample(expiredWindowMetrics, timerMetricName + "_seconds_count").endsWith(" 2"));
     assertTrue(
-        sampleValue(findMetricSample(expiredWindowMetrics, metricName + "_seconds_sum")) > 0);
+        findMetricSample(expiredWindowMetrics, histogramMetricName + "_count").endsWith(" 2"));
+    assertTrue(
+        sampleValue(findMetricSample(expiredWindowMetrics, timerMetricName + "_seconds_sum")) > 0);
+    assertTrue(
+        sampleValue(findMetricSample(expiredWindowMetrics, histogramMetricName + "_sum")) > 0);
+  }
+
+  @Test
+  public void testDefaultAndNoopSnapshotsReportSamplePresence() {
+    HistogramSnapshot legacySnapshot =
+        new HistogramSnapshot() {
+          @Override
+          public double getValue(double quantile) {
+            return 0;
+          }
+
+          @Override
+          public double getSum() {
+            return 0;
+          }
+
+          @Override
+          public int size() {
+            return 0;
+          }
+
+          @Override
+          public double getMean() {
+            return 0;
+          }
+
+          @Override
+          public double getMax() {
+            return 0;
+          }
+
+          @Override
+          public void setObjectName(ObjectName objectName) {
+            // No object name is needed for the fallback implementation test.
+          }
+        };
+
+    assertTrue(legacySnapshot.hasSamples());
+    assertFalse(new DoNothingHistogramSnapshot().hasSamples());
   }
 
   private static String collectMetrics(PrometheusReporter reporter) throws Exception {
