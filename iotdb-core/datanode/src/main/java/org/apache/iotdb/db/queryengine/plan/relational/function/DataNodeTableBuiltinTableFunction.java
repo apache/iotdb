@@ -21,6 +21,7 @@ package org.apache.iotdb.db.queryengine.plan.relational.function;
 
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.i18n.QueryMessages;
+import org.apache.iotdb.db.queryengine.plan.relational.function.tvf.read_tsfile.ReadTreeTsFileTableFunction;
 import org.apache.iotdb.db.queryengine.plan.relational.function.tvf.read_tsfile.ReadTsFileTableFunction;
 import org.apache.iotdb.udf.api.relational.TableFunction;
 
@@ -29,7 +30,8 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 public enum DataNodeTableBuiltinTableFunction {
-  READ_TSFILE("read_tsfile");
+  READ_TSFILE("read_tsfile"),
+  READ_TREE_TSFILE("read_tree_tsfile");
 
   private final String functionName;
 
@@ -58,6 +60,8 @@ public enum DataNodeTableBuiltinTableFunction {
     switch (functionName.toLowerCase()) {
       case "read_tsfile":
         return new ReadTsFileTableFunction();
+      case "read_tree_tsfile":
+        return new ReadTreeTsFileTableFunction();
       default:
         throw new SemanticException(String.format(QueryMessages.UNKNOWN_FUNCTION, functionName));
     }

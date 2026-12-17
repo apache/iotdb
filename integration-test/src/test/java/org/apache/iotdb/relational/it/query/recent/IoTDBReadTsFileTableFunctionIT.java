@@ -34,7 +34,9 @@ import org.apache.tsfile.exception.write.WriteProcessException;
 import org.apache.tsfile.file.metadata.TableSchema;
 import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.write.TsFileWriter;
+import org.apache.tsfile.write.record.TSRecord;
 import org.apache.tsfile.write.record.Tablet;
+import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.After;
 import org.junit.AfterClass;
 import org.junit.Before;
@@ -96,6 +98,191 @@ public class IoTDBReadTsFileTableFunctionIT {
   @AfterClass
   public static void tearDown() {
     EnvFactory.getEnv().cleanClusterEnvironment();
+  }
+
+  @Test
+  public void testReadTreeTsFileSparseMeasurements() throws Exception {
+    for (boolean aligned : new boolean[] {false, true}) {
+      File file = new File(tmpDir, "sparse-" + aligned + ".tsfile");
+      String device = "root.sg.D1";
+      try (TsFileWriter writer = new TsFileWriter(file)) {
+        MeasurementSchema s1 = new MeasurementSchema("S1", TSDataType.INT64);
+        MeasurementSchema s2 = new MeasurementSchema("s2", TSDataType.DOUBLE);
+        if (aligned) {
+          writer.registerAlignedTimeseries(device, Arrays.asList(s1, s2));
+        } else {
+          writer.registerTimeseries(device, s1);
+          writer.registerTimeseries(device, s2);
+        }
+        writer.writeRecord(new TSRecord(device, 1).addPoint("S1", 10L));
+        writer.writeRecord(new TSRecord(device, 2).addPoint("s2", 20.5));
+        writer.writeRecord(new TSRecord(device, 3).addPoint("S1", 30L).addPoint("s2", 31.5));
+        writer.registerTimeseries("root.sg.D10", s1);
+        writer.writeRecord(new TSRecord("root.sg.D10", 4).addPoint("S1", 40L));
+      }
+      String source =
+          "read_tree_tsfile(PATHS => '" + toSqlPath(file) + "', DEVICE_PATH => 'root.sg.D1'";
+      tableResultSetEqualTest(
+          "SELECT * FROM " + source + ", MEASUREMENTS => 's2, S1') ORDER BY time",
+          new String[] {"time", "s2", "s1"},
+          new String[] {
+            "1970-01-01T00:00:00.001Z,null,10,",
+            "1970-01-01T00:00:00.002Z,20.5,null,",
+            "1970-01-01T00:00:00.003Z,31.5,30,"
+          },
+          DATABASE_NAME);
+      tableResultSetEqualTest(
+          "SELECT * FROM " + source + ", MEASUREMENTS => 'S1') ORDER BY time DESC",
+          new String[] {"time", "s1"},
+          new String[] {"1970-01-01T00:00:00.003Z,30,", "1970-01-01T00:00:00.001Z,10,"},
+          DATABASE_NAME);
+      tableResultSetEqualTest(
+          "SELECT s1 FROM " + source + ") WHERE time >= 2 AND s2 > 20 ORDER BY time DESC",
+          new String[] {"s1"},
+          new String[] {"30,", "null,"},
+          DATABASE_NAME);
+      tableResultSetEqualTest(
+          "SELECT time FROM " + source + ") WHERE time > 1 AND s1 < 20",
+          new String[] {"time"},
+          new String[] {},
+          DATABASE_NAME);
+      tableResultSetEqualTest(
+          "SELECT count(*) AS n, count(s1) AS n1, sum(s2) AS total FROM " + source + ")",
+          new String[] {"n", "n1", "total"},
+          new String[] {"3,2,52.0,"},
+          DATABASE_NAME);
+      tableResultSetEqualTest(
+          "SELECT time FROM " + source + ") ORDER BY time LIMIT 1 OFFSET 1",
+          new String[] {"time"},
+          new String[] {"1970-01-01T00:00:00.002Z,"},
+          DATABASE_NAME);
+    }
+  }
+
+  @Test
+  public void testReadTreeTsFileSchemaUnion() throws Exception {
+    File first = new File(tmpDir, "first.tsfile");
+    File second = new File(tmpDir, "second.tsfile");
+    writeTreeSeries(first, "root.sg.d1", "s1", 1, false);
+    writeTreeSeries(second, "root.sg.d1", "s2", 2, false);
+    writeTreeSeries(new File(tmpDir, "other.tsfile"), "root.sg.d2", "s3", 3, false);
+    String[] header = {"time", "s1", "s2"};
+    String[] rows = {"1970-01-01T00:00:00.001Z,1,null,", "1970-01-01T00:00:00.002Z,null,2,"};
+    for (String paths :
+        new String[] {toSqlPath(second) + "," + toSqlPath(first), toSqlPath(tmpDir)}) {
+      tableResultSetEqualTest(
+          "SELECT * FROM read_tree_tsfile('" + paths + "', 'root.sg.d1') ORDER BY time",
+          header,
+          rows,
+          DATABASE_NAME);
+    }
+    tableResultSetEqualTest(
+        "SELECT count(*) AS n FROM read_tree_tsfile('"
+            + toSqlPath(tmpDir)
+            + "', 'root.sg.d1', 's2')",
+        new String[] {"n"},
+        new String[] {"1,"},
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testReadTreeTsFileOverlappingAlignedFiles() throws Exception {
+    File first = new File(tmpDir, "aligned-1.tsfile");
+    File second = new File(tmpDir, "aligned-2.tsfile");
+    writeTreeSeries(first, "root.sg.d1", "s1", 1, true);
+    writeTreeSeries(second, "root.sg.d1", "s2", 1, true);
+    writeTreeSeries(new File(tmpDir, "aligned-3.tsfile"), "root.sg.d1", "s2", 2, true);
+    tableResultSetEqualTest(
+        "SELECT * FROM read_tree_tsfile('" + toSqlPath(tmpDir) + "', 'root.sg.d1') ORDER BY time",
+        new String[] {"time", "s1", "s2"},
+        new String[] {"1970-01-01T00:00:00.001Z,1,1,", "1970-01-01T00:00:00.002Z,null,2,"},
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "SELECT a.s1, b.s2 FROM read_tree_tsfile('"
+            + toSqlPath(first)
+            + "', 'root.sg.d1') a JOIN read_tree_tsfile('"
+            + toSqlPath(second)
+            + "', 'root.sg.d1') b ON a.time = b.time",
+        new String[] {"s1", "s2"},
+        new String[] {"1,1,"},
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testReadTreeTsFileInvalidArguments() throws Exception {
+    File file = new File(tmpDir, "source.tsfile");
+    writeTreeSeries(file, "root.sg.d1", "s1", 1, false);
+    String sql =
+        "SELECT * FROM read_tree_tsfile(PATHS => '" + toSqlPath(file) + "', DEVICE_PATH => '";
+    for (String path : new String[] {"root.sg.*", "root.sg.**", "root.sg.d*", "sg.d1"}) {
+      tableAssertTestFail(
+          sql + path + "')", "DEVICE_PATH must be an exact device path", DATABASE_NAME);
+    }
+    tableAssertTestFail(
+        sql + "root.sg')", "No matching measurements found for device root.sg", DATABASE_NAME);
+    for (String names : new String[] {"*", "s1,s1", "s1,", "d1.s1"}) {
+      tableAssertTestFail(
+          sql + "root.sg.d1', MEASUREMENTS => '" + names + "')",
+          "MEASUREMENTS must contain distinct measurement names",
+          DATABASE_NAME);
+    }
+    tableAssertTestFail(
+        sql + "root.sg.d1', MEASUREMENTS => 's1,missing')",
+        "Measurement missing was not found",
+        DATABASE_NAME);
+    writeTreeSeries(new File(tmpDir, "aligned.tsfile"), "root.sg.d1", "s1", 2, true);
+    tableAssertTestFail(
+        "SELECT * FROM read_tree_tsfile('" + toSqlPath(tmpDir) + "', 'root.sg.d1')",
+        "inconsistent alignment across TsFiles",
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testReadTreeTsFileCaseSensitiveMeasurements() throws Exception {
+    File file = new File(tmpDir, "case.tsfile");
+    try (TsFileWriter writer = new TsFileWriter(file)) {
+      writer.registerTimeseries("root.sg.d1", new MeasurementSchema("S1", TSDataType.INT64));
+      writer.registerTimeseries("root.sg.d1", new MeasurementSchema("s1", TSDataType.INT64));
+      writer.writeRecord(new TSRecord("root.sg.d1", 1).addPoint("S1", 10L).addPoint("s1", 20L));
+    }
+    String sql = "SELECT * FROM read_tree_tsfile('" + toSqlPath(file) + "', 'root.sg.d1'";
+    tableAssertTestFail(sql + ")", "conflicts with another output column", DATABASE_NAME);
+    tableResultSetEqualTest(
+        sql + ", 'S1')",
+        new String[] {"time", "s1"},
+        new String[] {"1970-01-01T00:00:00.001Z,10,"},
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testReadTreeTsFileConflictingTypes() throws Exception {
+    writeTreeSeries(new File(tmpDir, "first.tsfile"), "root.sg.d1", "s1", 1, false);
+    try (TsFileWriter writer = new TsFileWriter(new File(tmpDir, "second.tsfile"))) {
+      writer.registerTimeseries("root.sg.d1", new MeasurementSchema("s1", TSDataType.DOUBLE));
+      writer.registerTimeseries("root.sg.d1", new MeasurementSchema("s2", TSDataType.INT64));
+      writer.writeRecord(new TSRecord("root.sg.d1", 2).addPoint("s1", 2.0).addPoint("s2", 3L));
+    }
+    String sql = "SELECT * FROM read_tree_tsfile('" + toSqlPath(tmpDir) + "', 'root.sg.d1'";
+    tableAssertTestFail(sql + ")", "root.sg.d1.s1 has conflicting data types", DATABASE_NAME);
+    tableResultSetEqualTest(
+        sql + ", 's2')",
+        new String[] {"time", "s2"},
+        new String[] {"1970-01-01T00:00:00.002Z,3,"},
+        DATABASE_NAME);
+  }
+
+  private static void writeTreeSeries(
+      File file, String device, String measurement, long time, boolean aligned)
+      throws IOException, WriteProcessException {
+    try (TsFileWriter writer = new TsFileWriter(file)) {
+      MeasurementSchema schema = new MeasurementSchema(measurement, TSDataType.INT64);
+      if (aligned) {
+        writer.registerAlignedTimeseries(device, List.of(schema));
+      } else {
+        writer.registerTimeseries(device, schema);
+      }
+      writer.writeRecord(new TSRecord(device, time).addPoint(measurement, time));
+    }
   }
 
   @Test

@@ -29,7 +29,12 @@ public class ExternalTsFileQueryDataSource extends QueryDataSource {
   private final ExternalTsFileQueryResource externalTsFileQueryResource;
 
   public ExternalTsFileQueryDataSource(ExternalTsFileQueryResource externalTsFileQueryResource) {
-    super(Collections.emptyList(), Collections.emptyList());
+    super(
+        Collections.emptyList(),
+        externalTsFileQueryResource.isTreeDeviceScan()
+            ? externalTsFileQueryResource.getSharedTsFileResources()
+            : Collections.emptyList());
+    setSingleDevice(externalTsFileQueryResource.isTreeDeviceScan());
     this.externalTsFileQueryResource = externalTsFileQueryResource;
   }
 

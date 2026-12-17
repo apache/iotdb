@@ -1067,6 +1067,20 @@ public final class DataNodeQueryMessages {
 
   // --- Plan / Relational / Table Function ---
 
+  public static final String EXCEPTION_DEVICE_PATH_MUST_BE_AN_EXACT_DEVICE_PATH_STARTING_WITH_ROOT_ARG_33C5FD2A =
+      "DEVICE_PATH must be an exact device path starting with root: %s";
+  public static final String EXCEPTION_MEASUREMENTS_MUST_CONTAIN_DISTINCT_MEASUREMENT_NAMES_WITHOUT_WILDCARDS_ARG_F8B3CD30 =
+      "MEASUREMENTS must contain distinct measurement names without wildcards: %s";
+  public static final String EXCEPTION_MEASUREMENT_ARG_WAS_NOT_FOUND_FOR_DEVICE_ARG_IN_THE_SPECIFIED_TSFILES_AF954284 =
+      "Measurement %s was not found for device %s in the specified TsFiles";
+  public static final String EXCEPTION_MEASUREMENT_ARG_CONFLICTS_WITH_ANOTHER_OUTPUT_COLUMN_084B3072 =
+      "Measurement %s conflicts with another output column";
+  public static final String EXCEPTION_NO_MATCHING_MEASUREMENTS_FOUND_FOR_DEVICE_ARG_IN_THE_SPECIFIED_TSFILES_5B66212E =
+      "No matching measurements found for device %s in the specified TsFiles";
+  public static final String EXCEPTION_DEVICE_ARG_HAS_INCONSISTENT_ALIGNMENT_ACROSS_TSFILES_03524F6A =
+      "Device %s has inconsistent alignment across TsFiles";
+  public static final String EXCEPTION_TIMESERIES_ARG_ARG_HAS_CONFLICTING_DATA_TYPES_ACROSS_TSFILES_ARG_AND_ARG_43DC5AE0 =
+      "Timeseries %s.%s has conflicting data types across TsFiles: %s and %s";
   public static final String NO_TABLE_SCHEMA_FOUND_IN_TSFILES =
       "No table schema found in TsFiles";
   public static final String NO_TABLE_SCHEMA_FOUND_FOR_TABLE_IN_TSFILES =

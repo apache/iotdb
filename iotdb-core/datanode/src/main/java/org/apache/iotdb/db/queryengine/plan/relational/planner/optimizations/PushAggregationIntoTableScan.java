@@ -114,6 +114,8 @@ public class PushAggregationIntoTableScan implements PlanOptimizer {
 
       // only optimize AggregationNode with raw DeviceTableScanNode
       if (tableScanNode == null
+          || (tableScanNode instanceof ExternalTsFileScanNode external
+              && external.isTreeDeviceScan())
           || tableScanNode instanceof AggregationTableScanNode) { // no need to optimize
         return node;
       }

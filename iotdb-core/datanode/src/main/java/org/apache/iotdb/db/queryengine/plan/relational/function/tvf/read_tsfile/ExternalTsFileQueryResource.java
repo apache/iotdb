@@ -36,6 +36,7 @@ import org.apache.iotdb.db.queryengine.plan.planner.memory.NotThreadSafeMemoryRe
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.AlignedDeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
 import org.apache.iotdb.db.service.metrics.DataNodeExceptionMetrics;
+import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
 import org.apache.iotdb.db.storageengine.dataregion.read.QueryDataSource;
 import org.apache.iotdb.db.storageengine.dataregion.read.control.FileReaderManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
@@ -95,6 +96,7 @@ public class ExternalTsFileQueryResource {
   private final List<DeviceEntry> sharedDeviceEntries = new ArrayList<>();
   private final List<DeviceTaskPartition> deviceTaskPartitions = new ArrayList<>();
   private Comparator<DeviceEntry> deviceEntryComparator;
+  private Map<String, String> treeMeasurementNames;
 
   // Counts FragmentInstances that have entered runtime datasource initialization and may read
   // files under queryTempRoot. QueryExecution cleanup only closes this resource when the count is
@@ -129,6 +131,35 @@ public class ExternalTsFileQueryResource {
     }
   }
 
+  public void setTreeDevice(DeviceEntry device, Map<String, String> measurementNames) {
+    sharedDeviceEntries.add(device);
+    treeMeasurementNames = measurementNames;
+
+    // Unmanaged files can have identical TsFileIDs. Give each query-local resource a unique
+    // version for both the modification cache and the merge reader. Preserve native file priority
+    // first, then break ties by path independently of discovery order and scan direction.
+    List<TsFileResource> byPriority = new ArrayList<>(sharedTsFileResources);
+    byPriority.sort(
+        Comparator.comparingLong(TsFileResource::getVersion)
+            .thenComparingLong(resource -> resource.getTsFileID().getTimestamp())
+            .thenComparing(TsFileResource::getTsFilePath));
+    for (int i = 0; i < byPriority.size(); i++) {
+      TsFileResource resource = byPriority.get(i);
+      resource.setVersion(i);
+      // External file names may contain dots that are not temporary suffixes.
+      resource.setExclusiveModFile(
+          new ModificationFile(ModificationFile.getExclusiveMods(resource.getTsFile()), false));
+    }
+  }
+
+  public boolean isTreeDeviceScan() {
+    return treeMeasurementNames != null;
+  }
+
+  public Map<String, String> getTreeMeasurementNames() {
+    return treeMeasurementNames;
+  }
+
   public void collectDeviceEntries(
       SchemaFilter schemaFilter, Comparator<DeviceEntry> comparator, int partitionCount) {
     if (partitionCount <= 0) {
@@ -137,6 +168,12 @@ public class ExternalTsFileQueryResource {
     }
     this.deviceEntryComparator = comparator;
     acquireMemoryForTsFileReaders();
+    if (isTreeDeviceScan()) {
+      // The exact device and its files were resolved during analysis. Native series scans use
+      // the file list directly and do not need a device iterator or spilled offset tasks.
+      getOrCreateDeviceTaskPartition(0).deviceEntryIndexes.add(0);
+      return;
+    }
     ExternalTsFileDeviceFilterVisitor deviceFilterVisitor = new ExternalTsFileDeviceFilterVisitor();
     try (DeviceCollector deviceCollector = new DeviceCollector()) {
       while (deviceCollector.hasNextDevice()) {
