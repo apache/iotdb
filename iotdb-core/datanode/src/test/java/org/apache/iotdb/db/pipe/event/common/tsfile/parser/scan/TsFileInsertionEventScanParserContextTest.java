@@ -20,10 +20,14 @@
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.scan;
 
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
+import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.PrefixTreePattern;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParser;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryManager;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.TabletPageReader;
+import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
+import org.apache.iotdb.db.storageengine.dataregion.modification.TreeDeletionEntry;
 import org.apache.iotdb.db.utils.TestFileEncryptionParameterProvider;
 
 import org.apache.tsfile.encrypt.EncryptParameter;
@@ -354,6 +358,42 @@ public class TsFileInsertionEventScanParserContextTest {
       }
     } finally {
       chunks.forEach(Chunk::close);
+    }
+  }
+
+  @Test
+  public void testScanModsDoesNotReadMetadata() throws Exception {
+    final File file = writeAlignedFile(false);
+    try (ModificationFile modificationFile =
+        new ModificationFile(ModificationFile.getExclusiveMods(file), false)) {
+      modificationFile.write(new TreeDeletionEntry(new MeasurementPath(DEVICE + ".s1"), 5L, 9L));
+    }
+
+    try (TsFileInsertionEventScanParser parser =
+        new TsFileInsertionEventScanParser(
+            null,
+            0L,
+            file,
+            new PrefixTreePattern("root"),
+            Long.MIN_VALUE,
+            Long.MAX_VALUE,
+            Long.MIN_VALUE,
+            Long.MAX_VALUE,
+            null,
+            null,
+            false,
+            null,
+            true,
+            TsFileInsertionEventParserMemoryManager.pipe())) {
+      long rows = 0;
+      for (final var result : parser.toTabletWithIsAligneds()) {
+        rows += result.getLeft().getRowSize();
+      }
+      assertEquals(15L, rows);
+      final Field metadataInput =
+          TsFileInsertionEventParser.class.getDeclaredField("metadataInput");
+      metadataInput.setAccessible(true);
+      assertEquals(null, metadataInput.get(parser));
     }
   }
 

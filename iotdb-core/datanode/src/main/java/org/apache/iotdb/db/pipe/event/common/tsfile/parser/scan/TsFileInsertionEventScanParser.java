@@ -57,10 +57,7 @@ import org.apache.tsfile.common.constant.TsFileConstant;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.MetaMarker;
 import org.apache.tsfile.file.header.ChunkHeader;
-import org.apache.tsfile.file.metadata.AlignedChunkMetadata;
-import org.apache.tsfile.file.metadata.IChunkMetadata;
 import org.apache.tsfile.file.metadata.IDeviceID;
-import org.apache.tsfile.file.metadata.statistics.Statistics;
 import org.apache.tsfile.read.common.Chunk;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.write.record.Tablet;
@@ -142,7 +139,6 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private boolean pendingTabletIsAligned;
   private TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForBatchData;
   private TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForChunk;
-  private final Map<String, Map<Long, Statistics<?>>> deviceModStatsCache = new HashMap<>();
 
   private IDeviceID currentDevice;
   private String currentDeviceString;
@@ -786,7 +782,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
             chunkHeader = tsFileSequenceReader.readChunkHeader(marker);
 
             try {
-              if (filterChunk(currentChunkHeaderOffset, chunkHeader, false, marker)) {
+              if (filterChunk(chunkHeader, false)) {
                 break;
               }
               if (chunkHeader.getDataSize()
@@ -869,7 +865,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
               }
 
               try {
-                if (filterChunk(currentChunkHeaderOffset, chunkHeader, true, marker)) {
+                if (filterChunk(chunkHeader, true)) {
                   break;
                 }
               } catch (final PipeRuntimeOutOfMemoryCriticalException
@@ -931,7 +927,6 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
             clearCachedAlignedChunkData();
             final IDeviceID deviceID = tsFileSequenceReader.readChunkGroupHeader().getDeviceID();
             if (!Objects.equals(currentDevice, deviceID)) {
-              deviceModStatsCache.clear();
               currentDeviceTimeMods = null;
               currentDeviceTimeModsLoaded = false;
             }
@@ -982,11 +977,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     return PipeConfig.getInstance().getPipeMaxReaderChunkSize();
   }
 
-  private boolean filterChunk(
-      final long currentChunkHeaderOffset,
-      final ChunkHeader chunkHeader,
-      final boolean isAlignedValueChunk,
-      final byte marker)
+  private boolean filterChunk(final ChunkHeader chunkHeader, final boolean isAlignedValueChunk)
       throws IOException, IllegalPathException {
     final long nextMarkerOffset = tsFileSequenceReader.position() + chunkHeader.getDataSize();
 
@@ -1049,27 +1040,8 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
       return true;
     }
 
-    // Skip the chunk if it is fully deleted by mods. First check the in-memory pattern map so
-    // unrelated series do not trigger a chunk-metadata read from the file tail.
-    if (!currentModifications.isEmpty()
-        && ModsOperationUtil.hasOverlappingMods(
-            currentDevice, measurementID, currentModifications, false)) {
-      final Statistics statistics =
-          getChunkStatistics(measurementID, currentChunkHeaderOffset, isAlignedValueChunk);
-      if (statistics != null
-          && ModsOperationUtil.isAllDeletedByMods(
-              currentDevice,
-              measurementID,
-              statistics.getStartTime(),
-              statistics.getEndTime(),
-              currentModifications,
-              false)) {
-        addParsedPointCount(measurementID, statistics.getCount());
-        tsFileSequenceReader.position(nextMarkerOffset);
-        return true;
-      }
-    }
-
+    // Mods are applied by the chunk/group readers from the in-memory ModsInfo. Scan does not
+    // read chunk metadata from the Meta region to make this decision.
     if (Objects.nonNull(entity)) {
       final TSStatus status =
           AuthorityChecker.getAccessControl()
@@ -1434,7 +1406,6 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
       LOGGER.warn(DataNodeQueryMessages.LOG_FAILED_TO_RELEASE_QUERY_CHUNK_RESOURCES_91573FE5, e);
     }
     clearCachedAlignedChunkData();
-    deviceModStatsCache.clear();
     super.close();
     pendingTabletAfterMemoryPressure = null;
     cachedAlignedValueChunk = null;
@@ -1482,49 +1453,6 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         chunk.getDeleteIntervalList(),
         chunk.getChunkStatistic(),
         chunk.getEncryptParam());
-  }
-
-  private Statistics getChunkStatistics(
-      final String measurementID,
-      final long currentChunkHeaderOffset,
-      final boolean isAlignedValueChunk)
-      throws IOException {
-    Map<Long, Statistics<?>> statsByOffset = deviceModStatsCache.get(measurementID);
-    if (statsByOffset == null) {
-      final List<IChunkMetadata> metadataList =
-          getMetadataReader().getIChunkMetadataList(currentDevice, measurementID);
-      statsByOffset = indexChunkStatistics(metadataList, isAlignedValueChunk);
-      deviceModStatsCache.put(measurementID, statsByOffset);
-    }
-    return statsByOffset.get(currentChunkHeaderOffset);
-  }
-
-  private static Map<Long, Statistics<?>> indexChunkStatistics(
-      final List<IChunkMetadata> metadataList, final boolean isAlignedValueChunk) {
-    if (metadataList == null || metadataList.isEmpty()) {
-      return Collections.emptyMap();
-    }
-    final Map<Long, Statistics<?>> result = new HashMap<>(metadataList.size() * 2);
-    if (isAlignedValueChunk) {
-      for (final IChunkMetadata metadata : metadataList) {
-        if (!(metadata instanceof AlignedChunkMetadata)) {
-          continue;
-        }
-        for (final IChunkMetadata valueMeta :
-            ((AlignedChunkMetadata) metadata).getValueChunkMetadataList()) {
-          if (valueMeta != null) {
-            result.put(valueMeta.getOffsetOfChunkHeader(), valueMeta.getStatistics());
-          }
-        }
-      }
-    } else {
-      for (final IChunkMetadata metadata : metadataList) {
-        if (metadata != null) {
-          result.put(metadata.getOffsetOfChunkHeader(), metadata.getStatistics());
-        }
-      }
-    }
-    return result;
   }
 
   private static class PendingAlignedChunkGroup {
