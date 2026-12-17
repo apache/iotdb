@@ -131,6 +131,35 @@ public class BatchedAlignedSeriesReadChunkCompactionTest extends AbstractCompact
   }
 
   @Test
+  public void testSinglePointAlignedChunkByDirectFlush() throws Exception {
+    IoTDBDescriptor.getInstance().getConfig().setTargetChunkPointNum(1);
+    seqResources.add(
+        generateSingleAlignedSeriesFile(
+            "d0",
+            Arrays.asList("s0", "s1", "s2"),
+            new TimeRange[] {new TimeRange(1000, 1000), new TimeRange(2000, 2000)},
+            TSEncoding.PLAIN,
+            CompressionType.LZ4,
+            Arrays.asList(false, false, false),
+            true));
+
+    CompactionTaskSummary summary = new CompactionTaskSummary();
+    TsFileResource targetResource = performCompaction(summary);
+
+    Assert.assertEquals(8, summary.getDirectlyFlushChunkNum());
+    Assert.assertEquals(0, summary.getDeserializeChunkCount());
+    Assert.assertTrue(TsFileResourceUtils.validateTsFileDataCorrectness(targetResource));
+    Assert.assertTrue(
+        CompactionCheckerUtils.compareSourceDataAndTargetData(
+            CompactionCheckerUtils.getDataByQuery(
+                getPaths(seqResources), seqResources, unseqResources),
+            CompactionCheckerUtils.getDataByQuery(
+                getPaths(Collections.singletonList(targetResource)),
+                Collections.singletonList(targetResource),
+                Collections.emptyList())));
+  }
+
+  @Test
   public void testSimpleCompactionWithNullColumnByFlushChunk() throws Exception {
     TsFileResource seqResource1 =
         generateSingleAlignedSeriesFile(
