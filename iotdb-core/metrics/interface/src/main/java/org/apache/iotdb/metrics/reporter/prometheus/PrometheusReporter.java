@@ -418,10 +418,12 @@ public class PrometheusReporter implements Reporter {
     prometheusTextWriter.writeSample(name + "_sum", tags, snapshot.getSum());
     prometheusTextWriter.writeSample(name + "_count", tags, count);
 
-    prometheusTextWriter.writeSample(
-        name, addTags(tags, "quantile", "0.5"), snapshot.getValue(0.5));
-    prometheusTextWriter.writeSample(
-        name, addTags(tags, "quantile", "0.99"), snapshot.getValue(0.99));
+    if (snapshot.hasSamples()) {
+      prometheusTextWriter.writeSample(
+          name, addTags(tags, "quantile", "0.5"), snapshot.getValue(0.5));
+      prometheusTextWriter.writeSample(
+          name, addTags(tags, "quantile", "0.99"), snapshot.getValue(0.99));
+    }
   }
 
   private Map<String, String> addTags(Map<String, String> tags, String key, String value) {
