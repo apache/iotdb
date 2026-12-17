@@ -30,6 +30,15 @@ public interface ILoadDiskSelector {
   interface DiskDirectorySelector {
     File selectDirectory(final File sourceDirectory, final String fileName, final int tierLevel)
         throws DiskSpaceInsufficientException, LoadFileException;
+
+    default File selectDirectory(
+        final File sourceDirectory,
+        final String fileName,
+        final int tierLevel,
+        final double minimumFreeRatio)
+        throws DiskSpaceInsufficientException, LoadFileException {
+      return selectDirectory(sourceDirectory, fileName, tierLevel);
+    }
   }
 
   File selectTargetDirectory(
@@ -38,6 +47,16 @@ public interface ILoadDiskSelector {
       final boolean appendFileName,
       final int tierLevel)
       throws DiskSpaceInsufficientException, LoadFileException;
+
+  default File selectTargetDirectory(
+      final File sourceDirectory,
+      final String fileName,
+      final boolean appendFileName,
+      final int tierLevel,
+      final double minimumFreeRatio)
+      throws DiskSpaceInsufficientException, LoadFileException {
+    return selectTargetDirectory(sourceDirectory, fileName, appendFileName, tierLevel);
+  }
 
   static ILoadDiskSelector initDiskSelector(
       final String selectStrategy, final String[] dirs, final DiskDirectorySelector selector) {

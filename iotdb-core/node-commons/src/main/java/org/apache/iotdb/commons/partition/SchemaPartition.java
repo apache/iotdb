@@ -67,19 +67,19 @@ public class SchemaPartition extends Partition {
     // A list of data region replica sets will store data in a same time partition.
     // We will insert data to the last set in the list.
     // TODO return the latest dataRegionReplicaSet for each time partition
-    String storageGroup = getStorageGroupByDevice(deviceName);
+    String database = getDatabaseByDevice(deviceName);
     TSeriesPartitionSlot seriesPartitionSlot = calculateDeviceGroupId(deviceName);
-    if (schemaPartitionMap.get(storageGroup) == null) {
+    if (schemaPartitionMap.get(database) == null) {
       throw new RuntimeException(
           new IoTDBException("Path does not exist. ", TSStatusCode.PATH_NOT_EXIST.getStatusCode()));
     }
-    return schemaPartitionMap.get(storageGroup).get(seriesPartitionSlot);
+    return schemaPartitionMap.get(database).get(seriesPartitionSlot);
   }
 
-  private String getStorageGroupByDevice(String deviceName) {
-    for (String storageGroup : schemaPartitionMap.keySet()) {
-      if (PathUtils.isStartWith(deviceName, storageGroup)) {
-        return storageGroup;
+  private String getDatabaseByDevice(String deviceName) {
+    for (String database : schemaPartitionMap.keySet()) {
+      if (PathUtils.isStartWith(deviceName, database)) {
+        return database;
       }
     }
     // TODO: (xingtanzjr) how to handle this exception in IoTDB
@@ -90,11 +90,11 @@ public class SchemaPartition extends Partition {
   public List<RegionReplicaSetInfo> getDistributionInfo() {
     Map<TRegionReplicaSet, RegionReplicaSetInfo> distributionMap = new HashMap<>();
     schemaPartitionMap.forEach(
-        (storageGroup, partition) -> {
+        (database, partition) -> {
           for (TRegionReplicaSet regionReplicaSet : partition.values()) {
             distributionMap
                 .computeIfAbsent(regionReplicaSet, RegionReplicaSetInfo::new)
-                .setStorageGroup(storageGroup);
+                .setDatabase(database);
           }
         });
     return new ArrayList<>(distributionMap.values());

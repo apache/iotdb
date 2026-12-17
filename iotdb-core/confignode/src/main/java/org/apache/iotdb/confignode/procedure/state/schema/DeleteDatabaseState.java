@@ -17,11 +17,10 @@
  * under the License.
  */
 
-package org.apache.iotdb.db.exception;
+package org.apache.iotdb.confignode.procedure.state.schema;
 
-public class StorageGroupNotReadyException extends StorageEngineException {
-
-  public StorageGroupNotReadyException(String storageGroup, int errorCode) {
-    super("the sg " + storageGroup + " may not ready now, please wait and retry later", errorCode);
-  }
+public enum DeleteDatabaseState {
+  PRE_DELETE_DATABASE,
+  INVALIDATE_CACHE,
+  DELETE_DATABASE_SCHEMA
 }

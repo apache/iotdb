@@ -25,8 +25,10 @@ import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
 import org.apache.iotdb.commons.pipe.sink.limiter.TsFileSendRateLimiter;
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferIntegrityUtils;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.response.PipeTransferFilePieceResp;
 import org.apache.iotdb.commons.utils.RetryUtils;
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.metric.overview.PipeResourceMetrics;
 import org.apache.iotdb.db.pipe.resource.PipeDataNodeResourceManager;
@@ -94,6 +96,8 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
   private long position;
   private boolean transferringModFile;
   private boolean transferringTsFile;
+  private boolean crcEnabled;
+  private boolean crcRetryAttempted;
 
   private RandomAccessFile reader;
 
@@ -249,6 +253,9 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
           uncompressedReq =
               PipeTransferTsFileSealReq.toTPipeTransferReq(tsFile.getName(), tsFile.length());
         }
+        if (crcEnabled) {
+          PipeTransferIntegrityUtils.setCrc32(uncompressedReq);
+        }
         final TPipeTransferReq req = sink.compressIfNeeded(uncompressedReq);
 
         pipeName2WeightMap.forEach(
@@ -276,6 +283,9 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
                 currentFile.getName(), position, payload)
             : PipeTransferTsFilePieceReq.toTPipeTransferReq(
                 currentFile.getName(), position, payload);
+    if (crcEnabled) {
+      PipeTransferIntegrityUtils.setCrc32(uncompressedReq);
+    }
     final TPipeTransferReq req = sink.compressIfNeeded(uncompressedReq);
 
     pipeName2WeightMap.forEach(
@@ -325,6 +335,29 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
     if (isSealSignalSent.get()) {
       try {
         final TSStatus status = response.getStatus();
+        if (PipeTransferIntegrityUtils.isStructureCorruption(status)) {
+          logReceiverReportedStructureCorruption(status);
+          if (!crcRetryAttempted) {
+            crcRetryAttempted = true;
+            crcEnabled = true;
+            if (reader != null) {
+              reader.close();
+              reader = null;
+            }
+            transferringModFile = false;
+            transferringTsFile = false;
+            position = 0;
+            isSealSignalSent.set(false);
+            currentFile = effectiveTransferMod ? modFile : tsFile;
+            transfer(clientManager, client);
+            return false;
+          }
+        }
+        if (PipeTransferIntegrityUtils.isCrcMismatch(status.getMessage())) {
+          logCrcMismatch(status);
+          sink.statusHandler().handle(status, status.getMessage(), tsFile.getName());
+          return finishTransfer(false);
+        }
         // Only handle the failed statuses to avoid string format performance overhead
         if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
             && status.getCode() != TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode()) {
@@ -340,35 +373,7 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
         return false;
       }
 
-      try {
-        closeReaderAndDeleteBatchFile(true);
-      } finally {
-        final int referenceCount = eventsReferenceCount.decrementAndGet();
-        if (referenceCount <= 0) {
-          sink.clearFileNotFoundRetryTimes(events);
-          events.forEach(
-              event ->
-                  event.decreaseReferenceCount(PipeTransferTsFileHandler.class.getName(), true));
-        }
-
-        if (events.size() <= 1 || LOGGER.isDebugEnabled()) {
-          LOGGER.info(
-              "Successfully transferred file {} (committer key={}, commit id={}, reference count={}).",
-              tsFile,
-              events.stream().map(EnrichedEvent::getCommitterKey).collect(Collectors.toList()),
-              events.stream().map(EnrichedEvent::getCommitIds).collect(Collectors.toList()),
-              referenceCount);
-        } else {
-          LOGGER.info(
-              "Successfully transferred file {} (batched TableInsertionEvents, reference count={}).",
-              tsFile,
-              referenceCount);
-        }
-
-        releaseReadBufferAndReturnClient();
-      }
-
-      return true;
+      return finishTransfer(true);
     }
 
     // If the isSealSignalSent is false, then the response must be a PipeTransferFilePieceResp
@@ -386,6 +391,11 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
         LOGGER.info("Redirect file position to {}.", position);
       } else {
         final TSStatus status = response.getStatus();
+        if (PipeTransferIntegrityUtils.isCrcMismatch(status.getMessage())) {
+          logCrcMismatch(status);
+          sink.statusHandler().handle(status, status.getMessage(), tsFile.getName());
+          return finishTransfer(false);
+        }
         // Only handle the failed statuses to avoid string format performance overhead
         if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
             && status.getCode() != TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode()) {
@@ -400,6 +410,66 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
     }
 
     return false; // due to seal transfer not yet completed
+  }
+
+  private void logReceiverReportedStructureCorruption(final TSStatus status) {
+    LOGGER.warn(
+        DataNodePipeMessages
+            .LOG_RECEIVER_REPORTED_STRUCTURAL_CORRUPTION_IN_TSFILE_ARG_SENDER_SHA_256_ARG_RECEIVER_STATUS_ARG_026A14BB,
+        tsFile,
+        calculateSha256ForDiagnostic(),
+        status);
+  }
+
+  private String calculateSha256ForDiagnostic() {
+    return LOGGER.isDebugEnabled()
+        ? PipeTransferIntegrityUtils.calculateSha256OrUnavailable(
+            tsFile, DataNodePipeMessages.MESSAGE_UNKNOWN_AD921D60)
+        : DataNodePipeMessages.MESSAGE_UNKNOWN_AD921D60;
+  }
+
+  private boolean finishTransfer(final boolean transferSucceeded) {
+    try {
+      closeReaderAndDeleteBatchFile(transferSucceeded);
+    } finally {
+      try {
+        final int referenceCount = eventsReferenceCount.decrementAndGet();
+        if (referenceCount <= 0) {
+          sink.clearFileNotFoundRetryTimes(events);
+          events.forEach(
+              event ->
+                  event.decreaseReferenceCount(PipeTransferTsFileHandler.class.getName(), true));
+        }
+
+        if (transferSucceeded) {
+          if (events.size() <= 1 || LOGGER.isDebugEnabled()) {
+            LOGGER.info(
+                "Successfully transferred file {} (committer key={}, commit id={}, reference count={}).",
+                tsFile,
+                events.stream().map(EnrichedEvent::getCommitterKey).collect(Collectors.toList()),
+                events.stream().map(EnrichedEvent::getCommitIds).collect(Collectors.toList()),
+                referenceCount);
+          } else {
+            LOGGER.info(
+                "Successfully transferred file {} (batched TableInsertionEvents, reference count={}).",
+                tsFile,
+                referenceCount);
+          }
+        }
+      } finally {
+        releaseReadBufferAndReturnClient();
+      }
+    }
+    return true;
+  }
+
+  private void logCrcMismatch(final TSStatus status) {
+    LOGGER.error(
+        DataNodePipeMessages
+            .LOG_CRC_MISMATCH_WHILE_TRANSFERRING_TSFILE_ARG_SENDER_SHA_256_ARG_NETWORK_TRANSMISSION_CORRUPTED_THE_PAYLOAD_ARG_DE6B6FAD,
+        tsFile,
+        calculateSha256ForDiagnostic(),
+        status);
   }
 
   @Override

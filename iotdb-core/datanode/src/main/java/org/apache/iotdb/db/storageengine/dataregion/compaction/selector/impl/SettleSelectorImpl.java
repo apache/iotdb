@@ -66,7 +66,7 @@ public class SettleSelectorImpl implements ISettleSelector {
   // high-cost selection has a lower triggering frequency, while the low-cost selection has a higher
   // triggering frequency.
   private final boolean heavySelect;
-  private final String storageGroupName;
+  private final String databaseName;
   private final String dataRegionId;
   private final long timePartition;
   private final TsFileManager tsFileManager;
@@ -74,12 +74,12 @@ public class SettleSelectorImpl implements ISettleSelector {
 
   public SettleSelectorImpl(
       boolean heavySelect,
-      String storageGroupName,
+      String databaseName,
       String dataRegionId,
       long timePartition,
       TsFileManager tsFileManager) {
     this.heavySelect = heavySelect;
-    this.storageGroupName = storageGroupName;
+    this.databaseName = databaseName;
     this.dataRegionId = dataRegionId;
     this.timePartition = timePartition;
     this.tsFileManager = tsFileManager;
@@ -189,8 +189,7 @@ public class SettleSelectorImpl implements ISettleSelector {
       partiallyDirtyResourceList.add(settleTaskResource);
       return createTask(partiallyDirtyResourceList);
     } catch (Exception e) {
-      LOGGER.error(
-          "{}-{} cannot select file for settle compaction", storageGroupName, dataRegionId, e);
+      LOGGER.error("{}-{} cannot select file for settle compaction", databaseName, dataRegionId, e);
     }
     return Collections.emptyList();
   }

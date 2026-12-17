@@ -405,7 +405,7 @@ public class IoTDBSchemaTemplateIT extends AbstractSchemaIT {
   }
 
   @Test
-  public void testSetAndActivateTemplateOnSGNode() throws SQLException {
+  public void testSetAndActivateTemplateOnDatabaseNode() throws SQLException {
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {
       statement.execute("CREATE DATABASE root.test.sg_satosg");

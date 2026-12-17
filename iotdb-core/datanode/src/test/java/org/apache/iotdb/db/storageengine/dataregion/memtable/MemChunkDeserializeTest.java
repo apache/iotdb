@@ -60,7 +60,7 @@ import java.util.Map;
 
 public class MemChunkDeserializeTest {
   private static final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
-  private String storageGroup = "sg1";
+  private String database = "sg1";
   private String dataRegionId = "1";
 
   private IDeviceID deviceID = new PlainDeviceID("d1");
@@ -323,7 +323,7 @@ public class MemChunkDeserializeTest {
     memChunkGroup.getMemChunkMap().put("s1", memChunk);
     Map<IDeviceID, IWritableMemChunkGroup> memTableMap = new HashMap<>();
     memTableMap.put(deviceID, memChunkGroup);
-    IMemTable memTable = new PrimitiveMemTable(storageGroup, dataRegionId, memTableMap);
+    IMemTable memTable = new PrimitiveMemTable(database, dataRegionId, memTableMap);
 
     QueryContext context = new QueryContext(false);
     MeasurementPath nonAlignedFullPath =
@@ -348,7 +348,7 @@ public class MemChunkDeserializeTest {
         new AlignedWritableMemChunkGroup(memChunk, schemaList);
     Map<IDeviceID, IWritableMemChunkGroup> memTableMap = new HashMap<>();
     memTableMap.put(deviceID, memChunkGroup);
-    IMemTable memTable = new PrimitiveMemTable(storageGroup, dataRegionId, memTableMap);
+    IMemTable memTable = new PrimitiveMemTable(database, dataRegionId, memTableMap);
 
     QueryContext context = new QueryContext(false);
     AlignedPath alignedFullPath = new AlignedPath("d1", measurementList, schemaList);

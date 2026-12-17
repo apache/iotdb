@@ -53,7 +53,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class SchemaCountOperatorTest {
-  private static final String SCHEMA_COUNT_OPERATOR_TEST_SG = "root.SchemaCountOperatorTest";
+  private static final String SCHEMA_COUNT_OPERATOR_TEST_DB = "root.SchemaCountOperatorTest";
 
   @Test
   public void testSchemaCountOperator() throws Exception {
@@ -224,7 +224,7 @@ public class SchemaCountOperatorTest {
 
       for (int i = 0; i < 10; i++) {
         String path = tsBlock.getColumn(0).getBinary(i).getStringValue(TSFileConfig.STRING_CHARSET);
-        assertTrue(path.startsWith(SCHEMA_COUNT_OPERATOR_TEST_SG + ".device"));
+        assertTrue(path.startsWith(SCHEMA_COUNT_OPERATOR_TEST_DB + ".device"));
         assertEquals(10, tsBlock.getColumn(1).getLong(i));
       }
 
@@ -318,7 +318,7 @@ public class SchemaCountOperatorTest {
       for (int j = 0; j < 10; j++) {
         ITimeSeriesSchemaInfo timeSeriesSchemaInfo = Mockito.mock(ITimeSeriesSchemaInfo.class);
         Mockito.when(timeSeriesSchemaInfo.getPartialPath())
-            .thenReturn(new PartialPath(SCHEMA_COUNT_OPERATOR_TEST_SG + ".device" + i + ".s" + j));
+            .thenReturn(new PartialPath(SCHEMA_COUNT_OPERATOR_TEST_DB + ".device" + i + ".s" + j));
         timeSeriesSchemaInfoList.add(timeSeriesSchemaInfo);
       }
     }

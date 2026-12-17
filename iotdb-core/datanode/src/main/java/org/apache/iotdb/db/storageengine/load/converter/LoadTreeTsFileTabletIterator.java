@@ -31,9 +31,11 @@ import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.container.query.TsFileInsertionQueryDataContainer;
 import org.apache.iotdb.db.pipe.event.common.tsfile.container.scan.TsFileInsertionScanDataContainer;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileParseFailureException;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil.ModsInfo;
 import org.apache.iotdb.db.storageengine.dataregion.modification.Modification;
+import org.apache.iotdb.db.storageengine.load.TsFileStructureCorruptionUtils;
 import org.apache.iotdb.db.storageengine.load.memory.LoadTsFileParserMemoryManager;
 import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
@@ -106,6 +108,7 @@ class LoadTreeTsFileTabletIterator
   private final File file;
   private final boolean isWithMod;
   private final ScanParserFactory scanParserFactory;
+  private final QueryParserFactory queryParserFactory;
   private final ArrayDeque<QueryTask> pendingQueryTasks = new ArrayDeque<>();
 
   private TsFileInsertionScanDataContainer scanParser;
@@ -114,6 +117,8 @@ class LoadTreeTsFileTabletIterator
   private Iterator<Pair<Tablet, Boolean>> activeIterator;
   private boolean scanInitialized;
   private boolean fallbackTriggered;
+  private long scanCorruptionOffset = -1;
+  private long unrecoverableCorruptionOffset = -1;
   private RuntimeException unrecoverableQueryFailure;
   private Boolean hasModifications;
 
@@ -141,15 +146,37 @@ class LoadTreeTsFileTabletIterator
                 null,
                 isWithMod,
                 LoadTsFileParserMemoryManager.getInstance(),
-                true));
+                true),
+        createDefaultQueryParserFactory());
   }
 
   @TestOnly
   LoadTreeTsFileTabletIterator(
       final File file, final boolean isWithMod, final ScanParserFactory scanParserFactory) {
+    this(file, isWithMod, scanParserFactory, createDefaultQueryParserFactory());
+  }
+
+  LoadTreeTsFileTabletIterator(
+      final File file,
+      final boolean isWithMod,
+      final ScanParserFactory scanParserFactory,
+      final QueryParserFactory queryParserFactory) {
     this.file = file;
     this.isWithMod = isWithMod;
     this.scanParserFactory = scanParserFactory;
+    this.queryParserFactory = queryParserFactory;
+  }
+
+  private static QueryParserFactory createDefaultQueryParserFactory() {
+    return (sourceFile, device, measurements, startTime, endTime, withMod) ->
+        new TsFileInsertionQueryDataContainer(
+            sourceFile,
+            LOAD_TREE_PATTERN,
+            startTime,
+            endTime,
+            Collections.singletonMap(device, measurements),
+            withMod,
+            LoadTsFileParserMemoryManager.getInstance());
   }
 
   @Override
@@ -290,6 +317,15 @@ class LoadTreeTsFileTabletIterator
     }
 
     fallbackTriggered = true;
+    if (e instanceof TsFileParseFailureException) {
+      scanCorruptionOffset = ((TsFileParseFailureException) e).getOffset();
+    } else if (Objects.nonNull(scanParser)
+        && TsFileStructureCorruptionUtils.isStructureCorruption(e)) {
+      scanCorruptionOffset = scanParser.getCurrentOffset();
+    }
+    if (scanCorruptionOffset >= 0) {
+      unrecoverableCorruptionOffset = scanCorruptionOffset;
+    }
     final Map<IDeviceID, Map<String, Long>> parsedPointCounts =
         Objects.nonNull(scanParser) ? scanParser.getParsedPointCounts() : Collections.emptyMap();
     final Map<IDeviceID, Map<String, Long>> scannedExpectedPointCounts =
@@ -305,6 +341,12 @@ class LoadTreeTsFileTabletIterator
           "Load: Failed to initialize query fallback for TsFile {} after scan parser failure.",
           file.getAbsolutePath(),
           queryInitException);
+      if (scanCorruptionOffset >= 0
+          && TsFileStructureCorruptionUtils.isStructureCorruption(queryInitException)) {
+        unrecoverableQueryFailure = toRuntimeException(queryInitException);
+        return true;
+      }
+      unrecoverableQueryFailure = toRuntimeException(queryInitException);
       return false;
     }
 
@@ -720,14 +762,13 @@ class LoadTreeTsFileTabletIterator
       try {
         getValidatedDevicePath(activeQueryTask.device);
         activeQueryParser =
-            new TsFileInsertionQueryDataContainer(
+            queryParserFactory.create(
                 file,
-                LOAD_TREE_PATTERN,
+                activeQueryTask.device,
+                activeQueryTask.measurements,
                 activeQueryTask.startTime,
                 activeQueryTask.endTime,
-                activeQueryTask.toDeviceMeasurementsMap(),
-                isWithMod,
-                LoadTsFileParserMemoryManager.getInstance());
+                isWithMod);
         final Iterator<TabletInsertionEvent> tabletIterator =
             activeQueryParser.toTabletInsertionEvents().iterator();
         activeIterator =
@@ -864,9 +905,21 @@ class LoadTreeTsFileTabletIterator
     verifyQueryFallbackMeasurements();
     close();
     if (Objects.nonNull(unrecoverableQueryFailure)) {
+      if (TsFileStructureCorruptionUtils.isStructureCorruption(unrecoverableQueryFailure)
+          && !TsFileStructureCorruptionUtils.hasDiagnosticMessage(unrecoverableQueryFailure)) {
+        throw createStructureCorruptionFailure(
+            unrecoverableCorruptionOffset, unrecoverableQueryFailure);
+      }
       throw unrecoverableQueryFailure;
     }
     return false;
+  }
+
+  private RuntimeException createStructureCorruptionFailure(
+      final long corruptionOffset, final Throwable cause) {
+    return new IllegalStateException(
+        TsFileStructureCorruptionUtils.createDiagnosticMessage(file, corruptionOffset, cause),
+        cause);
   }
 
   private void verifyQueryFallbackMeasurements() {
@@ -893,6 +946,11 @@ class LoadTreeTsFileTabletIterator
 
   private void splitOrSkipActiveQueryTask(final Exception failure) {
     final QueryTask failedTask = activeQueryTask;
+    final long queryFailureOffset =
+        TsFileStructureCorruptionUtils.isStructureCorruption(failure)
+                && Objects.nonNull(activeQueryParser)
+            ? activeQueryParser.getCurrentOffset()
+            : -1;
     closeActiveQueryParser();
     if (Objects.isNull(failedTask)) {
       return;
@@ -903,6 +961,9 @@ class LoadTreeTsFileTabletIterator
       // source.
       if (Objects.isNull(unrecoverableQueryFailure)) {
         unrecoverableQueryFailure = toRuntimeException(failure);
+        if (queryFailureOffset >= 0) {
+          unrecoverableCorruptionOffset = queryFailureOffset;
+        }
       }
       return;
     }
@@ -925,6 +986,18 @@ class LoadTreeTsFileTabletIterator
   @FunctionalInterface
   interface ScanParserFactory {
     TsFileInsertionScanDataContainer create(File file) throws IOException, IllegalPathException;
+  }
+
+  @FunctionalInterface
+  interface QueryParserFactory {
+    TsFileInsertionQueryDataContainer create(
+        File file,
+        IDeviceID device,
+        List<String> measurements,
+        long startTime,
+        long endTime,
+        boolean isWithMod)
+        throws IOException;
   }
 
   private static class QueryTask {

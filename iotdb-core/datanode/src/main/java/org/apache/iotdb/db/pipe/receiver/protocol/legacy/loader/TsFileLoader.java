@@ -55,7 +55,7 @@ public class TsFileLoader implements ILoader {
       LoadTsFileStatement statement = LoadTsFileStatement.createUnchecked(tsFile.getAbsolutePath());
       statement.setDeleteAfterLoad(true);
       statement.setConvertOnTypeMismatch(true);
-      statement.setDatabaseLevel(parseSgLevel());
+      statement.setDatabaseLevel(parseDatabaseLevel());
       statement.setVerifySchema(true);
       statement.setAutoCreateDatabase(
           IoTDBDescriptor.getInstance().getConfig().isAutoCreateSchemaEnabled());
@@ -84,7 +84,7 @@ public class TsFileLoader implements ILoader {
     }
   }
 
-  private int parseSgLevel() throws IllegalPathException {
+  private int parseDatabaseLevel() throws IllegalPathException {
     return new PartialPath(database).getNodeLength() - 1;
   }
 }

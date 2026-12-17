@@ -232,9 +232,9 @@ public class ProcedureManager {
   }
 
   public TSStatus deleteDatabases(
-      List<TDatabaseSchema> deleteSgSchemaList, boolean isGeneratedByPipe) {
+      List<TDatabaseSchema> databaseSchemasToDelete, boolean isGeneratedByPipe) {
     List<DeleteDatabaseProcedure> procedures = new ArrayList<>();
-    for (TDatabaseSchema databaseSchema : deleteSgSchemaList) {
+    for (TDatabaseSchema databaseSchema : databaseSchemasToDelete) {
       DeleteDatabaseProcedure deleteDatabaseProcedure =
           new DeleteDatabaseProcedure(databaseSchema, isGeneratedByPipe);
       DeleteDatabaseProcedure procedure =

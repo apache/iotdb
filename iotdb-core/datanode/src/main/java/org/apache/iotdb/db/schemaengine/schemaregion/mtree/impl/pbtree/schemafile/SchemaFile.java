@@ -67,15 +67,15 @@ public class SchemaFile implements ISchemaFile {
   // attributes for this pbtree file
   private final String filePath;
   private final String logPath;
-  private String storageGroupName;
+  private String databaseName;
   // TODO: Useless
   private long dataTTL;
   private boolean isEntity;
-  private int sgNodeTemplateIdWithState;
+  private int databaseNodeTemplateIdWithState;
 
   private ByteBuffer headerContent;
   private int lastPageIndex; // last page index of the file, boundary to grow
-  private long lastSGAddr; // last segment of database node
+  private long lastDatabaseAddr; // last segment of database node
 
   private IPageManager pageManager;
 
@@ -86,10 +86,10 @@ public class SchemaFile implements ISchemaFile {
   private final IMNodeFactory<ICachedMNode> nodeFactory =
       MNodeFactoryLoader.getInstance().getCachedMNodeIMNodeFactory();
 
-  private static String getDirPath(String sgName, int schemaRegionId) {
+  private static String getDirPath(String databaseName, int schemaRegionId) {
     return SchemaFileConfig.SCHEMA_FOLDER
         + File.separator
-        + sgName
+        + databaseName
         + File.separator
         + schemaRegionId;
   }
@@ -99,10 +99,10 @@ public class SchemaFile implements ISchemaFile {
   // todo refactor constructor for schema file in Jan.
   @SuppressWarnings("java:S899")
   private SchemaFile(
-      String sgName, int schemaRegionId, boolean override, long ttl, boolean isEntity)
+      String databaseName, int schemaRegionId, boolean override, long ttl, boolean isEntity)
       throws IOException, MetadataException {
-    String dirPath = getDirPath(sgName, schemaRegionId);
-    this.storageGroupName = sgName;
+    String dirPath = getDirPath(databaseName, schemaRegionId);
+    this.databaseName = databaseName;
     this.filePath = dirPath + File.separator + SchemaConstant.PBTREE_FILE_NAME;
     this.logPath = dirPath + File.separator + SchemaConstant.PBTREE_LOG_FILE_NAME;
 
@@ -128,7 +128,7 @@ public class SchemaFile implements ISchemaFile {
     // will be overwritten if to init
     this.dataTTL = ttl;
     this.isEntity = isEntity;
-    this.sgNodeTemplateIdWithState = -1;
+    this.databaseNodeTemplateIdWithState = -1;
     initFileHeader();
   }
 
@@ -150,13 +150,15 @@ public class SchemaFile implements ISchemaFile {
   }
 
   // load or init
-  public static SchemaFile initSchemaFile(String sgName, int schemaRegionId)
+  public static SchemaFile initSchemaFile(String databaseName, int schemaRegionId)
       throws IOException, MetadataException {
     File pmtFile =
         SystemFileFactory.INSTANCE.getFile(
-            getDirPath(sgName, schemaRegionId) + File.separator + SchemaConstant.PBTREE_FILE_NAME);
+            getDirPath(databaseName, schemaRegionId)
+                + File.separator
+                + SchemaConstant.PBTREE_FILE_NAME);
     return new SchemaFile(
-        sgName,
+        databaseName,
         schemaRegionId,
         !pmtFile.exists()
             || IoTDBDescriptor.getInstance()
@@ -167,9 +169,9 @@ public class SchemaFile implements ISchemaFile {
         false);
   }
 
-  public static SchemaFile loadSchemaFile(String sgName, int schemaRegionId)
+  public static SchemaFile loadSchemaFile(String databaseName, int schemaRegionId)
       throws IOException, MetadataException {
-    return new SchemaFile(sgName, schemaRegionId, false, -1L, false);
+    return new SchemaFile(databaseName, schemaRegionId, false, -1L, false);
   }
 
   public static SchemaFile loadSchemaFile(File file) throws IOException, MetadataException {
@@ -184,33 +186,36 @@ public class SchemaFile implements ISchemaFile {
   @Override
   public ICachedMNode init() throws MetadataException {
     ICachedMNode resNode;
-    String[] sgPathNodes =
-        storageGroupName == null
+    String[] databasePathNodes =
+        databaseName == null
             ? new String[] {"noName"}
-            : PathUtils.splitPathToDetachedNodes(storageGroupName);
+            : PathUtils.splitPathToDetachedNodes(databaseName);
     if (isEntity) {
       resNode =
           setNodeAddress(
-              nodeFactory.createDatabaseDeviceMNode(null, sgPathNodes[sgPathNodes.length - 1]), 0L);
-      resNode.getAsDeviceMNode().setSchemaTemplateId(sgNodeTemplateIdWithState);
-      resNode.getAsDeviceMNode().setUseTemplate(sgNodeTemplateIdWithState > -1);
+              nodeFactory.createDatabaseDeviceMNode(
+                  null, databasePathNodes[databasePathNodes.length - 1]),
+              0L);
+      resNode.getAsDeviceMNode().setSchemaTemplateId(databaseNodeTemplateIdWithState);
+      resNode.getAsDeviceMNode().setUseTemplate(databaseNodeTemplateIdWithState > -1);
     } else {
       resNode =
           setNodeAddress(
               nodeFactory
-                  .createDatabaseMNode(null, sgPathNodes[sgPathNodes.length - 1])
+                  .createDatabaseMNode(null, databasePathNodes[databasePathNodes.length - 1])
                   .getAsMNode(),
               0L);
     }
-    resNode.setFullPath(storageGroupName);
+    resNode.setFullPath(databaseName);
     return resNode;
   }
 
   @Override
-  public boolean updateDatabaseNode(IDatabaseMNode<ICachedMNode> sgNode) throws IOException {
-    this.isEntity = sgNode.isDevice();
-    if (sgNode.isDevice()) {
-      this.sgNodeTemplateIdWithState = sgNode.getAsDeviceMNode().getSchemaTemplateIdWithState();
+  public boolean updateDatabaseNode(IDatabaseMNode<ICachedMNode> databaseNode) throws IOException {
+    this.isEntity = databaseNode.isDevice();
+    if (databaseNode.isDevice()) {
+      this.databaseNodeTemplateIdWithState =
+          databaseNode.getAsDeviceMNode().getSchemaTemplateIdWithState();
     }
     updateHeaderBuffer();
     return true;
@@ -232,7 +237,7 @@ public class SchemaFile implements ISchemaFile {
 
     if (node.isDatabase()) {
       isEntity = node.isDevice();
-      setNodeAddress(node, lastSGAddr);
+      setNodeAddress(node, lastDatabaseAddr);
     } else {
       if (curSegAddr < 0L) {
         if (node.isDevice() && node.getAsDeviceMNode().isUseTemplate()) {
@@ -346,8 +351,8 @@ public class SchemaFile implements ISchemaFile {
                 + "==  Measurement presents as (name, data_type, encoding, compressor, alias_if_exist)\n"
                 + "=============================\n"
                 + "Belong to StorageGroup: [%s], segment of SG:%s, total pages:%d\n",
-            storageGroupName == null ? "NOT SPECIFIED" : storageGroupName,
-            Long.toHexString(lastSGAddr),
+            databaseName == null ? "NOT SPECIFIED" : databaseName,
+            Long.toHexString(lastDatabaseAddr),
             lastPageIndex + 1);
     if (pw == null) {
       pw = new PrintWriter(System.out);
@@ -373,8 +378,9 @@ public class SchemaFile implements ISchemaFile {
    *         <li><s>a. var length string (less than 200 bytes): path to root(SG) node</s>
    *         <li>a. 1 long (8 bytes): dataTTL {@link #dataTTL}
    *         <li>b. 1 bool (1 byte): isEntityStorageGroup {@link #isEntity}
-   *         <li>c. 1 int (4 bytes): hash code of template name {@link #sgNodeTemplateIdWithState}
-   *         <li>d. 1 long (8 bytes): last segment address of database {@link #lastSGAddr}
+   *         <li>c. 1 int (4 bytes): hash code of template name {@link
+   *             #databaseNodeTemplateIdWithState}
+   *         <li>d. 1 long (8 bytes): last segment address of database {@link #lastDatabaseAddr}
    *         <li>e. 1 int (4 bytes): version of pbtree file {@linkplain
    *             SchemaFileConfig#SCHEMA_FILE_VERSION}
    *       </ul>
@@ -386,7 +392,7 @@ public class SchemaFile implements ISchemaFile {
     if (channel.size() == 0) {
       // new pbtree file
       lastPageIndex = 0;
-      lastSGAddr = 0L;
+      lastDatabaseAddr = 0L;
       pageManager = null;
       try {
         pageManager = new BTreePageManager(channel, pmtFile, -1, logPath);
@@ -402,8 +408,8 @@ public class SchemaFile implements ISchemaFile {
         lastPageIndex = ReadWriteIOUtils.readInt(headerContent);
         dataTTL = ReadWriteIOUtils.readLong(headerContent);
         isEntity = ReadWriteIOUtils.readBool(headerContent);
-        sgNodeTemplateIdWithState = ReadWriteIOUtils.readInt(headerContent);
-        lastSGAddr = ReadWriteIOUtils.readLong(headerContent);
+        databaseNodeTemplateIdWithState = ReadWriteIOUtils.readInt(headerContent);
+        lastDatabaseAddr = ReadWriteIOUtils.readLong(headerContent);
 
         if (ReadWriteIOUtils.readInt(headerContent) != SchemaFileConfig.SCHEMA_FILE_VERSION) {
           throw new MetadataException(DataNodeSchemaMessages.SCHEMA_FILE_WRONG_VERSION);
@@ -423,8 +429,8 @@ public class SchemaFile implements ISchemaFile {
     ReadWriteIOUtils.write(pageManager.getLastPageIndex(), headerContent);
     ReadWriteIOUtils.write(dataTTL, headerContent);
     ReadWriteIOUtils.write(isEntity, headerContent);
-    ReadWriteIOUtils.write(sgNodeTemplateIdWithState, headerContent);
-    ReadWriteIOUtils.write(lastSGAddr, headerContent);
+    ReadWriteIOUtils.write(databaseNodeTemplateIdWithState, headerContent);
+    ReadWriteIOUtils.write(lastDatabaseAddr, headerContent);
     ReadWriteIOUtils.write(SchemaFileConfig.SCHEMA_FILE_VERSION, headerContent);
 
     headerContent.flip();
@@ -547,7 +553,7 @@ public class SchemaFile implements ISchemaFile {
     }
   }
 
-  public static SchemaFile loadSnapshot(File snapshotDir, String sgName, int schemaRegionId)
+  public static SchemaFile loadSnapshot(File snapshotDir, String databaseName, int schemaRegionId)
       throws IOException, MetadataException {
     File snapshot = SystemFileFactory.INSTANCE.getFile(snapshotDir, SchemaConstant.PBTREE_SNAPSHOT);
     if (!snapshot.exists()) {
@@ -555,7 +561,7 @@ public class SchemaFile implements ISchemaFile {
     }
     File schemaFile =
         SystemFileFactory.INSTANCE.getFile(
-            getDirPath(sgName, schemaRegionId), SchemaConstant.PBTREE_FILE_NAME);
+            getDirPath(databaseName, schemaRegionId), SchemaConstant.PBTREE_FILE_NAME);
     Files.deleteIfExists(schemaFile.toPath());
 
     if (!IoTDBDescriptor.getInstance()
@@ -565,12 +571,12 @@ public class SchemaFile implements ISchemaFile {
       // schemaFileLog disabled with RATIS consensus
       File schemaLogFile =
           SystemFileFactory.INSTANCE.getFile(
-              getDirPath(sgName, schemaRegionId), SchemaConstant.PBTREE_LOG_FILE_NAME);
+              getDirPath(databaseName, schemaRegionId), SchemaConstant.PBTREE_LOG_FILE_NAME);
       Files.deleteIfExists(schemaLogFile.toPath());
     }
 
     Files.copy(snapshot.toPath(), schemaFile.toPath());
-    return new SchemaFile(sgName, schemaRegionId, false, Long.MAX_VALUE, false);
+    return new SchemaFile(databaseName, schemaRegionId, false, Long.MAX_VALUE, false);
   }
 
   // endregion

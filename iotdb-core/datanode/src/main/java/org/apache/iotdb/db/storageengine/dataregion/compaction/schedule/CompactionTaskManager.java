@@ -75,10 +75,9 @@ public class CompactionTaskManager implements IService {
   private final FixedPriorityBlockingQueue<AbstractCompactionTask> candidateCompactionTaskQueue =
       new CompactionTaskQueue(
           config.getCandidateCompactionTaskQueueSize(), new DefaultCompactionTaskComparatorImpl());
-  // <StorageGroup-DataRegionId,futureSet>, it is used to store all compaction tasks under each
-  // virtualStorageGroup
+  // Compaction tasks keyed by database name and data region ID.
   private final Map<String, Map<AbstractCompactionTask, Future<CompactionTaskSummary>>>
-      storageGroupTasks = new ConcurrentHashMap<>();
+      databaseTasks = new ConcurrentHashMap<>();
   private final AtomicInteger finishedTaskNum = new AtomicInteger(0);
 
   private final RateLimiter mergeWriteRateLimiter =
@@ -159,7 +158,7 @@ public class CompactionTaskManager implements IService {
       taskExecutionPool.shutdownNow();
       logger.info("Waiting for task taskExecutionPool to shut down");
       waitTermination();
-      storageGroupTasks.clear();
+      databaseTasks.clear();
       candidateCompactionTaskQueue.clear();
     }
   }
@@ -172,7 +171,7 @@ public class CompactionTaskManager implements IService {
       awaitTermination(taskExecutionPool, milliseconds);
       logger.info("Waiting for task taskExecutionPool to shut down in {} ms", milliseconds);
       waitTermination();
-      storageGroupTasks.clear();
+      databaseTasks.clear();
     }
   }
 
@@ -185,7 +184,7 @@ public class CompactionTaskManager implements IService {
       while (true) {
         int totalSize = 0;
         for (Map<AbstractCompactionTask, Future<CompactionTaskSummary>> taskMap :
-            storageGroupTasks.values()) {
+            databaseTasks.values()) {
           totalSize += taskMap.size();
         }
         if (totalSize > 0) {
@@ -199,7 +198,7 @@ public class CompactionTaskManager implements IService {
           break;
         }
       }
-      storageGroupTasks.clear();
+      databaseTasks.clear();
       taskExecutionPool = tmpThreadPool;
       logger.info("All compaction task finish");
     }
@@ -223,7 +222,7 @@ public class CompactionTaskManager implements IService {
     taskExecutionPool = null;
     subCompactionTaskExecutionPool = null;
     init = false;
-    storageGroupTasks.clear();
+    databaseTasks.clear();
     logger.info("CompactionManager stopped");
   }
 
@@ -276,9 +275,10 @@ public class CompactionTaskManager implements IService {
   }
 
   private boolean isTaskRunning(AbstractCompactionTask task) {
-    String regionWithSG = getSgWithRegionId(task.getStorageGroupName(), task.getDataRegionId());
-    return storageGroupTasks
-        .computeIfAbsent(regionWithSG, x -> new ConcurrentHashMap<>())
+    String regionWithDatabase =
+        getDatabaseWithRegionId(task.getDatabaseName(), task.getDataRegionId());
+    return databaseTasks
+        .computeIfAbsent(regionWithDatabase, x -> new ConcurrentHashMap<>())
         .containsKey(task);
   }
 
@@ -317,9 +317,10 @@ public class CompactionTaskManager implements IService {
   }
 
   public synchronized void removeRunningTaskFuture(AbstractCompactionTask task) {
-    String regionWithSG = getSgWithRegionId(task.getStorageGroupName(), task.getDataRegionId());
-    if (storageGroupTasks.containsKey(regionWithSG)) {
-      storageGroupTasks.get(regionWithSG).remove(task);
+    String regionWithDatabase =
+        getDatabaseWithRegionId(task.getDatabaseName(), task.getDataRegionId());
+    if (databaseTasks.containsKey(regionWithDatabase)) {
+      databaseTasks.get(regionWithDatabase).remove(task);
     }
     finishedTaskNum.incrementAndGet();
   }
@@ -337,20 +338,20 @@ public class CompactionTaskManager implements IService {
    * the compaction threads for the database are interrupted immediately. The outer caller can use
    * function isAnyTaskInListStillRunning to determine whether the tasks in list are finished.
    */
-  public synchronized List<AbstractCompactionTask> abortCompaction(String storageGroupName) {
-    List<AbstractCompactionTask> compactionTaskOfCurSG = new ArrayList<>();
-    if (storageGroupTasks.containsKey(storageGroupName)) {
+  public synchronized List<AbstractCompactionTask> abortCompaction(String databaseName) {
+    List<AbstractCompactionTask> compactionTaskOfCurrentDatabase = new ArrayList<>();
+    if (databaseTasks.containsKey(databaseName)) {
       for (Map.Entry<AbstractCompactionTask, Future<CompactionTaskSummary>> compactionTaskEntry :
-          storageGroupTasks.get(storageGroupName).entrySet()) {
+          databaseTasks.get(databaseName).entrySet()) {
         compactionTaskEntry.getValue().cancel(true);
-        compactionTaskOfCurSG.add(compactionTaskEntry.getKey());
+        compactionTaskOfCurrentDatabase.add(compactionTaskEntry.getKey());
       }
     }
 
-    storageGroupTasks.remove(storageGroupName);
+    databaseTasks.remove(databaseName);
 
     candidateCompactionTaskQueue.clear();
-    return compactionTaskOfCurSG;
+    return compactionTaskOfCurrentDatabase;
   }
 
   public boolean isAnyTaskInListStillRunning(List<AbstractCompactionTask> compactionTasks) {
@@ -364,7 +365,7 @@ public class CompactionTaskManager implements IService {
   public int getExecutingTaskCount() {
     int runningTaskCnt = 0;
     for (Map<AbstractCompactionTask, Future<CompactionTaskSummary>> runningTaskMap :
-        storageGroupTasks.values()) {
+        databaseTasks.values()) {
       runningTaskCnt += runningTaskMap.size();
     }
     return runningTaskCnt;
@@ -381,7 +382,7 @@ public class CompactionTaskManager implements IService {
   public synchronized List<AbstractCompactionTask> getRunningCompactionTaskList() {
     List<AbstractCompactionTask> tasks = new ArrayList<>();
     for (Map<AbstractCompactionTask, Future<CompactionTaskSummary>> runningTaskMap :
-        storageGroupTasks.values()) {
+        databaseTasks.values()) {
       tasks.addAll(runningTaskMap.keySet());
     }
     return tasks;
@@ -392,9 +393,9 @@ public class CompactionTaskManager implements IService {
   }
 
   public void recordTask(AbstractCompactionTask task, Future<CompactionTaskSummary> summary) {
-    storageGroupTasks
+    databaseTasks
         .computeIfAbsent(
-            getSgWithRegionId(task.getStorageGroupName(), task.getDataRegionId()),
+            getDatabaseWithRegionId(task.getDatabaseName(), task.getDataRegionId()),
             x -> new ConcurrentHashMap<>())
         .put(task, summary);
   }
@@ -435,8 +436,8 @@ public class CompactionTaskManager implements IService {
     return statistic;
   }
 
-  public static String getSgWithRegionId(String storageGroupName, String dataRegionId) {
-    return storageGroupName + "-" + dataRegionId;
+  public static String getDatabaseWithRegionId(String databaseName, String dataRegionId) {
+    return databaseName + "-" + dataRegionId;
   }
 
   public void restart() throws InterruptedException {
@@ -479,15 +480,16 @@ public class CompactionTaskManager implements IService {
   @TestOnly
   public Future<CompactionTaskSummary> getCompactionTaskFutureMayBlock(AbstractCompactionTask task)
       throws InterruptedException, TimeoutException {
-    String regionWithSG = getSgWithRegionId(task.getStorageGroupName(), task.getDataRegionId());
+    String regionWithDatabase =
+        getDatabaseWithRegionId(task.getDatabaseName(), task.getDataRegionId());
     long startTime = System.currentTimeMillis();
-    while (!storageGroupTasks.containsKey(regionWithSG)
-        || !storageGroupTasks.get(regionWithSG).containsKey(task)) {
+    while (!databaseTasks.containsKey(regionWithDatabase)
+        || !databaseTasks.get(regionWithDatabase).containsKey(task)) {
       Thread.sleep(10);
       if (System.currentTimeMillis() - startTime > 20_000) {
         throw new TimeoutException("Timeout when waiting for task future");
       }
     }
-    return storageGroupTasks.get(regionWithSG).get(task);
+    return databaseTasks.get(regionWithDatabase).get(task);
   }
 }

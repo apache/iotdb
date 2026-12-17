@@ -100,7 +100,7 @@ public class IoTDBQuotedPathIT {
   }
 
   @Test
-  public void testIllegalStorageGroup() {
+  public void testIllegalDatabase() {
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {
       statement.execute("CREATE DATABASE root.`\"ln`");

@@ -60,7 +60,7 @@ public class IoTDBSettleIT {
   }
 
   @Test
-  public void onlineSettleSGTest() {
+  public void onlineSettleDatabaseTest() {
     try (Statement statement = connection.createStatement()) {
       statement.execute("settle root.st1");
     } catch (SQLException e) {

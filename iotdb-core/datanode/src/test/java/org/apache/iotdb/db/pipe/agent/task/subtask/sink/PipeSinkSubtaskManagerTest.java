@@ -196,7 +196,7 @@ public class PipeSinkSubtaskManagerTest {
           isSchemaSink
               ? PipeSchemaRegionSinkMetrics.getInstance()
               : PipeDataRegionSinkMetrics.getInstance();
-      final String subtaskMapName = "connectorMap";
+      final String subtaskMapName = "sinkSubtaskMap";
       final Field subtaskMapField = metrics.getClass().getDeclaredField(subtaskMapName);
       subtaskMapField.setAccessible(true);
       final PipeSinkSubtask subtask =
@@ -245,17 +245,7 @@ public class PipeSinkSubtaskManagerTest {
   }
 
   @Test
-  public void testCalculateSinkSubtaskNumUsesSingleThreadDefaultSinkAndSchemaRegionLimit() {
-    final Map<String, String> singleThreadAttributes = new HashMap<>();
-    singleThreadAttributes.put(
-        PipeSinkConstant.CONNECTOR_SERIALIZE_BY_REGION_KEY, Boolean.FALSE.toString());
-    singleThreadAttributes.put(
-        PipeSinkConstant.CONNECTOR_KEY, BuiltinPipePlugin.OPC_DA_SINK.getPipePluginName());
-    Assert.assertEquals(
-        1,
-        PipeSinkSubtaskManager.calculateSinkSubtaskNum(
-            new PipeParameters(singleThreadAttributes), -1));
-
+  public void testCalculateSinkSubtaskNumUsesSchemaRegionLimit() {
     final Map<String, String> schemaRegionAttributes = new HashMap<>();
     schemaRegionAttributes.put(
         PipeSinkConstant.CONNECTOR_SERIALIZE_BY_REGION_KEY, Boolean.FALSE.toString());

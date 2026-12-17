@@ -88,7 +88,7 @@ public class CompactionFileGeneratorUtils {
   }
 
   public static TsFileResource generateTsFileResource(
-      boolean sequence, int index, String storageGroupName) {
+      boolean sequence, int index, String databaseName) {
     if (sequence) {
       return new TsFileResource(
           new File(
@@ -98,7 +98,7 @@ public class CompactionFileGeneratorUtils {
                   .concat(File.separator)
                   .concat("sequence")
                   .concat(File.separator)
-                  .concat(storageGroupName)
+                  .concat(databaseName)
                   .concat(File.separator)
                   .concat("0")
                   .concat(File.separator)
@@ -122,7 +122,7 @@ public class CompactionFileGeneratorUtils {
                   .concat(File.separator)
                   .concat("unsequence")
                   .concat(File.separator)
-                  .concat(storageGroupName)
+                  .concat(databaseName)
                   .concat(File.separator)
                   .concat("0")
                   .concat(File.separator)

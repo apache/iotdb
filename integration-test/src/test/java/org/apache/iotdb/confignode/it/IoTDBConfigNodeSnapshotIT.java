@@ -100,8 +100,8 @@ public class IoTDBConfigNodeSnapshotIT {
 
   @Test
   public void testPartitionInfoSnapshot() throws Exception {
-    final String sg = "root.sg";
-    final int storageGroupNum = 10;
+    final String databasePrefix = "root.sg";
+    final int databaseNum = 10;
     final int seriesPartitionSlotsNum = 10;
     final int timePartitionSlotsNum = 10;
 
@@ -113,10 +113,10 @@ public class IoTDBConfigNodeSnapshotIT {
 
       Set<TCQEntry> expectedCQEntries = createCQs(client);
 
-      for (int i = 0; i < storageGroupNum; i++) {
-        String storageGroup = sg + i;
-        TDatabaseSchema storageGroupSchema = new TDatabaseSchema(storageGroup);
-        TSStatus status = client.setDatabase(storageGroupSchema);
+      for (int i = 0; i < databaseNum; i++) {
+        String database = databasePrefix + i;
+        TDatabaseSchema databaseSchema = new TDatabaseSchema(database);
+        TSStatus status = client.setDatabase(databaseSchema);
         assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), status.getCode());
 
         for (int j = 0; j < seriesPartitionSlotsNum; j++) {
@@ -124,7 +124,7 @@ public class IoTDBConfigNodeSnapshotIT {
 
           // Create SchemaPartition
           ByteBuffer patternTree =
-              generatePatternTreeBuffer(new String[] {storageGroup + ".d" + j + ".s"});
+              generatePatternTreeBuffer(new String[] {database + ".d" + j + ".s"});
           TSchemaPartitionReq schemaPartitionReq = new TSchemaPartitionReq(patternTree);
           TSchemaPartitionTableResp schemaPartitionTableResp =
               client.getOrCreateSchemaPartitionTable(schemaPartitionReq);
@@ -134,10 +134,8 @@ public class IoTDBConfigNodeSnapshotIT {
               schemaPartitionTableResp.getStatus().getCode());
           Assert.assertNotNull(schemaPartitionTableResp.getSchemaPartitionTable());
           assertEquals(1, schemaPartitionTableResp.getSchemaPartitionTableSize());
-          Assert.assertNotNull(
-              schemaPartitionTableResp.getSchemaPartitionTable().get(storageGroup));
-          assertEquals(
-              1, schemaPartitionTableResp.getSchemaPartitionTable().get(storageGroup).size());
+          Assert.assertNotNull(schemaPartitionTableResp.getSchemaPartitionTable().get(database));
+          assertEquals(1, schemaPartitionTableResp.getSchemaPartitionTable().get(database).size());
 
           for (int k = 0; k < timePartitionSlotsNum; k++) {
             TTimePartitionSlot timePartitionSlot =
@@ -146,9 +144,9 @@ public class IoTDBConfigNodeSnapshotIT {
             // Create DataPartition
             Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> partitionSlotsMap =
                 new HashMap<>();
-            partitionSlotsMap.put(storageGroup, new HashMap<>());
+            partitionSlotsMap.put(database, new HashMap<>());
             partitionSlotsMap
-                .get(storageGroup)
+                .get(database)
                 .put(
                     seriesPartitionSlot,
                     new TTimeSlotList()
@@ -162,19 +160,18 @@ public class IoTDBConfigNodeSnapshotIT {
                 dataPartitionTableResp.getStatus().getCode());
             Assert.assertNotNull(dataPartitionTableResp.getDataPartitionTable());
             assertEquals(1, dataPartitionTableResp.getDataPartitionTableSize());
-            Assert.assertNotNull(dataPartitionTableResp.getDataPartitionTable().get(storageGroup));
-            assertEquals(
-                1, dataPartitionTableResp.getDataPartitionTable().get(storageGroup).size());
+            Assert.assertNotNull(dataPartitionTableResp.getDataPartitionTable().get(database));
+            assertEquals(1, dataPartitionTableResp.getDataPartitionTable().get(database).size());
             Assert.assertNotNull(
                 dataPartitionTableResp
                     .getDataPartitionTable()
-                    .get(storageGroup)
+                    .get(database)
                     .get(seriesPartitionSlot));
             assertEquals(
                 1,
                 dataPartitionTableResp
                     .getDataPartitionTable()
-                    .get(storageGroup)
+                    .get(database)
                     .get(seriesPartitionSlot)
                     .size());
           }

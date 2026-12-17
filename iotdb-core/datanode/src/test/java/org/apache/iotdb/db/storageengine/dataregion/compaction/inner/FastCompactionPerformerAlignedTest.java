@@ -63,7 +63,7 @@ import java.util.Map;
 import java.util.Random;
 
 public class FastCompactionPerformerAlignedTest {
-  private static final String storageGroup = "root.testAlignedCompaction";
+  private static final String database = "root.testAlignedCompaction";
 
   private final ICompactionPerformer performer = new FastCompactionPerformer(false);
   private static File dataDirectory =
@@ -71,7 +71,7 @@ public class FastCompactionPerformerAlignedTest {
           TestConstant.BASE_OUTPUT_PATH
               + "data".concat(File.separator)
               + "sequence".concat(File.separator)
-              + storageGroup.concat(File.separator)
+              + database.concat(File.separator)
               + "0".concat(File.separator)
               + "0".concat(File.separator));
 
@@ -97,7 +97,7 @@ public class FastCompactionPerformerAlignedTest {
   public void testSimpleAlignedTsFileCompaction() throws Exception {
     List<String> devices = new ArrayList<>();
     for (int i = 0; i < 5; ++i) {
-      devices.add(storageGroup + ".d" + i);
+      devices.add(database + ".d" + i);
     }
     boolean[] aligned = new boolean[] {true, true, true, true, true};
     List<IMeasurementSchema> schemas = new ArrayList<>();
@@ -109,7 +109,7 @@ public class FastCompactionPerformerAlignedTest {
     schemas.add(new MeasurementSchema("s5", TSDataType.BOOLEAN));
 
     TestUtilsForAlignedSeries.registerTimeSeries(
-        storageGroup,
+        database,
         devices.toArray(new String[] {}),
         schemas.toArray(new IMeasurementSchema[] {}),
         aligned);
@@ -150,9 +150,9 @@ public class FastCompactionPerformerAlignedTest {
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
     CompactionUtils.moveTargetFile(
-        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, storageGroup);
+        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, database);
     CompactionUtils.moveTargetFile(
-        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, storageGroup);
+        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, database);
     Map<PartialPath, List<TimeValuePair>> compactedData =
         CompactionCheckerUtils.getDataByQuery(
             fullPaths, Collections.singletonList(targetResource), new ArrayList<>());
@@ -163,7 +163,7 @@ public class FastCompactionPerformerAlignedTest {
   public void testAlignedTsFileWithModificationCompaction() throws Exception {
     List<String> devices = new ArrayList<>();
     for (int i = 0; i < 5; ++i) {
-      devices.add(storageGroup + ".d" + i);
+      devices.add(database + ".d" + i);
     }
     boolean[] aligned = new boolean[] {true, true, true, true, true};
     List<IMeasurementSchema> schemas = new ArrayList<>();
@@ -175,7 +175,7 @@ public class FastCompactionPerformerAlignedTest {
     schemas.add(new MeasurementSchema("s5", TSDataType.BOOLEAN));
 
     TestUtilsForAlignedSeries.registerTimeSeries(
-        storageGroup,
+        database,
         devices.toArray(new String[] {}),
         schemas.toArray(new IMeasurementSchema[] {}),
         aligned);
@@ -222,7 +222,7 @@ public class FastCompactionPerformerAlignedTest {
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
     CompactionUtils.moveTargetFile(
-        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, storageGroup);
+        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, database);
     Map<PartialPath, List<TimeValuePair>> compactedData =
         CompactionCheckerUtils.getDataByQuery(
             fullPaths, Collections.singletonList(targetResource), new ArrayList<>());
@@ -233,7 +233,7 @@ public class FastCompactionPerformerAlignedTest {
   public void testAlignedTsFileWithNullValueCompaction() throws Exception {
     List<String> devices = new ArrayList<>();
     for (int i = 0; i < 5; ++i) {
-      devices.add(storageGroup + ".d" + i);
+      devices.add(database + ".d" + i);
     }
     boolean[] aligned = new boolean[] {true, true, true, true, true};
     List<IMeasurementSchema> schemas = new ArrayList<>();
@@ -245,7 +245,7 @@ public class FastCompactionPerformerAlignedTest {
     schemas.add(new MeasurementSchema("s5", TSDataType.BOOLEAN));
 
     TestUtilsForAlignedSeries.registerTimeSeries(
-        storageGroup,
+        database,
         devices.toArray(new String[] {}),
         schemas.toArray(new IMeasurementSchema[] {}),
         aligned);
@@ -286,7 +286,7 @@ public class FastCompactionPerformerAlignedTest {
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
     CompactionUtils.moveTargetFile(
-        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, storageGroup);
+        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, database);
     Map<PartialPath, List<TimeValuePair>> compactedData =
         CompactionCheckerUtils.getDataByQuery(
             fullPaths, Collections.singletonList(targetResource), new ArrayList<>());
@@ -295,7 +295,7 @@ public class FastCompactionPerformerAlignedTest {
 
   @Test
   public void testAlignedCompactionWithLazilyLoadedIntermediatePriorityPage() throws Exception {
-    String device = storageGroup + ".d0";
+    String device = database + ".d0";
     List<IMeasurementSchema> schemas =
         Arrays.asList(
             new MeasurementSchema("s0", TSDataType.INT64),
@@ -328,7 +328,7 @@ public class FastCompactionPerformerAlignedTest {
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
     CompactionUtils.moveTargetFile(
-        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, storageGroup);
+        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, database);
 
     PartialPath alignedPath = new AlignedPath(device, Arrays.asList("s0", "s1"), schemas);
     List<TimeValuePair> compactedData =
@@ -385,7 +385,7 @@ public class FastCompactionPerformerAlignedTest {
   public void testAlignedTsFileWithDifferentSchemaInDifferentTsFileCompaction() throws Exception {
     List<String> devices = new ArrayList<>();
     for (int i = 0; i < 5; ++i) {
-      devices.add(storageGroup + ".d" + i);
+      devices.add(database + ".d" + i);
     }
     boolean[] aligned = new boolean[] {true, true, true, true, true};
     List<IMeasurementSchema> schemas = new ArrayList<>();
@@ -397,7 +397,7 @@ public class FastCompactionPerformerAlignedTest {
     schemas.add(new MeasurementSchema("s5", TSDataType.BOOLEAN));
 
     TestUtilsForAlignedSeries.registerTimeSeries(
-        storageGroup,
+        database,
         devices.toArray(new String[] {}),
         schemas.toArray(new IMeasurementSchema[] {}),
         aligned);
@@ -441,7 +441,7 @@ public class FastCompactionPerformerAlignedTest {
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
     CompactionUtils.moveTargetFile(
-        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, storageGroup);
+        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, database);
     Map<PartialPath, List<TimeValuePair>> compactedData =
         CompactionCheckerUtils.getDataByQuery(
             fullPaths, Collections.singletonList(targetResource), new ArrayList<>());
@@ -452,7 +452,7 @@ public class FastCompactionPerformerAlignedTest {
   public void testAlignedTsFileWithDifferentDataTypeCompaction() throws Exception {
     List<String> devices = new ArrayList<>();
     for (int i = 0; i < 5; ++i) {
-      devices.add(storageGroup + ".d" + i);
+      devices.add(database + ".d" + i);
     }
     boolean[] aligned = new boolean[] {false, true, false, true, false};
     List<IMeasurementSchema> schemas = new ArrayList<>();
@@ -464,7 +464,7 @@ public class FastCompactionPerformerAlignedTest {
     schemas.add(new MeasurementSchema("s5", TSDataType.BOOLEAN));
 
     TestUtilsForAlignedSeries.registerTimeSeries(
-        storageGroup,
+        database,
         devices.toArray(new String[] {}),
         schemas.toArray(new IMeasurementSchema[] {}),
         aligned);
@@ -506,7 +506,7 @@ public class FastCompactionPerformerAlignedTest {
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
     CompactionUtils.moveTargetFile(
-        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, storageGroup);
+        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, database);
     Map<PartialPath, List<TimeValuePair>> compactedData =
         CompactionCheckerUtils.getDataByQuery(
             fullPaths, Collections.singletonList(targetResource), new ArrayList<>());
@@ -517,7 +517,7 @@ public class FastCompactionPerformerAlignedTest {
   public void testAlignedTsFileWithDifferentDataTypeInDifferentTsFileCompaction() throws Exception {
     List<String> devices = new ArrayList<>();
     for (int i = 0; i < 5; ++i) {
-      devices.add(storageGroup + ".d" + i);
+      devices.add(database + ".d" + i);
     }
     boolean[] aligned = new boolean[] {false, true, false, true, false};
     List<IMeasurementSchema> schemas = new ArrayList<>();
@@ -529,7 +529,7 @@ public class FastCompactionPerformerAlignedTest {
     schemas.add(new MeasurementSchema("s5", TSDataType.BOOLEAN));
 
     TestUtilsForAlignedSeries.registerTimeSeries(
-        storageGroup,
+        database,
         devices.toArray(new String[] {}),
         schemas.toArray(new IMeasurementSchema[] {}),
         aligned);
@@ -573,7 +573,7 @@ public class FastCompactionPerformerAlignedTest {
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
     CompactionUtils.moveTargetFile(
-        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, storageGroup);
+        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, database);
     Map<PartialPath, List<TimeValuePair>> compactedData =
         CompactionCheckerUtils.getDataByQuery(
             fullPaths, Collections.singletonList(targetResource), new ArrayList<>());
@@ -583,7 +583,7 @@ public class FastCompactionPerformerAlignedTest {
   @Test
   public void testAlignedTsFileWithBadSchemaCompaction() throws Exception {
     List<String> devices = new ArrayList<>();
-    devices.add(storageGroup + ".d" + 0);
+    devices.add(database + ".d" + 0);
     for (int i = 1; i < 5; ++i) {
       devices.add(devices.get(i - 1) + ".d" + i);
     }
@@ -597,7 +597,7 @@ public class FastCompactionPerformerAlignedTest {
     schemas.add(new MeasurementSchema("s5", TSDataType.BOOLEAN));
 
     TestUtilsForAlignedSeries.registerTimeSeries(
-        storageGroup,
+        database,
         devices.toArray(new String[] {}),
         schemas.toArray(new IMeasurementSchema[] {}),
         aligned);
@@ -641,7 +641,7 @@ public class FastCompactionPerformerAlignedTest {
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
     CompactionUtils.moveTargetFile(
-        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, storageGroup);
+        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, database);
     Map<PartialPath, List<TimeValuePair>> compactedData =
         CompactionCheckerUtils.getDataByQuery(
             fullPaths, Collections.singletonList(targetResource), new ArrayList<>());
@@ -651,7 +651,7 @@ public class FastCompactionPerformerAlignedTest {
   @Test
   public void testAlignedTsFileWithEmptyChunkGroup() throws Exception {
     List<String> devices = new ArrayList<>();
-    devices.add(storageGroup + ".d" + 0);
+    devices.add(database + ".d" + 0);
     for (int i = 1; i < 5; ++i) {
       devices.add(devices.get(i - 1) + ".d" + i);
     }
@@ -665,7 +665,7 @@ public class FastCompactionPerformerAlignedTest {
     schemas.add(new MeasurementSchema("s5", TSDataType.BOOLEAN));
 
     TestUtilsForAlignedSeries.registerTimeSeries(
-        storageGroup,
+        database,
         devices.toArray(new String[] {}),
         schemas.toArray(new IMeasurementSchema[] {}),
         aligned);
@@ -720,7 +720,7 @@ public class FastCompactionPerformerAlignedTest {
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
     CompactionUtils.moveTargetFile(
-        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, storageGroup);
+        Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, database);
     Map<PartialPath, List<TimeValuePair>> compactedData =
         CompactionCheckerUtils.getDataByQuery(
             fullPaths, Collections.singletonList(targetResource), new ArrayList<>());

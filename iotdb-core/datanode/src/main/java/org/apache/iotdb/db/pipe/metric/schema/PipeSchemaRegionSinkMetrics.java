@@ -45,7 +45,7 @@ public class PipeSchemaRegionSinkMetrics implements IMetricSet {
   @SuppressWarnings("java:S3077")
   private volatile AbstractMetricService metricService;
 
-  private final ConcurrentMap<String, PipeSinkSubtask> connectorMap = new ConcurrentHashMap<>();
+  private final ConcurrentMap<String, PipeSinkSubtask> sinkSubtaskMap = new ConcurrentHashMap<>();
   private final ConcurrentMap<String, Rate> schemaRateMap = new ConcurrentHashMap<>();
 
   //////////////////////////// bindTo & unbindFrom (metric framework) ////////////////////////////
@@ -53,7 +53,7 @@ public class PipeSchemaRegionSinkMetrics implements IMetricSet {
   @Override
   public void bindTo(final AbstractMetricService metricService) {
     this.metricService = metricService;
-    ImmutableSet.copyOf(connectorMap.keySet()).forEach(this::createMetrics);
+    ImmutableSet.copyOf(sinkSubtaskMap.keySet()).forEach(this::createMetrics);
   }
 
   private void createMetrics(final String taskID) {
@@ -97,7 +97,7 @@ public class PipeSchemaRegionSinkMetrics implements IMetricSet {
   }
 
   private void createRate(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
     // Transfer event rate
     schemaRateMap.put(
         taskID,
@@ -108,7 +108,7 @@ public class PipeSchemaRegionSinkMetrics implements IMetricSet {
   }
 
   private void createHistogram(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
 
     final Histogram schemaBatchSizeHistogram =
         metricService.getOrCreateHistogram(
@@ -134,8 +134,8 @@ public class PipeSchemaRegionSinkMetrics implements IMetricSet {
 
   @Override
   public void unbindFrom(final AbstractMetricService metricService) {
-    ImmutableSet.copyOf(connectorMap.keySet()).forEach(this::deregister);
-    if (!connectorMap.isEmpty()) {
+    ImmutableSet.copyOf(sinkSubtaskMap.keySet()).forEach(this::deregister);
+    if (!sinkSubtaskMap.isEmpty()) {
       LOGGER.warn(
           "Failed to unbind from pipe schema region connector metrics, connector map not empty");
     }
@@ -147,7 +147,7 @@ public class PipeSchemaRegionSinkMetrics implements IMetricSet {
   }
 
   private void removeRate(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
     // Transfer event rate
     metricService.remove(
         MetricType.RATE,
@@ -157,7 +157,7 @@ public class PipeSchemaRegionSinkMetrics implements IMetricSet {
   }
 
   private void removeHistogram(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
     metricService.remove(
         MetricType.HISTOGRAM,
         Metric.PIPE_SCHEMA_BATCH_SIZE.toString(),
@@ -174,14 +174,14 @@ public class PipeSchemaRegionSinkMetrics implements IMetricSet {
 
   public void register(@NonNull final PipeSinkSubtask pipeSinkSubtask) {
     final String taskID = pipeSinkSubtask.getTaskID();
-    connectorMap.putIfAbsent(taskID, pipeSinkSubtask);
+    sinkSubtaskMap.putIfAbsent(taskID, pipeSinkSubtask);
     if (Objects.nonNull(metricService)) {
       createMetrics(taskID);
     }
   }
 
   public void deregister(final String taskID) {
-    if (!connectorMap.containsKey(taskID)) {
+    if (!sinkSubtaskMap.containsKey(taskID)) {
       LOGGER.warn(
           "Failed to deregister pipe schema region connector metrics, PipeConnectorSubtask({}) does not exist",
           PipeSinkSubtask.SINK_METRIC_NAME);
@@ -190,7 +190,7 @@ public class PipeSchemaRegionSinkMetrics implements IMetricSet {
     if (Objects.nonNull(metricService)) {
       removeMetrics(taskID);
     }
-    connectorMap.remove(taskID);
+    sinkSubtaskMap.remove(taskID);
   }
 
   public void markSchemaEvent(final String taskID) {

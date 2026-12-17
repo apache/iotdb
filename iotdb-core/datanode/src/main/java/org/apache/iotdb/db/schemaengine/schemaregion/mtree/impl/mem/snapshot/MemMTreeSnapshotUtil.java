@@ -53,13 +53,13 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.function.Consumer;
 
+import static org.apache.iotdb.commons.schema.SchemaConstant.DATABASE_ENTITY_MNODE_TYPE;
+import static org.apache.iotdb.commons.schema.SchemaConstant.DATABASE_MNODE_TYPE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.ENTITY_MNODE_TYPE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.INTERNAL_MNODE_TYPE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.LOGICAL_VIEW_MNODE_TYPE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.MEASUREMENT_MNODE_TYPE;
-import static org.apache.iotdb.commons.schema.SchemaConstant.STORAGE_GROUP_ENTITY_MNODE_TYPE;
-import static org.apache.iotdb.commons.schema.SchemaConstant.STORAGE_GROUP_MNODE_TYPE;
-import static org.apache.iotdb.commons.schema.SchemaConstant.isStorageGroupType;
+import static org.apache.iotdb.commons.schema.SchemaConstant.isDatabaseType;
 
 public class MemMTreeSnapshotUtil {
 
@@ -226,18 +226,18 @@ public class MemMTreeSnapshotUtil {
         childrenNum = ReadWriteIOUtils.readInt(inputStream);
         node = deserializer.deserializeInternalMNode(inputStream);
         break;
-      case STORAGE_GROUP_MNODE_TYPE:
+      case DATABASE_MNODE_TYPE:
         childrenNum = ReadWriteIOUtils.readInt(inputStream);
-        node = deserializer.deserializeStorageGroupMNode(inputStream);
+        node = deserializer.deserializeDatabaseMNode(inputStream);
         break;
       case ENTITY_MNODE_TYPE:
         childrenNum = ReadWriteIOUtils.readInt(inputStream);
         node = deserializer.deserializeEntityMNode(inputStream);
         deviceProcess.accept(node.getAsDeviceMNode());
         break;
-      case STORAGE_GROUP_ENTITY_MNODE_TYPE:
+      case DATABASE_ENTITY_MNODE_TYPE:
         childrenNum = ReadWriteIOUtils.readInt(inputStream);
-        node = deserializer.deserializeStorageGroupEntityMNode(inputStream);
+        node = deserializer.deserializeDatabaseEntityMNode(inputStream);
         deviceProcess.accept(node.getAsDeviceMNode());
         break;
       case MEASUREMENT_MNODE_TYPE:
@@ -268,7 +268,7 @@ public class MemMTreeSnapshotUtil {
     }
 
     // Storage type means current node is root node, so it must be returned.
-    if (childrenNum > 0 || isStorageGroupType(type)) {
+    if (childrenNum > 0 || isDatabaseType(type)) {
       ancestors.push(node);
       restChildrenNum.push(childrenNum);
     }
@@ -304,7 +304,7 @@ public class MemMTreeSnapshotUtil {
         AbstractDatabaseMNode<?, ? extends IMNode<?>> node, OutputStream outputStream) {
       try {
         if (node.isDevice()) {
-          ReadWriteIOUtils.write(STORAGE_GROUP_ENTITY_MNODE_TYPE, outputStream);
+          ReadWriteIOUtils.write(DATABASE_ENTITY_MNODE_TYPE, outputStream);
           serializeBasicMNode(node.getBasicMNode(), outputStream);
           IDeviceMNode<?> deviceMNode = node.getAsDeviceMNode();
           ReadWriteIOUtils.write(deviceMNode.getSchemaTemplateIdWithState(), outputStream);
@@ -313,7 +313,7 @@ public class MemMTreeSnapshotUtil {
           // database node in schemaRegion doesn't store any database schema
           return true;
         } else {
-          ReadWriteIOUtils.write(STORAGE_GROUP_MNODE_TYPE, outputStream);
+          ReadWriteIOUtils.write(DATABASE_MNODE_TYPE, outputStream);
           serializeBasicMNode(node.getBasicMNode(), outputStream);
           ReadWriteIOUtils.write(0, outputStream); // for compatibly
           ReadWriteIOUtils.write(false, outputStream); // for compatibly
@@ -367,7 +367,7 @@ public class MemMTreeSnapshotUtil {
       return node;
     }
 
-    public IMemMNode deserializeStorageGroupMNode(InputStream inputStream) throws IOException {
+    public IMemMNode deserializeDatabaseMNode(InputStream inputStream) throws IOException {
       String name = ReadWriteIOUtils.readString(inputStream);
       IMemMNode node = nodeFactory.createDatabaseMNode(null, name).getAsMNode();
       int templateId = ReadWriteIOUtils.readInt(inputStream);
@@ -375,8 +375,7 @@ public class MemMTreeSnapshotUtil {
       return node;
     }
 
-    public IMemMNode deserializeStorageGroupEntityMNode(InputStream inputStream)
-        throws IOException {
+    public IMemMNode deserializeDatabaseEntityMNode(InputStream inputStream) throws IOException {
       String name = ReadWriteIOUtils.readString(inputStream);
       IMemMNode node = nodeFactory.createDatabaseDeviceMNode(null, name);
       node.getAsDeviceMNode().setSchemaTemplateId(ReadWriteIOUtils.readInt(inputStream));

@@ -64,7 +64,7 @@ public class RewriteCrossSpaceCompactionSelector implements ICrossSpaceSelector 
       LoggerFactory.getLogger(IoTDBConstant.COMPACTION_LOGGER_NAME);
   private static final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
 
-  protected String logicalStorageGroupName;
+  protected String logicalDatabaseName;
   protected String dataRegionId;
   protected long timePartition;
   protected TsFileManager tsFileManager;
@@ -81,12 +81,12 @@ public class RewriteCrossSpaceCompactionSelector implements ICrossSpaceSelector 
   private final CompactionScheduleContext context;
 
   public RewriteCrossSpaceCompactionSelector(
-      String logicalStorageGroupName,
+      String logicalDatabaseName,
       String dataRegionId,
       long timePartition,
       TsFileManager tsFileManager,
       CompactionScheduleContext context) {
-    this.logicalStorageGroupName = logicalStorageGroupName;
+    this.logicalDatabaseName = logicalDatabaseName;
     this.dataRegionId = dataRegionId;
     this.timePartition = timePartition;
     this.tsFileManager = tsFileManager;
@@ -374,7 +374,7 @@ public class RewriteCrossSpaceCompactionSelector implements ICrossSpaceSelector 
       } else {
         taskResources = selectOneTaskResources(candidate);
       }
-      String sgDataRegionId = logicalStorageGroupName + "-" + dataRegionId;
+      String databaseWithRegionId = logicalDatabaseName + "-" + dataRegionId;
       if (!taskResources.isValid()) {
         if (!hasPrintedLog) {
           LOGGER.info(
@@ -383,7 +383,7 @@ public class RewriteCrossSpaceCompactionSelector implements ICrossSpaceSelector 
                   + "Cannot select any files because they do not meet the conditions "
                   + "or may be occupied by other compaction threads.",
               isInsertionTask ? "InsertionCrossSpaceCompaction" : "CrossSpaceCompaction",
-              sgDataRegionId,
+              databaseWithRegionId,
               sequenceFileList.size(),
               unsequenceFileList.size(),
               candidate.getSeqFiles().size(),
@@ -402,7 +402,7 @@ public class RewriteCrossSpaceCompactionSelector implements ICrossSpaceSelector 
               + "total selected seq file size is {} MB, "
               + "total selected unseq file size is {} MB, "
               + "time consumption {}ms.",
-          sgDataRegionId,
+          databaseWithRegionId,
           isInsertionTask ? "InsertionCrossSpaceCompaction" : "CrossSpaceCompaction",
           sequenceFileList.size(),
           unsequenceFileList.size(),
@@ -426,7 +426,7 @@ public class RewriteCrossSpaceCompactionSelector implements ICrossSpaceSelector 
       if (!tsFileManager.isAllowCompaction()) {
         return Collections.emptyList();
       }
-      LOGGER.error("{} cannot select file for cross space compaction", logicalStorageGroupName, e);
+      LOGGER.error("{} cannot select file for cross space compaction", logicalDatabaseName, e);
     }
     return Collections.emptyList();
   }

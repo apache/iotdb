@@ -50,7 +50,7 @@ import static org.apache.tsfile.common.constant.TsFileConstant.PATH_SEPARATOR;
 public class IoTDBSnapshotTest {
   private String[][] testDataDirs =
       new String[][] {{"target/data/data1", "target/data/data2", "target/data/data3"}};
-  private String testSgName = "root.testsg";
+  private String testDatabaseName = "root.testsg";
 
   @Before
   public void setUp() throws Exception {
@@ -72,7 +72,7 @@ public class IoTDBSnapshotTest {
               + File.separator
               + "sequence"
               + File.separator
-              + testSgName
+              + testDatabaseName
               + File.separator
               + "0"
               + File.separator
@@ -86,9 +86,10 @@ public class IoTDBSnapshotTest {
       Assert.assertTrue(new File(filePath).exists());
       resources.add(resource);
       for (int idx = 0; idx < 5; idx++) {
-        resource.updateStartTime(new PlainDeviceID(testSgName + PATH_SEPARATOR + "d" + i), i * 100);
+        resource.updateStartTime(
+            new PlainDeviceID(testDatabaseName + PATH_SEPARATOR + "d" + i), i * 100);
         resource.updateEndTime(
-            new PlainDeviceID(testSgName + PATH_SEPARATOR + "d" + i), (i + 1) * 100);
+            new PlainDeviceID(testDatabaseName + PATH_SEPARATOR + "d" + i), (i + 1) * 100);
       }
       resource.updatePlanIndexes(i);
       resource.setStatusForTest(TsFileResourceStatus.NORMAL);
@@ -105,7 +106,7 @@ public class IoTDBSnapshotTest {
     TierManager.getInstance().resetFolders();
     try {
       List<TsFileResource> resources = writeTsFiles();
-      DataRegion region = new DataRegion(testSgName, "0");
+      DataRegion region = new DataRegion(testDatabaseName, "0");
       region.getTsFileManager().addAll(resources, true);
       File snapshotDir = new File("target" + File.separator + "snapshot");
       Assert.assertTrue(snapshotDir.exists() || snapshotDir.mkdirs());
@@ -140,7 +141,7 @@ public class IoTDBSnapshotTest {
     try {
       List<TsFileResource> resources = writeTsFiles();
       resources.subList(50, 100).forEach(x -> x.setStatusForTest(TsFileResourceStatus.UNCLOSED));
-      DataRegion region = new DataRegion(testSgName, "0");
+      DataRegion region = new DataRegion(testDatabaseName, "0");
       region.setAllowCompaction(false);
       region.getTsFileManager().addAll(resources, true);
       File snapshotDir = new File("target" + File.separator + "snapshot");
@@ -176,7 +177,7 @@ public class IoTDBSnapshotTest {
       List<TsFileResource> resources = writeTsFiles();
       TsFileResource resource = resources.get(0);
       Files.delete(new File(resource.getTsFilePath() + TsFileResource.RESOURCE_SUFFIX).toPath());
-      DataRegion region = new DataRegion(testSgName, "0");
+      DataRegion region = new DataRegion(testDatabaseName, "0");
       region.getTsFileManager().add(resource, true);
       Assert.assertFalse(
           new SnapshotTaker(region).takeFullSnapshot(snapshotDir.getAbsolutePath(), true));
@@ -204,7 +205,7 @@ public class IoTDBSnapshotTest {
     TierManager.getInstance().resetFolders();
     try {
       List<TsFileResource> resources = writeTsFiles();
-      DataRegion region = new DataRegion(testSgName, "0");
+      DataRegion region = new DataRegion(testDatabaseName, "0");
       region.getTsFileManager().addAll(resources, true);
       File snapshotDir = new File("target" + File.separator + "snapshot");
       Assert.assertTrue(snapshotDir.exists() || snapshotDir.mkdirs());
@@ -212,7 +213,7 @@ public class IoTDBSnapshotTest {
         Assert.assertTrue(
             new SnapshotTaker(region).takeFullSnapshot(snapshotDir.getAbsolutePath(), true));
         DataRegion dataRegion =
-            new SnapshotLoader(snapshotDir.getAbsolutePath(), testSgName, "0")
+            new SnapshotLoader(snapshotDir.getAbsolutePath(), testDatabaseName, "0")
                 .loadSnapshotForStateMachine();
         Assert.assertNotNull(dataRegion);
         List<TsFileResource> resource = dataRegion.getTsFileManager().getTsFileList(true);
