@@ -382,7 +382,9 @@ public class TableDeviceSchemaFetcher {
     if (!SchemaPredicateUtil.canFilterDevice(predicate, table, attributes)) {
       return false;
     }
-    Predicate<AlignedDeviceEntry> filter = createCacheFilter(table, predicate, attributes);
+    // Exact OR lookups replace SchemaRegion evaluation of attribute ranges.
+    Predicate<AlignedDeviceEntry> filter =
+        createCacheFilter(table, predicate, attributes, tuple instanceof LogicalExpression);
     if (filter == null) {
       return false;
     }
@@ -392,7 +394,10 @@ public class TableDeviceSchemaFetcher {
 
   // Return null when only SchemaRegion can evaluate the filter.
   private static Predicate<AlignedDeviceEntry> createCacheFilter(
-      TsTable table, Expression predicate, List<String> attributes) {
+      TsTable table,
+      Expression predicate,
+      List<String> attributes,
+      boolean compareAttributesAsBinary) {
     if (predicate == null) {
       return entry -> true;
     }
@@ -403,7 +408,8 @@ public class TableDeviceSchemaFetcher {
     if (filter == null || TreeViewSchema.isTreeViewTable(table)) {
       return null;
     }
-    DeviceInCacheFilterVisitor visitor = new DeviceInCacheFilterVisitor(attributes);
+    DeviceInCacheFilterVisitor visitor =
+        new DeviceInCacheFilterVisitor(attributes, compareAttributesAsBinary);
     return entry -> Boolean.TRUE.equals(visitor.process(filter, entry));
   }
 
@@ -507,7 +513,7 @@ public class TableDeviceSchemaFetcher {
 
     if (!tagSingleMatchIndexList.isEmpty()) {
       final Predicate<AlignedDeviceEntry> check =
-          createCacheFilter(tableInstance, compactedTagFuzzyPredicate, attributeColumns);
+          createCacheFilter(tableInstance, compactedTagFuzzyPredicate, attributeColumns, false);
       for (final int index : tagSingleMatchIndexList) {
         if (!tryGetDeviceInCache(
             deviceEntryMap,

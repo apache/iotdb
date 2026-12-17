@@ -79,6 +79,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression.Operator.EQUAL;
+import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression.Operator.GREATER_THAN;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
@@ -188,6 +189,28 @@ public class TableDeviceSchemaFetcherTest {
     for (int i = 0; i < 2; i++) {
       List<DeviceEntry> entries = fetch(conditions, "label");
       assertEquals(List.of(device("2")), entries.stream().map(DeviceEntry::getDeviceID).toList());
+    }
+    assertEquals(
+        List.of(device("2"), device("3")), onlyRequest(FetchDevice.class).getPartitionKeyList());
+  }
+
+  @Test
+  public void testDisjunctionComparesAttributeRangesOnHitsAndMisses() throws IoTDBException {
+    cache.putAttributes(DATABASE, device("1"), Map.of("label", binary("😀")));
+    mockDevices(new String[] {"s", "2", "😀", "Paris"}, new String[] {"s", "3", "Ａ", "Rome"});
+    Expression arms =
+        new LogicalExpression(
+            LogicalExpression.Operator.OR,
+            List.of(equal("id", "1"), equal("id", "2"), equal("id", "3")));
+    Expression range =
+        new ComparisonExpression(
+            GREATER_THAN, new SymbolReference("label"), new StringLiteral("Ａ"));
+    List<Expression> conditions = List.of(equal("site", "s"), arms, range);
+    for (int i = 0; i < 2; i++) {
+      List<DeviceEntry> entries = fetch(conditions, "label");
+      assertEquals(
+          List.of(device("1"), device("2")),
+          entries.stream().map(DeviceEntry::getDeviceID).toList());
     }
     assertEquals(
         List.of(device("2"), device("3")), onlyRequest(FetchDevice.class).getPartitionKeyList());
