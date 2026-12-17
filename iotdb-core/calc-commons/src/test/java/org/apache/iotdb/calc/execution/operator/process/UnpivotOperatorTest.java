@@ -73,6 +73,8 @@ public class UnpivotOperatorTest {
     private boolean closed;
     private boolean blockAfterNextBlock;
     private ListenableFuture<?> blocked = NOT_BLOCKED;
+    private int nextCalls;
+    private int isBlockedCalls;
 
     private Input(TsBlock... blocks) {
       this.blocks = blocks;
@@ -90,6 +92,7 @@ public class UnpivotOperatorTest {
 
     @Override
     public ListenableFuture<?> isBlocked() {
+      isBlockedCalls++;
       return blocked;
     }
 
@@ -100,6 +103,7 @@ public class UnpivotOperatorTest {
 
     @Override
     public TsBlock next() {
+      nextCalls++;
       if (!blocked.isDone()) {
         throw new IllegalStateException("Source handle is blocked.");
       }
@@ -218,6 +222,7 @@ public class UnpivotOperatorTest {
     assertTrue(operator.ramBytesUsed() > 0);
     TsBlock first = operator.next();
     assertEquals(3, first.getPositionCount());
+    assertNull(operator.next());
     assertEquals(3, operator.next().getPositionCount());
     assertEquals(41, first.getColumn(3).getInt(2));
     operator.close();
@@ -226,7 +231,9 @@ public class UnpivotOperatorTest {
   @Test
   public void testBlockBoundary() throws Exception {
     UnpivotOperator operator = operator(new Input(input(), input()), false);
-    assertEquals(6, operator.next().getPositionCount());
+    assertEquals(3, operator.next().getPositionCount());
+    assertFalse(operator.isFinished());
+    assertEquals(3, operator.next().getPositionCount());
     assertTrue(operator.isFinished());
     operator.close();
   }
@@ -237,15 +244,20 @@ public class UnpivotOperatorTest {
     UnpivotOperator operator = operator(child, false);
     TsBlock first = operator.next();
     assertEquals(3, first.getPositionCount());
-    assertFalse(child.isBlocked().isDone());
+    assertEquals(1, child.nextCalls);
+    assertEquals(0, child.isBlockedCalls);
+    assertFalse(child.blocked.isDone());
     assertTrue(operator.hasNext());
-    assertEquals(child.isBlocked(), operator.isBlocked());
+    assertEquals(child.blocked, operator.isBlocked());
+    assertEquals(1, child.isBlockedCalls);
 
     @SuppressWarnings("unchecked")
-    SettableFuture<Void> blocked = (SettableFuture<Void>) child.isBlocked();
+    SettableFuture<Void> blocked = (SettableFuture<Void>) child.blocked;
     blocked.set(null);
     TsBlock second = operator.next();
     assertEquals(3, second.getPositionCount());
+    assertEquals(2, child.nextCalls);
+    assertEquals(1, child.isBlockedCalls);
     assertTrue(operator.isFinished());
     operator.close();
   }
