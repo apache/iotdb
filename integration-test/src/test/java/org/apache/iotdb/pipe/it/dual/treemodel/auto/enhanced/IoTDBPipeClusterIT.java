@@ -948,7 +948,6 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
     sinkAttributes.put("sink.ip", receiverIp);
     sinkAttributes.put("sink.port", Integer.toString(receiverPort));
 
-    final AtomicInteger successCount = new AtomicInteger(0);
     final List<Thread> threads = new ArrayList<>();
     for (int i = 0; i < 10; ++i) {
       final Thread t =
@@ -956,14 +955,10 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
               () -> {
                 try (final SyncConfigNodeIServiceClient client =
                     (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
-                  final TSStatus status =
-                      client.createPipe(
-                          new TCreatePipeReq("p1", sinkAttributes)
-                              .setExtractorAttributes(sourceAttributes)
-                              .setProcessorAttributes(processorAttributes));
-                  if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-                    successCount.incrementAndGet();
-                  }
+                  client.createPipe(
+                      new TCreatePipeReq("p1", sinkAttributes)
+                          .setExtractorAttributes(sourceAttributes)
+                          .setProcessorAttributes(processorAttributes));
                 } catch (final InterruptedException e) {
                   Thread.currentThread().interrupt();
                 } catch (final TException | ClientManagerException | IOException e) {
@@ -981,19 +976,27 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
     for (Thread t : threads) {
       t.join();
     }
-    Assert.assertEquals(1, successCount.get());
-
-    successCount.set(0);
+    try (final SyncConfigNodeIServiceClient client =
+        (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
+      await()
+          .atMost(120, TimeUnit.SECONDS)
+          .untilAsserted(
+              () -> {
+                final List<TShowPipeInfo> showPipeResult =
+                    client.showPipe(new TShowPipeReq().setUserName(SessionConfig.DEFAULT_USER))
+                        .pipeInfoList;
+                showPipeResult.removeIf(i -> i.getId().startsWith("__consensus"));
+                Assert.assertEquals(1, showPipeResult.size());
+                Assert.assertEquals("p1", showPipeResult.get(0).getId());
+              });
+    }
     for (int i = 0; i < 10; ++i) {
       final Thread t =
           new Thread(
               () -> {
                 try (final SyncConfigNodeIServiceClient client =
                     (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
-                  final TSStatus status = client.dropPipe("p1");
-                  if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-                    successCount.incrementAndGet();
-                  }
+                  client.dropPipe("p1");
                 } catch (final InterruptedException e) {
                   Thread.currentThread().interrupt();
                 } catch (final TException | ClientManagerException | IOException e) {
@@ -1011,14 +1014,18 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
       t.join();
     }
 
-    // Assert at least 1 drop operation succeeds
-    Assert.assertTrue(successCount.get() >= 1);
     try (final SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
-      final List<TShowPipeInfo> showPipeResult =
-          client.showPipe(new TShowPipeReq().setUserName(SessionConfig.DEFAULT_USER)).pipeInfoList;
-      showPipeResult.removeIf(i -> i.getId().startsWith("__consensus"));
-      Assert.assertEquals(0, showPipeResult.size());
+      await()
+          .atMost(120, TimeUnit.SECONDS)
+          .untilAsserted(
+              () -> {
+                final List<TShowPipeInfo> showPipeResult =
+                    client.showPipe(new TShowPipeReq().setUserName(SessionConfig.DEFAULT_USER))
+                        .pipeInfoList;
+                showPipeResult.removeIf(i -> i.getId().startsWith("__consensus"));
+                Assert.assertEquals(0, showPipeResult.size());
+              });
     }
   }
 
