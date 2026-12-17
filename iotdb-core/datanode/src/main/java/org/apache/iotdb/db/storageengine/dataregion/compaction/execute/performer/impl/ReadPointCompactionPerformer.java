@@ -295,12 +295,29 @@ public class ReadPointCompactionPerformer
                         schemaMap,
                         i)));
       }
-      for (Future<Void> future : futures) {
-        future.get();
+      try {
+        for (Future<Void> future : futures) {
+          future.get();
+        }
+      } catch (InterruptedException | ExecutionException | RuntimeException e) {
+        abortAllSubTasks(futures);
+        throw e;
       }
       compactionWriter.endChunkGroup();
       // check whether to flush chunk metadata or not
       compactionWriter.checkAndMayFlushChunkMetadata();
+    }
+  }
+
+  private void abortAllSubTasks(List<Future<Void>> futures) {
+    for (Future<Void> future : futures) {
+      future.cancel(true);
+    }
+    for (Future<Void> future : futures) {
+      try {
+        future.get();
+      } catch (Exception ignored) {
+      }
     }
   }
 

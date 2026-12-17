@@ -331,6 +331,7 @@ public class FastCompactionPerformer
         futures.get(i).get();
         subTaskSummary.increase(taskSummaryList.get(i));
       } catch (ExecutionException e) {
+        abortAllSubTasks(futures);
         Throwable cause = e.getCause();
         if (cause instanceof CompactionLastTimeCheckFailedException) {
           throw (CompactionLastTimeCheckFailedException) cause;
@@ -340,7 +341,7 @@ public class FastCompactionPerformer
           throw (ChunkTypeInconsistentException) cause;
         }
         throw new IOException(StorageEngineMessages.SUB_COMPACTION_TASK_MEET_ERRORS, e);
-      } catch (InterruptedException e) {
+      } catch (InterruptedException | RuntimeException e) {
         abortAllSubTasks(futures);
         throw e;
       }
