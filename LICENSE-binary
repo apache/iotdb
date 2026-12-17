@@ -294,7 +294,7 @@ com.github.luben:zstd-jni:1.6.0-2
 
 MIT License
 ------------
-io.github.classgraph:classgraph:4.8.184
+io.github.classgraph:classgraph:4.8.201
 org.slf4j:slf4j-api:2.0.20
 
 

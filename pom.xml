@@ -60,6 +60,7 @@
         <awaitility.version>4.2.0</awaitility.version>
         <boost.include.dir/>
         <cglib.version>3.3.0</cglib.version>
+        <classgraph.version>4.8.201</classgraph.version>
         <cmake.build.type>Release</cmake.build.type>
         <commons-cli.version>1.5.0</commons-cli.version>
         <commons-codec.version>1.23.0</commons-codec.version>
@@ -406,6 +407,12 @@
                 <groupId>io.swagger.core.v3</groupId>
                 <artifactId>swagger-integration-jakarta</artifactId>
                 <version>${swagger.version}</version>
+            </dependency>
+            <!-- Override Swagger's transitive ClassGraph dependency for CVE-2026-145564. -->
+            <dependency>
+                <groupId>io.github.classgraph</groupId>
+                <artifactId>classgraph</artifactId>
+                <version>${classgraph.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.fusesource.mqtt-client</groupId>

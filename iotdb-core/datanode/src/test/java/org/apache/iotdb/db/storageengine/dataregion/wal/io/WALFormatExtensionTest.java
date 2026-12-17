@@ -38,7 +38,7 @@ import org.apache.iotdb.db.storageengine.dataregion.wal.recover.file.UnsealedTsF
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.listener.WALRecoverListener;
 import org.apache.iotdb.db.utils.MmapUtil;
 
-import io.netty.util.internal.PlatformDependent;
+import org.apache.ratis.thirdparty.io.netty.util.internal.PlatformDependent;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.fileSystem.FSFactoryProducer;
 import org.junit.After;
