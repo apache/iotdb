@@ -783,6 +783,7 @@ public class WALNode implements IWALNode {
       /* ------ find all nodes from all wal file ------ */
 
       AtomicReference<List<IConsensusRequest>> tmpNodes = new AtomicReference<>(new ArrayList<>());
+      AtomicBoolean currentSearchIndexComplete = new AtomicBoolean(true);
       AtomicBoolean notFirstFile = new AtomicBoolean(false);
       AtomicBoolean hasCollectedSufficientData = new AtomicBoolean(false);
       // V3: track writer progress metadata for current entry group
@@ -797,7 +798,7 @@ public class WALNode implements IWALNode {
       // insert node
       Runnable tryToCollectInsertNodeAndBumpIndex =
           () -> {
-            if (!tmpNodes.get().isEmpty()) {
+            if (!tmpNodes.get().isEmpty() && currentSearchIndexComplete.get()) {
               long localSeq = currentEntryLocalSeq.get();
               IndexedConsensusRequest req =
                   (localSeq >= 0)
@@ -870,6 +871,7 @@ public class WALNode implements IWALNode {
                   tmpNodes.get().add(new IoTConsensusRequest(buffer));
                   memorySize += buffer.remaining();
                 }
+                currentSearchIndexComplete.set(isLastFragment);
                 if (isLastFragment) {
                   tryToCollectInsertNodeAndBumpIndex.run();
                 }
@@ -877,6 +879,13 @@ public class WALNode implements IWALNode {
                 // currentWalEntryIndex > targetIndex
                 // WAL entry of targetIndex has been fully collected, put them into insertNodes
                 tryToCollectInsertNodeAndBumpIndex.run();
+                if (!currentSearchIndexComplete.get()) {
+                  // Do not combine a partial entry with the next search index.
+                  tmpNodes.set(new ArrayList<>());
+                  currentEntryContainsUserData.set(false);
+                  currentSearchIndexComplete.set(true);
+                  memorySize = 0;
+                }
                 if (currentWalEntryIndex != nextSearchIndex) {
                   logger.warn(
                       StorageEngineMessages
@@ -913,6 +922,7 @@ public class WALNode implements IWALNode {
                   tmpNodes.get().add(new IoTConsensusRequest(buffer));
                   memorySize += buffer.remaining();
                 }
+                currentSearchIndexComplete.set(isLastFragment);
                 if (isLastFragment) {
                   tryToCollectInsertNodeAndBumpIndex.run();
                 }
@@ -923,7 +933,8 @@ public class WALNode implements IWALNode {
             if (memorySize > config.getWalBufferSize()) {
               tryToCollectInsertNodeAndBumpIndex.run();
             }
-            if (memorySize > config.getWalBufferSize() || hasCollectedSufficientData.get()) {
+            if ((memorySize > config.getWalBufferSize() && currentSearchIndexComplete.get())
+                || hasCollectedSufficientData.get()) {
               break COLLECT_FILE_LOOP;
             }
           }
