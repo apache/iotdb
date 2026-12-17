@@ -21,6 +21,12 @@ package org.apache.iotdb.db.storageengine.dataregion.read.reader.series;
 
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.path.AlignedPath;
+import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
+import org.apache.iotdb.db.queryengine.common.PlanFragmentId;
+import org.apache.iotdb.db.queryengine.common.QueryId;
+import org.apache.iotdb.db.queryengine.common.SessionInfo;
+import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceContext;
+import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceStateMachine;
 import org.apache.iotdb.db.queryengine.execution.operator.source.AlignedSeriesScanUtil;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.parameter.SeriesScanOptions;
 import org.apache.iotdb.db.queryengine.plan.statement.component.Ordering;
@@ -39,8 +45,13 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.time.ZoneId;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.Optional;
+
+import static org.mockito.Mockito.mock;
 
 public class AlignedSeriesScanPredicatePushDownTest extends AbstractAlignedSeriesScanTest {
 
@@ -230,5 +241,79 @@ public class AlignedSeriesScanPredicatePushDownTest extends AbstractAlignedSerie
     Assert.assertFalse(seriesScanUtil.hasNextPage());
     SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextChunk, false);
     SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextFile, false);
+  }
+
+  private AlignedSeriesScanUtil getAlignedSingleColumnSeriesScanUtil(
+      String measurement, Ordering ordering, Filter globalTimeFilter)
+      throws IllegalPathException {
+    AlignedPath scanPath =
+        new AlignedPath(
+            ((PlainDeviceID) TEST_DEVICE).toStringID(),
+            Collections.singletonList(measurement),
+            Collections.singletonList(new MeasurementSchema(measurement, TSDataType.INT32)));
+
+    SeriesScanOptions.Builder scanOptionsBuilder = new SeriesScanOptions.Builder();
+    scanOptionsBuilder.withAllSensors(new HashSet<>(scanPath.getMeasurementList()));
+    scanOptionsBuilder.withGlobalTimeFilter(globalTimeFilter);
+
+    QueryId queryId = new QueryId("stub_query");
+    FragmentInstanceId instanceId =
+        new FragmentInstanceId(new PlanFragmentId(queryId, 0), "stub-instance");
+    FragmentInstanceStateMachine stateMachine = mock(FragmentInstanceStateMachine.class);
+    FragmentInstanceContext context =
+        FragmentInstanceContext.createFragmentInstanceContext(
+            instanceId,
+            stateMachine,
+            new SessionInfo(1, "test", ZoneId.systemDefault()),
+            null,
+            globalTimeFilter);
+    AlignedSeriesScanUtil seriesScanUtil =
+        new AlignedSeriesScanUtil(scanPath, ordering, scanOptionsBuilder.build(), context);
+    seriesScanUtil.initQueryDataSource(new QueryDataSource(seqResources, unSeqResources));
+    return seriesScanUtil;
+  }
+
+  @Test(timeout = 10000)
+  public void testSkipFileWithEmptyTimeRangeBeforeFirstValue()
+      throws IllegalPathException, IOException {
+    // File 2 has time column [10, 19], while s2 only has values in [14, 19]. The query range
+    // [10, 11] overlaps the time column but contains no value of s2.
+    AlignedSeriesScanUtil seriesScanUtil =
+        getAlignedSingleColumnSeriesScanUtil(
+            "s2",
+            Ordering.ASC,
+            FilterFactory.and(TimeFilterApi.gtEq(10), TimeFilterApi.ltEq(11)));
+
+    assertNext(seriesScanUtil::hasNextFile, false);
+  }
+
+  @Test(timeout = 10000)
+  public void testSkipFileWithEmptyTimeRangeAfterLastValue()
+      throws IllegalPathException, IOException {
+    // File 2 has time column [10, 19], while s1 only has values in [10, 15]. The query range
+    // [16, 19] overlaps the time column but contains no value of s1.
+    AlignedSeriesScanUtil seriesScanUtil =
+        getAlignedSingleColumnSeriesScanUtil(
+            "s1",
+            Ordering.DESC,
+            FilterFactory.and(TimeFilterApi.gtEq(16), TimeFilterApi.ltEq(19)));
+
+    assertNext(seriesScanUtil::hasNextFile, false);
+  }
+
+  private static void assertNext(NextSupplier supplier, boolean expected) throws IOException {
+    for (int i = 0; i < 100; i++) {
+      Optional<Boolean> next = supplier.get();
+      if (next.isPresent()) {
+        Assert.assertEquals(expected, next.get());
+        return;
+      }
+    }
+    Assert.fail("SeriesScanUtil did not make progress");
+  }
+
+  @FunctionalInterface
+  private interface NextSupplier {
+    Optional<Boolean> get() throws IOException;
   }
 }

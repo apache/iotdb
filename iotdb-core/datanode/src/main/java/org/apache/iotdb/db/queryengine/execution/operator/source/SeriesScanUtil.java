@@ -373,6 +373,16 @@ public class SeriesScanUtil implements Accountable {
       return;
     }
 
+    // Same as filterFirstTimeSeriesMetadata(): for an aligned series that only queries one
+    // measurement, getStatistics() returns the statistics of that measurement rather than the
+    // time column. Skip chunks that have no value of the queried measurement in the query time
+    // range, otherwise hasNextChunk() keeps returning true while hasNextPage() cannot unpack
+    // firstChunkMetadata.
+    if (statsOutOfSatisfiedTimeRange(firstChunkMetadata.getStatistics())) {
+      skipCurrentChunk();
+      return;
+    }
+
     if (currentChunkOverlapped() || firstChunkMetadata.isModified()) {
       return;
     }
@@ -1304,6 +1314,17 @@ public class SeriesScanUtil implements Accountable {
       return;
     }
 
+    // For an aligned series that only queries one measurement, getStatistics() returns the
+    // statistics of that measurement rather than the time column, while globalTimeFilter.canSkip()
+    // is evaluated by getTimeStatistics() (the time column). As a result, the metadata may be
+    // loaded because the time column overlaps the query time range, while the queried measurement
+    // has no value in that range at all. Skip such metadata, otherwise initFirstChunkMetadata()
+    // can never unpack it and hasNextChunk() will loop forever.
+    if (statsOutOfSatisfiedTimeRange(firstTimeSeriesMetadata.getStatistics())) {
+      skipCurrentFile();
+      return;
+    }
+
     if (currentFileOverlapped() || firstTimeSeriesMetadata.isModified()) {
       return;
     }
@@ -1391,6 +1412,12 @@ public class SeriesScanUtil implements Accountable {
 
   protected boolean timeAllSelected(IMetadata metadata) {
     return true;
+  }
+
+  private boolean statsOutOfSatisfiedTimeRange(Statistics<?> statistics) {
+    return satisfiedTimeRange != null
+        && (statistics.getStartTime() > satisfiedTimeRange.getMax()
+            || statistics.getEndTime() < satisfiedTimeRange.getMin());
   }
 
   private boolean filterAllSatisfy(Filter filter, IMetadata metadata) {
