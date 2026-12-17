@@ -35,8 +35,10 @@ import org.apache.iotdb.db.schemaengine.schemaregion.attribute.DeviceAttributeSt
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.mnode.IMemMNode;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.mnode.container.MemMNodeContainer;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.mnode.impl.BasicInternalMNode;
+import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.mnode.info.TableDeviceInfo;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.loader.MNodeFactoryLoader;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.traverser.collector.MeasurementCollector;
+import org.apache.iotdb.db.schemaengine.schemaregion.variantcolumn.VariantColumnStore;
 
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
@@ -138,6 +140,60 @@ public class MTreeBelowDatabaseMemoryImplTest {
     Assert.assertTrue(recovered.getNodeByPath(new PartialPath("root.sg.d.child")).isDevice());
     recovered.deleteTimeSeries(new PartialPath("root.sg.d.child.s2"));
     assertPathNotExist(recovered, new PartialPath("root.sg.d"));
+  }
+
+  @Test
+  public void testVariantColumnPointerSurvivesSnapshot() throws Exception {
+    final MTreeBelowDatabaseMemoryImpl mtree = newMTree();
+    final AtomicInteger attributePointer = new AtomicInteger();
+    mtree.createOrUpdateTableDevice(
+        "t",
+        new String[] {"d1"},
+        attributePointer::getAndIncrement,
+        () -> VariantColumnStore.NULL_POINTER,
+        ignored -> {});
+    mtree.createOrUpdateTableDevice(
+        "t",
+        new String[] {"d2"},
+        attributePointer::getAndIncrement,
+        () -> VariantColumnStore.NULL_POINTER,
+        ignored -> {});
+    final TableDeviceInfo<IMemMNode> variantDeviceInfo =
+        (TableDeviceInfo<IMemMNode>)
+            mtree.getNodeByPath(new PartialPath("root.sg.t.d1")).getAsDeviceMNode().getDeviceInfo();
+    variantDeviceInfo.setVariantColumnPointer(2);
+
+    final File snapshotDir = temporaryFolder.newFolder();
+    Assert.assertTrue(mtree.createSnapshot(snapshotDir));
+    final MemSchemaRegionStatistics statistics = newRegionStatistics();
+    final MTreeBelowDatabaseMemoryImpl recovered =
+        MTreeBelowDatabaseMemoryImpl.loadFromSnapshot(
+            snapshotDir,
+            "root.sg",
+            statistics,
+            new SchemaRegionMemMetric(statistics, "root.sg"),
+            node -> {},
+            node -> {},
+            (node, table) -> {},
+            node -> Collections.emptyMap(),
+            node -> Collections.emptyMap());
+
+    final TableDeviceInfo<IMemMNode> recoveredVariantInfo =
+        (TableDeviceInfo<IMemMNode>)
+            recovered
+                .getNodeByPath(new PartialPath("root.sg.t.d1"))
+                .getAsDeviceMNode()
+                .getDeviceInfo();
+    Assert.assertEquals(0, recoveredVariantInfo.getAttributePointer());
+    Assert.assertEquals(2, recoveredVariantInfo.getVariantColumnPointer());
+    final TableDeviceInfo<IMemMNode> recoveredPlainInfo =
+        (TableDeviceInfo<IMemMNode>)
+            recovered
+                .getNodeByPath(new PartialPath("root.sg.t.d2"))
+                .getAsDeviceMNode()
+                .getDeviceInfo();
+    Assert.assertEquals(1, recoveredPlainInfo.getAttributePointer());
+    Assert.assertEquals(-1, recoveredPlainInfo.getVariantColumnPointer());
   }
 
   @Test
@@ -284,6 +340,7 @@ public class MTreeBelowDatabaseMemoryImplTest {
         "t",
         new String[] {"hebei", "p_1", "d_0"},
         attributePointer::getAndIncrement,
+        () -> VariantColumnStore.NULL_POINTER,
         ignored -> {});
 
     IMemMNode database = mtree.getNodeByPath(new PartialPath("root.sg"));
@@ -315,12 +372,14 @@ public class MTreeBelowDatabaseMemoryImplTest {
             "t",
             new String[] {"d"},
             pointerAcquisitions::incrementAndGet,
+            () -> VariantColumnStore.NULL_POINTER,
             ignored -> attributeUpdates.incrementAndGet()));
     Assert.assertFalse(
         mtree.createOrUpdateTableDevice(
             "t",
             new String[] {"d"},
             pointerAcquisitions::incrementAndGet,
+            () -> VariantColumnStore.NULL_POINTER,
             ignored -> attributeUpdates.incrementAndGet()));
     Assert.assertEquals(1, pointerAcquisitions.get());
     Assert.assertEquals(1, attributeUpdates.get());
@@ -330,9 +389,16 @@ public class MTreeBelowDatabaseMemoryImplTest {
   public void testDeleteTableDeviceWithLiteralAsterisks() throws Exception {
     final MemSchemaRegionStatistics statistics = newRegionStatistics();
     final MTreeBelowDatabaseMemoryImpl mtree = newMTree(statistics);
-    mtree.createOrUpdateTableDevice("**", new String[0], () -> 1, ignored -> {});
-    mtree.createOrUpdateTableDevice("**", new String[] {"rack"}, () -> 2, ignored -> {});
-    mtree.createOrUpdateTableDevice("other", new String[] {"rack"}, () -> 3, ignored -> {});
+    mtree.createOrUpdateTableDevice(
+        "**", new String[0], () -> 1, () -> VariantColumnStore.NULL_POINTER, ignored -> {});
+    mtree.createOrUpdateTableDevice(
+        "**", new String[] {"rack"}, () -> 2, () -> VariantColumnStore.NULL_POINTER, ignored -> {});
+    mtree.createOrUpdateTableDevice(
+        "other",
+        new String[] {"rack"},
+        () -> 3,
+        () -> VariantColumnStore.NULL_POINTER,
+        ignored -> {});
     final IMemMNode table = mtree.getNodeByPath(new PartialPath(new String[] {"root", "sg", "**"}));
     final long remainingMemory =
         statistics.getRegionMemoryUsage()
@@ -361,11 +427,24 @@ public class MTreeBelowDatabaseMemoryImplTest {
     final int tablePointer = attributes.createAttribute(names, values, "rack*");
     final int devicePointer = attributes.createAttribute(names, values, "rack*");
     final int siblingPointer = attributes.createAttribute(names, values, "rack1");
-    mtree.createOrUpdateTableDevice("rack*", new String[0], () -> tablePointer, ignored -> {});
     mtree.createOrUpdateTableDevice(
-        "rack*", new String[] {"sensor"}, () -> devicePointer, ignored -> {});
+        "rack*",
+        new String[0],
+        () -> tablePointer,
+        () -> VariantColumnStore.NULL_POINTER,
+        ignored -> {});
     mtree.createOrUpdateTableDevice(
-        "rack1", new String[] {"sensor"}, () -> siblingPointer, ignored -> {});
+        "rack*",
+        new String[] {"sensor"},
+        () -> devicePointer,
+        () -> VariantColumnStore.NULL_POINTER,
+        ignored -> {});
+    mtree.createOrUpdateTableDevice(
+        "rack1",
+        new String[] {"sensor"},
+        () -> siblingPointer,
+        () -> VariantColumnStore.NULL_POINTER,
+        ignored -> {});
 
     Assert.assertTrue(
         mtree.dropTableAttribute(

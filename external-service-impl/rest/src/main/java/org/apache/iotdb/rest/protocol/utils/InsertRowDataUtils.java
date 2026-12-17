@@ -79,7 +79,7 @@ public class InsertRowDataUtils {
             case TEXT, BLOB, STRING ->
                 (value, index, mismatchedInfo) ->
                     new Binary(value.toString().getBytes(StandardCharsets.UTF_8));
-            case OBJECT, ROW, UNKNOWN, VECTOR ->
+            case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                 (value, index, mismatchedInfo) -> {
                   throw new IoTDBConnectionException(
                       MSG_UNSUPPORTED_DATA_TYPE + type.getTypeEnum());

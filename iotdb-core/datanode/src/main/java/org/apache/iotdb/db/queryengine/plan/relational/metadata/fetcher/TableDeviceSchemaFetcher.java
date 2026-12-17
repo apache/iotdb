@@ -70,6 +70,7 @@ import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.common.conf.TSFileConfig;
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.utils.Binary;
@@ -123,8 +124,9 @@ public class TableDeviceSchemaFetcher {
     return attributeGuard;
   }
 
-  Map<IDeviceID, Map<String, Binary>> fetchMissingDeviceSchemaForDataInsertion(
-      final FetchDevice statement, final MPPQueryContext context) {
+  Map<IDeviceID, Pair<Map<String, Binary>, Map<String, TSDataType>>>
+      fetchMissingDeviceSchemaForDataInsertion(
+          final FetchDevice statement, final MPPQueryContext context) {
     DeviceSchemaRequestCache.FetchMissingDeviceSchema schema =
         requestCache.getOrCreatePendingRequest(statement);
 
@@ -171,7 +173,8 @@ public class TableDeviceSchemaFetcher {
             queryExecution.getDatasetHeader().getColumnHeaders();
         final int tagLength =
             DataNodeTableCache.getInstance().getTable(database, table).getTagNum();
-        final Map<IDeviceID, Map<String, Binary>> fetchedDeviceSchema = new HashMap<>();
+        final Map<IDeviceID, Pair<Map<String, Binary>, Map<String, TSDataType>>>
+            fetchedDeviceSchema = new HashMap<>();
 
         while (queryExecution.hasNextResult()) {
           final Optional<TsBlock> tsBlock;
@@ -197,15 +200,26 @@ public class TableDeviceSchemaFetcher {
           for (int i = 0; i < tsBlock.get().getPositionCount(); i++) {
             final String[] nodes = new String[tagLength + 1];
             final Map<String, Binary> attributeMap = new HashMap<>();
+            final Map<String, TSDataType> variantColumnTypes = new HashMap<>();
             constructNodesArrayAndAttributeMap(
-                attributeMap, nodes, table, columnHeaderList, columns, tableInstance, i);
+                attributeMap,
+                nodes,
+                table,
+                columnHeaderList,
+                columns,
+                tableInstance,
+                i,
+                variantColumnTypes);
 
-            fetchedDeviceSchema.put(IDeviceID.Factory.DEFAULT_FACTORY.create(nodes), attributeMap);
+            final IDeviceID deviceID = IDeviceID.Factory.DEFAULT_FACTORY.create(nodes);
+            updateVariantColumnCache(database, deviceID, tableInstance, variantColumnTypes);
+            fetchedDeviceSchema.put(deviceID, new Pair<>(attributeMap, variantColumnTypes));
           }
         }
 
         schema.setResult(fetchedDeviceSchema);
-        fetchedDeviceSchema.forEach((key, value) -> cache.putAttributes(database, key, value));
+        fetchedDeviceSchema.forEach(
+            (key, value) -> cache.putAttributes(database, key, value.getLeft()));
 
         return fetchedDeviceSchema;
       } else {
@@ -429,7 +443,7 @@ public class TableDeviceSchemaFetcher {
       if (!tryGetTableDeviceInCache(
           entries,
           database,
-          table.hasAttributeColumns(),
+          table,
           id,
           context.getTupleResidualFilter(),
           attributes,
@@ -602,7 +616,7 @@ public class TableDeviceSchemaFetcher {
         ? tryGetTableDeviceInCache(
             Objects.nonNull(deviceEntryMap) ? deviceEntryMap.get(database) : null,
             database,
-            tableInstance.hasAttributeColumns(),
+            tableInstance,
             convertTagValuesToDeviceID(tableInstance.getTableName(), tagValues),
             check,
             attributeColumns,
@@ -616,7 +630,7 @@ public class TableDeviceSchemaFetcher {
   private boolean tryGetTableDeviceInCache(
       final List<DeviceEntry> deviceEntryList,
       final String database,
-      final boolean tableHasAttributeColumns,
+      final TsTable tableInstance,
       final IDeviceID deviceID,
       final Predicate<AlignedDeviceEntry> check,
       final List<String> attributeColumns,
@@ -625,13 +639,30 @@ public class TableDeviceSchemaFetcher {
       final DeviceEntryFetchContext fetchContext) {
     final MPPQueryContext queryContext = fetchContext.getQueryContext();
     final AbstractDeviceEntryMaterializer materializer = fetchContext.getMaterializer();
+    final TsTable.AttributeAndVariantInfo attributeAndVariantInfo =
+        tableInstance.getAttributeAndVariantColumnInfo();
+    final int varColumnSize = attributeAndVariantInfo.variantColumnIndexMap.size();
+    final List<Integer> variantColumnIndices = new ArrayList<>(varColumnSize);
+    for (int i = 0; i < varColumnSize; i++) {
+      variantColumnIndices.add(i);
+    }
+    final Pair<Map<String, Binary>, List<TSDataType>> attributeAndVariantType =
+        cache.getAttributeAndVariantType(
+            database, deviceID, attributeAndVariantInfo.hasAttributeColumn, variantColumnIndices);
     final Map<String, Binary> attributeMap =
-        cache.getDeviceAttribute(database, deviceID, tableHasAttributeColumns);
+        Objects.isNull(attributeAndVariantType) ? null : attributeAndVariantType.getLeft();
+    final List<TSDataType> variantTypes =
+        Objects.isNull(attributeAndVariantType) ? null : attributeAndVariantType.getRight();
+    final boolean variantCacheMiss =
+        varColumnSize > 0 && (Objects.isNull(variantTypes) || variantTypes.contains(null));
 
-    // 1. AttributeMap == null means cache miss
+    // 1. AttributeMap == null or variant cache miss means cache miss
     // 2. DeviceEntryList == null means that this is update statement, shall not get from cache and
     // shall reach the SchemaRegion to update
-    if (Objects.isNull(attributeMap) || Objects.isNull(deviceEntryList) || Objects.isNull(check)) {
+    if (Objects.isNull(attributeMap)
+        || variantCacheMiss
+        || Objects.isNull(deviceEntryList)
+        || Objects.isNull(check)) {
       if (Objects.nonNull(fetchPaths)) {
         fetchPaths.add(deviceID);
       }
@@ -834,6 +865,7 @@ public class TableDeviceSchemaFetcher {
     for (int i = 0; i < tsBlock.getPositionCount(); i++) {
       final String[] nodes = new String[tableInstance.getTagNum() + 1];
       final Map<String, Binary> attributeMap = new HashMap<>();
+      final Map<String, TSDataType> variantColumnTypes = new HashMap<>();
       constructNodesArrayAndAttributeMap(
           attributeMap,
           nodes,
@@ -841,11 +873,13 @@ public class TableDeviceSchemaFetcher {
           columnHeaderList,
           columns,
           tableInstance,
-          i);
+          i,
+          variantColumnTypes);
       final IDeviceID deviceID = IDeviceID.Factory.DEFAULT_FACTORY.create(nodes);
       // FetchDevice reads complete attributes. Cache them even if this query rejects the entry.
       if (cacheResult) {
         cache.putAttributes(database, deviceID, attributeMap);
+        updateVariantColumnCache(database, deviceID, tableInstance, variantColumnTypes);
       }
       final AlignedDeviceEntry deviceEntry =
           new AlignedDeviceEntry(
@@ -889,7 +923,7 @@ public class TableDeviceSchemaFetcher {
     for (int i = 0; i < tsBlock.getPositionCount(); i++) {
       final String[] nodes = new String[tableInstance.getTagNum()];
       constructNodesArrayAndAttributeMap(
-          Collections.emptyMap(), nodes, null, columnHeaderList, columns, tableInstance, i);
+          Collections.emptyMap(), nodes, null, columnHeaderList, columns, tableInstance, i, null);
       final IDeviceID deviceID =
           DataNodeTreeViewSchemaUtils.convertToIDeviceID(tableInstance, nodes);
       final boolean isAligned = columns[columns.length - 2].getBoolean(i);
@@ -920,7 +954,8 @@ public class TableDeviceSchemaFetcher {
       final List<ColumnHeader> columnHeaderList,
       final Column[] columns,
       final TsTable tableInstance,
-      final int rowIndex) {
+      final int rowIndex,
+      final Map<String, TSDataType> variantColumnTypes) {
     int currentIndex;
     if (Objects.nonNull(tableName)) {
       nodes[0] = tableName;
@@ -944,9 +979,37 @@ public class TableDeviceSchemaFetcher {
               columns[j].getBinary(rowIndex).getStringValue(TSFileConfig.STRING_CHARSET);
         }
         currentIndex++;
-      } else if (!columns[j].isNull(rowIndex)) {
-        attributeMap.put(columnSchema.getColumnName(), columns[j].getBinary(rowIndex));
+      } else if (columnSchema.getColumnCategory().equals(TsTableColumnCategory.ATTRIBUTE)) {
+        if (!columns[j].isNull(rowIndex)) {
+          attributeMap.put(columnSchema.getColumnName(), columns[j].getBinary(rowIndex));
+        }
+      } else if (Objects.nonNull(variantColumnTypes)
+          && TSDataType.VARIANT.equals(columnSchema.getDataType())
+          && !columns[j].isNull(rowIndex)) {
+        // unknown means that variantColumnStore do not init the specific type for the variant
+        // column
+        variantColumnTypes.put(
+            columnSchema.getColumnName(),
+            TSDataType.getTsDataType((byte) columns[j].getInt(rowIndex)));
       }
     }
+  }
+
+  // Variant info is fetched in full, so the cache is overwritten with the complete type array
+  private void updateVariantColumnCache(
+      final String database,
+      final IDeviceID deviceID,
+      final TsTable tableInstance,
+      final Map<String, TSDataType> variantColumnTypes) {
+    final Map<String, Integer> variantColumnIndexMap =
+        tableInstance.getAttributeAndVariantColumnInfo().variantColumnIndexMap;
+    if (variantColumnIndexMap.isEmpty() || variantColumnTypes.isEmpty()) {
+      return;
+    }
+    final List<TSDataType> types =
+        new ArrayList<>(Collections.nCopies(variantColumnIndexMap.size(), TSDataType.UNKNOWN));
+    variantColumnTypes.forEach(
+        (columnName, boundType) -> types.set(variantColumnIndexMap.get(columnName), boundType));
+    cache.updateVarColumnType(database, deviceID, types);
   }
 }

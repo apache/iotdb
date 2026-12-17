@@ -680,6 +680,10 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
       final TsTableColumnCategory category = columnDefinition.getColumnCategory();
       final String columnName = columnDefinition.getName().getValue();
       final TSDataType dataType = getDataType(columnDefinition.getType());
+      if (node instanceof CreateView && dataType == TSDataType.VARIANT) {
+        throw new SemanticException(
+            DataNodeQueryMessages.VARIANT_COLUMN_NOT_ALLOWED_IN_VIEW_BE5AA71C);
+      }
       hasObject |= dataType == TSDataType.OBJECT;
       final String comment = columnDefinition.getComment();
 
@@ -804,6 +808,11 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
     if (definition.getColumnCategory() == TsTableColumnCategory.TIME) {
       throw new SemanticException(DataNodeQueryMessages.ADDING_TIME_COLUMN_IS_NOT_SUPPORTED);
     }
+    final TSDataType dataType = getDataType(definition.getType());
+    if (node.isView() && dataType == TSDataType.VARIANT) {
+      throw new SemanticException(
+          DataNodeQueryMessages.VARIANT_COLUMN_NOT_ALLOWED_IN_VIEW_BE5AA71C);
+    }
     return new AlterTableAddColumnTask(
         database,
         tableName,
@@ -811,7 +820,7 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
             TableHeaderSchemaValidator.generateColumnSchema(
                 definition.getColumnCategory(),
                 definition.getName().getValue(),
-                getDataType(definition.getType()),
+                dataType,
                 definition.getComment(),
                 definition instanceof ViewFieldDefinition
                         && Objects.nonNull(((ViewFieldDefinition) definition).getFrom())

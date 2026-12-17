@@ -451,7 +451,10 @@ public class TableLogicalPlanner {
             statement.getTable(),
             statement.getDeviceIdList(),
             statement.getAttributeNameList(),
-            statement.getAttributeValueList());
+            statement.getAttributeValueList(),
+            statement.getVariantColumnNum(),
+            statement.getVariantColumnNames(),
+            statement.getVariantColumnTypeList());
 
     analysis.setStatement(statement);
     final SchemaPartition partition =
@@ -466,7 +469,18 @@ public class TableLogicalPlanner {
 
   private PlanNode planFetchDevice(final FetchDevice statement, final Analysis analysis) {
     final List<ColumnHeader> columnHeaderList =
-        getDeviceColumnHeaderList(statement.getDatabase(), statement.getTableName(), null);
+        new ArrayList<>(
+            getDeviceColumnHeaderList(statement.getDatabase(), statement.getTableName(), null));
+    final TsTable table =
+        DataNodeTableCache.getInstance()
+            .getTable(statement.getDatabase(), statement.getTableName());
+    if (Objects.nonNull(table)) {
+      // Variant columns are carried as their bound type codes, UNKNOWN if unbound
+      for (final String variantColumnName :
+          table.getAttributeAndVariantColumnInfo().variantColumnIndexMap.keySet()) {
+        columnHeaderList.add(new ColumnHeader(variantColumnName, TSDataType.INT32));
+      }
+    }
 
     analysis.setRespDatasetHeader(new DatasetHeader(columnHeaderList, true));
 

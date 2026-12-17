@@ -2694,6 +2694,9 @@ public final class DataNodeQueryMessages {
       "created";
   public static final String INCOMPATIBLE_DATA_TYPE_OF_COLUMN_S_S_S =
       "Incompatible data type of column %s: %s/%s";
+  public static final String
+      INCOMPATIBLE_DATA_TYPE_OF_VARIANT_COLUMN_FOR_DEVICE_S_S_S_S_F4DE93F0 =
+          "Incompatible data type of variant column %s for device %s: %s/%s";
   public static final String INLIST_LITERAL_FOR_TIMESTAMP_CAN_ONLY_BE_LONGLITERAL_DOUBLELITERAL_AND_GENERICLITERAL =
       "InList Literal for TIMESTAMP can only be LongLiteral, DoubleLiteral and GenericLiteral, current is ";
   public static final String THE_TIME_FIELD_COLUMNS_ARE_CURRENTLY_NOT_ALLOWED_IN_DEVICES_RELATED_OPERATIONS =
@@ -5142,6 +5145,12 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_EXECUTE_IMMEDIATE_ONLY_SUPPORTS_QUERY_STATEMENTS_8AB6F313 =
       "EXECUTE IMMEDIATE only supports query statements";
+
+  public static final String VARIANT_COLUMN_NOT_ALLOWED_IN_VIEW_BE5AA71C =
+      "Variant columns are not supported in a view.";
+
+  public static final String EXCEPTION_COLUMN_ARG_IS_NOT_A_VARIANT_COLUMN_OF_TABLE_ARG_929B64B3 =
+      "Column %s is not a VARIANT column of table %s";
 
   public static final String EXCEPTION_QUERY_DISPATCH_EXTENSION_IS_ALREADY_REGISTERED_B35169AD =
       "Query dispatch extension is already registered.";

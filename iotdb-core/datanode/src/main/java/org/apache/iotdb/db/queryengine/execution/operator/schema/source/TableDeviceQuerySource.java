@@ -43,6 +43,7 @@ import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
 import org.apache.tsfile.read.common.block.column.BinaryColumnBuilder;
 import org.apache.tsfile.read.common.block.column.RunLengthEncodedColumn;
@@ -273,6 +274,12 @@ public class TableDeviceQuerySource implements ISchemaSource<IDeviceSchemaInfo> 
         } else {
           builder.getColumnBuilder(resultIndex).writeBinary(attributeValue);
         }
+      } else if (TSDataType.VARIANT.equals(columnSchema.getDataType())) {
+        final TSDataType boundType =
+            schemaInfo.getVariantColumnTypes().get(columnSchema.getColumnName());
+        builder
+            .getColumnBuilder(resultIndex)
+            .writeInt((Objects.isNull(boundType) ? TSDataType.UNKNOWN : boundType).getType());
       }
       resultIndex++;
     }
@@ -336,29 +343,33 @@ public class TableDeviceQuerySource implements ISchemaSource<IDeviceSchemaInfo> 
     final ISchemaRegionStatistics statistics = schemaRegion.getSchemaRegionStatistics();
     final String tableName = table.getTableName();
     final long devicesNumber = statistics.getTableDevicesNumber(tableName);
-    return !TreeViewSchema.isTreeViewTable(table)
-            && devicePatternList.stream()
-                .allMatch(
-                    path ->
-                        ((ExtendedPartialPath) path).isNormalPath()
-                            && Arrays.stream(path.getNodes())
-                                .noneMatch(PathPatternUtil::hasWildcard))
-        ? Math.min(
-            TSFileDescriptor.getInstance().getConfig().getMaxTsBlockSizeInBytes(),
-            devicePatternList.stream()
-                    .map(
-                        devicePattern ->
-                            Arrays.stream(
-                                    devicePattern.getNodes(), 3, devicePattern.getNodeLength())
-                                .map(RamUsageEstimator::sizeOf)
-                                .reduce(0L, Long::sum))
-                    .reduce(0L, Long::sum)
-                + (devicesNumber > 0
-                    ? devicePatternList.size()
-                        * statistics.getTableAttributeMemory(tableName)
-                        / devicesNumber
-                    : 0))
-        : TSFileDescriptor.getInstance().getConfig().getMaxTsBlockSizeInBytes();
+    final double maxBlockSize =
+        TSFileDescriptor.getInstance().getConfig().getMaxTsBlockSizeInBytes();
+    if (TreeViewSchema.isTreeViewTable(table)
+        || !devicePatternList.stream()
+            .allMatch(
+                path ->
+                    ((ExtendedPartialPath) path).isNormalPath()
+                        && Arrays.stream(path.getNodes())
+                            .noneMatch(PathPatternUtil::hasWildcard))) {
+      return (long) maxBlockSize;
+    }
+    final double devicePatternMemory =
+        devicePatternList.stream()
+            .mapToDouble(
+                devicePattern ->
+                    Arrays.stream(devicePattern.getNodes(), 3, devicePattern.getNodeLength())
+                        .mapToDouble(segment -> RamUsageEstimator.sizeOf(segment))
+                        .sum())
+            .sum();
+    final double schemaMemory =
+        devicesNumber > 0
+            ? (double) devicePatternList.size()
+                * ((double) statistics.getTableAttributeMemory(tableName)
+                    + statistics.getTableVariantMemory(tableName))
+                / devicesNumber
+            : 0;
+    return (long) Math.min(maxBlockSize, devicePatternMemory + schemaMemory);
   }
 
   private static class RleBinaryColumnBuilder extends BinaryColumnBuilder {

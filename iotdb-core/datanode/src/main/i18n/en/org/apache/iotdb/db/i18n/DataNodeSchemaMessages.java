@@ -821,4 +821,13 @@ public final class DataNodeSchemaMessages {
   public static final String EXCEPTION_USING_TEMPLATE_07534BF6 = "using template.]";
 
   public static final String EXCEPTION_NOT_USING_TEMPLATE_9E135BEE = "not using template.]";
+
+  public static final String VARIANT_COLUMN_INIT_INVALID_ARG_C302E653 =
+      "Invalid arguments when initializing variant columns of table %s: columnNames is empty or variantColumnNum %d is negative.";
+
+  public static final String VARIANT_COLUMN_HEADER_NOT_FOUND_0BDD7A49 =
+      "Variant column header of table %s is not found.";
+
+  public static final String VARIANT_COLUMN_POINTER_RELEASED_B3A88786 =
+      "Variant column pointer %d has already been released.";
 }

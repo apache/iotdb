@@ -84,7 +84,7 @@ public abstract class AbstractCli {
                       ? null
                       : RpcUtils.formatDatetime(timeFormat, timestampPrecision, value, zoneId);
                 };
-            case ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR, VARIANT ->
                 throw new UnSupportedDataTypeException(
                     String.format(
                         CliMessages.EXCEPTION_UNSUPPORTED_DATA_TYPE_ARG_B411C29E,

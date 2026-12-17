@@ -39,6 +39,8 @@ public interface ISchemaRegionStatistics {
 
   long getTableAttributeMemory(final String table);
 
+  long getTableVariantMemory(final String table);
+
   int getTemplateActivatedNumber();
 
   long getTemplateSeriesNumber();

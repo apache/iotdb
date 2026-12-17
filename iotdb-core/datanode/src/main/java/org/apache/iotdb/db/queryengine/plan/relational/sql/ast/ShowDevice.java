@@ -98,6 +98,13 @@ public class ShowDevice extends AbstractQueryDeviceWithCache {
     if (needAligned()) {
       columnHeaderList.add(new ColumnHeader(ShowDevice.ALIGNED_HEADER, TSDataType.BOOLEAN));
       columnHeaderList.add(new ColumnHeader(ShowDevice.DATABASE_HEADER, TSDataType.STRING));
+    } else {
+      // Variant columns carry the bound type code of the device, UNKNOWN if unbound
+      final TsTable table = DataNodeTableCache.getInstance().getTable(database, tableName);
+      for (final String variantColumnName :
+          table.getAttributeAndVariantColumnInfo().variantColumnIndexMap.keySet()) {
+        columnHeaderList.add(new ColumnHeader(variantColumnName, TSDataType.INT32));
+      }
     }
   }
 

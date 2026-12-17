@@ -24,8 +24,10 @@ import org.apache.iotdb.commons.external.caffeine.cache.Caffeine;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.FetchDevice;
 
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.Pair;
 
 import java.util.Map;
 
@@ -53,15 +55,16 @@ public class DeviceSchemaRequestCache {
   }
 
   public static class FetchMissingDeviceSchema {
-    private volatile Map<IDeviceID, Map<String, Binary>> result;
+    private volatile Map<IDeviceID, Pair<Map<String, Binary>, Map<String, TSDataType>>> result;
     private volatile boolean done = false;
     private volatile long queryId = -1;
 
-    public Map<IDeviceID, Map<String, Binary>> getResult() {
+    public Map<IDeviceID, Pair<Map<String, Binary>, Map<String, TSDataType>>> getResult() {
       return result;
     }
 
-    public void setResult(final Map<IDeviceID, Map<String, Binary>> result) {
+    public void setResult(
+        final Map<IDeviceID, Pair<Map<String, Binary>, Map<String, TSDataType>>> result) {
       this.result = result;
     }
 

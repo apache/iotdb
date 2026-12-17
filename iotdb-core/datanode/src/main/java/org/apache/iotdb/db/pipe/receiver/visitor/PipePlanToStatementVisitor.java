@@ -296,7 +296,10 @@ public class PipePlanToStatementVisitor implements PlanVisitor<Object, Void> {
         node.getTableName(),
         node.getDeviceIdList(),
         node.getAttributeNameList(),
-        node.getAttributeValueList());
+        node.getAttributeValueList(),
+        node.getVariantColumnNum(),
+        node.getVariantColumnNames(),
+        node.getVariantColumnTypeList());
   }
 
   // Currently we do not parse the partitionKey for simplicity

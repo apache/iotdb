@@ -101,16 +101,21 @@ public class SchemaRegionSnapshotParser {
       final File attributeSnapshot =
           SystemFileFactory.INSTANCE.getFile(
               latestSnapshotPath + File.separator + SchemaConstant.DEVICE_ATTRIBUTE_SNAPSHOT);
+      final File variantSnapshot =
+          SystemFileFactory.INSTANCE.getFile(
+              latestSnapshotPath + File.separator + SchemaConstant.VARIANT_COLUMN_SNAPSHOT);
       if (mTreeSnapshot.exists()) {
         return Arrays.asList(
             mTreeSnapshot.toPath(),
             tagSnapshot.exists() ? tagSnapshot.toPath() : null,
-            attributeSnapshot.exists() ? attributeSnapshot.toPath() : null);
+            attributeSnapshot.exists() ? attributeSnapshot.toPath() : null,
+            variantSnapshot.exists() ? variantSnapshot.toPath() : null);
       }
     }
     return null;
   }
 
+  // TODO: accept the variant column snapshot path and hand it to SRStatementGenerator
   public static SRStatementGenerator translate2Statements(
       final Path mtreePath,
       final Path tagFilePath,

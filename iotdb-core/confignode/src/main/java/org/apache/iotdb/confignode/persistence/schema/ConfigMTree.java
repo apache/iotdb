@@ -40,6 +40,7 @@ import org.apache.iotdb.commons.schema.table.TreeViewSchema;
 import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.commons.schema.table.column.FieldColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
+import org.apache.iotdb.commons.schema.table.column.TsTableColumnKind;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnSchema;
 import org.apache.iotdb.commons.utils.MetadataUtils;
 import org.apache.iotdb.commons.utils.PathUtils;
@@ -1007,9 +1008,8 @@ public class ConfigMTree {
         });
   }
 
-  // Return true if removed column is an attribute column
-  // false if measurement column
-  public boolean preDeleteColumn(
+  // Return the kind of the column to be removed
+  public TsTableColumnKind preDeleteColumn(
       final PartialPath database,
       final String tableName,
       final String columnName,
@@ -1035,7 +1035,7 @@ public class ConfigMTree {
     // Dropping the column makes a pending data type change moot.
     node.removePreAlteredColumn(columnName);
     node.addPreDeletedColumn(columnName);
-    return columnSchema.getColumnCategory() == TsTableColumnCategory.ATTRIBUTE;
+    return TsTableColumnKind.fromColumnSchema(columnSchema);
   }
 
   public void commitDeleteColumn(

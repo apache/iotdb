@@ -24,16 +24,19 @@ import org.apache.iotdb.commons.schema.table.TreeViewSchema;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
 import org.apache.iotdb.db.schemaengine.schemaregion.read.resp.info.IDeviceSchemaInfo;
 
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.Accountable;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.RamUsageEstimator;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 public class ShowDevicesResult extends ShowSchemaResult implements IDeviceSchemaInfo, Accountable {
   private static final long INSTANCE_SIZE =
@@ -43,6 +46,10 @@ public class ShowDevicesResult extends ShowSchemaResult implements IDeviceSchema
   private final int templateId;
 
   private Function<String, Binary> attributeProvider;
+
+  private Supplier<Map<String, TSDataType>> variantColumnTypesProvider;
+
+  private Map<String, TSDataType> variantColumnTypes;
 
   private String[] rawNodes = null;
 
@@ -75,6 +82,22 @@ public class ShowDevicesResult extends ShowSchemaResult implements IDeviceSchema
   @Override
   public Binary getAttributeValue(final String attributeKey) {
     return attributeProvider.apply(attributeKey);
+  }
+
+  public void setVariantColumnTypesProvider(
+      final Supplier<Map<String, TSDataType>> variantColumnTypesProvider) {
+    this.variantColumnTypesProvider = variantColumnTypesProvider;
+  }
+
+  @Override
+  public Map<String, TSDataType> getVariantColumnTypes() {
+    if (Objects.isNull(variantColumnTypes)) {
+      variantColumnTypes =
+          Objects.isNull(variantColumnTypesProvider)
+              ? Collections.emptyMap()
+              : variantColumnTypesProvider.get();
+    }
+    return variantColumnTypes;
   }
 
   public String[] getRawNodes() {

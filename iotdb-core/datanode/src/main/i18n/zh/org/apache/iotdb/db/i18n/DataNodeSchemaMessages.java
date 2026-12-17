@@ -807,4 +807,13 @@ public final class DataNodeSchemaMessages {
   public static final String EXCEPTION_USING_TEMPLATE_07534BF6 = "使用模板。]";
 
   public static final String EXCEPTION_NOT_USING_TEMPLATE_9E135BEE = "未使用模板。]";
+
+  public static final String VARIANT_COLUMN_INIT_INVALID_ARG_C302E653 =
+      "初始化表 %s 的 variant 列失败：columnNames 为空或 variantColumnNum %d 为负数。";
+
+  public static final String VARIANT_COLUMN_HEADER_NOT_FOUND_0BDD7A49 =
+      "未找到表 %s 的 variant 列头信息。";
+
+  public static final String VARIANT_COLUMN_POINTER_RELEASED_B3A88786 =
+      "variant 列指针 %d 已经被释放。";
 }

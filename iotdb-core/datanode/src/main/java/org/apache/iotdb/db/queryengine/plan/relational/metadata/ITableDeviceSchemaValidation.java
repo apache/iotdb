@@ -19,6 +19,11 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.metadata;
 
+import org.apache.iotdb.commons.exception.SemanticException;
+
+import org.apache.tsfile.enums.TSDataType;
+
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -63,4 +68,40 @@ public interface ITableDeviceSchemaValidation {
    *     device ids and attribute column names.
    */
   List<Object[]> getAttributeValueList();
+
+  /**
+   * @return names of the variant columns carried by this statement, in request order, empty if the
+   *     statement carries no variant column.
+   */
+  default List<String> getVariantColumnNameList() {
+    return Collections.emptyList();
+  }
+
+  /**
+   * @return for each device, the concrete types written to the VARIANT columns, aligned with {@link
+   *     #getVariantColumnNameList()}; a null array or a null element means the column is not
+   *     written for that device. The alignment with the device list and {@link
+   *     #getVariantColumnNameList()} is guaranteed by the implementation. Empty if the statement
+   *     carries no variant column.
+   */
+  default List<TSDataType[]> getVariantColumnTypeList() {
+    return Collections.emptyList();
+  }
+
+  /**
+   * Replaces the concrete type written to the variant column of the device with the type bound by
+   * the SchemaRegion.
+   *
+   * @param deviceIndex index of the device in {@link #getDeviceIdList()}
+   * @param variantColumnIndex index of the variant column in {@link #getVariantColumnNameList()}
+   * @param boundType the type bound by the SchemaRegion
+   */
+  default void setVariantColumnType(int deviceIndex, int variantColumnIndex, TSDataType boundType) {
+    // do nothing
+  }
+
+  default void markVariantColumnTypeMismatch(
+      int deviceIndex, int variantColumnIndex, SemanticException cause) {
+    throw cause;
+  }
 }

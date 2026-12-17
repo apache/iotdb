@@ -34,6 +34,7 @@ import org.apache.iotdb.commons.schema.table.TableType;
 import org.apache.iotdb.commons.schema.table.TreeViewSchema;
 import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.commons.schema.table.TsTableInternalRPCUtil;
+import org.apache.iotdb.commons.schema.table.column.TsTableColumnKind;
 import org.apache.iotdb.commons.schema.template.Template;
 import org.apache.iotdb.commons.snapshot.SnapshotProcessor;
 import org.apache.iotdb.commons.utils.PathUtils;
@@ -1636,13 +1637,14 @@ public class ClusterSchemaInfo implements SnapshotProcessor {
     databaseReadWriteLock.writeLock().lock();
     try {
       final TSStatus status = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
-      if (tableModelMTree.preDeleteColumn(
-          getQualifiedDatabasePartialPath(plan.getDatabase()),
-          plan.getTableName(),
-          plan.getColumnName(),
-          plan instanceof PreDeleteViewColumnPlan)) {
-        status.setMessage(ConfigNodeMessages.EMPTY_MESSAGE);
-      }
+      final TsTableColumnKind columnKind =
+          tableModelMTree.preDeleteColumn(
+              getQualifiedDatabasePartialPath(plan.getDatabase()),
+              plan.getTableName(),
+              plan.getColumnName(),
+              plan instanceof PreDeleteViewColumnPlan);
+      // The kind of the column to be removed is carried in the message of the success status
+      status.setMessage(String.valueOf(columnKind.getValue()));
       return status;
     } catch (final MetadataException e) {
       LOGGER.warn(e.getMessage(), e);

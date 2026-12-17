@@ -80,6 +80,7 @@ import static org.apache.iotdb.commons.schema.SchemaConstant.LOGICAL_VIEW_MNODE_
 import static org.apache.iotdb.commons.schema.SchemaConstant.MEASUREMENT_MNODE_TYPE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.STORAGE_GROUP_ENTITY_MNODE_TYPE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.TABLE_MNODE_TYPE;
+import static org.apache.iotdb.commons.schema.SchemaConstant.TABLE_VARIANT_MNODE_TYPE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.isDatabaseType;
 import static org.apache.iotdb.db.schemaengine.schemaregion.tag.TagLogFile.parseByteBuffer;
 
@@ -312,6 +313,14 @@ public class SRStatementGenerator implements Iterator<Object>, Iterable<Object> 
       case TABLE_MNODE_TYPE:
         childrenNum = ReadWriteIOUtils.readInt(inputStream);
         node = deserializer.deserializeTableDeviceMNode(inputStream);
+        if (ancestors.size() == 1) {
+          emitDevice();
+          this.tableName = node.getName();
+        }
+        break;
+      case TABLE_VARIANT_MNODE_TYPE:
+        childrenNum = ReadWriteIOUtils.readInt(inputStream);
+        node = deserializer.deserializeTableVariantDeviceMNode(inputStream);
         if (ancestors.size() == 1) {
           emitDevice();
           this.tableName = node.getName();

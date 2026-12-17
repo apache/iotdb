@@ -25,6 +25,7 @@ import org.apache.iotdb.common.rpc.thrift.TRegionReplicaSet;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.commons.exception.MetadataException;
+import org.apache.iotdb.commons.schema.table.column.TsTableColumnKind;
 import org.apache.iotdb.confignode.client.async.CnToDnAsyncRequestType;
 import org.apache.iotdb.confignode.client.async.CnToDnInternalServiceAsyncRequestManager;
 import org.apache.iotdb.confignode.client.async.handlers.DataNodeAsyncRequestContext;
@@ -66,6 +67,9 @@ public class DropTableColumnProcedure
 
   private String columnName;
   private boolean isAttributeColumn;
+  // Not serialized; rebuilt by getColumnKind when the procedure resumes at INVALIDATE_CACHE after a
+  // ConfigNode restart
+  private TsTableColumnKind columnKind;
   private final ModFileDeletionProgress modProgress =
       new ModFileDeletionProgress(
           this::getProcId,
@@ -181,7 +185,10 @@ public class DropTableColumnProcedure
             env,
             LOGGER);
     if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-      isAttributeColumn = status.isSetMessage();
+      // ClusterSchemaInfo#preDeleteColumn encodes the kind of the column to be removed in the
+      // message of the success status
+      columnKind = TsTableColumnKind.deserialize(Byte.parseByte(status.getMessage()));
+      isAttributeColumn = columnKind == TsTableColumnKind.ATTRIBUTE;
       setNextState(DropTableColumnState.INVALIDATE_CACHE);
     } else {
       setFailure(new ProcedureException(new IoTDBException(status)));
@@ -189,8 +196,12 @@ public class DropTableColumnProcedure
   }
 
   private void invalidateCache(final ConfigNodeProcedureEnv env) {
+    if (Objects.isNull(columnKind)) {
+      columnKind = getColumnKind(env);
+    }
     TInvalidateColumnCacheReq req =
         new TInvalidateColumnCacheReq(database, tableName, columnName, isAttributeColumn);
+    req.setColumnKind(columnKind.getValue());
     final boolean proceeded =
         new ClusterCachePropagator(SchemaUtils.filterFencedDataNode(env.getConfigManager()))
             .propagate(targets -> broadCastInvalidateCache(req, targets));
@@ -198,7 +209,7 @@ public class DropTableColumnProcedure
     if (!proceeded) {
       LOGGER.warn(
           ProcedureMessages.FAILED_TO_INVALIDATE_COLUMN_S_CACHE_OF_TABLE,
-          isAttributeColumn ? "attribute" : "measurement",
+          columnKind,
           columnName,
           database,
           tableName);
@@ -217,6 +228,20 @@ public class DropTableColumnProcedure
         this instanceof DropViewColumnProcedure
             ? DropTableColumnState.DROP_COLUMN
             : DropTableColumnState.EXECUTE_ON_REGIONS);
+  }
+
+  private TsTableColumnKind getColumnKind(final ConfigNodeProcedureEnv env) {
+    try {
+      return env.getConfigManager()
+          .getClusterSchemaManager()
+          .getTableIfExists(database, tableName)
+          .map(table -> table.getColumnSchema(columnName))
+          .map(TsTableColumnKind::fromColumnSchema)
+          .orElse(isAttributeColumn ? TsTableColumnKind.ATTRIBUTE : TsTableColumnKind.FIELD);
+    } catch (final MetadataException e) {
+      LOGGER.warn(e.getMessage(), e);
+      return isAttributeColumn ? TsTableColumnKind.ATTRIBUTE : TsTableColumnKind.FIELD;
+    }
   }
 
   private Map<Integer, TSStatus> broadCastInvalidateCache(

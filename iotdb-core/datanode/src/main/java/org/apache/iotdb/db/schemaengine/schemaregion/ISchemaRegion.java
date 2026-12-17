@@ -373,8 +373,8 @@ public interface ISchemaRegion {
 
   // region table device management
 
-  void createOrUpdateTableDevice(final CreateOrUpdateTableDeviceNode createOrUpdateTableDeviceNode)
-      throws MetadataException;
+  Map<List<String>, Map<String, TSDataType>> createOrUpdateTableDevice(
+      final CreateOrUpdateTableDeviceNode createOrUpdateTableDeviceNode) throws MetadataException;
 
   void updateTableDeviceAttribute(final TableDeviceAttributeUpdateNode updateNode)
       throws MetadataException;

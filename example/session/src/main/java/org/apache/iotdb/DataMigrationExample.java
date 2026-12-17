@@ -74,7 +74,7 @@ public class DataMigrationExample {
             case DOUBLE -> DataIterator::getDouble;
             case TEXT, STRING -> DataIterator::getString;
             case DATE, BLOB, OBJECT -> DataIterator::getObject;
-            case ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR, VARIANT ->
                 throw new UnSupportedDataTypeException(
                     String.format(QueryMessages.UNSUPPORTED_DATA_TYPE, type.getTypeEnum()));
           };

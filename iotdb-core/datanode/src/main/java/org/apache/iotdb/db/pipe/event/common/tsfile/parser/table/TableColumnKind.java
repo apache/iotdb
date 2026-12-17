@@ -406,7 +406,7 @@ enum TableColumnKind {
             // cannot be read as if it were binary: the receiver would get bytes that it cannot
             // insert. The column is therefore rejected instead of being decoded into a wrong
             // type
-            case VECTOR, ROW, UNKNOWN ->
+            case VECTOR, ROW, UNKNOWN, VARIANT ->
                 throw new UnsupportedOperationException(
                     String.format(
                         DataNodeQueryMessages.EXCEPTION_UNSUPPORTED_DATA_TYPE_ARG_751BF348,

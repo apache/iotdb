@@ -33,6 +33,7 @@ import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.RamUsageEstimator;
@@ -104,6 +105,12 @@ public class TableDeviceFetchSource implements ISchemaSource<IDeviceSchemaInfo> 
               .getColumnBuilder(resultIndex)
               .writeBinary(schemaInfo.getAttributeValue(columnHeader.getColumnName()));
         }
+      } else if (TSDataType.VARIANT.equals(columnSchema.getDataType())) {
+        final TSDataType boundType =
+            schemaInfo.getVariantColumnTypes().get(columnHeader.getColumnName());
+        builder
+            .getColumnBuilder(resultIndex)
+            .writeInt((Objects.isNull(boundType) ? TSDataType.UNKNOWN : boundType).getType());
       }
       resultIndex++;
     }
@@ -124,16 +131,20 @@ public class TableDeviceFetchSource implements ISchemaSource<IDeviceSchemaInfo> 
   public long getMaxMemory(final ISchemaRegion schemaRegion) {
     final ISchemaRegionStatistics statistics = schemaRegion.getSchemaRegionStatistics();
     final long devicesNumber = statistics.getTableDevicesNumber(tableName);
-    return Math.min(
-        TSFileDescriptor.getInstance().getConfig().getMaxTsBlockSizeInBytes(),
+    final double maxBlockSize =
+        TSFileDescriptor.getInstance().getConfig().getMaxTsBlockSizeInBytes();
+    final double deviceIdMemory =
         deviceIdList.stream()
-                .flatMap(Arrays::stream)
-                .map(segment -> RamUsageEstimator.sizeOf(String.valueOf(segment)))
-                .reduce(0L, Long::sum)
-            + (devicesNumber > 0
-                ? deviceIdList.size()
-                    * statistics.getTableAttributeMemory(tableName)
-                    / devicesNumber
-                : 0));
+            .flatMap(Arrays::stream)
+            .mapToDouble(segment -> RamUsageEstimator.sizeOf(String.valueOf(segment)))
+            .sum();
+    final double schemaMemory =
+        devicesNumber > 0
+            ? (double) deviceIdList.size()
+                * ((double) statistics.getTableAttributeMemory(tableName)
+                    + statistics.getTableVariantMemory(tableName))
+                / devicesNumber
+            : 0;
+    return (long) Math.min(maxBlockSize, deviceIdMemory + schemaMemory);
   }
 }

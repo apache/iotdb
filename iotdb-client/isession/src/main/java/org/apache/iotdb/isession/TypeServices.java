@@ -44,7 +44,7 @@ final class TypeServices {
                 (dataSet, columnIndex, field) -> field.setDoubleV(dataSet.getDouble(columnIndex));
             case TEXT, BLOB, STRING, OBJECT ->
                 (dataSet, columnIndex, field) -> field.setBinaryV(dataSet.getBinary(columnIndex));
-            case ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR, VARIANT ->
                 (dataSet, columnIndex, field) -> {
                   throw new UnSupportedDataTypeException(
                       String.format(

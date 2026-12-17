@@ -89,6 +89,7 @@ import org.apache.iotdb.commons.schema.filter.SchemaFilterFactory;
 import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.commons.schema.table.TsTableInternalRPCType;
 import org.apache.iotdb.commons.schema.table.TsTableInternalRPCUtil;
+import org.apache.iotdb.commons.schema.table.column.TsTableColumnKind;
 import org.apache.iotdb.commons.schema.template.Template;
 import org.apache.iotdb.commons.schema.view.ViewType;
 import org.apache.iotdb.commons.schema.view.viewExpression.ViewExpression;
@@ -2323,12 +2324,9 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
     DataNodeSchemaLockManager.getInstance()
         .takeWriteLock(SchemaLockType.VALIDATE_VS_DELETION_TABLE);
     try {
+      final TsTableColumnKind columnKind = TsTableColumnKind.deserialize(req.getColumnKind());
       TableDeviceSchemaCache.getInstance()
-          .invalidate(
-              req.getDatabase(),
-              req.getTableName(),
-              req.getColumnName(),
-              req.isIsAttributeColumn());
+          .invalidate(req.getDatabase(), req.getTableName(), req.getColumnName(), columnKind);
       return StatusUtils.OK;
     } finally {
       DataNodeSchemaLockManager.getInstance()

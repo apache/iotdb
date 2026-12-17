@@ -30,6 +30,8 @@ import org.apache.iotdb.rpc.RpcUtils;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -56,6 +58,9 @@ public class QueryStateMachine {
   private final AtomicReference<Throwable> failureException = new AtomicReference<>();
   private final AtomicReference<FailureStatus> failureStatus = new AtomicReference<>();
 
+  // responseData carried by the successful fragment instance statuses, merged into one buffer
+  private final AtomicReference<byte[]> successResponseData = new AtomicReference<>();
+
   public QueryStateMachine(QueryId queryId, ExecutorService executor) {
     this.queryState =
         new StateMachine<>(
@@ -79,6 +84,7 @@ public class QueryStateMachine {
     queryState.set(QUEUED);
     failureException.set(null);
     failureStatus.set(null);
+    successResponseData.set(null);
   }
 
   public void transitionToPlanned() {
@@ -155,6 +161,41 @@ public class QueryStateMachine {
     // visible even if a subsequent dispatch interruption supplied the status.
     Throwable throwable = failureException.get();
     return throwable == null || getRootCause(throwable) instanceof InterruptedException;
+  }
+
+  public void recordSuccessStatuses(final List<TSStatus> successStatuses) {
+    if (successStatuses == null || successStatuses.isEmpty()) {
+      return;
+    }
+    final List<byte[]> payloads = new ArrayList<>();
+    int totalSize = 0;
+    for (final TSStatus status : successStatuses) {
+      if (status != null && status.isSetResponseData()) {
+        final byte[] data = status.getResponseData();
+        if (data != null && data.length > 0) {
+          payloads.add(data);
+          totalSize += data.length;
+        }
+      }
+    }
+    if (totalSize == 0) {
+      return;
+    }
+    if (payloads.size() == 1) {
+      successResponseData.set(payloads.get(0));
+      return;
+    }
+    final byte[] merged = new byte[totalSize];
+    int offset = 0;
+    for (final byte[] data : payloads) {
+      System.arraycopy(data, 0, merged, offset, data.length);
+      offset += data.length;
+    }
+    successResponseData.set(merged);
+  }
+
+  public byte[] getSuccessResponseData() {
+    return successResponseData.get();
   }
 
   private boolean transitionToDoneState(QueryState doneState) {

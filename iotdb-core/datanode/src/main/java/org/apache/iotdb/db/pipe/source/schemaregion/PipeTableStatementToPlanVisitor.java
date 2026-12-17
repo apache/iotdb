@@ -45,6 +45,9 @@ public class PipeTableStatementToPlanVisitor implements AstVisitor<PlanNode, Voi
         node.getTable(),
         node.getDeviceIdList(),
         node.getAttributeNameList(),
-        node.getAttributeValueList());
+        node.getAttributeValueList(),
+        node.getVariantColumnNum(),
+        node.getVariantColumnNames(),
+        node.getVariantColumnTypeList());
   }
 }
