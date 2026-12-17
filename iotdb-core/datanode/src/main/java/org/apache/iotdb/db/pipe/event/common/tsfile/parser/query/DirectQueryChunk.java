@@ -418,6 +418,10 @@ final class DirectQueryChunk {
       this.allowGroupHeaderTrailingBytes = allowGroupHeaderTrailingBytes;
     }
 
+    long length() {
+      return endOffset - startOffset;
+    }
+
     boolean load(final TsFileSequenceReader reader) throws IOException {
       if (attempted) {
         return loaded;
