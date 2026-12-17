@@ -209,6 +209,7 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
       return;
     }
 
+    boolean reservedBufferMemoryInThisInvocation = false;
     if (!ratisLogAppenderBufferReserved
         && config
             .getSchemaRegionConsensusProtocolClass()
@@ -222,6 +223,7 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
                 + SystemInfo.getInstance().getTotalDirectBufferMemorySizeLimit());
       }
       ratisLogAppenderBufferReserved = true;
+      reservedBufferMemoryInThisInvocation = true;
     }
 
     try {
@@ -264,7 +266,9 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
       } catch (RuntimeException | Error cleanupException) {
         e.addSuppressed(cleanupException);
       } finally {
-        releaseRatisLogAppenderBuffer();
+        if (reservedBufferMemoryInThisInvocation) {
+          releaseRatisLogAppenderBuffer();
+        }
       }
       throw e;
     }

@@ -39,6 +39,7 @@ import org.apache.iotdb.db.schemaengine.rescon.CachedSchemaEngineStatistics;
 import org.apache.iotdb.db.schemaengine.schemaregion.SchemaRegionParams;
 import org.apache.iotdb.db.schemaengine.schemaregion.impl.SchemaRegionMemoryImpl;
 import org.apache.iotdb.db.schemaengine.schemaregion.impl.SchemaRegionPBTreeImpl;
+import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.pbtree.memory.ReleaseFlushMonitor;
 import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.iotdb.db.storageengine.dataregion.flush.TsFileFlushPolicy;
@@ -402,6 +403,60 @@ public class DataNodeRegionManagerDirectBufferLeakTest {
       config.setSchemaDir(originalSchemaDir);
       Files.deleteIfExists(schemaDirBlocker);
     }
+  }
+
+  @Test
+  public void failedPBTreeReinitializationKeepsExistingDirectBufferReservation() throws Exception {
+    final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
+    final String originalConsensus = config.getSchemaRegionConsensusProtocolClass();
+    final String originalSchemaDir = config.getSchemaDir();
+    final Path schemaRoot = Files.createTempDirectory("pbtree-reinitialization-test");
+    final Path databaseDir = schemaRoot.resolve(DATABASE);
+    final long baseline = SystemInfo.getInstance().getDirectBufferMemoryCost();
+    final long bufferSize = config.getSchemaRatisConsensusLogAppenderBufferSizeMax();
+    final SchemaRegionId schemaRegionId = new SchemaRegionId(9109);
+    SchemaRegionPBTreeImpl schemaRegion = null;
+    config.setSchemaRegionConsensusProtocolClass(ConsensusFactory.RATIS_CONSENSUS);
+    config.setSchemaDir(schemaRoot.toString());
+    try {
+      ReleaseFlushMonitor.getInstance().clear();
+      ReleaseFlushMonitor.getInstance().init(new CachedSchemaEngineStatistics());
+      schemaRegion =
+          new SchemaRegionPBTreeImpl(
+              new SchemaRegionParams(DATABASE, schemaRegionId, new CachedSchemaEngineStatistics()));
+      final long reservedMemory = SystemInfo.getInstance().getDirectBufferMemoryCost();
+      assertEquals(baseline + bufferSize, reservedMemory);
+
+      schemaRegion.clear();
+      EnvironmentUtils.recursiveDeleteFolder(databaseDir.toString());
+      Files.createFile(databaseDir);
+      try {
+        schemaRegion.init();
+        fail("Expected PBTree reinitialization to fail");
+      } catch (SchemaDirCreationFailureException expected) {
+        // The database path is a file, so init cannot create the schema region directory.
+      }
+
+      assertEquals(reservedMemory, SystemInfo.getInstance().getDirectBufferMemoryCost());
+    } finally {
+      try {
+        if (schemaRegion != null) {
+          if (Files.isRegularFile(databaseDir)) {
+            Files.delete(databaseDir);
+          }
+          schemaRegion.deleteSchemaRegion();
+        }
+      } finally {
+        try {
+          ReleaseFlushMonitor.getInstance().clear();
+        } finally {
+          config.setSchemaRegionConsensusProtocolClass(originalConsensus);
+          config.setSchemaDir(originalSchemaDir);
+          EnvironmentUtils.recursiveDeleteFolder(schemaRoot.toString());
+        }
+      }
+    }
+    assertEquals(baseline, SystemInfo.getInstance().getDirectBufferMemoryCost());
   }
 
   @Test
