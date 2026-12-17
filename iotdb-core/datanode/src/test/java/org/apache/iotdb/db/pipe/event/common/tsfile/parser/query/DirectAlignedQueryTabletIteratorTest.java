@@ -668,6 +668,67 @@ public class DirectAlignedQueryTabletIteratorTest {
   }
 
   @Test
+  public void testAlignedQueryWaitsInsteadOfEmittingOneColumnOnMemoryPressure() throws Exception {
+    final File file = new File(Files.createTempDirectory("query-retry").toFile(), "data.tsfile");
+    writeAlignedFile(file);
+    final AtomicInteger resizes = new AtomicInteger();
+    final TsFileInsertionEventParserMemoryBlock chunk =
+        new TsFileInsertionEventParserMemoryBlock() {
+          private long usage;
+
+          @Override
+          public long getMemoryUsageInBytes() {
+            return usage;
+          }
+
+          @Override
+          public void forceResize(final long newSizeInBytes) {
+            if (resizes.incrementAndGet() == 2) {
+              throw new LoadRuntimeOutOfMemoryException("expected chunk oom");
+            }
+            usage = newSizeInBytes;
+          }
+
+          @Override
+          public void close() {
+            usage = 0;
+          }
+        };
+    try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getPath());
+        final DirectAlignedQueryTabletIterator iterator =
+            new DirectAlignedQueryTabletIterator(
+                reader,
+                Map.of(
+                    DEVICE + ".s0",
+                    TSDataType.INT64,
+                    DEVICE + ".s1",
+                    TSDataType.DOUBLE,
+                    DEVICE + ".s2",
+                    TSDataType.STRING),
+                DEVICE,
+                Arrays.asList("s0", "s1", "s2"),
+                Long.MIN_VALUE,
+                Long.MAX_VALUE,
+                trackingBlock(),
+                chunk,
+                trackingBlock(),
+                trackingBlock(),
+                null,
+                new TabletStringInternPool())) {
+      assertMemoryPressure(iterator);
+      long rows = 0;
+      boolean sawMultiColumnTablet = false;
+      while (iterator.hasNext()) {
+        final Tablet tablet = iterator.next();
+        sawMultiColumnTablet |= tablet.getSchemas().size() > 1;
+        rows += tablet.getRowSize();
+      }
+      Assert.assertTrue(sawMultiColumnTablet);
+      Assert.assertEquals(ROW_COUNT, rows);
+    }
+  }
+
+  @Test
   public void testDirectReaderBudgets() throws Exception {
     for (final boolean aligned : new boolean[] {true, false}) {
       final File file = new File(Files.createTempDirectory("query-memory").toFile(), "data.tsfile");

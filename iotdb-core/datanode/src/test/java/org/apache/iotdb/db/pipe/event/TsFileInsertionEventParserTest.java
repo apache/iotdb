@@ -941,6 +941,92 @@ public class TsFileInsertionEventParserTest {
   }
 
   @Test
+  public void testScanParserDoesNotFlushSingleAlignedColumnOnMemoryPressure() throws Exception {
+    alignedTsFile = new File("scan-aligned-memory-pressure.tsfile");
+    final List<IMeasurementSchema> schemaList =
+        Arrays.asList(
+            new MeasurementSchema("s0", TSDataType.INT64),
+            new MeasurementSchema("s1", TSDataType.DOUBLE),
+            new MeasurementSchema("s2", TSDataType.STRING));
+    try (final TsFileWriter writer = new TsFileWriter(alignedTsFile)) {
+      writer.registerAlignedTimeseries(new PartialPath("root.sg.d"), schemaList);
+      for (int group = 0; group < 2; ++group) {
+        final Tablet tablet = new Tablet("root.sg.d", schemaList, 2);
+        for (int row = 0; row < 2; ++row) {
+          final long time = group * 10L + row;
+          tablet.addTimestamp(row, time);
+          tablet.addValue(row, 0, time);
+          tablet.addValue(row, 1, time + 0.5D);
+          tablet.addValue(row, 2, "v" + time);
+        }
+        writer.writeAligned(tablet);
+        writer.flush();
+      }
+    }
+
+    try (final TsFileInsertionEventScanParser parser =
+        new TsFileInsertionEventScanParser(
+            alignedTsFile,
+            new PrefixTreePattern("root"),
+            Long.MIN_VALUE,
+            Long.MAX_VALUE,
+            null,
+            null,
+            false)) {
+      final AtomicInteger resizes = new AtomicInteger();
+      replaceAllocatedChunkMemory(
+          parser,
+          new TsFileInsertionEventParserMemoryBlock() {
+            private long memoryUsageInBytes;
+
+            @Override
+            public long getMemoryUsageInBytes() {
+              return memoryUsageInBytes;
+            }
+
+            @Override
+            public void forceResize(final long newSizeInBytes) {
+              if (resizes.incrementAndGet() == 4) {
+                throw new PipeRuntimeOutOfMemoryCriticalException("expected chunk oom");
+              }
+              memoryUsageInBytes = newSizeInBytes;
+            }
+
+            @Override
+            public void close() {
+              memoryUsageInBytes = 0;
+            }
+          });
+
+      final Iterator<Pair<Tablet, Boolean>> iterator = parser.toTabletWithIsAligneds().iterator();
+      int rowCount = 0;
+      Assert.assertTrue(iterator.hasNext());
+      final Pair<Tablet, Boolean> first = iterator.next();
+      rowCount += first.getLeft().getRowSize();
+      Assert.assertTrue(first.getLeft().getSchemas().size() > 1);
+
+      boolean sawMemoryPressure = false;
+      try {
+        while (iterator.hasNext()) {
+          final Pair<Tablet, Boolean> next = iterator.next();
+          Assert.assertTrue(next.getLeft().getSchemas().size() > 1);
+          rowCount += next.getLeft().getRowSize();
+        }
+      } catch (final PipeException e) {
+        Assert.assertTrue(LoadTsFileDataTypeConverter.isMemoryPressureException(e));
+        sawMemoryPressure = true;
+      }
+      while (iterator.hasNext()) {
+        final Pair<Tablet, Boolean> next = iterator.next();
+        Assert.assertTrue(next.getLeft().getSchemas().size() > 1);
+        rowCount += next.getLeft().getRowSize();
+      }
+      Assert.assertTrue(sawMemoryPressure);
+      Assert.assertEquals(4, rowCount);
+    }
+  }
+
+  @Test
   public void testScanParserMergesBatchedAlignedValueChunkGroups() throws Exception {
     final long originalPipeMaxReaderChunkSize =
         CommonDescriptor.getInstance().getConfig().getPipeMaxReaderChunkSize();

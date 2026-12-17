@@ -537,7 +537,9 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
             try {
               resizeChunkBlock(reservation);
             } catch (final RuntimeException e) {
-              if (i > nextField && LoadTsFileDataTypeConverter.isMemoryPressureException(e)) {
+              if (i > nextField
+                  && valueChunks.size() > 1
+                  && LoadTsFileDataTypeConverter.isMemoryPressureException(e)) {
                 break;
               }
               throw e;

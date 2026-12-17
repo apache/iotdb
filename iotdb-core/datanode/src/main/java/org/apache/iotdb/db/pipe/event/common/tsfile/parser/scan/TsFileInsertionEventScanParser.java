@@ -902,10 +902,11 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
               // The value chunk has already been read from the file. Keep it as the next logical
               // input so a retry neither skips it nor reads it twice.
               cachedAlignedValueChunk = valueChunk;
-              // If an older aligned group is already complete, emit it first. Retrying while
-              // holding the same pending groups would reserve the same bytes again and livelock.
-              if (!pendingAlignedChunkGroups.isEmpty()
-                  && useNextPendingAlignedChunk(Byte.MIN_VALUE)) {
+              // Emit an older group to free memory only when it already contains at least two
+              // value columns, or when the reader budget itself cannot hold another column of
+              // its group. A single-column group is kept pending instead of being flushed only
+              // because of current memory pressure; the caller retries later.
+              if (useNextPendingAlignedChunkOnMemoryPressure()) {
                 return;
               }
               shouldRetryChunkHeaderAfterMemoryPressure = true;
@@ -1059,6 +1060,23 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
       }
     }
     return false;
+  }
+
+  private boolean useNextPendingAlignedChunkOnMemoryPressure() throws IOException {
+    if (pendingAlignedChunkGroups.isEmpty()) {
+      return false;
+    }
+    final PendingAlignedChunkGroup pendingAlignedChunkGroup = pendingAlignedChunkGroups.get(0);
+    final long chunkLimit = getChunkMemoryLimitInBytes();
+    final long pageLimit = getPageDataMemoryLimitInBytes();
+    if (pendingAlignedChunkGroup.valueChunkList.size() <= 1
+        && (chunkLimit <= 0 || pendingAlignedChunkGroup.chunkSize <= chunkLimit)
+        && (pageLimit <= 0 || pendingAlignedChunkGroup.pageBytes <= pageLimit)) {
+      // One column alone does not exhaust the configured budget; wait for the retry instead of
+      // emitting a one-column tablet and fragmenting the downstream input.
+      return false;
+    }
+    return useNextPendingAlignedChunk(Byte.MIN_VALUE);
   }
 
   private boolean useNextPendingAlignedChunk(final byte marker) throws IOException {
