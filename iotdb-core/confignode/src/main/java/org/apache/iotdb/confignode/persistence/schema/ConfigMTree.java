@@ -65,9 +65,9 @@ import static org.apache.iotdb.commons.conf.IoTDBConstant.PATH_ROOT;
 import static org.apache.iotdb.commons.schema.SchemaConstant.ALL_MATCH_SCOPE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.ALL_RESULT_NODES;
 import static org.apache.iotdb.commons.schema.SchemaConstant.ALL_TEMPLATE;
+import static org.apache.iotdb.commons.schema.SchemaConstant.DATABASE_MNODE_TYPE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.INTERNAL_MNODE_TYPE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.NON_TEMPLATE;
-import static org.apache.iotdb.commons.schema.SchemaConstant.STORAGE_GROUP_MNODE_TYPE;
 
 // Since the ConfigMTree is all stored in memory, thus it is not restricted to manage MNode through
 // MTreeStore.
@@ -100,7 +100,7 @@ public class ConfigMTree {
    *
    * @param path path
    */
-  public void setStorageGroup(PartialPath path) throws MetadataException {
+  public void setDatabase(PartialPath path) throws MetadataException {
     String[] nodeNames = path.getNodes();
     MetaFormatUtils.checkDatabase(path.getFullPath());
     if (nodeNames.length <= 1 || !nodeNames[0].equals(root.getName())) {
@@ -359,18 +359,18 @@ public class ConfigMTree {
     String[] nodeNames = path.getNodes();
     IConfigMNode cur = root;
     IConfigMNode child;
-    boolean hasStorageGroup = false;
+    boolean hasDatabase = false;
     for (int i = 1; i < nodeNames.length; i++) {
       child = store.getChild(cur, nodeNames[i]);
       if (child == null) {
-        if (hasStorageGroup) {
+        if (hasDatabase) {
           child =
               store.addChild(cur, nodeNames[i], nodeFactory.createInternalMNode(cur, nodeNames[i]));
         } else {
           throw new DatabaseNotSetException(path.getFullPath());
         }
       } else if (child.isDatabase()) {
-        hasStorageGroup = true;
+        hasDatabase = true;
       }
 
       cur = child;
@@ -403,9 +403,8 @@ public class ConfigMTree {
   }
 
   /**
-   * Get child node path in the next level of the given path pattern. This method only count in
-   * nodes above database. Nodes below database, including database node will be counted by certain
-   * MTreeBelowSG.
+   * Collect child paths one level below the given pattern in the tree above databases. Each
+   * database's MTree handles its own root and descendants.
    *
    * <p>give pathPattern and the child nodes is those matching pathPattern.*
    *
@@ -648,14 +647,14 @@ public class ConfigMTree {
   }
 
   private void serializeDatabaseNode(
-      IDatabaseMNode<IConfigMNode> storageGroupNode, OutputStream outputStream) throws IOException {
-    serializeChildren(storageGroupNode.getAsMNode(), outputStream);
+      IDatabaseMNode<IConfigMNode> databaseNode, OutputStream outputStream) throws IOException {
+    serializeChildren(databaseNode.getAsMNode(), outputStream);
 
-    ReadWriteIOUtils.write(STORAGE_GROUP_MNODE_TYPE, outputStream);
-    ReadWriteIOUtils.write(storageGroupNode.getName(), outputStream);
-    ReadWriteIOUtils.write(storageGroupNode.getAsMNode().getSchemaTemplateId(), outputStream);
+    ReadWriteIOUtils.write(DATABASE_MNODE_TYPE, outputStream);
+    ReadWriteIOUtils.write(databaseNode.getName(), outputStream);
+    ReadWriteIOUtils.write(databaseNode.getAsMNode().getSchemaTemplateId(), outputStream);
     ThriftConfigNodeSerDeUtils.serializeTDatabaseSchema(
-        storageGroupNode.getAsMNode().getDatabaseSchema(), outputStream);
+        databaseNode.getAsMNode().getDatabaseSchema(), outputStream);
   }
 
   public void deserialize(InputStream inputStream) throws IOException {
@@ -667,7 +666,7 @@ public class ConfigMTree {
     IConfigMNode databaseMNode;
     IConfigMNode internalMNode;
 
-    if (type == STORAGE_GROUP_MNODE_TYPE) {
+    if (type == DATABASE_MNODE_TYPE) {
       databaseMNode = deserializeDatabaseMNode(inputStream);
       name = databaseMNode.getName();
       stack.push(new Pair<>(databaseMNode, true));
@@ -693,7 +692,7 @@ public class ConfigMTree {
           stack.push(new Pair<>(internalMNode, hasDB));
           name = internalMNode.getName();
           break;
-        case STORAGE_GROUP_MNODE_TYPE:
+        case DATABASE_MNODE_TYPE:
           databaseMNode = deserializeDatabaseMNode(inputStream).getAsMNode();
           childNum = 0;
           while (!stack.isEmpty() && !stack.peek().right) {

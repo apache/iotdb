@@ -66,7 +66,7 @@ import java.util.Set;
  * timeseries.
  */
 public class FastCompactionPerformerNoAlignedTest {
-  private final String storageGroup = "root.compactionTest";
+  private final String database = "root.compactionTest";
   private final String[] devices = new String[] {"device0", "device1", "device2", "device3"};
   private PartialPath[] devicePath = new PartialPath[devices.length];
   private final String[] measurements = new String[] {"s0", "s1", "s2", "s3", "s4"};
@@ -75,7 +75,7 @@ public class FastCompactionPerformerNoAlignedTest {
   private List<PartialPath> paths = new ArrayList<>();
   private List<IMeasurementSchema> schemaList = new ArrayList<>();
 
-  private static File tempSGDir;
+  private static File tempDatabaseDir;
   private static String SEQ_DIRS =
       TestConstant.BASE_OUTPUT_PATH
           + "data"
@@ -103,7 +103,7 @@ public class FastCompactionPerformerNoAlignedTest {
 
   @Before
   public void setUp() throws Exception {
-    tempSGDir =
+    tempDatabaseDir =
         new File(
             TestConstant.BASE_OUTPUT_PATH
                 + "data"
@@ -111,8 +111,8 @@ public class FastCompactionPerformerNoAlignedTest {
                 + "sequence"
                 + File.separator
                 + "root.compactionTest");
-    if (!tempSGDir.exists()) {
-      Assert.assertTrue(tempSGDir.mkdirs());
+    if (!tempDatabaseDir.exists()) {
+      Assert.assertTrue(tempDatabaseDir.mkdirs());
     }
     if (!new File(SEQ_DIRS).exists()) {
       Assert.assertTrue(new File(SEQ_DIRS).mkdirs());
@@ -150,7 +150,7 @@ public class FastCompactionPerformerNoAlignedTest {
               measurements[i], TSDataType.INT64, TSEncoding.PLAIN, CompressionType.SNAPPY);
     }
     for (int i = 0; i < devices.length; ++i) {
-      devicePath[i] = new PartialPath(storageGroup + "." + devices[i]);
+      devicePath[i] = new PartialPath(database + "." + devices[i]);
     }
     for (PartialPath device : devicePath) {
       for (MeasurementSchema schema : schemas) {
@@ -202,7 +202,7 @@ public class FastCompactionPerformerNoAlignedTest {
       performer.setSummary(new FastCompactionTaskSummary());
       performer.perform();
       CompactionUtils.moveTargetFile(
-          Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, storageGroup);
+          Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, database);
       Map<String, List<List<Long>>> chunkPagePointsNumMerged = new HashMap<>();
       long[] points = new long[fileNum];
       for (int i = 1; i <= fileNum; i++) {
@@ -288,7 +288,7 @@ public class FastCompactionPerformerNoAlignedTest {
       performer.setSummary(new FastCompactionTaskSummary());
       performer.perform();
       CompactionUtils.moveTargetFile(
-          Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, storageGroup);
+          Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, database);
       Map<String, List<List<Long>>> chunkPagePointsNumMerged = new HashMap<>();
       // outer list is a chunk, inner list is point num in each page
       for (String path : fullPathSet) {
@@ -376,7 +376,7 @@ public class FastCompactionPerformerNoAlignedTest {
       performer.setSummary(new FastCompactionTaskSummary());
       performer.perform();
       CompactionUtils.moveTargetFile(
-          Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, storageGroup);
+          Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, database);
       Map<String, List<List<Long>>> chunkPagePointsNumMerged = new HashMap<>();
       // outer list is a chunk, inner list is point num in each page
       for (String path : fullPathSet) {
@@ -451,7 +451,7 @@ public class FastCompactionPerformerNoAlignedTest {
       performer.setSummary(new FastCompactionTaskSummary());
       performer.perform();
       CompactionUtils.moveTargetFile(
-          Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, storageGroup);
+          Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, database);
       Map<String, List<List<Long>>> chunkPagePointsNumMerged = new HashMap<>();
       // outer list is a chunk, inner list is point num in each page
       List<List<Long>> chunkPointsArray = new ArrayList<>();
@@ -555,7 +555,7 @@ public class FastCompactionPerformerNoAlignedTest {
       performer.setSummary(new FastCompactionTaskSummary());
       performer.perform();
       CompactionUtils.moveTargetFile(
-          Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, storageGroup);
+          Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, database);
       Map<String, List<List<Long>>> chunkPagePointsNumMerged = new HashMap<>();
       // outer list is a chunk, inner list is point num in each page
       for (String path : fullPathSet) {
@@ -630,7 +630,7 @@ public class FastCompactionPerformerNoAlignedTest {
       performer.setSummary(new FastCompactionTaskSummary());
       performer.perform();
       CompactionUtils.moveTargetFile(
-          Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, storageGroup);
+          Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, database);
       Map<String, List<List<Long>>> chunkPagePointsNumMerged = new HashMap<>();
       // outer list is a chunk, inner list is point num in each page
       List<List<Long>> chunkPointsArray = new ArrayList<>();
@@ -708,7 +708,7 @@ public class FastCompactionPerformerNoAlignedTest {
       performer.setSummary(new FastCompactionTaskSummary());
       performer.perform();
       CompactionUtils.moveTargetFile(
-          Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, storageGroup);
+          Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, database);
       Map<String, List<List<Long>>> chunkPagePointsNumMerged = new HashMap<>();
       // outer list is a chunk, inner list is point num in each page
       List<List<Long>> chunkPointsArray = new ArrayList<>();
@@ -779,7 +779,7 @@ public class FastCompactionPerformerNoAlignedTest {
       performer.setSummary(new FastCompactionTaskSummary());
       performer.perform();
       CompactionUtils.moveTargetFile(
-          Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, storageGroup);
+          Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, database);
       Map<String, List<List<Long>>> chunkPagePointsNumMerged = new HashMap<>();
       // outer list is a chunk, inner list is point num in each page
       for (String path : fullPathSet) {
@@ -853,7 +853,7 @@ public class FastCompactionPerformerNoAlignedTest {
       performer.setSummary(new FastCompactionTaskSummary());
       performer.perform();
       CompactionUtils.moveTargetFile(
-          Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, storageGroup);
+          Collections.singletonList(targetResource), CompactionTaskType.INNER_SEQ, database);
       Map<String, List<List<Long>>> chunkPagePointsNumMerged = new HashMap<>();
       // outer list is a chunk, inner list is point num in each page
       for (String path : fullPathSet) {

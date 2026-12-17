@@ -34,6 +34,8 @@ import com.google.common.collect.ImmutableSet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -45,7 +47,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   @SuppressWarnings("java:S3077")
   private volatile AbstractMetricService metricService;
 
-  private final Map<String, PipeSinkSubtask> connectorMap = new ConcurrentHashMap<>();
+  private final Map<String, PipeSinkSubtask> sinkSubtaskMap = new ConcurrentHashMap<>();
 
   private final Map<String, Rate> tabletRateMap = new ConcurrentHashMap<>();
 
@@ -60,7 +62,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   @Override
   public synchronized void bindTo(final AbstractMetricService metricService) {
     this.metricService = metricService;
-    final ImmutableSet<String> taskIDs = ImmutableSet.copyOf(connectorMap.keySet());
+    final ImmutableSet<String> taskIDs = ImmutableSet.copyOf(sinkSubtaskMap.keySet());
     for (String taskID : taskIDs) {
       createMetrics(taskID);
     }
@@ -74,60 +76,51 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   }
 
   private static String[] getIndexedTags(final PipeSinkSubtask connector) {
-    return connector.getPipeName() == null
-        ? new String[] {
-          Tag.NAME.toString(),
-          connector.getAttributeSortedString(),
-          Tag.INDEX.toString(),
-          String.valueOf(connector.getConnectorIndex()),
-          Tag.CREATION_TIME.toString(),
-          String.valueOf(connector.getCreationTime())
-        }
-        : new String[] {
-          Tag.NAME.toString(),
-          connector.getAttributeSortedString(),
-          Tag.PIPE.toString(),
-          connector.getPipeName(),
-          Tag.INDEX.toString(),
-          String.valueOf(connector.getConnectorIndex()),
-          Tag.CREATION_TIME.toString(),
-          String.valueOf(connector.getCreationTime())
-        };
+    return getTags(connector, true);
   }
 
   private static String[] getCreationTimeTags(final PipeSinkSubtask connector) {
-    return connector.getPipeName() == null
-        ? new String[] {
-          Tag.NAME.toString(),
-          connector.getAttributeSortedString(),
-          Tag.CREATION_TIME.toString(),
-          String.valueOf(connector.getCreationTime())
-        }
-        : new String[] {
-          Tag.NAME.toString(),
-          connector.getAttributeSortedString(),
-          Tag.PIPE.toString(),
-          connector.getPipeName(),
-          Tag.CREATION_TIME.toString(),
-          String.valueOf(connector.getCreationTime())
-        };
+    return getTags(connector, false);
   }
 
   private static String[] getNameTags(final PipeSinkSubtask connector) {
-    return connector.getPipeName() == null
-        ? new String[] {Tag.NAME.toString(), connector.getAttributeSortedString()}
-        : new String[] {
-          Tag.NAME.toString(),
-          connector.getAttributeSortedString(),
-          Tag.PIPE.toString(),
-          connector.getPipeName(),
-          Tag.CREATION_TIME.toString(),
-          String.valueOf(connector.getCreationTime())
-        };
+    return getTags(connector, false, true);
+  }
+
+  private static String[] getTags(final PipeSinkSubtask connector, final boolean includeIndex) {
+    return getTags(connector, includeIndex, false);
+  }
+
+  private static String[] getTags(
+      final PipeSinkSubtask connector, final boolean includeIndex, final boolean includeSinkType) {
+    final List<String> tags = new ArrayList<>();
+    tags.add(Tag.NAME.toString());
+    tags.add(connector.getMetricName());
+    if (includeSinkType) {
+      tags.add(Tag.TYPE.toString());
+      tags.add("data_region_sink");
+    }
+    tags.add(Tag.PIPE.toString());
+    tags.add(
+        connector.getPipeName() == null
+            ? PipeSinkSubtask.METRIC_TAG_NO_PIPE
+            : connector.getPipeName());
+    tags.add(Tag.REGION.toString());
+    tags.add(
+        connector.getMetricRegionId() == null
+            ? PipeSinkSubtask.METRIC_TAG_SHARED_REGION
+            : String.valueOf(connector.getMetricRegionId()));
+    if (includeIndex) {
+      tags.add(Tag.INDEX.toString());
+      tags.add(String.valueOf(connector.getConnectorIndex()));
+    }
+    tags.add(Tag.CREATION_TIME.toString());
+    tags.add(String.valueOf(connector.getCreationTime()));
+    return tags.toArray(new String[0]);
   }
 
   private void createAutoGauge(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
     // Pending event count
     metricService.createAutoGauge(
         Metric.UNTRANSFERRED_TABLET_COUNT.toString(),
@@ -176,7 +169,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   }
 
   private void createRate(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
     // Transfer event rate
     tabletRateMap.put(
         taskID,
@@ -199,7 +192,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   }
 
   private void createTimer(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
     compressionTimerMap.put(
         taskID,
         metricService.getOrCreateTimer(
@@ -209,7 +202,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   }
 
   private void createHistogram(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
 
     final Histogram tabletBatchSizeHistogram =
         metricService.getOrCreateHistogram(
@@ -249,11 +242,11 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
 
   @Override
   public synchronized void unbindFrom(final AbstractMetricService metricService) {
-    final ImmutableSet<String> taskIDs = ImmutableSet.copyOf(connectorMap.keySet());
+    final ImmutableSet<String> taskIDs = ImmutableSet.copyOf(sinkSubtaskMap.keySet());
     for (final String taskID : taskIDs) {
       deregister(taskID);
     }
-    if (!connectorMap.isEmpty()) {
+    if (!sinkSubtaskMap.isEmpty()) {
       LOGGER.warn(
           "Failed to unbind from pipe data region connector metrics, connector map not empty");
     }
@@ -267,7 +260,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   }
 
   private void removeAutoGauge(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
     // Pending event count
     metricService.remove(
         MetricType.AUTO_GAUGE,
@@ -302,7 +295,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   }
 
   private void removeRate(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
     // Transfer event rate
     metricService.remove(
         MetricType.RATE,
@@ -322,14 +315,14 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   }
 
   private void removeTimer(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
     metricService.remove(
         MetricType.TIMER, Metric.PIPE_COMPRESSION_TIME.toString(), getCreationTimeTags(connector));
     compressionTimerMap.remove(taskID);
   }
 
   private void removeHistogram(final String taskID) {
-    final PipeSinkSubtask connector = connectorMap.get(taskID);
+    final PipeSinkSubtask connector = sinkSubtaskMap.get(taskID);
     metricService.remove(
         MetricType.HISTOGRAM,
         Metric.PIPE_INSERT_NODE_BATCH_SIZE.toString(),
@@ -355,23 +348,23 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
 
   public synchronized void register(final PipeSinkSubtask pipeSinkSubtask) {
     final String taskID = pipeSinkSubtask.getTaskID();
-    connectorMap.putIfAbsent(taskID, pipeSinkSubtask);
+    sinkSubtaskMap.putIfAbsent(taskID, pipeSinkSubtask);
     if (Objects.nonNull(metricService)) {
       createMetrics(taskID);
     }
   }
 
   public synchronized void deregister(final String taskID) {
-    if (!connectorMap.containsKey(taskID)) {
+    if (!sinkSubtaskMap.containsKey(taskID)) {
       LOGGER.warn(
           "Failed to deregister pipe data region sink metrics, PipeSinkSubtask({}) does not exist",
-          taskID);
+          PipeSinkSubtask.SINK_METRIC_NAME);
       return;
     }
     if (Objects.nonNull(metricService)) {
       removeMetrics(taskID);
     }
-    connectorMap.remove(taskID);
+    sinkSubtaskMap.remove(taskID);
   }
 
   public void markTabletEvent(final String taskID) {
@@ -382,7 +375,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
     if (rate == null) {
       LOGGER.info(
           "Failed to mark pipe data region sink tablet event, PipeSinkSubtask({}) does not exist",
-          taskID);
+          PipeSinkSubtask.SINK_METRIC_NAME);
       return;
     }
     rate.mark();
@@ -396,7 +389,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
     if (rate == null) {
       LOGGER.info(
           "Failed to mark pipe data region sink tsfile event, PipeSinkSubtask({}) does not exist",
-          taskID);
+          PipeSinkSubtask.SINK_METRIC_NAME);
       return;
     }
     rate.mark();
@@ -426,7 +419,7 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
     // Keep compatibility with older sinks that pass the attribute string. Only return a
     // fallback when it identifies one subtask; never leak a timer across pipes with equal sinks.
     Timer matchedTimer = null;
-    for (final Map.Entry<String, PipeSinkSubtask> entry : connectorMap.entrySet()) {
+    for (final Map.Entry<String, PipeSinkSubtask> entry : sinkSubtaskMap.entrySet()) {
       if (!Objects.equals(entry.getValue().getAttributeSortedString(), taskID)) {
         continue;
       }

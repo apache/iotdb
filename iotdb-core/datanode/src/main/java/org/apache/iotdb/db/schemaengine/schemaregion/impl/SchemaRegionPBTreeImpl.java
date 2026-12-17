@@ -57,7 +57,7 @@ import org.apache.iotdb.db.schemaengine.schemaregion.logfile.SchemaLogReader;
 import org.apache.iotdb.db.schemaengine.schemaregion.logfile.SchemaLogWriter;
 import org.apache.iotdb.db.schemaengine.schemaregion.logfile.visitor.SchemaRegionPlanDeserializer;
 import org.apache.iotdb.db.schemaengine.schemaregion.logfile.visitor.SchemaRegionPlanSerializer;
-import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.pbtree.MTreeBelowSGCachedImpl;
+import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.pbtree.MTreeBelowDatabaseCachedImpl;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.pbtree.memory.ReleaseFlushMonitor;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.pbtree.mnode.ICachedMNode;
 import org.apache.iotdb.db.schemaengine.schemaregion.read.req.IShowDevicesPlan;
@@ -151,9 +151,9 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
   private boolean isClearing = false;
   private boolean ratisLogAppenderBufferReserved = false;
 
-  private final String storageGroupDirPath;
+  private final String databaseDirPath;
   private final String schemaRegionDirPath;
-  private final String storageGroupFullPath;
+  private final String databaseFullPath;
   private final SchemaRegionId schemaRegionId;
 
   // the log file writer
@@ -167,17 +167,17 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
   private final DataNodeSchemaQuotaManager schemaQuotaManager =
       DataNodeSchemaQuotaManager.getInstance();
 
-  private MTreeBelowSGCachedImpl mtree;
+  private MTreeBelowDatabaseCachedImpl mtree;
   private TagManager tagManager;
 
   // region Interfaces and Implementation of initialization, snapshot, recover and clear
   public SchemaRegionPBTreeImpl(ISchemaRegionParams schemaRegionParams) throws MetadataException {
 
-    storageGroupFullPath = schemaRegionParams.getDatabase().getFullPath();
+    databaseFullPath = schemaRegionParams.getDatabase().getFullPath();
     this.schemaRegionId = schemaRegionParams.getSchemaRegionId();
 
-    storageGroupDirPath = config.getSchemaDir() + File.separator + storageGroupFullPath;
-    schemaRegionDirPath = storageGroupDirPath + File.separator + schemaRegionId.getId();
+    databaseDirPath = config.getSchemaDir() + File.separator + databaseFullPath;
+    schemaRegionDirPath = databaseDirPath + File.separator + schemaRegionId.getId();
     this.regionStatistics =
         new CachedSchemaRegionStatistics(
             schemaRegionId.getId(), schemaRegionParams.getSchemaEngineStatistics());
@@ -217,8 +217,8 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
 
       tagManager = new TagManager(schemaRegionDirPath, regionStatistics);
       mtree =
-          new MTreeBelowSGCachedImpl(
-              new PartialPath(storageGroupFullPath),
+          new MTreeBelowDatabaseCachedImpl(
+              new PartialPath(databaseFullPath),
               tagManager::readTags,
               tagManager::readAttributes,
               this::flushCallback,
@@ -241,7 +241,7 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
     } catch (IOException e) {
       logger.error(
           "Cannot recover all MTree from {} file, we try to recover as possible as we can",
-          storageGroupFullPath,
+          databaseFullPath,
           e);
     }
     initialized = true;
@@ -262,7 +262,7 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
       } catch (IOException e) {
         logger.error(
             "Failed to recover tagIndex for {} in schemaRegion {}.",
-            storageGroupFullPath + PATH_SEPARATOR + measurementMNode.getFullPath(),
+            databaseFullPath + PATH_SEPARATOR + measurementMNode.getFullPath(),
             schemaRegionId);
       }
     };
@@ -293,14 +293,14 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
   }
 
   private void initDir() throws SchemaDirCreationFailureException {
-    File sgSchemaFolder = SystemFileFactory.INSTANCE.getFile(storageGroupDirPath);
-    if (!sgSchemaFolder.exists()) {
-      if (sgSchemaFolder.mkdirs()) {
-        logger.info("create database schema folder {}", storageGroupDirPath);
+    File databaseSchemaFolder = SystemFileFactory.INSTANCE.getFile(databaseDirPath);
+    if (!databaseSchemaFolder.exists()) {
+      if (databaseSchemaFolder.mkdirs()) {
+        logger.info("create database schema folder {}", databaseDirPath);
       } else {
-        if (!sgSchemaFolder.exists()) {
-          logger.error("create database schema folder {} failed.", storageGroupDirPath);
-          throw new SchemaDirCreationFailureException(storageGroupDirPath);
+        if (!databaseSchemaFolder.exists()) {
+          logger.error("create database schema folder {} failed.", databaseDirPath);
+          throw new SchemaDirCreationFailureException(databaseDirPath);
         }
       }
     }
@@ -398,10 +398,10 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
         logger.debug(
             "spend {} ms to deserialize {} mtree from mlog.bin",
             System.currentTimeMillis() - time,
-            storageGroupFullPath);
+            databaseFullPath);
       } catch (Exception e) {
         e.printStackTrace();
-        throw new IOException("Failed to parse " + storageGroupFullPath + " mlog.bin for err:" + e);
+        throw new IOException("Failed to parse " + databaseFullPath + " mlog.bin for err:" + e);
       }
     }
   }
@@ -470,7 +470,7 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
 
   @Override
   public String getDatabaseFullPath() {
-    return storageGroupFullPath;
+    return databaseFullPath;
   }
 
   @Override
@@ -555,9 +555,9 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
 
       long mtreeSnapshotStartTime = System.currentTimeMillis();
       mtree =
-          MTreeBelowSGCachedImpl.loadFromSnapshot(
+          MTreeBelowDatabaseCachedImpl.loadFromSnapshot(
               latestSnapshotRootDir,
-              storageGroupFullPath,
+              databaseFullPath,
               schemaRegionId.getId(),
               regionStatistics,
               metric,

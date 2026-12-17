@@ -52,7 +52,7 @@ public class DeviceSchemaSource implements ISchemaSource<IDeviceSchemaInfo> {
   private final long limit;
   private final long offset;
 
-  private final boolean hasSgCol;
+  private final boolean hasDatabaseColumn;
 
   private final SchemaFilter schemaFilter;
 
@@ -61,7 +61,7 @@ public class DeviceSchemaSource implements ISchemaSource<IDeviceSchemaInfo> {
       boolean isPrefixPath,
       long limit,
       long offset,
-      boolean hasSgCol,
+      boolean hasDatabaseColumn,
       SchemaFilter schemaFilter,
       PathPatternTree scope) {
     this.pathPattern = pathPattern;
@@ -70,7 +70,7 @@ public class DeviceSchemaSource implements ISchemaSource<IDeviceSchemaInfo> {
     this.limit = limit;
     this.offset = offset;
 
-    this.hasSgCol = hasSgCol;
+    this.hasDatabaseColumn = hasDatabaseColumn;
     this.schemaFilter = schemaFilter;
     this.scope = scope;
   }
@@ -88,8 +88,8 @@ public class DeviceSchemaSource implements ISchemaSource<IDeviceSchemaInfo> {
 
   @Override
   public List<ColumnHeader> getInfoQueryColumnHeaders() {
-    return hasSgCol
-        ? ColumnHeaderConstant.showDevicesWithSgColumnHeaders
+    return hasDatabaseColumn
+        ? ColumnHeaderConstant.showDevicesWithDatabaseColumnHeaders
         : ColumnHeaderConstant.showDevicesColumnHeaders;
   }
 
@@ -104,7 +104,7 @@ public class DeviceSchemaSource implements ISchemaSource<IDeviceSchemaInfo> {
     long ttl = DataNodeTTLCache.getInstance().getTTLInMS(device.getPartialPath().getNodes());
     // TODO: make it more readable, like "30 days" or "10 hours"
     String ttlStr = ttl == Long.MAX_VALUE ? IoTDBConstant.TTL_INFINITE : String.valueOf(ttl);
-    if (hasSgCol) {
+    if (hasDatabaseColumn) {
       builder.getColumnBuilder(1).writeBinary(new Binary(database, TSFileConfig.STRING_CHARSET));
       builder
           .getColumnBuilder(2)

@@ -22,6 +22,24 @@ public final class UtilMessages {
 
   private UtilMessages() {}
 
+  public static final String
+      EXCEPTION_FAILED_TO_TAKE_SNAPSHOT_FOR_CONSENSUS_GROUP_ARG_IN_ARG_CHECK_STATE_MACHINE_LOGS_FOR_THE_UNDERLYING_CAUSE_74663D2D =
+          "Failed to take snapshot for consensus group %s in %s; check state machine logs for the underlying cause";
+
   public static final String EXCEPTION_FILE_CHANNEL_WRITE_MADE_NO_PROGRESS_B0F24ACD =
       "File channel write made no progress";
+  public static final String
+      LOG_TIMED_OUT_AFTER_ARG_MS_WAITING_FOR_THE_FIRST_EXECUTION_OF_SUBTASK_ARG_CONTINUING_TASK_STARTUP_48AA75E6 =
+          "Timed out after %d ms waiting for the first execution of subtask %s; continuing task startup";
+  public static final String
+      LOG_FAILED_TO_START_THE_TASK_OF_CONSENSUS_GROUP_ARG_FOR_PIPE_ARG_THE_TASK_IS_DROPPED_AND_WILL_BE_RECREATED_BY_THE_FOLLOWING_META_SYNC_7594577C =
+          "Failed to start the task of consensus group {} for pipe {}. The task is dropped and "
+              + "will be recreated by the following meta sync.";
+  public static final String
+      LOG_FAILED_TO_DROP_THE_TASK_OF_CONSENSUS_GROUP_ARG_FOR_PIPE_ARG_AFTER_IT_FAILED_TO_START_394297EC =
+          "Failed to drop the task of consensus group {} for pipe {} after it failed to start.";
+
+  public static final String
+      MESSAGE_SYNC_LOG_REQUEST_WITH_SYNC_INDEX_ARG_WAS_INTERRUPTED_WHILE_WAITING_81B4ABB2 =
+          "SyncLog request with SyncIndex %d was interrupted while waiting";
 }

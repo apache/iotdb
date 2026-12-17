@@ -106,12 +106,12 @@ public class DataNodeRegionManager {
         : schemaRegionLockMap.get(consensusGroupId);
   }
 
-  public TSStatus createSchemaRegion(TRegionReplicaSet regionReplicaSet, String storageGroup) {
+  public TSStatus createSchemaRegion(TRegionReplicaSet regionReplicaSet, String database) {
     TSStatus tsStatus;
     SchemaRegionId schemaRegionId = new SchemaRegionId(regionReplicaSet.getRegionId().getId());
     try {
-      PartialPath storageGroupPartitionPath = new PartialPath(storageGroup);
-      schemaEngine.createSchemaRegion(storageGroupPartitionPath, schemaRegionId);
+      PartialPath databasePartitionPath = new PartialPath(database);
+      schemaEngine.createSchemaRegion(databasePartitionPath, schemaRegionId);
       schemaRegionLockMap.put(schemaRegionId, new ReentrantReadWriteLock(false));
       List<Peer> peers = new ArrayList<>();
       for (TDataNodeLocation dataNodeLocation : regionReplicaSet.getDataNodeLocations()) {
@@ -124,14 +124,14 @@ public class DataNodeRegionManager {
       SchemaRegionConsensusImpl.getInstance().createLocalPeer(schemaRegionId, peers);
       tsStatus = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
     } catch (IllegalPathException e1) {
-      LOGGER.error("Create Schema Region {} failed because path is illegal.", storageGroup);
+      LOGGER.error("Create Schema Region {} failed because path is illegal.", database);
       tsStatus = new TSStatus(TSStatusCode.ILLEGAL_PATH.getStatusCode());
       tsStatus.setMessage("Create Schema Region failed because storageGroup path is illegal.");
     } catch (MetadataException e2) {
       if (LoggerPeriodicalLogReducer.shouldLog(
           "Create Schema Region failed because of %s",
           e2.getClass().getName() + String.valueOf(e2.getMessage()))) {
-        LOGGER.error("Create Schema Region {} failed because {}", storageGroup, e2.getMessage());
+        LOGGER.error("Create Schema Region {} failed because {}", database, e2.getMessage());
       }
       tsStatus = new TSStatus(TSStatusCode.CREATE_REGION_ERROR.getStatusCode());
       tsStatus.setMessage(
@@ -146,11 +146,11 @@ public class DataNodeRegionManager {
     return tsStatus;
   }
 
-  public TSStatus createDataRegion(TRegionReplicaSet regionReplicaSet, String storageGroup) {
+  public TSStatus createDataRegion(TRegionReplicaSet regionReplicaSet, String database) {
     TSStatus tsStatus;
     DataRegionId dataRegionId = new DataRegionId(regionReplicaSet.getRegionId().getId());
     try {
-      storageEngine.createDataRegion(dataRegionId, storageGroup);
+      storageEngine.createDataRegion(dataRegionId, database);
       dataRegionLockMap.put(dataRegionId, new ReentrantReadWriteLock(false));
       List<Peer> peers = new ArrayList<>();
       for (TDataNodeLocation dataNodeLocation : regionReplicaSet.getDataNodeLocations()) {
@@ -163,7 +163,7 @@ public class DataNodeRegionManager {
       DataRegionConsensusImpl.getInstance().createLocalPeer(dataRegionId, peers);
       tsStatus = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
     } catch (DataRegionException e) {
-      LOGGER.error("Create Data Region {} failed because {}", storageGroup, e.getMessage());
+      LOGGER.error("Create Data Region {} failed because {}", database, e.getMessage());
       tsStatus = new TSStatus(TSStatusCode.CREATE_REGION_ERROR.getStatusCode());
       tsStatus.setMessage(String.format("Create Data Region failed because of %s", e.getMessage()));
     } catch (ConsensusGroupAlreadyExistException e) {
@@ -176,17 +176,17 @@ public class DataNodeRegionManager {
     return tsStatus;
   }
 
-  public TSStatus createNewRegion(ConsensusGroupId regionId, String storageGroup) {
+  public TSStatus createNewRegion(ConsensusGroupId regionId, String database) {
     TSStatus status = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
     LOGGER.info("start to create new region {}", regionId);
     try {
       if (regionId instanceof DataRegionId) {
         DataRegionId dataRegionId = (DataRegionId) regionId;
-        storageEngine.createDataRegion(dataRegionId, storageGroup);
+        storageEngine.createDataRegion(dataRegionId, database);
         dataRegionLockMap.put(dataRegionId, new ReentrantReadWriteLock(false));
       } else {
         SchemaRegionId schemaRegionId = (SchemaRegionId) regionId;
-        schemaEngine.createSchemaRegion(new PartialPath(storageGroup), schemaRegionId);
+        schemaEngine.createSchemaRegion(new PartialPath(database), schemaRegionId);
         schemaRegionLockMap.put(schemaRegionId, new ReentrantReadWriteLock(false));
       }
     } catch (Exception e) {

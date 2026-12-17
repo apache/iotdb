@@ -72,7 +72,7 @@ import static org.junit.Assert.fail;
 
 public class SortOperatorTest {
 
-  private static final String SORT_OPERATOR_TEST_SG = "root.SortOperatorTest";
+  private static final String SORT_OPERATOR_TEST_DB = "root.SortOperatorTest";
   private final List<String> deviceIds = new ArrayList<>();
   private final List<MeasurementSchema> measurementSchemas = new ArrayList<>();
 
@@ -90,7 +90,7 @@ public class SortOperatorTest {
     IoTDBDescriptor.getInstance().getConfig().setDataNodeId(0);
     TSFileDescriptor.getInstance().getConfig().setMaxTsBlockSizeInBytes(200);
     SeriesReaderTestUtil.setUp(
-        measurementSchemas, deviceIds, seqResources, unSeqResources, SORT_OPERATOR_TEST_SG);
+        measurementSchemas, deviceIds, seqResources, unSeqResources, SORT_OPERATOR_TEST_DB);
   }
 
   @After
@@ -135,9 +135,9 @@ public class SortOperatorTest {
       driverContext.addOperatorContext(4, new PlanNodeId("4"), SortOperator.class.getSimpleName());
 
       MeasurementPath measurementPath1 =
-          new MeasurementPath(SORT_OPERATOR_TEST_SG + ".device0.sensor0", TSDataType.INT32);
+          new MeasurementPath(SORT_OPERATOR_TEST_DB + ".device0.sensor0", TSDataType.INT32);
       MeasurementPath measurementPath2 =
-          new MeasurementPath(SORT_OPERATOR_TEST_SG + ".device1.sensor0", TSDataType.INT32);
+          new MeasurementPath(SORT_OPERATOR_TEST_DB + ".device1.sensor0", TSDataType.INT32);
 
       SeriesScanOperator seriesScanOperator1 =
           new SeriesScanOperator(

@@ -71,7 +71,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.fail;
 
 public class HorizontallyConcatOperatorTest {
-  private static final String HORIZONTALLY_CONCAT_OPERATOR_TEST_SG =
+  private static final String HORIZONTALLY_CONCAT_OPERATOR_TEST_DB =
       "root.HorizontallyConcatOperatorTest";
   private final List<String> deviceIds = new ArrayList<>();
   private final List<MeasurementSchema> measurementSchemas = new ArrayList<>();
@@ -89,7 +89,7 @@ public class HorizontallyConcatOperatorTest {
         deviceIds,
         seqResources,
         unSeqResources,
-        HORIZONTALLY_CONCAT_OPERATOR_TEST_SG);
+        HORIZONTALLY_CONCAT_OPERATOR_TEST_DB);
   }
 
   @After
@@ -125,7 +125,7 @@ public class HorizontallyConcatOperatorTest {
 
       MeasurementPath measurementPath1 =
           new MeasurementPath(
-              HORIZONTALLY_CONCAT_OPERATOR_TEST_SG + ".device0.sensor0", TSDataType.INT32);
+              HORIZONTALLY_CONCAT_OPERATOR_TEST_DB + ".device0.sensor0", TSDataType.INT32);
       List<TAggregationType> aggregationTypes =
           Arrays.asList(TAggregationType.COUNT, TAggregationType.SUM, TAggregationType.FIRST_VALUE);
       GroupByTimeParameter groupByTimeParameter =
@@ -161,7 +161,7 @@ public class HorizontallyConcatOperatorTest {
 
       MeasurementPath measurementPath2 =
           new MeasurementPath(
-              HORIZONTALLY_CONCAT_OPERATOR_TEST_SG + ".device0.sensor1", TSDataType.INT32);
+              HORIZONTALLY_CONCAT_OPERATOR_TEST_DB + ".device0.sensor1", TSDataType.INT32);
       SeriesAggregationScanOperator seriesAggregationScanOperator2 =
           new SeriesAggregationScanOperator(
               planNodeId2,

@@ -73,7 +73,7 @@ public class AggregationOperatorTest {
 
   public static Duration TEST_TIME_SLICE = new Duration(50000, TimeUnit.MILLISECONDS);
 
-  private static final String AGGREGATION_OPERATOR_TEST_SG = "root.AggregationOperatorTest";
+  private static final String AGGREGATION_OPERATOR_TEST_DB = "root.AggregationOperatorTest";
   private final List<String> deviceIds = new ArrayList<>();
   private final List<MeasurementSchema> measurementSchemas = new ArrayList<>();
 
@@ -88,7 +88,7 @@ public class AggregationOperatorTest {
   @Before
   public void setUp() throws MetadataException, IOException, WriteProcessException {
     SeriesReaderTestUtil.setUp(
-        measurementSchemas, deviceIds, seqResources, unSeqResources, AGGREGATION_OPERATOR_TEST_SG);
+        measurementSchemas, deviceIds, seqResources, unSeqResources, AGGREGATION_OPERATOR_TEST_DB);
     this.instanceNotificationExecutor =
         IoTDBThreadPoolFactory.newFixedThreadPool(1, "test-instance-notification");
   }
@@ -321,7 +321,7 @@ public class AggregationOperatorTest {
         .forEach(operatorContext -> OperatorContext.setMaxRunTime(TEST_TIME_SLICE));
 
     MeasurementPath measurementPath1 =
-        new MeasurementPath(AGGREGATION_OPERATOR_TEST_SG + ".device0.sensor0", TSDataType.INT32);
+        new MeasurementPath(AGGREGATION_OPERATOR_TEST_DB + ".device0.sensor0", TSDataType.INT32);
     List<Aggregator> aggregators = new ArrayList<>();
     AccumulatorFactory.createBuiltinAccumulators(
             aggregationTypes,

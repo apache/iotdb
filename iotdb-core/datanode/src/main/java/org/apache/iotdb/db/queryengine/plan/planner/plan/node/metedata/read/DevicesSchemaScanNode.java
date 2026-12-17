@@ -39,7 +39,7 @@ import java.util.stream.Collectors;
 
 public class DevicesSchemaScanNode extends SchemaQueryScanNode {
 
-  private final boolean hasSgCol;
+  private final boolean hasDatabaseColumn;
   private final SchemaFilter schemaFilter;
 
   public DevicesSchemaScanNode(
@@ -48,16 +48,16 @@ public class DevicesSchemaScanNode extends SchemaQueryScanNode {
       long limit,
       long offset,
       boolean isPrefixPath,
-      boolean hasSgCol,
+      boolean hasDatabaseColumn,
       SchemaFilter schemaFilter,
       PathPatternTree scope) {
     super(id, path, limit, offset, isPrefixPath, scope);
-    this.hasSgCol = hasSgCol;
+    this.hasDatabaseColumn = hasDatabaseColumn;
     this.schemaFilter = schemaFilter;
   }
 
-  public boolean isHasSgCol() {
-    return hasSgCol;
+  public boolean hasDatabaseColumn() {
+    return hasDatabaseColumn;
   }
 
   public SchemaFilter getSchemaFilter() {
@@ -72,13 +72,13 @@ public class DevicesSchemaScanNode extends SchemaQueryScanNode {
   @Override
   public PlanNode clone() {
     return new DevicesSchemaScanNode(
-        getPlanNodeId(), path, limit, offset, isPrefixPath, hasSgCol, schemaFilter, scope);
+        getPlanNodeId(), path, limit, offset, isPrefixPath, hasDatabaseColumn, schemaFilter, scope);
   }
 
   @Override
   public List<String> getOutputColumnNames() {
-    if (hasSgCol) {
-      return ColumnHeaderConstant.showDevicesWithSgColumnHeaders.stream()
+    if (hasDatabaseColumn) {
+      return ColumnHeaderConstant.showDevicesWithDatabaseColumnHeaders.stream()
           .map(ColumnHeader::getColumnName)
           .collect(Collectors.toList());
     }
@@ -95,7 +95,7 @@ public class DevicesSchemaScanNode extends SchemaQueryScanNode {
     ReadWriteIOUtils.write(limit, byteBuffer);
     ReadWriteIOUtils.write(offset, byteBuffer);
     ReadWriteIOUtils.write(isPrefixPath, byteBuffer);
-    ReadWriteIOUtils.write(hasSgCol, byteBuffer);
+    ReadWriteIOUtils.write(hasDatabaseColumn, byteBuffer);
     SchemaFilter.serialize(schemaFilter, byteBuffer);
   }
 
@@ -107,7 +107,7 @@ public class DevicesSchemaScanNode extends SchemaQueryScanNode {
     ReadWriteIOUtils.write(limit, stream);
     ReadWriteIOUtils.write(offset, stream);
     ReadWriteIOUtils.write(isPrefixPath, stream);
-    ReadWriteIOUtils.write(hasSgCol, stream);
+    ReadWriteIOUtils.write(hasDatabaseColumn, stream);
     SchemaFilter.serialize(schemaFilter, stream);
   }
 
@@ -123,11 +123,11 @@ public class DevicesSchemaScanNode extends SchemaQueryScanNode {
     long limit = ReadWriteIOUtils.readLong(byteBuffer);
     long offset = ReadWriteIOUtils.readLong(byteBuffer);
     boolean isPrefixPath = ReadWriteIOUtils.readBool(byteBuffer);
-    boolean hasSgCol = ReadWriteIOUtils.readBool(byteBuffer);
+    boolean hasDatabaseColumn = ReadWriteIOUtils.readBool(byteBuffer);
     SchemaFilter schemaFilter = SchemaFilter.deserialize(byteBuffer);
     PlanNodeId planNodeId = PlanNodeId.deserialize(byteBuffer);
     return new DevicesSchemaScanNode(
-        planNodeId, path, limit, offset, isPrefixPath, hasSgCol, schemaFilter, scope);
+        planNodeId, path, limit, offset, isPrefixPath, hasDatabaseColumn, schemaFilter, scope);
   }
 
   @Override
@@ -142,12 +142,13 @@ public class DevicesSchemaScanNode extends SchemaQueryScanNode {
       return false;
     }
     DevicesSchemaScanNode that = (DevicesSchemaScanNode) o;
-    return hasSgCol == that.hasSgCol && Objects.equals(schemaFilter, that.schemaFilter);
+    return hasDatabaseColumn == that.hasDatabaseColumn
+        && Objects.equals(schemaFilter, that.schemaFilter);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(super.hashCode(), hasSgCol, schemaFilter);
+    return Objects.hash(super.hashCode(), hasDatabaseColumn, schemaFilter);
   }
 
   @Override

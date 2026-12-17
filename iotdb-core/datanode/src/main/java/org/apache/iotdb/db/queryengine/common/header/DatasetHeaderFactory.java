@@ -25,8 +25,8 @@ public class DatasetHeaderFactory {
     // forbidding instantiation
   }
 
-  public static DatasetHeader getCountStorageGroupHeader() {
-    return new DatasetHeader(ColumnHeaderConstant.countStorageGroupColumnHeaders, true);
+  public static DatasetHeader getCountDatabaseHeader() {
+    return new DatasetHeader(ColumnHeaderConstant.countDatabaseColumnHeaders, true);
   }
 
   public static DatasetHeader getCountNodesHeader() {
@@ -53,14 +53,14 @@ public class DatasetHeaderFactory {
     return new DatasetHeader(ColumnHeaderConstant.showDevicesColumnHeaders, true);
   }
 
-  public static DatasetHeader getShowDevicesWithSgHeader() {
-    return new DatasetHeader(ColumnHeaderConstant.showDevicesWithSgColumnHeaders, true);
+  public static DatasetHeader getShowDevicesWithDatabaseHeader() {
+    return new DatasetHeader(ColumnHeaderConstant.showDevicesWithDatabaseColumnHeaders, true);
   }
 
-  public static DatasetHeader getShowStorageGroupHeader(boolean isDetailed) {
+  public static DatasetHeader getShowDatabaseHeader(boolean isDetailed) {
     return isDetailed
-        ? new DatasetHeader(ColumnHeaderConstant.showStorageGroupsDetailColumnHeaders, true)
-        : new DatasetHeader(ColumnHeaderConstant.showStorageGroupsColumnHeaders, true);
+        ? new DatasetHeader(ColumnHeaderConstant.showDatabasesDetailColumnHeaders, true)
+        : new DatasetHeader(ColumnHeaderConstant.showDatabasesColumnHeaders, true);
   }
 
   public static DatasetHeader getShowTTLHeader() {

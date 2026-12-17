@@ -27,6 +27,8 @@
 #include "TsBlock.h"
 #include "common_types.h"
 #include <atomic>
+#include <map>
+#include <stdexcept>
 #include <thread>
 
 using namespace std;
@@ -366,6 +368,30 @@ TEST_CASE("Test insertRecordsOfOneDevice", "[testInsertRecordsOfOneDevice]") {
     count++;
   }
   REQUIRE(count == 100);
+}
+
+TEST_CASE("Tablet index bounds", "[tabletBounds]") {
+  CaseReporter cr("tabletBounds");
+  vector<pair<string, TSDataType::TSDataType>> schemaList;
+  schemaList.emplace_back("s1", TSDataType::INT64);
+  Tablet tablet("root.test.d1", schemaList, 10);
+  tablet.addTimestamp(0, 1);
+  tablet.addValue(0, 0, static_cast<int64_t>(100));
+
+  REQUIRE_THROWS_AS(tablet.addTimestamp(10, 11), out_of_range);
+  REQUIRE_THROWS_AS(tablet.addValue(1, 0, static_cast<int64_t>(1)), out_of_range);
+  REQUIRE_THROWS_AS(tablet.addValue(0, 100, static_cast<int64_t>(1)), out_of_range);
+}
+
+TEST_CASE("Session rejects SQL after close", "[sessionClose]") {
+  CaseReporter cr("sessionClose");
+  SessionBuilder builder;
+  auto localSession =
+      builder.host("127.0.0.1")->rpcPort(6667)->username("root")->password("root")->build();
+  localSession->open();
+  localSession->close();
+  REQUIRE_THROWS_AS(localSession->executeNonQueryStatement("show databases"),
+                    IoTDBConnectionException);
 }
 
 TEST_CASE("Test insertTablet ", "[testInsertTablet]") {
@@ -819,6 +845,52 @@ TEST_CASE("Test executeLastDataQuery ", "[testExecuteLastDataQuery]") {
   REQUIRE(sessionDataSet->hasNext() == false);
 }
 
+TEST_CASE("Fast Last Query returns all series under a tree prefix", "[fastLastQuery]") {
+  const vector<string> paths = {"root.test.fast_last_cpp.d1.s1", "root.test.fast_last_cpp.d1.s2",
+                                "root.test.fast_last_cpp.d2.s1"};
+  for (const auto& path : paths) {
+    if (session->checkTimeseriesExists(path)) {
+      session->deleteTimeseries(path);
+    }
+    session->createTimeseries(path, TSDataType::INT64, TSEncoding::RLE,
+                              CompressionType::SNAPPY);
+  }
+  session->insertRecord("root.test.fast_last_cpp.d1", 20, {"s1", "s2"}, {"1", "2"});
+  session->insertRecord("root.test.fast_last_cpp.d1", 30, {"s1"}, {"3"});
+  session->insertRecord("root.test.fast_last_cpp.d2", 40, {"s1"}, {"4"});
+
+  const map<string, string> expected = {{paths[0], "30,3,INT64"},
+                                        {paths[1], "20,2,INT64"},
+                                        {paths[2], "40,4,INT64"}};
+  const vector<string> prefix = {"root", "test", "fast_last_cpp"};
+  for (int query = 0; query < 2; ++query) {
+    auto dataSet = session->executeFastLastDataQueryForOnePrefixPath(prefix);
+    map<string, string> actual;
+    while (dataSet->hasNext()) {
+      auto row = dataSet->next();
+      REQUIRE(row->fields.size() == 3);
+      const auto& fields = row->fields;
+      auto inserted = actual.emplace(fields[0].stringV.value(),
+                                     to_string(row->timestamp) + "," +
+                                         fields[1].stringV.value() + "," + fields[2].stringV.value());
+      REQUIRE(inserted.second);
+    }
+    dataSet->closeOperationHandle();
+    REQUIRE(actual == expected);
+  }
+
+  auto empty = session->executeFastLastDataQueryForOnePrefixPath(
+      {"root", "test", "fast_last_cpp", "missing"});
+  REQUIRE_FALSE(empty->hasNext());
+  empty->closeOperationHandle();
+  REQUIRE_THROWS_AS(session->executeFastLastDataQueryForOnePrefixPath({"root", "test", "*"}),
+                    std::invalid_argument);
+
+  for (const auto& path : paths) {
+    session->deleteTimeseries(path);
+  }
+}
+
 // Helper function for comparing TEndPoint with detailed error message
 void assertTEndPointEqual(const TEndPoint& actual, const std::string& expectedIp, int expectedPort,
                           const char* file, int line) {
@@ -1039,4 +1111,32 @@ TEST_CASE("SessionPool getSession times out when exhausted", "[sessionPool]") {
   REQUIRE(static_cast<bool>(reused));
   reused.release();
   pool->close();
+}
+
+TEST_CASE("Query DATE 1000-01-01", "[dateMinYear]") {
+  CaseReporter cr("dateMinYear");
+  const string timeseries = "root.test.d1.s_date_min";
+  if (session->checkTimeseriesExists(timeseries)) {
+    session->deleteTimeseries(timeseries);
+  }
+  session->createTimeseries(timeseries, TSDataType::DATE, TSEncoding::PLAIN,
+                            CompressionType::SNAPPY);
+
+  const string deviceId = "root.test.d1";
+  const vector<string> measurements = {"s_date_min"};
+  const vector<TSDataType::TSDataType> types = {TSDataType::DATE};
+  const IoTDBDate dateValue(1000, 1, 1);
+  vector<char*> values = {const_cast<char*>(reinterpret_cast<const char*>(&dateValue))};
+  session->insertRecord(deviceId, 1000LL, measurements, types, values);
+
+  unique_ptr<SessionDataSet> sessionDataSet =
+      session->executeQueryStatement("select s_date_min from root.test.d1 where time=1000");
+  REQUIRE(sessionDataSet->hasNext());
+  auto record = sessionDataSet->next();
+  REQUIRE(record->fields.size() == 1);
+  REQUIRE_FALSE(record->fields[0].isNull());
+  REQUIRE(record->fields[0].dateV.value() == dateValue);
+  REQUIRE(record->fields[0].dateV.value().toIsoExtendedString() == "1000-01-01");
+
+  session->deleteTimeseries(timeseries);
 }

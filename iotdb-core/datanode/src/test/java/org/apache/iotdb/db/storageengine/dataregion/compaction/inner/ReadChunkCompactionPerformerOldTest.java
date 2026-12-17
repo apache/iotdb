@@ -55,14 +55,14 @@ import static org.junit.Assert.assertTrue;
  */
 public class ReadChunkCompactionPerformerOldTest extends InnerCompactionTest {
 
-  File tempSGDir;
+  File tempDatabaseDir;
 
   @Override
   @Before
   public void setUp() throws Exception {
-    tempSGDir = new File(TestConstant.getTestTsFileDir("root.compactionTest", 0, 0));
-    if (!tempSGDir.exists()) {
-      assertTrue(tempSGDir.mkdirs());
+    tempDatabaseDir = new File(TestConstant.getTestTsFileDir("root.compactionTest", 0, 0));
+    if (!tempDatabaseDir.exists()) {
+      assertTrue(tempDatabaseDir.mkdirs());
     }
     super.setUp();
   }
@@ -115,7 +115,7 @@ public class ReadChunkCompactionPerformerOldTest extends InnerCompactionTest {
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetTsFileResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     sizeTieredCompactionLogger.close();
     Path path = new Path(deviceIds[0], measurementSchemas[0].getMeasurementId(), true);
     try (TsFileSequenceReader reader =

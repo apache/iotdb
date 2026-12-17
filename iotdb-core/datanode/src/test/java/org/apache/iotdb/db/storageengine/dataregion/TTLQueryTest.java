@@ -67,15 +67,15 @@ public class TTLQueryTest extends AbstractCompactionTest {
     createFiles(5, 6, 10, 100, 0, 10000, 0, 50, false, false);
     createFiles(5, 6, 10, 100, 1707137815000L, 10000, 0, 50, false, false);
 
-    DataRegion dataRegion = new DataRegion(COMPACTION_TEST_SG, "0");
+    DataRegion dataRegion = new DataRegion(COMPACTION_TEST_DB, "0");
     dataRegion.getTsFileManager().addAll(seqResources, true);
     dataRegion.getTsFileManager().addAll(unseqResources, false);
     tsFileManager = dataRegion.getTsFileManager();
 
     List<PartialPath> pathList = new ArrayList<>();
-    pathList.add(new PartialPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d1", "s0"));
-    pathList.add(new PartialPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d3", "s1"));
-    pathList.add(new PartialPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d5", "s2"));
+    pathList.add(new PartialPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d1", "s0"));
+    pathList.add(new PartialPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d3", "s1"));
+    pathList.add(new PartialPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d5", "s2"));
 
     QueryDataSource queryDataSource =
         dataRegion.query(pathList, null, EnvironmentUtils.TEST_QUERY_CONTEXT, null, null);
@@ -92,11 +92,11 @@ public class TTLQueryTest extends AbstractCompactionTest {
 
     // set ttl
     DataNodeTTLCache.getInstance()
-        .setTTL(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d1", 315360000000L);
+        .setTTL(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d1", 315360000000L);
     DataNodeTTLCache.getInstance()
-        .setTTL(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d3", 315360000000L);
+        .setTTL(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d3", 315360000000L);
     DataNodeTTLCache.getInstance()
-        .setTTL(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d5", 315360000000L);
+        .setTTL(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d5", 315360000000L);
 
     queryDataSource =
         dataRegion.query(pathList, null, EnvironmentUtils.TEST_QUERY_CONTEXT, null, null);
@@ -111,12 +111,12 @@ public class TTLQueryTest extends AbstractCompactionTest {
     Assert.assertTrue(sourceDatas.get(pathList.get(2)).get(0).getTimestamp() >= 1707137815000L);
 
     pathList.clear();
-    pathList.add(new PartialPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d5", "s1"));
-    pathList.add(new PartialPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d5", "s2"));
+    pathList.add(new PartialPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d5", "s1"));
+    pathList.add(new PartialPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d5", "s2"));
     queryDataSource =
         dataRegion.query(
             pathList,
-            COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d5",
+            COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d5",
             EnvironmentUtils.TEST_QUERY_CONTEXT,
             null,
             null);
@@ -125,17 +125,17 @@ public class TTLQueryTest extends AbstractCompactionTest {
 
     // reset ttl to 1
     pathList.clear();
-    pathList.add(new PartialPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d1", "s0"));
-    pathList.add(new PartialPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d3", "s1"));
-    pathList.add(new PartialPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d5", "s2"));
-    pathList.add(new PartialPath(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d0", "s2"));
+    pathList.add(new PartialPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d1", "s0"));
+    pathList.add(new PartialPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d3", "s1"));
+    pathList.add(new PartialPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d5", "s2"));
+    pathList.add(new PartialPath(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d0", "s2"));
 
     DataNodeTTLCache.getInstance()
-        .setTTL(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d1", 1L);
+        .setTTL(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d1", 1L);
     DataNodeTTLCache.getInstance()
-        .setTTL(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d3", 1);
+        .setTTL(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d3", 1);
     DataNodeTTLCache.getInstance()
-        .setTTL(COMPACTION_TEST_SG + IoTDBConstant.PATH_SEPARATOR + "d5", 1);
+        .setTTL(COMPACTION_TEST_DB + IoTDBConstant.PATH_SEPARATOR + "d5", 1);
     queryDataSource =
         dataRegion.query(pathList, null, EnvironmentUtils.TEST_QUERY_CONTEXT, null, null);
     Assert.assertEquals(10, queryDataSource.getSeqResources().size());

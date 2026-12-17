@@ -77,12 +77,12 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class TsFilePlanRedoerTest {
-  private static final String SG_NAME = "root.recover_sg";
-  private static final IDeviceID DEVICE1_NAME = new PlainDeviceID(SG_NAME.concat(".d1"));
-  private static final IDeviceID DEVICE2_NAME = new PlainDeviceID(SG_NAME.concat(".d2"));
-  private static final IDeviceID DEVICE3_NAME = new PlainDeviceID(SG_NAME.concat(".d3"));
+  private static final String DB_NAME = "root.recover_sg";
+  private static final IDeviceID DEVICE1_NAME = new PlainDeviceID(DB_NAME.concat(".d1"));
+  private static final IDeviceID DEVICE2_NAME = new PlainDeviceID(DB_NAME.concat(".d2"));
+  private static final IDeviceID DEVICE3_NAME = new PlainDeviceID(DB_NAME.concat(".d3"));
   private static final String FILE_NAME =
-      TsFileUtilsForRecoverTest.getTestTsFilePath(SG_NAME, 0, 0, 1);
+      TsFileUtilsForRecoverTest.getTestTsFilePath(DB_NAME, 0, 0, 1);
   private TsFileResource tsFileResource;
   private CompressionType compressionType;
   boolean prevIsAutoCreateSchemaEnabled;
@@ -625,7 +625,7 @@ public class TsFilePlanRedoerTest {
     planRedoer.redoDelete(
         new DeleteDataNode(
             new PlanNodeId(""),
-            Collections.singletonList(new PartialPath(SG_NAME + ".**")),
+            Collections.singletonList(new PartialPath(DB_NAME + ".**")),
             Long.MIN_VALUE,
             Long.MAX_VALUE));
 
@@ -641,7 +641,7 @@ public class TsFilePlanRedoerTest {
     tsFileResource.updateEndTime(DEVICE1_NAME, 2);
     tsFileResource.updateStartTime(DEVICE2_NAME, 3);
     tsFileResource.updateEndTime(DEVICE2_NAME, 4);
-    IDeviceID nestedDevice = new PlainDeviceID(SG_NAME + ".d1.child");
+    IDeviceID nestedDevice = new PlainDeviceID(DB_NAME + ".d1.child");
     tsFileResource.updateStartTime(nestedDevice, 1);
     tsFileResource.updateEndTime(nestedDevice, 1);
     TsFilePlanRedoer planRedoer = new TsFilePlanRedoer(tsFileResource);
@@ -649,7 +649,7 @@ public class TsFilePlanRedoerTest {
     planRedoer.redoDelete(
         new DeleteDataNode(
             new PlanNodeId(""),
-            Collections.singletonList(new PartialPath(SG_NAME + ".**.s1")),
+            Collections.singletonList(new PartialPath(DB_NAME + ".**.s1")),
             Long.MIN_VALUE,
             Long.MAX_VALUE));
 
@@ -667,7 +667,7 @@ public class TsFilePlanRedoerTest {
     planRedoer.redoDelete(
         new DeleteDataNode(
             new PlanNodeId(""),
-            Collections.singletonList(new PartialPath(SG_NAME + ".**")),
+            Collections.singletonList(new PartialPath(DB_NAME + ".**")),
             Long.MIN_VALUE,
             Long.MAX_VALUE));
 
@@ -676,7 +676,7 @@ public class TsFilePlanRedoerTest {
     Deletion nestedFieldDeletion = findDeletion(allDeletions.subList(3, 6), nestedDevice, "s2");
     assertNotNull(nestedFieldDeletion);
     assertEquals(1, nestedFieldDeletion.getEndTime());
-    IDeviceID unflushedDevice = new PlainDeviceID(SG_NAME + ".d1.unflushed");
+    IDeviceID unflushedDevice = new PlainDeviceID(DB_NAME + ".d1.unflushed");
     assertNull(findDeletion(allDeletions, unflushedDevice, "s1"));
   }
 

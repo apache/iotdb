@@ -51,16 +51,16 @@ import static org.junit.Assert.assertTrue;
 
 public class TsFileManagerTest {
 
-  File tempSGDir;
+  File tempDatabaseDir;
   private TsFileManager tsFileManager;
   private List<TsFileResource> seqResources;
   private List<TsFileResource> unseqResources;
 
   @Before
   public void setUp() throws IOException, WriteProcessException, MetadataException {
-    tempSGDir = new File(TestConstant.BASE_OUTPUT_PATH.concat("tempSG"));
-    tempSGDir.mkdirs();
-    tsFileManager = new TsFileManager("test", "0", tempSGDir.getAbsolutePath());
+    tempDatabaseDir = new File(TestConstant.BASE_OUTPUT_PATH.concat("tempSG"));
+    tempDatabaseDir.mkdirs();
+    tsFileManager = new TsFileManager("test", "0", tempDatabaseDir.getAbsolutePath());
     seqResources = new ArrayList<>();
     for (int i = 0; i < 5; i++) {
       TsFileResource resource = generateTsFileResource(i);
@@ -75,7 +75,7 @@ public class TsFileManagerTest {
 
   @After
   public void tearDown() throws IOException, StorageEngineException {
-    FileUtils.deleteDirectory(tempSGDir);
+    FileUtils.deleteDirectory(tempDatabaseDir);
   }
 
   private TsFileResource generateTsFileResource(int id) {

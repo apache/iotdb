@@ -55,19 +55,27 @@ import java.util.Objects;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 
 public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeSinkSubtask.class);
+  public static final String SINK_METRIC_NAME = "sink";
+  public static final String METRIC_TAG_NO_PIPE = "none";
+  public static final String METRIC_TAG_SHARED_REGION = "shared";
+  private static final AtomicLong NEXT_DISPLAY_ID = new AtomicLong();
 
   // For input
   protected final UnboundedBlockingPendingQueue<Event> inputPendingQueue;
 
-  // Record these variables to provide corresponding value to tag key of monitoring metrics
   private final String pipeName;
   private final String attributeSortedString;
+  private final String attributeDisplayString;
+  private final String metricName;
+  private final Integer metricRegionId;
+  private final long displayId;
   private final int connectorIndex;
   private final boolean isExternalSink;
 
@@ -92,6 +100,9 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
         taskID,
         creationTime,
         attributeSortedString,
+        SINK_METRIC_NAME,
+        SINK_METRIC_NAME,
+        null,
         connectorIndex,
         inputPendingQueue,
         outputPipeConnector,
@@ -111,6 +122,54 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
         taskID,
         creationTime,
         attributeSortedString,
+        SINK_METRIC_NAME,
+        SINK_METRIC_NAME,
+        null,
+        connectorIndex,
+        inputPendingQueue,
+        outputPipeConnector,
+        true);
+  }
+
+  public PipeSinkSubtask(
+      final String taskID,
+      final long creationTime,
+      final String attributeSortedString,
+      final String attributeDisplayString,
+      final int connectorIndex,
+      final UnboundedBlockingPendingQueue<Event> inputPendingQueue,
+      final PipeConnector outputPipeConnector) {
+    this(
+        null,
+        taskID,
+        creationTime,
+        attributeSortedString,
+        attributeDisplayString,
+        SINK_METRIC_NAME,
+        null,
+        connectorIndex,
+        inputPendingQueue,
+        outputPipeConnector,
+        true);
+  }
+
+  public PipeSinkSubtask(
+      final String pipeName,
+      final String taskID,
+      final long creationTime,
+      final String attributeSortedString,
+      final String attributeDisplayString,
+      final int connectorIndex,
+      final UnboundedBlockingPendingQueue<Event> inputPendingQueue,
+      final PipeConnector outputPipeConnector) {
+    this(
+        pipeName,
+        taskID,
+        creationTime,
+        attributeSortedString,
+        attributeDisplayString,
+        SINK_METRIC_NAME,
+        null,
         connectorIndex,
         inputPendingQueue,
         outputPipeConnector,
@@ -126,9 +185,39 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
       final UnboundedBlockingPendingQueue<Event> inputPendingQueue,
       final PipeConnector outputPipeConnector,
       final boolean isExternalSink) {
+    this(
+        pipeName,
+        taskID,
+        creationTime,
+        attributeSortedString,
+        SINK_METRIC_NAME,
+        SINK_METRIC_NAME,
+        null,
+        connectorIndex,
+        inputPendingQueue,
+        outputPipeConnector,
+        isExternalSink);
+  }
+
+  protected PipeSinkSubtask(
+      final String pipeName,
+      final String taskID,
+      final long creationTime,
+      final String attributeSortedString,
+      final String attributeDisplayString,
+      final String metricName,
+      final Integer metricRegionId,
+      final int connectorIndex,
+      final UnboundedBlockingPendingQueue<Event> inputPendingQueue,
+      final PipeConnector outputPipeConnector,
+      final boolean isExternalSink) {
     super(taskID, creationTime, outputPipeConnector);
     this.pipeName = pipeName;
     this.attributeSortedString = attributeSortedString;
+    this.attributeDisplayString = attributeDisplayString;
+    this.metricName = metricName;
+    this.metricRegionId = metricRegionId;
+    this.displayId = NEXT_DISPLAY_ID.getAndIncrement();
     this.connectorIndex = connectorIndex;
     this.isExternalSink = isExternalSink;
     this.inputPendingQueue = inputPendingQueue;
@@ -222,7 +311,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
           "PipeConnector: "
               + outputPipeConnector.getClass().getName()
               + "(id: "
-              + taskID
+              + getDisplayTaskID()
               + ")"
               + " heartbeat failed, or encountered failure when transferring generic event. Failure: "
               + e.getMessage(),
@@ -269,7 +358,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
         LOGGER.warn(
             "Failed to discard events of pipe {} in connector subtask {}.",
             committerKey.getPipeName(),
-            taskID,
+            getDisplayTaskID(),
             e);
       }
     }
@@ -295,14 +384,14 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
       if (closeOutputPipeConnector()) {
         LOGGER.info(
             "Pipe: connector subtask {} ({}) was closed within {} ms",
-            taskID,
+            getDisplayTaskID(),
             outputPipeConnector,
             System.currentTimeMillis() - startTime);
       }
     } catch (final Exception e) {
       LOGGER.info(
           "Exception occurred when closing pipe connector subtask {}, root cause: {}",
-          taskID,
+          getDisplayTaskID(),
           ErrorHandlingCommonUtils.getRootCause(e).getMessage(),
           e);
     } finally {
@@ -341,7 +430,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
                 outputPipeConnectorOperationLock.unlock();
               }
             },
-            "PipeSinkSubtaskClose-" + taskID);
+            "PipeSinkSubtaskClose-" + getDisplayTaskID());
     closeThread.setDaemon(true);
     closeThread.start();
 
@@ -362,7 +451,7 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
       LOGGER.warn(
           "Pipe sink subtask close timed out after {} ms for {}, close operation {}.",
           timeoutInMs,
-          taskID,
+          getDisplayTaskID(),
           closeStarted.get() ? "is still running" : "will run after current connector operation");
       return false;
     }
@@ -461,6 +550,18 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
 
   public String getAttributeSortedString() {
     return attributeSortedString;
+  }
+
+  public String getAttributeDisplayString() {
+    return attributeDisplayString;
+  }
+
+  public String getMetricName() {
+    return metricName;
+  }
+
+  public Integer getMetricRegionId() {
+    return metricRegionId;
   }
 
   public int getConnectorIndex() {
@@ -582,5 +683,18 @@ public class PipeSinkSubtask extends PipeAbstractSinkSubtask {
       final EnrichedEvent event, final PipeResourceFailureType failureType) {
     PipeDataNodeAgent.task()
         .recordPipeResourceFailure(event.getPipeName(), event.getCreationTime(), failureType);
+  }
+
+  @Override
+  public String getDisplayTaskID() {
+    final String displayName = pipeName == null ? metricName : pipeName;
+    final String region = metricRegionId == null ? "" : "_region_" + metricRegionId;
+    return generateDisplayTaskID(
+        displayName + region + "_" + displayId, creationTime, connectorIndex);
+  }
+
+  static String generateDisplayTaskID(
+      final String attributeDisplayString, final long creationTime, final int connectorIndex) {
+    return String.format("%s_%s_%s", attributeDisplayString, creationTime, connectorIndex);
   }
 }

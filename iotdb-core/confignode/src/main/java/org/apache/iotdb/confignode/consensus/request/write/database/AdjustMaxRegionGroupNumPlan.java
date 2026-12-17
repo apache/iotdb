@@ -42,8 +42,8 @@ public class AdjustMaxRegionGroupNumPlan extends ConfigPhysicalPlan {
     this.maxRegionGroupNumMap = new HashMap<>();
   }
 
-  public void putEntry(String storageGroup, Pair<Integer, Integer> maxRegionGroupNum) {
-    maxRegionGroupNumMap.put(storageGroup, maxRegionGroupNum);
+  public void putEntry(String database, Pair<Integer, Integer> maxRegionGroupNum) {
+    maxRegionGroupNumMap.put(database, maxRegionGroupNum);
   }
 
   public Map<String, Pair<Integer, Integer>> getMaxRegionGroupNumMap() {
@@ -65,14 +65,14 @@ public class AdjustMaxRegionGroupNumPlan extends ConfigPhysicalPlan {
 
   @Override
   protected void deserializeImpl(ByteBuffer buffer) throws IOException {
-    int storageGroupNum = buffer.getInt();
+    int databaseNum = buffer.getInt();
 
-    for (int i = 0; i < storageGroupNum; i++) {
-      String storageGroup = ReadWriteIOUtils.readString(buffer);
+    for (int i = 0; i < databaseNum; i++) {
+      String database = ReadWriteIOUtils.readString(buffer);
       int maxSchemaRegionGroupNum = buffer.getInt();
       int maxDataRegionGroupNum = buffer.getInt();
       maxRegionGroupNumMap.put(
-          storageGroup, new Pair<>(maxSchemaRegionGroupNum, maxDataRegionGroupNum));
+          database, new Pair<>(maxSchemaRegionGroupNum, maxDataRegionGroupNum));
     }
   }
 

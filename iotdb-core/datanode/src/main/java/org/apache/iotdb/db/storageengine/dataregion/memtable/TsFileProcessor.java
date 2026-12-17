@@ -131,7 +131,7 @@ public class TsFileProcessor {
       PerformanceOverviewMetrics.getInstance();
 
   /** Storage group name of this tsfile. */
-  private final String storageGroupName;
+  private final String databaseName;
 
   /** IoTDB config. */
   private final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
@@ -172,6 +172,9 @@ public class TsFileProcessor {
    * and its flushingMemTables are all flushed, then the flush thread will close this file.)
    */
   private volatile boolean shouldClose;
+
+  /** Whether a failed TsFile force must leave this unsealed file available for WAL recovery. */
+  private volatile boolean keepTsFileForWalRecovery;
 
   /** Working memtable. */
   private IMemTable workMemTable;
@@ -216,14 +219,14 @@ public class TsFileProcessor {
 
   @SuppressWarnings("squid:S107")
   public TsFileProcessor(
-      String storageGroupName,
+      String databaseName,
       File tsfile,
       DataRegionInfo dataRegionInfo,
       CloseFileListener closeUnsealedTsFileProcessor,
       DataRegion.UpdateEndTimeCallBack updateLatestFlushTimeCallback,
       boolean sequence)
       throws IOException {
-    this.storageGroupName = storageGroupName;
+    this.databaseName = databaseName;
     // this.sequence should be assigned at first because `this` will be passed as parameter to other
     // val later
     this.sequence = sequence;
@@ -233,7 +236,7 @@ public class TsFileProcessor {
     this.updateLatestFlushTimeCallback = updateLatestFlushTimeCallback;
     this.walNode =
         WALManager.getInstance()
-            .applyForWALNode(WALManager.getApplicantUniqueId(storageGroupName, sequence));
+            .applyForWALNode(WALManager.getApplicantUniqueId(databaseName, sequence));
     flushListeners.add(FlushListener.DefaultMemTableFLushListener.INSTANCE);
     flushListeners.add(this.walNode);
     closeFileListeners.add(closeUnsealedTsFileProcessor);
@@ -242,14 +245,14 @@ public class TsFileProcessor {
 
   @SuppressWarnings("java:S107") // ignore number of arguments
   public TsFileProcessor(
-      String storageGroupName,
+      String databaseName,
       DataRegionInfo dataRegionInfo,
       TsFileResource tsFileResource,
       CloseFileListener closeUnsealedTsFileProcessor,
       DataRegion.UpdateEndTimeCallBack updateLatestFlushTimeCallback,
       boolean sequence,
       RestorableTsFileIOWriter writer) {
-    this.storageGroupName = storageGroupName;
+    this.databaseName = databaseName;
     this.tsFileResource = tsFileResource;
     this.dataRegionInfo = dataRegionInfo;
     this.writer = writer;
@@ -257,7 +260,7 @@ public class TsFileProcessor {
     this.sequence = sequence;
     this.walNode =
         WALManager.getInstance()
-            .applyForWALNode(WALManager.getApplicantUniqueId(storageGroupName, sequence));
+            .applyForWALNode(WALManager.getApplicantUniqueId(databaseName, sequence));
     flushListeners.add(FlushListener.DefaultMemTableFLushListener.INSTANCE);
     flushListeners.add(this.walNode);
     closeFileListeners.add(closeUnsealedTsFileProcessor);
@@ -319,7 +322,7 @@ public class TsFileProcessor {
         throw new WriteProcessException(
             String.format(
                 "%s: %s write WAL failed: %s",
-                storageGroupName, tsFileResource.getTsFile().getAbsolutePath(), e.getMessage()),
+                databaseName, tsFileResource.getTsFile().getAbsolutePath(), e.getMessage()),
             e);
       }
     } finally {
@@ -441,7 +444,7 @@ public class TsFileProcessor {
         throw new WriteProcessException(
             String.format(
                 "%s: %s write WAL failed: %s",
-                storageGroupName, tsFileResource.getTsFile().getAbsolutePath(), e.getMessage()),
+                databaseName, tsFileResource.getTsFile().getAbsolutePath(), e.getMessage()),
             e);
       }
     } finally {
@@ -1134,13 +1137,13 @@ public class TsFileProcessor {
 
     long correction = snapshot.getMemoryCorrection(estimatedMemTableIncrement);
     if (correction > 0) {
-      dataRegionInfo.addStorageGroupMemCost(correction);
+      dataRegionInfo.addDatabaseMemCost(correction);
       snapshot.memTable.addTVListRamCost(correction);
     } else if (correction < 0) {
       long releasedMemory = -correction;
-      dataRegionInfo.releaseStorageGroupMemCost(releasedMemory);
+      dataRegionInfo.releaseDatabaseMemCost(releasedMemory);
       snapshot.memTable.releaseTVListRamCost(releasedMemory);
-      SystemInfo.getInstance().resetStorageGroupStatus(dataRegionInfo);
+      SystemInfo.getInstance().resetDatabaseStatus(dataRegionInfo);
     }
   }
 
@@ -1199,11 +1202,11 @@ public class TsFileProcessor {
       long memTableIncrement, long chunkMetadataIncrement, long textDataIncrement)
       throws WriteProcessRejectException {
     memTableIncrement += textDataIncrement;
-    dataRegionInfo.addStorageGroupMemCost(memTableIncrement);
+    dataRegionInfo.addDatabaseMemCost(memTableIncrement);
     tsFileProcessorInfo.addTSPMemCost(chunkMetadataIncrement);
     if (dataRegionInfo.needToReportToSystem()) {
       try {
-        if (!SystemInfo.getInstance().reportStorageGroupStatus(dataRegionInfo, this)) {
+        if (!SystemInfo.getInstance().reportDatabaseStatus(dataRegionInfo, this)) {
           long startTime = System.currentTimeMillis();
           while (SystemInfo.getInstance().isRejected()) {
             // The asynchronous submitter needs the region write lock held by this insertion.
@@ -1226,9 +1229,9 @@ public class TsFileProcessor {
           }
         }
       } catch (WriteProcessRejectException e) {
-        dataRegionInfo.releaseStorageGroupMemCost(memTableIncrement);
+        dataRegionInfo.releaseDatabaseMemCost(memTableIncrement);
         tsFileProcessorInfo.releaseTSPMemCost(chunkMetadataIncrement);
-        SystemInfo.getInstance().resetStorageGroupStatus(dataRegionInfo);
+        SystemInfo.getInstance().resetDatabaseStatus(dataRegionInfo);
         throw e;
       }
     }
@@ -1255,9 +1258,9 @@ public class TsFileProcessor {
     long chunkMetadataIncrement = memIncrements[2];
 
     memTableIncrement += textDataIncrement;
-    dataRegionInfo.releaseStorageGroupMemCost(memTableIncrement);
+    dataRegionInfo.releaseDatabaseMemCost(memTableIncrement);
     tsFileProcessorInfo.releaseTSPMemCost(chunkMetadataIncrement);
-    SystemInfo.getInstance().resetStorageGroupStatus(dataRegionInfo);
+    SystemInfo.getInstance().resetDatabaseStatus(dataRegionInfo);
     workMemTable.releaseTVListRamCost(memTableIncrement);
     workMemTable.releaseTextDataSize(textDataIncrement);
   }
@@ -1302,9 +1305,11 @@ public class TsFileProcessor {
     }
   }
 
+  // A processor can receive a deletion before its first working memtable is created.
   public WALFlushListener logDeleteDataNodeInWAL(DeleteDataNode deleteDataNode) {
     walEntryNum++;
-    return walNode.log(workMemTable.getMemTableId(), deleteDataNode);
+    return walNode.log(
+        workMemTable == null ? MEMTABLE_NOT_EXIST : workMemTable.getMemTableId(), deleteDataNode);
   }
 
   public TsFileResource getTsFileResource() {
@@ -1377,7 +1382,7 @@ public class TsFileProcessor {
           logger.debug(
               "{}: flush a working memtable in async close tsfile {}, memtable size: {}, tsfile "
                   + "size: {}, plan index: [{}, {}], progress index: {}",
-              storageGroupName,
+              databaseName,
               tsFileResource.getTsFile().getAbsolutePath(),
               workMemTable.memSize(),
               tsFileResource.getTsFileSize(),
@@ -1387,7 +1392,7 @@ public class TsFileProcessor {
         } else {
           logger.debug(
               "{}: flush a NotifyFlushMemTable in async close tsfile {}, tsfile size: {}",
-              storageGroupName,
+              databaseName,
               tsFileResource.getTsFile().getAbsolutePath(),
               tsFileResource.getTsFileSize());
         }
@@ -1419,7 +1424,7 @@ public class TsFileProcessor {
       } catch (Exception e) {
         logger.error(
             "{}: {} async close failed, because",
-            storageGroupName,
+            databaseName,
             tsFileResource.getTsFile().getName(),
             e);
         return CompletableFuture.failedFuture(e);
@@ -1444,7 +1449,7 @@ public class TsFileProcessor {
       if (logger.isDebugEnabled() && tmpMemTable.isSignalMemTable()) {
         logger.debug(
             "{}: {} add a signal memtable into flushing memtable list when sync flush",
-            storageGroupName,
+            databaseName,
             tsFileResource.getTsFile().getName());
       }
       addAMemtableIntoFlushingList(tmpMemTable);
@@ -1469,7 +1474,7 @@ public class TsFileProcessor {
       } catch (InterruptedException e) {
         logger.error(
             "{}: {} wait flush finished meets error",
-            storageGroupName,
+            databaseName,
             tsFileResource.getTsFile().getName(),
             e);
         Thread.currentThread().interrupt();
@@ -1491,7 +1496,7 @@ public class TsFileProcessor {
     } catch (Exception e) {
       logger.error(
           "{}: {} add a memtable into flushing list failed",
-          storageGroupName,
+          databaseName,
           tsFileResource.getTsFile().getName(),
           e);
     } finally {
@@ -1532,7 +1537,7 @@ public class TsFileProcessor {
     if (logger.isDebugEnabled()) {
       logger.debug(
           "{}: {} Memtable (signal = {}) is added into the flushing Memtable, queue size = {}",
-          storageGroupName,
+          databaseName,
           tsFileResource.getTsFile().getName(),
           tobeFlushed.isSignalMemTable(),
           flushingMemTables.size());
@@ -1559,13 +1564,13 @@ public class TsFileProcessor {
       if (!flushingMemTables.remove(memTable)) {
         logger.warn(
             "{}: {} put the memtable (signal={}) out of flushingMemtables but it is not in the queue.",
-            storageGroupName,
+            databaseName,
             tsFileResource.getTsFile().getName(),
             memTable.isSignalMemTable());
       } else if (logger.isDebugEnabled()) {
         logger.debug(
             "{}: {} memtable (signal={}) is removed from the queue. {} left.",
-            storageGroupName,
+            databaseName,
             tsFileResource.getTsFile().getName(),
             memTable.isSignalMemTable(),
             flushingMemTables.size());
@@ -1573,28 +1578,28 @@ public class TsFileProcessor {
       memTable.release();
       MemTableManager.getInstance().decreaseMemtableNumber();
       // Reset the mem cost in StorageGroupProcessorInfo
-      dataRegionInfo.releaseStorageGroupMemCost(memTable.getTVListsRamCost());
+      dataRegionInfo.releaseDatabaseMemCost(memTable.getTVListsRamCost());
       if (logger.isDebugEnabled()) {
         logger.debug(
             "[mem control] {}: {} flush finished, try to reset system mem cost, "
                 + "flushing memtable list size: {}",
-            storageGroupName,
+            databaseName,
             tsFileResource.getTsFile().getName(),
             flushingMemTables.size());
       }
       // Report to System
-      SystemInfo.getInstance().resetStorageGroupStatus(dataRegionInfo);
+      SystemInfo.getInstance().resetDatabaseStatus(dataRegionInfo);
       SystemInfo.getInstance().resetFlushingMemTableCost(memTable.getTVListsRamCost());
       if (logger.isDebugEnabled()) {
         logger.debug(
             "{}: {} flush finished, remove a memtable from flushing list, "
                 + "flushing memtable list size: {}",
-            storageGroupName,
+            databaseName,
             tsFileResource.getTsFile().getName(),
             flushingMemTables.size());
       }
     } catch (Exception e) {
-      logger.error("{}: {}", storageGroupName, tsFileResource.getTsFile().getName(), e);
+      logger.error("{}: {}", databaseName, tsFileResource.getTsFile().getName(), e);
     } finally {
       flushQueryLock.writeLock().unlock();
       logFlushQueryWriteUnlocked();
@@ -1609,7 +1614,7 @@ public class TsFileProcessor {
       if (logger.isDebugEnabled()) {
         logger.debug(
             "{}: {} released a memtable (signal={}), flushingMemtables size ={}",
-            storageGroupName,
+            databaseName,
             tsFileResource.getTsFile().getName(),
             memTable.isSignalMemTable(),
             flushingMemTables.size());
@@ -1630,7 +1635,7 @@ public class TsFileProcessor {
       if (memTableToFlush.isEmpty()) {
         logger.info(
             "This normal memtable is empty, skip flush. {}: {}",
-            storageGroupName,
+            databaseName,
             tsFileResource.getTsFile().getName());
       } else {
         try {
@@ -1639,15 +1644,22 @@ public class TsFileProcessor {
               new MemTableFlushTask(
                   memTableToFlush,
                   writer,
-                  storageGroupName,
+                  databaseName,
                   dataRegionInfo.getDataRegion().getDataRegionIdString());
           flushTask.syncFlushMemTable();
+          // Keep the WAL checkpoint active until the flushed TsFile data is durable.
+          try {
+            writer.getTsFileOutput().force();
+          } catch (IOException e) {
+            keepTsFileForWalRecovery = true;
+            throw e;
+          }
           memTableFlushPointCount = memTableToFlush.getTotalPointsNum();
         } catch (Throwable e) {
           if (writer == null) {
             logger.info(
                 "{}: {} is closed during flush, abandon flush task",
-                storageGroupName,
+                databaseName,
                 tsFileResource.getTsFile().getAbsolutePath());
             synchronized (flushingMemTables) {
               flushingMemTables.notifyAll();
@@ -1655,21 +1667,21 @@ public class TsFileProcessor {
           } else {
             logger.error(
                 "{}: {} meet error when flushing a memtable, change system mode to error",
-                storageGroupName,
+                databaseName,
                 tsFileResource.getTsFile().getAbsolutePath(),
                 e);
             CommonDescriptor.getInstance().getConfig().handleUnrecoverableError();
             try {
               logger.error(
                   "{}: {} IOTask meets error, truncate the corrupted data",
-                  storageGroupName,
+                  databaseName,
                   tsFileResource.getTsFile().getAbsolutePath(),
                   e);
               writer.reset();
             } catch (IOException e1) {
               logger.error(
                   "{}: {} Truncate corrupted data meets error",
-                  storageGroupName,
+                  databaseName,
                   tsFileResource.getTsFile().getAbsolutePath(),
                   e1);
             }
@@ -1691,7 +1703,7 @@ public class TsFileProcessor {
             } catch (Exception e1) {
               logger.error(
                   "{}: {} Release resource meets error",
-                  storageGroupName,
+                  databaseName,
                   tsFileResource.getTsFile().getAbsolutePath(),
                   e1);
             }
@@ -1701,48 +1713,48 @@ public class TsFileProcessor {
       }
     }
 
-    try {
+    // Keep deletion registration atomic with writing modifications and releasing the memtable.
+    // Acquire the deque monitor first, matching syncReleaseFlushedMemTable's lock order.
+    synchronized (flushingMemTables) {
       flushQueryLock.writeLock().lock();
-      Iterator<Pair<Modification, IMemTable>> iterator = modsToMemtable.iterator();
-      while (iterator.hasNext()) {
-        Pair<Modification, IMemTable> entry = iterator.next();
-        if (entry.right.equals(memTableToFlush)) {
-          entry.left.setFileOffset(tsFileResource.getTsFileSize());
-          this.tsFileResource.getModFile().write(entry.left);
-          tsFileResource.getModFile().close();
-          iterator.remove();
-          logger.info(
-              "[Deletion] Deletion with path: {}, time:{}-{} written when flush memtable",
-              entry.left.getPath(),
-              ((Deletion) (entry.left)).getStartTime(),
-              ((Deletion) (entry.left)).getEndTime());
+      try {
+        try {
+          Iterator<Pair<Modification, IMemTable>> iterator = modsToMemtable.iterator();
+          while (iterator.hasNext()) {
+            Pair<Modification, IMemTable> entry = iterator.next();
+            if (entry.right.equals(memTableToFlush)) {
+              entry.left.setFileOffset(tsFileResource.getTsFileSize());
+              this.tsFileResource.getModFile().write(entry.left);
+              tsFileResource.getModFile().close();
+              iterator.remove();
+              logger.info(
+                  "[Deletion] Deletion with path: {}, time:{}-{} written when flush memtable",
+                  entry.left.getPath(),
+                  ((Deletion) (entry.left)).getStartTime(),
+                  ((Deletion) (entry.left)).getEndTime());
+            }
+          }
+        } catch (IOException e) {
+          logger.error(
+              "Meet error when writing into ModificationFile file of {} ",
+              tsFileResource.getTsFile().getAbsolutePath(),
+              e);
         }
+
+        if (logger.isDebugEnabled()) {
+          logger.debug(
+              "{}: {} try get lock to release a memtable (signal={})",
+              databaseName,
+              tsFileResource.getTsFile().getAbsolutePath(),
+              memTableToFlush.isSignalMemTable());
+        }
+
+        // For sync flush
+        syncReleaseFlushedMemTable(memTableToFlush);
+      } finally {
+        flushQueryLock.writeLock().unlock();
       }
-    } catch (IOException e) {
-      logger.error(
-          "Meet error when writing into ModificationFile file of {} ",
-          tsFileResource.getTsFile().getAbsolutePath(),
-          e);
-    } finally {
-      flushQueryLock.writeLock().unlock();
     }
-
-    if (logger.isDebugEnabled()) {
-      logger.debug(
-          "{}: {} try get lock to release a memtable (signal={})",
-          storageGroupName,
-          tsFileResource.getTsFile().getAbsolutePath(),
-          memTableToFlush.isSignalMemTable());
-    }
-
-    // For sync flush
-    syncReleaseFlushedMemTable(memTableToFlush);
-    try {
-      writer.getTsFileOutput().force();
-    } catch (IOException e) {
-      logger.error("fsync memTable data to disk error,", e);
-    }
-
     // Call flushed listener after memtable is released safely
     for (FlushListener flushListener : flushListeners) {
       flushListener.onMemTableFlushed(memTableToFlush);
@@ -1759,18 +1771,18 @@ public class TsFileProcessor {
           if (logger.isDebugEnabled()) {
             logger.debug(
                 "{}: {} flushingMemtables is empty and will close the file",
-                storageGroupName,
+                databaseName,
                 tsFileResource.getTsFile().getAbsolutePath());
           }
           endFile();
         }
         if (logger.isDebugEnabled()) {
-          logger.debug("{} flushingMemtables is clear", storageGroupName);
+          logger.debug("{} flushingMemtables is clear", databaseName);
         }
       } catch (Exception e) {
         logger.error(
             "{}: {} marking or ending file meet error",
-            storageGroupName,
+            databaseName,
             tsFileResource.getTsFile().getAbsolutePath(),
             e);
         // Truncate broken metadata
@@ -1779,7 +1791,7 @@ public class TsFileProcessor {
         } catch (IOException e1) {
           logger.error(
               "{}: {} truncate corrupted data meets error",
-              storageGroupName,
+              databaseName,
               tsFileResource.getTsFile().getAbsolutePath(),
               e1);
         }
@@ -1787,7 +1799,7 @@ public class TsFileProcessor {
         if (retryCnt < 3) {
           logger.warn(
               "{} meet error when flush FileMetadata to {}, retry it again",
-              storageGroupName,
+              databaseName,
               tsFileResource.getTsFile().getAbsolutePath(),
               e);
           retryCnt++;
@@ -1795,7 +1807,7 @@ public class TsFileProcessor {
         } else {
           logger.error(
               "{} meet error when flush FileMetadata to {}, change system mode to error",
-              storageGroupName,
+              databaseName,
               tsFileResource.getTsFile().getAbsolutePath(),
               e);
           CommonDescriptor.getInstance().getConfig().handleUnrecoverableError();
@@ -1806,7 +1818,7 @@ public class TsFileProcessor {
       if (logger.isDebugEnabled()) {
         logger.debug(
             "{}: {} try to get flushingMemtables lock.",
-            storageGroupName,
+            databaseName,
             tsFileResource.getTsFile().getAbsolutePath());
       }
       synchronized (flushingMemTables) {
@@ -1831,7 +1843,7 @@ public class TsFileProcessor {
     } catch (IOException e) {
       logger.error(
           "{}: {} update compression ratio failed",
-          storageGroupName,
+          databaseName,
           tsFileResource.getTsFile().getName(),
           e);
     }
@@ -1881,7 +1893,7 @@ public class TsFileProcessor {
     dataRegionInfo.closeTsFileProcessorAndReportToSystem(this);
     logger.info(
         "Storage group {} close and remove empty file {}",
-        storageGroupName,
+        databaseName,
         tsFileResource.getTsFile().getAbsoluteFile());
 
     writer = null;
@@ -1910,6 +1922,10 @@ public class TsFileProcessor {
 
   public Future<?> getCloseFuture() {
     return closeFuture;
+  }
+
+  public boolean shouldKeepTsFileForWalRecovery() {
+    return keepTsFileForWalRecovery;
   }
 
   public void waitUntilFlushManagerReleased() throws InterruptedException {
@@ -2167,7 +2183,7 @@ public class TsFileProcessor {
       } catch (QueryProcessException | MetadataException | IOException e) {
         logger.error(
             "{}: {} get ReadOnlyMemChunk has error",
-            storageGroupName,
+            databaseName,
             tsFileResource.getTsFile().getName(),
             e);
       } finally {
@@ -2250,7 +2266,7 @@ public class TsFileProcessor {
       } catch (QueryProcessException | MetadataException | IOException e) {
         logger.error(
             "{}: {} get ReadOnlyMemChunk has error",
-            storageGroupName,
+            databaseName,
             tsFileResource.getTsFile().getName(),
             e);
       } finally {
@@ -2348,7 +2364,7 @@ public class TsFileProcessor {
       } catch (QueryProcessException | MetadataException e) {
         logger.error(
             "{}: {} get ReadOnlyMemChunk has error",
-            storageGroupName,
+            databaseName,
             tsFileResource.getTsFile().getName(),
             e);
       } finally {
@@ -2389,7 +2405,7 @@ public class TsFileProcessor {
   public void putMemTableBackAndClose() throws TsFileProcessorException {
     if (workMemTable != null) {
       workMemTable.release();
-      dataRegionInfo.releaseStorageGroupMemCost(workMemTable.getTVListsRamCost());
+      dataRegionInfo.releaseDatabaseMemCost(workMemTable.getTVListsRamCost());
       workMemTable = null;
     }
     try {
@@ -2484,22 +2500,20 @@ public class TsFileProcessor {
 
   private void logFlushQueryWriteLocked() {
     if (logger.isDebugEnabled()) {
-      logger.debug(
-          FLUSH_QUERY_WRITE_LOCKED, storageGroupName, tsFileResource.getTsFile().getName());
+      logger.debug(FLUSH_QUERY_WRITE_LOCKED, databaseName, tsFileResource.getTsFile().getName());
     }
   }
 
   private void logFlushQueryWriteUnlocked() {
     if (logger.isDebugEnabled()) {
-      logger.debug(
-          FLUSH_QUERY_WRITE_RELEASE, storageGroupName, tsFileResource.getTsFile().getName());
+      logger.debug(FLUSH_QUERY_WRITE_RELEASE, databaseName, tsFileResource.getTsFile().getName());
     }
   }
 
   private void logFlushQueryReadUnlocked() {
     if (logger.isDebugEnabled()) {
       logger.debug(
-          "{}: {} release flushQueryLock", storageGroupName, tsFileResource.getTsFile().getName());
+          "{}: {} release flushQueryLock", databaseName, tsFileResource.getTsFile().getName());
     }
   }
 }

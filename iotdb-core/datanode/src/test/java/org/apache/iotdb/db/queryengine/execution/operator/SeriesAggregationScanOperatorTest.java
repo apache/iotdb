@@ -71,7 +71,7 @@ import static org.junit.Assert.assertEquals;
 
 public class SeriesAggregationScanOperatorTest {
 
-  private static final String SERIES_SCAN_OPERATOR_TEST_SG = "root.SeriesScanOperatorTest";
+  private static final String SERIES_SCAN_OPERATOR_TEST_DB = "root.SeriesScanOperatorTest";
   private final List<String> deviceIds = new ArrayList<>();
   private final List<MeasurementSchema> measurementSchemas = new ArrayList<>();
 
@@ -85,7 +85,7 @@ public class SeriesAggregationScanOperatorTest {
   @Before
   public void setUp() throws MetadataException, IOException, WriteProcessException {
     SeriesReaderTestUtil.setUp(
-        measurementSchemas, deviceIds, seqResources, unSeqResources, SERIES_SCAN_OPERATOR_TEST_SG);
+        measurementSchemas, deviceIds, seqResources, unSeqResources, SERIES_SCAN_OPERATOR_TEST_DB);
     this.instanceNotificationExecutor =
         IoTDBThreadPoolFactory.newFixedThreadPool(1, "test-instance-notification");
   }
@@ -629,7 +629,7 @@ public class SeriesAggregationScanOperatorTest {
       GroupByTimeParameter groupByTimeParameter)
       throws IllegalPathException {
     MeasurementPath measurementPath =
-        new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_SG + ".device0.sensor0", TSDataType.INT32);
+        new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_DB + ".device0.sensor0", TSDataType.INT32);
     Set<String> allSensors = Sets.newHashSet("sensor0");
     QueryId queryId = new QueryId("stub_query");
     FragmentInstanceId instanceId =

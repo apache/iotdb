@@ -17,14 +17,11 @@
  * under the License.
  */
 
-package org.apache.iotdb.commons.pipe.agent.plugin.builtin.sink.websocket;
+package org.apache.iotdb.db.exception;
 
-import org.apache.iotdb.commons.pipe.agent.plugin.builtin.sink.PlaceholderSink;
+public class DatabaseNotReadyException extends StorageEngineException {
 
-/**
- * This class is a placeholder and should not be initialized. It represents the Web Socket
- * connector. There is a real implementation in the server module but cannot be imported here. The
- * pipe agent in the server module will replace this class with the real implementation when
- * initializing the Web Socket connector.
- */
-public class WebSocketSink extends PlaceholderSink {}
+  public DatabaseNotReadyException(String database, int errorCode) {
+    super("the sg " + database + " may not ready now, please wait and retry later", errorCode);
+  }
+}
