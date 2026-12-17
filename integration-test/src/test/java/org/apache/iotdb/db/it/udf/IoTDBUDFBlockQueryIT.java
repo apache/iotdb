@@ -35,6 +35,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 
+import static org.apache.iotdb.db.it.utils.TestUtils.resultSetEqualTest;
 import static org.junit.Assert.*;
 
 @RunWith(IoTDBTestRunner.class)
@@ -127,6 +128,24 @@ public class IoTDBUDFBlockQueryIT {
     } catch (SQLException throwable) {
       fail(throwable.getMessage());
     }
+  }
+
+  @Test
+  public void testMappableUdfRetainsInputSharedWithCaseArgument() {
+    resultSetEqualTest(
+        "SELECT two_sum_block(s1, CASE WHEN s1 > 1 THEN s1 ELSE 0.0 END) AS total "
+            + "FROM root.vehicle.d2 WHERE time BETWEEN 1 AND 3 ORDER BY time",
+        "Time,total,",
+        new String[] {"1,1.0,", "2,4.0,", "3,6.0,"});
+  }
+
+  @Test
+  public void testMappableUdfRetainsSharedInputInSelectedRows() {
+    resultSetEqualTest(
+        "SELECT CASE WHEN s1 > 1 THEN two_sum_block(s1, s1 + 1) ELSE -1.0 END AS total "
+            + "FROM root.vehicle.d2 WHERE time BETWEEN 1 AND 3 ORDER BY time",
+        "Time,total,",
+        new String[] {"1,-1.0,", "2,5.0,", "3,7.0,"});
   }
 
   @Test
