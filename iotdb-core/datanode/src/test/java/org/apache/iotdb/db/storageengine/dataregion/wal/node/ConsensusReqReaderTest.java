@@ -25,7 +25,6 @@ import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.request.IConsensusRequest;
-import org.apache.iotdb.commons.utils.JVMCommonUtils;
 import org.apache.iotdb.consensus.common.request.IndexedConsensusRequest;
 import org.apache.iotdb.consensus.iot.log.ConsensusReqReader;
 import org.apache.iotdb.db.conf.IoTDBConfig;
@@ -65,14 +64,10 @@ public class ConsensusReqReaderTest {
   private static final String devicePath = "root.test_sg.test_d";
   private WALMode prevMode;
   private boolean prevWalFileListCacheEnabled;
-  private double prevDiskSpaceWarningThreshold;
   private WALNode walNode;
 
   @Before
   public void setUp() throws Exception {
-    prevDiskSpaceWarningThreshold =
-        CommonDescriptor.getInstance().getConfig().getDiskSpaceWarningThreshold();
-    JVMCommonUtils.setDiskSpaceWarningThreshold(0);
     EnvironmentUtils.cleanDir(logDirectory);
     prevMode = config.getWalMode();
     prevWalFileListCacheEnabled = config.isWalFileListCacheEnabled();
@@ -86,7 +81,6 @@ public class ConsensusReqReaderTest {
     walNode.close();
     config.setWalMode(prevMode);
     config.setWalFileListCacheEnabled(prevWalFileListCacheEnabled);
-    JVMCommonUtils.setDiskSpaceWarningThreshold(prevDiskSpaceWarningThreshold);
     EnvironmentUtils.cleanDir(logDirectory);
   }
 
@@ -386,6 +380,41 @@ public class ConsensusReqReaderTest {
       config.setWalBufferSize(previousWalBufferSize);
       config.setWalEntrySizeLimitInByte(previousWalEntrySizeLimit);
     }
+  }
+
+  @Test
+  public void testReqIteratorRetainsIncompleteFragmentsBetweenBatches() throws Exception {
+    final long partitionBoundary =
+        CommonDescriptor.getInstance().getConfig().getTimePartitionInterval();
+    final InsertTabletNode firstFragment =
+        getInsertTabletNode(devicePath, new long[] {partitionBoundary - 1, partitionBoundary});
+    firstFragment.setSearchIndex(1);
+    firstFragment.setLastFragment(false);
+    walNode.log(0, firstFragment, Collections.singletonList(new int[] {0, 1}));
+    walNode.rollWALFile();
+
+    final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
+    Assert.assertFalse(iterator.hasNext());
+
+    final InsertTabletNode lastFragment =
+        getInsertTabletNode(devicePath, new long[] {partitionBoundary - 1, partitionBoundary});
+    lastFragment.setSearchIndex(1);
+    walNode.log(0, lastFragment, Collections.singletonList(new int[] {1, 2}));
+    walNode.rollWALFile();
+
+    Assert.assertTrue(iterator.hasNext());
+    final IndexedConsensusRequest request = iterator.next();
+    Assert.assertEquals(1L, request.getSearchIndex());
+    Assert.assertEquals(2, request.getRequests().size());
+    final PlanNode firstPlanNode =
+        WALEntry.deserializeForConsensus(request.getRequests().get(0).serializeToByteBuffer());
+    final PlanNode lastPlanNode =
+        WALEntry.deserializeForConsensus(request.getRequests().get(1).serializeToByteBuffer());
+    Assert.assertTrue(firstPlanNode instanceof InsertTabletNode);
+    Assert.assertEquals(partitionBoundary - 1, ((InsertTabletNode) firstPlanNode).getTimes()[0]);
+    Assert.assertTrue(lastPlanNode instanceof InsertTabletNode);
+    Assert.assertEquals(partitionBoundary, ((InsertTabletNode) lastPlanNode).getTimes()[0]);
+    Assert.assertFalse(iterator.hasNext());
   }
 
   @Test

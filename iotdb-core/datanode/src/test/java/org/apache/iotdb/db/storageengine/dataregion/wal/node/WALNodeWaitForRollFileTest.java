@@ -160,6 +160,7 @@ public class WALNodeWaitForRollFileTest {
     for (int i = 1; i <= 5; i++) {
       InsertTabletNode insertTabletNode = getInsertTabletNode(devicePath, new long[] {i});
       insertTabletNode.setSearchIndex(i);
+      insertTabletNode.setLastFragment(true);
       waitForFlush(
           walNode.log(
               memTable.getMemTableId(),
@@ -183,6 +184,7 @@ public class WALNodeWaitForRollFileTest {
 
     InsertTabletNode insertTabletNode = getInsertTabletNode(devicePath, new long[] {1});
     insertTabletNode.setSearchIndex(1);
+    insertTabletNode.setLastFragment(true);
     waitForFlush(
         walNode.log(
             memTable.getMemTableId(),
@@ -263,6 +265,7 @@ public class WALNodeWaitForRollFileTest {
       // write initial data with search index
       InsertTabletNode first = getInsertTabletNode(devicePath, new long[] {1});
       first.setSearchIndex(1);
+      first.setLastFragment(true);
       waitForFlush(
           walNode.log(
               memTable.getMemTableId(),
@@ -286,6 +289,7 @@ public class WALNodeWaitForRollFileTest {
       for (int i = 2; i <= 50; i++) {
         InsertTabletNode node = getInsertTabletNode(devicePath, new long[] {i});
         node.setSearchIndex(i);
+        node.setLastFragment(true);
         lastFlushListener =
             walNode.log(
                 memTable.getMemTableId(),
