@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InPredicate;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Row;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement;
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
@@ -338,14 +339,24 @@ public class TableDeviceSchemaFetcher {
       List<String> attributes,
       DeviceEntryFetchContext context) {
     if (!TreeViewSchema.isTreeViewTable(table)) {
+      SchemaPredicateUtil.ExactTagTuple tags = null;
       for (Expression predicate : predicates) {
+        Set<IDeviceID> ids;
         if (predicate instanceof InPredicate in && in.getValue() instanceof Row) {
-          Set<IDeviceID> ids = SchemaPredicateUtil.getTupleDeviceIds(in, table);
-          if (!ids.isEmpty() && prepareTupleFilter(table, predicates, in, attributes, context)) {
-            return lookupTupleDevices(
-                database, table, ids, entries.get(database), attributes, context);
+          ids = SchemaPredicateUtil.getTupleDeviceIds(in, table);
+        } else if (predicate instanceof LogicalExpression logical
+            && logical.getOperator() == LogicalExpression.Operator.OR) {
+          if (tags == null) {
+            tags = new SchemaPredicateUtil.ExactTagTuple(table, predicates);
           }
-          break;
+          ids = tags.getDeviceIds(logical);
+        } else {
+          continue;
+        }
+        if (!ids.isEmpty()
+            && prepareTupleFilter(table, predicates, predicate, attributes, context)) {
+          return lookupTupleDevices(
+              database, table, ids, entries.get(database), attributes, context);
         }
       }
     }
@@ -359,7 +370,7 @@ public class TableDeviceSchemaFetcher {
   private static boolean prepareTupleFilter(
       TsTable table,
       List<Expression> predicates,
-      InPredicate tuple,
+      Expression tuple,
       List<String> attributes,
       DeviceEntryFetchContext context) {
     if (predicates.size() == 1) {
@@ -371,7 +382,9 @@ public class TableDeviceSchemaFetcher {
     if (!SchemaPredicateUtil.canFilterDevice(predicate, table, attributes)) {
       return false;
     }
-    Predicate<AlignedDeviceEntry> filter = createCacheFilter(table, predicate, attributes);
+    // Exact OR lookups replace SchemaRegion evaluation of attribute ranges.
+    Predicate<AlignedDeviceEntry> filter =
+        createCacheFilter(table, predicate, attributes, tuple instanceof LogicalExpression);
     if (filter == null) {
       return false;
     }
@@ -381,7 +394,10 @@ public class TableDeviceSchemaFetcher {
 
   // Return null when only SchemaRegion can evaluate the filter.
   private static Predicate<AlignedDeviceEntry> createCacheFilter(
-      TsTable table, Expression predicate, List<String> attributes) {
+      TsTable table,
+      Expression predicate,
+      List<String> attributes,
+      boolean compareAttributesAsBinary) {
     if (predicate == null) {
       return entry -> true;
     }
@@ -392,7 +408,8 @@ public class TableDeviceSchemaFetcher {
     if (filter == null || TreeViewSchema.isTreeViewTable(table)) {
       return null;
     }
-    DeviceInCacheFilterVisitor visitor = new DeviceInCacheFilterVisitor(attributes);
+    DeviceInCacheFilterVisitor visitor =
+        new DeviceInCacheFilterVisitor(attributes, compareAttributesAsBinary);
     return entry -> Boolean.TRUE.equals(visitor.process(filter, entry));
   }
 
@@ -496,7 +513,7 @@ public class TableDeviceSchemaFetcher {
 
     if (!tagSingleMatchIndexList.isEmpty()) {
       final Predicate<AlignedDeviceEntry> check =
-          createCacheFilter(tableInstance, compactedTagFuzzyPredicate, attributeColumns);
+          createCacheFilter(tableInstance, compactedTagFuzzyPredicate, attributeColumns, false);
       for (final int index : tagSingleMatchIndexList) {
         if (!tryGetDeviceInCache(
             deviceEntryMap,
