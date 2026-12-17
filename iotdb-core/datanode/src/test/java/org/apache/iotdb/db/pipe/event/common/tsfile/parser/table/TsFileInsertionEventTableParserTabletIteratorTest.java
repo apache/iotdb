@@ -25,9 +25,11 @@ import org.apache.iotdb.commons.path.PatternTreeMap;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
+import org.apache.iotdb.db.utils.TestFileEncryptionParameterProvider;
 import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
 
 import org.apache.tsfile.common.conf.TSFileDescriptor;
+import org.apache.tsfile.encrypt.EncryptParameter;
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.ChunkMetadata;
@@ -62,6 +64,64 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
 
   private static final String TABLE_NAME = "resume_table";
   private static final int ROW_COUNT = 4_000;
+
+  @Test
+  public void testEncryptedTableParserReadsPageAeadFile() throws Exception {
+    TestFileEncryptionParameterProvider.enable();
+    try {
+      final File file =
+          new File(Files.createTempDirectory("encrypted-table").toFile(), "encrypted.tsfile");
+      final List<IMeasurementSchema> schemas =
+          Arrays.asList(
+              new MeasurementSchema(
+                  "tag0", TSDataType.STRING, TSEncoding.PLAIN, CompressionType.LZ4),
+              new MeasurementSchema("s0", TSDataType.INT64, TSEncoding.PLAIN, CompressionType.LZ4));
+      try (final EncryptParameter parameter = TestFileEncryptionParameterProvider.newParameter();
+          final TsFileWriter writer = new TsFileWriter(file, parameter)) {
+        writer.registerTableSchema(
+            new TableSchema(
+                TABLE_NAME, schemas, Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD)));
+        final Tablet tablet =
+            new Tablet(
+                TABLE_NAME,
+                Arrays.asList("tag0", "s0"),
+                Arrays.asList(TSDataType.STRING, TSDataType.INT64),
+                Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD),
+                8);
+        for (int row = 0; row < 8; ++row) {
+          tablet.addTimestamp(row, row);
+          tablet.addValue(row, 0, "d0");
+          tablet.addValue(row, 1, (long) row);
+        }
+        writer.writeTable(tablet);
+      }
+
+      try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getAbsolutePath());
+          final TsFileInsertionEventTableParserTabletIterator iterator =
+              new TsFileInsertionEventTableParserTabletIterator(
+                  reader,
+                  entry -> true,
+                  new InMemoryBlock(),
+                  new InMemoryBlock(),
+                  new InMemoryBlock(),
+                  new InMemoryBlock(),
+                  new InMemoryBlock(),
+                  PatternTreeMapFactory.getModsPatternTreeMap(),
+                  Long.MIN_VALUE,
+                  Long.MAX_VALUE)) {
+        int rows = 0;
+        while (iterator.hasNext()) {
+          rows += iterator.next().getRowSize();
+        }
+        Assert.assertEquals(8, rows);
+      }
+    } finally {
+      Assert.assertEquals(
+          TestFileEncryptionParameterProvider.CREATED.get(),
+          TestFileEncryptionParameterProvider.CLOSED.get());
+      TestFileEncryptionParameterProvider.disable();
+    }
+  }
 
   @Test
   public void testTimePageGapSkipsAllValueChunks() throws Exception {
