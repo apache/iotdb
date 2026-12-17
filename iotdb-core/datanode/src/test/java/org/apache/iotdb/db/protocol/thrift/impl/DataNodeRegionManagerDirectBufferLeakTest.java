@@ -35,8 +35,10 @@ import org.apache.iotdb.db.consensus.SchemaRegionConsensusImpl;
 import org.apache.iotdb.db.exception.DataRegionException;
 import org.apache.iotdb.db.exception.metadata.SchemaDirCreationFailureException;
 import org.apache.iotdb.db.schemaengine.SchemaEngine;
+import org.apache.iotdb.db.schemaengine.rescon.CachedSchemaEngineStatistics;
 import org.apache.iotdb.db.schemaengine.schemaregion.SchemaRegionParams;
 import org.apache.iotdb.db.schemaengine.schemaregion.impl.SchemaRegionMemoryImpl;
+import org.apache.iotdb.db.schemaengine.schemaregion.impl.SchemaRegionPBTreeImpl;
 import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.iotdb.db.storageengine.dataregion.flush.TsFileFlushPolicy;
@@ -381,6 +383,16 @@ public class DataNodeRegionManagerDirectBufferLeakTest {
                 new SchemaRegionId(9107),
                 SchemaEngine.getInstance().getSchemaEngineStatistics()));
         fail("Expected schema directory initialization to fail");
+      } catch (SchemaDirCreationFailureException expected) {
+        // A file used as the schema root prevents creation after the reservation.
+      }
+      assertEquals(baseline, SystemInfo.getInstance().getDirectBufferMemoryCost());
+
+      try {
+        new SchemaRegionPBTreeImpl(
+            new SchemaRegionParams(
+                DATABASE, new SchemaRegionId(9108), new CachedSchemaEngineStatistics()));
+        fail("Expected PBTree schema directory initialization to fail");
       } catch (SchemaDirCreationFailureException expected) {
         // A file used as the schema root prevents creation after the reservation.
       }

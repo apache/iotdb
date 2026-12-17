@@ -533,6 +533,11 @@ public class DataRegion implements IDataRegionForQuery {
           e.addSuppressed(cleanupException);
         }
       }
+      try {
+        CompactionScheduleTaskManager.getInstance().unregisterDataRegion(this);
+      } catch (RuntimeException | Error cleanupException) {
+        e.addSuppressed(cleanupException);
+      }
       if (createdUpgradeModFileThreadPool != null) {
         try {
           createdUpgradeModFileThreadPool.shutdownNow();

@@ -224,40 +224,58 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
       ratisLogAppenderBufferReserved = true;
     }
 
-    initDir();
-
     try {
-      // do not write log when recover
-      isRecovering = true;
+      initDir();
+      try {
+        // do not write log when recover
+        isRecovering = true;
 
-      tagManager = new TagManager(schemaRegionDirPath, regionStatistics);
-      mtree =
-          new MTreeBelowDatabaseCachedImpl(
-              new PartialPath(databaseFullPath),
-              tagManager::readTags,
-              tagManager::readAttributes,
-              this::flushCallback,
-              measurementInitProcess(),
-              deviceInitProcess(),
-              schemaRegionId.getId(),
-              regionStatistics,
-              metric);
+        tagManager = new TagManager(schemaRegionDirPath, regionStatistics);
+        mtree =
+            new MTreeBelowDatabaseCachedImpl(
+                new PartialPath(databaseFullPath),
+                tagManager::readTags,
+                tagManager::readAttributes,
+                this::flushCallback,
+                measurementInitProcess(),
+                deviceInitProcess(),
+                schemaRegionId.getId(),
+                regionStatistics,
+                metric);
 
-      if (!config
-          .getSchemaRegionConsensusProtocolClass()
-          .equals(ConsensusFactory.RATIS_CONSENSUS)) {
-        usingMLog = true;
-        initMLog();
-      } else {
-        usingMLog = false;
+        if (!config
+            .getSchemaRegionConsensusProtocolClass()
+            .equals(ConsensusFactory.RATIS_CONSENSUS)) {
+          usingMLog = true;
+          initMLog();
+        } else {
+          usingMLog = false;
+        }
+
+        isRecovering = false;
+      } catch (IOException e) {
+        logger.error(DataNodeSchemaMessages.CANNOT_RECOVER_ALL_MTREE, databaseFullPath, e);
+        DataNodeExceptionMetrics.getInstance().recordSuspiciousDiskException(e);
       }
-
-      isRecovering = false;
-    } catch (IOException e) {
-      logger.error(DataNodeSchemaMessages.CANNOT_RECOVER_ALL_MTREE, databaseFullPath, e);
-      DataNodeExceptionMetrics.getInstance().recordSuspiciousDiskException(e);
+      initialized = true;
+    } catch (MetadataException | RuntimeException | Error e) {
+      try {
+        clear();
+      } catch (RuntimeException | Error cleanupException) {
+        e.addSuppressed(cleanupException);
+      } finally {
+        releaseRatisLogAppenderBuffer();
+      }
+      throw e;
     }
-    initialized = true;
+  }
+
+  private void releaseRatisLogAppenderBuffer() {
+    if (ratisLogAppenderBufferReserved) {
+      SystemInfo.getInstance()
+          .decreaseDirectBufferMemoryCost(config.getSchemaRatisConsensusLogAppenderBufferSizeMax());
+      ratisLogAppenderBufferReserved = false;
+    }
   }
 
   private Consumer<IMeasurementMNode<ICachedMNode>> measurementInitProcess() {
@@ -478,7 +496,9 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
         logDescriptionWriter.close();
         logDescriptionWriter = null;
       }
-      tagManager.clear();
+      if (tagManager != null) {
+        tagManager.clear();
+      }
 
       isRecovering = true;
       initialized = false;
@@ -512,11 +532,7 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
     SchemaRegionUtils.deleteSchemaRegionFolder(
         schemaRegionDirPath, logger, RegionMigrationFileRemoveRateLimiter.getInstance()::acquire);
 
-    if (ratisLogAppenderBufferReserved) {
-      SystemInfo.getInstance()
-          .decreaseDirectBufferMemoryCost(config.getSchemaRatisConsensusLogAppenderBufferSizeMax());
-      ratisLogAppenderBufferReserved = false;
-    }
+    releaseRatisLogAppenderBuffer();
   }
 
   @Override
