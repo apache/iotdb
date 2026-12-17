@@ -309,7 +309,12 @@ public class SchemaEngine {
     }
   }
 
-  public synchronized void createSchemaRegion(
+  public void createSchemaRegion(final String database, final SchemaRegionId schemaRegionId)
+      throws MetadataException {
+    createSchemaRegionAndReportNew(database, schemaRegionId);
+  }
+
+  public synchronized boolean createSchemaRegionAndReportNew(
       final String database, final SchemaRegionId schemaRegionId) throws MetadataException {
     if (this.schemaRegionMap == null) {
       throw new MetadataException(DataNodeSchemaMessages.PEER_IS_SHUTTING_DOWN);
@@ -317,7 +322,7 @@ public class SchemaEngine {
     final ISchemaRegion schemaRegion = this.schemaRegionMap.get(schemaRegionId);
     if (schemaRegion != null) {
       if (schemaRegion.getDatabaseFullPath().equals(database)) {
-        return;
+        return false;
       } else {
         throw new MetadataException(
             String.format(
@@ -329,6 +334,7 @@ public class SchemaEngine {
     }
     this.schemaRegionMap.put(
         schemaRegionId, createSchemaRegionWithoutExistenceCheck(database, schemaRegionId));
+    return true;
   }
 
   private Callable<ISchemaRegion> recoverSchemaRegionTask(

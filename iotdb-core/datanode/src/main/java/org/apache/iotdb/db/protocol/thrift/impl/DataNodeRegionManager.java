@@ -69,6 +69,7 @@ public class DataNodeRegionManager {
       new ConcurrentHashMap<>();
   private final Map<DataRegionId, ReentrantReadWriteLock> dataRegionLockMap =
       new ConcurrentHashMap<>();
+  private final Object[] regionOperationLockStripes = new Object[64];
 
   private static class DataNodeRegionManagerHolder {
     private static final DataNodeRegionManager INSTANCE = new DataNodeRegionManager();
@@ -99,7 +100,16 @@ public class DataNodeRegionManager {
     dataRegionLockMap.clear();
   }
 
-  private DataNodeRegionManager() {}
+  private DataNodeRegionManager() {
+    for (int i = 0; i < regionOperationLockStripes.length; i++) {
+      regionOperationLockStripes[i] = new Object();
+    }
+  }
+
+  private Object getRegionOperationLock(final ConsensusGroupId regionId) {
+    return regionOperationLockStripes[
+        Math.floorMod(regionId.hashCode(), regionOperationLockStripes.length)];
+  }
 
   public ReentrantReadWriteLock getRegionLock(ConsensusGroupId consensusGroupId) {
     return consensusGroupId instanceof DataRegionId
@@ -109,12 +119,22 @@ public class DataNodeRegionManager {
 
   public TSStatus createSchemaRegion(
       final TRegionReplicaSet regionReplicaSet, final String database) {
-    TSStatus tsStatus;
     final SchemaRegionId schemaRegionId =
         new SchemaRegionId(regionReplicaSet.getRegionId().getId());
+    synchronized (getRegionOperationLock(schemaRegionId)) {
+      return createSchemaRegionWithLock(regionReplicaSet, database, schemaRegionId);
+    }
+  }
+
+  private TSStatus createSchemaRegionWithLock(
+      final TRegionReplicaSet regionReplicaSet,
+      final String database,
+      final SchemaRegionId schemaRegionId) {
+    TSStatus tsStatus;
+    boolean schemaRegionCreated = false;
     try {
-      schemaEngine.createSchemaRegion(database, schemaRegionId);
-      schemaRegionLockMap.put(schemaRegionId, new ReentrantReadWriteLock(false));
+      schemaRegionCreated = schemaEngine.createSchemaRegionAndReportNew(database, schemaRegionId);
+      schemaRegionLockMap.putIfAbsent(schemaRegionId, new ReentrantReadWriteLock(false));
       final List<Peer> peers = new ArrayList<>();
       for (final TDataNodeLocation dataNodeLocation : regionReplicaSet.getDataNodeLocations()) {
         final TEndPoint endpoint =
@@ -144,6 +164,9 @@ public class DataNodeRegionManager {
           String.format(
               DataNodeMiscMessages.SCHEMA_REGION_ALREADY_EXISTS_FMT, schemaRegionId.getId()));
     } catch (final ConsensusException e) {
+      if (schemaRegionCreated) {
+        rollbackSchemaRegionCreation(schemaRegionId, database, e);
+      }
       tsStatus = new TSStatus(TSStatusCode.CREATE_REGION_ERROR.getStatusCode());
       tsStatus.setMessage(e.getMessage());
     }
@@ -151,11 +174,19 @@ public class DataNodeRegionManager {
   }
 
   public TSStatus createDataRegion(TRegionReplicaSet regionReplicaSet, String database) {
-    TSStatus tsStatus;
     DataRegionId dataRegionId = new DataRegionId(regionReplicaSet.getRegionId().getId());
+    synchronized (getRegionOperationLock(dataRegionId)) {
+      return createDataRegionWithLock(regionReplicaSet, database, dataRegionId);
+    }
+  }
+
+  private TSStatus createDataRegionWithLock(
+      TRegionReplicaSet regionReplicaSet, String database, DataRegionId dataRegionId) {
+    TSStatus tsStatus;
+    boolean dataRegionCreated = false;
     try {
-      storageEngine.createDataRegion(dataRegionId, database);
-      dataRegionLockMap.put(dataRegionId, new ReentrantReadWriteLock(false));
+      dataRegionCreated = storageEngine.createDataRegionAndReportNew(dataRegionId, database);
+      dataRegionLockMap.putIfAbsent(dataRegionId, new ReentrantReadWriteLock(false));
       List<Peer> peers = new ArrayList<>();
       for (TDataNodeLocation dataNodeLocation : regionReplicaSet.getDataNodeLocations()) {
         TEndPoint endpoint =
@@ -176,13 +207,66 @@ public class DataNodeRegionManager {
       tsStatus.setMessage(
           String.format(DataNodeMiscMessages.DATA_REGION_ALREADY_EXISTS_FMT, dataRegionId.getId()));
     } catch (ConsensusException e) {
+      if (dataRegionCreated) {
+        rollbackDataRegionCreation(dataRegionId, database, e);
+      }
       tsStatus = new TSStatus(TSStatusCode.CREATE_REGION_ERROR.getStatusCode());
       tsStatus.setMessage(e.getMessage());
     }
     return tsStatus;
   }
 
+  private void rollbackSchemaRegionCreation(
+      final SchemaRegionId schemaRegionId,
+      final String database,
+      final ConsensusException creationException) {
+    try {
+      final TSStatus rollbackStatus = deleteSchemaRegion(schemaRegionId);
+      if (rollbackStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
+          && rollbackStatus.getCode() != TSStatusCode.REGION_NOT_EXIST.getStatusCode()) {
+        LOGGER.error(
+            DataNodeMiscMessages.CREATE_SCHEMA_REGION_FAILED,
+            database,
+            rollbackStatus.getMessage());
+      }
+    } catch (final Exception e) {
+      creationException.addSuppressed(e);
+      LOGGER.error(DataNodeMiscMessages.CREATE_SCHEMA_REGION_FAILED, database, e.getMessage(), e);
+    } finally {
+      if (schemaEngine.getSchemaRegion(schemaRegionId) == null) {
+        schemaRegionLockMap.remove(schemaRegionId);
+      }
+    }
+  }
+
+  private void rollbackDataRegionCreation(
+      final DataRegionId dataRegionId,
+      final String database,
+      final ConsensusException creationException) {
+    try {
+      final TSStatus rollbackStatus = deleteDataRegion(dataRegionId);
+      if (rollbackStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
+          && rollbackStatus.getCode() != TSStatusCode.REGION_NOT_EXIST.getStatusCode()) {
+        LOGGER.error(
+            DataNodeMiscMessages.CREATE_DATA_REGION_FAILED, database, rollbackStatus.getMessage());
+      }
+    } catch (final Exception e) {
+      creationException.addSuppressed(e);
+      LOGGER.error(DataNodeMiscMessages.CREATE_DATA_REGION_FAILED, database, e.getMessage(), e);
+    } finally {
+      if (storageEngine.getDataRegion(dataRegionId) == null) {
+        dataRegionLockMap.remove(dataRegionId);
+      }
+    }
+  }
+
   public TSStatus createNewRegion(final ConsensusGroupId regionId, final String database) {
+    synchronized (getRegionOperationLock(regionId)) {
+      return createNewRegionWithLock(regionId, database);
+    }
+  }
+
+  private TSStatus createNewRegionWithLock(final ConsensusGroupId regionId, final String database) {
     final TSStatus status = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
     LOGGER.info(DataNodeMiscMessages.START_CREATE_NEW_REGION, regionId);
     try {
@@ -209,6 +293,12 @@ public class DataNodeRegionManager {
   }
 
   public TSStatus deleteDataRegion(DataRegionId dataRegionId) {
+    synchronized (getRegionOperationLock(dataRegionId)) {
+      return deleteDataRegionWithLock(dataRegionId);
+    }
+  }
+
+  private TSStatus deleteDataRegionWithLock(final DataRegionId dataRegionId) {
     try {
       TSStatus status = storageEngine.deleteDataRegion(dataRegionId);
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
@@ -227,6 +317,12 @@ public class DataNodeRegionManager {
   }
 
   public TSStatus deleteSchemaRegion(SchemaRegionId schemaRegionId) {
+    synchronized (getRegionOperationLock(schemaRegionId)) {
+      return deleteSchemaRegionWithLock(schemaRegionId);
+    }
+  }
+
+  private TSStatus deleteSchemaRegionWithLock(final SchemaRegionId schemaRegionId) {
     try {
       if (!schemaEngine.deleteSchemaRegion(schemaRegionId)) {
         return RpcUtils.getStatus(TSStatusCode.REGION_NOT_EXIST);
