@@ -112,6 +112,26 @@ public class AlignedWritableMemChunkTest {
   }
 
   @Test
+  public void testDeserializeRestoresSortedRowCount() throws IOException {
+    IMeasurementSchema schema = new MeasurementSchema("s0", TSDataType.INT64);
+    AlignedWritableMemChunk chunk =
+        new AlignedWritableMemChunk(new ArrayList<>(Arrays.asList(schema)));
+    chunk.writeAlignedPoints(0, new Object[] {1L}, Arrays.asList(schema));
+    chunk.handoverAlignedTvList();
+    Assert.assertEquals(1, chunk.rowCount());
+
+    WALByteBufferForTest buffer = new WALByteBufferForTest(ByteBuffer.allocate(1024));
+    chunk.serializeToWAL(buffer);
+    buffer.getBuffer().flip();
+    AlignedWritableMemChunk restored =
+        AlignedWritableMemChunk.deserialize(
+            new DataInputStream(new ByteArrayInputStream(buffer.getBuffer().array())));
+    Assert.assertEquals(chunk.rowCount(), restored.rowCount());
+    chunk.release();
+    restored.release();
+  }
+
+  @Test
   public void testTabletWithoutExtensionReordersExistingColumnsAndBitmaps() {
     IMeasurementSchema first = new MeasurementSchema("first", TSDataType.INT64);
     IMeasurementSchema second = new MeasurementSchema("second", TSDataType.INT32);
@@ -148,6 +168,96 @@ public class AlignedWritableMemChunkTest {
   }
 
   @Test
+  public void testWriteScenariosKeepSparseAndConsecutiveNulls() {
+    // Covers dense, sparse, null-run and block-boundary writes, flush and both clones.
+    int originalThreshold = IoTDBDescriptor.getInstance().getConfig().getTvListSortThreshold();
+    IoTDBDescriptor.getInstance().getConfig().setTVListSortThreshold(0);
+    int columns = 9;
+    int writtenColumns = 8;
+    int rows = 1220;
+    List<IMeasurementSchema> schemas = new ArrayList<>(columns);
+    for (int column = 0; column < columns; column++) {
+      schemas.add(new MeasurementSchema("s" + column, TSDataType.INT64));
+    }
+    AlignedWritableMemChunk chunk = new AlignedWritableMemChunk(new ArrayList<>(schemas));
+    Long[][] expected = new Long[rows][columns];
+    try {
+      // Dense rows.
+      Object[] denseValues = new Object[writtenColumns];
+      for (int row = 0; row < 200; row++) {
+        for (int column = 0; column < writtenColumns; column++) {
+          denseValues[column] = (long) row * 100 + column;
+          expected[row][column] = (Long) denseValues[column];
+        }
+        chunk.writeAlignedPoints(row, denseValues, schemas.subList(0, writtenColumns));
+      }
+      // One sparse measurement per row.
+      for (int row = 200; row < 400; row++) {
+        write(chunk, schemas, row, 0, (long) row, expected);
+      }
+      // Column 0 is null for 600 consecutive rows while only column 1 is written.
+      for (int row = 400; row < 1000; row++) {
+        write(chunk, schemas, row, 1, (long) row, expected);
+      }
+      // Rotating sparse columns across the block boundary.
+      for (int row = 1000; row < 1200; row++) {
+        write(chunk, schemas, row, (row - 1000) % writtenColumns, (long) row, expected);
+      }
+      // Explicit nulls must stay null.
+      for (int row = 1200; row < rows; row++) {
+        write(chunk, schemas, row, 2, null, expected);
+      }
+
+      AlignedTVList list = chunk.getWorkingTVList();
+      Assert.assertEquals(rows, list.rowCount());
+      // The untouched column stays null in every block.
+      Assert.assertNull(list.getValues().get(writtenColumns).get(0));
+      Assert.assertNull(list.getValues().get(writtenColumns).get(1));
+      assertContent(list, expected);
+      // The flush snapshot must materialize the same representation the encoder reads.
+      list.materializeOpenBlockForRead();
+      assertContent(list, expected);
+      assertContent(list.clone(), expected);
+      assertContent(list.cloneForFlushSort(), expected);
+    } finally {
+      chunk.release();
+      IoTDBDescriptor.getInstance().getConfig().setTVListSortThreshold(originalThreshold);
+    }
+  }
+
+  private static void write(
+      AlignedWritableMemChunk chunk,
+      List<IMeasurementSchema> schemas,
+      int row,
+      int column,
+      Long value,
+      Long[][] expected) {
+    chunk.writeAlignedPoints(
+        row, new Object[] {value}, Collections.singletonList(schemas.get(column)));
+    expected[row][column] = value;
+  }
+
+  private static void assertContent(AlignedTVList list, Long[][] expected) {
+    for (int row = 0; row < expected.length; row++) {
+      for (int column = 0; column < expected[row].length; column++) {
+        Long value = expected[row][column];
+        if (value == null) {
+          Assert.assertTrue(
+              "row " + row + " column " + column + " must be null", list.isNullValue(row, column));
+        } else {
+          Assert.assertFalse(
+              "row " + row + " column " + column + " must not be null",
+              list.isNullValue(row, column));
+          Assert.assertEquals(
+              "row " + row + " column " + column,
+              value.longValue(),
+              list.getLongByValueIndex(row, column));
+        }
+      }
+    }
+  }
+
+  @Test
   public void testPointsExtendColumnsAfterRemovalAndHandover() {
     IMeasurementSchema original = new MeasurementSchema("original", TSDataType.INT64);
     IMeasurementSchema added = new MeasurementSchema("added", TSDataType.INT32);
@@ -176,6 +286,29 @@ public class AlignedWritableMemChunkTest {
     Assert.assertEquals(8, chunk.getWorkingTVList().getIntByValueIndex(0, 1));
     Assert.assertEquals(3L, chunk.getWorkingTVList().getLongByValueIndex(0, 2));
     Assert.assertEquals(3.5, chunk.getWorkingTVList().getDoubleByValueIndex(0, 3), 0);
+    chunk.release();
+  }
+
+  @Test
+  public void testFullCoveragePointsWriteInReorderedPlan() {
+    IMeasurementSchema timestamp = new MeasurementSchema("timestamp", TSDataType.INT64);
+    IMeasurementSchema status = new MeasurementSchema("status", TSDataType.INT32);
+    IMeasurementSchema label = new MeasurementSchema("label", TSDataType.TEXT);
+    List<IMeasurementSchema> schemas = new ArrayList<>(Arrays.asList(timestamp, status, label));
+    AlignedWritableMemChunk chunk = new AlignedWritableMemChunk(schemas);
+    Binary text = new Binary("value", TSFileConfig.STRING_CHARSET);
+    // A reordered full-coverage plan must be routed by destination mapping.
+    chunk.writeAlignedPoints(
+        0, new Object[] {text, 1L, 2}, Arrays.asList(label, timestamp, status));
+
+    AlignedTVList list = chunk.getWorkingTVList();
+    Assert.assertEquals(1L, list.getLongByValueIndex(0, 0));
+    Assert.assertEquals(2, list.getIntByValueIndex(0, 1));
+    Assert.assertEquals(text, list.getBinaryByValueIndex(0, 2));
+    // The row covers every column, so it must not be reported as having null cells.
+    for (int column = 0; column < schemas.size(); column++) {
+      Assert.assertFalse(list.isNullValue(0, column));
+    }
     chunk.release();
   }
 
@@ -287,5 +420,112 @@ public class AlignedWritableMemChunkTest {
         chunk.release();
       }
     }
+  }
+
+  @Test
+  public void testEncodeSkipsDeletedFirstRowAndEmptyChunk() {
+    IMeasurementSchema schema = new MeasurementSchema("s0", TSDataType.INT64);
+    AlignedWritableMemChunk chunk =
+        new AlignedWritableMemChunk(new ArrayList<>(Collections.singletonList(schema)));
+    for (int i = 0; i < 3; i++) {
+      chunk.writeAlignedPoints(i, new Object[] {(long) i}, Collections.singletonList(schema));
+    }
+    chunk.getWorkingTVList().deleteTime(0, 0);
+    chunk.sortTvListForFlush();
+
+    BlockingQueue<Object> ioTaskQueue = new LinkedBlockingQueue<>();
+    BatchEncodeInfo encodeInfo = new BatchEncodeInfo(0, 0, 0, 1, 1, 10_000_000L);
+    chunk.encode(ioTaskQueue, encodeInfo, new long[1], false);
+
+    long totalPoints = 0;
+    for (Object encodedChunk : ioTaskQueue) {
+      long points =
+          ((AlignedChunkWriterImpl) encodedChunk).getTimeChunkWriter().getStatistics().getCount();
+      Assert.assertTrue("empty chunk must not be enqueued", points > 0);
+      totalPoints += points;
+    }
+    Assert.assertEquals(2, totalPoints);
+    chunk.release();
+  }
+
+  @Test
+  public void testEncodeDuplicateTimestampSpanningChunks() {
+    IMeasurementSchema schema = new MeasurementSchema("s0", TSDataType.INT64);
+    AlignedWritableMemChunk chunk =
+        new AlignedWritableMemChunk(new ArrayList<>(Collections.singletonList(schema)));
+    for (int i = 0; i < 5; i++) {
+      chunk.writeAlignedPoints(0, new Object[] {(long) i}, Collections.singletonList(schema));
+    }
+    chunk.sortTvListForFlush();
+
+    BlockingQueue<Object> ioTaskQueue = new LinkedBlockingQueue<>();
+    BatchEncodeInfo encodeInfo = new BatchEncodeInfo(0, 0, 0, 3, 3, 10_000_000L);
+    chunk.encode(ioTaskQueue, encodeInfo, new long[3], false);
+
+    long totalPoints = 0;
+    for (Object encodedChunk : ioTaskQueue) {
+      long points =
+          ((AlignedChunkWriterImpl) encodedChunk).getTimeChunkWriter().getStatistics().getCount();
+      Assert.assertTrue("empty chunk must not be enqueued", points > 0);
+      totalPoints += points;
+    }
+    Assert.assertEquals(1, totalPoints);
+    chunk.release();
+  }
+
+  @Test(timeout = 15_000)
+  public void testEncodeDoesNotLoopWhenOnePointExceedsTargetChunkSize() {
+    int originalThreshold = IoTDBDescriptor.getInstance().getConfig().getTvListSortThreshold();
+    IoTDBDescriptor.getInstance().getConfig().setTVListSortThreshold(100_000);
+    AlignedWritableMemChunk chunk = null;
+    try {
+      IMeasurementSchema schema = new MeasurementSchema("blob", TSDataType.TEXT);
+      chunk = new AlignedWritableMemChunk(new ArrayList<>(Collections.singletonList(schema)));
+      chunk.writeAlignedPoints(
+          0,
+          new Object[] {new Binary(new byte[2 * 1024 * 1024])},
+          Collections.singletonList(schema));
+      chunk.sortTvListForFlush();
+
+      BlockingQueue<Object> ioTaskQueue = new LinkedBlockingQueue<>();
+      BatchEncodeInfo encodeInfo = new BatchEncodeInfo(0, 0, 0, 2048, 100, 1024 * 1024L);
+      chunk.encode(ioTaskQueue, encodeInfo, new long[2048], false);
+      Assert.assertFalse(ioTaskQueue.isEmpty());
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setTVListSortThreshold(originalThreshold);
+      if (chunk != null) {
+        chunk.release();
+      }
+    }
+  }
+
+  @Test
+  public void testSingleMeasurementWriteToWideDevice() {
+    int columnCount = 10_000;
+    List<IMeasurementSchema> schemas = new ArrayList<>(columnCount);
+    for (int column = 0; column < columnCount; column++) {
+      schemas.add(new MeasurementSchema("s" + column, TSDataType.INT64));
+    }
+    AlignedWritableMemChunk chunk = new AlignedWritableMemChunk(schemas);
+    IMeasurementSchema lastSchema = schemas.get(columnCount - 1);
+
+    chunk.writeAlignedPoints(0, new Object[] {10L}, Collections.singletonList(lastSchema));
+
+    AlignedTVList list = chunk.getWorkingTVList();
+    Assert.assertEquals(1, list.rowCount());
+    Assert.assertEquals(10L, list.getLongByValueIndex(0, columnCount - 1));
+    for (int column = 0; column < columnCount - 1; column++) {
+      Assert.assertTrue(list.isNullValue(0, column));
+    }
+    // A second write to a new measurement must not disturb the first row.
+    IMeasurementSchema newSchema = new MeasurementSchema("new", TSDataType.INT32);
+    chunk.writeAlignedPoints(1, new Object[] {7}, Collections.singletonList(newSchema));
+    Assert.assertEquals(columnCount, chunk.getMeasurementIndex("new"));
+    Assert.assertEquals(7, list.getIntByValueIndex(1, columnCount));
+    for (int column = 0; column < columnCount; column++) {
+      Assert.assertTrue(list.isNullValue(1, column));
+    }
+    Assert.assertEquals(10L, list.getLongByValueIndex(0, columnCount - 1));
+    chunk.release();
   }
 }

@@ -27,11 +27,14 @@ import org.apache.iotdb.commons.audit.AuditEventType;
 import org.apache.iotdb.commons.audit.AuditLogOperation;
 import org.apache.iotdb.commons.audit.IAuditEntity;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
+import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
+import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.plan.relational.analyzer.NodeRef;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchema;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Identifier;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PivotRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Table;
 import org.apache.iotdb.commons.queryengine.utils.cte.CteDataStore;
@@ -46,6 +49,7 @@ import org.apache.iotdb.db.queryengine.plan.analyze.PredicateUtils;
 import org.apache.iotdb.db.queryengine.plan.analyze.QueryType;
 import org.apache.iotdb.db.queryengine.plan.analyze.TypeProvider;
 import org.apache.iotdb.db.queryengine.plan.analyze.lock.SchemaLockType;
+import org.apache.iotdb.db.queryengine.plan.execution.IQueryExecution;
 import org.apache.iotdb.db.queryengine.plan.planner.LocalExecutionPlanner;
 import org.apache.iotdb.db.queryengine.plan.planner.memory.NotThreadSafeMemoryReservationManager;
 import org.apache.iotdb.db.queryengine.plan.planner.memory.OperatorMemoryNotEnoughException;
@@ -53,6 +57,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.function.tvf.read_tsfile.
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryIOContext;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ExplainOutputFormat;
 import org.apache.iotdb.db.queryengine.statistics.QueryPlanStatistics;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.tsfile.read.filter.basic.Filter;
@@ -62,6 +67,7 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.file.Paths;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -74,6 +80,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 
 /**
@@ -86,6 +93,11 @@ public class MPPQueryContext implements IAuditEntity {
   private String sql;
   private String auditSqlString;
   private final QueryId queryId;
+  private List<CancellationListener> cancellationListeners;
+  private Runnable detachFromParent;
+  private volatile boolean cancellationRequested;
+  private boolean pivotDiscoveryRegistered;
+  private IQueryExecution queryExecution;
 
   /** The type of explanation for a query. */
   public enum ExplainType {
@@ -187,6 +199,10 @@ public class MPPQueryContext implements IAuditEntity {
 
   private Map<NodeRef<Table>, Query> cteQueries = new HashMap<>();
 
+  // A child can read the parent's snapshot but must never release it, even on retry.
+  private volatile Map<NodeRef<PivotRelation>, PivotInputStore> pivotInputStores;
+  private volatile Map<NodeRef<PivotRelation>, PivotInputStore> borrowedPivotInputStores = Map.of();
+
   // Stores the EXPLAIN/EXPLAIN ANALYZE results for Common Table Expressions (CTEs)
   // Key: CTE table reference
   // Value: Pair containing (max line length of the explain output, list of formatted explain lines)
@@ -208,6 +224,24 @@ public class MPPQueryContext implements IAuditEntity {
   private final Set<ExternalTsFileQueryResource> externalTsFileQueryResources =
       ConcurrentHashMap.newKeySet();
   private final AtomicInteger externalTsFileQueryResourceIndex = new AtomicInteger();
+
+  private boolean testInsert;
+
+  public boolean isTestInsert() {
+    return testInsert;
+  }
+
+  public void setTestInsert(boolean testInsert) {
+    this.testInsert = testInsert;
+  }
+
+  public void checkSchemaModificationAllowed() {
+    if (testInsert) {
+      throw new SemanticException(
+          DataNodeQueryMessages
+              .EXCEPTION_TEST_INSERTION_REQUIRES_EXISTING_SCHEMA_DEVICES_AND_ATTRIBUTES_METADATA_CHANGES_ARE_NOT_ALLOWED_8CF4EF1B);
+    }
+  }
 
   @TestOnly
   public MPPQueryContext(QueryId queryId) {
@@ -282,6 +316,7 @@ public class MPPQueryContext implements IAuditEntity {
   }
 
   public void prepareForRetry() {
+    releaseOwnedPivotInputStores();
     queryAttemptId++;
     if (!isInnerTriggeredQuery()) {
       cleanUpCte();
@@ -383,9 +418,105 @@ public class MPPQueryContext implements IAuditEntity {
   }
 
   public void checkTimeOut() {
+    if (isCancellationRequested()) {
+      throw new IoTDBRuntimeException(
+          DataNodeQueryMessages.QUERY_KILLED_BY_OTHERS,
+          TSStatusCode.QUERY_WAS_KILLED.getStatusCode(),
+          true);
+    }
     long currentTime = System.currentTimeMillis();
     if (currentTime - startTime >= timeOut) {
       throw new QueryTimeoutRuntimeException(startTime, currentTime, timeOut);
+    }
+  }
+
+  public boolean isPivotDiscoveryRegistered() {
+    return pivotDiscoveryRegistered;
+  }
+
+  public void setPivotDiscoveryRegistered(boolean registered) {
+    pivotDiscoveryRegistered = registered;
+  }
+
+  public boolean isCancellationRequested() {
+    return cancellationRequested;
+  }
+
+  public void cancelQuery() {
+    cancelQueryWith(IQueryExecution::cancel);
+  }
+
+  @FunctionalInterface
+  private interface CancellationListener {
+    void onCancel(Consumer<IQueryExecution> cancel);
+  }
+
+  /** Propagate the same cancellation action to discovery children for the entire broadcast. */
+  public void cancelQueryWith(Consumer<IQueryExecution> cancel) {
+    cancelQuery(null, cancel);
+  }
+
+  // A KILL routed to an already published execution must also reach discovery during retry.
+  public void cancelQuery(IQueryExecution alreadyCancelled, Consumer<IQueryExecution> cancel) {
+    List<CancellationListener> listeners;
+    IQueryExecution execution;
+    synchronized (this) {
+      if (cancellationRequested) {
+        return;
+      }
+      cancellationRequested = true;
+      listeners = cancellationListeners == null ? List.of() : cancellationListeners;
+      cancellationListeners = null;
+      execution = queryExecution;
+    }
+    for (CancellationListener listener : listeners) {
+      listener.onCancel(cancel);
+    }
+    if (execution != null && execution != alreadyCancelled) {
+      cancel.accept(execution);
+    }
+  }
+
+  public void addCancellationListener(Runnable listener) {
+    addCancellationListener(ignored -> listener.run());
+  }
+
+  private void addCancellationListener(CancellationListener listener) {
+    boolean runImmediately;
+    synchronized (this) {
+      runImmediately = cancellationRequested;
+      if (!runImmediately) {
+        if (cancellationListeners == null) {
+          cancellationListeners = new ArrayList<>();
+        }
+        cancellationListeners.add(listener);
+      }
+    }
+    if (runImmediately) {
+      listener.onCancel(IQueryExecution::cancel);
+    }
+  }
+
+  private synchronized void removeCancellationListener(CancellationListener listener) {
+    if (cancellationListeners != null) {
+      cancellationListeners.remove(listener);
+    }
+  }
+
+  public void setParentQueryContext(MPPQueryContext parent) {
+    CancellationListener listener = this::cancelQueryWith;
+    detachFromParent = () -> parent.removeCancellationListener(listener);
+    parent.addCancellationListener(listener);
+  }
+
+  public void setQueryExecution(IQueryExecution execution) {
+    boolean cancelImmediately;
+    synchronized (this) {
+      queryExecution = execution;
+      cancelImmediately = cancellationRequested;
+    }
+    if (cancelImmediately) {
+      execution.cancel();
     }
   }
 
@@ -1077,6 +1208,77 @@ public class MPPQueryContext implements IAuditEntity {
 
   public void addCteQuery(Table table, Query query) {
     cteQueries.put(NodeRef.of(table), query);
+  }
+
+  public synchronized PivotInputStore getPivotInputStore(PivotRelation relation) {
+    NodeRef<PivotRelation> key = NodeRef.of(relation);
+    return pivotInputStores == null
+        ? borrowedPivotInputStores.get(key)
+        : pivotInputStores.getOrDefault(key, borrowedPivotInputStores.get(key));
+  }
+
+  public Map<NodeRef<PivotRelation>, PivotInputStore> getPivotInputStores() {
+    if (pivotInputStores == null) {
+      return borrowedPivotInputStores;
+    }
+    synchronized (this) {
+      if (pivotInputStores == null) {
+        return borrowedPivotInputStores;
+      }
+      if (borrowedPivotInputStores.isEmpty()) {
+        return Map.copyOf(pivotInputStores);
+      }
+      Map<NodeRef<PivotRelation>, PivotInputStore> stores = new HashMap<>(borrowedPivotInputStores);
+      stores.putAll(pivotInputStores);
+      return Map.copyOf(stores);
+    }
+  }
+
+  public void borrowPivotInputStores(Map<NodeRef<PivotRelation>, PivotInputStore> stores) {
+    if (!stores.isEmpty()) {
+      borrowedPivotInputStores = Map.copyOf(stores);
+    }
+  }
+
+  public synchronized void addPivotInputStore(PivotRelation relation, PivotInputStore store) {
+    // Cancellation may have released the previous stores while discovery was reading its last
+    // batch.
+    if (cancellationRequested) {
+      checkTimeOut();
+    }
+    if (pivotInputStores == null) {
+      pivotInputStores = new HashMap<>();
+    }
+    PivotInputStore previous = pivotInputStores.put(NodeRef.of(relation), store);
+    if (previous != null && previous != store) {
+      previous.clear();
+    }
+  }
+
+  public void releaseOwnedPivotInputStores() {
+    if (pivotInputStores == null) {
+      return;
+    }
+    Map<NodeRef<PivotRelation>, PivotInputStore> owned;
+    synchronized (this) {
+      owned = pivotInputStores;
+      pivotInputStores = null;
+    }
+    if (owned != null) {
+      owned.values().forEach(PivotInputStore::clear);
+    }
+  }
+
+  public void releasePivotInputStores() {
+    Runnable detach = detachFromParent;
+    if (detach != null) {
+      detach.run();
+      detachFromParent = null;
+    }
+    releaseOwnedPivotInputStores();
+    if (!borrowedPivotInputStores.isEmpty()) {
+      borrowedPivotInputStores = Map.of();
+    }
   }
 
   public Map<NodeRef<Table>, Query> getCteQueries() {

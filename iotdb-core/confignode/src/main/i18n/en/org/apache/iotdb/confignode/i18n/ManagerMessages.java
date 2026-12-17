@@ -20,6 +20,21 @@
 package org.apache.iotdb.confignode.i18n;
 
 public final class ManagerMessages {
+  public static final String MESSAGE_INVALID_PIVOT_CONFIGURATION_VALUE_FOR_ARG_ARG_AB194F23 =
+      "Invalid PIVOT configuration value for %s: %s";
+  public static final String EXCEPTION_DB_FIXED_ORDER_ONLY_ALLOCATES_NEW_REGIONGROUPS_CC123FDF =
+      "DB_FIXED_ORDER only allocates new RegionGroups.";
+
+  public static final String
+      LOG_USING_PGP_FOR_NEW_REGIONGROUPS_IN_DATABASE_ARG_BECAUSE_DATANODE_ARG_IN_THE_DB_FIXED_ORDER_WINDOW_ARG_IS_INELIGIBLE_36527B92 =
+          "Using PGP for new RegionGroups in database {} because DataNode {} in the DB_FIXED_ORDER window {} is ineligible";
+
+  public static final String
+      EXCEPTION_FAILED_TO_CREATE_OR_ALTER_TOPIC_REALTIME_MODE_ARG_CONFLICTS_WITH_ARG_ARG_D08CF59B =
+          "Failed to create or alter topic, realtime.mode=%s conflicts with %s=%s";
+  public static final String
+      EXCEPTION_FAILED_TO_CREATE_OR_ALTER_TOPIC_UNSUPPORTED_REALTIME_MODE_ARG_EXPECTED_ONE_OF_STREAM_BATCH_79399284 =
+          "Failed to create or alter topic, unsupported realtime.mode=%s, expected one of [stream, batch]";
 
   public static final String ACTIVATEDATAALLOTTABLE_ACTIVATE_SERIESPARTITIONSLOT =
       "[ActivateDataAllotTable] Activate SeriesPartitionSlot {} ";
@@ -117,6 +132,8 @@ public final class ManagerMessages {
       "Failed in the read/write API executing the consensus layer due to: ";
   public static final String FAILED_TO_ACQUIRE_LOCK_WHEN_PARSEHEARTBEAT_FROM_NODE_ID =
       "Failed to acquire lock when parseHeartbeat from node (id={}).";
+  public static final String LOG_FAILED_TO_PARSE_SHUTDOWN_PROGRESS_HEARTBEAT_FROM_DATANODE_ARG_3E30F09E =
+      "Failed to parse shutdown progress heartbeat from DataNode {}.";
   public static final String FAILED_TO_ACQUIRE_PIPE_LOCK_FOR_AUTO_RESTART_PIPE_TASK =
       "Failed to acquire pipe lock for auto restart pipe task.";
   public static final String FAILED_TO_ACQUIRE_PIPE_LOCK_FOR_HANDLING_SUCCESSFUL_RESTART =

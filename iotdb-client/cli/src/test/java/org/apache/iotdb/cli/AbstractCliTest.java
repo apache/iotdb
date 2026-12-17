@@ -118,6 +118,59 @@ public class AbstractCliTest {
   }
 
   @Test
+  public void testCustomSuccessMessageIsSeparateFromGenericMessage() throws Exception {
+    String sql = "DROP TABLE test_table";
+    String statusMessage =
+        "Table deletion task 123 has been submitted for asynchronous execution. "
+            + "Query information_schema.drop_table_procedures to check its progress.";
+    when(connection.getParams())
+        .thenReturn(new IoTDBConnectionParams("jdbc:iotdb://localhost:6667/"));
+    when(connection.getLastStatementMessage()).thenReturn(statusMessage);
+    Statement statement = mock(Statement.class);
+    when(connection.createStatement()).thenReturn(statement);
+    when(statement.execute(sql)).thenReturn(false);
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    try (PrintStream printer = new PrintStream(out, true, StandardCharsets.UTF_8.name())) {
+      CliContext ctx = new CliContext(System.in, printer, System.err, ExitType.EXCEPTION);
+
+      AbstractCli.handleInputCmd(ctx, sql, connection);
+
+      String output = new String(out.toByteArray(), StandardCharsets.UTF_8);
+      assertTrue(output.contains(statusMessage));
+      assertTrue(output.contains("The statement is executed successfully"));
+      assertTrue(
+          output.indexOf(statusMessage) < output.indexOf("The statement is executed successfully"));
+      assertFalse(output.contains("The statement is executed successfully. " + statusMessage));
+    }
+  }
+
+  @Test
+  public void testNoOpSuccessMessageIsSeparateFromGenericMessage() throws Exception {
+    String sql = "DROP TABLE IF EXISTS missing_table";
+    String statusMessage =
+        "Table deletion is asynchronous. The specified table does not exist; no task was submitted.";
+    when(connection.getParams())
+        .thenReturn(new IoTDBConnectionParams("jdbc:iotdb://localhost:6667/"));
+    when(connection.getLastStatementMessage()).thenReturn(statusMessage);
+    Statement statement = mock(Statement.class);
+    when(connection.createStatement()).thenReturn(statement);
+    when(statement.execute(sql)).thenReturn(false);
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    try (PrintStream printer = new PrintStream(out, true, StandardCharsets.UTF_8.name())) {
+      CliContext ctx = new CliContext(System.in, printer, System.err, ExitType.EXCEPTION);
+
+      AbstractCli.handleInputCmd(ctx, sql, connection);
+
+      String output = new String(out.toByteArray(), StandardCharsets.UTF_8);
+      assertTrue(output.contains(statusMessage));
+      assertTrue(output.contains("The statement is executed successfully"));
+      assertTrue(
+          output.indexOf(statusMessage) < output.indexOf("The statement is executed successfully"));
+      assertFalse(output.contains("The statement is executed successfully. " + statusMessage));
+    }
+  }
+
+  @Test
   public void testInit() {
     AbstractCli.init();
     String[] keywords = {

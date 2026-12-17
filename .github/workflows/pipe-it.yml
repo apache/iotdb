@@ -52,6 +52,7 @@ jobs:
         cluster2: [HighPerformanceMode]
         os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - name: Set up JDK ${{ matrix.java }}
@@ -141,6 +142,7 @@ jobs:
         os: [ubuntu-latest]
         shard: [0, 1, 2]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - name: Set up JDK ${{ matrix.java }}
@@ -237,6 +239,7 @@ jobs:
         os: [ubuntu-latest]
         shard: [0, 1, 2]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - name: Set up JDK ${{ matrix.java }}
@@ -333,6 +336,7 @@ jobs:
         os: [ubuntu-latest]
         shard: [0, 1, 2]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - name: Set up JDK ${{ matrix.java }}
@@ -426,6 +430,7 @@ jobs:
         os: [ubuntu-latest]
         shard: [0, 1, 2]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - name: Set up JDK ${{ matrix.java }}
@@ -521,6 +526,7 @@ jobs:
         os: [ubuntu-latest]
         shard: [0, 1, 2]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - name: Set up JDK ${{ matrix.java }}
@@ -614,6 +620,7 @@ jobs:
         cluster3: [ ScalableSingleNodeMode ]
         os: [ ubuntu-latest ]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - name: Set up JDK ${{ matrix.java }}

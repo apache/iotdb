@@ -38,8 +38,9 @@ import org.apache.iotdb.db.consensus.DataRegionConsensusImpl;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.consensus.ReplicateProgressDataNodeManager;
+import org.apache.iotdb.db.pipe.event.common.PipeInsertionEvent;
+import org.apache.iotdb.db.pipe.event.common.deletion.PipeDeleteDataNodeEvent;
 import org.apache.iotdb.db.pipe.event.common.heartbeat.PipeHeartbeatEvent;
-import org.apache.iotdb.db.pipe.event.common.tablet.PipeInsertNodeTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.event.realtime.PipeRealtimeEvent;
 import org.apache.iotdb.db.pipe.metric.overview.PipeDataNodeSinglePipeMetrics;
@@ -77,6 +78,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_END_TIME_KEY;
+import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_LOOSE_RANGE_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_MODS_DEFAULT_VALUE;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_MODS_ENABLE_DEFAULT_VALUE;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_MODS_ENABLE_KEY;
@@ -88,12 +90,16 @@ import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.E
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_REALTIME_LOOSE_RANGE_TIME_VALUE;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_START_TIME_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_TSFILE_PARSER_KEY;
+import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.EXTRACTOR_TSFILE_PARSER_PRE_ALLOCATED_MEMORY_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_END_TIME_KEY;
+import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_LOOSE_RANGE_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_MODS_ENABLE_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_MODS_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_REALTIME_LOOSE_RANGE_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_START_TIME_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_TSFILE_PARSER_KEY;
+import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.SOURCE_TSFILE_PARSER_PRE_ALLOCATED_MEMORY_KEY;
+import static org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant.TSFILE_PARSER_PRE_ALLOCATED_MEMORY_DEFAULT_VALUE;
 import static org.apache.iotdb.commons.pipe.source.IoTDBSource.getSkipIfNoPrivileges;
 import static org.apache.ratis.thirdparty.com.google.common.base.MoreObjects.toStringHelper;
 
@@ -134,6 +140,9 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
 
   private boolean shouldTransferModFile; // Whether to transfer mods
   private String tsFileParser;
+  // The parser memory of this pipe that is pre-allocated instead of grown column by column,
+  // configured with source.tsfile.parser.pre-allocated-memory
+  private long tsFileParserPreAllocatedMemorySizeInBytes;
 
   private boolean sloppyTimeRange; // true to disable time range filter after extraction
   private boolean sloppyPattern; // true to disable pattern filter after extraction
@@ -196,13 +205,20 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
     final String extractorRealtimeLooseRangeValue =
         parameters
             .getStringOrDefault(
-                Arrays.asList(EXTRACTOR_REALTIME_LOOSE_RANGE_KEY, SOURCE_REALTIME_LOOSE_RANGE_KEY),
+                Arrays.asList(
+                    EXTRACTOR_REALTIME_LOOSE_RANGE_KEY,
+                    SOURCE_REALTIME_LOOSE_RANGE_KEY,
+                    EXTRACTOR_LOOSE_RANGE_KEY,
+                    SOURCE_LOOSE_RANGE_KEY),
                 EXTRACTOR_REALTIME_LOOSE_RANGE_DEFAULT_VALUE)
             .trim();
-    if (EXTRACTOR_REALTIME_LOOSE_RANGE_ALL_VALUE.equalsIgnoreCase(
-        extractorRealtimeLooseRangeValue)) {
+    if (EXTRACTOR_REALTIME_LOOSE_RANGE_ALL_VALUE.equalsIgnoreCase(extractorRealtimeLooseRangeValue)
+        || Boolean.parseBoolean(extractorRealtimeLooseRangeValue)) {
       sloppyTimeRange = true;
       sloppyPattern = true;
+    } else if (Boolean.FALSE.toString().equalsIgnoreCase(extractorRealtimeLooseRangeValue)) {
+      sloppyTimeRange = false;
+      sloppyPattern = false;
     } else {
       final Set<String> sloppyOptionSet =
           Arrays.stream(extractorRealtimeLooseRangeValue.split(","))
@@ -252,6 +268,14 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
     tablePattern = TablePattern.parsePipePatternFromSourceParameters(parameters);
     tsFileParser =
         parameters.getStringByKeys(EXTRACTOR_TSFILE_PARSER_KEY, SOURCE_TSFILE_PARSER_KEY);
+    tsFileParserPreAllocatedMemorySizeInBytes =
+        Math.max(
+            0,
+            parameters.getLongOrDefault(
+                Arrays.asList(
+                    EXTRACTOR_TSFILE_PARSER_PRE_ALLOCATED_MEMORY_KEY,
+                    SOURCE_TSFILE_PARSER_PRE_ALLOCATED_MEMORY_KEY),
+                TSFILE_PARSER_PRE_ALLOCATED_MEMORY_DEFAULT_VALUE));
 
     final DataRegion dataRegion =
         StorageEngine.getInstance().getDataRegion(new DataRegionId(environment.getRegionId()));
@@ -501,19 +525,26 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
         && ((PipeRealtimeEvent) last).getEvent() instanceof ProgressReportEvent) {
       final ProgressReportEvent oldEvent =
           (ProgressReportEvent) ((PipeRealtimeEvent) last).getEvent();
-      oldEvent.bindProgressIndex(
-          oldEvent
-              .getProgressIndex()
-              .updateToMinimumEqualOrIsAfterProgressIndex(event.getProgressIndex()));
-      event.decreaseReferenceCount(PipeRealtimeDataRegionSource.class.getName(), false);
-      return;
+      // Supply takes the same monitor in increaseReferenceCount after polling. Never change a
+      // report after the source has checked its progress against the pending files.
+      synchronized (oldEvent) {
+        if (pendingQueue.peekLast() == last) {
+          oldEvent.bindProgressIndex(
+              oldEvent
+                  .getProgressIndex()
+                  .updateToMinimumEqualOrIsAfterProgressIndex(event.getProgressIndex()));
+          event.decreaseReferenceCount(PipeRealtimeDataRegionSource.class.getName(), false);
+          return;
+        }
+      }
     }
     pendingQueue.offer(event);
   }
 
   protected void maySkipIndex4Event(final PipeRealtimeEvent event) {
-    if (event.getEvent() instanceof PipeTsFileInsertionEvent
-        || event.getEvent() instanceof PipeInsertNodeTabletInsertionEvent) {
+    if (event.getEvent() instanceof PipeInsertionEvent
+        || event.getEvent() instanceof PipeDeleteDataNodeEvent
+        || event.getEvent() instanceof ProgressReportEvent) {
       maySkipProgressIndexForRealtimeEvent(event);
     }
   }
@@ -693,14 +724,30 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
     return tsFileParser;
   }
 
+  public final long getTsFileParserPreAllocatedMemorySizeInBytes() {
+    return tsFileParserPreAllocatedMemorySizeInBytes;
+  }
+
   private void maySkipProgressIndexForRealtimeEvent(final PipeRealtimeEvent event) {
+    // A filtered delete can commit its original index just like a standalone report.
+    // Neither has an epoch, so both must be checked against every pending TsFile.
+    final TsFileEpoch epoch = event.getTsFileEpoch();
     if (PipeTsFileEpochProgressIndexKeeper.getInstance()
         .isProgressIndexAfterOrEquals(
             dataRegionId,
             tsFileDedupScopeID,
-            event.getTsFileEpoch().getFilePath(),
+            epoch == null ? null : epoch.getFilePath(),
             getProgressIndex4RealtimeEvent(event))) {
-      event.skipReportOnCommit();
+      if (event.getEvent() instanceof PipeInsertionEvent) {
+        ((PipeInsertionEvent) event.getEvent()).skipReportOnCommitAndGeneratedEvents();
+        if (event.getEvent() instanceof PipeTsFileInsertionEvent) {
+          // Suppressed events cannot retire their own entry through a progress report.
+          final PipeTsFileInsertionEvent file = (PipeTsFileInsertionEvent) event.getEvent();
+          file.addOnTransferredHook(file::eliminateProgressIndex);
+        }
+      } else {
+        event.skipReportOnCommit();
+      }
       if (LOGGER.isDebugEnabled()) {
         LOGGER.debug(
             DataNodePipeMessages.PIPE_ON_DATA_REGION_SKIP_COMMIT_OF,

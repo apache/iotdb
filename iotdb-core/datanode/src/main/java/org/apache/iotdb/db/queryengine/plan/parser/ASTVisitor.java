@@ -180,6 +180,10 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowClusterIdStat
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowClusterStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowConfigNodesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowContinuousQueriesStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateContinuousQueryStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateDatabaseStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateFunctionStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateTriggerStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCurrentTimestampStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowDataNodesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowDatabaseStatement;
@@ -206,6 +210,8 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipePl
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.DropPipePluginStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.DropPipeStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePipePluginStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipeMemoryStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipePluginsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipesStatement;
@@ -219,6 +225,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.Alte
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.CreateTopicStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.DropSubscriptionStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.DropTopicStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowCreateTopicStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowSubscriptionsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowTopicsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ActivateTemplateStatement;
@@ -227,6 +234,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.CreateSc
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.DeactivateTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.DropSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.SetSchemaTemplateStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowCreateSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowNodesInSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowPathSetTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowPathsUsingTemplateStatement;
@@ -266,6 +274,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.sys.quota.ShowThrottleQuot
 import org.apache.iotdb.db.schemaengine.template.TemplateAlterOperationType;
 import org.apache.iotdb.db.storageengine.load.config.LoadTsFileConfigurator;
 import org.apache.iotdb.db.utils.DataNodeDateTimeUtils;
+import org.apache.iotdb.rpc.subscription.config.TopicProperty;
 import org.apache.iotdb.trigger.api.enums.TriggerEvent;
 import org.apache.iotdb.trigger.api.enums.TriggerType;
 
@@ -898,6 +907,11 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
     return showDatabaseStatement;
   }
 
+  @Override
+  public Statement visitShowCreateDatabase(IoTDBSqlParser.ShowCreateDatabaseContext ctx) {
+    return new ShowCreateDatabaseStatement(parseAlignedDevice(ctx.fullPath()));
+  }
+
   // Show Devices ========================================================================
 
   @Override
@@ -1091,6 +1105,11 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
     return new ShowFunctionsStatement();
   }
 
+  @Override
+  public Statement visitShowCreateFunction(IoTDBSqlParser.ShowCreateFunctionContext ctx) {
+    return new ShowCreateFunctionStatement(parseIdentifier(ctx.udfName.getText()));
+  }
+
   // Create Trigger =====================================================================
   @Override
   public Statement visitCreateTrigger(IoTDBSqlParser.CreateTriggerContext ctx) {
@@ -1152,6 +1171,11 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
   }
 
   @Override
+  public Statement visitShowCreateTrigger(IoTDBSqlParser.ShowCreateTriggerContext ctx) {
+    return new ShowCreateTriggerStatement(parseIdentifier(ctx.triggerName.getText()));
+  }
+
+  @Override
   public Statement visitCreateService(IoTDBSqlParser.CreateServiceContext ctx) {
     throw new UnsupportedOperationException(SERVICE_MANAGEMENT_NOT_SUPPORTED);
   }
@@ -1188,7 +1212,7 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
         parseIdentifier(ctx.pluginName.getText()),
         ctx.IF() != null && ctx.NOT() != null && ctx.EXISTS() != null,
         parseStringLiteral(ctx.className.getText()),
-        parseAndValidateURI(ctx.uriClause()));
+        ctx.uriClause() == null ? null : parseAndValidateURI(ctx.uriClause()));
   }
 
   // Drop PipePlugin =====================================================================
@@ -1204,6 +1228,11 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
   @Override
   public Statement visitShowPipePlugins(IoTDBSqlParser.ShowPipePluginsContext ctx) {
     return new ShowPipePluginsStatement();
+  }
+
+  @Override
+  public Statement visitShowCreatePipePlugin(IoTDBSqlParser.ShowCreatePipePluginContext ctx) {
+    return new ShowCreatePipePluginStatement(parseIdentifier(ctx.pluginName.getText()));
   }
 
   // Show Child Paths =====================================================================
@@ -1311,6 +1340,12 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
   @Override
   public Statement visitShowContinuousQueries(IoTDBSqlParser.ShowContinuousQueriesContext ctx) {
     return new ShowContinuousQueriesStatement();
+  }
+
+  @Override
+  public Statement visitShowCreateContinuousQuery(
+      IoTDBSqlParser.ShowCreateContinuousQueryContext ctx) {
+    return new ShowCreateContinuousQueryStatement(parseIdentifier(ctx.cqId.getText()));
   }
 
   // Create Logical View
@@ -4257,6 +4292,12 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
   }
 
   @Override
+  public Statement visitShowCreateSchemaTemplate(
+      IoTDBSqlParser.ShowCreateSchemaTemplateContext ctx) {
+    return new ShowCreateSchemaTemplateStatement(parseIdentifier(ctx.templateName.getText()));
+  }
+
+  @Override
   public Statement visitShowNodesInSchemaTemplate(
       IoTDBSqlParser.ShowNodesInSchemaTemplateContext ctx) {
     String templateName = parseIdentifier(ctx.templateName.getText());
@@ -4507,6 +4548,11 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
   }
 
   @Override
+  public Statement visitShowCreatePipe(IoTDBSqlParser.ShowCreatePipeContext ctx) {
+    return new ShowCreatePipeStatement(parseIdentifier(ctx.pipeName.getText()));
+  }
+
+  @Override
   public Statement visitShowReceivers(IoTDBSqlParser.ShowReceiversContext ctx) {
     return new ShowReceiversStatement();
   }
@@ -4555,9 +4601,16 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
       List<IoTDBSqlParser.TopicAttributeClauseContext> contexts) {
     final Map<String, String> collectorMap = new HashMap<>();
     for (IoTDBSqlParser.TopicAttributeClauseContext context : contexts) {
-      collectorMap.put(
-          parseStringLiteral(context.topicKey.getText()),
-          parseStringLiteral(context.topicValue.getText()));
+      final String key =
+          TopicProperty.canonicalizeKey(parseStringLiteral(context.topicKey.getText()));
+      if (collectorMap.containsKey(key)) {
+        throw new SemanticException(
+            String.format(
+                DataNodeQueryMessages
+                    .EXCEPTION_FAILED_TO_CREATE_OR_ALTER_TOPIC_DUPLICATE_ARG_ATTRIBUTES_ARE_NOT_ALLOWED_27315578,
+                key));
+      }
+      collectorMap.put(key, parseStringLiteral(context.topicValue.getText()));
     }
     return collectorMap;
   }
@@ -4587,6 +4640,11 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
     }
 
     return showTopicsStatement;
+  }
+
+  @Override
+  public Statement visitShowCreateTopic(IoTDBSqlParser.ShowCreateTopicContext ctx) {
+    return new ShowCreateTopicStatement(parseIdentifier(ctx.topicName.getText()));
   }
 
   @Override

@@ -79,7 +79,7 @@ import static org.apache.tsfile.utils.TsFileGeneratorUtils.alignDeviceOffset;
 @SuppressWarnings("OptionalGetWithoutIsPresent")
 public class CrossSpaceCompactionWithFastPerformerValidationTest extends AbstractCompactionTest {
   TsFileManager tsFileManager =
-      new TsFileManager(COMPACTION_TEST_SG, "0", STORAGE_GROUP_DIR.getPath());
+      new TsFileManager(COMPACTION_TEST_DB, "0", STORAGE_GROUP_DIR.getPath());
 
   private final String oldThreadName = Thread.currentThread().getName();
 
@@ -2116,10 +2116,10 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     performer.perform();
 
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG + "-" + "0");
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB + "-" + "0");
     CompactionUtils.combineModsInInnerCompaction(sourceFiles, targetResources.get(0));
     tsFileManager.replace(sourceFiles, Collections.emptyList(), targetResources, 0);
-    CompactionUtils.deleteTsFilesInDisk(sourceFiles, COMPACTION_TEST_SG + "-" + "0");
+    CompactionUtils.deleteTsFilesInDisk(sourceFiles, COMPACTION_TEST_DB + "-" + "0");
     targetResources.forEach(x -> x.setStatusForTest(TsFileResourceStatus.NORMAL));
 
     // start selecting files and then start a cross space compaction task
@@ -2128,7 +2128,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             .getConfig()
             .getCrossCompactionSelector()
             .createInstance(
-                COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+                COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     // In the process of getting the file list and starting to select files, the file list is
     // updated (the file is deleted or the status is updated)
     List<CrossCompactionTaskResource> selected =
@@ -2155,7 +2155,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
         .getTsFileList(true)
         .get(0)
         .updateEndTime(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"),
             1100L);
 
     // set the end time of d1 in the second seq file to 1200
@@ -2163,7 +2163,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
         .getTsFileList(true)
         .get(1)
         .updateStartTime(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"),
             1200L);
 
     for (int i = 1; i < seqResources.size(); i++) {
@@ -2223,7 +2223,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             .getConfig()
             .getCrossCompactionSelector()
             .createInstance(
-                COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+                COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     CrossCompactionTaskResource sourceFiles =
         crossSpaceCompactionSelector
             .selectCrossSpaceTask(
@@ -2241,7 +2241,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     performer.perform();
 
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG + "-" + "0");
+        targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB + "-" + "0");
     CompactionUtils.combineModsInCrossCompaction(
         sourceFiles.getSeqFiles(), sourceFiles.getUnseqFiles(), targetResources);
     tsFileManager.replace(
@@ -2266,7 +2266,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             .getConfig()
             .getInnerSequenceCompactionSelector()
             .createInstance(
-                COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+                COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     Assert.assertEquals(0, innerSelector.selectInnerSpaceTask(targetResources).size());
 
     // first compaction task finishes successfully
@@ -2309,7 +2309,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     for (int d = 0; d < 5; d++) {
       for (int m = 0; m < 5; m++) {
         deleteMap.put(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + d + PATH_SEPARATOR + "s" + m,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + d + PATH_SEPARATOR + "s" + m,
             new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       }
     }
@@ -2323,7 +2323,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
         timeseriesPaths.add(
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64)));
       }
     }
@@ -2333,7 +2333,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     // inner seq space compact
     List<InnerSpaceCompactionTask> taskResources =
         new SizeTieredCompactionSelector(
-                COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext())
+                COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext())
             .selectInnerSpaceTask(tsFileManager.getOrCreateSequenceListByTimePartition(0));
     for (InnerSpaceCompactionTask task : taskResources) {
       Assert.assertTrue(task.start());
@@ -2345,7 +2345,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             .getConfig()
             .getCrossCompactionSelector()
             .createInstance(
-                COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+                COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     CrossCompactionTaskResource sourceFiles =
         crossSpaceCompactionSelector
             .selectCrossSpaceTask(
@@ -2384,7 +2384,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     for (int d = 0; d < 5; d++) {
       for (int m = 0; m < 5; m++) {
         deleteMap.put(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + d + PATH_SEPARATOR + "s" + m,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + d + PATH_SEPARATOR + "s" + m,
             new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       }
     }
@@ -2398,7 +2398,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
         timeseriesPaths.add(
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64)));
       }
     }
@@ -2408,7 +2408,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     // inner seq space compact
     List<InnerSpaceCompactionTask> taskResources =
         new SizeTieredCompactionSelector(
-                COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext())
+                COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext())
             .selectInnerSpaceTask(tsFileManager.getOrCreateSequenceListByTimePartition(0));
     for (InnerSpaceCompactionTask task : taskResources) {
       Assert.assertTrue(task.start());
@@ -2420,7 +2420,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             .getConfig()
             .getCrossCompactionSelector()
             .createInstance(
-                COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+                COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     CrossCompactionTaskResource sourceFiles =
         crossSpaceCompactionSelector
             .selectCrossSpaceTask(
@@ -2459,7 +2459,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     for (int d = 0; d < 5; d++) {
       for (int m = 0; m < 5; m++) {
         deleteMap.put(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + d + PATH_SEPARATOR + "s" + m,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + d + PATH_SEPARATOR + "s" + m,
             new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       }
     }
@@ -2473,7 +2473,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
         timeseriesPaths.add(
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64)));
       }
     }
@@ -2483,7 +2483,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     // inner seq space compact
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         new SizeTieredCompactionSelector(
-                COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext())
+                COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext())
             .selectInnerSpaceTask(tsFileManager.getOrCreateSequenceListByTimePartition(0));
     for (InnerSpaceCompactionTask task : innerSpaceCompactionTasks) {
       Assert.assertTrue(task.start());
@@ -2495,7 +2495,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             .getConfig()
             .getCrossCompactionSelector()
             .createInstance(
-                COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+                COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     CrossCompactionTaskResource sourceFiles =
         crossSpaceCompactionSelector
             .selectCrossSpaceTask(
@@ -2535,7 +2535,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     for (int d = 0; d < 5; d++) {
       for (int m = 0; m < 5; m++) {
         deleteMap.put(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + d + PATH_SEPARATOR + "s" + m,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + d + PATH_SEPARATOR + "s" + m,
             new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       }
     }
@@ -2549,7 +2549,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
         timeseriesPaths.add(
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64)));
       }
     }
@@ -2559,7 +2559,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     // inner seq space compact
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         new SizeTieredCompactionSelector(
-                COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext())
+                COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext())
             .selectInnerSpaceTask(tsFileManager.getOrCreateSequenceListByTimePartition(0));
     for (InnerSpaceCompactionTask task : innerSpaceCompactionTasks) {
       Assert.assertTrue(task.start());
@@ -2571,7 +2571,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             .getConfig()
             .getCrossCompactionSelector()
             .createInstance(
-                COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+                COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     CrossCompactionTaskResource sourceFiles =
         crossSpaceCompactionSelector
             .selectCrossSpaceTask(
@@ -2611,7 +2611,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     for (int d = 0; d < 5; d++) {
       for (int m = 0; m < 5; m++) {
         deleteMap.put(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (alignDeviceOffset + d)
@@ -2631,7 +2631,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
         timeseriesPaths.add(
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 Collections.singletonList(new MeasurementSchema("s" + j, TSDataType.INT64))));
       }
@@ -2642,7 +2642,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     // inner seq space compact
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         new SizeTieredCompactionSelector(
-                COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext())
+                COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext())
             .selectInnerSpaceTask(tsFileManager.getOrCreateSequenceListByTimePartition(0));
     for (InnerSpaceCompactionTask task : innerSpaceCompactionTasks) {
       Assert.assertTrue(task.start());
@@ -2654,7 +2654,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             .getConfig()
             .getCrossCompactionSelector()
             .createInstance(
-                COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+                COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     CrossCompactionTaskResource sourceFiles =
         crossSpaceCompactionSelector
             .selectCrossSpaceTask(
@@ -2692,7 +2692,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     for (int d = 0; d < 5; d++) {
       for (int m = 0; m < 5; m++) {
         deleteMap.put(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (alignDeviceOffset + d)
@@ -2712,7 +2712,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
         timeseriesPaths.add(
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 Collections.singletonList(new MeasurementSchema("s" + j, TSDataType.INT64))));
       }
@@ -2723,7 +2723,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     // inner seq space compact
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         new SizeTieredCompactionSelector(
-                COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext())
+                COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext())
             .selectInnerSpaceTask(tsFileManager.getOrCreateSequenceListByTimePartition(0));
     for (InnerSpaceCompactionTask task : innerSpaceCompactionTasks) {
       Assert.assertTrue(task.start());
@@ -2735,7 +2735,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             .getConfig()
             .getCrossCompactionSelector()
             .createInstance(
-                COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+                COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     CrossCompactionTaskResource sourceFiles =
         crossSpaceCompactionSelector
             .selectCrossSpaceTask(
@@ -2774,7 +2774,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     for (int d = 0; d < 5; d++) {
       for (int m = 0; m < 5; m++) {
         deleteMap.put(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (alignDeviceOffset + d)
@@ -2794,7 +2794,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
         timeseriesPaths.add(
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 Collections.singletonList(new MeasurementSchema("s" + j, TSDataType.INT64))));
       }
@@ -2805,7 +2805,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     // inner seq space compact
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         new SizeTieredCompactionSelector(
-                COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext())
+                COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext())
             .selectInnerSpaceTask(tsFileManager.getOrCreateSequenceListByTimePartition(0));
     for (InnerSpaceCompactionTask task : innerSpaceCompactionTasks) {
       Assert.assertTrue(task.start());
@@ -2817,7 +2817,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             .getConfig()
             .getCrossCompactionSelector()
             .createInstance(
-                COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+                COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     CrossCompactionTaskResource sourceFiles =
         crossSpaceCompactionSelector
             .selectCrossSpaceTask(
@@ -2857,7 +2857,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     for (int d = 0; d < 5; d++) {
       for (int m = 0; m < 5; m++) {
         deleteMap.put(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (alignDeviceOffset + d)
@@ -2877,7 +2877,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
         timeseriesPaths.add(
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 Collections.singletonList(new MeasurementSchema("s" + j, TSDataType.INT64))));
       }
@@ -2888,7 +2888,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     // inner seq space compact
     List<InnerSpaceCompactionTask> innerSpaceCompactionTasks =
         new SizeTieredCompactionSelector(
-                COMPACTION_TEST_SG, "0", 0, true, tsFileManager, new CompactionScheduleContext())
+                COMPACTION_TEST_DB, "0", 0, true, tsFileManager, new CompactionScheduleContext())
             .selectInnerSpaceTask(tsFileManager.getOrCreateSequenceListByTimePartition(0));
     for (InnerSpaceCompactionTask task : innerSpaceCompactionTasks) {
       Assert.assertTrue(task.start());
@@ -2900,7 +2900,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             .getConfig()
             .getCrossCompactionSelector()
             .createInstance(
-                COMPACTION_TEST_SG, "0", 0, tsFileManager, new CompactionScheduleContext());
+                COMPACTION_TEST_DB, "0", 0, tsFileManager, new CompactionScheduleContext());
     CrossCompactionTaskResource sourceFiles =
         crossSpaceCompactionSelector
             .selectCrossSpaceTask(

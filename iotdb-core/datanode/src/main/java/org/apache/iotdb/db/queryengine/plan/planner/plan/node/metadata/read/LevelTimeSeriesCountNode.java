@@ -34,7 +34,7 @@ import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.ratis.thirdparty.com.google.common.collect.Maps;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -57,8 +57,8 @@ public class LevelTimeSeriesCountNode extends SchemaQueryScanNode {
       boolean isPrefixPath,
       int level,
       SchemaFilter schemaFilter,
-      @NotNull Map<Integer, Template> templateMap,
-      @NotNull PathPatternTree scope,
+      @Nonnull Map<Integer, Template> templateMap,
+      @Nonnull PathPatternTree scope,
       boolean includeSystemDatabase,
       boolean includeAuditDatabase) {
     super(id, partialPath, isPrefixPath, scope);

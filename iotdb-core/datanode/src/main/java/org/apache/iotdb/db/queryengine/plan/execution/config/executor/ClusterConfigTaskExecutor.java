@@ -64,7 +64,9 @@ import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.path.PathPatternTree;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
+import org.apache.iotdb.commons.pipe.agent.plugin.meta.PipePluginMeta;
 import org.apache.iotdb.commons.pipe.agent.plugin.service.PipePluginClassLoader;
 import org.apache.iotdb.commons.pipe.agent.plugin.service.PipePluginExecutableManager;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
@@ -79,6 +81,7 @@ import org.apache.iotdb.commons.pipe.sink.payload.airgap.AirGapPseudoTPipeTransf
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.commons.queryengine.plan.udf.UDFManagementService;
+import org.apache.iotdb.commons.schema.InternalDatabaseUtils;
 import org.apache.iotdb.commons.schema.cache.CacheClearOptions;
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
 import org.apache.iotdb.commons.schema.column.ColumnHeaderConstant;
@@ -96,7 +99,9 @@ import org.apache.iotdb.commons.schema.view.LogicalViewSchema;
 import org.apache.iotdb.commons.schema.view.viewExpression.ViewExpression;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
+import org.apache.iotdb.commons.trigger.TriggerInformation;
 import org.apache.iotdb.commons.trigger.service.TriggerExecutableManager;
+import org.apache.iotdb.commons.udf.UDFInformation;
 import org.apache.iotdb.commons.udf.service.UDFClassLoader;
 import org.apache.iotdb.commons.udf.service.UDFClassLoaderManager;
 import org.apache.iotdb.commons.udf.service.UDFExecutableManager;
@@ -113,6 +118,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TAlterPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterSchemaTemplateReq;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterTimeSeriesReq;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterTopicReq;
+import org.apache.iotdb.confignode.rpc.thrift.TCQEntry;
 import org.apache.iotdb.confignode.rpc.thrift.TCountDatabaseResp;
 import org.apache.iotdb.confignode.rpc.thrift.TCountTimeSlotListReq;
 import org.apache.iotdb.confignode.rpc.thrift.TCountTimeSlotListResp;
@@ -230,6 +236,10 @@ import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCluste
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowClusterTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowConfigNodesTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowContinuousQueriesTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateContinuousQueryTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateFunctionTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreatePipePluginTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateTriggerTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowDataNodesTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowFunctionsTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowPipePluginsTask;
@@ -255,6 +265,7 @@ import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.relational
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.relational.ShowDBTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.relational.ShowTablesDetailsTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.relational.ShowTablesTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.template.ShowCreateSchemaTemplateTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.template.ShowNodesInSchemaTemplateTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.template.ShowPathSetTemplateTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.template.ShowSchemaTemplateTask;
@@ -300,6 +311,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.RemoveConfigNodeS
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.RemoveDataNodeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.SetTTLStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowClusterStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateDatabaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowDatabaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowRegionStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowTTLStatement;
@@ -323,6 +335,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.CreateSc
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.DeactivateTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.DropSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.SetSchemaTemplateStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowCreateSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowNodesInSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowPathSetTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowSchemaTemplateStatement;
@@ -359,7 +372,7 @@ import org.apache.iotdb.pipe.api.exception.PipePasswordCheckException;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.StatementExecutionException;
 import org.apache.iotdb.rpc.TSStatusCode;
-import org.apache.iotdb.rpc.subscription.config.TopicConstant;
+import org.apache.iotdb.rpc.subscription.config.TopicProperty;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferResp;
 import org.apache.iotdb.trigger.api.Trigger;
@@ -390,6 +403,7 @@ import javax.annotation.Nullable;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.net.SocketTimeoutException;
@@ -401,10 +415,12 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -414,13 +430,13 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import static org.apache.iotdb.calc.utils.constant.SqlConstant.ROOT;
-import static org.apache.iotdb.commons.conf.IoTDBConstant.MAX_DATABASE_NAME_LENGTH;
 import static org.apache.iotdb.commons.conf.IoTDBConstant.MULTI_LEVEL_PATH_WILDCARD;
 import static org.apache.iotdb.commons.schema.SchemaConstant.ALL_MATCH_SCOPE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.ALL_RESULT_NODES;
 import static org.apache.iotdb.db.protocol.client.ConfigNodeClient.MSG_RECONNECTION_FAIL;
 import static org.apache.iotdb.db.queryengine.common.header.DatasetHeaderFactory.getShowExternalServiceHeader;
 import static org.apache.iotdb.db.queryengine.plan.execution.config.metadata.externalservice.ShowExternalServiceTask.appendServiceEntry;
+import static org.apache.iotdb.isession.util.TableModelDatabaseUtils.MAX_DATABASE_NAME_LENGTH;
 import static org.apache.iotdb.udf.api.type.Type.OBJECT;
 
 public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
@@ -431,6 +447,8 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       ConfigNodeClientManager.getInstance();
   private static final IClientManager<Integer, AINodeClient> AI_NODE_CLIENT_MANAGER =
       AINodeClientManager.getInstance();
+  private static final String REDUCED_EXTRACTOR_MODE_SNAPSHOT_KEY =
+      PipeParameters.KeyReducer.reduce(PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY);
 
   private static final class ClusterConfigTaskExecutorHolder {
 
@@ -862,6 +880,42 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   }
 
   @Override
+  public SettableFuture<ConfigTaskResult> showCreateFunction(String functionName, Model model) {
+    SettableFuture<ConfigTaskResult> future = SettableFuture.create();
+    try (ConfigNodeClient client =
+        CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+      TGetUDFTableResp getUDFTableResp = client.getUDFTable(new TGetUdfTableReq(model));
+      if (getUDFTableResp.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+        future.setException(new IoTDBException(getUDFTableResp.getStatus()));
+        return future;
+      }
+
+      UDFInformation udfInformation = null;
+      for (ByteBuffer udfInformationByteBuffer : getUDFTableResp.getAllUDFInformation()) {
+        UDFInformation current = UDFInformation.deserialize(udfInformationByteBuffer);
+        if (current.getFunctionName().equalsIgnoreCase(functionName)) {
+          udfInformation = current;
+          break;
+        }
+      }
+      if (udfInformation == null) {
+        future.setException(
+            new IoTDBException(
+                String.format(
+                    DataNodeQueryMessages
+                        .EXCEPTION_FAILED_TO_SHOW_CREATE_FUNCTION_ARG_THE_FUNCTION_DOES_NOT_EXIST_6E9A8A0B,
+                    functionName),
+                TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode()));
+        return future;
+      }
+      ShowCreateFunctionTask.buildTsBlock(udfInformation, model, future);
+    } catch (ClientManagerException | TException e) {
+      future.setException(e);
+    }
+    return future;
+  }
+
+  @Override
   public SettableFuture<ConfigTaskResult> createTrigger(
       CreateTriggerStatement createTriggerStatement) {
     SettableFuture<ConfigTaskResult> future = SettableFuture.create();
@@ -1040,6 +1094,44 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   }
 
   @Override
+  public SettableFuture<ConfigTaskResult> showCreateTrigger(String triggerName) {
+    SettableFuture<ConfigTaskResult> future = SettableFuture.create();
+    try (ConfigNodeClient client =
+        CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+      TGetTriggerTableResp getTriggerTableResp = client.getTriggerTable();
+      if (getTriggerTableResp.getStatus().getCode()
+          != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+        future.setException(new IoTDBException(getTriggerTableResp.getStatus()));
+        return future;
+      }
+
+      TriggerInformation triggerInformation = null;
+      for (ByteBuffer triggerInformationByteBuffer :
+          getTriggerTableResp.getAllTriggerInformation()) {
+        TriggerInformation current = TriggerInformation.deserialize(triggerInformationByteBuffer);
+        if (current.getTriggerName().equals(triggerName)) {
+          triggerInformation = current;
+          break;
+        }
+      }
+      if (triggerInformation == null) {
+        future.setException(
+            new IoTDBException(
+                String.format(
+                    DataNodeQueryMessages
+                        .EXCEPTION_FAILED_TO_SHOW_CREATE_TRIGGER_ARG_THE_TRIGGER_DOES_NOT_EXIST_F7121173,
+                    triggerName),
+                TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode()));
+        return future;
+      }
+      ShowCreateTriggerTask.buildTsBlock(triggerInformation, future);
+    } catch (ClientManagerException | TException e) {
+      future.setException(e);
+    }
+    return future;
+  }
+
+  @Override
   public SettableFuture<ConfigTaskResult> createPipePlugin(
       final CreatePipePluginStatement createPipePluginStatement) {
     final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
@@ -1058,7 +1150,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       return future;
     }
 
-    if (uriString == null || uriString.isEmpty()) {
+    if (uriString != null && uriString.isEmpty()) {
       future.setException(
           new IoTDBException(
               DataNodeQueryMessages
@@ -1069,65 +1161,78 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
 
     try (final ConfigNodeClient client =
         CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
-      final String libRoot;
+      final PipePluginExecutableManager executableManager =
+          PipePluginExecutableManager.getInstance();
+      final File jarSource =
+          uriString == null
+              ? resolvePipePluginJarSource(executableManager, pluginName)
+              : new File(uriString);
+      final String jarFileName = jarSource.getName();
+      final String jarPath;
       final ByteBuffer jarFile;
       final String jarMd5;
-
-      final String jarFileName = new File(uriString).getName();
       try {
-        final URI uri = new URI(uriString);
-        if (uri.getScheme() == null) {
-          future.setException(
-              new IoTDBException(
-                  DataNodeQueryMessages
-                      .QUERY_EXCEPTION_THE_SCHEME_OF_URI_IS_NOT_SET_PLEASE_SPECIFY_THE_SCHEME_OF_225DFB9E,
-                  TSStatusCode.SEMANTIC_ERROR.getStatusCode()));
-          return future;
-        }
-        if (!uri.getScheme().equals("file")) {
-          // Download executable
-          final ExecutableResource resource =
-              PipePluginExecutableManager.getInstance()
-                  .request(Collections.singletonList(uriString));
-          final String jarFilePathUnderTempDir =
-              PipePluginExecutableManager.getInstance()
-                      .getDirStringUnderTempRootByRequestId(resource.getRequestId())
-                  + jarFileName;
-          // libRoot should be the path of the specified jar
-          libRoot = jarFilePathUnderTempDir;
-          jarFile = ExecutableManager.transferToBytebuffer(jarFilePathUnderTempDir);
-          jarMd5 = DigestUtils.md5Hex(Files.newInputStream(Paths.get(jarFilePathUnderTempDir)));
+        if (uriString == null) {
+          jarPath = jarSource.getAbsolutePath();
+          if (!jarSource.isFile()) {
+            throw new FileNotFoundException(jarPath);
+          }
         } else {
-          // libRoot should be the path of the specified jar
-          libRoot = new File(new URI(uriString)).getAbsolutePath();
-          // If jarPath is a file path on datanode, we transfer it to ByteBuffer and send it to
-          // ConfigNode.
-          jarFile = ExecutableManager.transferToBytebuffer(libRoot);
-          // Set md5 of the jar file
-          jarMd5 = DigestUtils.md5Hex(Files.newInputStream(Paths.get(libRoot)));
+          final URI uri = new URI(uriString);
+          if (uri.getScheme() == null) {
+            future.setException(
+                new IoTDBException(
+                    DataNodeQueryMessages
+                        .QUERY_EXCEPTION_THE_SCHEME_OF_URI_IS_NOT_SET_PLEASE_SPECIFY_THE_SCHEME_OF_225DFB9E,
+                    TSStatusCode.SEMANTIC_ERROR.getStatusCode()));
+            return future;
+          }
+          if (!uri.getScheme().equals("file")) {
+            // Download executable
+            final ExecutableResource resource =
+                executableManager.request(Collections.singletonList(uriString));
+            jarPath =
+                executableManager.getDirStringUnderTempRootByRequestId(resource.getRequestId())
+                    + jarFileName;
+          } else {
+            jarPath = new File(uri).getAbsolutePath();
+          }
         }
+        jarFile = ExecutableManager.transferToBytebuffer(jarPath);
+        jarMd5 = DigestUtils.md5Hex(jarFile.array());
       } catch (final URISyntaxException | IllegalArgumentException e) {
         future.setException(
             new IoTDBException(e.getMessage(), TSStatusCode.SEMANTIC_ERROR.getStatusCode()));
         return future;
       } catch (final IOException e) {
-        LOGGER.warn(
-            DataNodeQueryMessages.FAILED_TO_GET_EXECUTABLE_FOR_PIPEPLUGIN_ARG_USING_URI_ARG,
-            createPipePluginStatement.getPluginName(),
-            createPipePluginStatement.getUriString(),
-            e);
-        future.setException(
-            new IoTDBException(
-                String.format(
-                    DataNodeQueryMessages
-                        .QUERY_EXCEPTION_FAILED_TO_GET_EXECUTABLE_FOR_PIPEPLUGIN_S_PLEASE_CHECK_THE_FAC5DCB7,
-                    createPipePluginStatement.getPluginName()),
-                TSStatusCode.SEMANTIC_ERROR.getStatusCode()));
+        if (uriString == null) {
+          future.setException(
+              new IoTDBException(
+                  String.format(
+                      DataNodeQueryMessages
+                          .EXCEPTION_FAILED_TO_READ_THE_PIPE_PLUGIN_JAR_AT_ARG_AC8E571A,
+                      jarSource.getAbsolutePath()),
+                  e,
+                  TSStatusCode.SEMANTIC_ERROR.getStatusCode()));
+        } else {
+          LOGGER.warn(
+              DataNodeQueryMessages.FAILED_TO_GET_EXECUTABLE_FOR_PIPEPLUGIN_ARG_USING_URI_ARG,
+              createPipePluginStatement.getPluginName(),
+              createPipePluginStatement.getUriString(),
+              e);
+          future.setException(
+              new IoTDBException(
+                  String.format(
+                      DataNodeQueryMessages
+                          .QUERY_EXCEPTION_FAILED_TO_GET_EXECUTABLE_FOR_PIPEPLUGIN_S_PLEASE_CHECK_THE_FAC5DCB7,
+                      createPipePluginStatement.getPluginName()),
+                  TSStatusCode.SEMANTIC_ERROR.getStatusCode()));
+        }
         return future;
       }
 
       // try to create instance, this request will fail if creation is not successful
-      try (final PipePluginClassLoader classLoader = new PipePluginClassLoader(libRoot)) {
+      try (final PipePluginClassLoader classLoader = new PipePluginClassLoader(jarPath)) {
         final Class<?> clazz =
             Class.forName(createPipePluginStatement.getClassName(), true, classLoader);
 
@@ -1171,7 +1276,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
                     DataNodeQueryMessages
                         .QUERY_EXCEPTION_FAILED_TO_LOAD_CLASS_S_BECAUSE_IT_S_NOT_FOUND_IN_JAR_FILE_E467D08D,
                     createPipePluginStatement.getClassName(),
-                    createPipePluginStatement.getUriString()),
+                    uriString == null ? jarPath : uriString),
                 TSStatusCode.PIPE_PLUGIN_LOAD_CLASS_ERROR.getStatusCode()));
         return future;
       }
@@ -1204,6 +1309,25 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       future.setException(e);
     }
     return future;
+  }
+
+  private static File resolvePipePluginJarSource(
+      PipePluginExecutableManager executableManager, String pluginName) {
+    final File jarInLibRoot =
+        executableManager.getFileUnderLibRootByName(pluginName.toUpperCase(Locale.ROOT) + ".jar");
+    if (jarInLibRoot.isFile()) {
+      return jarInLibRoot;
+    }
+
+    // A URI may give the installed JAR a different basename. Reuse it when the match is
+    // unambiguous.
+    final File[] installedJarFiles =
+        new File(executableManager.getPluginsDirPath(pluginName))
+            .listFiles(
+                file -> file.isFile() && file.getName().toLowerCase(Locale.ROOT).endsWith(".jar"));
+    return installedJarFiles != null && installedJarFiles.length == 1
+        ? installedJarFiles[0]
+        : jarInLibRoot;
   }
 
   @Override
@@ -1254,6 +1378,40 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       }
       // convert PipePluginTable and buildTsBlock
       ShowPipePluginsTask.buildTsBlock(getPipePluginTableResp.getAllPipePluginMeta(), future);
+    } catch (ClientManagerException | TException e) {
+      future.setException(e);
+    }
+    return future;
+  }
+
+  @Override
+  public SettableFuture<ConfigTaskResult> showCreatePipePlugin(String pluginName, Model model) {
+    final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
+    try (final ConfigNodeClient client =
+        CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+      final TGetPipePluginTableResp response =
+          client.getPipePluginTableExtended(
+              new TShowPipePluginReq().setIsTableModel(Model.TABLE.equals(model)));
+      if (response.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+        future.setException(new IoTDBException(response.getStatus()));
+        return future;
+      }
+
+      final String normalizedPluginName = pluginName.toUpperCase(Locale.ROOT);
+      for (ByteBuffer information : response.getAllPipePluginMeta()) {
+        final PipePluginMeta current = PipePluginMeta.deserializeForShowPipePlugin(information);
+        if (!current.isBuiltin() && current.getPluginName().equals(normalizedPluginName)) {
+          ShowCreatePipePluginTask.buildTsBlock(current, model, future);
+          return future;
+        }
+      }
+      future.setException(
+          new IoTDBException(
+              String.format(
+                  DataNodeQueryMessages
+                      .EXCEPTION_NO_EXTERNAL_PIPE_PLUGIN_NAMED_ARG_IS_VISIBLE_IN_THE_CURRENT_SQL_DIALECT_18B83801,
+                  pluginName),
+              TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode()));
     } catch (ClientManagerException | TException e) {
       future.setException(e);
     }
@@ -2030,6 +2188,27 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   }
 
   @Override
+  public SettableFuture<ConfigTaskResult> showCreateSchemaTemplate(
+      final ShowCreateSchemaTemplateStatement showCreateSchemaTemplateStatement) {
+    final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
+    final String templateName = showCreateSchemaTemplateStatement.getTemplateName();
+    try {
+      Template template = ClusterTemplateManager.getInstance().getTemplate(templateName);
+      if (!showCreateSchemaTemplateStatement.isCanSeeAll()
+          && ClusterTemplateManager.getInstance()
+              .getPathsSetTemplate(
+                  templateName, showCreateSchemaTemplateStatement.getAuthorityScope())
+              .isEmpty()) {
+        template = null;
+      }
+      ShowCreateSchemaTemplateTask.buildTsBlock(template, future);
+    } catch (final Exception e) {
+      future.setException(e);
+    }
+    return future;
+  }
+
+  @Override
   public SettableFuture<ConfigTaskResult> showNodesInSchemaTemplate(
       final ShowNodesInSchemaTemplateStatement showNodesInSchemaTemplateStatement) {
     final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
@@ -2331,13 +2510,15 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       return future;
     }
 
-    final PipeParameters sourcePipeParameters =
-        new PipeParameters(createPipeStatement.getSourceAttributes());
+    final PipeParameters sourcePipeParameters;
     final PipeParameters sinkPipeParameters =
         new PipeParameters(createPipeStatement.getSinkAttributes());
 
     // Validate pipe plugin before creation
     try {
+      sourcePipeParameters =
+          PipePluginAgent.normalizeSourceParameters(
+              new PipeParameters(createPipeStatement.getSourceAttributes()));
       if (isDoubleLivingPipe(sourcePipeParameters)) {
         validateDoubleLivingPipeParameters(sourcePipeParameters);
         validatePipePlugin(
@@ -2408,11 +2589,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   }
 
   private void validateDoubleLivingPipeParameters(final PipeParameters sourcePipeParameters) {
-    final Boolean isForwardingPipeRequests =
-        sourcePipeParameters.getBooleanByKeys(
-            PipeSourceConstant.EXTRACTOR_FORWARDING_PIPE_REQUESTS_KEY,
-            PipeSourceConstant.SOURCE_FORWARDING_PIPE_REQUESTS_KEY);
-    if (Boolean.TRUE.equals(isForwardingPipeRequests)) {
+    if (PipeSourceConstant.isForwardingPipeRequestsEnabled(sourcePipeParameters)) {
       throw new PipeParameterNotValidException(
           PipeMessages
               .EXCEPTION_FORWARDING_PIPE_REQUESTS_CAN_NOT_SPECIFIED_TRUE_DOUBLE_LIVING_ENABLED_B000E8A1);
@@ -2446,8 +2623,13 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       final PipeParameters sinkPipeParameters)
       throws TException, IllegalPathException {
     final String pipeName = createPipeStatement.getPipeName();
-    if (PipeConfig.getInstance().getPipeAutoSplitFullEnabled()
-        && PipeDataNodeAgent.task().isFullSync(sourcePipeParameters)) {
+    final boolean pipeAutoSplitFullEnabled = PipeConfig.getInstance().getPipeAutoSplitFullEnabled();
+    final PipeParameters sourcePipeParametersWithMergedAliases =
+        pipeAutoSplitFullEnabled
+            ? mergeSourceParameterAliases(sourcePipeParameters)
+            : sourcePipeParameters;
+    if (pipeAutoSplitFullEnabled
+        && PipeDataNodeAgent.task().isFullSync(sourcePipeParametersWithMergedAliases)) {
       final String realtimePipeName = pipeName + "_realtime";
       final boolean isDoubleLiving = isDoubleLivingPipe(sourcePipeParameters);
       final boolean isTableModelPipe = isTableModelPipe(sourcePipeParameters);
@@ -2467,18 +2649,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
               .setIfNotExistsCondition(true)
               // Use extractor parameters for real-time data
               .setExtractorAttributes(
-                  sourcePipeParameters
-                      .addOrReplaceEquivalentAttributesWithClone(
-                          new PipeParameters(
-                              ImmutableMap.of(
-                                  SystemConstant.SQL_DIALECT_KEY,
-                                  sourcePipeParameters.getStringOrDefault(
-                                      SystemConstant.SQL_DIALECT_KEY,
-                                      SystemConstant.SQL_DIALECT_TREE_VALUE),
-                                  PipeSourceConstant.EXTRACTOR_REALTIME_ENABLE_KEY,
-                                  Boolean.toString(true),
-                                  PipeSourceConstant.EXTRACTOR_HISTORY_ENABLE_KEY,
-                                  Boolean.toString(false))))
+                  createRealtimeSourceParameters(sourcePipeParametersWithMergedAliases)
                       .getAttribute())
               .setProcessorAttributes(createPipeStatement.getProcessorAttributes())
               .setConnectorAttributes(createPipeStatement.getSinkAttributes());
@@ -2515,33 +2686,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
               .setIfNotExistsCondition(createPipeStatement.hasIfNotExistsCondition())
               // Use source parameters for historical data
               .setExtractorAttributes(
-                  sourcePipeParameters
-                      .addOrReplaceEquivalentAttributesWithClone(
-                          new PipeParameters(
-                              ImmutableMap.of(
-                                  SystemConstant.SQL_DIALECT_KEY,
-                                  sourcePipeParameters.getStringOrDefault(
-                                      SystemConstant.SQL_DIALECT_KEY,
-                                      SystemConstant.SQL_DIALECT_TREE_VALUE),
-                                  PipeSourceConstant.EXTRACTOR_REALTIME_ENABLE_KEY,
-                                  Boolean.toString(false),
-                                  PipeSourceConstant.EXTRACTOR_HISTORY_ENABLE_KEY,
-                                  Boolean.toString(true),
-                                  PipeSourceConstant.EXTRACTOR_MODE_KEY,
-                                  PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_VALUE,
-                                  // We force the historical pipe to transfer data (and maybe
-                                  // deletion) only
-                                  // Thus we can transfer schema only once
-                                  // And may drop the historical pipe on successfully transferred
-                                  PipeSourceConstant.SOURCE_INCLUSION_KEY,
-                                  DataRegionListeningFilter
-                                          .parseInsertionDeletionListeningOptionPair(
-                                              sourcePipeParameters)
-                                          .getRight()
-                                      ? "data"
-                                      : PipeSourceConstant.EXTRACTOR_INCLUSION_DEFAULT_VALUE,
-                                  PipeSourceConstant.SOURCE_EXCLUSION_KEY,
-                                  PipeSourceConstant.EXTRACTOR_EXCLUSION_DEFAULT_VALUE)))
+                  createHistorySourceParameters(sourcePipeParametersWithMergedAliases)
                       .getAttribute())
               .setProcessorAttributes(createPipeStatement.getProcessorAttributes())
               .setConnectorAttributes(historySinkAttributes);
@@ -2572,10 +2717,161 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         new TCreatePipeReq()
             .setPipeName(pipeName)
             .setIfNotExistsCondition(createPipeStatement.hasIfNotExistsCondition())
-            .setExtractorAttributes(sourcePipeParameters.getAttribute())
+            .setExtractorAttributes(sourcePipeParametersWithMergedAliases.getAttribute())
             .setProcessorAttributes(createPipeStatement.getProcessorAttributes())
             .setConnectorAttributes(createPipeStatement.getSinkAttributes());
     return configNodeClient.createPipe(req);
+  }
+
+  private static final class SourceParameterEntry {
+    private final String key;
+    private final String value;
+    private final String lowerCaseKey;
+    private final int aliasPriority;
+
+    private SourceParameterEntry(final Map.Entry<String, String> entry) {
+      key = entry.getKey();
+      value = entry.getValue();
+      lowerCaseKey = key.toLowerCase(Locale.ROOT);
+      aliasPriority = getSourceParameterAliasPriority(lowerCaseKey);
+    }
+  }
+
+  static PipeParameters mergeSourceParameterAliases(final PipeParameters sourcePipeParameters) {
+    final List<SourceParameterEntry> sourceAttributeEntries = new ArrayList<>();
+    for (final Map.Entry<String, String> entry : sourcePipeParameters.getAttribute().entrySet()) {
+      sourceAttributeEntries.add(new SourceParameterEntry(entry));
+    }
+    sourceAttributeEntries.sort(
+        Comparator.comparingInt((SourceParameterEntry entry) -> entry.aliasPriority)
+            .thenComparing(entry -> entry.lowerCaseKey)
+            .thenComparing(entry -> entry.key));
+
+    final Map<String, String> mergedSourceAttributes = new HashMap<>();
+    final Set<String> mergedReducedKeys = new HashSet<>();
+    for (final SourceParameterEntry entry : sourceAttributeEntries) {
+      final String key = entry.key;
+      if (isNonSourceScopedAttribute(key)) {
+        mergedSourceAttributes.put(key, entry.value);
+      } else {
+        final String reducedKey = PipeParameters.KeyReducer.reduce(key);
+        if (mergedReducedKeys.add(reducedKey)) {
+          mergedSourceAttributes.put(reducedKey, entry.value);
+        }
+      }
+    }
+    return new PipeParameters(mergedSourceAttributes);
+  }
+
+  private static int getSourceParameterAliasPriority(final String lowerCaseKey) {
+    if (lowerCaseKey.startsWith("extractor.")) {
+      return 1;
+    }
+    if (lowerCaseKey.startsWith("source.")) {
+      return 2;
+    }
+    return 0;
+  }
+
+  private static boolean isNonSourceScopedAttribute(final String key) {
+    final String lowerCaseKey = key.toLowerCase(Locale.ROOT);
+    return lowerCaseKey.startsWith("connector.")
+        || lowerCaseKey.startsWith("processor.")
+        || lowerCaseKey.startsWith("sink.");
+  }
+
+  static PipeParameters createRealtimeSourceParameters(final PipeParameters sourcePipeParameters) {
+    final Map<String, String> realtimeSourceAttributes =
+        new HashMap<>(sourcePipeParameters.getAttribute());
+    final Map<String, String> nonSourceScopedAttributes = new HashMap<>();
+    realtimeSourceAttributes
+        .keySet()
+        .removeIf(
+            key -> {
+              if (!isNonSourceScopedAttribute(key)) {
+                return false;
+              }
+              nonSourceScopedAttributes.put(key, realtimeSourceAttributes.get(key));
+              return true;
+            });
+
+    final Map<String, String> realtimeSourceAttributesWithOverrides =
+        new PipeParameters(realtimeSourceAttributes)
+            .addOrReplaceEquivalentAttributesWithClone(
+                new PipeParameters(
+                    ImmutableMap.of(
+                        SystemConstant.SQL_DIALECT_KEY,
+                        sourcePipeParameters.getStringOrDefault(
+                            SystemConstant.SQL_DIALECT_KEY, SystemConstant.SQL_DIALECT_TREE_VALUE),
+                        PipeSourceConstant.EXTRACTOR_REALTIME_ENABLE_KEY,
+                        Boolean.toString(true),
+                        PipeSourceConstant.EXTRACTOR_HISTORY_ENABLE_KEY,
+                        Boolean.toString(false))))
+            .getAttribute();
+    realtimeSourceAttributesWithOverrides.putAll(nonSourceScopedAttributes);
+    return new PipeParameters(realtimeSourceAttributesWithOverrides);
+  }
+
+  static PipeParameters createHistorySourceParameters(final PipeParameters sourcePipeParameters)
+      throws IllegalPathException {
+    final Map<String, String> historySourceAttributes =
+        new HashMap<>(sourcePipeParameters.getAttribute());
+    final Map<String, String> nonSourceScopedAttributes = new HashMap<>();
+    historySourceAttributes
+        .keySet()
+        .removeIf(
+            key -> {
+              if (!isNonSourceScopedAttribute(key)) {
+                return false;
+              }
+              nonSourceScopedAttributes.put(key, historySourceAttributes.get(key));
+              return true;
+            });
+    final Map<String, String> nonSourceModeSnapshotAttributes = new HashMap<>();
+    historySourceAttributes
+        .keySet()
+        .removeIf(
+            key -> {
+              if (!REDUCED_EXTRACTOR_MODE_SNAPSHOT_KEY.equalsIgnoreCase(
+                  PipeParameters.KeyReducer.reduce(key))) {
+                return false;
+              }
+              if (REDUCED_EXTRACTOR_MODE_SNAPSHOT_KEY.equalsIgnoreCase(key)
+                  || PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY.equalsIgnoreCase(key)
+                  || PipeSourceConstant.SOURCE_MODE_SNAPSHOT_KEY.equalsIgnoreCase(key)) {
+                return true;
+              }
+              nonSourceModeSnapshotAttributes.put(key, historySourceAttributes.get(key));
+              return true;
+            });
+
+    final PipeParameters historySourceParameters =
+        new PipeParameters(historySourceAttributes)
+            .addOrReplaceEquivalentAttributesWithClone(
+                new PipeParameters(
+                    ImmutableMap.of(
+                        SystemConstant.SQL_DIALECT_KEY,
+                        sourcePipeParameters.getStringOrDefault(
+                            SystemConstant.SQL_DIALECT_KEY, SystemConstant.SQL_DIALECT_TREE_VALUE),
+                        PipeSourceConstant.EXTRACTOR_REALTIME_ENABLE_KEY,
+                        Boolean.toString(false),
+                        PipeSourceConstant.EXTRACTOR_HISTORY_ENABLE_KEY,
+                        Boolean.toString(true),
+                        PipeSourceConstant.EXTRACTOR_MODE_KEY,
+                        PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_VALUE,
+                        PipeSourceConstant.SOURCE_INCLUSION_KEY,
+                        DataRegionListeningFilter.parseInsertionDeletionListeningOptionPair(
+                                    sourcePipeParameters)
+                                .getRight()
+                            ? "data"
+                            : PipeSourceConstant.EXTRACTOR_INCLUSION_DEFAULT_VALUE,
+                        PipeSourceConstant.SOURCE_EXCLUSION_KEY,
+                        PipeSourceConstant.EXTRACTOR_EXCLUSION_DEFAULT_VALUE)));
+    final Map<String, String> historySourceAttributesWithPreservedParameters =
+        new HashMap<>(historySourceParameters.getAttribute());
+    historySourceAttributesWithPreservedParameters.putAll(nonSourceModeSnapshotAttributes);
+    historySourceAttributesWithPreservedParameters.putAll(nonSourceScopedAttributes);
+    return new PipeParameters(historySourceAttributesWithPreservedParameters);
   }
 
   private boolean isTableModelPipe(final PipeParameters sourcePipeParameters) {
@@ -2699,24 +2995,27 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
     final Map<String, String> sinkAttributes;
     try {
       if (!alterPipeStatement.getSourceAttributes().isEmpty()) {
+        final PipeParameters existingSourceParameters =
+            pipeMetaFromCoordinator.getStaticMeta().getSourceParameters();
+        final PipeParameters updatedSourceParameters =
+            PipePluginAgent.normalizeSourceParametersForUpdate(
+                new PipeParameters(alterPipeStatement.getSourceAttributes()),
+                existingSourceParameters,
+                alterPipeStatement.isReplaceAllSourceAttributes());
         // We don't allow changing the extractor plugin type
-        if (alterPipeStatement.getSourceAttributes().containsKey(PipeSourceConstant.EXTRACTOR_KEY)
-            || alterPipeStatement.getSourceAttributes().containsKey(PipeSourceConstant.SOURCE_KEY)
+        if (updatedSourceParameters.hasAnyAttributes(
+                PipeSourceConstant.EXTRACTOR_KEY, PipeSourceConstant.SOURCE_KEY)
             || alterPipeStatement.isReplaceAllSourceAttributes()) {
-          checkIfSourcePluginChanged(
-              pipeMetaFromCoordinator.getStaticMeta().getSourceParameters(),
-              new PipeParameters(alterPipeStatement.getSourceAttributes()));
+          checkIfSourcePluginChanged(existingSourceParameters, updatedSourceParameters);
         }
         if (alterPipeStatement.isReplaceAllSourceAttributes()) {
-          sourceAttributes = alterPipeStatement.getSourceAttributes();
+          sourceAttributes = updatedSourceParameters.getAttribute();
         } else {
-          final boolean onlyContainsUser =
-              onlyContainsUser(alterPipeStatement.getSourceAttributes());
+          final boolean onlyContainsUser = onlyContainsUser(updatedSourceParameters.getAttribute());
           pipeMetaFromCoordinator
               .getStaticMeta()
               .getSourceParameters()
-              .addOrReplaceEquivalentAttributes(
-                  new PipeParameters(alterPipeStatement.getSourceAttributes()));
+              .addOrReplaceEquivalentAttributes(updatedSourceParameters);
           sourceAttributes =
               pipeMetaFromCoordinator.getStaticMeta().getSourceParameters().getAttribute();
           if (onlyContainsUser) {
@@ -2725,21 +3024,26 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         }
         hasSourcePassword =
             !checkSourceType(sourceAttributes)
-                || containsPassword(alterPipeStatement.getSourceAttributes());
+                || containsPassword(updatedSourceParameters.getAttribute());
       } else {
         sourceAttributes =
             pipeMetaFromCoordinator.getStaticMeta().getSourceParameters().getAttribute();
       }
 
       if (!alterPipeStatement.getProcessorAttributes().isEmpty()) {
+        final PipeParameters existingProcessorParameters =
+            pipeMetaFromCoordinator.getStaticMeta().getProcessorParameters();
+        final PipeParameters updatedProcessorParameters =
+            PipePluginAgent.normalizeProcessorParametersForUpdate(
+                new PipeParameters(alterPipeStatement.getProcessorAttributes()),
+                existingProcessorParameters);
         if (alterPipeStatement.isReplaceAllProcessorAttributes()) {
-          processorAttributes = alterPipeStatement.getProcessorAttributes();
+          processorAttributes = updatedProcessorParameters.getAttribute();
         } else {
           pipeMetaFromCoordinator
               .getStaticMeta()
               .getProcessorParameters()
-              .addOrReplaceEquivalentAttributes(
-                  new PipeParameters(alterPipeStatement.getProcessorAttributes()));
+              .addOrReplaceEquivalentAttributes(updatedProcessorParameters);
           processorAttributes =
               pipeMetaFromCoordinator.getStaticMeta().getProcessorParameters().getAttribute();
         }
@@ -2749,16 +3053,20 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       }
 
       if (!alterPipeStatement.getSinkAttributes().isEmpty()) {
+        final PipeParameters existingSinkParameters =
+            pipeMetaFromCoordinator.getStaticMeta().getSinkParameters();
+        final PipeParameters updatedSinkParameters =
+            PipePluginAgent.normalizeSinkParametersForUpdate(
+                new PipeParameters(alterPipeStatement.getSinkAttributes()), existingSinkParameters);
         // Do not remove for handshake
         if (alterPipeStatement.isReplaceAllSinkAttributes()) {
-          sinkAttributes = alterPipeStatement.getSinkAttributes();
+          sinkAttributes = updatedSinkParameters.getAttribute();
         } else {
-          final boolean onlyContainsUser = onlyContainsUser(alterPipeStatement.getSinkAttributes());
+          final boolean onlyContainsUser = onlyContainsUser(updatedSinkParameters.getAttribute());
           pipeMetaFromCoordinator
               .getStaticMeta()
               .getSinkParameters()
-              .addOrReplaceEquivalentAttributes(
-                  new PipeParameters(alterPipeStatement.getSinkAttributes()));
+              .addOrReplaceEquivalentAttributes(updatedSinkParameters);
           sinkAttributes =
               pipeMetaFromCoordinator.getStaticMeta().getSinkParameters().getAttribute();
           if (onlyContainsUser) {
@@ -2767,7 +3075,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         }
         hasSinkPassword =
             !checkSinkType(sinkAttributes)
-                || containsPassword(alterPipeStatement.getSinkAttributes());
+                || containsPassword(updatedSinkParameters.getAttribute());
       } else {
         sinkAttributes = pipeMetaFromCoordinator.getStaticMeta().getSinkParameters().getAttribute();
       }
@@ -2849,14 +3157,18 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
 
   private static void checkIfSourcePluginChanged(
       final PipeParameters oldPipeParameters, final PipeParameters newPipeParameters) {
+    final PipeParameters normalizedOldParameters =
+        PipePluginAgent.normalizeSourceParameters(oldPipeParameters);
+    final PipeParameters normalizedNewParameters =
+        PipePluginAgent.normalizeSourceParameters(newPipeParameters);
     final String oldPluginName =
-        oldPipeParameters
+        normalizedOldParameters
             .getStringOrDefault(
                 Arrays.asList(PipeSourceConstant.EXTRACTOR_KEY, PipeSourceConstant.SOURCE_KEY),
                 BuiltinPipePlugin.IOTDB_EXTRACTOR.getPipePluginName())
             .toLowerCase();
     final String newPluginName =
-        newPipeParameters
+        normalizedNewParameters
             .getStringOrDefault(
                 Arrays.asList(PipeSourceConstant.EXTRACTOR_KEY, PipeSourceConstant.SOURCE_KEY),
                 BuiltinPipePlugin.IOTDB_EXTRACTOR.getPipePluginName())
@@ -2883,7 +3195,8 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   }
 
   private static boolean checkSourceType(final Map<String, String> replacedSourceAttributes) {
-    final PipeParameters sourceParameters = new PipeParameters(replacedSourceAttributes);
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(new PipeParameters(replacedSourceAttributes));
     final String pluginName =
         sourceParameters
             .getStringOrDefault(
@@ -2925,7 +3238,8 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   }
 
   private static boolean checkSinkType(final Map<String, String> sinkAttributes) {
-    final PipeParameters sinkParameters = new PipeParameters(sinkAttributes);
+    final PipeParameters sinkParameters =
+        PipePluginAgent.normalizeSinkParameters(new PipeParameters(sinkAttributes));
     final String pluginName =
         sinkParameters
             .getStringOrDefault(
@@ -3072,12 +3386,13 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
 
   @Override
   public SettableFuture<ConfigTaskResult> showCreatePipe(
-      final String pipeName, final String userName) {
+      final String pipeName, final String userName, final Model model) {
     final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
+    final boolean isTableModel = Model.TABLE.equals(model);
     try (final ConfigNodeClient configNodeClient =
         CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
       final TShowPipeReq tShowPipeReq =
-          new TShowPipeReq().setPipeName(pipeName).setIsTableModel(true);
+          new TShowPipeReq().setPipeName(pipeName).setIsTableModel(isTableModel);
       if (Objects.nonNull(userName)) {
         tShowPipeReq.setUserName(userName);
       }
@@ -3106,12 +3421,15 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         return future;
       }
 
+      // Match the pipe version authorized by showPipe in case it was replaced between the reads.
+      final long creationTime = visiblePipeResp.getPipeInfoList().get(0).getCreationTime();
       final PipeMeta pipeMeta =
           getAllPipeInfoResp.getAllPipeInfo().stream()
               .map(PipeMeta::deserialize4Coordinator)
               .filter(
                   meta ->
-                      meta.getStaticMeta().visibleUnder(true)
+                      meta.getStaticMeta().getCreationTime() == creationTime
+                          && meta.getStaticMeta().visibleUnder(isTableModel)
                           && meta.getStaticMeta().getPipeName().equals(pipeName))
               .findFirst()
               .orElse(null);
@@ -3123,7 +3441,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         return future;
       }
 
-      ShowCreatePipeTask.buildTsBlock(pipeMeta, future);
+      ShowCreatePipeTask.buildTsBlock(pipeMeta, model, future);
     } catch (final Exception e) {
       future.setException(e);
     }
@@ -3225,22 +3543,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         CommonDateTimeUtils.convertMilliTimeWithPrecision(
             System.currentTimeMillis(),
             CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
-    topicAttributes.computeIfPresent(
-        TopicConstant.START_TIME_KEY,
-        (k, v) -> {
-          if (TopicConstant.NOW_TIME_VALUE.equals(v)) {
-            return String.valueOf(currentTime);
-          }
-          return v;
-        });
-    topicAttributes.computeIfPresent(
-        TopicConstant.END_TIME_KEY,
-        (k, v) -> {
-          if (TopicConstant.NOW_TIME_VALUE.equals(v)) {
-            return String.valueOf(currentTime);
-          }
-          return v;
-        });
+    TopicProperty.replaceNowTimeValues(topicAttributes, String.valueOf(currentTime));
 
     // Validate topic config
     final TopicMeta temporaryTopicMeta =
@@ -3376,7 +3679,8 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   }
 
   @Override
-  public SettableFuture<ConfigTaskResult> showCreateTopic(final String topicName) {
+  public SettableFuture<ConfigTaskResult> showCreateTopic(
+      final String topicName, final Model model) {
     if (!SubscriptionConfig.getInstance().getSubscriptionEnabled()) {
       return SUBSCRIPTION_NOT_ENABLED_ERROR_FUTURE;
     }
@@ -3394,7 +3698,10 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       final TopicMeta topicMeta =
           getAllTopicInfoResp.getAllTopicInfo().stream()
               .map(TopicMeta::deserialize)
-              .filter(meta -> meta.visibleUnder(true) && meta.getTopicName().equals(topicName))
+              .filter(
+                  meta ->
+                      meta.visibleUnder(Model.TABLE.equals(model))
+                          && meta.getTopicName().equals(topicName))
               .findFirst()
               .orElse(null);
       if (topicMeta == null) {
@@ -3406,7 +3713,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         return future;
       }
 
-      ShowCreateTopicTask.buildTsBlock(topicMeta, future);
+      ShowCreateTopicTask.buildTsBlock(topicMeta, model, future);
     } catch (final Exception e) {
       future.setException(e);
     }
@@ -4295,6 +4602,41 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   }
 
   @Override
+  public SettableFuture<ConfigTaskResult> showCreateContinuousQuery(String cqId) {
+    final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
+    try (final ConfigNodeClient client =
+        CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+      final TShowCQResp showCQResp = client.showCQ();
+      if (showCQResp.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+        future.setException(new IoTDBException(showCQResp.getStatus()));
+        return future;
+      }
+
+      TCQEntry cqEntry = null;
+      for (TCQEntry current : showCQResp.getCqList()) {
+        if (current.getCqId().equals(cqId)) {
+          cqEntry = current;
+          break;
+        }
+      }
+      if (cqEntry == null) {
+        future.setException(
+            new IoTDBException(
+                String.format(
+                    DataNodeQueryMessages
+                        .EXCEPTION_FAILED_TO_SHOW_CREATE_CONTINUOUS_QUERY_ARG_THE_CONTINUOUS_QUERY_DOES_NOT_EXIST_AC12C361,
+                    cqId),
+                TSStatusCode.NO_SUCH_CQ.getStatusCode()));
+        return future;
+      }
+      ShowCreateContinuousQueryTask.buildTsBlock(cqEntry, future);
+    } catch (final ClientManagerException | TException e) {
+      future.setException(e);
+    }
+    return future;
+  }
+
+  @Override
   public SettableFuture<ConfigTaskResult> createModel(String modelId, String uri) {
     final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
     try (final AINodeClient client =
@@ -4660,9 +5002,32 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
 
   @Override
   public SettableFuture<ConfigTaskResult> showCreateDatabase(final String database) {
+    return showCreateDatabase(database, Arrays.asList(ROOT, database), ALL_MATCH_SCOPE, true, true);
+  }
+
+  @Override
+  public SettableFuture<ConfigTaskResult> showCreateDatabase(
+      final ShowCreateDatabaseStatement statement) {
+    final PartialPath databasePath = statement.getDatabasePath();
+    return showCreateDatabase(
+        databasePath.getFullPath(),
+        Arrays.asList(databasePath.getNodes()),
+        statement.getAuthorityScope(),
+        statement.isCanSeeAuditDB(),
+        false);
+  }
+
+  private SettableFuture<ConfigTaskResult> showCreateDatabase(
+      final String database,
+      final List<String> databasePathNodes,
+      final PathPatternTree authorityScope,
+      final boolean canSeeAuditDB,
+      final boolean isTableModel) {
     final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
-    if (InformationSchema.INFORMATION_DATABASE.equals(database)
-        || Audit.TABLE_MODEL_AUDIT_DATABASE.equalsIgnoreCase(database)) {
+    if (isTableModel
+        ? InformationSchema.INFORMATION_DATABASE.equals(database)
+            || Audit.TABLE_MODEL_AUDIT_DATABASE.equalsIgnoreCase(database)
+        : InternalDatabaseUtils.isInternalDatabase(database)) {
       future.setException(
           new IoTDBException(
               DataNodeSchemaMessages.SYSTEM_DATABASE_NOT_SUPPORT_SHOW_CREATE,
@@ -4670,12 +5035,12 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       return future;
     }
 
-    final List<String> databasePathPattern = Arrays.asList(ROOT, database);
     try (final ConfigNodeClient client =
         CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
       final TGetDatabaseReq req =
-          new TGetDatabaseReq(databasePathPattern, ALL_MATCH_SCOPE.serialize())
-              .setIsTableModel(true);
+          new TGetDatabaseReq(databasePathNodes, authorityScope.serialize())
+              .setIsTableModel(isTableModel)
+              .setCanSeeAuditDB(canSeeAuditDB);
       final TShowDatabaseResp resp = client.showDatabase(req);
       if (resp.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
         future.setException(new IoTDBException(resp.getStatus()));
@@ -4692,7 +5057,16 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         return future;
       }
 
-      ShowCreateDatabaseTask.buildTsBlock(databaseInfo, future);
+      final String createSql =
+          isTableModel
+              ? ShowCreateDatabaseTask.getShowCreateDatabaseSQL(databaseInfo)
+              : ShowCreateDatabaseTask.getShowCreateTreeDatabaseSQL(
+                  databaseInfo,
+                  databasePathNodes,
+                  resp.isSetCanSetMaxSchemaRegionGroupNum()
+                      && resp.isCanSetMaxSchemaRegionGroupNum(),
+                  resp.isSetCanSetMaxDataRegionGroupNum() && resp.isCanSetMaxDataRegionGroupNum());
+      ShowCreateDatabaseTask.buildTsBlock(databaseInfo, createSql, future);
     } catch (final IOException | ClientManagerException | TException e) {
       future.setException(e);
     }

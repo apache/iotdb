@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.subscription.task.subtask;
 
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.agent.task.connection.UnboundedBlockingPendingQueue;
 import org.apache.iotdb.commons.pipe.agent.task.progress.CommitterKey;
@@ -68,8 +69,9 @@ public class SubscriptionSinkSubtaskManager {
 
   public synchronized String register(
       final PipeSinkSubtaskExecutor executor,
-      final PipeParameters pipeSinkParameters,
+      PipeParameters pipeSinkParameters,
       final PipeTaskSinkRuntimeEnvironment environment) {
+    pipeSinkParameters = PipePluginAgent.normalizeSinkParameters(pipeSinkParameters);
     final String connectorKey =
         pipeSinkParameters
             .getStringOrDefault(
@@ -195,6 +197,24 @@ public class SubscriptionSinkSubtaskManager {
     final PipeSinkSubtaskLifeCycle lifeCycle =
         attributeSortedString2SubtaskLifeCycleMap.get(attributeSortedString);
     lifeCycle.start();
+  }
+
+  public void awaitFirstExecutionUntil(
+      final String attributeSortedString, final long deadlineNanos) {
+    final PipeSinkSubtaskLifeCycle lifeCycle;
+    synchronized (this) {
+      if (!attributeSortedString2SubtaskLifeCycleMap.containsKey(attributeSortedString)) {
+        throw new PipeException(FAILED_TO_DEREGISTER_EXCEPTION_MESSAGE + attributeSortedString);
+      }
+      lifeCycle = attributeSortedString2SubtaskLifeCycleMap.get(attributeSortedString);
+    }
+
+    try {
+      lifeCycle.awaitFirstExecutionUntil(deadlineNanos);
+    } catch (final InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new PipeException(e.getMessage(), e);
+    }
   }
 
   public synchronized void stop(final String attributeSortedString) {

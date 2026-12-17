@@ -46,6 +46,17 @@ import static org.apache.iotdb.commons.schema.SchemaConstant.NON_TEMPLATE;
 @ThreadSafe
 public class TableDeviceCacheEntry {
 
+  // A shared marker preserves the cache hit without allocating an empty attribute schema per
+  // device.
+  private enum EmptyAttributeSchema implements IDeviceSchema {
+    INSTANCE;
+
+    @Override
+    public int estimateSize() {
+      return 0;
+    }
+  }
+
   private static final long INSTANCE_SIZE =
       RamUsageEstimator.shallowSizeOfInstance(TableDeviceCacheEntry.class)
           + 2 * RamUsageEstimator.shallowSizeOfInstance(AtomicReference.class);
@@ -64,26 +75,59 @@ public class TableDeviceCacheEntry {
       final String database,
       final String tableName,
       final @Nonnull Map<String, Binary> attributeSetMap) {
-    return (deviceSchema.compareAndSet(null, new TableAttributeSchema())
-            ? TableAttributeSchema.INSTANCE_SIZE
-            : 0)
-        + updateAttribute(database, tableName, attributeSetMap);
+    return createAttributeSchemaIfNeeded() + updateAttribute(database, tableName, attributeSetMap);
   }
 
   int updateAttribute(
       final String database, final String tableName, final @Nonnull Map<String, Binary> updateMap) {
     // Shall only call this for original table device
-    final TableAttributeSchema schema = (TableAttributeSchema) deviceSchema.get();
-    final int result =
-        Objects.nonNull(schema) ? schema.updateAttribute(database, tableName, updateMap) : 0;
+    final IDeviceSchema currentSchema = deviceSchema.get();
+    if (!(currentSchema instanceof TableAttributeSchema schema)) {
+      // Incremental updates are not complete snapshots and cannot promote an empty marker.
+      return 0;
+    }
+    final int result = schema.updateAttribute(database, tableName, updateMap);
     return Objects.nonNull(deviceSchema.get()) ? result : 0;
+  }
+
+  private int createAttributeSchemaIfNeeded() {
+    IDeviceSchema schema = deviceSchema.get();
+    while (schema == null || schema == EmptyAttributeSchema.INSTANCE) {
+      if (deviceSchema.compareAndSet(schema, new TableAttributeSchema())) {
+        return TableAttributeSchema.INSTANCE_SIZE;
+      }
+      schema = deviceSchema.get();
+    }
+    return 0;
+  }
+
+  int setNoAttributeSchema() {
+    IDeviceSchema schema = deviceSchema.get();
+    while (schema == null || schema instanceof TableAttributeSchema) {
+      if (deviceSchema.compareAndSet(schema, EmptyAttributeSchema.INSTANCE)) {
+        return Objects.nonNull(schema) ? schema.estimateSize() : 0;
+      }
+      schema = deviceSchema.get();
+    }
+    return 0;
+  }
+
+  int setNoAttributeSchemaIfAttributeSchemaExists() {
+    IDeviceSchema schema = deviceSchema.get();
+    while (schema instanceof TableAttributeSchema) {
+      if (deviceSchema.compareAndSet(schema, EmptyAttributeSchema.INSTANCE)) {
+        return schema.estimateSize();
+      }
+      schema = deviceSchema.get();
+    }
+    return 0;
   }
 
   int invalidateAttribute() {
     IDeviceSchema schema;
     do {
       schema = deviceSchema.get();
-      if (!(schema instanceof TableAttributeSchema)) {
+      if (!(schema instanceof TableAttributeSchema) && schema != EmptyAttributeSchema.INSTANCE) {
         return 0;
       }
     } while (!deviceSchema.compareAndSet(schema, null));
@@ -97,10 +141,14 @@ public class TableDeviceCacheEntry {
         : 0;
   }
 
-  Map<String, Binary> getAttributeMap() {
+  Map<String, Binary> getAttributeMap(final boolean tableHasAttributeColumns) {
     final IDeviceSchema map = deviceSchema.get();
     // Cache miss
     if (Objects.isNull(map)) {
+      return null;
+    }
+    // The empty marker only proves the table had no attributes when this entry was cached.
+    if (map == EmptyAttributeSchema.INSTANCE && tableHasAttributeColumns) {
       return null;
     }
     return map instanceof TableAttributeSchema
@@ -131,33 +179,6 @@ public class TableDeviceCacheEntry {
     }
   }
 
-  int setMeasurementSchema(
-      final String database,
-      final boolean isAligned,
-      final String[] measurements,
-      final IMeasurementSchema[] schemas) {
-    if (schemas == null) {
-      return 0;
-    }
-    // Safe here because tree schema is invalidated by the whole entry
-    IDeviceSchema schema = deviceSchema.get();
-    int result = 0;
-    if (schema == null) {
-      final TreeDeviceNormalSchema newSchema = new TreeDeviceNormalSchema(database, isAligned);
-      if (deviceSchema.compareAndSet(null, newSchema)) {
-        schema = newSchema;
-        result = TreeDeviceNormalSchema.INSTANCE_SIZE;
-      } else {
-        schema = deviceSchema.get();
-      }
-    }
-    if (!(schema instanceof TreeDeviceNormalSchema)) {
-      return 0;
-    }
-    result += ((TreeDeviceNormalSchema) schema).update(measurements, schemas);
-    return deviceSchema.get() == schema ? result : 0;
-  }
-
   IDeviceSchema getDeviceSchema() {
     return deviceSchema.get();
   }
@@ -180,7 +201,7 @@ public class TableDeviceCacheEntry {
       final String database,
       final String tableName,
       final String[] measurements,
-      final boolean isInvalidate,
+      final boolean invalidateLastCacheValue,
       final boolean isTableModel) {
     int result =
         lastCache.compareAndSet(null, new TableDeviceLastCache(isTableModel))
@@ -189,14 +210,10 @@ public class TableDeviceCacheEntry {
     final TableDeviceLastCache cache = lastCache.get();
     result +=
         Objects.nonNull(cache)
-            ? cache.initOrInvalidate(database, tableName, measurements, isInvalidate)
+            ? cache.initOrInvalidateLastCache(
+                database, tableName, measurements, invalidateLastCacheValue)
             : 0;
     return Objects.nonNull(lastCache.get()) ? result : 0;
-  }
-
-  int tryUpdateLastCache(
-      final String[] measurements, final TimeValuePair[] timeValuePairs, boolean invalidateNull) {
-    return tryUpdateLastCache(measurements, null, timeValuePairs, invalidateNull);
   }
 
   int tryUpdateLastCache(
@@ -212,6 +229,18 @@ public class TableDeviceCacheEntry {
     return Objects.nonNull(lastCache.get()) ? result : 0;
   }
 
+  int updateOrDeleteLastCache(
+      final String[] measurements,
+      final IMeasurementSchema[] measurementSchemas,
+      final TimeValuePair[] timeValuePairs) {
+    final TableDeviceLastCache cache = lastCache.get();
+    final int result =
+        Objects.nonNull(cache)
+            ? cache.updateOrDelete(measurements, measurementSchemas, timeValuePairs)
+            : 0;
+    return Objects.nonNull(lastCache.get()) ? result : 0;
+  }
+
   int tryUpdateLastCache(
       final String[] measurements,
       final @Nullable IMeasurementSchema[] measurementSchemas,
@@ -222,25 +251,6 @@ public class TableDeviceCacheEntry {
             ? cache.tryUpdate(measurements, measurementSchemas, updateSource)
             : 0;
     return Objects.nonNull(lastCache.get()) ? result : 0;
-  }
-
-  int tryUpdateLastCacheFromQuery(
-      final String[] measurements, final TimeValuePair[] timeValuePairs) {
-    final TableDeviceLastCache cache = lastCache.get();
-    final int result =
-        Objects.nonNull(cache) ? cache.tryUpdateFromQuery(measurements, timeValuePairs) : 0;
-    return Objects.nonNull(lastCache.get()) ? result : 0;
-  }
-
-  int tryUpdateLastCache(final String[] measurements, final TimeValuePair[] timeValuePairs) {
-    return tryUpdateLastCache(measurements, timeValuePairs, false);
-  }
-
-  int tryUpdateLastCache(
-      final String[] measurements,
-      final @Nullable IMeasurementSchema[] measurementSchemas,
-      final TimeValuePair[] timeValuePairs) {
-    return tryUpdateLastCache(measurements, measurementSchemas, timeValuePairs, false);
   }
 
   int invalidateLastCache(final String measurement) {

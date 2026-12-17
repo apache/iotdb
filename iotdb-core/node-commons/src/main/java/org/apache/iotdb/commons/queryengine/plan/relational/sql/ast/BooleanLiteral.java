@@ -117,6 +117,11 @@ public class BooleanLiteral extends Literal {
   }
 
   @Override
+  public String getLiteralTypeName() {
+    return "BOOLEAN";
+  }
+
+  @Override
   public long ramBytesUsed() {
     return INSTANCE_SIZE
         + AstMemoryEstimationHelper.getEstimatedSizeOfNodeLocation(getLocationInternal());

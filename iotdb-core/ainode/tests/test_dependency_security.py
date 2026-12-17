@@ -18,6 +18,7 @@
 
 import io
 import unittest
+from unittest import mock
 
 import torch
 from torch.nn.utils.rnn import (
@@ -26,6 +27,7 @@ from torch.nn.utils.rnn import (
     pad_packed_sequence,
     unpack_sequence,
 )
+from transformers import PretrainedConfig, PreTrainedModel
 
 
 def bare_list_annotation():
@@ -39,6 +41,167 @@ def bare_tuple_annotation():
 
 
 class DependencySecurityTest(unittest.TestCase):
+    def test_frozen_builtin_transformers_model_skips_experts_source_probe(self):
+        from iotdb.ainode.core.model import model_loader
+        from iotdb.ainode.core.model.model_constants import ModelCategory, ModelStates
+        from iotdb.ainode.core.model.model_info import ModelInfo
+
+        class TinyModel(PreTrainedModel):
+            @classmethod
+            def from_pretrained(cls, model_path, config, **kwargs):
+                return cls(config)
+
+            def __init__(self, config):
+                super().__init__(config)
+
+            def forward(self, input_ids):
+                return input_ids
+
+        model_info = ModelInfo(
+            model_id="tiny",
+            category=ModelCategory.BUILTIN,
+            state=ModelStates.ACTIVE,
+            auto_map={"AutoConfig": "config.Config", "AutoModel": "model.Model"},
+        )
+        config = PretrainedConfig()
+
+        with (
+            mock.patch.object(
+                model_loader,
+                "get_model_and_config_by_native_code",
+                return_value=(TinyModel, config),
+            ),
+            mock.patch.object(model_loader, "get_model_path", return_value="unused"),
+            mock.patch.object(
+                model_loader.BACKEND,
+                "move_model",
+                side_effect=lambda model, device: model,
+            ),
+            mock.patch.object(
+                PreTrainedModel,
+                "_can_set_experts_implementation",
+                side_effect=AssertionError("frozen model source must not be read"),
+            ),
+        ):
+            model = model_loader.load_transformers_model(model_info)
+
+        self.assertIsInstance(model, TinyModel)
+        self.assertEqual("eager", config._experts_implementation)
+
+    def test_custom_pretrained_model_bases_skip_experts_source_probe(self):
+        from iotdb.ainode.core.model.moirai2.configuration_moirai2 import Moirai2Config
+        from iotdb.ainode.core.model.moirai2.modeling_moirai2 import (
+            Moirai2PreTrainedModel,
+        )
+        from iotdb.ainode.core.model.moment.configuration_moment import MomentConfig
+        from iotdb.ainode.core.model.moment.modeling_moment import MomentPreTrainedModel
+
+        for config_class, model_class in (
+            (MomentConfig, MomentPreTrainedModel),
+            (Moirai2Config, Moirai2PreTrainedModel),
+        ):
+            with self.subTest(model=model_class.__name__):
+                config = config_class()
+                with mock.patch.object(
+                    PreTrainedModel,
+                    "_can_set_experts_implementation",
+                    side_effect=AssertionError("frozen model source must not be read"),
+                ):
+                    model = model_class(config)
+
+                self.assertIs(model.config, config)
+                self.assertEqual("eager", config._experts_implementation)
+                self.assertEqual("eager", config._experts_implementation_internal)
+
+    def test_toto_model_skips_experts_source_probe(self):
+        from iotdb.ainode.core.model.toto.configuration_toto import TotoConfig
+        from iotdb.ainode.core.model.toto.modeling_toto import TotoPreTrainedModel
+
+        config = TotoConfig()
+        with mock.patch.object(
+            PreTrainedModel,
+            "_can_set_experts_implementation",
+            side_effect=AssertionError("frozen model source must not be read"),
+        ):
+            model = TotoPreTrainedModel(config)
+
+        self.assertIs(model.config, config)
+        self.assertEqual("eager", config._experts_implementation)
+        self.assertEqual("eager", config._experts_implementation_internal)
+
+    def test_sundial_generation_uses_patch_position_ids(self):
+        from iotdb.ainode.core.model.sundial.configuration_sundial import SundialConfig
+        from iotdb.ainode.core.model.sundial.modeling_sundial import (
+            SundialForPrediction,
+        )
+
+        config = SundialConfig(
+            input_token_len=16,
+            hidden_size=16,
+            intermediate_size=32,
+            output_token_lens=[16],
+            num_hidden_layers=1,
+            num_attention_heads=2,
+            flow_loss_depth=1,
+            num_sampling_steps=1,
+            diffusion_batch_mul=1,
+        )
+        model = SundialForPrediction(config).eval()
+        inputs = torch.linspace(-1, 1, 64).reshape(1, -1)
+
+        with torch.no_grad():
+            predictions = model.generate(
+                inputs=inputs, max_new_tokens=32, revin=False, num_samples=1
+            )
+
+        self.assertEqual((1, 1, 32), tuple(predictions.shape))
+
+    def test_timer_generation_uses_patch_position_ids(self):
+        from iotdb.ainode.core.model.timer_xl.configuration_timer import TimerConfig
+        from iotdb.ainode.core.model.timer_xl.modeling_timer import TimerForPrediction
+
+        config = TimerConfig(
+            input_token_len=4,
+            hidden_size=16,
+            intermediate_size=32,
+            output_token_lens=[4],
+            num_hidden_layers=1,
+            num_attention_heads=2,
+            max_position_embeddings=16,
+        )
+        model = TimerForPrediction(config).eval()
+        input_ids = torch.arange(24, dtype=torch.float).reshape(1, -1)
+        attention_mask = torch.ones((1, 6), dtype=torch.long)
+        raw_sample_position_ids = torch.tensor([[0, 1, 106, 107, 108, 109]])
+
+        model_inputs = model.prepare_inputs_for_generation(
+            input_ids,
+            attention_mask=attention_mask,
+            position_ids=raw_sample_position_ids,
+        )
+
+        self.assertTrue(
+            torch.equal(torch.arange(6).reshape(1, -1), model_inputs["position_ids"])
+        )
+        with torch.no_grad():
+            outputs = model(**model_inputs, max_output_length=4)
+        self.assertEqual((1, 4), tuple(outputs.logits.shape))
+
+        past_key_values = ((torch.zeros((1, 1, 4, 8)), torch.zeros((1, 1, 4, 8))),)
+        cached_model_inputs = model.prepare_inputs_for_generation(
+            input_ids,
+            past_key_values=past_key_values,
+            attention_mask=attention_mask,
+            position_ids=raw_sample_position_ids,
+        )
+
+        self.assertTrue(
+            torch.equal(torch.tensor([[4, 5]]), cached_model_inputs["position_ids"])
+        )
+        self.assertTrue(
+            torch.equal(input_ids[:, -8:], cached_model_inputs["input_ids"])
+        )
+
     def test_empty_packed_sequences_are_rejected(self):
         # CVE-2025-2998 / CVE-2025-2999: reject empty batch_sizes before
         # _pad_packed_sequence reads its first element.

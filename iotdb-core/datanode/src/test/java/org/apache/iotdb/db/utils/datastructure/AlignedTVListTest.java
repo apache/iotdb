@@ -19,6 +19,7 @@
 package org.apache.iotdb.db.utils.datastructure;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALByteBufferForTest;
 import org.apache.iotdb.rpc.TSStatusCode;
 
@@ -27,6 +28,8 @@ import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.external.commons.lang3.ArrayUtils;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
+import org.apache.tsfile.utils.Pair;
+import org.apache.tsfile.utils.RamUsageEstimator;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -39,6 +42,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Random;
 import java.util.Set;
 
 import static org.apache.iotdb.db.storageengine.rescon.memory.PrimitiveArrayManager.ARRAY_SIZE;
@@ -46,6 +50,67 @@ import static org.apache.tsfile.utils.RamUsageEstimator.NUM_BYTES_ARRAY_HEADER;
 import static org.apache.tsfile.utils.RamUsageEstimator.NUM_BYTES_OBJECT_REF;
 
 public class AlignedTVListTest {
+
+  @Test
+  public void testBlockRolloverKeepsOldBlockVisibleToConcurrentReaders() {
+    ExpansionProbe list = new ExpansionProbe();
+    list.putAlignedValue(0, new Object[] {1L});
+    for (int row = 1; row < ARRAY_SIZE; row++) {
+      list.putAlignedValue(row, new Object[0], new int[0]);
+    }
+    list.oldBlockVisible = false;
+    list.putAlignedValue(ARRAY_SIZE, new Object[] {2L});
+    Assert.assertTrue(
+        "a scan during rollover must not see the closed block as all null", list.oldBlockVisible);
+    list.clear();
+  }
+
+  /** Observes the old block from expandValues(), i.e. after timestamps.size() was reset. */
+  private static final class ExpansionProbe extends TimAlignedTVList {
+    private boolean oldBlockVisible;
+
+    private ExpansionProbe() {
+      super(Collections.singletonList(TSDataType.INT64));
+    }
+
+    @Override
+    protected void expandValues() {
+      super.expandValues();
+      oldBlockVisible = !isNullValue(0, 0);
+    }
+  }
+
+  @Test
+  public void testDeleteDoesNotCountImplicitOpenBlockNull() {
+    AlignedTVList list =
+        AlignedTVList.newAlignedList(new ArrayList<>(Collections.singletonList(TSDataType.INT64)));
+    list.putAlignedValue(0, new Object[] {1L});
+    // The second row is written without this column, so its cell is an implicit open-block null.
+    list.putAlignedValue(1, new Object[0], new int[0]);
+
+    Pair<Integer, Boolean> deleted = list.delete(1, 1, 0);
+    Assert.assertEquals(0, deleted.left.intValue());
+    list.clear();
+  }
+
+  @Test
+  public void testClearResetsDeletionState() {
+    AlignedTVList list =
+        AlignedTVList.newAlignedList(new ArrayList<>(Collections.singletonList(TSDataType.INT64)));
+    list.putAlignedValue(0, new Object[] {1L});
+    list.putAlignedValue(1, new Object[] {2L});
+    list.deleteTime(0, 0);
+    Assert.assertNotNull(list.getTimeColDeletedMap());
+    list.clear();
+    Assert.assertNull(list.getTimeColDeletedMap());
+  }
+
+  @Test
+  public void testPreallocationHintIsCapped() {
+    Assert.assertEquals(
+        TVList.MAX_PREALLOCATED_BLOCKS, TVList.capPreallocatedBlocks(1_000_000_000L));
+    Assert.assertEquals(1, TVList.capPreallocatedBlocks(0L));
+  }
 
   @Test
   public void testExtendColumnRetainsImplicitNullsOnFirstWrite() {
@@ -60,6 +125,20 @@ public class AlignedTVListTest {
     Assert.assertTrue(list.isNullValue(0, 1));
     Assert.assertTrue(list.isNullValue(1, 1));
     Assert.assertEquals(7, list.getIntByValueIndex(2, 1));
+    list.clear();
+  }
+
+  @Test
+  public void testEmptyBatchDoesNotAppendRowLessBlock() {
+    AlignedTVList list =
+        AlignedTVList.newAlignedList(new ArrayList<>(Collections.singletonList(TSDataType.INT64)));
+    long ramSize = list.getRamSize();
+    list.putAlignedValues(new long[0], new Object[0], null, 0, 0, null);
+    Assert.assertEquals(ramSize, list.getRamSize());
+
+    list.putAlignedValue(0, new Object[] {1L});
+    Assert.assertEquals(1, list.rowCount());
+    Assert.assertFalse(list.isNullValue(0, 0));
     list.clear();
   }
 
@@ -306,13 +385,13 @@ public class AlignedTVListTest {
         firstColumnBitMaps.get(2).ramBytesUsed() < new BitMap(ARRAY_SIZE).ramBytesUsed());
     Assert.assertTrue(tvList.isNullValue(ARRAY_SIZE * 2 + 1, 0));
     Assert.assertFalse(tvList.isNullValue(ARRAY_SIZE * 2, 0));
-    // Only the lazily allocated bitmap, its slot references and the container of the newly
-    // created bitmap structure are charged; no additional value array is materialized.
+    // Only the bitmap and its container slot are charged.
     Assert.assertEquals(
-        3L * AlignedTVList.bitmapReferenceRamCost()
-            + AlignedTVList.bitmapRamCost()
+        AlignedTVList.bitmapRamCost()
             + AlignedTVList.listRamCostWithReferences(tvList.getBitMaps())
-            + AlignedTVList.listRamCostWithoutReferences(tvList.getBitMaps().get(0)),
+            + LazyBlockList.instanceRamCost()
+            + LazyBlockList.materializedInstanceRamCost()
+            + RamUsageEstimator.sizeOfObjectArray(1),
         tvList.calculateRamSize().getRamSize() - ramSizeBeforeBitmapAllocation);
   }
 
@@ -414,13 +493,14 @@ public class AlignedTVListTest {
     Assert.assertTrue(tvList.isNullValue(0, 2));
     Assert.assertFalse(tvList.isNullValue(ARRAY_SIZE + 2, 2));
     Assert.assertEquals(2, tvList.getIntByValueIndex(ARRAY_SIZE + 2, 2));
-    // Materializing the extended column charges its primitive array, the lazily created bitmap
-    // (slot references + bitmap) and the container of the new bitmap structure.
+    // Only the written block's slot array and bitmap are charged.
     Assert.assertEquals(
         AlignedTVList.primitiveArrayMemCost(TSDataType.INT32)
-            + 2L * AlignedTVList.bitmapReferenceRamCost()
+            + RamUsageEstimator.sizeOfObjectArray(2)
             + AlignedTVList.bitmapRamCost()
-            + AlignedTVList.listRamCostWithoutReferences(tvList.getBitMaps().get(2)),
+            + LazyBlockList.instanceRamCost()
+            + 2 * LazyBlockList.materializedInstanceRamCost()
+            + RamUsageEstimator.sizeOfObjectArray(2),
         tvList.calculateRamSize().getRamSize() - ramSizeBeforeExtendedColumnMaterialization);
   }
 
@@ -435,14 +515,15 @@ public class AlignedTVListTest {
     long ramSizeBeforeMaterialization = tvList.calculateRamSize().getRamSize();
     tvList.putAlignedValue(ARRAY_SIZE + 1L, new Object[] {1L, 1L});
 
-    // Materializing the second column charges its primitive array, the lazily created bitmap
-    // (slot references + bitmap) and the container of the new bitmap structure.
+    // Only the second column's slot array and bitmap are charged.
     Assert.assertEquals(
         AlignedTVList.primitiveArrayMemCost(TSDataType.INT64)
-            + 2L * AlignedTVList.bitmapReferenceRamCost()
+            + RamUsageEstimator.sizeOfObjectArray(2)
             + AlignedTVList.bitmapRamCost()
             + AlignedTVList.listRamCostWithReferences(tvList.getBitMaps())
-            + AlignedTVList.listRamCostWithoutReferences(tvList.getBitMaps().get(1)),
+            + LazyBlockList.instanceRamCost()
+            + 2 * LazyBlockList.materializedInstanceRamCost()
+            + RamUsageEstimator.sizeOfObjectArray(2),
         tvList.calculateRamSize().getRamSize() - ramSizeBeforeMaterialization);
 
     Assert.assertEquals(
@@ -457,8 +538,6 @@ public class AlignedTVListTest {
         (long) projectedTvList.getValues().get(0).size()
                 * projectedTvList.alignedTvListArrayMemCostWithoutPrimitiveArrays()
             + AlignedTVList.primitiveArrayMemCost(TSDataType.INT64)
-            + (long) projectedTvList.getBitMaps().get(0).size()
-                * AlignedTVList.bitmapReferenceRamCost()
             + AlignedTVList.bitmapRamCost()
             + projectedTvList.calculateContainerRamCost(null),
         projectedTvList.calculateRamSize().getRamSize());
@@ -826,6 +905,7 @@ public class AlignedTVListTest {
     partialClonePlan.commit();
 
     Assert.assertNull(tvList.getValues().get(0));
+    // Both non-retained columns were moved out of the source, including the never-written one.
     Assert.assertNull(tvList.getValues().get(2));
     Assert.assertTrue(tvList.isNullValue(0, 0));
     Assert.assertTrue(tvList.isNullValue(0, 2));
@@ -965,6 +1045,492 @@ public class AlignedTVListTest {
     for (int i = 0; i < 100; i++) {
       Assert.assertEquals((long) i, tvList.getLongByValueIndex(i, 0));
       Assert.assertEquals((long) (i * 100), tvList.getLongByValueIndex(i, 2));
+    }
+  }
+
+  @Test
+  public void testSparseAlignedValuesMapColumnsBitmapsAndResults() {
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(
+            new ArrayList<>(Arrays.asList(TSDataType.INT64, TSDataType.BOOLEAN, TSDataType.TEXT)));
+    int rowCount = ARRAY_SIZE + 2;
+    long[] times = new long[rowCount];
+    long[] first = new long[rowCount];
+    Binary[] third = new Binary[rowCount];
+    BitMap thirdBitmap = new BitMap(rowCount);
+    for (int i = 0; i < rowCount; i++) {
+      times[i] = i;
+      first[i] = i * 10L;
+      third[i] = new Binary("v" + i, TSFileConfig.STRING_CHARSET);
+    }
+    thirdBitmap.mark(1);
+    thirdBitmap.mark(ARRAY_SIZE + 1);
+    TSStatus[] results = new TSStatus[rowCount];
+    results[ARRAY_SIZE] = new TSStatus(TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode());
+
+    tvList.putAlignedValues(
+        times,
+        new Object[] {first, third},
+        new BitMap[] {null, thirdBitmap},
+        new int[] {0, 2},
+        0,
+        rowCount,
+        results);
+
+    Assert.assertEquals(rowCount, tvList.rowCount());
+    for (int i = 0; i < rowCount; i++) {
+      if (i == ARRAY_SIZE) {
+        // A failed row is masked in every column written by this call.
+        Assert.assertTrue(tvList.isNullValue(i, 0));
+      } else {
+        Assert.assertEquals(i * 10L, tvList.getLongByValueIndex(i, 0));
+      }
+      Assert.assertTrue(tvList.isNullValue(i, 1));
+      if (i == 1 || i == ARRAY_SIZE || i == ARRAY_SIZE + 1) {
+        Assert.assertTrue(tvList.isNullValue(i, 2));
+      } else {
+        Assert.assertEquals("v" + i, tvList.getBinaryByValueIndex(i, 2).toString());
+      }
+    }
+    tvList.clear();
+  }
+
+  @Test
+  public void testStructureRamCostCacheTracksStructuralChanges() {
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(
+            new ArrayList<>(Arrays.asList(TSDataType.INT64, TSDataType.INT32)));
+    assertStructureRamCostMatches(tvList);
+
+    tvList.putAlignedValue(0, new Object[] {1L, 2});
+    assertStructureRamCostMatches(tvList);
+
+    tvList.extendColumn(TSDataType.TEXT);
+    assertStructureRamCostMatches(tvList);
+
+    // Materialize a bitmap container for both existing columns.
+    tvList.putAlignedValue(1, new Object[] {null, null, null});
+    assertStructureRamCostMatches(tvList);
+
+    // Cross a block boundary to change the value-column container sizes.
+    for (int i = 2; i <= ARRAY_SIZE; i++) {
+      tvList.putAlignedValue(i, new Object[] {(long) i, i, null});
+    }
+    Assert.assertFalse(tvList.getValues().get(0).isEmpty());
+    assertStructureRamCostMatches(tvList);
+
+    tvList.releaseNonQueryColumns(Collections.singleton(0));
+    assertStructureRamCostMatches(tvList);
+
+    tvList.clear();
+    assertStructureRamCostMatches(tvList);
+  }
+
+  private static void assertStructureRamCostMatches(AlignedTVList tvList) {
+    long expected = tvList.calculateContainerRamCost(null);
+    Assert.assertEquals(expected, tvList.getStructureRamSize());
+    // The second call exercises the cached path.
+    Assert.assertEquals(expected, tvList.getStructureRamSize());
+  }
+
+  @Test
+  public void testAllNullRowIsReportedAsNull() {
+    // An all-null row must be null even without an untouched column.
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(new ArrayList<>(Collections.singletonList(TSDataType.INT64)));
+    tvList.putAlignedValue(0, new Object[] {1L}, new int[] {0});
+    tvList.putAlignedValue(1, new Object[0], new int[0]);
+    Assert.assertFalse(tvList.isNullValue(0, 0));
+    Assert.assertTrue(tvList.isNullValue(1, 0));
+    Assert.assertEquals(2, tvList.rowCount());
+    tvList.clear();
+  }
+
+  @Test
+  public void testNullCellsAreNeverMaterializedAsDefaultValues() {
+    // An unwritten block stays null, not a zero-filled array.
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(
+            new ArrayList<>(Arrays.asList(TSDataType.INT64, TSDataType.INT64)));
+    for (int row = 0; row < ARRAY_SIZE; row++) {
+      tvList.putAlignedValue(row, new Object[] {(long) row, null});
+    }
+    // Column 1 never got a value in block 0: the slot is null, not a zero-filled array.
+    Assert.assertNull(tvList.getValues().get(1).get(0));
+    Assert.assertTrue(tvList.getBitMaps() == null || tvList.getBitMaps().get(1) == null);
+    for (int row = 0; row < ARRAY_SIZE; row++) {
+      Assert.assertTrue(tvList.isNullValue(row, 1));
+    }
+
+    // The first real value in block 1 materializes only that block; block 0 stays null.
+    tvList.putAlignedValue(ARRAY_SIZE, new Object[] {(long) ARRAY_SIZE, 7L});
+    Assert.assertNull(tvList.getValues().get(1).get(0));
+    Assert.assertNotNull(tvList.getValues().get(1).get(1));
+    Assert.assertFalse(tvList.isNullValue(ARRAY_SIZE, 1));
+    Assert.assertTrue(tvList.isNullValue(ARRAY_SIZE - 1, 1));
+
+    // An explicit null is recorded in the bitmap and must not be read back as a value.
+    tvList.putAlignedValue(ARRAY_SIZE + 1L, new Object[] {(long) ARRAY_SIZE + 1, null});
+    Assert.assertTrue(tvList.isNullValue(ARRAY_SIZE + 1, 1));
+    Assert.assertTrue(tvList.getBitMaps().get(1).get(1).isMarked(1));
+    Assert.assertFalse(tvList.isNullValue(ARRAY_SIZE, 1));
+
+    // The flush snapshot must report exactly the same nulls.
+    tvList.materializeOpenBlockForRead();
+    Assert.assertNull(tvList.getValues().get(1).get(0));
+    for (int row = 0; row < ARRAY_SIZE; row++) {
+      Assert.assertTrue(tvList.isNullValue(row, 1));
+    }
+    Assert.assertFalse(tvList.isNullValue(ARRAY_SIZE, 1));
+    Assert.assertTrue(tvList.isNullValue(ARRAY_SIZE + 1, 1));
+    tvList.clear();
+  }
+
+  @Test
+  public void testStructureRamCostTracksLazyIndicesAfterSort() {
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(new ArrayList<>(Collections.singletonList(TSDataType.INT64)));
+    // Sorting materializes indices and the moved-segment bitmap.
+    long[] times = {5, 3, 4, 1, 2};
+    for (long time : times) {
+      tvList.putAlignedValue(time, new Object[] {time});
+    }
+    assertStructureRamCostMatches(tvList);
+    long beforeSort = tvList.getStructureRamSize();
+
+    tvList.sort();
+    assertStructureRamCostMatches(tvList);
+    Assert.assertTrue(tvList.getStructureRamSize() >= beforeSort);
+    Assert.assertNotNull(tvList.getSegmentMovedMap());
+
+    // Sorting an already sorted list must keep the cached cost valid.
+    tvList.sort();
+    assertStructureRamCostMatches(tvList);
+    tvList.clear();
+  }
+
+  @Test
+  public void testExtendedColumnsOverManyBlocksPreserveNulls() {
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(new ArrayList<>(Collections.singletonList(TSDataType.INT64)));
+    int rows = ARRAY_SIZE * 3 + 7;
+    for (int i = 0; i < rows; i++) {
+      tvList.putAlignedValue(i, new Object[] {(long) i});
+    }
+
+    int newColumns = 512;
+    tvList.extendColumns(Collections.nCopies(newColumns, TSDataType.INT32));
+
+    // Only the last new column is written; the other new columns stay null in every block.
+    tvList.putAlignedValue(rows, new Object[] {7}, new int[] {newColumns});
+    for (int column = 1; column <= newColumns; column++) {
+      Assert.assertNull(tvList.getValues().get(column).get(0));
+    }
+    Assert.assertEquals(7, tvList.getIntByValueIndex(rows, newColumns));
+    for (int column = 1; column < newColumns; column++) {
+      Assert.assertTrue(tvList.isNullValue(rows, column));
+    }
+    tvList.clear();
+  }
+
+  @Test
+  public void testStructureRamCostIncludesWriteMetadata() {
+    int columns = 1024;
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(
+            new ArrayList<>(Collections.nCopies(columns, TSDataType.INT64)));
+
+    // Charges the per-column write metadata, not only the legacy arrays.
+    long expected =
+        AlignedTVList.listRamCostWithReferences(tvList.getTsDataTypes())
+            + RamUsageEstimator.sizeOfObjectArray(columns)
+            + RamUsageEstimator.sizeOfLongArray(columns)
+            + 2L * RamUsageEstimator.sizeOfIntArray(columns)
+            + new BitMap(columns).ramBytesUsed()
+            + AlignedTVList.listRamCostWithoutReferences(tvList.getTimestamps())
+            + AlignedTVList.listRamCostWithReferences(tvList.getValues())
+            + (long) columns * LazyBlockList.instanceRamCost();
+    Assert.assertEquals(expected, tvList.getStructureRamSize());
+    tvList.clear();
+  }
+
+  @Test
+  public void testTimeDeletionInvalidatesStructureRamCost() {
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(new ArrayList<>(Collections.nCopies(4, TSDataType.INT64)));
+    // Bitmaps already exist, so deleteTime only marks them.
+    tvList.putAlignedValue(0, new Object[] {1L, 1L, 1L, 1L});
+    tvList.putAlignedValue(1, new Object[] {null, null, null, null});
+
+    long beforeDeletion = tvList.getStructureRamSize();
+    Assert.assertEquals(tvList.calculateContainerRamCost(null), beforeDeletion);
+
+    // Creating the time-deleted map must not leave the cached container cost stale.
+    tvList.deleteTime(0, 1);
+    Assert.assertEquals(tvList.calculateContainerRamCost(null), tvList.getStructureRamSize());
+    Assert.assertTrue(tvList.getStructureRamSize() > beforeDeletion);
+
+    // Appending rows grows the map again; the cached cost must follow.
+    for (int time = 2; time < 8; time++) {
+      tvList.putAlignedValue(time, new Object[] {1L, 1L, 1L, 1L});
+    }
+    tvList.deleteTime(7, 7);
+    Assert.assertEquals(tvList.calculateContainerRamCost(null), tvList.getStructureRamSize());
+    tvList.clear();
+  }
+
+  @Test
+  public void testLazyColumnPrefixIsAccountedOnlyWhenMaterialized() {
+    // The lazy wrapper is cheaper than one reference per block.
+    int blocks = 64;
+    int rows = blocks * ARRAY_SIZE - 1;
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(new ArrayList<>(Collections.singletonList(TSDataType.INT64)));
+    for (int i = 0; i < rows; i++) {
+      tvList.putAlignedValue(i, new Object[] {(long) i});
+    }
+    Assert.assertNull(tvList.getBitMaps());
+
+    int extended = 64;
+    int columnsAfterExtension = 1 + extended;
+    long beforeExtension = tvList.getStructureRamSize();
+    tvList.extendColumns(Collections.nCopies(extended, TSDataType.INT32));
+    long afterExtension = tvList.getStructureRamSize();
+
+    long expectedExtension =
+        3L
+                * (RamUsageEstimator.sizeOfObjectArray(columnsAfterExtension)
+                    - RamUsageEstimator.sizeOfObjectArray(1))
+            + (RamUsageEstimator.sizeOfLongArray(columnsAfterExtension)
+                - RamUsageEstimator.sizeOfLongArray(1))
+            + (RamUsageEstimator.sizeOfIntArray(columnsAfterExtension)
+                - RamUsageEstimator.sizeOfIntArray(1))
+            + (RamUsageEstimator.sizeOfIntArray(columnsAfterExtension)
+                - RamUsageEstimator.sizeOfIntArray(1))
+            + (new BitMap(columnsAfterExtension).ramBytesUsed() - new BitMap(1).ramBytesUsed())
+            + (long) extended * LazyBlockList.instanceRamCost();
+    // Allow a small per-column slack for the wrapper capacity.
+    long extensionGrowth = afterExtension - beforeExtension;
+    Assert.assertTrue(extensionGrowth + 1024 >= expectedExtension);
+    Assert.assertTrue(extensionGrowth <= expectedExtension + 16L * extended);
+    // The lazy wrapper costs less than a dense array of block references at this block count.
+    Assert.assertTrue(lazyColumnContainerRamCost() < RamUsageEstimator.sizeOfObjectArray(blocks));
+    assertStructureRamCostMatches(tvList);
+
+    long beforeMaterialization = tvList.getStructureRamSize();
+    tvList.putAlignedValue(rows, new Object[] {7}, new int[] {extended});
+    long afterMaterialization = tvList.getStructureRamSize();
+
+    // Only the written block's bitmap is allocated.
+    Assert.assertNull(tvList.getValues().get(extended).get(0));
+    Assert.assertNotNull(tvList.getBitMaps());
+    long expectedMaterialization = 0;
+    expectedMaterialization += AlignedTVList.listRamCostWithReferences(tvList.getBitMaps());
+    for (List<BitMap> columnBitMaps : tvList.getBitMaps()) {
+      if (columnBitMaps != null) {
+        expectedMaterialization += AlignedTVList.listRamCostWithoutReferences(columnBitMaps);
+      }
+    }
+    long materializationGrowth = afterMaterialization - beforeMaterialization;
+    Assert.assertTrue(materializationGrowth >= expectedMaterialization);
+    Assert.assertTrue(materializationGrowth <= expectedMaterialization + 1024);
+    assertStructureRamCostMatches(tvList);
+    tvList.clear();
+  }
+
+  @Test
+  public void testAllValueColDeletedMapDoesNotMaterializeOpenBlockTail() {
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(
+            new ArrayList<>(Arrays.asList(TSDataType.INT64, TSDataType.INT64)));
+    tvList.putAlignedValue(0, new Object[] {1L, 2L});
+    // The second column has an unmaterialized null tail in the open block.
+    tvList.putAlignedValue(1, new Object[] {3L}, new int[] {0});
+    Assert.assertNull(tvList.getBitMaps());
+
+    Assert.assertNull(tvList.getAllValueColDeletedMap());
+
+    // The all-null map must not materialize the tail on the query thread.
+    Assert.assertNull(tvList.getBitMaps());
+    Assert.assertTrue(tvList.isNullValue(1, 1));
+  }
+
+  @Test
+  public void testAllValueColDeletedMapAfterDeleteAllAndReAdd() {
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(
+            new ArrayList<>(Arrays.asList(TSDataType.INT64, TSDataType.INT64)));
+    tvList.putAlignedValue(9, new Object[] {1L, 2L});
+    tvList.putAlignedValue(11, new Object[] {3L, 4L});
+    // DELETE TIMESERIES, then re-create and write again.
+    tvList.deleteColumn(0);
+    tvList.deleteColumn(1);
+    tvList.extendColumns(new ArrayList<>(Arrays.asList(TSDataType.INT64, TSDataType.INT64)));
+    tvList.putAlignedValue(9, new Object[] {5L, 6L}, new int[] {2, 3});
+    tvList.putAlignedValue(11, new Object[] {7L}, new int[] {2});
+
+    BitMap allValueDeletedMap = tvList.getAllValueColDeletedMap();
+    Assert.assertTrue(allValueDeletedMap.isMarked(0));
+    Assert.assertTrue(allValueDeletedMap.isMarked(1));
+    Assert.assertFalse(allValueDeletedMap.isMarked(2));
+    Assert.assertFalse(allValueDeletedMap.isMarked(3));
+  }
+
+  @Test
+  public void testAllValueColDeletedMapMatchesSparseWriteNullState() {
+    int columnCount = 4;
+    List<TSDataType> dataTypes = new ArrayList<>();
+    for (int i = 0; i < columnCount; i++) {
+      dataTypes.add(TSDataType.INT64);
+    }
+    AlignedTVList tvList = AlignedTVList.newAlignedList(dataTypes);
+    Random random = new Random(20261123L);
+    int rowCount = ARRAY_SIZE + 9;
+    for (int row = 0; row < rowCount; row++) {
+      // Write a random subset, so most rows have implicit nulls.
+      int[] destColumns = new int[columnCount];
+      Object[] values = new Object[columnCount];
+      int writtenColumns = 0;
+      for (int column = 0; column < columnCount; column++) {
+        if (random.nextBoolean()) {
+          destColumns[writtenColumns] = column;
+          values[writtenColumns] = (long) row * columnCount + column;
+          writtenColumns++;
+        }
+      }
+      if (writtenColumns == 0) {
+        // An all-null row.
+        for (int column = 0; column < columnCount; column++) {
+          destColumns[column] = column;
+          values[column] = null;
+        }
+        writtenColumns = columnCount;
+      }
+      tvList.putAlignedValue(
+          row, Arrays.copyOf(values, writtenColumns), Arrays.copyOf(destColumns, writtenColumns));
+    }
+
+    BitMap allValueDeletedMap = tvList.getAllValueColDeletedMap();
+    for (int row = 0; row < rowCount; row++) {
+      boolean allNull = true;
+      for (int column = 0; column < columnCount; column++) {
+        allNull &= tvList.isNullValue(row, column);
+      }
+      Assert.assertEquals(
+          "row " + row, allNull, allValueDeletedMap != null && allValueDeletedMap.isMarked(row));
+    }
+  }
+
+  private static long lazyColumnContainerRamCost() {
+    return LazyBlockList.instanceRamCost();
+  }
+
+  @Test
+  public void testUnwrittenColumnsRetainNoBlockStorage() {
+    int wideColumns = 20_000;
+    AlignedTVList emptyList = AlignedTVList.newAlignedList(new ArrayList<>());
+    AlignedTVList wideList =
+        AlignedTVList.newAlignedList(
+            new ArrayList<>(Collections.nCopies(wideColumns, TSDataType.INT64)));
+
+    for (int column = 0; column < wideColumns; column += 997) {
+      // A column that was never written is an empty container that allocated no slot array.
+      List<Object> columnValues = wideList.getValues().get(column);
+      Assert.assertTrue(columnValues instanceof LazyBlockList);
+      Assert.assertEquals(
+          LazyBlockList.instanceRamCost(), ((LazyBlockList<?>) columnValues).ramCost());
+      Assert.assertEquals(0, columnValues.size());
+    }
+    // The wrapper of every column is charged, but not a single slot array.
+    long perColumnCost =
+        (wideList.calculateContainerRamCost(null) - emptyList.calculateContainerRamCost(null))
+            / wideColumns;
+    // One wrapper per column plus bookkeeping arrays, no slot array.
+    Assert.assertTrue("reported per-column container cost: " + perColumnCost, perColumnCost <= 72);
+    emptyList.clear();
+    wideList.clear();
+  }
+
+  @Test
+  public void testUnwrittenColumnKeepsBlockSlotsImplicit() {
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(
+            Arrays.asList(TSDataType.INT64, TSDataType.INT64, TSDataType.INT64));
+    for (int row = 0; row < ARRAY_SIZE * 3; row++) {
+      tvList.putAlignedValue(row, new Object[] {(long) row, null, null});
+    }
+    for (int column = 1; column < 3; column++) {
+      Assert.assertEquals(3, tvList.getValues().get(column).size());
+      for (int block = 0; block < 3; block++) {
+        Assert.assertNull(tvList.getValues().get(column).get(block));
+      }
+      // The untouched column is an empty container that allocated no slot array.
+      Assert.assertEquals(
+          LazyBlockList.instanceRamCost(),
+          ((LazyBlockList<?>) tvList.getValues().get(column)).ramCost());
+    }
+    Assert.assertTrue(tvList.isNullValue(ARRAY_SIZE * 2 + 5, 1));
+    assertStructureRamCostMatches(tvList);
+
+    // Writing the column materializes only the slot of the written block.
+    tvList.putAlignedValue(ARRAY_SIZE * 3L, new Object[] {1L, 2L, null});
+    Assert.assertNotNull(tvList.getValues().get(1).get(3));
+    Assert.assertNull(tvList.getValues().get(2).get(3));
+    Assert.assertEquals(
+        LazyBlockList.instanceRamCost()
+            + LazyBlockList.materializedInstanceRamCost()
+            + RamUsageEstimator.sizeOfObjectArray(1),
+        ((LazyBlockList<?>) tvList.getValues().get(1)).ramCost());
+    // The untouched column is still an empty container with no slot array.
+    Assert.assertEquals(
+        LazyBlockList.instanceRamCost(), ((LazyBlockList<?>) tvList.getValues().get(2)).ramCost());
+    Assert.assertNull(tvList.getValues().get(2).get(3));
+    assertStructureRamCostMatches(tvList);
+    Assert.assertEquals(tvList.getRamSize(null), tvList.getRamSize());
+    Assert.assertEquals(tvList.getRamSize(), tvList.clone().getRamSize());
+    tvList.clear();
+    Assert.assertEquals(0, tvList.getValues().get(0).size());
+  }
+
+  @Test
+  public void testBlockPreallocationSwitch() {
+    final boolean originalValue =
+        IoTDBDescriptor.getInstance().getConfig().isEnableTVListBlockPreallocation();
+    try {
+      IoTDBDescriptor.getInstance().getConfig().setEnableTVListBlockPreallocation(false);
+      AlignedTVList lazyList =
+          AlignedTVList.newAlignedList(
+              new ArrayList<>(Collections.singletonList(TSDataType.INT64)));
+      lazyList.putAlignedValue(0, new Object[] {1L});
+      // With the switch off the column grows on demand: one slot after the first write.
+      Assert.assertEquals(
+          LazyBlockList.instanceRamCost()
+              + LazyBlockList.materializedInstanceRamCost()
+              + RamUsageEstimator.sizeOfObjectArray(1),
+          ((LazyBlockList<?>) lazyList.getValues().get(0)).ramCost());
+
+      IoTDBDescriptor.getInstance().getConfig().setEnableTVListBlockPreallocation(true);
+      // Nothing is reserved before the first value; the first write reserves the hint.
+      AlignedTVList preallocatedList =
+          AlignedTVList.newAlignedList(
+              new ArrayList<>(Collections.singletonList(TSDataType.INT64)), true, 4);
+      Assert.assertEquals(0, preallocatedList.getValues().get(0).size());
+      preallocatedList.putAlignedValue(0, new Object[] {null});
+      Assert.assertTrue(preallocatedList.isNullValue(0, 0));
+      Assert.assertEquals(1, preallocatedList.getValues().get(0).size());
+      Assert.assertNull(preallocatedList.getValues().get(0).get(0));
+      preallocatedList.putAlignedValue(1, new Object[] {1L});
+      Assert.assertEquals(1L, preallocatedList.getLongByValueIndex(1, 0));
+      Assert.assertEquals(
+          LazyBlockList.instanceRamCost()
+              + LazyBlockList.materializedInstanceRamCost()
+              + RamUsageEstimator.sizeOfObjectArray(4),
+          ((LazyBlockList<?>) preallocatedList.getValues().get(0)).ramCost());
+      assertStructureRamCostMatches(preallocatedList);
+      lazyList.clear();
+      preallocatedList.clear();
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setEnableTVListBlockPreallocation(originalValue);
     }
   }
 }

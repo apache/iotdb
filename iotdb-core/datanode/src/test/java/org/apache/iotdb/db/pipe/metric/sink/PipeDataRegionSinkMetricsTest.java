@@ -19,8 +19,12 @@
 
 package org.apache.iotdb.db.pipe.metric.sink;
 
+import org.apache.iotdb.commons.service.metric.enums.Metric;
+import org.apache.iotdb.commons.service.metric.enums.Tag;
 import org.apache.iotdb.db.pipe.agent.task.subtask.sink.PipeSinkSubtask;
 import org.apache.iotdb.metrics.AbstractMetricService;
+import org.apache.iotdb.metrics.utils.MetricLevel;
+import org.apache.iotdb.metrics.utils.MetricType;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -57,7 +61,9 @@ public class PipeDataRegionSinkMetricsTest {
               }
               return "pipe";
             });
-    when(subtask.getAttributeSortedString()).thenReturn("sink");
+    when(subtask.getAttributeSortedString()).thenReturn("data_sink.password=plain-text-password");
+    when(subtask.getMetricName()).thenReturn(PipeSinkSubtask.SINK_METRIC_NAME);
+    when(subtask.getMetricRegionId()).thenReturn(null);
     when(subtask.getCreationTime()).thenReturn(1L);
     when(subtask.getSinkIndex()).thenReturn(0);
 
@@ -97,10 +103,186 @@ public class PipeDataRegionSinkMetricsTest {
 
       bindFuture.get(30, TimeUnit.SECONDS);
       deregisterFuture.get(30, TimeUnit.SECONDS);
+      Mockito.verify(subtask, Mockito.atLeastOnce()).getMetricName();
+      Mockito.verify(subtask, Mockito.never()).getAttributeDisplayString();
+      Mockito.verify(subtask, Mockito.never()).getAttributeSortedString();
+      Mockito.verify(metricService, Mockito.atLeastOnce())
+          .getOrCreateRate(
+              Mockito.eq(Metric.PIPE_CONNECTOR_TABLET_TRANSFER.toString()),
+              Mockito.eq(MetricLevel.IMPORTANT),
+              Mockito.eq(Tag.NAME.toString()),
+              Mockito.eq(PipeSinkSubtask.SINK_METRIC_NAME),
+              Mockito.eq(Tag.PIPE.toString()),
+              Mockito.eq("pipe"),
+              Mockito.eq(Tag.REGION.toString()),
+              Mockito.eq(PipeSinkSubtask.METRIC_TAG_SHARED_REGION),
+              Mockito.eq(Tag.INDEX.toString()),
+              Mockito.eq("0"),
+              Mockito.eq(Tag.CREATION_TIME.toString()),
+              Mockito.eq("1"));
+      Mockito.verify(metricService)
+          .remove(
+              MetricType.RATE,
+              Metric.PIPE_CONNECTOR_TABLET_TRANSFER.toString(),
+              Tag.NAME.toString(),
+              PipeSinkSubtask.SINK_METRIC_NAME,
+              Tag.PIPE.toString(),
+              "pipe",
+              Tag.REGION.toString(),
+              PipeSinkSubtask.METRIC_TAG_SHARED_REGION,
+              Tag.INDEX.toString(),
+              "0",
+              Tag.CREATION_TIME.toString(),
+              "1");
     } finally {
       continueBind.countDown();
       executor.shutdownNow();
       Assert.assertTrue(executor.awaitTermination(30, TimeUnit.SECONDS));
     }
+  }
+
+  @Test
+  public void testRegionSpecificSinkTagsAreUniqueAndRemoved() throws Exception {
+    final PipeSinkSubtask firstSubtask = Mockito.mock(PipeSinkSubtask.class);
+    when(firstSubtask.getTaskID()).thenReturn("region-10-task");
+    when(firstSubtask.getPipeName()).thenReturn("pipe");
+    when(firstSubtask.getMetricName()).thenReturn(PipeSinkSubtask.SINK_METRIC_NAME);
+    when(firstSubtask.getMetricRegionId()).thenReturn(10);
+    when(firstSubtask.getCreationTime()).thenReturn(1L);
+    when(firstSubtask.getSinkIndex()).thenReturn(0);
+
+    final PipeSinkSubtask secondSubtask = Mockito.mock(PipeSinkSubtask.class);
+    when(secondSubtask.getTaskID()).thenReturn("region-11-task");
+    when(secondSubtask.getPipeName()).thenReturn("pipe");
+    when(secondSubtask.getMetricName()).thenReturn(PipeSinkSubtask.SINK_METRIC_NAME);
+    when(secondSubtask.getMetricRegionId()).thenReturn(11);
+    when(secondSubtask.getCreationTime()).thenReturn(1L);
+    when(secondSubtask.getSinkIndex()).thenReturn(0);
+
+    final AbstractMetricService metricService =
+        Mockito.mock(AbstractMetricService.class, Mockito.RETURNS_MOCKS);
+    final Constructor<PipeDataRegionSinkMetrics> constructor =
+        PipeDataRegionSinkMetrics.class.getDeclaredConstructor();
+    constructor.setAccessible(true);
+    final PipeDataRegionSinkMetrics metrics = constructor.newInstance();
+    metrics.bindTo(metricService);
+
+    metrics.register(firstSubtask);
+    metrics.register(secondSubtask);
+    metrics.deregister(firstSubtask.getTaskID());
+    metrics.deregister(secondSubtask.getTaskID());
+
+    Mockito.verify(metricService)
+        .getOrCreateRate(
+            Mockito.eq(Metric.PIPE_CONNECTOR_TABLET_TRANSFER.toString()),
+            Mockito.eq(MetricLevel.IMPORTANT),
+            Mockito.eq(Tag.NAME.toString()),
+            Mockito.eq(PipeSinkSubtask.SINK_METRIC_NAME),
+            Mockito.eq(Tag.PIPE.toString()),
+            Mockito.eq("pipe"),
+            Mockito.eq(Tag.REGION.toString()),
+            Mockito.eq("10"),
+            Mockito.eq(Tag.INDEX.toString()),
+            Mockito.eq("0"),
+            Mockito.eq(Tag.CREATION_TIME.toString()),
+            Mockito.eq("1"));
+    Mockito.verify(metricService)
+        .getOrCreateRate(
+            Mockito.eq(Metric.PIPE_CONNECTOR_TABLET_TRANSFER.toString()),
+            Mockito.eq(MetricLevel.IMPORTANT),
+            Mockito.eq(Tag.NAME.toString()),
+            Mockito.eq(PipeSinkSubtask.SINK_METRIC_NAME),
+            Mockito.eq(Tag.PIPE.toString()),
+            Mockito.eq("pipe"),
+            Mockito.eq(Tag.REGION.toString()),
+            Mockito.eq("11"),
+            Mockito.eq(Tag.INDEX.toString()),
+            Mockito.eq("0"),
+            Mockito.eq(Tag.CREATION_TIME.toString()),
+            Mockito.eq("1"));
+    Mockito.verify(metricService)
+        .remove(
+            MetricType.RATE,
+            Metric.PIPE_CONNECTOR_TABLET_TRANSFER.toString(),
+            Tag.NAME.toString(),
+            PipeSinkSubtask.SINK_METRIC_NAME,
+            Tag.PIPE.toString(),
+            "pipe",
+            Tag.REGION.toString(),
+            "10",
+            Tag.INDEX.toString(),
+            "0",
+            Tag.CREATION_TIME.toString(),
+            "1");
+    Mockito.verify(metricService)
+        .getOrCreateHistogram(
+            Mockito.eq(Metric.PIPE_CONNECTOR_BATCH_SIZE.toString()),
+            Mockito.eq(MetricLevel.IMPORTANT),
+            Mockito.eq(Tag.NAME.toString()),
+            Mockito.eq(PipeSinkSubtask.SINK_METRIC_NAME),
+            Mockito.eq(Tag.TYPE.toString()),
+            Mockito.eq("data_region_sink"),
+            Mockito.eq(Tag.PIPE.toString()),
+            Mockito.eq("pipe"),
+            Mockito.eq(Tag.REGION.toString()),
+            Mockito.eq("10"),
+            Mockito.eq(Tag.CREATION_TIME.toString()),
+            Mockito.eq("1"));
+    Mockito.verify(metricService)
+        .getOrCreateHistogram(
+            Mockito.eq(Metric.PIPE_CONNECTOR_BATCH_SIZE.toString()),
+            Mockito.eq(MetricLevel.IMPORTANT),
+            Mockito.eq(Tag.NAME.toString()),
+            Mockito.eq(PipeSinkSubtask.SINK_METRIC_NAME),
+            Mockito.eq(Tag.TYPE.toString()),
+            Mockito.eq("data_region_sink"),
+            Mockito.eq(Tag.PIPE.toString()),
+            Mockito.eq("pipe"),
+            Mockito.eq(Tag.REGION.toString()),
+            Mockito.eq("11"),
+            Mockito.eq(Tag.CREATION_TIME.toString()),
+            Mockito.eq("1"));
+    Mockito.verify(metricService)
+        .remove(
+            MetricType.HISTOGRAM,
+            Metric.PIPE_CONNECTOR_BATCH_SIZE.toString(),
+            Tag.NAME.toString(),
+            PipeSinkSubtask.SINK_METRIC_NAME,
+            Tag.TYPE.toString(),
+            "data_region_sink",
+            Tag.PIPE.toString(),
+            "pipe",
+            Tag.REGION.toString(),
+            "10",
+            Tag.CREATION_TIME.toString(),
+            "1");
+    Mockito.verify(metricService)
+        .remove(
+            MetricType.HISTOGRAM,
+            Metric.PIPE_CONNECTOR_BATCH_SIZE.toString(),
+            Tag.NAME.toString(),
+            PipeSinkSubtask.SINK_METRIC_NAME,
+            Tag.TYPE.toString(),
+            "data_region_sink",
+            Tag.PIPE.toString(),
+            "pipe",
+            Tag.REGION.toString(),
+            "11",
+            Tag.CREATION_TIME.toString(),
+            "1");
+    Mockito.verify(metricService)
+        .remove(
+            MetricType.RATE,
+            Metric.PIPE_CONNECTOR_TABLET_TRANSFER.toString(),
+            Tag.NAME.toString(),
+            PipeSinkSubtask.SINK_METRIC_NAME,
+            Tag.PIPE.toString(),
+            "pipe",
+            Tag.REGION.toString(),
+            "11",
+            Tag.INDEX.toString(),
+            "0",
+            Tag.CREATION_TIME.toString(),
+            "1");
   }
 }

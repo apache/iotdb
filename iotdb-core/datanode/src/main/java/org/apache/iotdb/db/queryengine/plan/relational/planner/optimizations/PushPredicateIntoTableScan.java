@@ -38,12 +38,15 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.Project
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SemiJoinNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnionNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnpivotNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FunctionCall;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Node;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullLiteral;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Row;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.StringLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
 import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
@@ -239,6 +242,25 @@ public class PushPredicateIntoTableScan implements PlanOptimizer {
       } else {
         return rewrittenNode;
       }
+    }
+
+    @Override
+    public PlanNode visitUnpivot(UnpivotNode node, RewriteContext context) {
+      Set<Symbol> retained = new HashSet<>(node.getRetained());
+      List<Expression> push = new ArrayList<>();
+      List<Expression> residual = new ArrayList<>();
+      for (Expression conjunct : extractConjuncts(context.inheritedPredicate)) {
+        if (isDeterministic(conjunct) && retained.containsAll(extractUnique(conjunct))) {
+          push.add(conjunct);
+        } else {
+          residual.add(conjunct);
+        }
+      }
+      PlanNode child = node.getChild().accept(this, new RewriteContext(combineConjuncts(push)));
+      PlanNode result = node.replaceChildren(List.of(child));
+      return residual.isEmpty()
+          ? result
+          : new FilterNode(queryId.genPlanNodeId(), result, combineConjuncts(residual));
     }
 
     @Override
@@ -681,6 +703,22 @@ public class PushPredicateIntoTableScan implements PlanOptimizer {
           Collections.emptyList(), expressionsCanPushDown, expressionsCannotPushDown, null);
     }
 
+    // Check only positive conjuncts. A tuple under NOT or OR must stay with its enclosing filter.
+    private static boolean isFullTagIn(TableScanNode node, Expression expression) {
+      if (!(expression instanceof InPredicate in)
+          || !(in.getValue() instanceof Row columns)
+          || !(node instanceof DeviceTableScanNode scan)
+          || scan instanceof TreeDeviceViewScanNode
+          || scan instanceof ExternalTsFileScanNode) {
+        return false;
+      }
+      // RelationPlanner initializes the TAG indexes. Attributes are added after this split.
+      Set<Symbol> tags = scan.getTagAndAttributeIndexMap().keySet();
+      return columns.getItems().size() == tags.size()
+          && columns.getItems().stream().allMatch(SymbolReference.class::isInstance)
+          && tags.equals(SymbolsExtractor.extractUnique(columns));
+    }
+
     private SplitExpression splitPredicate(TableScanNode node, Expression predicate) {
       Set<String> idOrAttributeColumnNames = new HashSet<>(node.getAssignments().size());
       Set<String> timeOrMeasurementColumnNames = new HashSet<>(node.getAssignments().size());
@@ -706,7 +744,8 @@ public class PushPredicateIntoTableScan implements PlanOptimizer {
           && ((LogicalExpression) predicate).getOperator() == LogicalExpression.Operator.AND) {
 
         for (Expression expression : ((LogicalExpression) predicate).getTerms()) {
-          if (PredicatePushIntoMetadataChecker.check(idOrAttributeColumnNames, expression)) {
+          if (isFullTagIn(node, expression)
+              || PredicatePushIntoMetadataChecker.check(idOrAttributeColumnNames, expression)) {
             metadataExpressions.add(expression);
           } else if (PredicateCombineIntoTableScanChecker.check(
               timeOrMeasurementColumnNames, expression)) {
@@ -720,7 +759,8 @@ public class PushPredicateIntoTableScan implements PlanOptimizer {
             metadataExpressions, expressionsCanPushDown, expressionsCannotPushDown, timeColumnName);
       }
 
-      if (PredicatePushIntoMetadataChecker.check(idOrAttributeColumnNames, predicate)) {
+      if (isFullTagIn(node, predicate)
+          || PredicatePushIntoMetadataChecker.check(idOrAttributeColumnNames, predicate)) {
         metadataExpressions.add(predicate);
       } else if (PredicateCombineIntoTableScanChecker.check(
           timeOrMeasurementColumnNames, predicate)) {

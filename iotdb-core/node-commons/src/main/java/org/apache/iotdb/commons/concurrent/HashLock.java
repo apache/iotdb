@@ -18,6 +18,8 @@
  */
 package org.apache.iotdb.commons.concurrent;
 
+import org.apache.iotdb.commons.i18n.CommonMessages;
+
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
@@ -29,15 +31,18 @@ public class HashLock {
 
   private static final int DEFAULT_LOCK_NUM = 100;
 
-  private ReentrantReadWriteLock[] locks;
-  private int lockSize;
+  private final ReentrantReadWriteLock[] locks;
+  private final int lockSize;
 
   public HashLock() {
-    this.lockSize = DEFAULT_LOCK_NUM;
-    init();
+    this(DEFAULT_LOCK_NUM);
   }
 
-  private void init() {
+  public HashLock(int lockSize) {
+    if (lockSize <= 0) {
+      throw new IllegalArgumentException(CommonMessages.SIZE_MUST_BE_POSITIVE);
+    }
+    this.lockSize = lockSize;
     locks = new ReentrantReadWriteLock[lockSize];
     for (int i = 0; i < lockSize; i++) {
       locks[i] = new ReentrantReadWriteLock();

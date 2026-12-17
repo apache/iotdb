@@ -39,7 +39,7 @@ import static org.junit.Assert.fail;
 
 @RunWith(IoTDBTestRunner.class)
 @Category({LocalStandaloneIT.class, ClusterIT.class})
-public class IoTDBFilterNullIT {
+public class IoTDBFilterNullIT extends IoTDBFilterBetweenTestBase {
 
   private static final String[] createSqls =
       new String[] {
@@ -78,6 +78,7 @@ public class IoTDBFilterNullIT {
   public static void setUp() throws Exception {
     EnvFactory.getEnv().initClusterEnvironment();
     prepareData();
+    IoTDBFilterBetweenTestBase.prepareBetweenData();
   }
 
   @AfterClass
@@ -85,6 +86,7 @@ public class IoTDBFilterNullIT {
     EnvFactory.getEnv().cleanClusterEnvironment();
   }
 
+  // IS NULL and IS NOT NULL partition the three rows by whether s1 has a value.
   @Test
   public void nullFilterTest() {
     String[] retArray = new String[] {"1,null,false,11.1", "2,22,true,null", "3,23,null,33.3"};

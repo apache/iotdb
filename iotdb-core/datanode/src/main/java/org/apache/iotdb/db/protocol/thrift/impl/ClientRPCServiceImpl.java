@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.protocol.thrift.impl;
 
+import org.apache.iotdb.calc.exception.QueryProcessException;
 import org.apache.iotdb.common.rpc.thrift.TAggregationType;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TRegionReplicaSet;
@@ -36,6 +37,7 @@ import org.apache.iotdb.commons.conf.ConfigurationFileUtils;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.exception.IoTDBException;
+import org.apache.iotdb.commons.exception.MetadataException;
 import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.partition.DataPartition;
 import org.apache.iotdb.commons.partition.DataPartitionQueryParam;
@@ -52,6 +54,7 @@ import org.apache.iotdb.commons.queryengine.plan.planner.plan.parameter.InputLoc
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Identifier;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Literal;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullLiteral;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.parser.ParsingException;
 import org.apache.iotdb.commons.utils.PathUtils;
 import org.apache.iotdb.db.audit.DNAuditLogger;
@@ -60,6 +63,7 @@ import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
+import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.protocol.basic.BasicOpenSessionResp;
 import org.apache.iotdb.db.protocol.client.ConfigNodeClient;
@@ -111,6 +115,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.Statement;
 import org.apache.iotdb.db.queryengine.plan.statement.StatementType;
 import org.apache.iotdb.db.queryengine.plan.statement.component.Ordering;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.DeleteDataStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertBaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertMultiTabletsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsOfOneDeviceStatement;
@@ -143,6 +148,7 @@ import org.apache.iotdb.db.utils.QueryDataSetUtils;
 import org.apache.iotdb.db.utils.SchemaUtils;
 import org.apache.iotdb.db.utils.SetThreadName;
 import org.apache.iotdb.db.utils.TypeServices;
+import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.stmt.PreparedParameterSerde;
@@ -201,9 +207,12 @@ import org.apache.iotdb.service.rpc.thrift.TSQueryTemplateResp;
 import org.apache.iotdb.service.rpc.thrift.TSRawDataQueryReq;
 import org.apache.iotdb.service.rpc.thrift.TSSetSchemaTemplateReq;
 import org.apache.iotdb.service.rpc.thrift.TSSetTimeZoneReq;
+import org.apache.iotdb.service.rpc.thrift.TSTestInsertReq;
+import org.apache.iotdb.service.rpc.thrift.TSTestInsertResp;
 import org.apache.iotdb.service.rpc.thrift.TSUnsetSchemaTemplateReq;
 import org.apache.iotdb.service.rpc.thrift.TSyncIdentityInfo;
 import org.apache.iotdb.service.rpc.thrift.TSyncTransportMetaInfo;
+import org.apache.iotdb.service.rpc.thrift.TestInsertStage;
 
 import io.airlift.units.Duration;
 import org.apache.thrift.TException;
@@ -1815,6 +1824,7 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
     Map<String, String> configuration = new HashMap<>();
     configuration.put(
         TIME_PRECISION, CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
+    configuration.put(SessionConfig.SUPPORTS_DATABASE_SCOPED_TABLET, Boolean.TRUE.toString());
     return resp.setSessionId(openSessionResp.getSessionId()).setConfiguration(configuration);
   }
 
@@ -1951,17 +1961,12 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
       String sql = req.getSql();
       String statementName = req.getStatementName();
 
-      org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statement =
-          relationSqlParser.createStatement(sql, clientSession.getZoneId(), clientSession);
-
-      if (statement == null) {
-        return new TSPrepareResp(
-            RpcUtils.getStatus(
-                TSStatusCode.SQL_PARSE_ERROR,
-                String.format(
-                    DataNodeMiscMessages.EXCEPTION_FAILED_TO_PARSE_SQL_ARG_20075759,
-                    Objects.toString(sql))));
-      }
+      Query statement =
+          relationSqlParser.createQueryStatement(
+              sql,
+              clientSession.getZoneId(),
+              clientSession,
+              DataNodeQueryMessages.EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1);
 
       int parameterCount = ParameterExtractor.getParameterCount(statement);
 
@@ -2052,7 +2057,7 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
   }
 
   @Override
-  public TSStatus setStorageGroup(long sessionId, String storageGroup) {
+  public TSStatus setStorageGroup(long sessionId, String database) {
     try {
       IClientSession clientSession = SESSION_MANAGER.getCurrSessionAndUpdateIdleTime();
       if (!SESSION_MANAGER.checkLogin(clientSession)) {
@@ -2060,7 +2065,7 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
       }
 
       // Step 1: Create SetStorageGroupStatement
-      DatabaseSchemaStatement statement = StatementGenerator.createStatement(storageGroup);
+      DatabaseSchemaStatement statement = StatementGenerator.createStatement(database);
       // permission check
       TSStatus status =
           AuthorityChecker.checkAuthority(
@@ -3129,6 +3134,123 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
   }
 
   @Override
+  public TSTestInsertResp testInsert(TSTestInsertReq req) {
+    try {
+      IClientSession session = SESSION_MANAGER.getCurrSessionAndUpdateIdleTime();
+      if (!SESSION_MANAGER.checkLogin(session)) {
+        return new TSTestInsertResp(getNotLoggedInStatus(), 0);
+      }
+      TestInsertStage stage = TestInsertStage.findByValue(req.getStage());
+      if (stage == null || !hasExactlyOneInsertPayload(req)) {
+        return new TSTestInsertResp(
+            RpcUtils.getStatus(
+                TSStatusCode.ILLEGAL_PARAMETER,
+                DataNodeMiscMessages
+                    .MESSAGE_TEST_INSERTION_REQUIRES_A_KNOWN_STAGE_AND_EXACTLY_ONE_INSERTION_PAYLOAD_B0F3D171),
+            0);
+      }
+      if (stage == TestInsertStage.UNTIL_RPC_PROCESSED) {
+        return new TSTestInsertResp(
+            RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS), req.getStage());
+      }
+      InsertBaseStatement statement = decodeTestInsert(req);
+      if (stage == TestInsertStage.UNTIL_DECODED || statement.isEmpty()) {
+        return new TSTestInsertResp(
+            RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS), req.getStage());
+      }
+      if (!statement.isWriteToTable()) {
+        TSStatus permission =
+            AuthorityChecker.checkAuthority(
+                statement,
+                new TreeAccessCheckContext(
+                    session.getUserId(), session.getUsername(), session.getClientAddress()));
+        if (permission.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+          return new TSTestInsertResp(permission, 0);
+        }
+      }
+      TSStatus status =
+          COORDINATOR.testInsert(
+              statement,
+              stage,
+              SESSION_MANAGER.requestQueryId(),
+              SESSION_MANAGER.getSessionInfo(session),
+              relationSqlParser,
+              metadata,
+              partitionFetcher,
+              schemaFetcher);
+      return new TSTestInsertResp(
+          status,
+          status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode() ? req.getStage() : 0);
+    } catch (Exception e) {
+      return new TSTestInsertResp(
+          onQueryException(e, "testInsert", TSStatusCode.EXECUTE_STATEMENT_ERROR), 0);
+    } finally {
+      SESSION_MANAGER.updateIdleTime();
+    }
+  }
+
+  private static boolean hasExactlyOneInsertPayload(TSTestInsertReq req) {
+    int payloadCount =
+        (req.isSetTablet() ? 1 : 0)
+            + (req.isSetTablets() ? 1 : 0)
+            + (req.isSetRecord() ? 1 : 0)
+            + (req.isSetStringRecord() ? 1 : 0)
+            + (req.isSetRecords() ? 1 : 0)
+            + (req.isSetRecordsOfOneDevice() ? 1 : 0)
+            + (req.isSetStringRecords() ? 1 : 0);
+    return payloadCount == 1;
+  }
+
+  private static InsertBaseStatement decodeTestInsert(TSTestInsertReq req)
+      throws MetadataException, QueryProcessException {
+    if (req.isSetTablet()) {
+      TSInsertTabletReq tablet = req.getTablet();
+      if (!tablet.isWriteToTable()) {
+        tablet.setMeasurements(
+            PathUtils.checkIsLegalSingleMeasurementsAndUpdate(tablet.getMeasurements()));
+      }
+      return StatementGenerator.createStatement(tablet);
+    }
+    if (req.isSetTablets()) {
+      TSInsertTabletsReq tablets = req.getTablets();
+      tablets.setMeasurementsList(
+          PathUtils.checkIsLegalSingleMeasurementListsAndUpdate(tablets.getMeasurementsList()));
+      return StatementGenerator.createStatement(tablets);
+    }
+    if (req.isSetRecord()) {
+      TSInsertRecordReq record = req.getRecord();
+      if (!record.isIsWriteToTable()) {
+        record.setMeasurements(
+            PathUtils.checkIsLegalSingleMeasurementsAndUpdate(record.getMeasurements()));
+      }
+      return StatementGenerator.createStatement(record);
+    }
+    if (req.isSetStringRecord()) {
+      TSInsertStringRecordReq record = req.getStringRecord();
+      record.setMeasurements(
+          PathUtils.checkIsLegalSingleMeasurementsAndUpdate(record.getMeasurements()));
+      return StatementGenerator.createStatement(record);
+    }
+    if (req.isSetRecords()) {
+      TSInsertRecordsReq records = req.getRecords();
+      records.setMeasurementsList(
+          PathUtils.checkIsLegalSingleMeasurementListsAndUpdate(records.getMeasurementsList()));
+      return StatementGenerator.createStatement(records);
+    }
+    if (req.isSetRecordsOfOneDevice()) {
+      TSInsertRecordsOfOneDeviceReq records = req.getRecordsOfOneDevice();
+      records.setMeasurementsList(
+          PathUtils.checkIsLegalSingleMeasurementListsAndUpdate(records.getMeasurementsList()));
+      return StatementGenerator.createStatement(records);
+    }
+    // The caller has verified that exactly one payload is set.
+    TSInsertStringRecordsReq records = req.getStringRecords();
+    records.setMeasurementsList(
+        PathUtils.checkIsLegalSingleMeasurementListsAndUpdate(records.getMeasurementsList()));
+    return StatementGenerator.createStatement(records);
+  }
+
+  @Override
   public TSStatus testInsertTablets(TSInsertTabletsReq req) {
     LOGGER.debug(DataNodeMiscMessages.TEST_INSERT_BATCH_RECEIVE);
     return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
@@ -3878,6 +4000,9 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
     resp.setIgnoreTimeStamp(header.isIgnoreTimestamp());
     resp.setColumnIndex2TsBlockColumnIndexList(header.getColumnIndex2TsBlockColumnIndexList());
     resp.setQueryId(queryId);
+    if (header.getTimeZoneInSql().isPresent()) {
+      resp.setTimeZoneInSql(header.getTimeZoneInSql().get().getId());
+    }
     resp.setTableModel(
         SESSION_MANAGER.getCurrSessionAndUpdateIdleTime().getSqlDialect() == SqlDialect.TABLE);
     return resp;

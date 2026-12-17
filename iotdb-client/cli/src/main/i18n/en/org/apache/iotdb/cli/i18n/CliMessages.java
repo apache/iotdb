@@ -112,6 +112,10 @@ public final class CliMessages {
       "SQL file read exception because: %s";
   public static final String EXCEPTION_UNEXPECTED_ERROR_OCCURRED_ARG_402FA331 =
       "Unexpected error occurred: %s";
+  public static final String EXCEPTION_UNTERMINATED_BLOCK_COMMENT_STARTING_AT_LINE_ARG_E08CEA95 =
+      "Unterminated block comment starting at line %d";
+  public static final String EXCEPTION_UNTERMINATED_QUOTE_ARG_AT_LINE_ARG_D26DE017 =
+      "Unterminated quote %s at line %d";
   public static final String MESSAGE_ARG_EMPTY_FILE_4366EB0C = "%s : Empty file!";
   public static final String MESSAGE_ARG_IMPORT_COMPLETELY_FAIL_9B6F42FD =
       "%s : Import completely fail!";
@@ -157,6 +161,22 @@ public final class CliMessages {
       MESSAGE_THE_HEADER_OF_THE_CSV_FILE_TO_BE_IMPORTED_IS_ILLEGAL_THE_CORRECT_FORMAT_IS_TIMESERIES_ALIAS_DATATYPE_ENCODING_COMPRESSION_FB573E37 =
           "The header of the CSV file to be imported is illegal. The correct format is"
               + " \"Timeseries, Alias, DataType, Encoding, Compression\"!";
+  public static final String
+      MESSAGE_THE_HEADER_OF_THE_CSV_FILE_TO_BE_IMPORTED_IS_ILLEGAL_THE_CORRECT_FORMAT_IS_TIMESERIES_ALIAS_DATATYPE_ENCODING_COMPRESSION_TAGS_ATTRIBUTES_14EDBFB9 =
+          "The header of the CSV file to be imported is illegal. The correct format is"
+              + " \"Timeseries, Alias, DataType, Encoding, Compression, Tags, Attributes\"!";
+  public static final String
+      MESSAGE_FAILED_TO_PARSE_THE_ARG_COLUMN_OF_TIMESERIES_ARG_AS_JSON_THE_RECORD_IS_SKIPPED_ARG_35D898C8 =
+          "Failed to parse the %s column of timeseries %s as JSON, the record is skipped: %s";
+  public static final String EXCEPTION_TAGS_AND_ATTRIBUTES_VALUES_MUST_BE_JSON_STRINGS_C0A5BF8E =
+      "Tags and Attributes values must be JSON strings";
+  public static final String EXCEPTION_TAGS_AND_ATTRIBUTES_CELLS_MUST_BE_A_JSON_OBJECT_567BB6E5 =
+      "Tags and Attributes cells must be a JSON object";
+  public static final String EXCEPTION_DUPLICATE_KEY_ARG_IN_A_JSON_OBJECT_F12787DC =
+      "Duplicate key %s in a JSON object";
+  public static final String
+      EXCEPTION_FAILED_TO_CREATE_ARG_BECAUSE_THE_CONNECTION_COULD_NOT_BE_RE_ESTABLISHED_ARG_3956569A =
+          "Failed to create %s because the connection could not be re-established: %s";
 
   private CliMessages() {}
 
@@ -255,6 +275,9 @@ public final class CliMessages {
       "Export started.";
   public static final String LOG_EXPORT_COMPLETELY_34200D19 =
       "Export completely!";
+  public static final String MESSAGE_ARG_ARG_RECORDS_COULD_NOT_BE_EXPORTED_BECAUSE_THEIR_TAGS_OR_ATTRIBUTES_ARE_NOT_VALID_JSON_THE_EXPORT_IS_INCOMPLETE_4E2349AB =
+      "%s : %s records could not be exported because their tags or attributes are not valid"
+          + " JSON, the export is incomplete!";
   public static final String EXCEPTION_EXPORT_CANCELLED_85D44F54 =
       "Export cancelled.";
   public static final String LOG_EXPORT_FAILED_77EE72CD =
@@ -453,6 +476,9 @@ public final class CliMessages {
   public static final String LOG_THE_FILE_NAME_MUST_END_WITH_CSV_OR_TXT_0C020AB3 =
       "The file name must end with \"csv\" or \"txt\"!";
 
+  public static final String LOG_CSV_RECORD_ARG_HAS_ARG_COLUMNS_EXPECTED_AT_LEAST_ARG_8678387E =
+      "CSV record %d has %d columns, expected at least %d.";
+
   public static final String LOG_LINE_ARG_COLUMN_ARG_ARG_UNKNOWN_TYPE_ARG_93D3B31D =
       "Line '%s', column '%s': '%s' unknown type%n";
 
@@ -496,6 +522,9 @@ public final class CliMessages {
       "Encounter an error when connecting to server, because %s";
 
   public static final String LOG_ARG_IMPORT_COMPLETELY_790B9524 = "%s Import completely!";
+
+  public static final String LOG_FAILED_SQL_STATEMENTS_IN_ARG_ARG_872B53D7 =
+      "Failed SQL statements in %s: %d";
 
   public static final String LOG_IMPORT_COMPLETELY_B7451B2C = "Import completely!";
 

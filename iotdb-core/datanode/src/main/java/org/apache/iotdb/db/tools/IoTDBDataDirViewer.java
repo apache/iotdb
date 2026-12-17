@@ -96,31 +96,30 @@ public class IoTDBDataDirViewer {
 
   private static void printFilesInSeqOrUnseqDir(File seqOrUnseqDir, PrintWriter pw)
       throws IOException {
-    File[] storageGroupDirs = seqOrUnseqDir.listFiles();
-    if (storageGroupDirs == null) {
+    File[] databaseDirs = seqOrUnseqDir.listFiles();
+    if (databaseDirs == null) {
       throw new IOException(
           String.format(
               DataNodeMiscMessages
                   .MISC_EXCEPTION_IRREGULAR_DATA_DIR_STRUCTURE_THERE_SHOULD_BE_DATABASE_DIRECTORIES_10C36DC2,
               seqOrUnseqDir.getName()));
     }
-    List<File> fileList = Arrays.asList(storageGroupDirs);
+    List<File> fileList = Arrays.asList(databaseDirs);
     fileList.sort((Comparator.comparing(File::getName)));
-    for (File storageGroup : storageGroupDirs) {
-      printlnBoth(pw, "|  |--" + storageGroup.getName());
-      printFilesInStorageGroupDir(storageGroup, pw);
+    for (File database : databaseDirs) {
+      printlnBoth(pw, "|  |--" + database.getName());
+      printFilesInDatabaseDir(database, pw);
     }
   }
 
-  private static void printFilesInStorageGroupDir(File storageGroup, PrintWriter pw)
-      throws IOException {
-    File[] files = storageGroup.listFiles();
+  private static void printFilesInDatabaseDir(File database, PrintWriter pw) throws IOException {
+    File[] files = database.listFiles();
     if (files == null) {
       throw new IOException(
           String.format(
               DataNodeMiscMessages
                   .MISC_EXCEPTION_IRREGULAR_DATA_DIR_STRUCTURE_THERE_SHOULD_BE_DATAREGION_6BCDBFA1,
-              storageGroup.getName()));
+              database.getName()));
     }
     List<File> fileList = Arrays.asList(files);
     fileList.sort((Comparator.comparing(File::getName)));

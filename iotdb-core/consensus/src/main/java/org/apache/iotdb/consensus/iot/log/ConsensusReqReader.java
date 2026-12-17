@@ -95,6 +95,14 @@ public interface ConsensusReqReader {
   /** Get current search index. */
   long getCurrentSearchIndex();
 
+  /**
+   * Returns the greatest writer physical time available in retained WAL metadata, or zero when no
+   * writer progress metadata is available.
+   */
+  default long getMaxWriterPhysicalTime() {
+    return 0L;
+  }
+
   /** Get current wal file version. */
   long getCurrentWALFileVersion();
 

@@ -67,10 +67,13 @@ import org.apache.iotdb.service.rpc.thrift.TSQueryTemplateResp;
 import org.apache.iotdb.service.rpc.thrift.TSRawDataQueryReq;
 import org.apache.iotdb.service.rpc.thrift.TSSetSchemaTemplateReq;
 import org.apache.iotdb.service.rpc.thrift.TSSetTimeZoneReq;
+import org.apache.iotdb.service.rpc.thrift.TSTestInsertReq;
+import org.apache.iotdb.service.rpc.thrift.TSTestInsertResp;
 import org.apache.iotdb.service.rpc.thrift.TSUnsetSchemaTemplateReq;
 import org.apache.iotdb.session.i18n.SessionMessages;
 import org.apache.iotdb.session.util.SessionUtils;
 
+import org.apache.thrift.TApplicationException;
 import org.apache.thrift.TException;
 import org.apache.thrift.protocol.TBinaryProtocol;
 import org.apache.thrift.protocol.TCompactProtocol;
@@ -89,7 +92,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -108,14 +110,16 @@ public class SessionConnection {
   public static final String MSG_RECONNECTION_FAIL =
       SessionMessages.EXCEPTION_FAIL_TO_RECONNECT_TO_SERVER_PLEASE_CHECK_SERVER_STATUS_D9A2790F;
   protected Session session;
-  private TTransport transport;
+  final Session.ConnectionState ownerState;
+  private volatile TTransport transport;
   protected IClientRPCService.Iface client;
   private long sessionId;
   private long statementId;
   private ZoneId zoneId;
-  private TEndPoint endPoint;
+  private volatile TEndPoint endPoint;
   private List<TEndPoint> endPointList = new ArrayList<>();
-  private boolean enableRedirect = false;
+  // A newly created connection inherits the session setting, including while it is being cached.
+  private volatile Boolean enableRedirect;
 
   private final Supplier<List<TEndPoint>> availableNodes;
 
@@ -130,10 +134,12 @@ public class SessionConnection {
   // ms is 1_000, us is 1_000_000, ns is 1_000_000_000
   private int timeFactor = 1_000;
 
-  private volatile boolean forceClosed;
+  private volatile boolean supportsDatabaseScopedTablet;
+  private volatile boolean closed;
 
   // TestOnly
   public SessionConnection(String sqlDialect) {
+    ownerState = null;
     availableNodes = Collections::emptyList;
     this.maxRetryCount = Math.max(0, SessionConfig.MAX_RETRY_COUNT);
     this.retryIntervalInMs = Math.max(0, SessionConfig.RETRY_INTERVAL_IN_MS);
@@ -152,6 +158,7 @@ public class SessionConnection {
       String database)
       throws IoTDBConnectionException {
     this.session = session;
+    this.ownerState = session.getConnectionState();
     this.endPoint = endPoint;
     endPointList.add(endPoint);
     this.zoneId = zoneId == null ? ZoneId.systemDefault() : zoneId;
@@ -186,6 +193,7 @@ public class SessionConnection {
       String database)
       throws IoTDBConnectionException {
     this.session = session;
+    this.ownerState = session.getConnectionState();
     this.zoneId = zoneId == null ? ZoneId.systemDefault() : zoneId;
     this.endPointList = SessionUtils.parseSeedNodeUrls(session.nodeUrls);
     this.availableNodes = availableNodes;
@@ -211,9 +219,7 @@ public class SessionConnection {
             session.thriftMaxFrameSize,
             session.thriftMaxReusableBufferSize);
     try {
-      if (transport != null && transport.isOpen()) {
-        close();
-      }
+      closeSession();
       if (useSSL) {
         transport =
             transportFactory.getTransport(
@@ -233,6 +239,11 @@ public class SessionConnection {
       }
       if (!transport.isOpen()) {
         transport.open();
+      }
+      // forceCloseTransport can run while a reconnect is opening the replacement socket.
+      if (closed) {
+        transport.close();
+        throw new IoTDBConnectionException(SessionMessages.SESSION_NOT_OPEN);
       }
     } catch (TTransportException e) {
       throw new IoTDBConnectionException(e);
@@ -271,6 +282,10 @@ public class SessionConnection {
       TSOpenSessionResp openResp = client.openSession(openReq);
 
       RpcUtils.verifySuccess(openResp.getStatus());
+      supportsDatabaseScopedTablet =
+          openResp.getConfiguration() != null
+              && Boolean.parseBoolean(
+                  openResp.getConfiguration().get(SessionConfig.SUPPORTS_DATABASE_SCOPED_TABLET));
       this.timeFactor = RpcUtils.getTimeFactor(openResp);
       if (Session.protocolVersion.getValue() != openResp.getServerProtocolVersion().getValue()) {
         logger.warn(
@@ -304,6 +319,7 @@ public class SessionConnection {
   private void initClusterConn() throws IoTDBConnectionException {
     for (TEndPoint tEndPoint : endPointList) {
       try {
+        endPoint = tEndPoint;
         session.defaultEndPoint = tEndPoint;
         init(
             tEndPoint,
@@ -325,8 +341,15 @@ public class SessionConnection {
     }
   }
 
-  public void close() throws IoTDBConnectionException {
-    if (!transport.isOpen()) {
+  public synchronized void close() throws IoTDBConnectionException {
+    if (!closed) {
+      closed = true;
+      closeSession();
+    }
+  }
+
+  private void closeSession() throws IoTDBConnectionException {
+    if (transport == null || !transport.isOpen()) {
       return;
     }
 
@@ -336,9 +359,7 @@ public class SessionConnection {
     } catch (TException e) {
       throw new IoTDBConnectionException(SessionMessages.CLOSE_SESSION_ERROR, e);
     } finally {
-      if (transport != null) {
-        transport.close();
-      }
+      transport.close();
     }
   }
 
@@ -359,14 +380,24 @@ public class SessionConnection {
     }
   }
 
+  boolean isClosed() {
+    return closed;
+  }
+
+  private boolean isClosing() {
+    return closed
+        || (ownerState != null ? ownerState.isClosing() : session != null && session.isClosing());
+  }
+
   protected void forceCloseTransport() {
-    forceClosed = true;
-    if (transport == null) {
+    closed = true;
+    TTransport current = transport;
+    if (current == null) {
       return;
     }
 
     try {
-      transport.close();
+      current.close();
     } catch (final RuntimeException ignored) {
       // Best effort. The caller must still finish updating its lifecycle state.
     }
@@ -470,11 +501,11 @@ public class SessionConnection {
     TSExecuteStatementReq execReq = new TSExecuteStatementReq(sessionId, sql, statementId);
     execReq.setFetchSize(session.fetchSize);
     execReq.setTimeout(timeout);
-    execReq.setEnableRedirectQuery(enableRedirect);
 
     RetryResult<TSExecuteStatementResp> result =
         callWithRetryAndReconnect(
             () -> {
+              execReq.setEnableRedirectQuery(isEnableRedirect());
               execReq.setSessionId(sessionId);
               execReq.setStatementId(statementId);
               return client.executeQueryStatementV2(execReq);
@@ -486,6 +517,10 @@ public class SessionConnection {
     } else {
       RpcUtils.verifySuccess(execResp.getStatus());
     }
+
+    // TZ() of the query overrides the session time zone when rendering timestamp columns
+    ZoneId resultTimeZone =
+        execResp.isSetTimeZoneInSql() ? ZoneId.of(execResp.getTimeZoneInSql()) : zoneId;
 
     return new SessionDataSet(
         sql,
@@ -501,7 +536,7 @@ public class SessionConnection {
         timeout,
         execResp.moreData,
         session.fetchSize,
-        zoneId,
+        resultTimeZone,
         timeFactor,
         execResp.isSetTableModel() && execResp.isTableModel(),
         execResp.getColumnIndex2TsBlockColumnIndexList(),
@@ -543,11 +578,11 @@ public class SessionConnection {
         new TSRawDataQueryReq(sessionId, paths, startTime, endTime, statementId);
     execReq.setFetchSize(session.fetchSize);
     execReq.setTimeout(timeOut);
-    execReq.setEnableRedirectQuery(enableRedirect);
 
     RetryResult<TSExecuteStatementResp> result =
         callWithRetryAndReconnect(
             () -> {
+              execReq.setEnableRedirectQuery(isEnableRedirect());
               execReq.setSessionId(sessionId);
               execReq.setStatementId(statementId);
               return client.executeRawDataQueryV2(execReq);
@@ -587,11 +622,11 @@ public class SessionConnection {
     TSFastLastDataQueryForOnePrefixPathReq req =
         new TSFastLastDataQueryForOnePrefixPathReq(sessionId, prefixes, statementId);
     req.setFetchSize(session.fetchSize);
-    req.setEnableRedirectQuery(enableRedirect);
 
     RetryResult<TSExecuteStatementResp> result =
         callWithReconnect(
             () -> {
+              req.setEnableRedirectQuery(isEnableRedirect());
               req.setSessionId(sessionId);
               req.setStatementId(statementId);
               return client.executeFastLastDataQueryForOnePrefixPath(req);
@@ -631,7 +666,6 @@ public class SessionConnection {
     TSFastLastDataQueryForOneDeviceReq req =
         new TSFastLastDataQueryForOneDeviceReq(sessionId, db, device, sensors, statementId);
     req.setFetchSize(session.fetchSize);
-    req.setEnableRedirectQuery(enableRedirect);
     req.setLegalPathNodes(isLegalPathNodes);
     req.setTimeout(timeOut);
     TEndPoint redirectedEndPoint = null;
@@ -639,6 +673,7 @@ public class SessionConnection {
     RetryResult<TSExecuteStatementResp> result =
         callWithRetryAndReconnect(
             () -> {
+              req.setEnableRedirectQuery(isEnableRedirect());
               req.setSessionId(sessionId);
               req.setStatementId(statementId);
               return client.executeFastLastDataQueryForOneDeviceV2(req);
@@ -684,12 +719,12 @@ public class SessionConnection {
     TSLastDataQueryReq tsLastDataQueryReq =
         new TSLastDataQueryReq(sessionId, paths, time, statementId);
     tsLastDataQueryReq.setFetchSize(session.fetchSize);
-    tsLastDataQueryReq.setEnableRedirectQuery(enableRedirect);
     tsLastDataQueryReq.setTimeout(timeOut);
 
     RetryResult<TSExecuteStatementResp> result =
         callWithRetryAndReconnect(
             () -> {
+              tsLastDataQueryReq.setEnableRedirectQuery(isEnableRedirect());
               tsLastDataQueryReq.setSessionId(sessionId);
               tsLastDataQueryReq.setStatementId(statementId);
               return client.executeLastDataQueryV2(tsLastDataQueryReq);
@@ -925,6 +960,12 @@ public class SessionConnection {
   }
 
   private TSStatus insertTabletInternal(TSInsertTabletReq request) throws TException {
+    if (request.isSetDatabase() && !supportsDatabaseScopedTablet) {
+      return new TSStatus(TSStatusCode.UNSUPPORTED_OPERATION.getStatusCode())
+          .setMessage(
+              SessionMessages
+                  .EXCEPTION_SERVER_DOES_NOT_SUPPORT_DATABASE_SCOPED_TABLET_INSERTION_01CFFAF8);
+    }
     request.setSessionId(sessionId);
     return client.insertTablet(request);
   }
@@ -970,7 +1011,7 @@ public class SessionConnection {
     TSStatus status = null;
     int i;
     for (i = 0; i <= maxRetryCount; i++) {
-      if (forceClosed) {
+      if (isClosing()) {
         status = null;
         lastTException = new TException(SessionMessages.SESSION_NOT_OPEN);
         break;
@@ -1007,7 +1048,7 @@ public class SessionConnection {
         // all network exception need retry until reaching maxRetryCount
         lastTException = e;
       }
-      if (forceClosed) {
+      if (isClosing()) {
         status = null;
         lastTException = new TException(SessionMessages.SESSION_NOT_OPEN);
         break;
@@ -1052,7 +1093,7 @@ public class SessionConnection {
     int retryAttempt;
     int maxRetryCountRead = 10;
     for (retryAttempt = 0; retryAttempt <= maxRetryCountRead; retryAttempt++) {
-      if (forceClosed) {
+      if (isClosing()) {
         throw new IoTDBConnectionException(SessionMessages.SESSION_NOT_OPEN);
       }
       // 1. try to execute the rpc
@@ -1064,7 +1105,7 @@ public class SessionConnection {
         lastTException = e;
       }
 
-      if (forceClosed) {
+      if (isClosing()) {
         throw new IoTDBConnectionException(SessionMessages.SESSION_NOT_OPEN);
       }
 
@@ -1086,7 +1127,9 @@ public class SessionConnection {
         // 2. the current datanode is partitioned with other nodes (not in availableNodes)
         // 3. asymmetric network partition
         logger.debug(SessionMessages.RETRY_RECONNECTING, retryAttempt);
-        reconnect();
+        if (!reconnect() && isClosing()) {
+          throw new IoTDBConnectionException(SessionMessages.SESSION_NOT_OPEN);
+        }
       }
       try {
         TimeUnit.MILLISECONDS.sleep(retryIntervalInMs);
@@ -1111,6 +1154,39 @@ public class SessionConnection {
   private TSStatus deleteDataInternal(TSDeleteDataReq request) throws TException {
     request.setSessionId(sessionId);
     return client.deleteData(request);
+  }
+
+  protected void testInsert(TSTestInsertReq request)
+      throws IoTDBConnectionException, StatementExecutionException {
+    RetryResult<TSTestInsertResp> result =
+        callWithRetryAndReconnect(
+            () -> {
+              request.setSessionId(sessionId);
+              try {
+                return client.testInsert(request);
+              } catch (TApplicationException e) {
+                if (e.getType() != TApplicationException.UNKNOWN_METHOD) {
+                  throw e;
+                }
+                return new TSTestInsertResp(
+                    new TSStatus(TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode())
+                        .setMessage(
+                            SessionMessages
+                                .MESSAGE_SERVER_DOES_NOT_SUPPORT_STAGED_TEST_INSERTION_0127CF25),
+                    0);
+              }
+            },
+            TSTestInsertResp::getStatus);
+    if (result.getException() != null) {
+      throw new IoTDBConnectionException(result.getException());
+    }
+    TSTestInsertResp response = result.getResult();
+    RpcUtils.verifySuccess(response.getStatus());
+    if (response.getCompletedStage() != request.getStage()) {
+      throw new StatementExecutionException(
+          SessionMessages
+              .EXCEPTION_SERVER_DID_NOT_ACKNOWLEDGE_THE_REQUESTED_TEST_INSERTION_STAGE_41067D1C);
+    }
   }
 
   protected void testInsertRecord(TSInsertStringRecordReq request)
@@ -1185,94 +1261,70 @@ public class SessionConnection {
     RpcUtils.verifySuccess(status);
   }
 
-  @SuppressWarnings({
-    "squid:S3776"
-  }) // ignore Cognitive Complexity of methods should not be too high
   private boolean reconnect() {
-    if (forceClosed) {
+    TEndPoint target = reopenTransport();
+    if (target == null) {
       return false;
     }
-    boolean connectedSuccess = false;
+    // Once registered, the transport belongs to the session's close snapshot.
+    return session.registerReconnectedConnection(this, target) && !isClosing();
+  }
+
+  // Graceful close must see a complete handshake (client, sessionId and transport). Force-close
+  // deliberately bypasses this monitor so it can interrupt a blocked network operation.
+  private synchronized TEndPoint reopenTransport() {
+    if (transport == null || isClosing()) {
+      return null;
+    }
     SecureRandom random = new SecureRandom();
-    for (int i = 1; i <= SessionConfig.RETRY_NUM; i++) {
-      if (forceClosed) {
-        return false;
-      }
-      if (transport != null) {
-        transport.close();
-        List<TEndPoint> discoveredNodes = availableNodes.get();
-        endPointList = new ArrayList<>(discoveredNodes);
-        if (!endPointList.isEmpty()) {
-          Collections.rotate(endPointList, -random.nextInt(endPointList.size()));
+    for (int i = 0; i < SessionConfig.RETRY_NUM && !isClosing(); i++) {
+      transport.close();
+      List<TEndPoint> discoveredNodes = availableNodes.get();
+      endPointList = reconnectCandidates(discoveredNodes, random);
+      for (TEndPoint candidate : endPointList) {
+        if (isClosing()) {
+          return null;
         }
-        if (availableNodes instanceof INodeSupplier) {
-          List<TEndPoint> seeds = new ArrayList<>(((INodeSupplier) availableNodes).getSeedNodes());
-          if (!seeds.isEmpty()) {
-            Collections.rotate(seeds, -random.nextInt(seeds.size()));
+        try {
+          init(
+              candidate,
+              session.useSSL,
+              session.trustStore,
+              session.trustStorePwd,
+              session.keyStore,
+              session.keyStorePwd,
+              session.sslProtocol);
+          endPoint = candidate;
+          if (!discoveredNodes.contains(candidate) && availableNodes instanceof INodeSupplier) {
+            ((INodeSupplier) availableNodes).requestRefresh();
           }
-          endPointList.addAll(seeds);
-        }
-        // Try every discovered endpoint before falling back to seeds, once per endpoint per round.
-        endPointList = new ArrayList<>(new LinkedHashSet<>(endPointList));
-        for (TEndPoint candidate : endPointList) {
-          if (forceClosed) {
-            return false;
-          }
-          this.endPoint = candidate;
-          try {
-            init(
-                endPoint,
-                session.useSSL,
-                session.trustStore,
-                session.trustStorePwd,
-                session.keyStore,
-                session.keyStorePwd,
-                session.sslProtocol);
-            if (forceClosed) {
-              forceCloseTransport();
-              return false;
-            }
-            connectedSuccess = true;
-            if (!discoveredNodes.contains(endPoint) && availableNodes instanceof INodeSupplier) {
-              ((INodeSupplier) availableNodes).requestRefresh();
-            }
-          } catch (IoTDBConnectionException e) {
-            logger.warn(SessionMessages.NODE_DOWN_TRY_NEXT, endPoint);
-            continue;
-          } catch (StatementExecutionException e) {
-            logger.warn(SessionMessages.LOGIN_FAILED, e.getMessage());
-          }
+          return candidate;
+        } catch (IoTDBConnectionException e) {
+          logger.warn(SessionMessages.NODE_DOWN_TRY_NEXT, candidate);
+        } catch (StatementExecutionException e) {
+          logger.warn(SessionMessages.LOGIN_FAILED, e.getMessage());
           break;
         }
       }
-      if (connectedSuccess) {
-        if (forceClosed) {
-          forceCloseTransport();
-          return false;
-        }
-        // remove the broken end point
-        session.removeBrokenSessionConnection(this);
-        session.defaultEndPoint = this.endPoint;
-        session.setDefaultSessionConnection(this);
-        if (session.endPointToSessionConnection == null) {
-          session.endPointToSessionConnection = new ConcurrentHashMap<>();
-        }
-        session.endPointToSessionConnection.compute(
-            session.defaultEndPoint,
-            (k, v) -> {
-              if (v != null && v.transport != null && v.transport.isOpen()) {
-                try {
-                  v.close();
-                } catch (IoTDBConnectionException e) {
-                  logger.warn(SessionMessages.CLOSE_CONNECTION_FAILED, e.getMessage());
-                }
-              }
-              return this;
-            });
-        break;
-      }
     }
-    return connectedSuccess;
+    return null;
+  }
+
+  private List<TEndPoint> reconnectCandidates(
+      List<TEndPoint> discoveredNodes, SecureRandom random) {
+    List<TEndPoint> candidates = new ArrayList<>(discoveredNodes);
+    if (!candidates.isEmpty()) {
+      Collections.rotate(candidates, -random.nextInt(candidates.size()));
+    }
+    if (availableNodes instanceof INodeSupplier) {
+      List<TEndPoint> seeds = new ArrayList<>(((INodeSupplier) availableNodes).getSeedNodes());
+      if (!seeds.isEmpty()) {
+        Collections.rotate(seeds, -random.nextInt(seeds.size()));
+      }
+      candidates.addAll(seeds);
+    }
+    // Try every discovered endpoint before falling back to seeds, once per endpoint per round.
+    return new ArrayList<>(new LinkedHashSet<>(candidates));
   }
 
   protected void createSchemaTemplate(TSCreateSchemaTemplateReq request)
@@ -1386,6 +1438,9 @@ public class SessionConnection {
 
   private <T> RetryResult<T> callWithReconnect(TFunction<T> supplier)
       throws IoTDBConnectionException {
+    if (isClosing()) {
+      throw new IoTDBConnectionException(SessionMessages.SESSION_NOT_OPEN);
+    }
     T ret;
     try {
       ret = supplier.run();
@@ -1411,7 +1466,8 @@ public class SessionConnection {
   }
 
   public boolean isEnableRedirect() {
-    return enableRedirect;
+    Boolean enabled = enableRedirect;
+    return enabled != null ? enabled : session != null && session.isEnableQueryRedirection();
   }
 
   public void setEnableRedirect(boolean enableRedirect) {
