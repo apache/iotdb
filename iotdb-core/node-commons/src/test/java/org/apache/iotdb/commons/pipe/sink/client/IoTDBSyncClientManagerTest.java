@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.CONNECTOR_LOAD_BALANCE_ROUND_ROBIN_STRATEGY;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -74,8 +75,7 @@ public class IoTDBSyncClientManagerTest {
     manager.endPoint2ClientAndStatus.get(unhealthyEndPoint).setLeft(unhealthyClient);
     manager.endPoint2ClientAndStatus.get(unhealthyEndPoint).setRight(false);
     manager.cleanupClient = mock(IoTDBSyncClient.class);
-    when(manager.cleanupClient.pipeTransfer(
-            org.mockito.ArgumentMatchers.any(TPipeTransferReq.class)))
+    when(manager.cleanupClient.pipeTransfer(any(TPipeTransferReq.class)))
         .thenReturn(
             new TPipeTransferResp()
                 .setStatus(new TSStatus().setCode(TSStatusCode.SUCCESS_STATUS.getStatusCode())));
@@ -86,10 +86,8 @@ public class IoTDBSyncClientManagerTest {
     Assert.assertTrue(manager.connectionTimeoutMs > 0);
     Assert.assertTrue(manager.connectionTimeoutMs <= 1_000);
     verify(manager.cleanupClient).setTimeout(manager.connectionTimeoutMs);
-    verify(manager.cleanupClient)
-        .pipeTransfer(org.mockito.ArgumentMatchers.any(TPipeTransferReq.class));
-    verify(unhealthyClient, never())
-        .pipeTransfer(org.mockito.ArgumentMatchers.any(TPipeTransferReq.class));
+    verify(manager.cleanupClient).pipeTransfer(any(TPipeTransferReq.class));
+    verify(unhealthyClient, never()).pipeTransfer(any(TPipeTransferReq.class));
   }
 
   private static class TestIoTDBSyncClientManager extends IoTDBSyncClientManager {
