@@ -450,6 +450,36 @@ public class IoTDBSessionSimpleIT {
       assertEquals("false", devices.get("root.sg.d2"));
       assertEquals("true", devices.get("root.sg1.d3"));
 
+      assertThrows(
+          StatementExecutionException.class,
+          () ->
+              session.createMultiTimeseries(
+                  Collections.singletonList("root.sg.d1.s3"),
+                  Collections.singletonList(TSDataType.INT64),
+                  Collections.singletonList(TSEncoding.PLAIN),
+                  Collections.singletonList(CompressionType.SNAPPY),
+                  null,
+                  null,
+                  null,
+                  null,
+                  Collections.singletonList(false)));
+      assertFalse(session.checkTimeseriesExists("root.sg.d1.s3"));
+
+      assertThrows(
+          StatementExecutionException.class,
+          ()
+              -> session.createMultiTimeseries(
+                  Collections.singletonList("root.sg.d2.s2"),
+                  Collections.singletonList(TSDataType.INT64),
+                  Collections.singletonList(TSEncoding.PLAIN),
+                  Collections.singletonList(CompressionType.SNAPPY),
+                  null,
+                  null,
+                  null,
+                  null,
+                  Collections.singletonList(true)));
+      assertFalse(session.checkTimeseriesExists("root.sg.d2.s2"));
+
       ISessionPool pool = EnvFactory.getEnv().getSessionPool(1);
       try {
         pool.createMultiTimeseries(
