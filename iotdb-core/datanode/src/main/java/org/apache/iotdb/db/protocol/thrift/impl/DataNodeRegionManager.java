@@ -33,6 +33,7 @@ import org.apache.iotdb.commons.log.LoggerPeriodicalLogReducer;
 import org.apache.iotdb.consensus.common.Peer;
 import org.apache.iotdb.consensus.exception.ConsensusException;
 import org.apache.iotdb.consensus.exception.ConsensusGroupAlreadyExistException;
+import org.apache.iotdb.consensus.exception.ConsensusGroupNotExistException;
 import org.apache.iotdb.db.consensus.DataRegionConsensusImpl;
 import org.apache.iotdb.db.consensus.SchemaRegionConsensusImpl;
 import org.apache.iotdb.db.exception.DataRegionException;
@@ -221,6 +222,14 @@ public class DataNodeRegionManager {
       final String database,
       final ConsensusException creationException) {
     try {
+      SchemaRegionConsensusImpl.getInstance().deleteLocalPeer(schemaRegionId);
+    } catch (final ConsensusGroupNotExistException ignored) {
+      // The local peer may not have been created before the failure.
+    } catch (final ConsensusException e) {
+      creationException.addSuppressed(e);
+      LOGGER.error(DataNodeMiscMessages.CREATE_SCHEMA_REGION_FAILED, database, e.getMessage(), e);
+    }
+    try {
       final TSStatus rollbackStatus = deleteSchemaRegion(schemaRegionId);
       if (rollbackStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
           && rollbackStatus.getCode() != TSStatusCode.REGION_NOT_EXIST.getStatusCode()) {
@@ -243,6 +252,14 @@ public class DataNodeRegionManager {
       final DataRegionId dataRegionId,
       final String database,
       final ConsensusException creationException) {
+    try {
+      DataRegionConsensusImpl.getInstance().deleteLocalPeer(dataRegionId);
+    } catch (final ConsensusGroupNotExistException ignored) {
+      // The local peer may not have been created before the failure.
+    } catch (final ConsensusException e) {
+      creationException.addSuppressed(e);
+      LOGGER.error(DataNodeMiscMessages.CREATE_DATA_REGION_FAILED, database, e.getMessage(), e);
+    }
     try {
       final TSStatus rollbackStatus = deleteDataRegion(dataRegionId);
       if (rollbackStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()

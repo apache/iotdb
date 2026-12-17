@@ -51,6 +51,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 public class DataNodeRegionManagerDirectBufferLeakTest {
 
@@ -112,6 +113,7 @@ public class DataNodeRegionManagerDirectBufferLeakTest {
     assertNull(SchemaEngine.getInstance().getSchemaRegion(regionId));
     assertNull(REGION_MANAGER.getRegionLock(regionId));
     assertEquals(baseline, SystemInfo.getInstance().getDirectBufferMemoryCost());
+    verify(consensus).deleteLocalPeer(regionId);
 
     assertEquals(
         TSStatusCode.SUCCESS_STATUS.getStatusCode(),
@@ -144,6 +146,7 @@ public class DataNodeRegionManagerDirectBufferLeakTest {
     assertNull(StorageEngine.getInstance().getDataRegion(regionId));
     assertNull(REGION_MANAGER.getRegionLock(regionId));
     assertEquals(baseline, SystemInfo.getInstance().getDirectBufferMemoryCost());
+    verify(consensus).deleteLocalPeer(regionId);
 
     assertEquals(
         TSStatusCode.SUCCESS_STATUS.getStatusCode(),
@@ -201,6 +204,29 @@ public class DataNodeRegionManagerDirectBufferLeakTest {
     assertEquals(
         TSStatusCode.SUCCESS_STATUS.getStatusCode(),
         REGION_MANAGER.deleteDataRegion(dataRegionId).getCode());
+  }
+
+  @Test
+  public void releasesSchemaRegionEvenWhenConsensusPeerCleanupFails() throws ConsensusException {
+    final SchemaRegionId regionId = new SchemaRegionId(SCHEMA_REGION_ID);
+    final IConsensus consensus = mock(IConsensus.class);
+    doThrow(new ConsensusException("injected creation failure"))
+        .when(consensus)
+        .createLocalPeer(eq(regionId), anyList());
+    doThrow(new ConsensusException("injected cleanup failure"))
+        .when(consensus)
+        .deleteLocalPeer(regionId);
+    SchemaRegionConsensusImpl.setInstance(consensus);
+    final long baseline = SystemInfo.getInstance().getDirectBufferMemoryCost();
+
+    assertEquals(
+        TSStatusCode.CREATE_REGION_ERROR.getStatusCode(),
+        REGION_MANAGER.createSchemaRegion(schemaRegionReplicaSet(), DATABASE).getCode());
+
+    assertNull(SchemaEngine.getInstance().getSchemaRegion(regionId));
+    assertNull(REGION_MANAGER.getRegionLock(regionId));
+    assertEquals(baseline, SystemInfo.getInstance().getDirectBufferMemoryCost());
+    verify(consensus).deleteLocalPeer(regionId);
   }
 
   private TRegionReplicaSet schemaRegionReplicaSet() {
