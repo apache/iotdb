@@ -52,14 +52,28 @@ public class DataRegionMetrics implements IMetricSet {
       Set<DataRegion> dataRegions =
           DATABASE_TO_DATA_REGIONS.computeIfAbsent(
               databaseName, database -> ConcurrentHashMap.newKeySet());
-      dataRegions.add(dataRegion);
-      metricService.createAutoGauge(
-          Metric.MEM.toString(),
-          MetricLevel.IMPORTANT,
-          dataRegions,
-          regions -> regions.stream().mapToLong(DataRegion::getMemCost).sum(),
-          Tag.NAME.toString(),
-          "database_" + databaseName);
+      boolean regionAdded = dataRegions.add(dataRegion);
+      try {
+        metricService.createAutoGauge(
+            Metric.MEM.toString(),
+            MetricLevel.IMPORTANT,
+            dataRegions,
+            regions -> regions.stream().mapToLong(DataRegion::getMemCost).sum(),
+            Tag.NAME.toString(),
+            "database_" + databaseName);
+      } catch (RuntimeException | Error e) {
+        // A failed gauge registration must not leave the region reachable from the static map.
+        if (regionAdded) {
+          try {
+            unbindFrom(metricService);
+          } catch (RuntimeException | Error cleanupException) {
+            if (cleanupException != e) {
+              e.addSuppressed(cleanupException);
+            }
+          }
+        }
+        throw e;
+      }
     }
   }
 

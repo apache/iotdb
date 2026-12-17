@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.service.metric.enums.Metric;
 import org.apache.iotdb.commons.service.metric.enums.Tag;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.TsFileProcessorInfo;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.TsFileProcessorInfoMetrics;
+import org.apache.iotdb.metrics.AbstractMetricService;
 import org.apache.iotdb.metrics.config.MetricConfig;
 import org.apache.iotdb.metrics.config.MetricConfigDescriptor;
 import org.apache.iotdb.metrics.metricsets.IMetricSet;
@@ -41,6 +42,7 @@ import java.util.stream.Collectors;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.fail;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -79,6 +81,37 @@ public class DatabaseMemMetricsTest {
     final IMetricSet first = new DataRegionMetrics(mockDataRegion(100));
     final IMetricSet second = new DataRegionMetrics(mockDataRegion(200));
     checkSumOfTwoOwners(first, second, "database_" + DATABASE, 300, 100);
+  }
+
+  // A failed gauge registration must release the region from the database's shared metric set.
+  @Test
+  public void testFailedDatabaseMemGaugeRegistrationDoesNotRetainDataRegion() {
+    final DataRegionMetrics failedMetrics = new DataRegionMetrics(mockDataRegion(100));
+    final AbstractMetricService failingService = mock(AbstractMetricService.class);
+    when(failingService.createAutoGauge(
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.any(MetricLevel.class),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.anyString()))
+        .thenThrow(new IllegalStateException("injected gauge registration failure"));
+
+    try {
+      failedMetrics.bindTo(failingService);
+      fail("Expected the injected gauge registration failure");
+    } catch (IllegalStateException expected) {
+      // Expected.
+    }
+
+    final IMetricSet succeedingMetrics = new DataRegionMetrics(mockDataRegion(200));
+    service.addMetricSet(succeedingMetrics);
+    try {
+      assertEquals(200, getMem("database_" + DATABASE).getValue(), 0);
+    } finally {
+      service.removeMetricSet(succeedingMetrics);
+      failedMetrics.unbindFrom(failingService);
+    }
   }
 
   @Test
