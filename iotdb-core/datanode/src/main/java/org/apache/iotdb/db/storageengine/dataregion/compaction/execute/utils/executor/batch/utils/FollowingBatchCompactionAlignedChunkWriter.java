@@ -107,16 +107,12 @@ public class FollowingBatchCompactionAlignedChunkWriter extends AlignedChunkWrit
     currentPage++;
   }
 
-  @Override
-  public void writePageHeaderAndDataIntoTimeBuff(ByteBuffer data, PageHeader header)
-      throws PageException {
+  private void validateTimePage(PageHeader header) {
     if (currentPage >= compactChunkPlan.getPageRecords().size()
         || header.getStatistics().getStartTime()
             != compactChunkPlan.getPageRecords().get(currentPage).getTimeRange().getMin()) {
       throw new BatchCompactionCannotAlignedException(header, compactChunkPlan, currentPage);
     }
-    super.writePageHeaderAndDataIntoTimeBuff(data, header);
-    currentPage++;
   }
 
   @Override
@@ -178,7 +174,7 @@ public class FollowingBatchCompactionAlignedChunkWriter extends AlignedChunkWrit
     this.afterChunkWriterFlushCallback = flushChunkWriterCallback;
   }
 
-  public static class FollowingBatchCompactionTimeChunkWriter extends TimeChunkWriter {
+  public class FollowingBatchCompactionTimeChunkWriter extends TimeChunkWriter {
     private TimeStatistics chunkStatistics;
     private TimeStatistics pageStatistics;
 
@@ -214,12 +210,13 @@ public class FollowingBatchCompactionAlignedChunkWriter extends AlignedChunkWrit
     }
 
     @Override
-    public void writePageHeaderAndDataIntoBuff(ByteBuffer data, PageHeader header)
+    protected void writePageHeaderAndDataIntoBuffInternal(ByteBuffer data, PageHeader header)
         throws PageException {
-      if (data == null || header.getStatistics() == null || header.getStatistics().isEmpty()) {
-        return;
+      validateTimePage(header);
+      if (data != null && header.getStatistics() != null && !header.getStatistics().isEmpty()) {
+        chunkStatistics.mergeStatistics(header.getStatistics());
       }
-      chunkStatistics.mergeStatistics(header.getStatistics());
+      currentPage++;
     }
 
     @Override
