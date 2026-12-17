@@ -180,7 +180,12 @@ public class CompactionDataTypeAlterTest extends AbstractCompactionAlterDataType
 
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, getPerformer(performerType), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            getPerformer(performerType),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     TsFileResource target = tsFileManager.getTsFileList(true).get(0);
@@ -215,7 +220,12 @@ public class CompactionDataTypeAlterTest extends AbstractCompactionAlterDataType
 
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, getPerformer(performerType), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            getPerformer(performerType),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     TsFileResource target = tsFileManager.getTsFileList(true).get(0);
