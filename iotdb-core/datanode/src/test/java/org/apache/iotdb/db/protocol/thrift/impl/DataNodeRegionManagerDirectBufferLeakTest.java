@@ -21,14 +21,26 @@ package org.apache.iotdb.db.protocol.thrift.impl;
 import org.apache.iotdb.common.rpc.thrift.TConsensusGroupId;
 import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
 import org.apache.iotdb.common.rpc.thrift.TRegionReplicaSet;
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.consensus.ConsensusGroupId;
 import org.apache.iotdb.commons.consensus.DataRegionId;
 import org.apache.iotdb.commons.consensus.SchemaRegionId;
+import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.consensus.IConsensus;
 import org.apache.iotdb.consensus.exception.ConsensusException;
+import org.apache.iotdb.db.conf.IoTDBConfig;
+import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.consensus.DataRegionConsensusImpl;
 import org.apache.iotdb.db.consensus.SchemaRegionConsensusImpl;
+import org.apache.iotdb.db.exception.DataRegionException;
+import org.apache.iotdb.db.exception.metadata.SchemaDirCreationFailureException;
 import org.apache.iotdb.db.schemaengine.SchemaEngine;
+import org.apache.iotdb.db.schemaengine.schemaregion.SchemaRegionParams;
+import org.apache.iotdb.db.schemaengine.schemaregion.impl.SchemaRegionMemoryImpl;
 import org.apache.iotdb.db.storageengine.StorageEngine;
+import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
+import org.apache.iotdb.db.storageengine.dataregion.flush.TsFileFlushPolicy;
+import org.apache.iotdb.db.storageengine.rescon.disk.TierManager;
 import org.apache.iotdb.db.storageengine.rescon.memory.SystemInfo;
 import org.apache.iotdb.db.utils.EnvironmentUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -39,7 +51,14 @@ import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 import static org.junit.Assert.assertEquals;
@@ -47,6 +66,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -227,6 +247,223 @@ public class DataNodeRegionManagerDirectBufferLeakTest {
     assertNull(REGION_MANAGER.getRegionLock(regionId));
     assertEquals(baseline, SystemInfo.getInstance().getDirectBufferMemoryCost());
     verify(consensus).deleteLocalPeer(regionId);
+  }
+
+  @Test
+  public void rollsBackNewDataRegionWhenPeerCreationFails() throws ConsensusException {
+    final DataRegionId regionId = new DataRegionId(DATA_REGION_ID);
+    final IConsensus consensus = mock(IConsensus.class);
+    doThrow(new ConsensusException("injected peer creation failure"))
+        .when(consensus)
+        .createLocalPeer(eq(regionId), anyList());
+    DataRegionConsensusImpl.setInstance(consensus);
+    final long baseline = SystemInfo.getInstance().getDirectBufferMemoryCost();
+
+    final TSStatus status =
+        REGION_MANAGER.createNewRegionAndCreatePeer(
+            regionId, DATABASE, () -> createPeerAndReturnMigrationFailure(consensus, regionId));
+
+    assertEquals(TSStatusCode.MIGRATE_REGION_ERROR.getStatusCode(), status.getCode());
+    assertNull(StorageEngine.getInstance().getDataRegion(regionId));
+    assertNull(REGION_MANAGER.getRegionLock(regionId));
+    assertEquals(baseline, SystemInfo.getInstance().getDirectBufferMemoryCost());
+    verify(consensus).deleteLocalPeer(regionId);
+  }
+
+  @Test
+  public void rollsBackNewSchemaRegionWhenPeerCreationFails() throws ConsensusException {
+    final SchemaRegionId regionId = new SchemaRegionId(SCHEMA_REGION_ID);
+    final IConsensus consensus = mock(IConsensus.class);
+    doThrow(new ConsensusException("injected peer creation failure"))
+        .when(consensus)
+        .createLocalPeer(eq(regionId), anyList());
+    SchemaRegionConsensusImpl.setInstance(consensus);
+    final long baseline = SystemInfo.getInstance().getDirectBufferMemoryCost();
+
+    final TSStatus status =
+        REGION_MANAGER.createNewRegionAndCreatePeer(
+            regionId, DATABASE, () -> createPeerAndReturnMigrationFailure(consensus, regionId));
+
+    assertEquals(TSStatusCode.MIGRATE_REGION_ERROR.getStatusCode(), status.getCode());
+    assertNull(SchemaEngine.getInstance().getSchemaRegion(regionId));
+    assertNull(REGION_MANAGER.getRegionLock(regionId));
+    assertEquals(baseline, SystemInfo.getInstance().getDirectBufferMemoryCost());
+    verify(consensus).deleteLocalPeer(regionId);
+  }
+
+  @Test
+  public void rollsBackRegionsWhenPeerCreationThrowsRuntimeException() throws ConsensusException {
+    final SchemaRegionId schemaRegionId = new SchemaRegionId(SCHEMA_REGION_ID);
+    final IConsensus schemaConsensus = mock(IConsensus.class);
+    doThrow(new IllegalStateException("injected unchecked failure"))
+        .when(schemaConsensus)
+        .createLocalPeer(eq(schemaRegionId), anyList());
+    SchemaRegionConsensusImpl.setInstance(schemaConsensus);
+    final DataRegionId dataRegionId = new DataRegionId(DATA_REGION_ID);
+    final IConsensus dataConsensus = mock(IConsensus.class);
+    doThrow(new IllegalStateException("injected unchecked failure"))
+        .when(dataConsensus)
+        .createLocalPeer(eq(dataRegionId), anyList());
+    DataRegionConsensusImpl.setInstance(dataConsensus);
+    final long baseline = SystemInfo.getInstance().getDirectBufferMemoryCost();
+
+    try {
+      REGION_MANAGER.createSchemaRegion(schemaRegionReplicaSet(), DATABASE);
+      fail("Expected schema peer creation to throw");
+    } catch (IllegalStateException expected) {
+      // The unchecked consensus failure is rethrown after rollback.
+    }
+    try {
+      REGION_MANAGER.createDataRegion(dataRegionReplicaSet(), DATABASE);
+      fail("Expected data peer creation to throw");
+    } catch (IllegalStateException expected) {
+      // The unchecked consensus failure is rethrown after rollback.
+    }
+
+    assertNull(SchemaEngine.getInstance().getSchemaRegion(schemaRegionId));
+    assertNull(StorageEngine.getInstance().getDataRegion(dataRegionId));
+    assertNull(REGION_MANAGER.getRegionLock(schemaRegionId));
+    assertNull(REGION_MANAGER.getRegionLock(dataRegionId));
+    assertEquals(baseline, SystemInfo.getInstance().getDirectBufferMemoryCost());
+    verify(schemaConsensus).deleteLocalPeer(schemaRegionId);
+    verify(dataConsensus).deleteLocalPeer(dataRegionId);
+  }
+
+  @Test
+  public void failedDataRegionRecoveryReleasesDirectBufferMemory() throws Exception {
+    final int regionId = 9106;
+    final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
+    final String originalConsensus = config.getDataRegionConsensusProtocolClass();
+    final Path regionDataDir =
+        Path.of(
+            TierManager.getInstance().getAllLocalSequenceFileFolders().get(0),
+            DATABASE,
+            Integer.toString(regionId));
+    final long baseline = SystemInfo.getInstance().getDirectBufferMemoryCost();
+    config.setDataRegionConsensusProtocolClass(ConsensusFactory.RATIS_CONSENSUS);
+    try {
+      Files.createDirectories(regionDataDir.resolve("99999999999999999999"));
+      try {
+        new DataRegion(
+            Path.of(config.getSystemDir(), "databases", DATABASE).toString(),
+            Integer.toString(regionId),
+            new TsFileFlushPolicy.DirectFlushPolicy(),
+            DATABASE);
+        fail("Expected region recovery to fail on an invalid time partition");
+      } catch (DataRegionException expected) {
+        // The malformed compaction-recovery directory triggers this failure after reservation.
+      }
+      assertEquals(baseline, SystemInfo.getInstance().getDirectBufferMemoryCost());
+      assertNull(StorageEngine.getInstance().getDataRegion(new DataRegionId(regionId)));
+    } finally {
+      config.setDataRegionConsensusProtocolClass(originalConsensus);
+      EnvironmentUtils.recursiveDeleteFolder(regionDataDir.toString());
+      EnvironmentUtils.recursiveDeleteFolder(
+          Path.of(config.getSystemDir(), "databases", DATABASE, Integer.toString(regionId))
+              .toString());
+    }
+  }
+
+  @Test
+  public void failedSchemaRegionInitializationReleasesDirectBufferMemory() throws Exception {
+    final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
+    final String originalConsensus = config.getSchemaRegionConsensusProtocolClass();
+    final String originalSchemaDir = config.getSchemaDir();
+    final Path schemaDirBlocker = Files.createTempFile("schema-region-init-blocker", ".tmp");
+    final long baseline = SystemInfo.getInstance().getDirectBufferMemoryCost();
+    config.setSchemaRegionConsensusProtocolClass(ConsensusFactory.RATIS_CONSENSUS);
+    config.setSchemaDir(schemaDirBlocker.toString());
+    try {
+      try {
+        new SchemaRegionMemoryImpl(
+            new SchemaRegionParams(
+                DATABASE,
+                new SchemaRegionId(9107),
+                SchemaEngine.getInstance().getSchemaEngineStatistics()));
+        fail("Expected schema directory initialization to fail");
+      } catch (SchemaDirCreationFailureException expected) {
+        // A file used as the schema root prevents creation after the reservation.
+      }
+      assertEquals(baseline, SystemInfo.getInstance().getDirectBufferMemoryCost());
+    } finally {
+      config.setSchemaRegionConsensusProtocolClass(originalConsensus);
+      config.setSchemaDir(originalSchemaDir);
+      Files.deleteIfExists(schemaDirBlocker);
+    }
+  }
+
+  @Test
+  public void operationsForUnrelatedRegionsUseIndependentLocks() throws Exception {
+    final DataRegionId firstRegionId = new DataRegionId(DATA_REGION_ID);
+    final DataRegionId secondRegionId = new DataRegionId(DATA_REGION_ID + 64);
+    assertEquals(
+        Math.floorMod(firstRegionId.hashCode(), 64), Math.floorMod(secondRegionId.hashCode(), 64));
+    final CountDownLatch firstPeerCreationStarted = new CountDownLatch(1);
+    final CountDownLatch releaseFirstPeerCreation = new CountDownLatch(1);
+    final CountDownLatch secondPeerCreationStarted = new CountDownLatch(1);
+    final ExecutorService executor = Executors.newFixedThreadPool(2);
+    final Future<TSStatus> firstOperation =
+        executor.submit(
+            () ->
+                REGION_MANAGER.createNewRegionAndCreatePeer(
+                    firstRegionId,
+                    DATABASE,
+                    () -> {
+                      firstPeerCreationStarted.countDown();
+                      awaitLatch(releaseFirstPeerCreation);
+                      return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+                    }));
+    Future<TSStatus> secondOperation = null;
+    try {
+      assertTrue(firstPeerCreationStarted.await(10, TimeUnit.SECONDS));
+      secondOperation =
+          executor.submit(
+              () ->
+                  REGION_MANAGER.createNewRegionAndCreatePeer(
+                      secondRegionId,
+                      DATABASE,
+                      () -> {
+                        secondPeerCreationStarted.countDown();
+                        return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+                      }));
+
+      assertTrue(secondPeerCreationStarted.await(10, TimeUnit.SECONDS));
+      assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          secondOperation.get(10, TimeUnit.SECONDS).getCode());
+    } finally {
+      releaseFirstPeerCreation.countDown();
+      firstOperation.get(10, TimeUnit.SECONDS);
+      if (secondOperation != null) {
+        secondOperation.get(10, TimeUnit.SECONDS);
+      }
+      executor.shutdownNow();
+      executor.awaitTermination(10, TimeUnit.SECONDS);
+      if (StorageEngine.getInstance().getDataRegion(secondRegionId) != null) {
+        REGION_MANAGER.deleteDataRegion(secondRegionId);
+      }
+    }
+  }
+
+  private TSStatus createPeerAndReturnMigrationFailure(
+      final IConsensus consensus, final ConsensusGroupId regionId) {
+    try {
+      consensus.createLocalPeer(regionId, Collections.emptyList());
+      return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+    } catch (ConsensusException e) {
+      final TSStatus status = new TSStatus(TSStatusCode.MIGRATE_REGION_ERROR.getStatusCode());
+      status.setMessage(e.getMessage());
+      return status;
+    }
+  }
+
+  private static void awaitLatch(final CountDownLatch latch) {
+    try {
+      latch.await();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
+    }
   }
 
   private TRegionReplicaSet schemaRegionReplicaSet() {
