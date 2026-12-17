@@ -23,7 +23,18 @@ using namespace std;
 
 Session *session;
 
-#define DEFAULT_ROW_NUMBER 1000000
+#define DEFAULT_ROW_NUMBER 1000
+
+void setStorageGroupIfAbsent(const string &storageGroup) {
+  try {
+    session->setStorageGroup(storageGroup);
+  } catch (IoTDBException &e) {
+    string errorMessage(e.what());
+    if (errorMessage.find("StorageGroupAlreadySetException") == string::npos) {
+      cout << errorMessage << endl;
+    }
+  }
+}
 
 void createAlignedTimeseries() {
   string alignedDeviceId = "root.sg1.d1";
@@ -47,14 +58,9 @@ void createAlignedTimeseries() {
 }
 
 void createSchemaTemplate() {
-  if (!session->checkTemplateExists("template1")) {
-    auto databases = session->executeQueryStatement("SHOW DATABASES root.sg3");
-    bool exists = databases->hasNext();
-    databases->closeOperationHandle();
-    if (!exists) {
-      session->setStorageGroup("root.sg3");
-    }
+  setStorageGroupIfAbsent("root.sg3");
 
+  if (!session->checkTemplateExists("template1")) {
     Template temp("template1", false);
 
     InternalNode iNodeD99("d99", true);
@@ -368,15 +374,7 @@ int main() {
   session->open(false);
 
   cout << "setStorageGroup\n" << endl;
-  try {
-    session->setStorageGroup("root.sg1");
-  } catch (IoTDBException &e) {
-    string errorMessage(e.what());
-    if (errorMessage.find("StorageGroupAlreadySetException") == string::npos) {
-      cout << errorMessage << endl;
-      // throw e;
-    }
-  }
+  setStorageGroupIfAbsent("root.sg1");
 
   cout << "createAlignedTimeseries\n" << endl;
   createAlignedTimeseries();

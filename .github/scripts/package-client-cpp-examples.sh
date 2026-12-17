@@ -21,24 +21,21 @@ work=$(mktemp -d)
 sdk="$work/$(basename "$1" .zip)"
 build="$work/build"
 args=(-DCMAKE_BUILD_TYPE=Release)
-bin="$build"
 if [[ "$RUNNER_OS" == Windows ]]; then
   # Git for Windows no longer includes unzip. Use the system copy of bsdtar.
   /c/Windows/System32/tar.exe -xf "$1" -C "$work"
   if [[ -n "${CMAKE_GENERATOR:-}" ]]; then
     args+=(-G "$CMAKE_GENERATOR" -A x64)
   fi
-  bin="$build/Release"
 else
   unzip -q "$1" -d "$work"
-  export LD_LIBRARY_PATH="$sdk/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 
-cmake -S "$sdk/examples" -B "$build" -DIOTDB_SDK_ROOT="$sdk" "${args[@]}"
+cmake -S "$sdk/examples" -B "$build" -DIOTDB_EXAMPLES_REGISTER_TESTS=ON "${args[@]}"
 cmake --build "$build" --config Release
 
 ./mvnw -pl distribution -am -DskipTests -Dspotless.skip=true package
-sbin=$(find distribution/target -type d -path "*/apache-iotdb-*-all-bin/sbin" -print -quit)
+sbin=$(find "$PWD/distribution/target" -type d -path "*/apache-iotdb-*-all-bin/sbin" -print -quit)
 test -n "$sbin"
 standalone() {
   if [[ "$RUNNER_OS" == Windows ]]; then
@@ -62,8 +59,5 @@ for attempt in {1..60}; do
   sleep 2
 done
 
-# MultiSvrNodeClient requires a cluster. Build it, but run only standalone examples.
-for example in SessionExample AlignedTimeseriesSessionExample tree_example; do
-  echo "Running $example"
-  "$bin/$example"
-done
+# Run the three standalone examples registered by the packaged CMake project.
+(cd "$build" && ctest -C Release --no-tests=error --output-on-failure -V)

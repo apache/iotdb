@@ -41,45 +41,8 @@
             <scope>provided</scope>
         </dependency>
     </dependencies>
-    <!-- TODO: Change the build so it doesn't copy the CMakeLists.txt into the target directory directly. -->
     <build>
         <plugins>
-            <plugin>
-                <groupId>com.coderplus.maven.plugins</groupId>
-                <artifactId>copy-rename-maven-plugin</artifactId>
-                <executions>
-                    <execution>
-                        <id>copy-thrift-source</id>
-                        <goals>
-                            <goal>copy</goal>
-                        </goals>
-                        <configuration>
-                            <fileSets>
-                                <fileSet>
-                                    <sourceFile>${project.basedir}/src/SessionExample.cpp</sourceFile>
-                                    <destinationFile>${project.build.directory}/SessionExample.cpp</destinationFile>
-                                </fileSet>
-                                <fileSet>
-                                    <sourceFile>${project.basedir}/src/AlignedTimeseriesSessionExample.cpp</sourceFile>
-                                    <destinationFile>${project.build.directory}/AlignedTimeseriesSessionExample.cpp</destinationFile>
-                                </fileSet>
-                                <fileSet>
-                                    <sourceFile>${project.basedir}/src/MultiSvrNodeClient.cpp</sourceFile>
-                                    <destinationFile>${project.build.directory}/MultiSvrNodeClient.cpp</destinationFile>
-                                </fileSet>
-                                <fileSet>
-                                    <sourceFile>${project.basedir}/src/tree_example.c</sourceFile>
-                                    <destinationFile>${project.build.directory}/tree_example.c</destinationFile>
-                                </fileSet>
-                                <fileSet>
-                                    <sourceFile>${project.basedir}/src/CMakeLists.txt</sourceFile>
-                                    <destinationFile>${project.build.directory}/CMakeLists.txt</destinationFile>
-                                </fileSet>
-                            </fileSets>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
             <!--
                 Fetch the client-cpp module for this os and architecture and copy it to the
                 target directory, so the build can find it.
@@ -122,7 +85,7 @@
                         <phase>compile</phase>
                         <configuration>
                             <generator>${cmake.generator}</generator>
-                            <sourcePath>${project.build.directory}</sourcePath>
+                            <sourcePath>${project.build.directory}/client/iotdb-session-cpp-${project.version}-${client.cpp.package.classifier}/examples</sourcePath>
                             <projectDirectory>${project.build.directory}</projectDirectory>
                         </configuration>
                     </execution>
@@ -203,39 +166,6 @@
             <properties>
                 <client.cpp.package.classifier>windows-x86_64-msvc14.3</client.cpp.package.classifier>
             </properties>
-        </profile>
-        <profile>
-            <id>spotless-cpp</id>
-            <activation>
-                <jdk>[11,)</jdk>
-            </activation>
-            <build>
-                <plugins>
-                    <plugin>
-                        <groupId>com.diffplug.spotless</groupId>
-                        <artifactId>spotless-maven-plugin</artifactId>
-                        <version>2.44.5</version>
-                        <configuration>
-                            <cpp>
-                                <includes>
-                                    <include>src/**/*.h</include>
-                                    <include>src/**/*.hpp</include>
-                                    <include>src/**/*.c</include>
-                                    <include>src/**/*.cc</include>
-                                    <include>src/**/*.cpp</include>
-                                </includes>
-                                <excludes>
-                                    <exclude>src/test/catch2/**</exclude>
-                                </excludes>
-                                <clangFormat>
-                                    <version>${clang.format.version}</version>
-                                    <style>file</style>
-                                </clangFormat>
-                            </cpp>
-                        </configuration>
-                    </plugin>
-                </plugins>
-            </build>
         </profile>
     </profiles>
 </project>

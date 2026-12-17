@@ -337,16 +337,16 @@ as a separate install artifact.
 From the extracted SDK root, run:
 
 ```sh
-cmake -S examples -B build "-DIOTDB_SDK_ROOT=." -DCMAKE_BUILD_TYPE=Release
+cmake -S examples -B build -DCMAKE_BUILD_TYPE=Release -DIOTDB_EXAMPLES_REGISTER_TESTS=ON
 cmake --build build --config Release
 ```
 
 Use a disposable standalone IoTDB instance on `127.0.0.1:6667` with the default
-credentials. The examples create and delete data. Run `SessionExample`,
-`AlignedTimeseriesSessionExample` and `tree_example` from `build/` (or
-`build/Release/` with Visual Studio). On Linux, include the SDK's `lib/`
-in `LD_LIBRARY_PATH`. The separate `MultiSvrNodeClient` example expects
-multiple server endpoints.
+credentials. The examples create and delete data. Run
+`ctest --test-dir build -C Release --output-on-failure` to execute
+`SessionExample`, `AlignedTimeseriesSessionExample` and `tree_example` in order.
+The separate `MultiSvrNodeClient` example expects multiple server endpoints.
+CMake detects the SDK root above `examples/` and defaults to x64 for Visual Studio.
 
 ## Using the C++ client
 

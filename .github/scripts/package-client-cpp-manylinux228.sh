@@ -99,3 +99,10 @@ if awk -v max="${max_glibc}" "BEGIN { exit !(max > 2.28) }"; then
 fi
 
 echo "glibc compatibility check passed (max=${max_glibc} <= 2.28)"
+
+# Compile and run against the same glibc baseline as the release package.
+unset CC CXX CFLAGS CXXFLAGS
+packages=(iotdb-client/client-cpp/target/iotdb-session-cpp-*-${PACKAGE_CLASSIFIER}.zip)
+test "${#packages[@]}" -eq 1
+test -f "${packages[0]}"
+RUNNER_OS=Linux bash .github/scripts/package-client-cpp-examples.sh "${packages[0]}"

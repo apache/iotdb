@@ -91,7 +91,7 @@
             <outputDirectory>pkgconfig</outputDirectory>
         </fileSet>
         <fileSet>
-            <directory>${project.basedir}/../../example/client-cpp-example/src</directory>
+            <directory>${project.basedir}/examples</directory>
             <includes>
                 <include>CMakeLists.txt</include>
                 <include>*.cpp</include>
