@@ -144,6 +144,12 @@ public final class ConfigNodeMessages {
 
   public static final String MESSAGE_UNREADY_NODES_ARG_144B31E1 = "未就绪节点：%s";
   public static final String MESSAGE_MORE_UNREADY_NODES_ARG_C7CDA960 = "...（另有 %d 个）";
+  public static final String
+      LOG_CONFIGNODE_LEADER_SERVICE_TRANSITION_FAILED_ON_NODE_ARG_AT_ARG_A5760D99 =
+          "节点 {}（{}）的 ConfigNode Leader 服务切换失败。";
+  public static final String
+      MESSAGE_CONFIGNODE_LEADER_SERVICE_TRANSITION_FAILED_SEE_CONFIGNODE_LOGS_FOR_DETAILS_7D99694F =
+          "ConfigNode Leader 服务切换失败。请查看 ConfigNode 日志了解详情。";
 
   private ConfigNodeMessages() {}
 }

@@ -100,7 +100,8 @@ public class ConfigRegionStateMachine implements IStateMachine, IStateMachine.Ev
   private enum LeaderServicesReadiness {
     WARMING_UP,
     READY_FOR_PROCEDURES,
-    READY
+    READY,
+    FAILED
   }
 
   private ConfigManager configManager;
@@ -304,12 +305,40 @@ public class ConfigRegionStateMachine implements IStateMachine, IStateMachine.Ev
         ConfigNodeDescriptor.getInstance().getConf().getConfigNodeId(),
         currentNodeTEndPoint);
     long epoch = nextLeaderServicesEpoch();
-    leaderServicesTransitionExecutor.submit(() -> becomeLeader(epoch));
+    leaderServicesTransitionExecutor.submit(() -> becomeLeaderSafely(epoch));
   }
 
   private void resignLeaderAsync() {
-    invalidateLeaderServices();
-    leaderServicesTransitionExecutor.submit(this::stopLeaderServices);
+    long epoch = invalidateLeaderServices();
+    leaderServicesTransitionExecutor.submit(() -> stopLeaderServicesSafely(epoch));
+  }
+
+  private void becomeLeaderSafely(final long epoch) {
+    try {
+      becomeLeader(epoch);
+    } catch (final Throwable e) {
+      markLeaderServicesFailedIfEpochCurrent(epoch);
+      LOGGER.error(
+          ConfigNodeMessages
+              .LOG_CONFIGNODE_LEADER_SERVICE_TRANSITION_FAILED_ON_NODE_ARG_AT_ARG_A5760D99,
+          ConfigNodeDescriptor.getInstance().getConf().getConfigNodeId(),
+          currentNodeTEndPoint,
+          e);
+    }
+  }
+
+  private void stopLeaderServicesSafely(final long epoch) {
+    try {
+      stopLeaderServices();
+    } catch (final Throwable e) {
+      markLeaderServicesFailedIfEpochCurrent(epoch);
+      LOGGER.error(
+          ConfigNodeMessages
+              .LOG_CONFIGNODE_LEADER_SERVICE_TRANSITION_FAILED_ON_NODE_ARG_AT_ARG_A5760D99,
+          ConfigNodeDescriptor.getInstance().getConf().getConfigNodeId(),
+          currentNodeTEndPoint,
+          e);
+    }
   }
 
   private void becomeLeader(final long epoch) {
@@ -436,7 +465,7 @@ public class ConfigRegionStateMachine implements IStateMachine, IStateMachine.Ev
           }
           try {
             startup.run();
-          } catch (final Exception e) {
+          } catch (final Throwable e) {
             LOGGER.error(
                 String.format(
                     ConfigNodeMessages
@@ -517,6 +546,10 @@ public class ConfigRegionStateMachine implements IStateMachine, IStateMachine.Ev
         || (forInternalProcedure && readiness == LeaderServicesReadiness.READY_FOR_PROCEDURES);
   }
 
+  public boolean hasLeaderServicesTransitionFailed() {
+    return leaderServicesReadiness == LeaderServicesReadiness.FAILED;
+  }
+
   private long nextLeaderServicesEpoch() {
     synchronized (leaderServicesLock) {
       leaderServicesReadiness = LeaderServicesReadiness.WARMING_UP;
@@ -524,10 +557,18 @@ public class ConfigRegionStateMachine implements IStateMachine, IStateMachine.Ev
     }
   }
 
-  private void invalidateLeaderServices() {
+  private long invalidateLeaderServices() {
     synchronized (leaderServicesLock) {
       leaderServicesReadiness = LeaderServicesReadiness.WARMING_UP;
-      leaderServicesEpoch.incrementAndGet();
+      return leaderServicesEpoch.incrementAndGet();
+    }
+  }
+
+  private void markLeaderServicesFailedIfEpochCurrent(final long epoch) {
+    synchronized (leaderServicesLock) {
+      if (leaderServicesEpoch.get() == epoch) {
+        leaderServicesReadiness = LeaderServicesReadiness.FAILED;
+      }
     }
   }
 

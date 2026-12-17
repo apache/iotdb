@@ -211,7 +211,7 @@ public class LoadManager {
           String.format(
               ConfigNodeMessages
                   .MESSAGE_CONFIGNODE_LEADER_WAITING_FOR_FIRST_HEARTBEAT_FROM_REGISTERED_CONFIGNODES_DATANODES_ARG_2FD3F6FA,
-              unreadyReasons);
+              String.join(", ", unreadyReasons));
       return false;
     }
 
@@ -220,7 +220,7 @@ public class LoadManager {
             ConfigNodeMessages
                 .MESSAGE_CONFIGNODE_LEADER_LOAD_SERVICES_READY_AFTER_WAITING_ARG_MS_FOR_FIRST_HEARTBEAT_MISSING_HEARTBEATS_ARG_A3AEA8B4,
             FIRST_HEARTBEAT_READY_TOLERANCE_MS,
-            unreadyReasons);
+            String.join(", ", unreadyReasons));
     loadReady.set(true);
     return true;
   }

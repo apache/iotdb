@@ -121,13 +121,52 @@ public class ConfigRegionStateMachineTest {
     ProcedureManager procedureManager =
         Mockito.mock(ProcedureManager.class, Mockito.RETURNS_DEEP_STUBS);
     Mockito.when(configManager.getProcedureManager()).thenReturn(procedureManager);
-    Mockito.doThrow(new IllegalStateException()).when(configManager).addMetrics();
+    Mockito.doThrow(new AssertionError("injected metrics startup failure"))
+        .when(configManager)
+        .addMetrics();
 
     ConfigRegionStateMachine stateMachine = becomeLeader(configManager);
 
     Mockito.verify(configManager).addMetrics();
     Mockito.verify(procedureManager).startExecutor(Mockito.any(Runnable.class));
     Assert.assertTrue(stateMachine.areLeaderServicesReady(false));
+  }
+
+  @Test
+  public void testLeaderTransitionFailureIsPublished() throws Exception {
+    ConfigManager configManager = mockLeaderConfigManager();
+    ProcedureManager procedureManager =
+        Mockito.mock(ProcedureManager.class, Mockito.RETURNS_DEEP_STUBS);
+    Mockito.when(configManager.getProcedureManager()).thenReturn(procedureManager);
+    Mockito.doThrow(new IllegalStateException("injected recovery failure"))
+        .when(procedureManager)
+        .startExecutor(Mockito.any(Runnable.class));
+
+    ConfigRegionStateMachine stateMachine = becomeLeaderSafely(configManager);
+
+    Assert.assertTrue(stateMachine.hasLeaderServicesTransitionFailed());
+    Assert.assertFalse(stateMachine.areLeaderServicesReady(false));
+  }
+
+  @Test
+  public void testLeaderStopFailureIsPublished() throws Exception {
+    ConfigManager configManager = mockLeaderConfigManager();
+    PipeRuntimeCoordinator pipeRuntime = configManager.getPipeManager().getPipeRuntimeCoordinator();
+    Mockito.doThrow(new AssertionError("injected shutdown failure"))
+        .when(pipeRuntime)
+        .stopPipeMetaSync();
+    ConfigRegionStateMachine stateMachine = new ConfigRegionStateMachine(configManager, null);
+    Method invalidateLeaderServices =
+        ConfigRegionStateMachine.class.getDeclaredMethod("invalidateLeaderServices");
+    invalidateLeaderServices.setAccessible(true);
+    long epoch = (long) invalidateLeaderServices.invoke(stateMachine);
+    Method stopLeaderServicesSafely =
+        ConfigRegionStateMachine.class.getDeclaredMethod("stopLeaderServicesSafely", long.class);
+    stopLeaderServicesSafely.setAccessible(true);
+
+    stopLeaderServicesSafely.invoke(stateMachine, epoch);
+
+    Assert.assertTrue(stateMachine.hasLeaderServicesTransitionFailed());
   }
 
   private static ConfigManager mockLeaderConfigManager() {
@@ -163,6 +202,23 @@ public class ConfigRegionStateMachineTest {
           ConfigRegionStateMachine.class.getDeclaredMethod("becomeLeader", long.class);
       becomeLeader.setAccessible(true);
       becomeLeader.invoke(stateMachine, 0L);
+      return stateMachine;
+    } finally {
+      if (!pipeWasReady) {
+        PipeConfigNodeAgent.runtime().notifyLeaderUnavailable();
+      }
+    }
+  }
+
+  private static ConfigRegionStateMachine becomeLeaderSafely(ConfigManager configManager)
+      throws Exception {
+    ConfigRegionStateMachine stateMachine = new ConfigRegionStateMachine(configManager, null);
+    boolean pipeWasReady = PipeConfigNodeAgent.runtime().isLeaderReady();
+    try {
+      Method becomeLeaderSafely =
+          ConfigRegionStateMachine.class.getDeclaredMethod("becomeLeaderSafely", long.class);
+      becomeLeaderSafely.setAccessible(true);
+      becomeLeaderSafely.invoke(stateMachine, 0L);
       return stateMachine;
     } finally {
       if (!pipeWasReady) {

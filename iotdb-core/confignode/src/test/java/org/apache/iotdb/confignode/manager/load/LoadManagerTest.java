@@ -361,7 +361,7 @@ public class LoadManagerTest {
           String.format(
               ConfigNodeMessages
                   .MESSAGE_CONFIGNODE_LEADER_WAITING_FOR_FIRST_HEARTBEAT_FROM_REGISTERED_CONFIGNODES_DATANODES_ARG_2FD3F6FA,
-              missingHeartbeats),
+              String.join(", ", missingHeartbeats)),
           LOAD_MANAGER.getLoadReadyReason());
 
       LOAD_MANAGER.markLoadServicesStartedForTest(
@@ -373,7 +373,7 @@ public class LoadManagerTest {
               ConfigNodeMessages
                   .MESSAGE_CONFIGNODE_LEADER_LOAD_SERVICES_READY_AFTER_WAITING_ARG_MS_FOR_FIRST_HEARTBEAT_MISSING_HEARTBEATS_ARG_A3AEA8B4,
               TimeUnit.SECONDS.toMillis(30),
-              missingHeartbeats),
+              String.join(", ", missingHeartbeats)),
           LOAD_MANAGER.getLoadReadyReason());
     } finally {
       LOAD_MANAGER.stopLoadServices();
