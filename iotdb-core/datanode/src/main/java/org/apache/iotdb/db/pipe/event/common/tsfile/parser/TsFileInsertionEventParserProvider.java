@@ -113,18 +113,20 @@ public class TsFileInsertionEventParserProvider {
 
   public TsFileInsertionEventParser provide(final boolean isWithMod)
       throws IOException, IllegalPathException {
-    final TsFileInsertionEventParser parser = provideParser(isWithMod);
+    return provideParser(isWithMod);
+  }
+
+  private void markParserInvocation(final TsFileParserType parserType) {
     if (pipeName != null) {
       PipeTsFileToTabletsMetrics.getInstance()
-          .markTsFileToTabletInvocation(
-              pipeName + "_" + creationTime, parser.getParserType().getMetricTag());
+          .markTsFileToTabletInvocation(pipeName + "_" + creationTime, parserType.getMetricTag());
     }
-    return parser;
   }
 
   private TsFileInsertionEventParser provideParser(final boolean isWithMod)
       throws IOException, IllegalPathException {
     if (sourceEvent.isTableModelEvent()) {
+      markParserInvocation(TsFileParserType.TABLE);
       return new TsFileInsertionEventTableParser(
           pipeName,
           creationTime,
@@ -139,6 +141,7 @@ public class TsFileInsertionEventParserProvider {
     }
 
     if (EXTRACTOR_TSFILE_PARSER_QUERY_VALUE.equals(tsFileParser)) {
+      markParserInvocation(TsFileParserType.QUERY);
       return new TsFileInsertionEventQueryParser(
           pipeName,
           creationTime,
@@ -155,6 +158,7 @@ public class TsFileInsertionEventParserProvider {
     }
 
     if (EXTRACTOR_TSFILE_PARSER_SCAN_VALUE.equals(tsFileParser)) {
+      markParserInvocation(TsFileParserType.SCAN);
       return new TsFileInsertionEventScanParser(
           pipeName,
           creationTime,
@@ -173,6 +177,7 @@ public class TsFileInsertionEventParserProvider {
     if ((double) PipeDataNodeResourceManager.memory().getUsedMemorySizeInBytes()
             / PipeDataNodeResourceManager.memory().getTotalNonFloatingMemorySizeInBytes()
         > PipeTsFilePublicResource.MEMORY_SUFFICIENT_THRESHOLD) {
+      markParserInvocation(TsFileParserType.SCAN);
       return new TsFileInsertionEventScanParser(
           pipeName,
           creationTime,
@@ -195,6 +200,7 @@ public class TsFileInsertionEventParserProvider {
       // Note: We judge prefix pattern as matching multiple timeseries in one device because it's
       // hard to know whether it only matches one timeseries, while matching multiple is often the
       // case.
+      markParserInvocation(TsFileParserType.QUERY);
       return new TsFileInsertionEventQueryParser(
           pipeName,
           creationTime,
@@ -215,6 +221,7 @@ public class TsFileInsertionEventParserProvider {
     if (Objects.isNull(deviceIsAlignedMap)) {
       // If we failed to get from cache, it indicates that the memory usage is high.
       // We use scan data container because it requires less memory.
+      markParserInvocation(TsFileParserType.SCAN);
       return new TsFileInsertionEventScanParser(
           pipeName,
           creationTime,
@@ -233,33 +240,36 @@ public class TsFileInsertionEventParserProvider {
     final Map<IDeviceID, Boolean> filteredDeviceIsAlignedMap =
         filterDeviceIsAlignedMapByPattern(deviceIsAlignedMap);
     // Use scan data container if we need enough amount to data thus it's better to scan than query.
-    return (double) filteredDeviceIsAlignedMap.size() / originalSize
-            > PipeConfig.getInstance().getPipeTsFileScanParsingThreshold()
-        ? new TsFileInsertionEventScanParser(
-            pipeName,
-            creationTime,
-            tsFile,
-            treePattern,
-            startTime,
-            endTime,
-            pipeTaskMeta,
-            entity,
-            sourceEvent.isSkipIfNoPrivileges(),
-            sourceEvent,
-            isWithMod)
-        : new TsFileInsertionEventQueryParser(
-            pipeName,
-            creationTime,
-            tsFile,
-            treePattern,
-            startTime,
-            endTime,
-            pipeTaskMeta,
-            sourceEvent,
-            entity,
-            sourceEvent.isSkipIfNoPrivileges(),
-            filteredDeviceIsAlignedMap,
-            isWithMod);
+    if ((double) filteredDeviceIsAlignedMap.size() / originalSize
+        > PipeConfig.getInstance().getPipeTsFileScanParsingThreshold()) {
+      markParserInvocation(TsFileParserType.SCAN);
+      return new TsFileInsertionEventScanParser(
+          pipeName,
+          creationTime,
+          tsFile,
+          treePattern,
+          startTime,
+          endTime,
+          pipeTaskMeta,
+          entity,
+          sourceEvent.isSkipIfNoPrivileges(),
+          sourceEvent,
+          isWithMod);
+    }
+    markParserInvocation(TsFileParserType.QUERY);
+    return new TsFileInsertionEventQueryParser(
+        pipeName,
+        creationTime,
+        tsFile,
+        treePattern,
+        startTime,
+        endTime,
+        pipeTaskMeta,
+        sourceEvent,
+        entity,
+        sourceEvent.isSkipIfNoPrivileges(),
+        filteredDeviceIsAlignedMap,
+        isWithMod);
   }
 
   private Map<IDeviceID, Boolean> filterDeviceIsAlignedMapByPattern(

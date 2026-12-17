@@ -603,7 +603,11 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                     try {
                       currentAligned = Boolean.TRUE.equals(deviceIsAlignedMap.get(entry.getKey()));
                       if (currentAligned) {
-                        tabletIterator =
+                        final long[] globalChunkHeaderOffsets =
+                            Objects.isNull(treePattern) || treePattern.isRoot()
+                                ? getGlobalChunkHeaderOffsets()
+                                : null;
+                        final DirectAlignedQueryTabletIterator nextIterator =
                             new DirectAlignedQueryTabletIterator(
                                 tsFileSequenceReader,
                                 getMetadataReader(),
@@ -619,14 +623,14 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                                 currentModifications,
                                 tabletStringInternPool,
                                 queryStatistics);
-                        if (Objects.isNull(treePattern) || treePattern.isRoot()) {
-                          ((DirectAlignedQueryTabletIterator) tabletIterator)
-                              .setGlobalChunkHeaderOffsets(getGlobalChunkHeaderOffsets());
+                        if (globalChunkHeaderOffsets != null) {
+                          nextIterator.setGlobalChunkHeaderOffsets(globalChunkHeaderOffsets);
                         }
-                        activeDirectIterator = (DirectAlignedQueryTabletIterator) tabletIterator;
+                        tabletIterator = nextIterator;
+                        activeDirectIterator = nextIterator;
                         clearCachedDeviceMetadata();
                       } else {
-                        tabletIterator =
+                        final DirectNonalignedQueryTabletIterator nextIterator =
                             new DirectNonalignedQueryTabletIterator(
                                 tsFileSequenceReader,
                                 getMetadataReader(),
@@ -642,7 +646,8 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                                 currentModifications,
                                 tabletStringInternPool,
                                 queryStatistics);
-                        activeDirectIterator = (DirectNonalignedQueryTabletIterator) tabletIterator;
+                        tabletIterator = nextIterator;
+                        activeDirectIterator = nextIterator;
                         clearCachedDeviceMetadata();
                       }
                       pendingEntry = null;

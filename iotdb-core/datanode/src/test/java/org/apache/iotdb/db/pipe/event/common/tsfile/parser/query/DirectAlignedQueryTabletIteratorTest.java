@@ -289,6 +289,56 @@ public class DirectAlignedQueryTabletIteratorTest {
   }
 
   @Test
+  public void testQueryParserRetriesGlobalOffsetsWithoutRepeatingDevice() throws Exception {
+    final File file =
+        Files.createTempDirectory("query-offset-retry").resolve("data.tsfile").toFile();
+    writeAlignedFile(file);
+    try (final TsFileInsertionEventQueryParser parser =
+        new TsFileInsertionEventQueryParser(
+            file, new PrefixTreePattern("root"), Long.MIN_VALUE, Long.MAX_VALUE, null, false)) {
+      final Field field =
+          TsFileInsertionEventQueryParser.class.getDeclaredField("allocatedMemoryBlock");
+      field.setAccessible(true);
+      final TsFileInsertionEventParserMemoryBlock old =
+          (TsFileInsertionEventParserMemoryBlock) field.get(parser);
+      final AtomicBoolean failed = new AtomicBoolean();
+      final TsFileInsertionEventParserMemoryBlock replacement =
+          new TsFileInsertionEventParserMemoryBlock() {
+            private long usage;
+
+            @Override
+            public long getMemoryUsageInBytes() {
+              return usage;
+            }
+
+            @Override
+            public void forceResize(final long newSizeInBytes) {
+              if (failed.compareAndSet(false, true)) {
+                throw new LoadRuntimeOutOfMemoryException("expected global offset oom");
+              }
+              usage = newSizeInBytes;
+            }
+
+            @Override
+            public void close() {
+              usage = 0;
+            }
+          };
+      old.close();
+      field.set(parser, replacement);
+
+      final Iterator<TabletInsertionEvent> iterator = parser.toTabletInsertionEvents().iterator();
+      Assert.assertThrows(LoadRuntimeOutOfMemoryException.class, iterator::hasNext);
+      int rows = 0;
+      while (iterator.hasNext()) {
+        final Tablet tablet = ((PipeRawTabletInsertionEvent) iterator.next()).convertToTablet();
+        rows += tablet.getRowSize();
+      }
+      Assert.assertEquals(ROW_COUNT, rows);
+    }
+  }
+
+  @Test
   public void testQueryParserRecordsParseStructure() throws Exception {
     final File file = Files.createTempDirectory("query-structure").resolve("data.tsfile").toFile();
     writeAlignedFile(file);
