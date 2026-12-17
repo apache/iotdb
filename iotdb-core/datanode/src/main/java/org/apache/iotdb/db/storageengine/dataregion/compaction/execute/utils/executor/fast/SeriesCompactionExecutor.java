@@ -149,6 +149,11 @@ public abstract class SeriesCompactionExecutor {
 
       // read current chunk
       readChunk(firstChunkMetadataElement);
+      if (firstChunkMetadataElement.isFullyDeletedAfterRewrite) {
+        firstChunkMetadataElement.clearChunks();
+        checkShouldRemoveFile(firstChunkMetadataElement);
+        continue;
+      }
 
       if (isChunkOverlap || isModified) {
         // has overlap or modified chunk, then deserialize it
@@ -298,6 +303,10 @@ public abstract class SeriesCompactionExecutor {
         // current point overlaps with next chunk or next page, then deserialize next chunk if
         // necessary and get next page
         PageElement nextPageElement = getPageFromPageQueue(currentTime);
+        if (nextPageElement == null) {
+          // No overlapping page is ready at currentTime; output the current point first.
+          break;
+        }
         // check whether next page is fake overlap or not
         checkAndCompactOverlapPage(nextPageElement, currentPoint);
 
@@ -403,19 +412,37 @@ public abstract class SeriesCompactionExecutor {
    * before getting one page. If it is, then read next chunk into memory and deserialize it into
    * pages.
    *
+   * @return the next page starting at or before {@code curTime}, or {@code null} when none is ready
    * @throws IOException if io errors occurred
+   * @throws IllegalPathException if file path is illegal
    */
-  private PageElement getPageFromPageQueue(long curTime) throws IOException {
-    if (curTime >= nextChunkStartTime) {
+  private PageElement getPageFromPageQueue(long curTime) throws IOException, IllegalPathException {
+    while (!chunkMetadataQueue.isEmpty() && curTime >= nextChunkStartTime) {
       // overlap with next chunk, then read it into memory and deserialize it into page queue
       summary.chunkOverlapOrModified++;
       ChunkMetadataElement chunkMetadataElement = chunkMetadataQueue.poll();
       nextChunkStartTime =
           chunkMetadataQueue.isEmpty() ? Long.MAX_VALUE : chunkMetadataQueue.peek().startTime;
       readChunk(chunkMetadataElement);
-      deserializeChunkIntoPageQueue(chunkMetadataElement);
+      if (chunkMetadataElement.isFullyDeletedAfterRewrite) {
+        chunkMetadataElement.clearChunks();
+        checkShouldRemoveFile(chunkMetadataElement);
+      } else {
+        deserializeChunkIntoPageQueue(chunkMetadataElement);
+      }
+      // A fully deleted chunk may add no page. Keep loading overlapping chunks until a page is
+      // ready for curTime, or all remaining chunks start after curTime.
+      if (!pageQueue.isEmpty() && pageQueue.peek().getStartTime() <= curTime) {
+        break;
+      }
     }
-    PageElement page = pageQueue.poll();
+    PageElement page = pageQueue.peek();
+    if (page == null || page.getStartTime() > curTime) {
+      // Do not consume pages that start after the current point.
+      nextPageStartTime = page == null ? Long.MAX_VALUE : page.getStartTime();
+      return null;
+    }
+    pageQueue.poll();
     nextPageStartTime = pageQueue.isEmpty() ? Long.MAX_VALUE : pageQueue.peek().getStartTime();
     return page;
   }

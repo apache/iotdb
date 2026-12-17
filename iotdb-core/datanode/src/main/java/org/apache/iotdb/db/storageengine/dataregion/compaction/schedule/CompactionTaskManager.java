@@ -444,33 +444,30 @@ public class CompactionTaskManager implements IService {
 
   public void restart() throws InterruptedException {
     stopAllCompactionWorker = true;
-    if (IoTDBDescriptor.getInstance().getConfig().getCompactionThreadCount() > 0) {
-      if (subCompactionTaskExecutionPool != null) {
-        this.subCompactionTaskExecutionPool.shutdownNow();
-        if (!this.subCompactionTaskExecutionPool.awaitTermination(
-            MAX_WAITING_TIME, TimeUnit.MILLISECONDS)) {
-          throw new InterruptedException(
-              String.format(
-                  StorageEngineMessages
-                      .STORAGE_EXCEPTION_HAS_BEEN_WAITING_OVER_S_SECONDS_FOR_ALL_SUB_COMPACTION_TASKS_76BD45D6,
-                  MAX_WAITING_TIME / 1000));
-        }
+    if (subCompactionTaskExecutionPool != null) {
+      this.subCompactionTaskExecutionPool.shutdownNow();
+      if (!this.subCompactionTaskExecutionPool.awaitTermination(
+          MAX_WAITING_TIME, TimeUnit.MILLISECONDS)) {
+        throw new InterruptedException(
+            String.format(
+                StorageEngineMessages
+                    .STORAGE_EXCEPTION_HAS_BEEN_WAITING_OVER_S_SECONDS_FOR_ALL_SUB_COMPACTION_TASKS_76BD45D6,
+                MAX_WAITING_TIME / 1000));
       }
-      if (taskExecutionPool != null) {
-        this.taskExecutionPool.shutdownNow();
-        if (!this.taskExecutionPool.awaitTermination(MAX_WAITING_TIME, TimeUnit.MILLISECONDS)) {
-          throw new InterruptedException(
-              String.format(
-                  StorageEngineMessages
-                      .STORAGE_EXCEPTION_HAS_BEEN_WAITING_OVER_S_SECONDS_FOR_ALL_COMPACTION_TASKS_87E1B82E,
-                  MAX_WAITING_TIME / 1000));
-        }
-      }
-      initThreadPool();
-      finishedTaskNum.set(0);
-      candidateCompactionTaskQueue.clear();
-      init = true;
     }
+    if (taskExecutionPool != null) {
+      this.taskExecutionPool.shutdownNow();
+      if (!this.taskExecutionPool.awaitTermination(MAX_WAITING_TIME, TimeUnit.MILLISECONDS)) {
+        throw new InterruptedException(
+            String.format(
+                StorageEngineMessages
+                    .STORAGE_EXCEPTION_HAS_BEEN_WAITING_OVER_S_SECONDS_FOR_ALL_COMPACTION_TASKS_87E1B82E,
+                MAX_WAITING_TIME / 1000));
+      }
+    }
+    initThreadPool();
+    finishedTaskNum.set(0);
+    candidateCompactionTaskQueue.clear();
     init = true;
     stopAllCompactionWorker = false;
     logger.info(StorageEngineMessages.COMPACTION_TASK_MANAGER_STARTED);

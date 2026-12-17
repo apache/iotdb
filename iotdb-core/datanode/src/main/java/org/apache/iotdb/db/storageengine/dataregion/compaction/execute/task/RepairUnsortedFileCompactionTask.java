@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task;
 
 import org.apache.iotdb.commons.conf.IoTDBConstant;
+import org.apache.iotdb.commons.exception.DiskSpaceInsufficientException;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.RepairUnsortedFileCompactionPerformer;
@@ -37,7 +38,6 @@ import org.apache.iotdb.db.utils.EncryptDBUtils;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicLong;
@@ -68,7 +68,7 @@ public class RepairUnsortedFileCompactionTask extends InnerSpaceCompactionTask {
       TsFileManager tsFileManager,
       TsFileResource sourceFile,
       boolean sequence,
-      long serialId) {
+      CompactionTaskSerialID serialId) {
     super(
         timePartition,
         tsFileManager,
@@ -90,7 +90,7 @@ public class RepairUnsortedFileCompactionTask extends InnerSpaceCompactionTask {
       TsFileResource sourceFile,
       CountDownLatch latch,
       boolean sequence,
-      long serialId) {
+      CompactionTaskSerialID serialId) {
     super(
         timePartition,
         tsFileManager,
@@ -107,12 +107,12 @@ public class RepairUnsortedFileCompactionTask extends InnerSpaceCompactionTask {
   }
 
   @Override
-  protected void prepare() throws IOException {
+  protected void prepare() throws IOException, DiskSpaceInsufficientException {
+    filesView.prepareForExecution();
     calculateSourceFilesAndTargetFiles();
     CompactionUtils.prepareCompactionModFiles(
-        filesView.targetFilesInPerformer, filesView.sourceFilesInLog);
-    isHoldingWriteLock = new boolean[this.filesView.sourceFilesInLog.size()];
-    Arrays.fill(isHoldingWriteLock, false);
+        filesView.targetFilesForCompactionMods, filesView.sourceFilesInLog);
+    filesView.isHoldingWriteLock = new boolean[filesView.sourceFilesInLog.size()];
     logFile =
         new File(
             filesView.targetFilesInLog.get(0).getTsFilePath()
@@ -122,10 +122,11 @@ public class RepairUnsortedFileCompactionTask extends InnerSpaceCompactionTask {
   @Override
   protected void calculateSourceFilesAndTargetFiles() throws IOException {
     filesView.sourceFilesInLog = filesView.sourceFilesInCompactionPerformer;
-    filesView.targetFilesInLog =
+    filesView.setTargetFilesForCompaction(
         Collections.singletonList(
-            new TsFileResource(generateTargetFile(), TsFileResourceStatus.COMPACTING));
-    filesView.targetFilesInPerformer = filesView.targetFilesInLog;
+            new TsFileResource(generateTargetFile(), TsFileResourceStatus.COMPACTING)),
+        Collections.emptyList(),
+        getCompactionTaskType());
   }
 
   private File generateTargetFile() throws IOException {
@@ -149,8 +150,7 @@ public class RepairUnsortedFileCompactionTask extends InnerSpaceCompactionTask {
               + "unsequence"
               + targetFileDir.substring(pos + "sequence".length());
     }
-    File targetFile = new File(targetFileDir + File.separator + fileNameStr);
-    return targetFile;
+    return new File(targetFileDir + File.separator + fileNameStr);
   }
 
   @Override
@@ -162,24 +162,24 @@ public class RepairUnsortedFileCompactionTask extends InnerSpaceCompactionTask {
     CompactionUtils.moveTargetFile(
         filesView.targetFilesInPerformer,
         CompactionTaskType.REPAIR,
-        databaseName + "-" + dataRegionId);
+        taskContext.databaseName + "-" + taskContext.dataRegionId);
 
     LOGGER.info(
         StorageEngineMessages
             .STORAGE_LOG_INNERSPACECOMPACTIONTASK_START_TO_RENAME_MODS_FILE_7C036CBD,
-        databaseName,
-        dataRegionId);
+        taskContext.databaseName,
+        taskContext.dataRegionId);
 
     if (sourceFile.getTsFileRepairStatus() == TsFileRepairStatus.NEED_TO_REPAIR_BY_REWRITE) {
       CompactionUtils.combineModsInInnerCompaction(
-          filesView.sourceFilesInCompactionPerformer, filesView.targetFilesInPerformer);
+          filesView.sourceFilesInCompactionPerformer, filesView.targetFilesForCompactionMods);
     } else {
       if (sourceFile.anyModFileExists()) {
-        sourceFile.linkModFile(filesView.targetFilesInPerformer.get(0));
+        sourceFile.linkModFile(filesView.targetFilesForCompactionMods.get(0));
       }
       if (TsFileResource.useSharedModFile) {
         filesView
-            .targetFilesInPerformer
+            .targetFilesForCompactionMods
             .get(0)
             .setSharedModFile(sourceFile.getSharedModFile(), false);
       }
@@ -188,6 +188,9 @@ public class RepairUnsortedFileCompactionTask extends InnerSpaceCompactionTask {
 
   @Override
   protected boolean doCompaction() {
+    if (!taskAdaptor.isCompactionAdmissionAllowed()) {
+      return true;
+    }
     calculateRepairMethod();
     if (!sourceFile.getTsFileRepairStatus().isRepairCompactionCandidate()) {
       return true;

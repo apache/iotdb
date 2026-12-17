@@ -155,108 +155,7 @@ public class ConsensusManager {
                       .setThisNode(
                           new TEndPoint(CONF.getInternalAddress(), CONF.getConsensusPort()))
                       .setConsensusGroupType(TConsensusGroupType.ConfigRegion)
-                      .setRatisConfig(
-                          RatisConfig.newBuilder()
-                              .setUtils(
-                                  RatisConfig.Utils.newBuilder()
-                                      .setTransferLeaderTimeoutMs(
-                                          CONF.getRatisTransferLeaderTimeoutMs())
-                                      .build())
-                              .setLeaderLogAppender(
-                                  RatisConfig.LeaderLogAppender.newBuilder()
-                                      .setBufferByteLimit(
-                                          CONF.getConfigNodeRatisConsensusLogAppenderBufferSize())
-                                      .build())
-                              .setSnapshot(
-                                  RatisConfig.Snapshot.newBuilder()
-                                      .setAutoTriggerThreshold(
-                                          CONF.getConfigNodeRatisSnapshotTriggerThreshold())
-                                      .build())
-                              .setLog(
-                                  RatisConfig.Log.newBuilder()
-                                      .setUnsafeFlushEnabled(
-                                          CONF.isConfigNodeRatisLogUnsafeFlushEnable())
-                                      .setForceSyncNum(CONF.getConfigNodeRatisLogForceSyncNum())
-                                      .setSegmentCacheSizeMax(
-                                          SizeInBytes.valueOf(
-                                              CONF.getConfigNodeRatisLogSegmentSizeMax()))
-                                      .setPreserveNumsWhenPurge(
-                                          CONF.getConfigNodeRatisPreserveLogsWhenPurge())
-                                      .build())
-                              .setGrpc(
-                                  RatisConfig.Grpc.newBuilder()
-                                      .setFlowControlWindow(
-                                          SizeInBytes.valueOf(
-                                              CONF.getConfigNodeRatisGrpcFlowControlWindow()))
-                                      .setLeaderOutstandingAppendsMax(
-                                          CONF.getConfigNodeRatisGrpcLeaderOutstandingAppendsMax())
-                                      .setEnableSSL(COMMON_CONF.isEnableInternalSSL())
-                                      .setSslKeyStorePath(COMMON_CONF.getKeyStorePath())
-                                      .setSslKeyStorePassword(COMMON_CONF.getKeyStorePwd())
-                                      .setSslTrustStorePath(COMMON_CONF.getTrustStorePath())
-                                      .setSslTrustStorePassword(COMMON_CONF.getTrustStorePwd())
-                                      .build())
-                              .setRpc(
-                                  RatisConfig.Rpc.newBuilder()
-                                      .setTimeoutMin(
-                                          TimeDuration.valueOf(
-                                              CONF
-                                                  .getConfigNodeRatisRpcLeaderElectionTimeoutMinMs(),
-                                              TimeUnit.MILLISECONDS))
-                                      .setTimeoutMax(
-                                          TimeDuration.valueOf(
-                                              CONF
-                                                  .getConfigNodeRatisRpcLeaderElectionTimeoutMaxMs(),
-                                              TimeUnit.MILLISECONDS))
-                                      .setRequestTimeout(
-                                          TimeDuration.valueOf(
-                                              CONF.getConfigNodeRatisRequestTimeoutMs(),
-                                              TimeUnit.MILLISECONDS))
-                                      .setSlownessTimeout(
-                                          TimeDuration.valueOf(
-                                              CONF.getConfigNodeRatisRequestTimeoutMs() * 6,
-                                              TimeUnit.MILLISECONDS))
-                                      .setFirstElectionTimeoutMin(
-                                          TimeDuration.valueOf(
-                                              CONF.getRatisFirstElectionTimeoutMinMs(),
-                                              TimeUnit.MILLISECONDS))
-                                      .setFirstElectionTimeoutMax(
-                                          TimeDuration.valueOf(
-                                              CONF.getRatisFirstElectionTimeoutMaxMs(),
-                                              TimeUnit.MILLISECONDS))
-                                      .build())
-                              .setClient(
-                                  RatisConfig.Client.newBuilder()
-                                      .setClientRequestTimeoutMillis(
-                                          CONF.getConfigNodeRatisRequestTimeoutMs())
-                                      .setClientMaxRetryAttempt(
-                                          CONF.getConfigNodeRatisMaxRetryAttempts())
-                                      .setClientRetryInitialSleepTimeMs(
-                                          CONF.getConfigNodeRatisInitialSleepTimeMs())
-                                      .setClientRetryMaxSleepTimeMs(
-                                          CONF.getConfigNodeRatisMaxSleepTimeMs())
-                                      .setMaxClientNumForEachNode(CONF.getMaxClientNumForEachNode())
-                                      .setReconfigurationMaxRetryAttempts(
-                                          CONF.getConfigNodeRatisReconfigurationMaxRetryAttempts())
-                                      .build())
-                              .setImpl(
-                                  RatisConfig.Impl.newBuilder()
-                                      .setRaftLogSizeMaxThreshold(CONF.getConfigNodeRatisLogMax())
-                                      .setForceSnapshotInterval(
-                                          CONF.getConfigNodeRatisPeriodicSnapshotInterval())
-                                      .setRetryTimesMax(10)
-                                      .setRetryWaitMillis(
-                                          COMMON_CONF.getCnConnectionTimeoutInMS() / 10)
-                                      .build())
-                              .setRead(
-                                  RatisConfig.Read.newBuilder()
-                                      // use thrift connection timeout to unify read timeout
-                                      .setReadTimeout(
-                                          TimeDuration.valueOf(
-                                              COMMON_CONF.getCnConnectionTimeoutInMS(),
-                                              TimeUnit.MILLISECONDS))
-                                      .build())
-                              .build())
+                      .setRatisConfig(buildRatisConfig(CONF, COMMON_CONF))
                       .setStorageDir(CONF.getConsensusDir())
                       .build(),
                   gid -> stateMachine)
@@ -267,6 +166,89 @@ public class ConsensusManager {
                               ConsensusFactory.CONSTRUCT_FAILED_MSG,
                               CONF.getConfigNodeConsensusProtocolClass())));
     }
+  }
+
+  static RatisConfig buildRatisConfig(ConfigNodeConfig conf, CommonConfig commonConf) {
+    return RatisConfig.newBuilder()
+        .setUtils(
+            RatisConfig.Utils.newBuilder()
+                .setTransferLeaderTimeoutMs(conf.getRatisTransferLeaderTimeoutMs())
+                .build())
+        .setLeaderLogAppender(
+            RatisConfig.LeaderLogAppender.newBuilder()
+                .setBufferByteLimit(conf.getConfigNodeRatisConsensusLogAppenderBufferSize())
+                .build())
+        .setSnapshot(
+            RatisConfig.Snapshot.newBuilder()
+                .setAutoTriggerThreshold(conf.getConfigNodeRatisSnapshotTriggerThreshold())
+                .build())
+        .setLog(
+            RatisConfig.Log.newBuilder()
+                .setUnsafeFlushEnabled(conf.isConfigNodeRatisLogUnsafeFlushEnable())
+                .setForceSyncNum(conf.getConfigNodeRatisLogForceSyncNum())
+                .setSegmentSizeMax(SizeInBytes.valueOf(conf.getConfigNodeRatisLogSegmentSizeMax()))
+                .setPreserveNumsWhenPurge(conf.getConfigNodeRatisPreserveLogsWhenPurge())
+                .build())
+        .setGrpc(
+            RatisConfig.Grpc.newBuilder()
+                .setFlowControlWindow(
+                    SizeInBytes.valueOf(conf.getConfigNodeRatisGrpcFlowControlWindow()))
+                .setLeaderOutstandingAppendsMax(
+                    conf.getConfigNodeRatisGrpcLeaderOutstandingAppendsMax())
+                .setEnableSSL(commonConf.isEnableInternalSSL())
+                .setSslKeyStorePath(commonConf.getKeyStorePath())
+                .setSslKeyStorePassword(commonConf.getKeyStorePwd())
+                .setSslTrustStorePath(commonConf.getTrustStorePath())
+                .setSslTrustStorePassword(commonConf.getTrustStorePwd())
+                .build())
+        .setRpc(
+            RatisConfig.Rpc.newBuilder()
+                .setTimeoutMin(
+                    TimeDuration.valueOf(
+                        conf.getConfigNodeRatisRpcLeaderElectionTimeoutMinMs(),
+                        TimeUnit.MILLISECONDS))
+                .setTimeoutMax(
+                    TimeDuration.valueOf(
+                        conf.getConfigNodeRatisRpcLeaderElectionTimeoutMaxMs(),
+                        TimeUnit.MILLISECONDS))
+                .setRequestTimeout(
+                    TimeDuration.valueOf(
+                        conf.getConfigNodeRatisRequestTimeoutMs(), TimeUnit.MILLISECONDS))
+                .setSlownessTimeout(
+                    TimeDuration.valueOf(
+                        conf.getConfigNodeRatisRequestTimeoutMs() * 6, TimeUnit.MILLISECONDS))
+                .setFirstElectionTimeoutMin(
+                    TimeDuration.valueOf(
+                        conf.getRatisFirstElectionTimeoutMinMs(), TimeUnit.MILLISECONDS))
+                .setFirstElectionTimeoutMax(
+                    TimeDuration.valueOf(
+                        conf.getRatisFirstElectionTimeoutMaxMs(), TimeUnit.MILLISECONDS))
+                .build())
+        .setClient(
+            RatisConfig.Client.newBuilder()
+                .setClientRequestTimeoutMillis(conf.getConfigNodeRatisRequestTimeoutMs())
+                .setClientMaxRetryAttempt(conf.getConfigNodeRatisMaxRetryAttempts())
+                .setClientRetryInitialSleepTimeMs(conf.getConfigNodeRatisInitialSleepTimeMs())
+                .setClientRetryMaxSleepTimeMs(conf.getConfigNodeRatisMaxSleepTimeMs())
+                .setMaxClientNumForEachNode(conf.getMaxClientNumForEachNode())
+                .setReconfigurationMaxRetryAttempts(
+                    conf.getConfigNodeRatisReconfigurationMaxRetryAttempts())
+                .build())
+        .setImpl(
+            RatisConfig.Impl.newBuilder()
+                .setRaftLogSizeMaxThreshold(conf.getConfigNodeRatisLogMax())
+                .setForceSnapshotInterval(conf.getConfigNodeRatisPeriodicSnapshotInterval())
+                .setRetryTimesMax(10)
+                .setRetryWaitMillis(commonConf.getCnConnectionTimeoutInMS() / 10)
+                .build())
+        .setRead(
+            RatisConfig.Read.newBuilder()
+                // use thrift connection timeout to unify read timeout
+                .setReadTimeout(
+                    TimeDuration.valueOf(
+                        commonConf.getCnConnectionTimeoutInMS(), TimeUnit.MILLISECONDS))
+                .build())
+        .build();
   }
 
   /**

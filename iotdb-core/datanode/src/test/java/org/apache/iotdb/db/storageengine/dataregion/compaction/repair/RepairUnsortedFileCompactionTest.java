@@ -28,6 +28,7 @@ import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadChunkCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.RepairUnsortedFileCompactionTask;
@@ -120,7 +121,8 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
     resource1.setTsFileRepairStatus(TsFileRepairStatus.NEED_TO_REPAIR_BY_MOVE);
 
     RepairUnsortedFileCompactionTask task =
-        new RepairUnsortedFileCompactionTask(0, tsFileManager, resource1, true, 0);
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, resource1, true, CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     TsFileResource resource2 =
@@ -146,7 +148,8 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
     Assert.assertFalse(TsFileResourceUtils.validateTsFileDataCorrectness(resource));
     resource.setTsFileRepairStatus(TsFileRepairStatus.NEED_TO_REPAIR_BY_REWRITE);
     RepairUnsortedFileCompactionTask task =
-        new RepairUnsortedFileCompactionTask(0, tsFileManager, resource, resource.isSeq(), 0);
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, resource, resource.isSeq(), CompactionTaskSerialID.ZERO);
     task.start();
     Assert.assertEquals(0, tsFileManager.getTsFileList(true).size());
     Assert.assertEquals(1, tsFileManager.getTsFileList(false).size());
@@ -171,7 +174,8 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
     Assert.assertFalse(TsFileResourceUtils.validateTsFileDataCorrectness(resource));
     resource.setTsFileRepairStatus(TsFileRepairStatus.NEED_TO_REPAIR_BY_REWRITE);
     RepairUnsortedFileCompactionTask task =
-        new RepairUnsortedFileCompactionTask(0, tsFileManager, resource, resource.isSeq(), 0);
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, resource, resource.isSeq(), CompactionTaskSerialID.ZERO);
     task.start();
     Assert.assertEquals(0, tsFileManager.getTsFileList(true).size());
     Assert.assertEquals(1, tsFileManager.getTsFileList(false).size());
@@ -200,7 +204,8 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
     Assert.assertFalse(TsFileResourceUtils.validateTsFileDataCorrectness(resource));
     resource.setTsFileRepairStatus(TsFileRepairStatus.NEED_TO_REPAIR_BY_REWRITE);
     RepairUnsortedFileCompactionTask task =
-        new RepairUnsortedFileCompactionTask(0, tsFileManager, resource, resource.isSeq(), 0);
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, resource, resource.isSeq(), CompactionTaskSerialID.ZERO);
     task.start();
     Assert.assertEquals(0, tsFileManager.getTsFileList(true).size());
     Assert.assertEquals(1, tsFileManager.getTsFileList(false).size());
@@ -233,7 +238,8 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
     Assert.assertFalse(TsFileResourceUtils.validateTsFileDataCorrectness(resource));
     resource.setTsFileRepairStatus(TsFileRepairStatus.NEED_TO_REPAIR_BY_REWRITE);
     RepairUnsortedFileCompactionTask task =
-        new RepairUnsortedFileCompactionTask(0, tsFileManager, resource, resource.isSeq(), 0);
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, resource, resource.isSeq(), CompactionTaskSerialID.ZERO);
     task.start();
     Assert.assertEquals(0, tsFileManager.getTsFileList(true).size());
     Assert.assertEquals(1, tsFileManager.getTsFileList(false).size());
@@ -262,7 +268,8 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
     Assert.assertFalse(TsFileResourceUtils.validateTsFileDataCorrectness(resource));
     resource.setTsFileRepairStatus(TsFileRepairStatus.NEED_TO_REPAIR_BY_REWRITE);
     RepairUnsortedFileCompactionTask task =
-        new RepairUnsortedFileCompactionTask(0, tsFileManager, resource, resource.isSeq(), 0);
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, resource, resource.isSeq(), CompactionTaskSerialID.ZERO);
     task.start();
     Assert.assertEquals(0, tsFileManager.getTsFileList(true).size());
     Assert.assertEquals(1, tsFileManager.getTsFileList(false).size());
@@ -291,7 +298,8 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
     Assert.assertFalse(TsFileResourceUtils.validateTsFileDataCorrectness(resource));
     resource.setTsFileRepairStatus(TsFileRepairStatus.NEED_TO_REPAIR_BY_REWRITE);
     RepairUnsortedFileCompactionTask task =
-        new RepairUnsortedFileCompactionTask(0, tsFileManager, resource, resource.isSeq(), 0);
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, resource, resource.isSeq(), CompactionTaskSerialID.ZERO);
     task.start();
     Assert.assertEquals(0, tsFileManager.getTsFileList(true).size());
     Assert.assertEquals(1, tsFileManager.getTsFileList(false).size());
@@ -341,7 +349,7 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
             Arrays.asList(seqResource1, seqResource2),
             true,
             new ReadChunkCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertFalse(task.start());
 
     for (TsFileResource resource : tsFileManager.getTsFileList(true)) {
@@ -416,7 +424,7 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
             Arrays.asList(unSeqResource1, unSeqResource2),
             false,
             new FastCompactionPerformer(false),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertFalse(task.start());
 
     for (TsFileResource resource : tsFileManager.getTsFileList(true)) {
@@ -492,7 +500,7 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
             Collections.singletonList(unSeqResource1),
             new FastCompactionPerformer(true),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertFalse(task.start());
 
     for (TsFileResource resource : tsFileManager.getTsFileList(true)) {
@@ -561,7 +569,8 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
 
     seqResource2.setTsFileRepairStatus(TsFileRepairStatus.NEED_TO_REPAIR_BY_MOVE);
     RepairUnsortedFileCompactionTask task =
-        new RepairUnsortedFileCompactionTask(0, tsFileManager, seqResource2, true, 0);
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, seqResource2, true, CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(1, tsFileManager.getTsFileList(true).size());
     Assert.assertEquals(1, tsFileManager.getTsFileList(false).size());
@@ -612,7 +621,8 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
 
     seqResource2.setTsFileRepairStatus(TsFileRepairStatus.NEED_TO_REPAIR_BY_MOVE);
     RepairUnsortedFileCompactionTask task =
-        new RepairUnsortedFileCompactionTask(0, tsFileManager, seqResource2, true, 0);
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, seqResource2, true, CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(1, tsFileManager.getTsFileList(true).size());
     Assert.assertEquals(1, tsFileManager.getTsFileList(false).size());
@@ -670,15 +680,20 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
     }
     resource.setTsFileRepairStatus(TsFileRepairStatus.NEED_TO_REPAIR_BY_REWRITE);
     RepairUnsortedFileCompactionTask task =
-        new RepairUnsortedFileCompactionTask(0, tsFileManager, resource, true, 0);
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, resource, true, CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.getEstimatedMemoryCost() > 0);
 
     resource.setTsFileRepairStatus(TsFileRepairStatus.NEED_TO_CHECK);
-    task = new RepairUnsortedFileCompactionTask(0, tsFileManager, resource, false, 0);
+    task =
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, resource, false, CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.getEstimatedMemoryCost() > 0);
 
     resource.setTsFileRepairStatus(TsFileRepairStatus.NEED_TO_REPAIR_BY_MOVE);
-    task = new RepairUnsortedFileCompactionTask(0, tsFileManager, resource, false, 0);
+    task =
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, resource, false, CompactionTaskSerialID.ZERO);
     Assert.assertEquals(0, task.getEstimatedMemoryCost());
   }
 
@@ -704,7 +719,8 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
     }
     resource.setTsFileRepairStatus(TsFileRepairStatus.NEED_TO_REPAIR_BY_REWRITE);
     RepairUnsortedFileCompactionTask task =
-        new RepairUnsortedFileCompactionTask(0, tsFileManager, resource, true, 0);
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, resource, true, CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResource target = tsFileManager.getTsFileList(false).get(0);
     try (TsFileSequenceReader reader = new TsFileSequenceReader(target.getTsFilePath())) {
@@ -753,7 +769,8 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
     }
     resource.setTsFileRepairStatus(TsFileRepairStatus.NEED_TO_CHECK);
     RepairUnsortedFileCompactionTask task =
-        new RepairUnsortedFileCompactionTask(0, tsFileManager, resource, true, 0);
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, resource, true, CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(
         resource.getTsFileRepairStatus(), TsFileRepairStatus.NEED_TO_REPAIR_BY_MOVE);
@@ -775,7 +792,8 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
     }
     resource.setTsFileRepairStatus(TsFileRepairStatus.NEED_TO_CHECK);
     RepairUnsortedFileCompactionTask task =
-        new RepairUnsortedFileCompactionTask(0, tsFileManager, resource, true, 0);
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, resource, true, CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(
         resource.getTsFileRepairStatus(), TsFileRepairStatus.NEED_TO_REPAIR_BY_REWRITE);
@@ -797,7 +815,8 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
     }
     resource.setTsFileRepairStatus(TsFileRepairStatus.NEED_TO_CHECK);
     RepairUnsortedFileCompactionTask task =
-        new RepairUnsortedFileCompactionTask(0, tsFileManager, resource, true, 0);
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, resource, true, CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(resource.getTsFileRepairStatus(), TsFileRepairStatus.NORMAL);
   }
@@ -818,7 +837,8 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
     }
     resource.setTsFileRepairStatus(TsFileRepairStatus.NEED_TO_REPAIR_BY_REWRITE);
     RepairUnsortedFileCompactionTask task =
-        new RepairUnsortedFileCompactionTask(0, tsFileManager, resource, true, 0);
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, resource, true, CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResource target = tsFileManager.getTsFileList(false).get(0);
     try (TsFileSequenceReader reader = new TsFileSequenceReader(target.getTsFilePath())) {
@@ -862,7 +882,8 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
     resource.setTsFileRepairStatus(TsFileRepairStatus.NEED_TO_CHECK);
 
     RepairUnsortedFileCompactionTask task =
-        new RepairUnsortedFileCompactionTask(0, tsFileManager, resource, true, 0);
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, resource, true, CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResource target = tsFileManager.getTsFileList(false).get(0);
     try (TsFileSequenceReader reader = new TsFileSequenceReader(target.getTsFilePath())) {
@@ -903,10 +924,13 @@ public class RepairUnsortedFileCompactionTest extends AbstractRepairDataTest {
     tsFileManager.add(resource2, true);
 
     RepairUnsortedFileCompactionTask task =
-        new RepairUnsortedFileCompactionTask(0, tsFileManager, resource1, true, 0);
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, resource1, true, CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
-    task = new RepairUnsortedFileCompactionTask(0, tsFileManager, resource2, true, 0);
+    task =
+        new RepairUnsortedFileCompactionTask(
+            0, tsFileManager, resource2, true, CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     List<TsFileResource> sourceTsFileResources = tsFileManager.getTsFileList(false);
