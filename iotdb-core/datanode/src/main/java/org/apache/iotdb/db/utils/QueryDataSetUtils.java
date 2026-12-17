@@ -674,7 +674,7 @@ public class QueryDataSetUtils {
 
   private static int getBitmapSizeInBytes(int size) {
     validateRowCount(size, Integer.MAX_VALUE);
-    return (int) (((long) size + Byte.SIZE - 1) / Byte.SIZE);
+    return BitMap.getSizeOfBytes(size);
   }
 
   private static long getTabletColumnAllocationSize(TSDataType type, int size) {

@@ -31,6 +31,7 @@ import org.apache.tsfile.read.common.block.TsBlockBuilder;
 import org.apache.tsfile.read.common.block.column.TsBlockSerde;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.Pair;
 import org.junit.Test;
 import org.mockito.Mockito;
@@ -107,6 +108,29 @@ public class QueryDataSetUtilsTest {
     assertThrows(
         IllegalArgumentException.class,
         () -> QueryDataSetUtils.readBitMapsFromBuffer(bitmaps, 1, Integer.MAX_VALUE));
+  }
+
+  // The tablet bitmap wire size includes its trailing byte for 200 rows, keeping following binary
+  // values aligned during decoding.
+  @Test
+  public void testReadBitMapsPreservesTabletWireSizeBeforeBinaryValues() {
+    int rowCount = 200;
+    int bitmapSize = BitMap.getSizeOfBytes(rowCount);
+    ByteBuffer bitmapsAndValues =
+        ByteBuffer.allocate(1 + 2 * (1 + bitmapSize) + Integer.BYTES + 2).put((byte) 1);
+    for (int i = 0; i < 2; i++) {
+      bitmapsAndValues.put((byte) 1).put(new byte[bitmapSize]);
+    }
+    Binary expected = new Binary("ok", TSFileConfig.STRING_CHARSET);
+    bitmapsAndValues.putInt(expected.getLength()).put(expected.getValues()).flip();
+
+    assertEquals((byte) 1, bitmapsAndValues.get());
+    assertTrue(QueryDataSetUtils.readBitMapsFromBuffer(bitmapsAndValues, 2, rowCount).isPresent());
+    assertArrayEquals(
+        new Binary[] {expected},
+        (Binary[])
+            QueryDataSetUtils.readTabletValuesFromBuffer(
+                bitmapsAndValues, new TSDataType[] {TSDataType.TEXT}, 1, 1)[0]);
   }
 
   // Timestamps, values, and bitmaps consume one shared per-request allocation budget.
