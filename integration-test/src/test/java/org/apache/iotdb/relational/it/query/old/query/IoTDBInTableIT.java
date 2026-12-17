@@ -71,7 +71,48 @@ public abstract class IoTDBInTableIT extends IoTDBOldQueryITBase {
         "insert into table1(time, device, s1, s2, s3, s4, s5) values(1, 'd1', 10, 100, 10.5, 10.5, true)",
         "insert into table1(time, device, s1, s2, s3, s4, s5) values(2, 'd2', 20, 200, 20.5, 20.5, false)",
         "insert into table1(time, device, s1, s2, s3, s4, s5) values(3, 'd3', 30, 300, 30.5, 30.5, true)",
+        "CREATE TABLE dynamic_in (id STRING TAG, x DOUBLE FIELD, y DOUBLE FIELD)",
+        "INSERT INTO dynamic_in(time, id, x, y) VALUES "
+            + "(1, 'd', 1.0, 2.0), (2, 'd', -2.0, 0.0), (3, 'd', 1.0, 1.0), (4, 'd', 99.0, NULL)",
       };
+
+  @Test
+  public void testDynamicInWithMaskedRow() {
+    tableResultSetEqualTest(
+        "SELECT CASE WHEN x > 0 THEN x IN (x, 99.0) ELSE FALSE END AS hit "
+            + "FROM dynamic_in WHERE time <= 2 ORDER BY time",
+        new String[] {"hit"},
+        new String[] {"true,", "false,"},
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testDynamicInWithTwoCandidatesInCase() {
+    tableResultSetEqualTest(
+        "SELECT CASE WHEN x > 0 THEN x IN (x, y) ELSE FALSE END AS hit "
+            + "FROM dynamic_in WHERE time <= 2 ORDER BY time",
+        new String[] {"hit"},
+        new String[] {"true,", "false,"},
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testDynamicInWithNullInAnotherRow() {
+    tableResultSetEqualTest(
+        "SELECT x IN (y, 99.0) AS hit FROM dynamic_in WHERE time >= 3 ORDER BY time",
+        new String[] {"hit"},
+        new String[] {"true,", "true,"},
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testInWithConstantsOnly() {
+    tableResultSetEqualTest(
+        "SELECT x IN (1.0, 99.0) AS hit FROM dynamic_in ORDER BY time",
+        new String[] {"hit"},
+        new String[] {"true,", "false,", "true,", "true,"},
+        DATABASE_NAME);
+  }
 
   @Test
   public void testCastException() {
