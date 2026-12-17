@@ -820,7 +820,7 @@ public class TsFileResource implements PersistentResource, Cloneable {
   }
 
   public void close() throws IOException {
-    this.setStatus(TsFileResourceStatus.NORMAL);
+    toNormalStatus();
     closeWithoutSettingStatus();
   }
 
@@ -1034,6 +1034,16 @@ public class TsFileResource implements PersistentResource, Cloneable {
       return true;
     }
     return transformStatus(status);
+  }
+
+  /** Restores a task-owned status to NORMAL. */
+  public boolean toNormalStatus() {
+    return setStatus(TsFileResourceStatus.NORMAL);
+  }
+
+  /** Restores the normal status only when the current status matches the expected status. */
+  public boolean toNormalStatus(TsFileResourceStatus expectedStatus) {
+    return compareAndSetStatus(expectedStatus, TsFileResourceStatus.NORMAL);
   }
 
   /** Return false if the status is not changed */

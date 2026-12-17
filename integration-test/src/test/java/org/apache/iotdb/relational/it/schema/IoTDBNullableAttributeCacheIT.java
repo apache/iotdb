@@ -51,6 +51,51 @@ import static org.junit.Assert.assertTrue;
 @RunWith(IoTDBTestRunner.class)
 @Category(TableClusterIT.class)
 public class IoTDBNullableAttributeCacheIT extends TableMetadataPropagationTestBase {
+  // Devices cached on both DataNodes before the first ATTRIBUTE column must read its later update.
+  @Test
+  public void testUpdateAfterAddingFirstAttributeColumn() throws Exception {
+    database = "metadata_first_attribute";
+    final List<DataNodeWrapper> dataNodes = EnvFactory.getEnv().getDataNodeWrapperList();
+    final DataNodeWrapper cacheNode = dataNodes.get(0);
+    try (Connection connection = connection(cacheNode);
+        Statement statement = connection.createStatement()) {
+      statement.execute("CREATE DATABASE " + database);
+      statement.execute("USE " + database);
+      statement.execute("CREATE TABLE sensor (device STRING TAG, reading INT32 FIELD)");
+      statement.execute("INSERT INTO sensor(time,device,reading) VALUES(1,'d0',10)");
+    }
+
+    try (Connection connection = connection(dataNodes.get(1));
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE " + database);
+      statement.execute("INSERT INTO sensor(time,device,reading) VALUES(2,'d0',20)");
+    }
+
+    for (DataNodeWrapper dataNode : dataNodes) {
+      try (Connection connection = connection(dataNode);
+          Statement statement = connection.createStatement()) {
+        statement.execute("FLUSH");
+      }
+    }
+
+    try (Connection connection = connection(cacheNode);
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE " + database);
+      statement.execute("ALTER TABLE sensor ADD COLUMN changing STRING ATTRIBUTE");
+      statement.execute("UPDATE sensor SET changing='after-ddl' WHERE device='d0'");
+    }
+
+    Awaitility.await()
+        .atMost(20, TimeUnit.SECONDS)
+        .untilAsserted(
+            () ->
+                TestUtils.tableResultSetEqualTestUnordered(
+                    "SELECT changing, reading FROM sensor WHERE device='d0'",
+                    new String[] {"changing", "reading"},
+                    new String[] {"after-ddl,10,", "after-ddl,20,"},
+                    database));
+  }
+
   /** an unacked node keeps renewing and cannot be treated as fenced. */
   @Test
   public void testMissingInvalidationWithLiveLease() throws Exception {

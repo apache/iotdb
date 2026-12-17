@@ -32,6 +32,7 @@ import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.DeleteDataNo
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.AbstractCompactionTest;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.reader.IDataBlockReader;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.reader.SeriesDataBlockReader;
@@ -237,7 +238,7 @@ public class RewriteCrossSpaceCompactionWithFastPerformerTest extends AbstractCo
             unseqResources,
             new FastCompactionPerformer(true),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     task.start();
 
     for (TsFileResource resource : seqResources) {
@@ -472,7 +473,7 @@ public class RewriteCrossSpaceCompactionWithFastPerformerTest extends AbstractCo
             unseqResources,
             new FastCompactionPerformer(true),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     task.start();
 
     for (TsFileResource resource : targetResources) {
@@ -617,7 +618,7 @@ public class RewriteCrossSpaceCompactionWithFastPerformerTest extends AbstractCo
             unseqResources,
             new FastCompactionPerformer(true),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     task.setSourceFilesToCompactionCandidate();
     seqResources.forEach(f -> f.setStatus(TsFileResourceStatus.COMPACTING));
     unseqResources.forEach(f -> f.setStatus(TsFileResourceStatus.COMPACTING));
@@ -742,7 +743,7 @@ public class RewriteCrossSpaceCompactionWithFastPerformerTest extends AbstractCo
             unseqResources,
             new FastCompactionPerformer(true),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     task.setSourceFilesToCompactionCandidate();
     seqResources.forEach(f -> f.setStatus(TsFileResourceStatus.COMPACTING));
     unseqResources.forEach(f -> f.setStatus(TsFileResourceStatus.COMPACTING));

@@ -2847,7 +2847,7 @@ public class Session implements ISession {
     if (!checkSorted(times)) {
       // sort
       int[] index = sortedIndex(times);
-      times.sort(Long::compareTo);
+      times = sortList(times, index);
       // sort measurementList
       measurementsList = sortList(measurementsList, index);
       // sort typesList
@@ -2900,7 +2900,7 @@ public class Session implements ISession {
 
     if (!checkSorted(times)) {
       int[] index = sortedIndex(times);
-      times.sort(Long::compareTo);
+      times = sortList(times, index);
       // sort measurementsList
       measurementsList = sortList(measurementsList, index);
       // sort valuesList

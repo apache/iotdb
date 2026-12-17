@@ -21,6 +21,7 @@ package org.apache.iotdb.confignode.manager.subscription;
 
 import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.cluster.NodeStatus;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
 import org.apache.iotdb.confignode.client.async.CnToDnAsyncRequestType;
 import org.apache.iotdb.confignode.client.async.CnToDnInternalServiceAsyncRequestManager;
@@ -31,6 +32,7 @@ import org.apache.iotdb.confignode.consensus.response.subscription.SubscriptionT
 import org.apache.iotdb.confignode.consensus.response.subscription.TopicTableResp;
 import org.apache.iotdb.confignode.i18n.ManagerMessages;
 import org.apache.iotdb.confignode.manager.ConfigManager;
+import org.apache.iotdb.confignode.manager.load.LoadManager;
 import org.apache.iotdb.confignode.manager.pipe.agent.PipeConfigNodeAgent;
 import org.apache.iotdb.confignode.manager.pipe.coordinator.task.PipeTaskCoordinatorLock;
 import org.apache.iotdb.confignode.persistence.subscription.SubscriptionInfo;
@@ -48,6 +50,8 @@ import org.apache.iotdb.confignode.rpc.thrift.TShowTopicReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowTopicResp;
 import org.apache.iotdb.confignode.rpc.thrift.TSubscribeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TUnsubscribeReq;
+import org.apache.iotdb.mpp.rpc.thrift.TPushConsumerGroupMetaResp;
+import org.apache.iotdb.mpp.rpc.thrift.TPushTopicMetaResp;
 import org.apache.iotdb.mpp.rpc.thrift.TPushTopicOwnerLeaseReq;
 import org.apache.iotdb.mpp.rpc.thrift.TTopicOwnerLeaseEntry;
 import org.apache.iotdb.rpc.RpcUtils;
@@ -66,6 +70,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -93,6 +98,14 @@ public class SubscriptionCoordinator {
   // stopped for an in-flight owner transfer). Used to skip renewal and to bound the admission wait.
   private final Map<TopicModelKey, Long> blockedOwnerLeaseRenewalTopics =
       Collections.synchronizedMap(new HashMap<>());
+
+  // Track DataNodes whose subscription metadata deliveries were skipped due to offline transport
+  // failures. While such a DataNode stays offline, idle syncs remain skipped to avoid periodic
+  // Raft writes; once it reconnects, idle skipping is suppressed until full pushes succeed.
+  private final Set<Integer> pendingTopicMetaSyncDataNodeIds = ConcurrentHashMap.newKeySet();
+  private final Set<Integer> pendingConsumerGroupMetaSyncDataNodeIds =
+      ConcurrentHashMap.newKeySet();
+  private final Set<Integer> reconnectedPendingMetaSyncDataNodeIds = ConcurrentHashMap.newKeySet();
 
   private record TopicModelKey(String topicName, boolean isTableModel) {}
 
@@ -199,15 +212,100 @@ public class SubscriptionCoordinator {
     subscriptionOwnerLeaseSyncer.stop();
   }
 
-  /**
-   * Caller should ensure that the method is called in the write lock of {@link #subscriptionInfo}.
-   */
   public void updateLastSyncedVersion() {
     subscriptionInfo.updateLastSyncedVersion();
   }
 
+  public boolean tryMarkSyncedVersion(final long expectedVersion) {
+    return subscriptionInfo.tryUpdateLastSyncedVersion(expectedVersion);
+  }
+
+  public void recordMissedMetadataPush(final int dataNodeId) {
+    pendingTopicMetaSyncDataNodeIds.add(dataNodeId);
+    pendingConsumerGroupMetaSyncDataNodeIds.add(dataNodeId);
+    reconnectedPendingMetaSyncDataNodeIds.remove(dataNodeId);
+  }
+
+  public void recordFullTopicMetaPushResult(
+      final Map<Integer, TPushTopicMetaResp> rawResponseMap,
+      final Set<Integer> offlineFilteredDataNodeIds) {
+    for (final Map.Entry<Integer, TPushTopicMetaResp> entry : rawResponseMap.entrySet()) {
+      final TPushTopicMetaResp resp = entry.getValue();
+      if (resp != null
+          && resp.isSetStatus()
+          && resp.getStatus().getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+        final int dataNodeId = entry.getKey();
+        pendingTopicMetaSyncDataNodeIds.remove(dataNodeId);
+        if (!pendingConsumerGroupMetaSyncDataNodeIds.contains(dataNodeId)) {
+          reconnectedPendingMetaSyncDataNodeIds.remove(dataNodeId);
+        }
+      }
+    }
+    for (final Integer offlineDataNodeId : offlineFilteredDataNodeIds) {
+      pendingTopicMetaSyncDataNodeIds.add(offlineDataNodeId);
+      reconnectedPendingMetaSyncDataNodeIds.remove(offlineDataNodeId);
+    }
+  }
+
+  public void recordFullConsumerGroupMetaPushResult(
+      final Map<Integer, TPushConsumerGroupMetaResp> rawResponseMap,
+      final Set<Integer> offlineFilteredDataNodeIds) {
+    for (final Map.Entry<Integer, TPushConsumerGroupMetaResp> entry : rawResponseMap.entrySet()) {
+      final TPushConsumerGroupMetaResp resp = entry.getValue();
+      if (resp != null
+          && resp.isSetStatus()
+          && resp.getStatus().getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+        final int dataNodeId = entry.getKey();
+        pendingConsumerGroupMetaSyncDataNodeIds.remove(dataNodeId);
+        if (!pendingTopicMetaSyncDataNodeIds.contains(dataNodeId)) {
+          reconnectedPendingMetaSyncDataNodeIds.remove(dataNodeId);
+        }
+      }
+    }
+    for (final Integer offlineDataNodeId : offlineFilteredDataNodeIds) {
+      pendingConsumerGroupMetaSyncDataNodeIds.add(offlineDataNodeId);
+      reconnectedPendingMetaSyncDataNodeIds.remove(offlineDataNodeId);
+    }
+  }
+
+  public void onDataNodeReconnected(final int dataNodeId) {
+    if (pendingTopicMetaSyncDataNodeIds.contains(dataNodeId)
+        || pendingConsumerGroupMetaSyncDataNodeIds.contains(dataNodeId)) {
+      reconnectedPendingMetaSyncDataNodeIds.add(dataNodeId);
+    }
+  }
+
+  public void clearPendingMetaSyncForNode(final int dataNodeId) {
+    pendingTopicMetaSyncDataNodeIds.remove(dataNodeId);
+    pendingConsumerGroupMetaSyncDataNodeIds.remove(dataNodeId);
+    reconnectedPendingMetaSyncDataNodeIds.remove(dataNodeId);
+  }
+
+  public boolean hasReconnectedDataNodePendingMetaSync() {
+    if (pendingTopicMetaSyncDataNodeIds.isEmpty()
+        && pendingConsumerGroupMetaSyncDataNodeIds.isEmpty()) {
+      return false;
+    }
+    if (!reconnectedPendingMetaSyncDataNodeIds.isEmpty()) {
+      return true;
+    }
+    final LoadManager loadManager = configManager.getLoadManager();
+    if (loadManager == null) {
+      return false;
+    }
+    return pendingTopicMetaSyncDataNodeIds.stream()
+            .anyMatch(dataNodeId -> isDataNodeOnline(loadManager, dataNodeId))
+        || pendingConsumerGroupMetaSyncDataNodeIds.stream()
+            .anyMatch(dataNodeId -> isDataNodeOnline(loadManager, dataNodeId));
+  }
+
+  private static boolean isDataNodeOnline(final LoadManager loadManager, final int dataNodeId) {
+    final NodeStatus status = loadManager.getNodeStatus(dataNodeId);
+    return status != null && !status.isOffline();
+  }
+
   public boolean canSkipNextSync() {
-    return subscriptionInfo.canSkipNextSync();
+    return subscriptionInfo.canSkipNextSync() && !hasReconnectedDataNodePendingMetaSync();
   }
 
   /////////////////////////////// Operate ///////////////////////////////

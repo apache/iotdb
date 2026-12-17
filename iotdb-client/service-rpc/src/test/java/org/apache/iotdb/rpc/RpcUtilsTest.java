@@ -113,6 +113,28 @@ public class RpcUtilsTest {
   }
 
   @Test
+  public void customTimeFormatUsesTimestampPrecision() {
+    ZoneId utc = ZoneId.of("UTC");
+    String pattern = "yyyy-MM-dd HH:mm:ss.SSSSSSSSS";
+    Assert.assertEquals(
+        "1970-01-01 00:00:01.123000000", RpcUtils.formatDatetime(pattern, "ms", 1_123L, utc));
+    Assert.assertEquals(
+        "1970-01-01 00:00:01.123456000", RpcUtils.formatDatetime(pattern, "us", 1_123_456L, utc));
+    Assert.assertEquals(
+        "1970-01-01 00:00:01.123456789",
+        RpcUtils.formatDatetime(pattern, "ns", 1_123_456_789L, utc));
+    Assert.assertEquals(
+        "1969-12-31 23:59:59.999999999", RpcUtils.formatDatetime(pattern, "ns", -1L, utc));
+  }
+
+  @Test
+  public void customTimeFormatRespectsTimeZoneAndOmittedFraction() {
+    Assert.assertEquals(
+        "1970-01-01 08:00:01",
+        RpcUtils.formatDatetime("yyyy-MM-dd HH:mm:ss", "us", 1_123_456L, ZoneId.of("+08:00")));
+  }
+
+  @Test
   public void customFormatEndingInHourAndMinuteKeepsFractionAtEnd() {
     Assert.assertEquals(
         "2026-12-04-11:33.083",
