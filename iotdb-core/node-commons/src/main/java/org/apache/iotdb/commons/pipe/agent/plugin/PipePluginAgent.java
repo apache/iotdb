@@ -268,6 +268,10 @@ public abstract class PipePluginAgent {
         normalizedAttributes.put(key, value);
         continue;
       }
+      if (isPluginNameKey(key.trim(), pluginNameKeys)
+          && (value == null || value.trim().isEmpty())) {
+        continue;
+      }
 
       final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
       final String reducedKey = reduceParameterKey(normalizedKey);

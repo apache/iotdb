@@ -34,11 +34,15 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
 public class TopicMeta {
+
+  private static final Set<String> PIPE_ATTRIBUTE_PREFIXES =
+      Set.of("extractor.", "source.", "processor.", "connector.", "sink.");
 
   private String topicName;
   private long creationTime; // unit in ms
@@ -213,7 +217,7 @@ public class TopicMeta {
     // loose range
     extractorAttributes.putAll(config.getAttributesWithSourceLooseRange());
     // backdoor configs
-    extractorAttributes.putAll(config.getAttributesWithSourcePrefix());
+    putAllWithEquivalentKeys(extractorAttributes, config.getAttributesWithSourcePrefix());
     return extractorAttributes;
   }
 
@@ -228,8 +232,32 @@ public class TopicMeta {
     connectorAttributes.put(PipeSinkConstant.SINK_CONSUMER_GROUP_KEY, consumerGroupId);
     connectorAttributes.putAll(config.getAttributesWithSinkFormat());
     // backdoor configs
-    connectorAttributes.putAll(config.getAttributesWithSinkPrefix());
+    putAllWithEquivalentKeys(connectorAttributes, config.getAttributesWithSinkPrefix());
     return connectorAttributes;
+  }
+
+  private static void putAllWithEquivalentKeys(
+      final Map<String, String> attributes, final Map<String, String> overrides) {
+    for (final String overrideKey : overrides.keySet()) {
+      final String reducedOverrideKey = reducePipeAttributeKey(overrideKey);
+      attributes
+          .keySet()
+          .removeIf(key -> Objects.equals(reducedOverrideKey, reducePipeAttributeKey(key)));
+    }
+    attributes.putAll(overrides);
+  }
+
+  private static String reducePipeAttributeKey(final String key) {
+    if (key == null) {
+      return null;
+    }
+    final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
+    for (final String prefix : PIPE_ATTRIBUTE_PREFIXES) {
+      if (normalizedKey.startsWith(prefix)) {
+        return normalizedKey.substring(prefix.length());
+      }
+    }
+    return normalizedKey;
   }
 
   ////////////////////////////////////// Object ////////////////////////////////

@@ -52,6 +52,27 @@ public class PipePluginAgentNormalizationTest {
   }
 
   @Test
+  public void testBlankSourceAndProcessorSelectorsUseDefaults() {
+    final PipeParameters normalizedSourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            new PipeParameters(Map.of(PipeSourceConstant.SOURCE_KEY, " ")));
+    Assert.assertEquals(
+        BuiltinPipePlugin.IOTDB_EXTRACTOR.getPipePluginName(),
+        normalizedSourceParameters.getStringOrDefault(
+            List.of(PipeSourceConstant.EXTRACTOR_KEY, PipeSourceConstant.SOURCE_KEY),
+            BuiltinPipePlugin.IOTDB_EXTRACTOR.getPipePluginName()));
+
+    final PipeParameters normalizedProcessorParameters =
+        PipePluginAgent.normalizeProcessorParameters(
+            new PipeParameters(Map.of(PipeProcessorConstant.PROCESSOR_KEY, " ")));
+    Assert.assertEquals(
+        BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName(),
+        normalizedProcessorParameters.getStringOrDefault(
+            PipeProcessorConstant.PROCESSOR_KEY,
+            BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName()));
+  }
+
+  @Test
   public void testPreserveTargetDatabaseCase() {
     final PipeParameters normalizedSinkParameters =
         PipePluginAgent.normalizeSinkParameters(

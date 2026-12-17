@@ -19,7 +19,9 @@
 
 package org.apache.iotdb.commons.subscription.topic;
 
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 
 import org.apache.tsfile.utils.ReadWriteIOUtils;
@@ -60,6 +62,32 @@ public class TopicMetaTest {
         "Root.SG.**", fromInputStream.getConfig().getAttribute().get(TopicConstant.PATH_KEY));
     Assert.assertEquals(
         "Root.SG.**", fromByteBuffer.getConfig().getAttribute().get(TopicConstant.PATH_KEY));
+  }
+
+  @Test
+  public void testBackdoorAttributesOverrideGeneratedPipeAttributes() {
+    final Map<String, String> attributes = new HashMap<>();
+    attributes.put(TopicConstant.PATH_KEY, "root.generated.**");
+    attributes.put("source.path", "root.backdoor.**");
+    attributes.put(TopicConstant.FORMAT_KEY, TopicConstant.FORMAT_TS_FILE_VALUE);
+    attributes.put("sink.format", "custom-format");
+    final TopicMeta topicMeta = new TopicMeta("topic", 1L, attributes);
+
+    final Map<String, String> extractorAttributes = topicMeta.generateExtractorAttributes();
+    Assert.assertFalse(extractorAttributes.containsKey(TopicConstant.PATH_KEY));
+    Assert.assertEquals("root.backdoor.**", extractorAttributes.get("source.path"));
+    Assert.assertEquals(
+        "root.backdoor.**",
+        PipePluginAgent.normalizeSourceParameters(new PipeParameters(extractorAttributes))
+            .getString("source.path"));
+
+    final Map<String, String> connectorAttributes = topicMeta.generateConnectorAttributes("group");
+    Assert.assertFalse(connectorAttributes.containsKey("format"));
+    Assert.assertEquals("custom-format", connectorAttributes.get("sink.format"));
+    Assert.assertEquals(
+        "custom-format",
+        PipePluginAgent.normalizeSinkParameters(new PipeParameters(connectorAttributes))
+            .getString("sink.format"));
   }
 
   @Test
