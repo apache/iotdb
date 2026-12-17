@@ -2158,6 +2158,15 @@ public class IoTDBDescriptor {
       conf.setMqttTsFileTopicPrefix(
           properties.getProperty(IoTDBConstant.MQTT_TSFILE_TOPIC_PREFIX).trim());
     }
+
+    if (properties.getProperty(IoTDBConstant.MQTT_TSFILE_TABLET_CONVERSION_THRESHOLD_BYTES)
+        != null) {
+      conf.setMqttTsFileTabletConversionThresholdBytes(
+          Long.parseLong(
+              properties
+                  .getProperty(IoTDBConstant.MQTT_TSFILE_TABLET_CONVERSION_THRESHOLD_BYTES)
+                  .trim()));
+    }
   }
 
   /** Loads the pre-allocation switch; read on every list creation for hot reload. */

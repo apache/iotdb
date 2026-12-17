@@ -86,7 +86,7 @@ public class MPPPublishHandler extends AbstractInterceptHandler {
     this.tsFileTopicHandler =
         new TsFileTopicHandler(
             config.getMqttTsFileTopicPrefix(),
-            TsFileTopicHandler.defaultIncomingDir(config.getLoadActiveListeningDirs()));
+            config.getMqttTsFileTabletConversionThresholdBytes());
     partitionFetcher = ClusterPartitionFetcher.getInstance();
     schemaFetcher = ClusterSchemaFetcher.getInstance();
     useTableInsert = PayloadFormatter.TABLE_TYPE.equals(this.payloadFormat.getType());

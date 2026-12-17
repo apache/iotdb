@@ -124,14 +124,20 @@ public class IoTDBMQTTServiceTsFileIT {
     BlockingConnection connection = connect(USER, PASSWORD);
     try {
       long failedBefore = countTsFiles("ext/load/failed");
-      byte[] payload = singleSeriesTsFile("root.plc.it2", 3);
+      byte[] payload = singleSeriesTsFile("root.plc.it2", 0, 3);
+      // The first delivery is loaded on its own: its three samples become visible.
       connection.publish("tsfile/root.plc.it2/k", payload, QoS.AT_LEAST_ONCE, false);
+      awaitRows("root.plc.it2", 3);
+      assertSamples("root.plc.it2", 3);
+      // The duplicate, then a marker with only the fourth sample, handed over after the duplicate
+      // (one handler thread). Once the marker is loaded, the pending directory is empty and
+      // nothing failed, the duplicate left the three samples unchanged.
       connection.publish("tsfile/root.plc.it2/k", payload, QoS.AT_LEAST_ONCE, false);
-      // A marker with one more sample, handed over after the duplicate (one handler thread):
-      // once it is loaded, the pending directory is empty and nothing failed, the duplicate was
-      // loaded too.
       connection.publish(
-          "tsfile/root.plc.it2/k", singleSeriesTsFile("root.plc.it2", 4), QoS.AT_LEAST_ONCE, false);
+          "tsfile/root.plc.it2/k",
+          singleSeriesTsFile("root.plc.it2", 3, 1),
+          QoS.AT_LEAST_ONCE,
+          false);
       awaitRows("root.plc.it2", 4);
       awaitNoTsFiles("ext/load/pending");
       assertEquals(failedBefore, countTsFiles("ext/load/failed"));
@@ -273,18 +279,21 @@ public class IoTDBMQTTServiceTsFileIT {
 
   /** One device, one DOUBLE measurement k, three samples: the shape a PLC writer produces. */
   private static byte[] singleSeriesTsFile(String device) throws Exception {
-    return singleSeriesTsFile(device, 3);
+    return singleSeriesTsFile(device, 0, 3);
   }
 
-  /** {@code samples} samples at 1000, 1100, ... with values 1.0, 2.0, ... */
-  private static byte[] singleSeriesTsFile(String device, int samples) throws Exception {
+  /**
+   * {@code samples} samples starting with sample {@code first}; sample i is at 1000 + 100 * i with
+   * value i + 1.0.
+   */
+  private static byte[] singleSeriesTsFile(String device, int first, int samples) throws Exception {
     File file = Files.createTempFile("mqtt-tsfile-it", ".tsfile").toFile();
     Files.delete(file.toPath());
     try {
       try (TsFileWriter writer = new TsFileWriter(file)) {
         writer.registerTimeseries(
             device, new MeasurementSchema("k", TSDataType.DOUBLE, TSEncoding.GORILLA));
-        for (int i = 0; i < samples; i++) {
+        for (int i = first; i < first + samples; i++) {
           TSRecord record = new TSRecord(device, 1000L + 100L * i);
           record.addTuple(new DoubleDataPoint("k", i + 1.0));
           writer.writeRecord(record);

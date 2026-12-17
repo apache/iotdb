@@ -41,8 +41,25 @@ public final class MqttMessages {
   public static final String TSFILE_REASON_LOAD_DISABLED = "active loading is disabled";
   public static final String TSFILE_REASON_READ_ONLY = "the node is read-only";
   public static final String TSFILE_REASON_NO_USER = "the client has no user name";
-  public static final String TSFILE_REASON_LOAD_REFUSED =
-      "not a valid TsFile, or no active loading directory available";
+  public static final String TSFILE_TOPIC_PREFIX =
+      "MQTT messages on topic prefix {} are complete TsFiles handed to active loading";
+  public static final String TSFILE_TOPIC_PREFIX_INVALID =
+      "Invalid mqtt_tsfile_topic_prefix '%s': %s";
+  public static final String TSFILE_TOPIC_PREFIX_WILDCARD = "it must not contain '+' or '#'";
+  public static final String TSFILE_TOPIC_PREFIX_EMPTY_LEVEL =
+      "it must not contain empty topic levels";
+  public static final String TSFILE_REASON_RESERVED_TOPIC =
+      "topic levels below the prefix that start with '$' are reserved for future versions";
+  public static final String TSFILE_REASON_RESERVED_PAYLOAD =
+      "the payload of %d bytes does not start with the TsFile magic; such payloads are reserved"
+          + " for future versions";
+  public static final String TSFILE_REASON_INCOMPLETE =
+      "the payload of %d bytes starts with the TsFile magic but is not a complete TsFile";
+  public static final String TSFILE_REASON_NO_STAGING_DIR =
+      "no active loading directory available to stage the payload of %d bytes";
+  public static final String TSFILE_REASON_LOAD_REFUSED = "no active loading directory available";
+  public static final String TSFILE_REASON_HAND_OVER_FAILED =
+      "staging the payload of %d bytes or handing it to active loading failed";
 
   // --- MQTTService ---
   public static final String SERVER_START_EXCEPTION = "Exception while starting server";

@@ -63,6 +63,29 @@ public class PropertiesTest {
     }
   }
 
+  /** The tablet conversion threshold for MQTT TsFiles is off (-1) by default and loaded. */
+  @Test
+  public void testMqttTsFileTabletConversionThresholdConfiguration() throws Exception {
+    final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
+    final long originalValue = descriptor.getConfig().getMqttTsFileTabletConversionThresholdBytes();
+    final TrimProperties properties = new TrimProperties();
+
+    try {
+      Assert.assertEquals(-1L, new IoTDBConfig().getMqttTsFileTabletConversionThresholdBytes());
+      Assert.assertEquals(
+          "-1",
+          ConfigurationFileUtils.getConfigurationDefaultValue(
+              "mqtt_tsfile_tablet_conversion_threshold_bytes"));
+
+      properties.setProperty("mqtt_tsfile_tablet_conversion_threshold_bytes", " 65536 ");
+      descriptor.loadProperties(properties);
+      Assert.assertEquals(
+          65536L, descriptor.getConfig().getMqttTsFileTabletConversionThresholdBytes());
+    } finally {
+      descriptor.getConfig().setMqttTsFileTabletConversionThresholdBytes(originalValue);
+    }
+  }
+
   /**
    * Verifies that WAL file-list caching defaults on, supports startup override, and is
    * restart-only.
