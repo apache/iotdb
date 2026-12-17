@@ -654,6 +654,9 @@ public class IoTDBJDBCResultSetTest {
       Assert.assertEquals(new Timestamp(2), resultSet.getObject(1));
       Assert.assertEquals(new Timestamp(2), resultSet.getTimestamp(1));
       Assert.assertEquals(new Timestamp(2), resultSet.getTimestamp("Time"));
+      Assert.assertEquals(new Timestamp(2), resultSet.getTimestamp("TIME"));
+      Assert.assertEquals(2L, resultSet.getLong("time"));
+      Assert.assertEquals(resultSet.getFloat(2), resultSet.getFloat("ROOT.vehicle.d0.S2"), 0.0F);
 
       // The strictly-typed ones must report a SQLException, not an unchecked exception.
       assertTimeColumnRejected(() -> resultSet.getBoolean(1));
@@ -664,6 +667,55 @@ public class IoTDBJDBCResultSetTest {
 
       // Reading by name goes through the same path.
       assertTimeColumnRejected(() -> resultSet.getInt("Time"));
+    }
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testCaseInsensitiveColumnLabels() throws Exception {
+    try (ResultSet resultSet =
+        executeTableModelQuery(
+            Collections.singletonList("temperature"),
+            Collections.singletonList(TSDataType.INT32),
+            1_000,
+            new Object[] {42})) {
+      Assert.assertTrue(resultSet.next());
+      Assert.assertEquals(42, resultSet.getInt("Temperature"));
+      Assert.assertEquals(1, resultSet.findColumn("TEMPERATURE"));
+      Assert.assertEquals("42", resultSet.getString("TeMpErAtUrE"));
+      Assert.assertEquals(42, resultSet.getObject("Temperature"));
+      Assert.assertEquals(Integer.valueOf(42), resultSet.getObject("TEMPERATURE", Integer.class));
+      Assert.assertEquals("temperature", resultSet.getMetaData().getColumnLabel(1));
+      Assert.assertThrows(SQLException.class, () -> resultSet.getInt("missing"));
+      Assert.assertThrows(SQLException.class, () -> resultSet.findColumn(null));
+    }
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testCaseInsensitiveTypedGetters() throws Exception {
+    try (ResultSet resultSet = executeTableModelQueryWithAllTypes(1_000_000, allTypesRow())) {
+      Assert.assertTrue(resultSet.next());
+      Assert.assertTrue(resultSet.getBoolean("B"));
+      Assert.assertEquals(1.5D, resultSet.getDouble("F"), 0.0D);
+      Assert.assertArrayEquals(new byte[] {1, 2, 3}, resultSet.getBytes("Blob"));
+      Assert.assertArrayEquals(new byte[] {1, 2, 3}, resultSet.getBlob("BLOB").getBytes(1, 3));
+    }
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testCaseInsensitiveColumnLabelsUseFirstMatch() throws Exception {
+    try (ResultSet resultSet =
+        executeTableModelQuery(
+            Arrays.asList("Reading", "reading"),
+            Arrays.asList(TSDataType.INT32, TSDataType.INT32),
+            1_000,
+            new Object[] {11, 22})) {
+      Assert.assertTrue(resultSet.next());
+      Assert.assertEquals(1, resultSet.findColumn("reading"));
+      Assert.assertEquals(11, resultSet.getInt("reading"));
+      Assert.assertEquals(22, resultSet.getInt(2));
     }
   }
 
