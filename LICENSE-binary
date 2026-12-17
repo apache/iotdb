@@ -276,7 +276,7 @@ org.eclipse.jetty:jetty-session:12.0.41
 org.eclipse.jetty:jetty-util:12.0.41
 org.eclipse.jetty.ee10:jetty-ee10-servlet:12.0.41
 org.javassist:javassist:3.30.2-GA
-org.xerial.snappy:snappy-java:1.1.10.9
+org.xerial.snappy:snappy-java:1.1.10.12
 org.yaml:snakeyaml:2.6
 
 
@@ -289,7 +289,7 @@ org.ow2.asm:asm:9.11.1
 
 BSD 2-Clause
 ------------
-com.github.luben:zstd-jni:1.5.6-3
+com.github.luben:zstd-jni:1.6.0-2
 
 
 MIT License
