@@ -61,7 +61,8 @@ public class UDTFLOF implements UDTF {
   private boolean hasInitializedSeries;
   private long lastProcessedSeriesTimestamp;
 
-  private double[] calculateLOFs(double[][] points, int length) throws UDFException {
+  private double[] calculateLOFs(double[][] points, int length, HeapWorkBudget heapWorkBudget)
+      throws UDFException {
     int neighborCount = Math.min(multipleK, length - 1);
     ensureLOFWorkingMemory(length, points[0].length);
 
@@ -77,10 +78,24 @@ public class UDTFLOF implements UDTF {
         int jOffset = j * neighborCount;
         heapSizes[i] =
             addNearestNeighbor(
-                neighbors, neighborDistances, iOffset, neighborCount, heapSizes[i], j, distance);
+                neighbors,
+                neighborDistances,
+                iOffset,
+                neighborCount,
+                heapSizes[i],
+                j,
+                distance,
+                heapWorkBudget);
         heapSizes[j] =
             addNearestNeighbor(
-                neighbors, neighborDistances, jOffset, neighborCount, heapSizes[j], i, distance);
+                neighbors,
+                neighborDistances,
+                jOffset,
+                neighborCount,
+                heapSizes[j],
+                i,
+                distance,
+                heapWorkBudget);
       }
     }
 
@@ -165,7 +180,8 @@ public class UDTFLOF implements UDTF {
       }
       lofWorkingMemoryBytes = maximumHistorySize * bytesPerVector;
     }
-    long inputMemoryBytes = maximumValueCount * 128L;
+    long inputMemoryBytes =
+        maximumValueCount * 128L + maximumVectorCount * (Long.BYTES + Double.BYTES + 24L);
     if (inputMemoryBytes > MAX_LOF_WORKING_MEMORY_BYTES - lofWorkingMemoryBytes) {
       throw new UDFException(
           LibraryUdfMessages.EXCEPTION_LOF_WORKING_MEMORY_EXCEEDS_THE_64_MIB_LIMIT_A21CB57F);
@@ -198,25 +214,8 @@ public class UDTFLOF implements UDTF {
     return pairCount * dimensions;
   }
 
-  private long estimateNeighborHeapUpdateOperations(int length) {
-    int neighborCount = Math.min(multipleK, length - 1);
-    if (neighborCount <= 0) {
-      return 0;
-    }
-
-    long pairCount = (long) length * (length - 1L) / 2;
-    // A binary heap with k entries has floor(log2(k)) edges on its longest root-to-leaf path.
-    int maximumSiftLevels = Integer.SIZE - 1 - Integer.numberOfLeadingZeros(neighborCount);
-    long operationsPerPair = 2L * Math.max(1, maximumSiftLevels);
-    if (pairCount > Long.MAX_VALUE / operationsPerPair) {
-      return Long.MAX_VALUE;
-    }
-    return pairCount * operationsPerPair;
-  }
-
   private void validateSeriesBatchWork(List<Long> timestamps, int vectorCount) throws UDFException {
     long distanceCoordinateOperations = 0;
-    long neighborHeapUpdateOperations = 0;
     int historySize = seriesHistory.size();
     int maximumHistorySize = (int) Math.min(2L * multipleK, Integer.MAX_VALUE);
     boolean initialized = hasInitializedSeries;
@@ -255,14 +254,6 @@ public class UDTFLOF implements UDTF {
                   .EXCEPTION_LOF_SERIES_CALCULATION_EXCEEDS_THE_64_MI_DISTANCE_COORDINATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_9A1E82AD);
         }
         distanceCoordinateOperations += work;
-        long heapWork = estimateNeighborHeapUpdateOperations(candidateCount);
-        if (heapWork
-            > MAX_LOF_NEIGHBOR_HEAP_UPDATE_OPERATIONS_PER_ACCESS - neighborHeapUpdateOperations) {
-          throw new UDFException(
-              LibraryUdfMessages
-                  .EXCEPTION_LOF_CALCULATION_EXCEEDS_THE_128_MI_NEIGHBOR_HEAP_UPDATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_B6DF8A7C);
-        }
-        neighborHeapUpdateOperations += heapWork;
       }
 
       if (initialized && wasInitialized) {
@@ -278,12 +269,15 @@ public class UDTFLOF implements UDTF {
       int capacity,
       int size,
       int candidate,
-      double distance) {
+      double distance,
+      HeapWorkBudget heapWorkBudget)
+      throws UDFException {
     if (size < capacity) {
       int index = size++;
       neighbors[rowOffset + index] = candidate;
       distances[rowOffset + index] = distance;
       while (index > 0) {
+        heapWorkBudget.recordSiftLevel();
         int parent = (index - 1) / 2;
         if (distances[rowOffset + parent] >= distances[rowOffset + index]) {
           break;
@@ -310,6 +304,7 @@ public class UDTFLOF implements UDTF {
       if (right < size && distances[rowOffset + right] > distances[rowOffset + left]) {
         farther = right;
       }
+      heapWorkBudget.recordSiftLevel();
       if (distances[rowOffset + index] >= distances[rowOffset + farther]) {
         break;
       }
@@ -427,13 +422,6 @@ public class UDTFLOF implements UDTF {
               LibraryUdfMessages
                   .EXCEPTION_LOF_CALCULATION_EXCEEDS_THE_64_MI_DISTANCE_COORDINATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_551CEFC8);
         }
-        if (estimateNeighborHeapUpdateOperations(size)
-            > MAX_LOF_NEIGHBOR_HEAP_UPDATE_OPERATIONS_PER_ACCESS) {
-          throw new UDFException(
-              LibraryUdfMessages
-                  .EXCEPTION_LOF_CALCULATION_EXCEEDS_THE_128_MI_NEIGHBOR_HEAP_UPDATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_B6DF8A7C);
-        }
-
         double[][] knn = new double[size][];
         long[] timestamp = new long[size];
         int validPoint = 0;
@@ -450,7 +438,7 @@ public class UDTFLOF implements UDTF {
           }
         }
 
-        double[] lof = calculateLOFs(knn, size);
+        double[] lof = calculateLOFs(knn, size, new HeapWorkBudget());
         for (int m = 0; m < validPoint; m++) {
           try {
             collector.putDouble(timestamp[m], lof[m]);
@@ -475,17 +463,40 @@ public class UDTFLOF implements UDTF {
 
       int vectorCount = values.size() - window + 1;
       validateSeriesBatchWork(timestamps, vectorCount);
-      for (int i = 0; i < vectorCount; i++) {
-        long timestamp = timestamps.get(i);
-        if (!hasProcessedSeriesVector || timestamp > lastProcessedSeriesTimestamp) {
-          double[] vector = new double[window];
-          for (int p = 0; p < window; p++) {
-            vector[p] = values.get(i + p);
+      int resultCount = 0;
+      long[] resultTimestamps = new long[Math.max(0, vectorCount)];
+      double[] resultValues = new double[Math.max(0, vectorCount)];
+      List<SeriesVector> previousHistory = new ArrayList<>(seriesHistory);
+      boolean previouslyProcessed = hasProcessedSeriesVector;
+      boolean previouslyInitialized = hasInitializedSeries;
+      long previousTimestamp = lastProcessedSeriesTimestamp;
+      HeapWorkBudget heapWorkBudget = new HeapWorkBudget();
+      try {
+        for (int i = 0; i < vectorCount; i++) {
+          long timestamp = timestamps.get(i);
+          if (!hasProcessedSeriesVector || timestamp > lastProcessedSeriesTimestamp) {
+            double[] vector = new double[window];
+            for (int p = 0; p < window; p++) {
+              vector[p] = values.get(i + p);
+            }
+            hasProcessedSeriesVector = true;
+            lastProcessedSeriesTimestamp = timestamp;
+            SeriesResult result =
+                processSeriesVector(new SeriesVector(timestamp, vector), heapWorkBudget);
+            if (result != null) {
+              resultTimestamps[resultCount] = result.timestamp;
+              resultValues[resultCount] = result.value;
+              resultCount++;
+            }
           }
-          hasProcessedSeriesVector = true;
-          lastProcessedSeriesTimestamp = timestamp;
-          processSeriesVector(new SeriesVector(timestamp, vector), collector);
         }
+      } catch (UDFException e) {
+        seriesHistory.clear();
+        seriesHistory.addAll(previousHistory);
+        hasProcessedSeriesVector = previouslyProcessed;
+        hasInitializedSeries = previouslyInitialized;
+        lastProcessedSeriesTimestamp = previousTimestamp;
+        throw e;
       }
 
       seriesContextTimestamps.clear();
@@ -494,6 +505,13 @@ public class UDTFLOF implements UDTF {
       for (int i = contextStart; i < values.size(); i++) {
         seriesContextTimestamps.add(timestamps.get(i));
         seriesContextValues.add(values.get(i));
+      }
+      for (int i = 0; i < resultCount; i++) {
+        try {
+          collector.putDouble(resultTimestamps[i], resultValues[i]);
+        } catch (Exception e) {
+          throw new UDFException(LibraryUdfMessages.FAIL_TO_GET_LOF + resultTimestamps[i], e);
+        }
       }
     }
   }
@@ -507,29 +525,25 @@ public class UDTFLOF implements UDTF {
     return true;
   }
 
-  private void processSeriesVector(SeriesVector vector, PointCollector collector) throws Exception {
+  private SeriesResult processSeriesVector(SeriesVector vector, HeapWorkBudget heapWorkBudget)
+      throws UDFException {
     if (!hasInitializedSeries) {
       List<SeriesVector> candidates = new ArrayList<>(seriesHistory);
       candidates.add(vector);
       if (seriesHistory.size() < multipleK) {
         seriesHistory.addLast(vector);
-        return;
+        return null;
       }
 
       double[][] points = new double[candidates.size()][];
       for (int i = 0; i < candidates.size(); i++) {
         points[i] = candidates.get(i).values;
       }
-      double[] lofValues = calculateLOFs(points, candidates.size());
-      try {
-        collector.putDouble(vector.timestamp, lofValues[lofValues.length - 1]);
-      } catch (Exception e) {
-        throw new UDFException(LibraryUdfMessages.FAIL_TO_GET_LOF + vector.timestamp, e);
-      }
+      double[] lofValues = calculateLOFs(points, candidates.size(), heapWorkBudget);
 
       seriesHistory.addLast(vector);
       hasInitializedSeries = true;
-      return;
+      return new SeriesResult(vector.timestamp, lofValues[lofValues.length - 1]);
     }
 
     List<SeriesVector> candidates = new ArrayList<>(seriesHistory);
@@ -538,17 +552,38 @@ public class UDTFLOF implements UDTF {
     for (int i = 0; i < candidates.size(); i++) {
       points[i] = candidates.get(i).values;
     }
-    double[] lofValues = calculateLOFs(points, candidates.size());
-    try {
-      collector.putDouble(vector.timestamp, lofValues[lofValues.length - 1]);
-    } catch (Exception e) {
-      throw new UDFException(LibraryUdfMessages.FAIL_TO_GET_LOF + vector.timestamp, e);
-    }
+    double[] lofValues = calculateLOFs(points, candidates.size(), heapWorkBudget);
 
     seriesHistory.addLast(vector);
     int maximumHistorySize = (int) Math.min(2L * multipleK, Integer.MAX_VALUE);
     while (seriesHistory.size() > maximumHistorySize) {
       seriesHistory.removeFirst();
+    }
+    return new SeriesResult(vector.timestamp, lofValues[lofValues.length - 1]);
+  }
+
+  private static class HeapWorkBudget {
+    private long siftLevels;
+
+    private void recordSiftLevel() throws UDFException {
+      // Pairwise distance work has its own limit, so count only levels actually visited while
+      // sifting.
+      if (siftLevels >= MAX_LOF_NEIGHBOR_HEAP_UPDATE_OPERATIONS_PER_ACCESS) {
+        throw new UDFException(
+            LibraryUdfMessages
+                .EXCEPTION_LOF_CALCULATION_EXCEEDS_THE_128_MI_NEIGHBOR_HEAP_UPDATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_B6DF8A7C);
+      }
+      siftLevels++;
+    }
+  }
+
+  private static class SeriesResult {
+    private final long timestamp;
+    private final double value;
+
+    private SeriesResult(long timestamp, double value) {
+      this.timestamp = timestamp;
+      this.value = value;
     }
   }
 

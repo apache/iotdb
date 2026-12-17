@@ -519,6 +519,28 @@ public class UDFWindowAndQueueTest {
   }
 
   @Test
+  public void testLOFSupportsFourNeighborsAtDefaultWindow() throws Exception {
+    UDFParameters parameters = createSingleDoubleSeriesParameters(Map.of("k", "4"));
+    UDTFLOF lof = new UDTFLOF();
+    UDTFConfigurations configurations = new UDTFConfigurations(ZoneId.systemDefault());
+    lof.validate(new UDFParameterValidator(parameters));
+    lof.beforeStart(parameters, configurations);
+    Assert.assertEquals(
+        10000,
+        ((SlidingSizeWindowAccessStrategy) configurations.getAccessStrategy()).getWindowSize());
+
+    Row[] rows = new Row[10000];
+    for (int i = 0; i < rows.length; i++) {
+      rows[i] = new DoubleRow(i, i);
+    }
+    RecordingPointCollector collector = new RecordingPointCollector();
+    lof.transform(new SimpleRowWindow(rows), collector);
+
+    Assert.assertEquals(rows.length, collector.values.size());
+    assertAllValuesFinite(collector);
+  }
+
+  @Test
   public void testLOFDefaultRejectsExcessiveDistanceWorkBeforeAllocatingVectors() throws Exception {
     int dimensions = 700;
     List<String> seriesNames = new ArrayList<>();
