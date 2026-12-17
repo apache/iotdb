@@ -337,7 +337,7 @@ as a separate install artifact.
 From the extracted SDK root, run:
 
 ```sh
-cmake -S examples -B build -DIOTDB_SDK_ROOT=. -DCMAKE_BUILD_TYPE=Release
+cmake -S examples -B build "-DIOTDB_SDK_ROOT=." -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 

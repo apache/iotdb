@@ -90,6 +90,13 @@ void createMultiTimeseries() {
 
 void createSchemaTemplate() {
   if (!session->checkTemplateExists("template1")) {
+    auto databases = session->executeQueryStatement("SHOW DATABASES root.sg3");
+    bool exists = databases->hasNext();
+    databases->closeOperationHandle();
+    if (!exists) {
+      session->setStorageGroup("root.sg3");
+    }
+
     Template temp("template1", false);
 
     InternalNode iNodeD99("d99", false);

@@ -42,7 +42,8 @@ sbin=$(find distribution/target -type d -path "*/apache-iotdb-*-all-bin/sbin" -p
 test -n "$sbin"
 standalone() {
   if [[ "$RUNNER_OS" == Windows ]]; then
-    cmd.exe //c "$(cygpath -aw "$sbin/$1-standalone.bat")"
+    # The batch files need Windows TIMEOUT, not the Git Bash utility.
+    PATH="/c/Windows/System32:$PATH" cmd.exe //c "$(cygpath -aw "$sbin/$1-standalone.bat")"
   else
     bash "$sbin/$1-standalone.sh"
   fi
