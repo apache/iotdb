@@ -25,6 +25,13 @@ import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.common.type.TypeEnum;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
+
 import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isNumericType;
 
 public abstract class ColumnTransformer {
@@ -114,5 +121,35 @@ public abstract class ColumnTransformer {
 
   public void clearCache() {
     this.columnCache.clear();
+  }
+
+  /** Collects the DAG once, deduplicating by identity, for allocation-free block resets. */
+  public static ColumnTransformer[] collectTransformers(Iterable<ColumnTransformer> roots) {
+    List<ColumnTransformer> transformers = new ArrayList<>();
+    Set<ColumnTransformer> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (ColumnTransformer root : roots) {
+      root.collectTransformers(transformers, visited);
+    }
+    return transformers.toArray(new ColumnTransformer[0]);
+  }
+
+  private void collectTransformers(
+      List<ColumnTransformer> transformers, Set<ColumnTransformer> visited) {
+    if (visited.add(this)) {
+      transformers.add(this);
+      forEachChild(child -> child.collectTransformers(transformers, visited));
+    }
+  }
+
+  /** Clear each cache once, without recursively revisiting shared children. */
+  public static void clearCachesForNewInput(ColumnTransformer[] transformers) {
+    for (ColumnTransformer transformer : transformers) {
+      transformer.columnCache.clear();
+    }
+  }
+
+  /** Composite transformers must expose all children, including short-circuited branches. */
+  protected void forEachChild(Consumer<ColumnTransformer> action) {
+    // Leaf expressions have no children.
   }
 }
