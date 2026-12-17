@@ -198,6 +198,36 @@ public class FilterAndProjectOperatorTest {
   }
 
   @Test
+  public void testSharedFirstWhenReleasesCachedColumnsAfterLastUse() throws Exception {
+    Graph graph = new Graph();
+    CountingIdentityColumnTransformer input = new CountingIdentityColumnTransformer();
+    graph.leaves.add(input);
+    ColumnTransformer shared = graph.add(input, 1);
+    ColumnTransformer condition = graph.greaterThan(shared, 0);
+    ColumnTransformer first = graph.caseWhen(condition, graph.constant(1), graph.constant(0));
+    ColumnTransformer second = graph.caseWhen(condition, graph.constant(2), graph.constant(-1));
+    // The first output and the condition consume both references to the intermediate column.
+    // Re-evaluating the condition for the second CASE would restart both reference counts.
+    try (Operator operator =
+        project(
+            graph, new TsBlock[] {block(-2, 3), block(-1)}, graph.add(shared, 1), first, second)) {
+      assertBlock(
+          operator.next(),
+          new Double[] {0.0, 5.0},
+          new Double[] {0.0, 1.0},
+          new Double[] {-1.0, 2.0});
+      assertEquals(0, condition.getColumnCachePositionCount());
+      assertEquals(0, shared.getColumnCachePositionCount());
+      assertEquals(1, input.evaluationCount);
+
+      assertBlock(operator.next(), new Double[] {1.0}, new Double[] {0.0}, new Double[] {-1.0});
+      assertEquals(0, condition.getColumnCachePositionCount());
+      assertEquals(0, shared.getColumnCachePositionCount());
+      assertEquals(2, input.evaluationCount);
+    }
+  }
+
+  @Test
   public void testNestedCaseDiscardsMaskedFirstWhenResult() throws Exception {
     Graph graph = new Graph();
     ColumnTransformer input = graph.input(0);

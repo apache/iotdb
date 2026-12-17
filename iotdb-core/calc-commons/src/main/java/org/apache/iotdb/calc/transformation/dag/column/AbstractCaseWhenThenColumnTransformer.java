@@ -69,7 +69,7 @@ public abstract class AbstractCaseWhenThenColumnTransformer extends ColumnTransf
 
     // region evaluate first when
     ColumnTransformer firstWhenColumnTransformer = whenThenTransformers.get(0).left;
-    firstWhenColumnTransformer.evaluate();
+    firstWhenColumnTransformer.tryEvaluate();
     Column firstWhenColumn = firstWhenColumnTransformer.getColumn();
 
     int positionCount = firstWhenColumn.getPositionCount();
