@@ -183,9 +183,9 @@ jobs:
             -e GITHUB_WORKSPACE=/workspace \
             quay.io/pypa/manylinux_2_28_x86_64 \
             bash .github/scripts/package-client-cpp-manylinux228.sh
-      - name: Restore workspace ownership after container build
+      - name: Restore workspace and Maven cache ownership after container build
         if: always()
-        run: sudo chown -R "$(id -u):$(id -g)" "${{ github.workspace }}"
+        run: sudo chown -R "$(id -u):$(id -g)" "${{ github.workspace }}" "$HOME/.m2"
       - name: Resolve package zip
         id: pkg
         shell: bash
@@ -250,9 +250,9 @@ jobs:
             -e GITHUB_WORKSPACE=/workspace \
             quay.io/pypa/manylinux_2_28_aarch64 \
             bash .github/scripts/package-client-cpp-manylinux228.sh
-      - name: Restore workspace ownership after container build
+      - name: Restore workspace and Maven cache ownership after container build
         if: always()
-        run: sudo chown -R "$(id -u):$(id -g)" "${{ github.workspace }}"
+        run: sudo chown -R "$(id -u):$(id -g)" "${{ github.workspace }}" "$HOME/.m2"
       - name: Resolve package zip
         id: pkg
         shell: bash
