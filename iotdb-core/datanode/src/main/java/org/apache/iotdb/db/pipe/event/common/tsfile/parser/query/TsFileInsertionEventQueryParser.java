@@ -59,8 +59,8 @@ import org.slf4j.LoggerFactory;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -78,9 +78,10 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
 
   private TsFileInsertionEventParserMemoryBlock allocatedMemoryBlock;
   private Map<IDeviceID, Boolean> deviceIsAlignedMap;
+  private boolean deviceIsAlignedMapComplete;
   private Map<String, TSDataType> measurementDataTypeMap;
-  private Map<Long, Long> globalChunkEndOffsets;
-  private boolean globalChunkEndOffsetsBuilt;
+  private long[] globalChunkHeaderOffsets = new long[0];
+  private boolean globalChunkHeaderOffsetsBuilt;
 
   private Iterator<Map.Entry<IDeviceID, List<String>>> deviceMeasurementsMapIterator;
   private AutoCloseable activeDirectIterator;
@@ -245,10 +246,12 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
       long memoryRequiredInBytes = 0;
       boolean cached = false;
       if (Objects.nonNull(deviceMeasurementsMapOverride)) {
+        final boolean alignmentMapProvided = Objects.nonNull(deviceIsAlignedMap);
         this.deviceIsAlignedMap =
-            Objects.nonNull(deviceIsAlignedMap) ? deviceIsAlignedMap : readDeviceIsAlignedMap();
+            alignmentMapProvided ? deviceIsAlignedMap : readDeviceIsAlignedMap();
+        this.deviceIsAlignedMapComplete = !alignmentMapProvided;
         memoryRequiredInBytes +=
-            Objects.nonNull(deviceIsAlignedMap)
+            alignmentMapProvided
                 ? 0
                 : PipeMemoryWeightUtil.memoryOfIDeviceId2Bool(this.deviceIsAlignedMap);
 
@@ -257,10 +260,13 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
       } else if (tsFileResourceManager.cacheObjectsIfAbsent(tsFile)) {
         cached = true;
         // These read-only objects can be found in cache.
+        final boolean alignmentMapProvided = Objects.nonNull(deviceIsAlignedMap);
         this.deviceIsAlignedMap =
-            Objects.nonNull(deviceIsAlignedMap)
+            alignmentMapProvided
                 ? deviceIsAlignedMap
                 : tsFileResourceManager.getDeviceIsAlignedMapFromCache(tsFile, true);
+        this.deviceIsAlignedMapComplete =
+            !alignmentMapProvided && Objects.nonNull(this.deviceIsAlignedMap);
         measurementDataTypeMap = tsFileResourceManager.getMeasurementDataTypeMapFromCache(tsFile);
         deviceMeasurementsMap = tsFileResourceManager.getDeviceMeasurementsMapFromCache(tsFile);
       } else {
@@ -268,6 +274,7 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
         final Set<IDeviceID> devices;
         if (Objects.isNull(deviceIsAlignedMap)) {
           this.deviceIsAlignedMap = readDeviceIsAlignedMap();
+          this.deviceIsAlignedMapComplete = true;
           memoryRequiredInBytes +=
               PipeMemoryWeightUtil.memoryOfIDeviceId2Bool(this.deviceIsAlignedMap);
 
@@ -276,6 +283,7 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
           devices = filterDevicesByPattern(this.deviceIsAlignedMap.keySet());
         } else {
           this.deviceIsAlignedMap = deviceIsAlignedMap;
+          this.deviceIsAlignedMapComplete = false;
           devices = deviceIsAlignedMap.keySet();
         }
 
@@ -294,6 +302,7 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
           if (!names.isEmpty()) {
             deviceMeasurementsMap.put(device, names);
           }
+          clearCachedDeviceMetadata();
         }
       }
       final Map<IDeviceID, List<String>> selected =
@@ -316,6 +325,7 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
               measurementDataTypeMap.put(device + "." + name, metadata.get(name).getTsDataType());
             }
           }
+          clearCachedDeviceMetadata();
         }
         selected.values().removeIf(List::isEmpty);
       }
@@ -328,6 +338,7 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
           allocateGenericMemory(
               TsFileInsertionEventQueryParser.class.getSimpleName() + "#metadata",
               memoryRequiredInBytes);
+      clearCachedDeviceMetadata();
       deviceMeasurementsMapIterator = selected.entrySet().iterator();
       directMetadata = allocateGenericMemory("QueryParser#metadata", 0);
       directChunk = allocateTabletMemory("QueryParser#chunk", 0);
@@ -435,44 +446,61 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
       final Pair<IDeviceID, Boolean> deviceIsAlignedPair = deviceIsAlignedIterator.next();
       deviceIsAlignedResultMap.put(deviceIsAlignedPair.getLeft(), deviceIsAlignedPair.getRight());
     }
+    clearCachedDeviceMetadata();
     return deviceIsAlignedResultMap;
   }
 
-  private Map<Long, Long> getGlobalChunkEndOffsets() throws IOException {
-    if (globalChunkEndOffsetsBuilt) {
-      return globalChunkEndOffsets;
+  private long[] getGlobalChunkHeaderOffsets() throws IOException {
+    if (globalChunkHeaderOffsetsBuilt) {
+      return globalChunkHeaderOffsets;
     }
-    globalChunkEndOffsetsBuilt = true;
 
-    final Map<IDeviceID, Boolean> deviceAlignments = readDeviceIsAlignedMap();
+    final Map<IDeviceID, Boolean> deviceAlignments =
+        deviceIsAlignedMapComplete && deviceIsAlignedMap != null
+            ? deviceIsAlignedMap
+            : readDeviceIsAlignedMap();
     if (deviceAlignments.isEmpty() || deviceAlignments.containsValue(Boolean.FALSE)) {
-      globalChunkEndOffsets = Collections.emptyMap();
-      return globalChunkEndOffsets;
+      globalChunkHeaderOffsets = new long[0];
+      globalChunkHeaderOffsetsBuilt = true;
+      return globalChunkHeaderOffsets;
     }
 
-    final List<Long> offsets = new ArrayList<>();
+    long[] offsets = new long[1024];
+    int offsetCount = 0;
     for (final IDeviceID device : deviceAlignments.keySet()) {
       for (final AbstractAlignedChunkMetadata group :
           getMetadataReader().getAlignedChunkMetadata(device, false)) {
         final IChunkMetadata timeChunkMetadata = group.getTimeChunkMetadata();
         if (timeChunkMetadata != null) {
-          offsets.add(timeChunkMetadata.getOffsetOfChunkHeader());
+          if (offsetCount == offsets.length) {
+            offsets = Arrays.copyOf(offsets, offsets.length << 1);
+          }
+          offsets[offsetCount++] = timeChunkMetadata.getOffsetOfChunkHeader();
         }
         for (final IChunkMetadata valueChunkMetadata : group.getValueChunkMetadataList()) {
           if (valueChunkMetadata != null) {
-            offsets.add(valueChunkMetadata.getOffsetOfChunkHeader());
+            if (offsetCount == offsets.length) {
+              offsets = Arrays.copyOf(offsets, offsets.length << 1);
+            }
+            offsets[offsetCount++] = valueChunkMetadata.getOffsetOfChunkHeader();
           }
         }
       }
+      clearCachedDeviceMetadata();
     }
 
-    offsets.sort(Long::compareTo);
-    final Map<Long, Long> result = new HashMap<>(offsets.size());
-    for (int i = 0; i + 1 < offsets.size(); ++i) {
-      result.put(offsets.get(i), offsets.get(i + 1));
+    Arrays.sort(offsets, 0, offsetCount);
+    if (offsetCount != offsets.length) {
+      offsets = Arrays.copyOf(offsets, offsetCount);
     }
-    globalChunkEndOffsets = result;
-    return globalChunkEndOffsets;
+    if (allocatedMemoryBlock != null) {
+      allocatedMemoryBlock.forceResize(
+          allocatedMemoryBlock.getMemoryUsageInBytes() + (long) offsets.length * Long.BYTES);
+    }
+    globalChunkHeaderOffsets = offsets;
+    globalChunkHeaderOffsetsBuilt = true;
+    clearCachedDeviceMetadata();
+    return globalChunkHeaderOffsets;
   }
 
   private Set<IDeviceID> filterDevicesByPattern(final Set<IDeviceID> devices) {
@@ -593,9 +621,10 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                                 queryStatistics);
                         if (Objects.isNull(treePattern) || treePattern.isRoot()) {
                           ((DirectAlignedQueryTabletIterator) tabletIterator)
-                              .setGlobalChunkEndOffsets(getGlobalChunkEndOffsets());
+                              .setGlobalChunkHeaderOffsets(getGlobalChunkHeaderOffsets());
                         }
                         activeDirectIterator = (DirectAlignedQueryTabletIterator) tabletIterator;
+                        clearCachedDeviceMetadata();
                       } else {
                         tabletIterator =
                             new DirectNonalignedQueryTabletIterator(
@@ -614,6 +643,7 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                                 tabletStringInternPool,
                                 queryStatistics);
                         activeDirectIterator = (DirectNonalignedQueryTabletIterator) tabletIterator;
+                        clearCachedDeviceMetadata();
                       }
                       pendingEntry = null;
                     } catch (final Exception e) {

@@ -689,7 +689,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
       }
       // The chunk has no page in the range: move on to the next one.
       recordPagePointCounts();
-      releaseReader();
+      releaseReaderForChunkTransition();
     }
   }
 
@@ -762,7 +762,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
   private void moveToNextChunkReader()
       throws IOException, IllegalStateException, IllegalPathException {
-    releaseReader();
+    releaseReaderForChunkTransition();
     ChunkHeader chunkHeader;
     currentMeasurements.clear();
     modsInfos.clear();
@@ -1420,6 +1420,18 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
 
     if (allocatedMemoryBlockForChunk != null) {
       allocatedMemoryBlockForChunk.close();
+    }
+  }
+
+  private void releaseReaderForChunkTransition() throws IOException {
+    try {
+      releaseReader();
+    } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
+      // Releasing the current reader is part of the chunk transition. If the memory block check
+      // fails, retry the transition from the same file position instead of treating the chunk as
+      // exhausted.
+      shouldRetryChunkHeaderAfterMemoryPressure = true;
+      throw e;
     }
   }
 

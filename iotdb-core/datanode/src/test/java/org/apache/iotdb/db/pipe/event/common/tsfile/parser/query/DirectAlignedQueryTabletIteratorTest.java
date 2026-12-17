@@ -1115,8 +1115,7 @@ public class DirectAlignedQueryTabletIteratorTest {
               trackingBlock(),
               null,
               new TabletStringInternPool())) {
-        iterator.setGlobalChunkEndOffsets(
-            Collections.singletonMap(finalChunkOffset, nextGroupHeaderOffset));
+        iterator.setGlobalChunkHeaderOffsets(new long[] {finalChunkOffset, nextGroupHeaderOffset});
         clearInvocations(reader);
         int rows = 0;
         while (iterator.hasNext()) {

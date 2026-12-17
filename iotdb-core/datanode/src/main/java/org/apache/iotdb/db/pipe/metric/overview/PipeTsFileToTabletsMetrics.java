@@ -302,12 +302,20 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
   //////////////////////////// pipe integration ////////////////////////////
 
   public void markTsFileToTabletInvocation(final String taskID) {
+    markTsFileToTabletInvocation(taskID, null);
+  }
+
+  public void markTsFileToTabletInvocation(final String taskID, final String parserType) {
     final PipeMetricGroup group =
         lookup(taskID, DataNodePipeMessages.FAILED_TO_MARK_PIPE_TSFILE_TO_TABLETS);
     if (group == null) {
       return;
     }
     group.totals.rate.mark();
+    final TypedMetrics typed = parserType == null ? null : group.byParser.get(parserType);
+    if (typed != null) {
+      typed.rate.mark();
+    }
   }
 
   public void recordTsFileToTabletTime(final String taskID, final long costTimeInNanos) {
@@ -327,7 +335,6 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
     if (typed != null) {
       typed.timer.updateNanos(costTimeInNanos);
       typed.parseFileCount.inc();
-      typed.rate.mark();
     }
   }
 

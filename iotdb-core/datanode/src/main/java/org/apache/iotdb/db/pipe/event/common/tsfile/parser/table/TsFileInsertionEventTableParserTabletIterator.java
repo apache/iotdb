@@ -350,6 +350,7 @@ public class TsFileInsertionEventTableParserTabletIterator
   }
 
   private void releaseDevice() {
+    metadataReader.clearCachedDeviceMetadata();
     chunkMetadataList = null;
     pendingAlignedChunkMetadataList = null;
     pendingDeviceID = null;

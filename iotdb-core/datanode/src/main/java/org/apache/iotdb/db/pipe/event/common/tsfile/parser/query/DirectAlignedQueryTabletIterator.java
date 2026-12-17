@@ -86,7 +86,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
   private int nextChunkMetadataIndex;
   private DirectQueryChunk[] pendingChunks;
   private long retainedRunBytes;
-  private Map<Long, Long> globalChunkEndOffsets = Collections.emptyMap();
+  private long[] globalChunkHeaderOffsets = new long[0];
   private DirectQueryChunk.Window[] pendingWindows;
   private Chunk sharedTimeChunk;
   private Chunk deferredValue;
@@ -396,9 +396,9 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     return range.getMin() <= from && range.getMax() >= to;
   }
 
-  void setGlobalChunkEndOffsets(final Map<Long, Long> globalChunkEndOffsets) {
-    this.globalChunkEndOffsets =
-        globalChunkEndOffsets == null ? Collections.emptyMap() : globalChunkEndOffsets;
+  void setGlobalChunkHeaderOffsets(final long[] globalChunkHeaderOffsets) {
+    this.globalChunkHeaderOffsets =
+        globalChunkHeaderOffsets == null ? new long[0] : globalChunkHeaderOffsets;
   }
 
   private void openNextReader() throws IOException {
@@ -449,9 +449,13 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
         if (sequential && !allChunks.isEmpty()) {
           final long finalChunkOffset =
               allChunks.get(allChunks.size() - 1).getOffsetOfChunkHeader();
-          final Long globalEndOffset = globalChunkEndOffsets.get(finalChunkOffset);
-          if (globalEndOffset != null && globalEndOffset > finalChunkOffset) {
-            nextChunkOffsets.put(finalChunkOffset, globalEndOffset);
+          if (globalChunkHeaderOffsets.length > 0) {
+            final int index = Arrays.binarySearch(globalChunkHeaderOffsets, finalChunkOffset);
+            if (index >= 0
+                && index + 1 < globalChunkHeaderOffsets.length
+                && globalChunkHeaderOffsets[index + 1] > finalChunkOffset) {
+              nextChunkOffsets.put(finalChunkOffset, globalChunkHeaderOffsets[index + 1]);
+            }
           }
         }
         final boolean fullGroupSelected = sequential && allChunks.size() == values.size() + 1;

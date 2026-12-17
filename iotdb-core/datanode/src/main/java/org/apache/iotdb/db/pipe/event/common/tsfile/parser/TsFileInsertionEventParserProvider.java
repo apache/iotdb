@@ -113,11 +113,17 @@ public class TsFileInsertionEventParserProvider {
 
   public TsFileInsertionEventParser provide(final boolean isWithMod)
       throws IOException, IllegalPathException {
+    final TsFileInsertionEventParser parser = provideParser(isWithMod);
     if (pipeName != null) {
       PipeTsFileToTabletsMetrics.getInstance()
-          .markTsFileToTabletInvocation(pipeName + "_" + creationTime);
+          .markTsFileToTabletInvocation(
+              pipeName + "_" + creationTime, parser.getParserType().getMetricTag());
     }
+    return parser;
+  }
 
+  private TsFileInsertionEventParser provideParser(final boolean isWithMod)
+      throws IOException, IllegalPathException {
     if (sourceEvent.isTableModelEvent()) {
       return new TsFileInsertionEventTableParser(
           pipeName,

@@ -261,6 +261,13 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
     tsFileSequenceReader = new TsFileSequenceReader(tsFileInput, loadMetadata, loadMetadata, null);
   }
 
+  /** Drops device metadata cached by the metadata reader after a device has been consumed. */
+  protected final void clearCachedDeviceMetadata() {
+    if (metadataReader != null) {
+      metadataReader.clearCachedDeviceMetadata();
+    }
+  }
+
   // Keep random metadata seeks out of the forward data buffer. Charge only on first use.
   protected final TsFileSequenceReader getMetadataReader() throws IOException {
     if (metadataReader == null) {
