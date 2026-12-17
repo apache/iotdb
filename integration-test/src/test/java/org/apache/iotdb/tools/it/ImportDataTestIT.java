@@ -182,6 +182,49 @@ public class ImportDataTestIT extends AbstractScriptIT {
   }
 
   @Test
+  public void testSqlFailureDirectoryPreservesSourcePaths() throws IOException {
+    Path source = folder.newFolder("source").toPath();
+    Path first = Files.createDirectory(source.resolve("a")).resolve("data.sql");
+    Path second = Files.createDirectory(source.resolve("b")).resolve("data.sql");
+    Files.writeString(first, "INVALID SQL A\n");
+    Files.writeString(second, "INVALID SQL B\n");
+
+    for (String dialect : List.of("tree", "table")) {
+      Path failed = folder.newFolder(dialect).toPath();
+      ProcessBuilder builder =
+          new ProcessBuilder(
+              Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+              "-cp",
+              libPath,
+              ImportData.class.getName(),
+              "-h",
+              ip,
+              "-p",
+              port,
+              "-u",
+              SessionConfig.DEFAULT_USER,
+              "-pw",
+              SessionConfig.DEFAULT_PASSWORD,
+              "-sql_dialect",
+              dialect,
+              "-ft",
+              "sql",
+              "-s",
+              source.toString(),
+              "-fd",
+              failed.toString(),
+              "-tn",
+              "1");
+      testOutput(builder, null, CODE_ERROR);
+      assertEquals(
+          List.of("INVALID SQL A"), Files.readAllLines(failed.resolve("a/data.sql.failed")));
+      assertEquals(
+          List.of("INVALID SQL B"), Files.readAllLines(failed.resolve("b/data.sql.failed")));
+      assertFalse(Files.exists(failed.resolve("data.sql.failed")));
+    }
+  }
+
+  @Test
   public void test() throws IOException {
     String os = System.getProperty("os.name").toLowerCase();
     if (os.startsWith("windows")) {

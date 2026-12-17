@@ -46,6 +46,7 @@ import org.apache.iotdb.calc.transformation.dag.column.multi.CoalesceColumnTrans
 import org.apache.iotdb.calc.transformation.dag.column.multi.InMultiColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.multi.LogicalAndMultiColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.multi.LogicalOrMultiColumnTransformer;
+import org.apache.iotdb.calc.transformation.dag.column.multi.RowInColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.ternary.BetweenColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.ternary.Like3ColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.ternary.LpadColumnTransformer;
@@ -183,6 +184,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LongLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NotExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullIfExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullLiteral;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Row;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SearchedCaseExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SimpleCaseExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.StringLiteral;
@@ -400,7 +402,11 @@ public class ColumnTransformerBuilder
         ColumnTransformer child = this.process(node.getExpression(), context);
         context.cache.put(
             node,
-            new ExtractTransformer(INT64, child, node.getField(), context.sessionInfo.getZoneId()));
+            new ExtractTransformer(
+                INT64,
+                child,
+                node.getField(),
+                node.getTimeZone().orElseGet(context.sessionInfo::getZoneId)));
       }
     }
     return getColumnTransformerFromCacheAndAddReferenceCount(node, context);
@@ -697,16 +703,20 @@ public class ColumnTransformerBuilder
             context,
             columnTransformer);
       } else {
-        context.cache.put(
-            node,
-            getFunctionColumnTransformer(node.getName().getSuffix(), node.getArguments(), context));
+        context.cache.put(node, getFunctionColumnTransformer(node, context));
       }
     }
     return getColumnTransformerFromCacheAndAddReferenceCount(node, context);
   }
 
+  private static ZoneId resolveTimeZone(FunctionCall functionCall, Context context) {
+    return functionCall.getTimeZone().orElseGet(context.sessionInfo::getZoneId);
+  }
+
   private ColumnTransformer getFunctionColumnTransformer(
-      String functionName, List<Expression> children, Context context) {
+      FunctionCall functionCall, Context context) {
+    String functionName = functionCall.getName().getSuffix();
+    List<Expression> children = functionCall.getArguments();
     // builtin scalar function
     if (TableBuiltinScalarFunction.DIFF.getFunctionName().equalsIgnoreCase(functionName)) {
       boolean ignoreNull = true;
@@ -1058,7 +1068,8 @@ public class ColumnTransformerBuilder
           ((LongLiteral) children.get(1)).getParsedValue(),
           source,
           ((LongLiteral) children.get(3)).getParsedValue(),
-          context.sessionInfo.getZoneId());
+          resolveTimeZone(functionCall, context),
+          functionCall.getTimeZone().isPresent());
     } else if (TableBuiltinScalarFunction.FORMAT.getFunctionName().equalsIgnoreCase(functionName)) {
       List<ColumnTransformer> columnTransformers = new ArrayList<>();
       //      String pattern = this.process(children.get(0), context).;
@@ -1066,7 +1077,7 @@ public class ColumnTransformerBuilder
         columnTransformers.add(this.process(children.get(i), context));
       }
       return new FormatColumnTransformer(
-          STRING, columnTransformers, context.sessionInfo.getZoneId());
+          STRING, columnTransformers, resolveTimeZone(functionCall, context));
     } else if (FAIL_FUNCTION_NAME.equalsIgnoreCase(functionName)) {
       checkArgument(children.size() == 1 && children.get(0) instanceof StringLiteral);
       return new FailFunctionColumnTransformer(
@@ -1502,6 +1513,9 @@ public class ColumnTransformerBuilder
     if (!context.cache.containsKey(node)) {
       if (context.hasSeen.containsKey(node)) {
         appendIdentityColumnTransformer(node, BOOLEAN, TSDataType.BOOLEAN, context);
+      } else if (node.getValue() instanceof Row columns) {
+        context.cache.put(
+            node, constructRowIn(columns, (InListExpression) node.getValueList(), context));
       } else {
         ColumnTransformer childColumnTransformer = process(node.getValue(), context);
         Type childType = childColumnTransformer.getType();
@@ -1523,6 +1537,24 @@ public class ColumnTransformerBuilder
     }
 
     return getColumnTransformerFromCacheAndAddReferenceCount(node, context);
+  }
+
+  private RowInColumnTransformer constructRowIn(
+      Row columns, InListExpression list, Context context) {
+    List<ColumnTransformer> inputs = new ArrayList<>(columns.getItems().size());
+    for (Expression item : columns.getItems()) {
+      inputs.add(process(item, context));
+    }
+    List<List<Binary>> tuples = new ArrayList<>(list.getValues().size());
+    for (Expression value : list.getValues()) {
+      List<Binary> tuple = new ArrayList<>(inputs.size());
+      for (Expression item : ((Row) value).getItems()) {
+        tuple.add(
+            item instanceof NullLiteral ? null : (Binary) ((StringLiteral) item).getTsValue());
+      }
+      tuples.add(tuple);
+    }
+    return new RowInColumnTransformer(inputs, tuples);
   }
 
   private static InMultiColumnTransformer constructInColumnTransformer(

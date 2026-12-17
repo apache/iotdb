@@ -32,6 +32,7 @@ import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.DeleteDataNo
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.AbstractCompactionTest;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadPointCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.reader.IDataBlockReader;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.reader.SeriesDataBlockReader;
@@ -121,28 +122,28 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
     // generate mods file
     List<String> seriesPaths = new ArrayList<>();
     seriesPaths.add(
-        COMPACTION_TEST_SG
+        COMPACTION_TEST_DB
             + PATH_SEPARATOR
             + "d"
             + TsFileGeneratorUtils.getAlignDeviceOffset()
             + PATH_SEPARATOR
             + "s0");
     seriesPaths.add(
-        COMPACTION_TEST_SG
+        COMPACTION_TEST_DB
             + PATH_SEPARATOR
             + "d"
             + TsFileGeneratorUtils.getAlignDeviceOffset()
             + PATH_SEPARATOR
             + "s1");
     seriesPaths.add(
-        COMPACTION_TEST_SG
+        COMPACTION_TEST_DB
             + PATH_SEPARATOR
             + "d"
             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)
             + PATH_SEPARATOR
             + "s4");
     seriesPaths.add(
-        COMPACTION_TEST_SG
+        COMPACTION_TEST_DB
             + PATH_SEPARATOR
             + "d"
             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)
@@ -162,7 +163,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsFilesReader =
@@ -221,7 +222,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
     List<TsFileResource> targetResources =
         CompactionFileGeneratorUtils.getCrossCompactionTargetTsFileResources(seqResources);
     TsFileManager tsFileManager =
-        new TsFileManager(COMPACTION_TEST_SG, "0", STORAGE_GROUP_DIR.getPath());
+        new TsFileManager(COMPACTION_TEST_DB, "0", STORAGE_GROUP_DIR.getPath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
     CrossSpaceCompactionTask task =
@@ -232,7 +233,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     task.start();
 
     for (TsFileResource resource : seqResources) {
@@ -263,7 +264,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsFilesReader =
@@ -350,7 +351,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 5; i++) {
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + TsFileGeneratorUtils.getAlignDeviceOffset()
@@ -358,7 +359,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
               + "s"
               + i);
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1)
@@ -366,16 +367,16 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
               + "s"
               + i);
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)
               + PATH_SEPARATOR
               + "s"
               + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE, false);
     generateModsFile(seriesPaths, unseqResources, Long.MIN_VALUE, Long.MAX_VALUE, false);
@@ -391,7 +392,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsFilesReader =
@@ -450,7 +451,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
     List<TsFileResource> targetResources =
         CompactionFileGeneratorUtils.getCrossCompactionTargetTsFileResources(seqResources);
     TsFileManager tsFileManager =
-        new TsFileManager(COMPACTION_TEST_SG, "0", STORAGE_GROUP_DIR.getPath());
+        new TsFileManager(COMPACTION_TEST_DB, "0", STORAGE_GROUP_DIR.getPath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
     CrossSpaceCompactionTask task =
@@ -461,7 +462,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     task.start();
 
     for (TsFileResource resource : seqResources) {
@@ -493,7 +494,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsFilesReader =
@@ -575,7 +576,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
             STORAGE_GROUP_DIR.getPath(),
             "0",
             new TsFileFlushPolicy.DirectFlushPolicy(),
-            COMPACTION_TEST_SG);
+            COMPACTION_TEST_DB);
     registerTimeseriesInMManger(4, 5, true);
     createFiles(2, 2, 3, 300, 0, 0, 50, 50, true, true);
     createFiles(2, 4, 5, 300, 700, 700, 50, 50, true, true);
@@ -585,7 +586,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
     vsgp.getTsFileResourceManager().addAll(unseqResources, false);
     MeasurementPath path =
         new MeasurementPath(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)
@@ -596,7 +597,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
     deleteDataNode.setSearchIndex(0);
     vsgp.deleteByDevice(
         new MeasurementPath(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)
@@ -612,7 +613,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     task.setSourceFilesToCompactionCandidate();
     seqResources.forEach(f -> f.setStatus(TsFileResourceStatus.COMPACTING));
     unseqResources.forEach(f -> f.setStatus(TsFileResourceStatus.COMPACTING));
@@ -622,7 +623,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
     deleteDataNode2.setSearchIndex(0);
     vsgp.deleteByDevice(
         new MeasurementPath(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)
@@ -698,7 +699,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
             STORAGE_GROUP_DIR.getPath(),
             "0",
             new TsFileFlushPolicy.DirectFlushPolicy(),
-            COMPACTION_TEST_SG);
+            COMPACTION_TEST_DB);
     registerTimeseriesInMManger(4, 5, true);
     createFiles(2, 2, 3, 300, 0, 0, 50, 50, true, true);
     createFiles(2, 4, 5, 300, 700, 700, 50, 50, true, true);
@@ -709,7 +710,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
 
     MeasurementPath path =
         new MeasurementPath(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)
@@ -720,7 +721,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
     deleteDataNode.setSearchIndex(0);
     vsgp.deleteByDevice(
         new MeasurementPath(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)
@@ -736,7 +737,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     task.setSourceFilesToCompactionCandidate();
     seqResources.forEach(f -> f.setStatus(TsFileResourceStatus.COMPACTING));
     unseqResources.forEach(f -> f.setStatus(TsFileResourceStatus.COMPACTING));
@@ -746,7 +747,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
     deleteDataNode2.setSearchIndex(0);
     vsgp.deleteByDevice(
         new MeasurementPath(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)
@@ -759,7 +760,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
     deleteDataNode3.setSearchIndex(0);
     vsgp.deleteByDevice(
         new MeasurementPath(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)

@@ -1334,6 +1334,55 @@ public class TestUtils {
         || InternalDatabaseUtils.isInternalDatabase(database);
   }
 
+  /**
+   * Clears a dedicated test cluster after its pipes are dropped. A receiver may still be loading a
+   * TsFile and recreate a database, even after a successful deletion. Recheck the whole user
+   * catalog and require it to stay empty across consecutive polls.
+   */
+  public static void cleanUserDatabases(final Statement statement, final boolean tableModel)
+      throws SQLException {
+    withDatabaseQueryTimeout(
+        statement,
+        () -> {
+          await("empty " + (tableModel ? "table" : "tree") + " user database catalog")
+              .pollInSameThread()
+              .pollDelay(0L, TimeUnit.MILLISECONDS)
+              .pollInterval(DATA_ASSERTION_POLL_INTERVAL_MILLIS, TimeUnit.MILLISECONDS)
+              .during(DATA_ASSERTION_POLL_INTERVAL_MILLIS, TimeUnit.MILLISECONDS)
+              .atMost(DATABASE_RETRY_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+              .ignoreExceptionsMatching(TestUtils::isRetryableDatabaseReadFailure)
+              .until(
+                  () -> {
+                    final List<String> databases = readDatabases(statement);
+                    databases.removeIf(database -> isSystemDatabase(database, tableModel));
+                    for (final String database : databases) {
+                      deleteUserDatabase(statement, database, tableModel);
+                    }
+                    return databases;
+                  },
+                  List::isEmpty);
+          return null;
+        });
+  }
+
+  private static void deleteUserDatabase(
+      final Statement statement, final String database, final boolean tableModel) {
+    try {
+      statement.execute(
+          tableModel
+              ? "DROP DATABASE IF EXISTS \"" + database.replace("\"", "\"\"") + "\""
+              : "DELETE DATABASE " + quoteTreeDatabasePath(database));
+    } catch (final SQLException e) {
+      // Retry overlaps on the next catalog poll, within the same cleanup deadline.
+      if (e.getErrorCode() == TSStatusCode.OVERLAP_WITH_EXISTING_TASK.getStatusCode()
+          || (!tableModel && e.getErrorCode() == TSStatusCode.PATH_NOT_EXIST.getStatusCode())) {
+        return;
+      }
+      // Only SHOW DATABASES can retry arbitrary SQL failures.
+      throw new AssertionError("Failed to delete database " + database, e);
+    }
+  }
+
   public static void waitForDatabasesAbsent(
       final Statement statement, final Collection<String> databases) throws SQLException {
     if (databases.isEmpty()) {

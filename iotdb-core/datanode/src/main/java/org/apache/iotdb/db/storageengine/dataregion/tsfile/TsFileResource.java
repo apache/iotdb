@@ -48,6 +48,7 @@ import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.ArrayDevice
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.FileTimeIndex;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.ITimeIndex;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.PlainDeviceTimeIndex;
+import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.TimeIndexLevel;
 import org.apache.iotdb.db.storageengine.rescon.disk.TierManager;
 import org.apache.iotdb.db.storageengine.rescon.memory.TsFileResourceManager.Registration;
 import org.apache.iotdb.db.utils.MemUtils;
@@ -781,7 +782,7 @@ public class TsFileResource implements PersistentResource, Cloneable {
     try (InputStream inputStream =
         FSFactoryProducer.getFSFactory().getBufferedInputStream(file.getPath() + RESOURCE_SUFFIX)) {
       ReadWriteIOUtils.readByte(inputStream);
-      return ITimeIndex.createTimeIndex(inputStream, deserializer);
+      return ITimeIndex.createTemporaryTimeIndex(inputStream, deserializer);
     }
   }
 
@@ -819,7 +820,7 @@ public class TsFileResource implements PersistentResource, Cloneable {
   }
 
   public void close() throws IOException {
-    this.setStatus(TsFileResourceStatus.NORMAL);
+    toNormalStatus();
     closeWithoutSettingStatus();
   }
 
@@ -1033,6 +1034,16 @@ public class TsFileResource implements PersistentResource, Cloneable {
       return true;
     }
     return transformStatus(status);
+  }
+
+  /** Restores a task-owned status to NORMAL. */
+  public boolean toNormalStatus() {
+    return setStatus(TsFileResourceStatus.NORMAL);
+  }
+
+  /** Restores the normal status only when the current status matches the expected status. */
+  public boolean toNormalStatus(TsFileResourceStatus expectedStatus) {
+    return compareAndSetStatus(expectedStatus, TsFileResourceStatus.NORMAL);
   }
 
   /** Return false if the status is not changed */
@@ -1480,7 +1491,7 @@ public class TsFileResource implements PersistentResource, Cloneable {
   public void setTimeIndexType(byte type) {
     switch (type) {
       case ITimeIndex.ARRAY_DEVICE_TIME_INDEX_TYPE:
-        setTimeIndex(new ArrayDeviceTimeIndex());
+        setTimeIndex(TimeIndexLevel.ARRAY_DEVICE_TIME_INDEX.getTimeIndex());
         break;
       case ITimeIndex.FILE_TIME_INDEX_TYPE:
         setTimeIndex(new FileTimeIndex());

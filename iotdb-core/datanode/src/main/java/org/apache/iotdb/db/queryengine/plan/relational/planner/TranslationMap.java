@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.analyzer.NodeRef;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DereferenceExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Extract;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FieldReference;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FunctionCall;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.GenericDataType;
@@ -42,6 +43,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.util.AstUtil;
 
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
 
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -295,7 +297,28 @@ public class TranslationMap {
                 node.getArguments().stream()
                     .map(TranslationMap.this::rewrite)
                     .collect(Collectors.toList());
-            return new FunctionCall(node.getName(), node.isDistinct(), newArguments);
+            Optional<ZoneId> timeZone = analysis.getExpressionTimeZone(node);
+            return new FunctionCall(
+                node.getName(),
+                node.isDistinct(),
+                node.getProcessingMode(),
+                newArguments,
+                timeZone.isPresent() ? timeZone : node.getTimeZone());
+          }
+
+          @Override
+          public Expression rewriteExtract(
+              Extract node, Void context, ExpressionTreeRewriter<Void> treeRewriter) {
+            Optional<SymbolReference> mapped = tryGetMapping(node);
+            if (mapped.isPresent()) {
+              return mapped.get();
+            }
+
+            Optional<ZoneId> timeZone = analysis.getExpressionTimeZone(node);
+            return new Extract(
+                treeRewriter.rewrite(node.getExpression(), context),
+                node.getField(),
+                timeZone.isPresent() ? timeZone : node.getTimeZone());
           }
 
           @Override

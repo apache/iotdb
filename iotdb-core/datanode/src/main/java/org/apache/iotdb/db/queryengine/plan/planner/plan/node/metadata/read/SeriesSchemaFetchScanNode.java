@@ -77,7 +77,7 @@ public class SeriesSchemaFetchScanNode extends SchemaFetchScanNode {
   public PlanNode clone() {
     return new SeriesSchemaFetchScanNode(
         getPlanNodeId(),
-        storageGroup,
+        database,
         patternTree,
         templateMap,
         withTags,
@@ -90,15 +90,13 @@ public class SeriesSchemaFetchScanNode extends SchemaFetchScanNode {
   public String toString() {
     return String.format(
         "SeriesSchemaFetchScanNode-%s:[StorageGroup: %s, DataRegion: %s]",
-        this.getPlanNodeId(),
-        storageGroup,
-        PlanNodeUtil.printRegionReplicaSet(getRegionReplicaSet()));
+        this.getPlanNodeId(), database, PlanNodeUtil.printRegionReplicaSet(getRegionReplicaSet()));
   }
 
   @Override
   protected void serializeAttributes(ByteBuffer byteBuffer) {
     PlanNodeType.SERIES_SCHEMA_FETCH_SCAN.serialize(byteBuffer);
-    storageGroup.serialize(byteBuffer);
+    database.serialize(byteBuffer);
     patternTree.serialize(byteBuffer);
 
     ReadWriteIOUtils.write(templateMap.size(), byteBuffer);
@@ -114,7 +112,7 @@ public class SeriesSchemaFetchScanNode extends SchemaFetchScanNode {
   @Override
   protected void serializeAttributes(DataOutputStream stream) throws IOException {
     PlanNodeType.SERIES_SCHEMA_FETCH_SCAN.serialize(stream);
-    storageGroup.serialize(stream);
+    database.serialize(stream);
     patternTree.serialize(stream);
     ReadWriteIOUtils.write(templateMap.size(), stream);
     for (Template template : templateMap.values()) {
@@ -127,7 +125,7 @@ public class SeriesSchemaFetchScanNode extends SchemaFetchScanNode {
   }
 
   public static SeriesSchemaFetchScanNode deserialize(ByteBuffer byteBuffer) {
-    PartialPath storageGroup = (PartialPath) PathDeserializeUtil.deserialize(byteBuffer);
+    PartialPath database = (PartialPath) PathDeserializeUtil.deserialize(byteBuffer);
     PathPatternTree patternTree = PathPatternTree.deserialize(byteBuffer);
 
     int templateNum = ReadWriteIOUtils.readInt(byteBuffer);
@@ -145,7 +143,7 @@ public class SeriesSchemaFetchScanNode extends SchemaFetchScanNode {
     PlanNodeId planNodeId = PlanNodeId.deserialize(byteBuffer);
     return new SeriesSchemaFetchScanNode(
         planNodeId,
-        storageGroup,
+        database,
         patternTree,
         templateMap,
         withTags,

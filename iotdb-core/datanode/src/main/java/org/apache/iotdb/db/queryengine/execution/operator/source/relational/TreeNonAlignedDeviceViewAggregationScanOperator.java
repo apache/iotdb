@@ -119,8 +119,8 @@ public class TreeNonAlignedDeviceViewAggregationScanOperator
   }
 
   @Override
-  String getNthIdColumnValue(DeviceEntry deviceEntry, int idColumnIndex) {
-    return (String) extractor.extract(deviceEntry.getDeviceID(), idColumnIndex);
+  String getNthTagColumnValue(DeviceEntry deviceEntry, int tagColumnIndex) {
+    return (String) extractor.extract(deviceEntry.getDeviceID(), tagColumnIndex);
   }
 
   @Override

@@ -49,6 +49,7 @@ public enum Metric {
   // protocol related
   ENTRY("entry"),
   SESSION_IDLE_TIME("session_idle_time"),
+  THRIFT_MAX_CONNECTIONS("thrift_max_connections"),
   THRIFT_CONNECTIONS("thrift_connections"),
   THRIFT_ACTIVE_THREADS("thrift_active_threads"),
   CLIENT_MANAGER("client_manager"),

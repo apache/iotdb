@@ -21,7 +21,7 @@ package org.apache.iotdb.db.queryengine.execution.fragment;
 
 import org.apache.iotdb.calc.execution.filter.TopKRuntimeFilter;
 import org.apache.iotdb.commons.client.exception.ClientManagerException;
-import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.confignode.rpc.thrift.TTableInfo;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
@@ -44,10 +44,12 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 
 import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
 
@@ -55,18 +57,38 @@ public class DataNodeQueryContext {
   // Used for TreeModel, left of Pair is DataNodeSeriesScanNum, right of Pair is the last value
   // waiting to be updated
   @GuardedBy("lock")
-  private final Map<PartialPath, Pair<AtomicInteger, TimeValuePair>> uncachedPathToSeriesScanInfo;
+  private final Map<MeasurementPath, Pair<AtomicInteger, TimeValuePair>>
+      uncachedPathToSeriesScanInfo;
 
   // Used for TableModel
   // 1. Outer Map: record the info for each Table to make sure DeviceEntry is unique in the value
   // Scope.
-  // 2. Inner Map: record DeviceEntry to last cache for each measurement, left of Pair is the
-  // count of device regions, right is the measurement values wait to be updated for last cache.
-  // Notice: only the device counts more than one will be recorded
+  // 2. Inner Map: record DeviceEntry to last cache for each measurement, left of Pair is the count
+  // of device regions still to be scanned, right is the measurement values merged from the scanned
+  // regions, waiting to be updated for last cache.
+  // Notice: only the device spanning more than one region will be recorded, and the entry is only
+  // created by the first fragment instance of this attempt whose cache lookup misses. Its sibling
+  // instances skip the cache lookup and scan too, so all the regions are counted and exactly one
+  // complete merge is put back (see accessDeviceLastCache and
+  // mergeScannedValuesAndDecreaseScanCount).
   @GuardedBy("lock")
   private final Map<
           QualifiedObjectName, Map<DeviceEntry, Pair<Integer, Map<String, TimeValuePair>>>>
       deviceCountAndMeasurementValues;
+
+  // Used for TableModel: devices that some fragment instance of this attempt already served from
+  // the last cache. Such a device is never put into deviceCountAndMeasurementValues. If a sibling
+  // instance of the same attempt misses on it (e.g. the entry got evicted after the hit), it only
+  // scans its region to answer the query and never touches the cache, otherwise a placeholder or
+  // a partial value could be declared or written back.
+  @GuardedBy("lock")
+  private final Map<QualifiedObjectName, Set<DeviceEntry>> cacheHitDevices;
+
+  // Used for TreeModel: series that some fragment instance of this attempt already served from
+  // the last cache, with the same meaning as cacheHitDevices. A sibling instance that misses on
+  // such a series only scans to answer the query and declines the placeholder declaration.
+  @GuardedBy("lock")
+  private final Set<MeasurementPath> cacheHitPaths;
 
   private static final TableDeviceSchemaCache TABLE_DEVICE_SCHEMA_CACHE =
       TableDeviceSchemaCache.getInstance();
@@ -108,6 +130,8 @@ public class DataNodeQueryContext {
   public DataNodeQueryContext() {
     this.uncachedPathToSeriesScanInfo = new ConcurrentHashMap<>();
     this.deviceCountAndMeasurementValues = new HashMap<>();
+    this.cacheHitDevices = new HashMap<>();
+    this.cacheHitPaths = new HashSet<>();
   }
 
   /** Register a device whose last cache is declared by this query attempt. */
@@ -139,12 +163,74 @@ public class DataNodeQueryContext {
     }
   }
 
-  public boolean unCached(PartialPath path) {
+  public boolean unCached(MeasurementPath path) {
     return uncachedPathToSeriesScanInfo.containsKey(path);
   }
 
-  public void addUnCachePath(PartialPath path, AtomicInteger dataNodeSeriesScanNum) {
+  public void addUnCachePath(MeasurementPath path, AtomicInteger dataNodeSeriesScanNum) {
     uncachedPathToSeriesScanInfo.put(path, new Pair<>(dataNodeSeriesScanNum, null));
+  }
+
+  /** Returns whether some fragment instance of this attempt served the series from the cache. */
+  public boolean isCacheHitPath(MeasurementPath path) {
+    return cacheHitPaths.contains(path);
+  }
+
+  /** Record that this fragment instance served the series from the cache. */
+  public void addCacheHitPath(MeasurementPath path) {
+    cacheHitPaths.add(path);
+  }
+
+  /**
+   * Decide once per device per attempt how this fragment instance accesses the last cache of a
+   * multi-region device, and keep the sibling instances of the attempt consistent with the
+   * decision.
+   *
+   * <p>The first instance whose cache lookup misses registers the device for scanning, declares the
+   * placeholders and counts the region scans, so the complete merge is put back exactly once after
+   * all the regions are scanned. A later instance whose lookup misses on a device that a sibling
+   * already served from the cache only scans its region to answer the query: it never declares or
+   * writes back, so an evicted entry cannot be refilled with a stale value. A later instance of a
+   * scanning device skips the lookup and scans too.
+   *
+   * @param cacheLookup reads the last cache and returns the value usable for this query, or an
+   *     empty result if the device must be scanned
+   * @param registerAndDeclare registers the device for the scan put-back and declares its
+   *     placeholders; invoked only by the first instance that misses
+   * @return the cached value usable for this query, or an empty result if the device must be
+   *     scanned
+   */
+  public <T> Optional<T> accessDeviceLastCache(
+      QualifiedObjectName tableName,
+      DeviceEntry deviceEntry,
+      Integer regionCount,
+      Supplier<Optional<T>> cacheLookup,
+      Runnable registerAndDeclare) {
+    lock(true);
+    try {
+      Set<DeviceEntry> hitDevices = cacheHitDevices.get(tableName);
+      if (hitDevices != null && hitDevices.contains(deviceEntry)) {
+        // A sibling served this device from the cache. This instance may replicate the hit, but
+        // once the entry is gone it only scans to answer the query.
+        return cacheLookup.get();
+      }
+      Map<DeviceEntry, Pair<Integer, Map<String, TimeValuePair>>> scanningDevices =
+          deviceCountAndMeasurementValues.get(tableName);
+      if (scanningDevices != null && scanningDevices.containsKey(deviceEntry)) {
+        // A sibling already missed and registered the device for scanning.
+        return Optional.empty();
+      }
+      Optional<T> cachedValue = cacheLookup.get();
+      if (cachedValue.isPresent()) {
+        cacheHitDevices.computeIfAbsent(tableName, t -> new HashSet<>()).add(deviceEntry);
+      } else {
+        addUnCachedDeviceIfAbsent(tableName, deviceEntry, regionCount);
+        registerAndDeclare.run();
+      }
+      return cachedValue;
+    } finally {
+      unLock(true);
+    }
   }
 
   public Map<String, List<TTableInfo>> getDatabaseTableInfoMap()
@@ -166,24 +252,51 @@ public class DataNodeQueryContext {
     return databaseTableInfoMap;
   }
 
-  public void decreaseDeviceAndMayUpdateLastCache(
-      QualifiedObjectName tableName, DeviceEntry deviceEntry, Integer initialCount) {
-    checkArgument(
-        initialCount != null,
-        DataNodeQueryMessages.EXCEPTION_INITIALCOUNT_SHOULDN_QUOTE_T_BE_NULL_HERE_8B333953);
+  /**
+   * Merge the last values scanned from one region of the device and decrease the count of the
+   * regions still to be scanned. The last cache is updated only after all the regions of the device
+   * have been scanned, so the partial scan result of a device spanning multiple regions is never
+   * put back into the cache.
+   *
+   * <p>A device that some fragment instance of this attempt already served from the last cache is
+   * never registered here: a sibling instance that misses on it scans only to answer the query, so
+   * there is nothing to merge.
+   */
+  public void mergeScannedValuesAndDecreaseScanCount(
+      QualifiedObjectName tableName,
+      DeviceEntry deviceEntry,
+      List<String> measurements,
+      List<TimeValuePair> scannedValues) {
+    lock(true);
+    try {
+      Map<DeviceEntry, Pair<Integer, Map<String, TimeValuePair>>> deviceMap =
+          deviceCountAndMeasurementValues.get(tableName);
+      Pair<Integer, Map<String, TimeValuePair>> info =
+          deviceMap == null ? null : deviceMap.get(deviceEntry);
+      if (info == null) {
+        return;
+      }
 
-    Map<DeviceEntry, Pair<Integer, Map<String, TimeValuePair>>> deviceInfo =
-        deviceCountAndMeasurementValues.computeIfAbsent(tableName, t -> new HashMap<>());
+      Map<String, TimeValuePair> values = info.getRight();
+      for (int i = 0; i < measurements.size(); i++) {
+        String measurement = measurements.get(i);
+        TimeValuePair timeValuePair = scannedValues.get(i);
+        TimeValuePair oldValue = values.get(measurement);
+        if (oldValue == null || timeValuePair.getTimestamp() > oldValue.getTimestamp()) {
+          values.put(measurement, timeValuePair);
+        }
+      }
 
-    Pair<Integer, Map<String, TimeValuePair>> info =
-        deviceInfo.computeIfAbsent(deviceEntry, d -> new Pair<>(initialCount, new HashMap<>()));
-    info.left--;
-    if (info.left == 0) {
-      updateLastCache(tableName, deviceEntry);
+      info.left--;
+      if (info.left == 0) {
+        updateLastCache(tableName, deviceEntry);
+      }
+    } finally {
+      unLock(true);
     }
   }
 
-  public void addUnCachedDeviceIfAbsent(
+  void addUnCachedDeviceIfAbsent(
       QualifiedObjectName tableName, DeviceEntry deviceEntry, Integer count) {
     checkArgument(
         count != null, DataNodeQueryMessages.EXCEPTION_COUNT_SHOULDN_QUOTE_T_BE_NULL_HERE_1EBA9339);
@@ -194,19 +307,23 @@ public class DataNodeQueryContext {
     deviceInfo.putIfAbsent(deviceEntry, new Pair<>(count, new HashMap<>()));
   }
 
-  public Pair<Integer, Map<String, TimeValuePair>> getDeviceInfo(
+  Pair<Integer, Map<String, TimeValuePair>> getDeviceInfo(
       QualifiedObjectName tableName, DeviceEntry deviceEntry) {
-    return deviceCountAndMeasurementValues.get(tableName).get(deviceEntry);
+    Map<DeviceEntry, Pair<Integer, Map<String, TimeValuePair>>> tableInfo =
+        deviceCountAndMeasurementValues.get(tableName);
+    return tableInfo == null ? null : tableInfo.get(deviceEntry);
   }
 
-  /** Update the last cache when device count decrease to zero. */
-  public void updateLastCache(QualifiedObjectName tableName, DeviceEntry deviceEntry) {
+  /**
+   * Update the last cache when the count of regions still to be scanned reaches zero, i.e. all the
+   * regions of the device on this DataNode have been scanned and merged.
+   */
+  private void updateLastCache(QualifiedObjectName tableName, DeviceEntry deviceEntry) {
     if (isLastCacheInvalidationStarted()) {
       return;
     }
     Map<String, TimeValuePair> values =
         deviceCountAndMeasurementValues.get(tableName).get(deviceEntry).getRight();
-    // if a device hits cache each time, the values recorded in context will be null
     if (values != null) {
       TABLE_DEVICE_SCHEMA_CACHE.putBackLastCache(
           tableName.getDatabaseName(),
@@ -218,11 +335,12 @@ public class DataNodeQueryContext {
     }
   }
 
-  public Pair<AtomicInteger, TimeValuePair> getSeriesScanInfo(PartialPath path) {
+  public Pair<AtomicInteger, TimeValuePair> getSeriesScanInfo(MeasurementPath path) {
     return uncachedPathToSeriesScanInfo.get(path);
   }
 
-  public Map<PartialPath, Pair<AtomicInteger, TimeValuePair>> getUncachedPathToSeriesScanInfo() {
+  public Map<MeasurementPath, Pair<AtomicInteger, TimeValuePair>>
+      getUncachedPathToSeriesScanInfo() {
     return uncachedPathToSeriesScanInfo;
   }
 

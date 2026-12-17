@@ -62,6 +62,7 @@ import org.apache.iotdb.db.service.metrics.FileMetrics;
 import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.ICompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.CompactionUtils;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.log.CompactionLogger;
@@ -174,7 +175,7 @@ public class DataRegionTest {
   private static final CommonConfig COMMON_CONFIG = CommonDescriptor.getInstance().getConfig();
   private static final Logger logger = LoggerFactory.getLogger(DataRegionTest.class);
 
-  private String storageGroup = "root.vehicle.d0";
+  private String database = "root.vehicle.d0";
   private String systemDir = TestConstant.OUTPUT_DATA_DIR.concat("info");
   private String deviceId = "root.vehicle.d0";
 
@@ -196,7 +197,7 @@ public class DataRegionTest {
   public void setUp() throws Exception {
     config.setWriteMemoryVariationReportProportion(0);
     EnvironmentUtils.envSetUp();
-    dataRegion = new DummyDataRegion(systemDir, storageGroup);
+    dataRegion = new DummyDataRegion(systemDir, database);
     StorageEngine.getInstance().setDataRegion(new DataRegionId(0), dataRegion);
     CompactionTaskManager.getInstance().start();
     seqSelector = config.getInnerSequenceCompactionSelector();
@@ -657,7 +658,7 @@ public class DataRegionTest {
       Assert.assertTrue(resource.tryWriteLock());
       resource.writeUnlock();
       DataRegion loaded =
-          new SnapshotLoader(snapshotDir.getAbsolutePath(), storageGroup, "0")
+          new SnapshotLoader(snapshotDir.getAbsolutePath(), database, "0")
               .loadSnapshotForStateMachine();
       Assert.assertNotNull(loaded);
       Assert.assertTrue(loaded.getTsFileManager().getTsFileList(true).isEmpty());
@@ -2129,13 +2130,13 @@ public class DataRegionTest {
               dataRegion.getSequenceFileList(),
               true,
               performer,
-              0);
+              CompactionTaskSerialID.ZERO);
       CompactionTaskManager.getInstance().addTaskToWaitingQueue(task);
       Thread.sleep(20);
       List<DataRegion> dataRegions = StorageEngine.getInstance().getAllDataRegions();
       List<DataRegion> regionsToBeDeleted = new ArrayList<>();
       for (DataRegion region : dataRegions) {
-        if (region.getDatabaseName().equals(storageGroup)) {
+        if (region.getDatabaseName().equals(database)) {
           regionsToBeDeleted.add(region);
         }
       }
@@ -2334,7 +2335,7 @@ public class DataRegionTest {
     List<DataRegion> dataRegions = StorageEngine.getInstance().getAllDataRegions();
     List<DataRegion> regionsToBeDeleted = new ArrayList<>();
     for (DataRegion region : dataRegions) {
-      if (region.getDatabaseName().equals(storageGroup)) {
+      if (region.getDatabaseName().equals(database)) {
         regionsToBeDeleted.add(region);
       }
     }
@@ -2604,9 +2605,8 @@ public class DataRegionTest {
 
   public static class DummyDataRegion extends DataRegion {
 
-    public DummyDataRegion(String systemInfoDir, String storageGroupName)
-        throws DataRegionException {
-      super(systemInfoDir, "0", new TsFileFlushPolicy.DirectFlushPolicy(), storageGroupName);
+    public DummyDataRegion(String systemInfoDir, String databaseName) throws DataRegionException {
+      super(systemInfoDir, "0", new TsFileFlushPolicy.DirectFlushPolicy(), databaseName);
     }
   }
 
@@ -2617,9 +2617,8 @@ public class DataRegionTest {
   private static class HookedDataRegion extends DummyDataRegion {
     private TsFileProcessorSupplier tsFileProcessorSupplier;
 
-    private HookedDataRegion(String systemInfoDir, String storageGroupName)
-        throws DataRegionException {
-      super(systemInfoDir, storageGroupName);
+    private HookedDataRegion(String systemInfoDir, String databaseName) throws DataRegionException {
+      super(systemInfoDir, databaseName);
     }
 
     private void setTsFileProcessorSupplier(TsFileProcessorSupplier tsFileProcessorSupplier) {

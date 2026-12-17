@@ -65,7 +65,7 @@ import static org.junit.Assert.fail;
 
 public class CompactionSchedulerTest {
   private static final Logger logger = LoggerFactory.getLogger(CompactionSchedulerTest.class);
-  static final String COMPACTION_TEST_SG = "root.compactionSchedulerTest_";
+  static final String COMPACTION_TEST_DB = "root.compactionSchedulerTest_";
   static final long MAX_WAITING_TIME = 60_000;
   static final long SCHEDULE_AGAIN_TIME = 30_000;
   static final String[] fullPaths =
@@ -155,13 +155,13 @@ public class CompactionSchedulerTest {
     IoTDBDescriptor.getInstance()
         .getConfig()
         .setTargetCompactionFileSize(2L * 1024L * 1024L * 1024L);
-    String sgName = COMPACTION_TEST_SG + "test1";
+    String databaseName = COMPACTION_TEST_DB + "test1";
     try {
       CompactionTaskManager.getInstance().restart();
-      TsFileManager tsFileManager = new TsFileManager(sgName, "0", "target");
+      TsFileManager tsFileManager = new TsFileManager(databaseName, "0", "target");
       Set<String> fullPath = new HashSet<>();
       for (String device : fullPaths) {
-        fullPath.add(sgName + device);
+        fullPath.add(databaseName + device);
       }
       for (int i = 0; i < 100; i++) {
         List<List<Long>> chunkPagePointsNum = new ArrayList<>();
@@ -169,7 +169,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 100, tsFileResource);
         tsFileManager.add(tsFileResource, true);
@@ -180,7 +180,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 50, tsFileResource);
         tsFileManager.add(tsFileResource, false);
@@ -280,13 +280,13 @@ public class CompactionSchedulerTest {
                 * 1024L
                 * IoTDBDescriptor.getInstance().getConfig().getCompactionThreadCount());
     try {
-      String sgName = COMPACTION_TEST_SG + "test2";
+      String databaseName = COMPACTION_TEST_DB + "test2";
       try {
         CompactionTaskManager.getInstance().restart();
-        TsFileManager tsFileManager = new TsFileManager(sgName, "0", "target");
+        TsFileManager tsFileManager = new TsFileManager(databaseName, "0", "target");
         Set<String> fullPath = new HashSet<>();
         for (String device : fullPaths) {
-          fullPath.add(sgName + device);
+          fullPath.add(databaseName + device);
         }
         for (int i = 0; i < 100; i++) {
           List<List<Long>> chunkPagePointsNum = new ArrayList<>();
@@ -294,7 +294,7 @@ public class CompactionSchedulerTest {
           pagePointsNum.add(100L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource tsFileResource =
-              CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, sgName);
+              CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, databaseName);
           CompactionFileGeneratorUtils.writeTsFile(
               fullPath, chunkPagePointsNum, 100 * i + 100, tsFileResource);
           tsFileManager.add(tsFileResource, true);
@@ -305,7 +305,7 @@ public class CompactionSchedulerTest {
           pagePointsNum.add(100L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource tsFileResource =
-              CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, sgName);
+              CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, databaseName);
           CompactionFileGeneratorUtils.writeTsFile(
               fullPath, chunkPagePointsNum, 100 * i + 50, tsFileResource);
           tsFileManager.add(tsFileResource, false);
@@ -391,13 +391,13 @@ public class CompactionSchedulerTest {
     int prevMaxCompactionCandidateFileNum =
         IoTDBDescriptor.getInstance().getConfig().getInnerCompactionCandidateFileNum();
     IoTDBDescriptor.getInstance().getConfig().setInnerCompactionCandidateFileNum(100);
-    String sgName = COMPACTION_TEST_SG + "test3";
+    String databaseName = COMPACTION_TEST_DB + "test3";
     try {
       CompactionTaskManager.getInstance().restart();
-      TsFileManager tsFileManager = new TsFileManager(sgName, "0", "target");
+      TsFileManager tsFileManager = new TsFileManager(databaseName, "0", "target");
       Set<String> fullPath = new HashSet<>();
       for (String device : fullPaths) {
-        fullPath.add(sgName + device);
+        fullPath.add(databaseName + device);
       }
       for (int i = 0; i < 100; i++) {
         List<List<Long>> chunkPagePointsNum = new ArrayList<>();
@@ -405,7 +405,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 100, tsFileResource);
         tsFileManager.add(tsFileResource, true);
@@ -416,7 +416,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 50, tsFileResource);
         tsFileManager.add(tsFileResource, false);
@@ -489,13 +489,13 @@ public class CompactionSchedulerTest {
     IoTDBDescriptor.getInstance()
         .getConfig()
         .setTargetCompactionFileSize(2L * 1024L * 1024L * 1024L);
-    String sgName = COMPACTION_TEST_SG + "test4";
+    String databaseName = COMPACTION_TEST_DB + "test4";
     try {
       CompactionTaskManager.getInstance().restart();
-      TsFileManager tsFileManager = new TsFileManager(sgName, "0", "target");
+      TsFileManager tsFileManager = new TsFileManager(databaseName, "0", "target");
       Set<String> fullPath = new HashSet<>();
       for (String device : fullPaths) {
-        fullPath.add(sgName + device);
+        fullPath.add(databaseName + device);
       }
       for (int i = 0; i < 100; i++) {
         List<List<Long>> chunkPagePointsNum = new ArrayList<>();
@@ -503,7 +503,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 100, tsFileResource);
         tsFileManager.add(tsFileResource, true);
@@ -514,7 +514,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 50, tsFileResource);
         tsFileManager.add(tsFileResource, false);
@@ -573,13 +573,13 @@ public class CompactionSchedulerTest {
     int prevMaxCompactionCandidateFileNum =
         IoTDBDescriptor.getInstance().getConfig().getInnerCompactionCandidateFileNum();
     IoTDBDescriptor.getInstance().getConfig().setInnerCompactionCandidateFileNum(100);
-    String sgName = COMPACTION_TEST_SG + "test5";
+    String databaseName = COMPACTION_TEST_DB + "test5";
     try {
       CompactionTaskManager.getInstance().restart();
-      TsFileManager tsFileManager = new TsFileManager(sgName, "0", "target");
+      TsFileManager tsFileManager = new TsFileManager(databaseName, "0", "target");
       Set<String> fullPath = new HashSet<>();
       for (String device : fullPaths) {
-        fullPath.add(sgName + device);
+        fullPath.add(databaseName + device);
       }
       for (int i = 0; i < 100; i++) {
         List<List<Long>> chunkPagePointsNum = new ArrayList<>();
@@ -587,7 +587,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 100, tsFileResource);
         tsFileManager.add(tsFileResource, true);
@@ -598,7 +598,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 50, tsFileResource);
         tsFileManager.add(tsFileResource, false);
@@ -688,13 +688,13 @@ public class CompactionSchedulerTest {
     int prevMaxCompactionCandidateFileNum =
         IoTDBDescriptor.getInstance().getConfig().getInnerCompactionCandidateFileNum();
     IoTDBDescriptor.getInstance().getConfig().setInnerCompactionCandidateFileNum(100);
-    String sgName = COMPACTION_TEST_SG + "test6";
+    String databaseName = COMPACTION_TEST_DB + "test6";
     try {
       CompactionTaskManager.getInstance().restart();
-      TsFileManager tsFileManager = new TsFileManager(sgName, "0", "target");
+      TsFileManager tsFileManager = new TsFileManager(databaseName, "0", "target");
       Set<String> fullPath = new HashSet<>();
       for (String device : fullPaths) {
-        fullPath.add(sgName + device);
+        fullPath.add(databaseName + device);
       }
       for (int i = 0; i < 100; i++) {
         List<List<Long>> chunkPagePointsNum = new ArrayList<>();
@@ -702,7 +702,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 100, tsFileResource);
         tsFileManager.add(tsFileResource, true);
@@ -713,7 +713,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 50, tsFileResource);
         tsFileManager.add(tsFileResource, false);
@@ -794,13 +794,13 @@ public class CompactionSchedulerTest {
     int prevMaxCompactionCandidateFileNum =
         IoTDBDescriptor.getInstance().getConfig().getInnerCompactionCandidateFileNum();
     IoTDBDescriptor.getInstance().getConfig().setInnerCompactionCandidateFileNum(100);
-    String sgName = COMPACTION_TEST_SG + "test7";
+    String databaseName = COMPACTION_TEST_DB + "test7";
     try {
       CompactionTaskManager.getInstance().restart();
-      TsFileManager tsFileManager = new TsFileManager(sgName, "0", "target");
+      TsFileManager tsFileManager = new TsFileManager(databaseName, "0", "target");
       Set<String> fullPath = new HashSet<>();
       for (String device : fullPaths) {
-        fullPath.add(sgName + device);
+        fullPath.add(databaseName + device);
       }
       for (int i = 0; i < 100; i++) {
         List<List<Long>> chunkPagePointsNum = new ArrayList<>();
@@ -808,7 +808,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 100, tsFileResource);
         tsFileManager.add(tsFileResource, true);
@@ -819,7 +819,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 50, tsFileResource);
         tsFileManager.add(tsFileResource, false);
@@ -896,13 +896,13 @@ public class CompactionSchedulerTest {
     int prevMaxCompactionCandidateFileNum =
         IoTDBDescriptor.getInstance().getConfig().getInnerCompactionCandidateFileNum();
     IoTDBDescriptor.getInstance().getConfig().setInnerCompactionCandidateFileNum(100);
-    String sgName = COMPACTION_TEST_SG + "test8";
+    String databaseName = COMPACTION_TEST_DB + "test8";
     try {
       CompactionTaskManager.getInstance().restart();
-      TsFileManager tsFileManager = new TsFileManager(sgName, "0", "target");
+      TsFileManager tsFileManager = new TsFileManager(databaseName, "0", "target");
       Set<String> fullPath = new HashSet<>();
       for (String device : fullPaths) {
-        fullPath.add(sgName + device);
+        fullPath.add(databaseName + device);
       }
       for (int i = 0; i < 100; i++) {
 
@@ -911,7 +911,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 100, tsFileResource);
         tsFileManager.add(tsFileResource, true);
@@ -923,7 +923,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 50, tsFileResource);
         tsFileManager.add(tsFileResource, false);
@@ -984,13 +984,13 @@ public class CompactionSchedulerTest {
     int prevMaxCompactionCandidateFileNum =
         IoTDBDescriptor.getInstance().getConfig().getInnerCompactionCandidateFileNum();
     IoTDBDescriptor.getInstance().getConfig().setInnerCompactionCandidateFileNum(2);
-    String sgName = COMPACTION_TEST_SG + "test9";
+    String databaseName = COMPACTION_TEST_DB + "test9";
     try {
       CompactionTaskManager.getInstance().restart();
-      TsFileManager tsFileManager = new TsFileManager(sgName, "0", "target");
+      TsFileManager tsFileManager = new TsFileManager(databaseName, "0", "target");
       Set<String> fullPath = new HashSet<>();
       for (String device : fullPaths) {
-        fullPath.add(sgName + device);
+        fullPath.add(databaseName + device);
       }
       for (int i = 0; i < 100; i++) {
 
@@ -999,7 +999,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 100, tsFileResource);
         tsFileManager.add(tsFileResource, true);
@@ -1011,7 +1011,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 50, tsFileResource);
         tsFileManager.add(tsFileResource, false);
@@ -1088,13 +1088,13 @@ public class CompactionSchedulerTest {
     int prevMaxCompactionCandidateFileNum =
         IoTDBDescriptor.getInstance().getConfig().getInnerCompactionCandidateFileNum();
     IoTDBDescriptor.getInstance().getConfig().setInnerCompactionCandidateFileNum(2);
-    String sgName = COMPACTION_TEST_SG + "test10";
+    String databaseName = COMPACTION_TEST_DB + "test10";
     try {
       CompactionTaskManager.getInstance().restart();
-      TsFileManager tsFileManager = new TsFileManager(sgName, "0", "target");
+      TsFileManager tsFileManager = new TsFileManager(databaseName, "0", "target");
       Set<String> fullPath = new HashSet<>();
       for (String device : fullPaths) {
-        fullPath.add(sgName + device);
+        fullPath.add(databaseName + device);
       }
       for (int i = 0; i < 100; i++) {
 
@@ -1103,7 +1103,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 100, tsFileResource);
         tsFileManager.add(tsFileResource, true);
@@ -1115,7 +1115,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 50, tsFileResource);
         tsFileManager.add(tsFileResource, false);
@@ -1196,13 +1196,13 @@ public class CompactionSchedulerTest {
     int prevMaxCompactionCandidateFileNum =
         IoTDBDescriptor.getInstance().getConfig().getInnerCompactionCandidateFileNum();
     IoTDBDescriptor.getInstance().getConfig().setInnerCompactionCandidateFileNum(2);
-    String sgName = COMPACTION_TEST_SG + "test11";
+    String databaseName = COMPACTION_TEST_DB + "test11";
     try {
       CompactionTaskManager.getInstance().restart();
-      TsFileManager tsFileManager = new TsFileManager(sgName, "0", "target");
+      TsFileManager tsFileManager = new TsFileManager(databaseName, "0", "target");
       Set<String> fullPath = new HashSet<>();
       for (String device : fullPaths) {
-        fullPath.add(sgName + device);
+        fullPath.add(databaseName + device);
       }
       for (int i = 0; i < 100; i++) {
 
@@ -1211,7 +1211,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 100, tsFileResource);
         tsFileManager.add(tsFileResource, true);
@@ -1223,7 +1223,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 50, tsFileResource);
         tsFileManager.add(tsFileResource, false);
@@ -1300,13 +1300,13 @@ public class CompactionSchedulerTest {
     int prevMaxCompactionCandidateFileNum =
         IoTDBDescriptor.getInstance().getConfig().getInnerCompactionCandidateFileNum();
     IoTDBDescriptor.getInstance().getConfig().setInnerCompactionCandidateFileNum(2);
-    String sgName = COMPACTION_TEST_SG + "test12";
+    String databaseName = COMPACTION_TEST_DB + "test12";
     try {
       CompactionTaskManager.getInstance().restart();
-      TsFileManager tsFileManager = new TsFileManager(sgName, "0", "target");
+      TsFileManager tsFileManager = new TsFileManager(databaseName, "0", "target");
       Set<String> fullPath = new HashSet<>();
       for (String device : fullPaths) {
-        fullPath.add(sgName + device);
+        fullPath.add(databaseName + device);
       }
       for (int i = 0; i < 100; i++) {
 
@@ -1315,7 +1315,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 100, tsFileResource);
         tsFileManager.add(tsFileResource, true);
@@ -1327,7 +1327,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 50, tsFileResource);
         tsFileManager.add(tsFileResource, false);
@@ -1409,13 +1409,13 @@ public class CompactionSchedulerTest {
     int prevMaxCompactionCandidateFileNum =
         IoTDBDescriptor.getInstance().getConfig().getInnerCompactionCandidateFileNum();
     IoTDBDescriptor.getInstance().getConfig().setInnerCompactionCandidateFileNum(2);
-    String sgName = COMPACTION_TEST_SG + "test13";
+    String databaseName = COMPACTION_TEST_DB + "test13";
     try {
       CompactionTaskManager.getInstance().restart();
-      TsFileManager tsFileManager = new TsFileManager(sgName, "0", "target");
+      TsFileManager tsFileManager = new TsFileManager(databaseName, "0", "target");
       Set<String> fullPath = new HashSet<>();
       for (String device : fullPaths) {
-        fullPath.add(sgName + device);
+        fullPath.add(databaseName + device);
       }
       for (int i = 0; i < 100; i++) {
 
@@ -1424,7 +1424,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 100, tsFileResource);
         tsFileManager.add(tsFileResource, true);
@@ -1436,7 +1436,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 50, tsFileResource);
         tsFileManager.add(tsFileResource, false);
@@ -1519,13 +1519,13 @@ public class CompactionSchedulerTest {
     int prevMaxCompactionCandidateFileNum =
         IoTDBDescriptor.getInstance().getConfig().getInnerCompactionCandidateFileNum();
     IoTDBDescriptor.getInstance().getConfig().setInnerCompactionCandidateFileNum(2);
-    String sgName = COMPACTION_TEST_SG + "test14";
+    String databaseName = COMPACTION_TEST_DB + "test14";
     try {
       CompactionTaskManager.getInstance().restart();
-      TsFileManager tsFileManager = new TsFileManager(sgName, "0", "target");
+      TsFileManager tsFileManager = new TsFileManager(databaseName, "0", "target");
       Set<String> fullPath = new HashSet<>();
       for (String device : fullPaths) {
-        fullPath.add(sgName + device);
+        fullPath.add(databaseName + device);
       }
       for (int i = 0; i < 100; i++) {
 
@@ -1534,7 +1534,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 100, tsFileResource);
         tsFileManager.add(tsFileResource, true);
@@ -1546,7 +1546,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 50, tsFileResource);
         tsFileManager.add(tsFileResource, false);
@@ -1637,13 +1637,13 @@ public class CompactionSchedulerTest {
     int prevMaxCompactionCandidateFileNum =
         IoTDBDescriptor.getInstance().getConfig().getInnerCompactionCandidateFileNum();
     IoTDBDescriptor.getInstance().getConfig().setInnerCompactionCandidateFileNum(2);
-    String sgName = COMPACTION_TEST_SG + "test16";
+    String databaseName = COMPACTION_TEST_DB + "test16";
     try {
       CompactionTaskManager.getInstance().restart();
-      TsFileManager tsFileManager = new TsFileManager(sgName, "0", "target");
+      TsFileManager tsFileManager = new TsFileManager(databaseName, "0", "target");
       Set<String> fullPath = new HashSet<>();
       for (String device : fullPaths) {
-        fullPath.add(sgName + device);
+        fullPath.add(databaseName + device);
       }
       for (int i = 0; i < 100; i++) {
         List<List<Long>> chunkPagePointsNum = new ArrayList<>();
@@ -1651,7 +1651,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(true, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 100, tsFileResource);
         tsFileManager.add(tsFileResource, true);
@@ -1663,7 +1663,7 @@ public class CompactionSchedulerTest {
         pagePointsNum.add(100L);
         chunkPagePointsNum.add(pagePointsNum);
         TsFileResource tsFileResource =
-            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, sgName);
+            CompactionFileGeneratorUtils.generateTsFileResource(false, i + 1, databaseName);
         CompactionFileGeneratorUtils.writeTsFile(
             fullPath, chunkPagePointsNum, 100 * i + 50, tsFileResource);
         tsFileManager.add(tsFileResource, false);
@@ -1731,13 +1731,13 @@ public class CompactionSchedulerTest {
     IoTDBDescriptor.getInstance().getConfig().setInnerCompactionCandidateFileNum(2);
     long originTargetSize = IoTDBDescriptor.getInstance().getConfig().getTargetCompactionFileSize();
     IoTDBDescriptor.getInstance().getConfig().setTargetCompactionFileSize(1024 * 1024);
-    String sgName = COMPACTION_TEST_SG + "test17";
+    String databaseName = COMPACTION_TEST_DB + "test17";
     try {
       CompactionTaskManager.getInstance().restart();
-      TsFileManager tsFileManager = new TsFileManager(sgName, "0", "target");
+      TsFileManager tsFileManager = new TsFileManager(databaseName, "0", "target");
       Set<String> fullPath = new HashSet<>();
       for (String device : fullPaths) {
-        fullPath.add(sgName + device);
+        fullPath.add(databaseName + device);
       }
       for (int i = 0; i < 10; i++) {
         List<List<Long>> chunkPagePointsNum = new ArrayList<>();
@@ -1751,7 +1751,7 @@ public class CompactionSchedulerTest {
                         .concat(File.separator)
                         .concat("sequence")
                         .concat(File.separator)
-                        .concat(sgName)
+                        .concat(databaseName)
                         .concat(File.separator)
                         .concat("0")
                         .concat(File.separator)
@@ -1782,7 +1782,7 @@ public class CompactionSchedulerTest {
                       .concat(File.separator)
                       .concat("sequence")
                       .concat(File.separator)
-                      .concat(sgName)
+                      .concat(databaseName)
                       .concat(File.separator)
                       .concat("0")
                       .concat(File.separator)
@@ -1845,8 +1845,9 @@ public class CompactionSchedulerTest {
 
   @Test
   public void testManyDuplicatedDevicesInDifferentResources() throws IOException {
-    String sgName = COMPACTION_TEST_SG + "test18";
-    TsFileResource resource1 = CompactionFileGeneratorUtils.generateTsFileResource(true, 0, sgName);
+    String databaseName = COMPACTION_TEST_DB + "test18";
+    TsFileResource resource1 =
+        CompactionFileGeneratorUtils.generateTsFileResource(true, 0, databaseName);
     IDeviceID device = new StringArrayDeviceID("root.test.d1");
     resource1.updateStartTime(device, 1);
     resource1.updateStartTime(device, 2);
@@ -1857,7 +1858,8 @@ public class CompactionSchedulerTest {
     resource1.serialize();
     resource1.degradeTimeIndex();
 
-    TsFileResource resource2 = CompactionFileGeneratorUtils.generateTsFileResource(true, 0, sgName);
+    TsFileResource resource2 =
+        CompactionFileGeneratorUtils.generateTsFileResource(true, 0, databaseName);
     device = new StringArrayDeviceID("root.test.d1");
     resource2.updateStartTime(device, 1);
     resource2.updateStartTime(device, 2);

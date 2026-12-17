@@ -37,6 +37,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collections;
+import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -55,6 +58,143 @@ public class IoTDBDeviceIT {
   @AfterClass
   public static void tearDown() throws Exception {
     EnvFactory.getEnv().cleanClusterEnvironment();
+  }
+
+  @Test
+  public void testTupleInDeviceLookup() throws SQLException {
+    String database = "tuple_device_keys";
+    try (Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+        Statement statement = connection.createStatement()) {
+      statement.execute("create database " + database);
+      statement.execute("use " + database);
+      statement.execute(
+          "create table meters(tag1 string tag, tag2 string tag, tag3 string tag, tag4 string tag,"
+              + " label string attribute, v int32 field)");
+      statement.execute(
+          "insert into meters(time,tag1,tag2,tag3,tag4,label,v) values "
+              + "(1,'a','b','c','d','A',1),(2,'a','b','e','f',null,2),(3,'c','x','d','e','C',3),"
+              + "(4,'a','b','c','f','extra',4),(5,'a','b','c',null,'missing',5),"
+              + "(6,'a','b','*','d','star',6)");
+      statement.execute("clear attribute cache");
+      String select = "select v from meters where ";
+      String tags = "(tag1,tag2,tag3,tag4)";
+      String first = "('a','b','c','d')";
+      String all = tags + " in (" + first + ",('a','b','e','f'),('c','x','d','e')," + first + ")";
+      // Cold, partially warm and fully warm, including a repeated key and a cross-pair decoy.
+      try (ResultSet rows = statement.executeQuery(select + tags + " in (" + first + ")")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,"));
+      }
+      for (int i = 0; i < 2; i++) {
+        try (ResultSet rows = statement.executeQuery(select + all)) {
+          TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,", "2,", "3,"));
+        }
+      }
+      try (ResultSet rows =
+          statement.executeQuery(
+              "select label,v from meters t where "
+                  + "(t.tag4,t.tag2,t.tag3,t.tag1) in (('d','b','c','a'),('f','b','e','a'),('d','b','*','a'))"
+                  + " and time >= 2 and v < 7")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "label,v,", List.of("null,2,", "star,6,"));
+      }
+      statement.execute("clear attribute cache");
+      // A cold fetch must filter its results before materializing them.
+      try (ResultSet rows = statement.executeQuery(select + all + " and label='C'")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("3,"));
+      }
+      statement.execute("clear attribute cache");
+      // Only the first key is cached. Both a matching and a non-matching device must be fetched.
+      try (ResultSet rows = statement.executeQuery(select + tags + " in (" + first + ")")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,"));
+      }
+      for (int i = 0; i < 2; i++) {
+        try (ResultSet rows = statement.executeQuery(select + all + " and label in ('A','C')")) {
+          TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,", "3,"));
+        }
+      }
+      try (ResultSet rows = statement.executeQuery(select + "label is null and " + all)) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("2,"));
+      }
+      try (ResultSet rows = statement.executeQuery(select + all + " and label='A'")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,"));
+      }
+      try (ResultSet rows =
+          statement.executeQuery(select + all + " and tag1='a' and label is not null")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,"));
+      }
+      try (ResultSet rows = statement.executeQuery(select + all + " and lower(label)='c'")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("3,"));
+      }
+      try (ResultSet rows =
+          statement.executeQuery(select + tags + " in (" + first + ",('a','b','c',null))")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,"));
+      }
+      try (ResultSet rows =
+          statement.executeQuery(select + "(tag1,tag4) in (('a',null),('a','d'))")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,", "6,"));
+      }
+      try (ResultSet rows =
+          statement.executeQuery(select + "(tag1,tag3) in (('a','c'),('c','d'))")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,", "3,", "4,", "5,"));
+      }
+      try (ResultSet rows =
+          statement.executeQuery(select + "(tag1,label) in (('a','A'),('c','C'))")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,", "3,"));
+      }
+      try (ResultSet rows =
+          statement.executeQuery(select + "(tag1,tag4) not in (('a','d'),('c',null))")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("2,", "4,"));
+      }
+      // A nested tuple must retain its boolean value, including UNKNOWN for a missing TAG.
+      try (ResultSet rows = statement.executeQuery(select + "(" + all + ") = true")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,", "2,", "3,"));
+      }
+      try (ResultSet rows = statement.executeQuery(select + "(" + all + ") is null")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("5,"));
+      }
+      for (String predicate :
+          List.of(
+              all + " and columns('^v$') > 1",
+              "case when v > 1 then " + all + " else false end",
+              "if(v > 1, " + all + ", false)")) {
+        try (ResultSet rows = statement.executeQuery(select + predicate)) {
+          TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("2,", "3,"));
+        }
+      }
+      try (ResultSet rows =
+          statement.executeQuery(select + "columns('^tag[12]$') <> 'b' and " + all)) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("3,"));
+      }
+      try (ResultSet rows =
+          statement.executeQuery(
+              select
+                  + "tag1='a' and tag2='b' and tag3='c' and tag4='d' and "
+                  + tags
+                  + " in ("
+                  + first
+                  + ",('a','b','e',null))")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,"));
+      }
+      String excluded =
+          IntStream.range(0, 32)
+              .mapToObj(i -> "('x" + i + "','y" + i + "')")
+              .collect(Collectors.joining(","));
+      String notIn = "(tag1,tag2) not in (" + excluded + ")";
+      // Expanding these tuples into independent device patterns would generate 2^32 cases.
+      for (String sql :
+          List.of(
+              select + notIn,
+              select + notIn + " or false",
+              "select v from (select * from meters) t where " + notIn)) {
+        try (ResultSet rows = statement.executeQuery(sql)) {
+          TestUtils.assertResultSetEqualUnordered(
+              rows, "v,", List.of("1,", "2,", "3,", "4,", "5,", "6,"));
+        }
+      }
+      try (ResultSet rows =
+          statement.executeQuery(select + tags + " in (" + first + ") or tag1='c'")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,", "3,"));
+      }
+    }
   }
 
   @Test

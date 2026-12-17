@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.exception.MetadataException;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.fast.reader.CompactionChunkReader;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.utils.CompactionTestFileWriter;
@@ -121,7 +122,7 @@ public class FastCompactionPerformerWithInconsistentCompressionTypeAndEncodingTe
             unseqResources,
             new FastCompactionPerformer(true),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
 
     Assert.assertTrue(task.start());
     TsFileResource targetFile = tsFileManager.getTsFileList(true).get(0);
@@ -199,7 +200,7 @@ public class FastCompactionPerformerWithInconsistentCompressionTypeAndEncodingTe
             unseqResources,
             new FastCompactionPerformer(true),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
 
     Assert.assertTrue(task.start());
     TsFileResource targetFile = tsFileManager.getTsFileList(true).get(0);
@@ -273,7 +274,7 @@ public class FastCompactionPerformerWithInconsistentCompressionTypeAndEncodingTe
             unseqResources,
             new FastCompactionPerformer(true),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
 
     Assert.assertTrue(task.start());
     TsFileResource targetFile = tsFileManager.getTsFileList(true).get(0);
@@ -324,7 +325,7 @@ public class FastCompactionPerformerWithInconsistentCompressionTypeAndEncodingTe
             unseqResources,
             new FastCompactionPerformer(true),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
 
     Assert.assertTrue(task.start());
     TsFileResource targetFile = tsFileManager.getTsFileList(true).get(0);
@@ -402,7 +403,7 @@ public class FastCompactionPerformerWithInconsistentCompressionTypeAndEncodingTe
             unseqResources,
             new FastCompactionPerformer(true),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
 
     Assert.assertTrue(task.start());
     TsFileResource targetFile = tsFileManager.getTsFileList(true).get(0);
@@ -476,7 +477,7 @@ public class FastCompactionPerformerWithInconsistentCompressionTypeAndEncodingTe
             unseqResources,
             new FastCompactionPerformer(true),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
 
     Assert.assertTrue(task.start());
     TsFileResource targetFile = tsFileManager.getTsFileList(true).get(0);

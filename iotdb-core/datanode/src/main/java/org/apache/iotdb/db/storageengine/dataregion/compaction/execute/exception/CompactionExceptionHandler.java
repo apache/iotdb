@@ -25,7 +25,6 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.Com
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResourceList;
-import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResourceStatus;
 import org.apache.iotdb.db.storageengine.rescon.memory.TsFileResourceManager;
 
 import org.apache.tsfile.external.commons.io.FileUtils;
@@ -46,7 +45,7 @@ public class CompactionExceptionHandler {
 
   @SuppressWarnings("squid:S107")
   public static void handleException(
-      String fullStorageGroupName,
+      String fullDatabaseName,
       File logFile,
       List<TsFileResource> targetResourceList,
       List<TsFileResource> seqResourceList,
@@ -66,7 +65,7 @@ public class CompactionExceptionHandler {
       LOGGER.info(
           StorageEngineMessages
               .STORAGE_LOG_COMPACTION_EXCEPTIONHANDLER_SPACE_COMPACTION_START_HANDLING_1B55549F,
-          fullStorageGroupName,
+          fullDatabaseName,
           compactionType,
           seqResourceList,
           unseqResourceList);
@@ -88,7 +87,7 @@ public class CompactionExceptionHandler {
                 tsFileManager,
                 timePartition,
                 isTargetSequence,
-                fullStorageGroupName);
+                fullDatabaseName);
       } else {
         handleSuccess =
             handleWhenSomeSourceFilesLost(
@@ -96,7 +95,7 @@ public class CompactionExceptionHandler {
                 seqResourceList,
                 unseqResourceList,
                 lostSourceFiles,
-                fullStorageGroupName);
+                fullDatabaseName);
       }
 
       if (!handleSuccess) {
@@ -104,7 +103,7 @@ public class CompactionExceptionHandler {
             StorageEngineMessages
                 .STORAGE_LOG_COMPACTION_EXCEPTIONHANDLER_FAIL_TO_HANDLE_SPACE_COMPACTION_B21F170F,
             compactionType,
-            fullStorageGroupName);
+            fullDatabaseName);
       } else {
         FileUtils.delete(logFile);
       }
@@ -114,7 +113,7 @@ public class CompactionExceptionHandler {
           StorageEngineMessages
               .STORAGE_LOG_COMPACTION_EXCEPTIONHANDLER_EXCEPTION_OCCURS_WHEN_HANDLING_B6C9751E,
           compactionType,
-          fullStorageGroupName);
+          fullDatabaseName);
     }
   }
 
@@ -143,7 +142,7 @@ public class CompactionExceptionHandler {
       TsFileManager tsFileManager,
       long timePartition,
       boolean isTargetSequence,
-      String fullStorageGroupName)
+      String fullDatabaseName)
       throws IOException {
     TsFileResourceList unseqTsFileResourceList =
         tsFileManager.getOrCreateUnsequenceListByTimePartition(timePartition);
@@ -167,7 +166,7 @@ public class CompactionExceptionHandler {
           LOGGER.error(
               StorageEngineMessages
                   .STORAGE_LOG_COMPACTION_EXCEPTION_FAIL_TO_DELETE_TARGET_TSFILE_WHEN_HANDLING_DC19DC8A,
-              fullStorageGroupName,
+              fullDatabaseName,
               targetTsFile);
           removeAllTargetFile = false;
         }
@@ -215,11 +214,10 @@ public class CompactionExceptionHandler {
       List<TsFileResource> sourceSeqResourceList,
       List<TsFileResource> sourceUnseqResourceList,
       List<TsFileResource> lostSourceResourceList,
-      String fullStorageGroupName)
+      String fullDatabaseName)
       throws IOException {
     // check whether is all target files complete
-    if (!checkIsTargetFilesComplete(
-        targetResourceList, lostSourceResourceList, fullStorageGroupName)) {
+    if (!checkIsTargetFilesComplete(targetResourceList, lostSourceResourceList, fullDatabaseName)) {
       return false;
     }
 
@@ -235,7 +233,7 @@ public class CompactionExceptionHandler {
   private static boolean checkIsTargetFilesComplete(
       List<TsFileResource> targetResources,
       List<TsFileResource> lostSourceResources,
-      String fullStorageGroupName)
+      String fullDatabaseName)
       throws IOException {
     for (TsFileResource targetResource : targetResources) {
       if (targetResource.isDeleted()) {
@@ -244,13 +242,13 @@ public class CompactionExceptionHandler {
         continue;
       } else {
         // set target resources to CLOSED, so that they can be selected to compact
-        targetResource.setStatus(TsFileResourceStatus.NORMAL);
+        targetResource.toNormalStatus();
       }
       if (!TsFileUtils.isTsFileComplete(targetResource.getTsFile())) {
         LOGGER.error(
             StorageEngineMessages
                 .STORAGE_LOG_COMPACTION_EXCEPTIONHANDLER_TARGET_FILE_IS_NOT_COMPLETE_91E81106,
-            fullStorageGroupName,
+            fullDatabaseName,
             targetResource,
             lostSourceResources);
         return false;
