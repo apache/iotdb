@@ -480,6 +480,19 @@ public class IoTDBSessionSimpleIT {
                   Collections.singletonList(true)));
       assertFalse(session.checkTimeseriesExists("root.sg.d2.s2"));
 
+      session.insertRecord(
+          "root.sg.d1",
+          1L,
+          Collections.singletonList("s3"),
+          Collections.singletonList(TSDataType.INT64),
+          Collections.<Object>singletonList(42L));
+      assertTrue(session.checkTimeseriesExists("root.sg.d1.s3"));
+      try (SessionDataSet result = session.executeQueryStatement("SELECT s3 FROM root.sg.d1")) {
+        DataIterator iterator = result.iterator();
+        assertTrue(iterator.next());
+        assertEquals(42L, iterator.getLong("root.sg.d1.s3"));
+      }
+
       ISessionPool pool = EnvFactory.getEnv().getSessionPool(1);
       try {
         pool.createMultiTimeseries(

@@ -2842,18 +2842,21 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
       pathPatternTree.appendFullPath(entry.getKey().concatNode(ONE_LEVEL_PATH_WILDCARD));
     }
 
-    final ISchemaTree schemaTree = schemaFetcher.fetchSchema(pathPatternTree, true, context, false);
-    for (final Map.Entry<PartialPath, Pair<Boolean, MeasurementGroup>> entry :
-        internalCreateMultiTimeSeriesStatement.getDeviceMap().entrySet()) {
-      final DeviceSchemaInfo deviceSchemaInfo =
-          schemaTree.searchDeviceSchemaInfo(entry.getKey(), Collections.emptyList());
-      if (deviceSchemaInfo != null
-          && deviceSchemaInfo.isAligned() != Boolean.TRUE.equals(entry.getValue().left)) {
-        throw new SemanticException(
-            String.format(
-                DataNodeQueryMessages
-                    .EXCEPTION_TIME_SERIES_UNDER_DEVICE_ARG_MUST_USE_THE_SAME_ALIGNMENT_64142589,
-                entry.getKey()));
+    if (internalCreateMultiTimeSeriesStatement.isDeviceAlignmentCheckRequired()) {
+      final ISchemaTree schemaTree =
+          schemaFetcher.fetchSchema(pathPatternTree, true, context, false);
+      for (final Map.Entry<PartialPath, Pair<Boolean, MeasurementGroup>> entry :
+          internalCreateMultiTimeSeriesStatement.getDeviceMap().entrySet()) {
+        final DeviceSchemaInfo deviceSchemaInfo =
+            schemaTree.searchDeviceSchemaInfo(entry.getKey(), Collections.emptyList());
+        if (deviceSchemaInfo != null
+            && deviceSchemaInfo.isAligned() != Boolean.TRUE.equals(entry.getValue().left)) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages
+                      .EXCEPTION_TIME_SERIES_UNDER_DEVICE_ARG_MUST_USE_THE_SAME_ALIGNMENT_64142589,
+                  entry.getKey()));
+        }
       }
     }
 

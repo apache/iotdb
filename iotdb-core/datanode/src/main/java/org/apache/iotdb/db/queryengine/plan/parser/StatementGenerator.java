@@ -728,7 +728,7 @@ public class StatementGenerator {
       }
     }
     PERFORMANCE_OVERVIEW_METRICS.recordParseCost(System.nanoTime() - startTime);
-    return new InternalCreateMultiTimeSeriesStatement(deviceMap);
+    return new InternalCreateMultiTimeSeriesStatement(deviceMap, true);
   }
 
   private static void checkCreateTimeseriesListSize(String name, List<?> values, int size) {
