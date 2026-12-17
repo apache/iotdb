@@ -25,6 +25,7 @@ import org.apache.iotdb.calc.plan.planner.memory.MemoryReservationManager;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.SettableFuture;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlock;
@@ -70,9 +71,16 @@ public class UnpivotOperatorTest {
     private final TsBlock[] blocks;
     private int index;
     private boolean closed;
+    private boolean blockAfterNextBlock;
+    private ListenableFuture<?> blocked = NOT_BLOCKED;
 
     private Input(TsBlock... blocks) {
       this.blocks = blocks;
+    }
+
+    private Input blockAfterNextBlock() {
+      this.blockAfterNextBlock = true;
+      return this;
     }
 
     @Override
@@ -82,7 +90,7 @@ public class UnpivotOperatorTest {
 
     @Override
     public ListenableFuture<?> isBlocked() {
-      return NOT_BLOCKED;
+      return blocked;
     }
 
     @Override
@@ -92,10 +100,18 @@ public class UnpivotOperatorTest {
 
     @Override
     public TsBlock next() {
+      if (!blocked.isDone()) {
+        throw new IllegalStateException("Source handle is blocked.");
+      }
       if (!hasNext()) {
         throw new IllegalStateException();
       }
-      return blocks[index++];
+      TsBlock result = blocks[index++];
+      if (blockAfterNextBlock) {
+        blocked = SettableFuture.create();
+        blockAfterNextBlock = false;
+      }
+      return result;
     }
 
     @Override
@@ -211,6 +227,25 @@ public class UnpivotOperatorTest {
   public void testBlockBoundary() throws Exception {
     UnpivotOperator operator = operator(new Input(input(), input()), false);
     assertEquals(6, operator.next().getPositionCount());
+    assertTrue(operator.isFinished());
+    operator.close();
+  }
+
+  @Test
+  public void testDoesNotReadBlockedChildInSameNextCall() throws Exception {
+    Input child = new Input(input(), input()).blockAfterNextBlock();
+    UnpivotOperator operator = operator(child, false);
+    TsBlock first = operator.next();
+    assertEquals(3, first.getPositionCount());
+    assertFalse(child.isBlocked().isDone());
+    assertTrue(operator.hasNext());
+    assertEquals(child.isBlocked(), operator.isBlocked());
+
+    @SuppressWarnings("unchecked")
+    SettableFuture<Void> blocked = (SettableFuture<Void>) child.isBlocked();
+    blocked.set(null);
+    TsBlock second = operator.next();
+    assertEquals(3, second.getPositionCount());
     assertTrue(operator.isFinished());
     operator.close();
   }

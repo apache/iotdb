@@ -114,6 +114,9 @@ public final class UnpivotOperator implements ProcessOperator {
         if (!child.hasNextWithTimer()) {
           break;
         }
+        if (!child.isBlocked().isDone()) {
+          break;
+        }
         input = child.nextWithTimer();
         row = 0;
         source = 0;
