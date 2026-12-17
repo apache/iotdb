@@ -33,6 +33,18 @@ public interface IQueryExecution {
 
   void start();
 
+  /**
+   * Starts this execution and runs {@code beforeDispatch} before fragment instance dispatch begins.
+   * Implementations that separate planning from dispatch invoke the callback immediately before
+   * scheduler dispatch; the default implementation invokes it immediately before {@link #start()}.
+   */
+  default void startWithPreDispatch(Runnable beforeDispatch) {
+    if (beforeDispatch != null) {
+      beforeDispatch.run();
+    }
+    start();
+  }
+
   void stop(Throwable t);
 
   void stopAndCleanup(Throwable t);
