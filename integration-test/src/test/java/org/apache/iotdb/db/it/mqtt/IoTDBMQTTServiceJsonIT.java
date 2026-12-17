@@ -28,6 +28,7 @@ import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 import org.apache.iotdb.itbase.env.BaseEnv;
 import org.apache.iotdb.rpc.StatementExecutionException;
+import org.apache.iotdb.service.rpc.thrift.TSConnectionInfo;
 import org.apache.iotdb.service.rpc.thrift.TSConnectionType;
 
 import org.apache.tsfile.read.common.Field;
@@ -74,9 +75,6 @@ public class IoTDBMQTTServiceJsonIT {
     BaseEnv baseEnv = EnvFactory.getEnv();
     baseEnv.getConfig().getDataNodeConfig().setEnableMQTTService(true);
     baseEnv.getConfig().getDataNodeConfig().setMqttPayloadFormatter(FORMATTER);
-    // Keep the PUBLISH callback behind the rest of the CONNECT callback once its session is
-    // visible to fetchAllConnections().
-    baseEnv.getConfig().getDataNodeConfig().setMqttHandlerPoolSize(1);
     baseEnv.initClusterEnvironment();
   }
 
@@ -87,35 +85,53 @@ public class IoTDBMQTTServiceJsonIT {
 
   @Before
   public void setUp() throws Exception {
+    // A delayed disconnect must not remove the next test's broker session. Keep IDs within the
+    // 23-character MQTT 3.1 limit.
+    connection = createMqtt(newClientId(), USER, PASSWORD).blockingConnection();
+    connection.connect();
+  }
+
+  private MQTT createMqtt(String clientId, String user, String password) throws Exception {
     DataNodeWrapper dataNodeWrapper = EnvFactory.getEnv().getDataNodeWrapper(0);
     MQTT mqtt = new MQTT();
     mqtt.setHost(
         System.getProperty("RemoteIp", dataNodeWrapper.getIp()), dataNodeWrapper.getMqttPort());
-    mqtt.setUserName(USER);
-    mqtt.setPassword(PASSWORD);
+    mqtt.setUserName(user);
+    mqtt.setPassword(password);
     mqtt.setConnectAttemptsMax(3);
     mqtt.setReconnectDelay(1000);
-    // A delayed disconnect must not remove the next test's broker session. Keep IDs within the
-    // 23-character MQTT 3.1 limit.
-    String clientId = "client-" + UUID.randomUUID().toString().substring(0, 16);
     mqtt.setClientId(clientId);
+    return mqtt;
+  }
 
-    connection = mqtt.blockingConnection();
-    connection.connect();
-    // CONNACK can arrive before the CONNECT interceptor registers the IoTDB session.
-    try (ISession session =
-        EnvFactory.getEnv().getSessionConnection(List.of(dataNodeWrapper.getIpAndPortString()))) {
-      Awaitility.await("MQTT session " + clientId + " on " + dataNodeWrapper.getIpAndPortString())
-          .atMost(1, TimeUnit.MINUTES)
-          .pollDelay(0, TimeUnit.MILLISECONDS)
-          .pollInterval(100, TimeUnit.MILLISECONDS)
-          .until(
-              () ->
-                  session.fetchAllConnections().getConnectionInfoList().stream()
-                      .anyMatch(
-                          info ->
-                              info.getType() == TSConnectionType.MQTT_BASED
-                                  && clientId.equals(info.getConnectionId())));
+  private static String newClientId() {
+    return "client-" + UUID.randomUUID().toString().substring(0, 16);
+  }
+
+  private static ISession openSessionOnMqttNode() throws Exception {
+    DataNodeWrapper dataNodeWrapper = EnvFactory.getEnv().getDataNodeWrapper(0);
+    return EnvFactory.getEnv().getSessionConnection(List.of(dataNodeWrapper.getIpAndPortString()));
+  }
+
+  private static TSConnectionInfo findMqttConnection(ISession session, String clientId)
+      throws Exception {
+    for (TSConnectionInfo info : session.fetchAllConnections().getConnectionInfoList()) {
+      if (info.getType() == TSConnectionType.MQTT_BASED
+          && clientId.equals(info.getConnectionId())) {
+        return info;
+      }
+    }
+    return null;
+  }
+
+  private static boolean hasPoint(ISession session, String sql) throws Exception {
+    try (final SessionDataSet dataSet = session.executeQueryStatement(sql)) {
+      return dataSet.hasNext();
+    } catch (StatementExecutionException e) {
+      if (e.getMessage() != null && e.getMessage().contains("does not exist")) {
+        return false;
+      }
+      throw e;
     }
   }
 
@@ -544,6 +560,173 @@ public class IoTDBMQTTServiceJsonIT {
       }
       assertEquals(1, timeseriesCount);
       assertFalse(session.checkTimeseriesExists("root.sg.invalid.a.b"));
+    }
+  }
+
+  /**
+   * Connect and publish with QoS 1 right after CONNACK without waiting for the broker session to
+   * appear in the connection list; the published message must be written with the new session.
+   */
+  @Test
+  public void testPublishImmediatelyAfterConnect() throws Exception {
+    BlockingConnection immediateConnection =
+        createMqtt(newClientId(), USER, PASSWORD).blockingConnection();
+    immediateConnection.connect();
+    try (final ISession session = EnvFactory.getEnv().getSessionConnection()) {
+      String payload =
+          "{"
+              + "\"device\":\"root.sg.immediate\","
+              + "\"timestamp\":1,"
+              + "\"measurements\":[\"s1\"],"
+              + "\"values\":[42.5]"
+              + "}";
+
+      immediateConnection.publish(
+          "root.sg.immediate", payload.getBytes(), QoS.AT_LEAST_ONCE, false);
+      Awaitility.await()
+          .atMost(3, TimeUnit.MINUTES)
+          .pollDelay(0, TimeUnit.MILLISECONDS)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(
+              () -> {
+                try (final SessionDataSet dataSet =
+                    session.executeQueryStatement(
+                        "select s1 from root.sg.immediate where time = 1")) {
+                  return dataSet.hasNext()
+                      && Math.abs(dataSet.next().getFields().get(0).getDoubleV() - 42.5) < 0.001;
+                } catch (StatementExecutionException e) {
+                  if (e.getMessage() != null && e.getMessage().contains("does not exist")) {
+                    return false;
+                  } else {
+                    throw e;
+                  }
+                }
+              });
+      try (final SessionDataSet dataSet =
+          session.executeQueryStatement("select s1 from root.sg.immediate where time = 1")) {
+        assertTrue(dataSet.hasNext());
+        assertEquals(42.5, dataSet.next().getFields().get(0).getDoubleV(), 0.001);
+      }
+    } finally {
+      if (immediateConnection.isConnected()) {
+        immediateConnection.disconnect();
+      }
+    }
+  }
+
+  /**
+   * Lose a connection without sending DISCONNECT; the MQTT session must be closed instead of
+   * staying registered forever.
+   */
+  @Test
+  public void testSessionClosedWhenConnectionLost() throws Exception {
+    String clientId = newClientId();
+    BlockingConnection lostConnection = createMqtt(clientId, USER, PASSWORD).blockingConnection();
+    lostConnection.connect();
+    try (final ISession session = openSessionOnMqttNode()) {
+      Awaitility.await("MQTT session " + clientId + " registered")
+          .atMost(1, TimeUnit.MINUTES)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(() -> findMqttConnection(session, clientId) != null);
+
+      // Close the transport without a DISCONNECT packet, as when a device loses its network.
+      lostConnection.kill();
+
+      Awaitility.await("MQTT session " + clientId + " released after connection loss")
+          .atMost(1, TimeUnit.MINUTES)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(() -> findMqttConnection(session, clientId) == null);
+    } finally {
+      if (lostConnection.isConnected()) {
+        lostConnection.disconnect();
+      }
+    }
+  }
+
+  /**
+   * Reconnect with the same client ID as another user after the first connection is lost. The new
+   * connection must use the new login's credentials, and the late cleanup of the old connection
+   * must not remove the new session.
+   */
+  @Test
+  public void testReconnectAfterConnectionLostUsesNewLogin() throws Exception {
+    String clientId = newClientId();
+    String username = "mqttu" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    String password = "MqttReconnect!2026";
+    BlockingConnection firstConnection = createMqtt(clientId, USER, PASSWORD).blockingConnection();
+    BlockingConnection secondConnection = null;
+    ISession adminSession = EnvFactory.getEnv().getSessionConnection();
+    try {
+      adminSession.executeNonQueryStatement("CREATE USER " + username + " '" + password + "'");
+      firstConnection.connect();
+      String firstPayload =
+          "{"
+              + "\"device\":\"root.sg.reconnect\","
+              + "\"timestamp\":1,"
+              + "\"measurements\":[\"s1\"],"
+              + "\"values\":[1.0]"
+              + "}";
+      firstConnection.publish(
+          "root.sg.reconnect", firstPayload.getBytes(), QoS.AT_LEAST_ONCE, false);
+      try (final ISession session = openSessionOnMqttNode()) {
+        Awaitility.await("first message written with the first login")
+            .atMost(3, TimeUnit.MINUTES)
+            .pollInterval(100, TimeUnit.MILLISECONDS)
+            .until(() -> hasPoint(session, "select s1 from root.sg.reconnect where time = 1"));
+      }
+
+      firstConnection.kill();
+
+      secondConnection = createMqtt(clientId, username, password).blockingConnection();
+      secondConnection.connect();
+      try (final ISession session = openSessionOnMqttNode()) {
+        Awaitility.await("MQTT session " + clientId + " uses the new login " + username)
+            .atMost(1, TimeUnit.MINUTES)
+            .pollInterval(100, TimeUnit.MILLISECONDS)
+            .until(
+                () -> {
+                  TSConnectionInfo info = findMqttConnection(session, clientId);
+                  return info != null && username.equals(info.getUserName());
+                });
+
+        String secondPayload =
+            "{"
+                + "\"device\":\"root.sg.reconnect\","
+                + "\"timestamp\":2,"
+                + "\"measurements\":[\"s1\"],"
+                + "\"values\":[2.0]"
+                + "}";
+        secondConnection.publish(
+            "root.sg.reconnect", secondPayload.getBytes(), QoS.AT_LEAST_ONCE, false);
+
+        // The new user has no write permission, so the second point must not be written. The
+        // session must survive the cleanup of the old connection (including the grace period).
+        Awaitility.await(
+                "session uses the new login and the new user's permissions throughout cleanup")
+            .during(2, TimeUnit.SECONDS)
+            .atMost(3, TimeUnit.SECONDS)
+            .pollInterval(100, TimeUnit.MILLISECONDS)
+            .until(
+                () -> {
+                  TSConnectionInfo info = findMqttConnection(session, clientId);
+                  return info != null
+                      && username.equals(info.getUserName())
+                      && !hasPoint(session, "select s1 from root.sg.reconnect where time = 2");
+                });
+      }
+    } finally {
+      if (firstConnection.isConnected()) {
+        firstConnection.disconnect();
+      }
+      if (secondConnection != null && secondConnection.isConnected()) {
+        secondConnection.disconnect();
+      }
+      try {
+        adminSession.executeNonQueryStatement("DROP USER " + username);
+      } catch (Exception ignored) {
+        // Best-effort cleanup of the test user.
+      }
+      adminSession.close();
     }
   }
 }
