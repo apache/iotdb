@@ -217,14 +217,14 @@ Apache License 2.0
 ------------------
 at.yawk.lz4:lz4-java:1.11.4
 cglib:cglib:3.3.0
-com.fasterxml.jackson.core:jackson-annotations:2.18.12
-com.fasterxml.jackson.core:jackson-core:2.18.12 (bundles FastDoubleParser, MIT License, with portions of fast_double_parser, Boost Software License 1.0, fast_float, MIT License, and bigint, BSD 2-Clause; and Schubfach, MIT License)
-com.fasterxml.jackson.core:jackson-databind:2.18.12
-com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.21.1
-com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.18.12
-com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-base:2.18.12
-com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-json-provider:2.18.12
-com.fasterxml.jackson.module:jackson-module-jakarta-xmlbind-annotations:2.18.12
+com.fasterxml.jackson.core:jackson-annotations:2.21
+com.fasterxml.jackson.core:jackson-core:2.21.10 (bundles FastDoubleParser, MIT License, with portions of fast_double_parser, Boost Software License 1.0, fast_float, MIT License, and bigint, BSD 2-Clause; and Schubfach, MIT License)
+com.fasterxml.jackson.core:jackson-databind:2.21.10
+com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.21.10
+com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.21.10
+com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-base:2.21.10
+com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-json-provider:2.21.10
+com.fasterxml.jackson.module:jackson-module-jakarta-xmlbind-annotations:2.21.10
 com.github.moquette-io.moquette:moquette-broker:0.18.0
 commons-cli:commons-cli:1.5.0
 io.airlift:units:1.7
