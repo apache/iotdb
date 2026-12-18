@@ -47,6 +47,7 @@ import org.junit.Test;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -64,6 +65,34 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
 
   private static final String TABLE_NAME = "resume_table";
   private static final int ROW_COUNT = 4_000;
+
+  @Test
+  public void testRootPrefixedTableNameIsParsed() throws Exception {
+    final File file =
+        new File(Files.createTempDirectory("root-table").toFile(), "root-table.tsfile");
+    writeTableModelTsFile(file, 2, 64, 0, "root.t0");
+    try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getAbsolutePath());
+        final TsFileInsertionEventTableParserTabletIterator iterator =
+            new TsFileInsertionEventTableParserTabletIterator(
+                reader,
+                entry -> true,
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                PatternTreeMapFactory.getModsPatternTreeMap(),
+                Long.MIN_VALUE,
+                Long.MAX_VALUE)) {
+      int rows = 0;
+      while (iterator.hasNext()) {
+        final Tablet tablet = iterator.next();
+        Assert.assertEquals("root.t0", tablet.getTableName());
+        rows += tablet.getRowSize();
+      }
+      Assert.assertEquals(64, rows);
+    }
+  }
 
   @Test
   public void testEncryptedTableParserReadsPageAeadFile() throws Exception {
@@ -410,12 +439,20 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
       writeTableModelTsFile(file, fieldCount, 64);
 
       final AtomicInteger chunkReadCount = new AtomicInteger(0);
+      final AtomicInteger memChunkReadCount = new AtomicInteger(0);
       long rowCount = 0;
       try (final TsFileSequenceReader countingReader =
               new TsFileSequenceReader(file.getAbsolutePath()) {
                 @Override
-                public Chunk readMemChunk(final ChunkMetadata metaData) throws IOException {
+                public ByteBuffer readChunk(final long position, final int dataSize)
+                    throws IOException {
                   chunkReadCount.incrementAndGet();
+                  return super.readChunk(position, dataSize);
+                }
+
+                @Override
+                public Chunk readMemChunk(final ChunkMetadata metaData) throws IOException {
+                  memChunkReadCount.incrementAndGet();
                   return super.readMemChunk(metaData);
                 }
               };
@@ -447,6 +484,7 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
       // The time chunk and each field chunk are read exactly once, however many subsets the budget
       // splits the table into
       Assert.assertEquals(fieldCount + 1, chunkReadCount.get());
+      Assert.assertEquals(0, memChunkReadCount.get());
     } finally {
       CommonDescriptor.getInstance()
           .getConfig()
@@ -461,6 +499,16 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
 
   private static void writeTableModelTsFile(
       final File file, final int fieldCount, final int rowCount, final int gap) throws Exception {
+    writeTableModelTsFile(file, fieldCount, rowCount, gap, TABLE_NAME);
+  }
+
+  private static void writeTableModelTsFile(
+      final File file,
+      final int fieldCount,
+      final int rowCount,
+      final int gap,
+      final String tableName)
+      throws Exception {
     final List<IMeasurementSchema> schemas = new ArrayList<>();
     final List<String> columnNames = new ArrayList<>();
     final List<TSDataType> dataTypes = new ArrayList<>();
@@ -479,8 +527,8 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
       categories.add(ColumnCategory.FIELD);
     }
     try (final TsFileWriter writer = new TsFileWriter(file)) {
-      writer.registerTableSchema(new TableSchema(TABLE_NAME, schemas, categories));
-      final Tablet tablet = new Tablet(TABLE_NAME, columnNames, dataTypes, categories, rowCount);
+      writer.registerTableSchema(new TableSchema(tableName, schemas, categories));
+      final Tablet tablet = new Tablet(tableName, columnNames, dataTypes, categories, rowCount);
       for (int row = 0; row < rowCount; ++row) {
         tablet.addTimestamp(row, row < rowCount / 2 ? row : row + gap);
         tablet.addValue(row, 0, "d0");

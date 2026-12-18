@@ -665,18 +665,32 @@ public class TsFileInsertionEventTableParserTabletIterator
     return result;
   }
 
+  /**
+   * Reads only the chunk body after its header has been read from the data reader. Calling {@link
+   * TsFileSequenceReader#readMemChunk(ChunkMetadata)} here would read and authenticate the header a
+   * second time; keeping the header on the data reader also lets the data reader's buffer hold the
+   * adjacent chunk body for the following read.
+   */
+  private Chunk readChunkBody(final ChunkMetadata metadata, final ChunkHeader header)
+      throws IOException {
+    return new Chunk(
+        header,
+        reader.readChunk(
+            metadata.getOffsetOfChunkHeader() + header.getSerializedSize(), header.getDataSize()),
+        reader.getEncryptParam());
+  }
+
   private void initChunkReader(final AbstractAlignedChunkMetadata alignedChunkMetadata)
       throws IOException {
     if (Objects.isNull(timeChunk)) {
       final ChunkMetadata timeMetadata =
           (ChunkMetadata) alignedChunkMetadata.getTimeChunkMetadata();
-      final ChunkHeader timeHeader =
-          metadataReader.readChunkHeader(timeMetadata.getOffsetOfChunkHeader());
+      final ChunkHeader timeHeader = reader.readChunkHeader(timeMetadata.getOffsetOfChunkHeader());
       final long timeReservation = chunkBaseline + timeHeader.getDataSize();
       if (allocatedMemoryBlockForChunk.getMemoryUsageInBytes() < timeReservation) {
         allocatedMemoryBlockForChunk.forceResize(timeReservation);
       }
-      final Chunk loadedTimeChunk = reader.readMemChunk(timeMetadata);
+      final Chunk loadedTimeChunk = readChunkBody(timeMetadata, timeHeader);
       ++chunkCount;
       if (!PageIo.hasPageInRange(loadedTimeChunk, startTime, endTime)) {
         loadedTimeChunk.close();
@@ -734,13 +748,13 @@ public class TsFileInsertionEventTableParserTabletIterator
           closePendingSubsetBoundaryChunk();
           final ChunkMetadata chunkMetadata = (ChunkMetadata) metadata;
           final ChunkHeader valueHeader =
-              metadataReader.readChunkHeader(chunkMetadata.getOffsetOfChunkHeader());
+              reader.readChunkHeader(chunkMetadata.getOffsetOfChunkHeader());
           final long requiredBytes = size + valueHeader.getDataSize();
           final boolean reserved = reserveChunkMemory(requiredBytes, hasSelectedNonNullChunk);
           if (!reserved) {
             break;
           }
-          chunk = reader.readMemChunk(chunkMetadata);
+          chunk = readChunkBody(chunkMetadata, valueHeader);
           ++chunkCount;
           try {
             chunkBytes = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk);
