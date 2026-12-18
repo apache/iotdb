@@ -83,6 +83,8 @@ public class ConsensusReqReaderTest {
   private static final String devicePath = "root.test_sg.test_d";
   private WALMode prevMode;
   private boolean prevWalFileListCacheEnabled;
+  private int prevWalBufferSize;
+  private int prevWalEntrySizeLimit;
   private WALNode walNode;
 
   @Before
@@ -90,6 +92,12 @@ public class ConsensusReqReaderTest {
     EnvironmentUtils.cleanDir(logDirectory);
     prevMode = config.getWalMode();
     prevWalFileListCacheEnabled = config.isWalFileListCacheEnabled();
+    prevWalBufferSize = config.getWalBufferSize();
+    // The public getter resolves a non-positive limit to the current buffer size. Restoring that
+    // value would permanently disconnect the entry limit from later buffer size changes.
+    final Field entryLimit = IoTDBConfig.class.getDeclaredField("walEntrySizeLimitInByte");
+    entryLimit.setAccessible(true);
+    prevWalEntrySizeLimit = entryLimit.getInt(config);
     config.setWalMode(WALMode.SYNC);
     config.setWalFileListCacheEnabled(true);
     walNode = new WALNode(identifier, logDirectory);
@@ -97,10 +105,15 @@ public class ConsensusReqReaderTest {
 
   @After
   public void tearDown() throws Exception {
-    walNode.close();
-    config.setWalMode(prevMode);
-    config.setWalFileListCacheEnabled(prevWalFileListCacheEnabled);
-    EnvironmentUtils.cleanDir(logDirectory);
+    try {
+      walNode.close();
+    } finally {
+      config.setWalBufferSize(prevWalBufferSize);
+      config.setWalEntrySizeLimitInByte(prevWalEntrySizeLimit);
+      config.setWalMode(prevMode);
+      config.setWalFileListCacheEnabled(prevWalFileListCacheEnabled);
+      EnvironmentUtils.cleanDir(logDirectory);
+    }
   }
 
   /** Verifies that reader access publishes an incrementally maintained file snapshot. */
@@ -354,53 +367,48 @@ public class ConsensusReqReaderTest {
     Assert.assertTrue(request.containsUserData());
   }
 
+  /** Two partition fragments must stay together even if the first exceeds the batch limit. */
   @Test
   public void testReqIteratorCollectsAllFragmentsBeforeApplyingBufferLimit() throws Exception {
-    final int previousWalBufferSize = config.getWalBufferSize();
-    final int previousWalEntrySizeLimit = config.getWalEntrySizeLimitInByte();
     final long partitionBoundary =
         CommonDescriptor.getInstance().getConfig().getTimePartitionInterval();
-    try {
-      final InsertTabletNode insertTabletNode =
-          getInsertTabletNode(devicePath, new long[] {partitionBoundary - 1, partitionBoundary});
-      insertTabletNode.setSearchIndex(1);
-      insertTabletNode.setLastFragment(false);
-      walNode.log(0, insertTabletNode, Collections.singletonList(new int[] {0, 1}));
-      insertTabletNode.setLastFragment(true);
-      walNode.log(0, insertTabletNode, Collections.singletonList(new int[] {1, 2}));
+    final InsertTabletNode insertTabletNode =
+        getInsertTabletNode(devicePath, new long[] {partitionBoundary - 1, partitionBoundary});
+    insertTabletNode.setSearchIndex(1);
+    insertTabletNode.setLastFragment(false);
+    walNode.log(0, insertTabletNode, Collections.singletonList(new int[] {0, 1}));
+    insertTabletNode.setLastFragment(true);
+    walNode.log(0, insertTabletNode, Collections.singletonList(new int[] {1, 2}));
 
-      final InsertRowNode followingInsertRowNode = getInsertRowNode(devicePath);
-      followingInsertRowNode.setSearchIndex(2);
-      walNode.log(0, followingInsertRowNode);
-      walNode.rollWALFile();
+    final InsertRowNode followingInsertRowNode = getInsertRowNode(devicePath);
+    followingInsertRowNode.setSearchIndex(2);
+    walNode.log(0, followingInsertRowNode);
+    walNode.rollWALFile();
 
-      config.setWalBufferSize(1);
-      config.setWalEntrySizeLimitInByte(1024 * 1024);
-      final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
-      Assert.assertTrue(iterator.hasNext());
-      final IndexedConsensusRequest fragmentedRequest = iterator.next();
-      Assert.assertEquals(1L, fragmentedRequest.getSearchIndex());
-      Assert.assertEquals(2, fragmentedRequest.getRequests().size());
-      final PlanNode firstFragment =
-          WALEntry.deserializeForConsensus(
-              fragmentedRequest.getRequests().get(0).serializeToByteBuffer());
-      final PlanNode secondFragment =
-          WALEntry.deserializeForConsensus(
-              fragmentedRequest.getRequests().get(1).serializeToByteBuffer());
-      Assert.assertTrue(firstFragment instanceof InsertTabletNode);
-      Assert.assertEquals(partitionBoundary - 1, ((InsertTabletNode) firstFragment).getTimes()[0]);
-      Assert.assertTrue(secondFragment instanceof InsertTabletNode);
-      Assert.assertEquals(partitionBoundary, ((InsertTabletNode) secondFragment).getTimes()[0]);
+    config.setWalBufferSize(1);
+    config.setWalEntrySizeLimitInByte(1024 * 1024);
+    final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
+    Assert.assertTrue(iterator.hasNext());
+    final IndexedConsensusRequest fragmentedRequest = iterator.next();
+    Assert.assertEquals(1L, fragmentedRequest.getSearchIndex());
+    Assert.assertEquals(2, fragmentedRequest.getRequests().size());
+    final PlanNode firstFragment =
+        WALEntry.deserializeForConsensus(
+            fragmentedRequest.getRequests().get(0).serializeToByteBuffer());
+    final PlanNode secondFragment =
+        WALEntry.deserializeForConsensus(
+            fragmentedRequest.getRequests().get(1).serializeToByteBuffer());
+    Assert.assertTrue(firstFragment instanceof InsertTabletNode);
+    Assert.assertEquals(partitionBoundary - 1, ((InsertTabletNode) firstFragment).getTimes()[0]);
+    Assert.assertTrue(secondFragment instanceof InsertTabletNode);
+    Assert.assertEquals(partitionBoundary, ((InsertTabletNode) secondFragment).getTimes()[0]);
 
-      Assert.assertTrue(iterator.hasNext());
-      Assert.assertEquals(2L, iterator.next().getSearchIndex());
-      Assert.assertFalse(iterator.hasNext());
-    } finally {
-      config.setWalBufferSize(previousWalBufferSize);
-      config.setWalEntrySizeLimitInByte(previousWalEntrySizeLimit);
-    }
+    Assert.assertTrue(iterator.hasNext());
+    Assert.assertEquals(2L, iterator.next().getSearchIndex());
+    Assert.assertFalse(iterator.hasNext());
   }
 
+  /** The first partition stays pending until the last fragment is sealed in a later WAL. */
   @Test
   public void testReqIteratorRetainsIncompleteFragmentsBetweenBatches() throws Exception {
     final long partitionBoundary =
@@ -436,10 +444,67 @@ public class ConsensusReqReaderTest {
     Assert.assertFalse(iterator.hasNext());
   }
 
-  /**
-   * The first batch reads ahead to index 2. Index 3 must be read after reopening the file, even
-   * when the new entry size limit would reject a rescan of index 1.
-   */
+  /** A new WAL sealed before the next poll must complete the split tablet on that first poll. */
+  @Test
+  public void testResumeIncompleteTabletAfterRollBetweenBatches() throws Exception {
+    final InsertRowNode first = getInsertRowNode(devicePath);
+    first.setSearchIndex(1);
+    walNode.log(0, first);
+    final long partition = CommonDescriptor.getInstance().getConfig().getTimePartitionInterval();
+    final InsertTabletNode tablet =
+        getInsertTabletNode(devicePath, new long[] {1, partition + 1, 2 * partition + 1});
+    tablet.setSearchIndex(2).setLastFragment(false);
+    walNode.log(0, tablet, Collections.singletonList(new int[] {0, 1}));
+    walNode.log(1, tablet, Collections.singletonList(new int[] {1, 2}));
+    walNode.rollWALFile();
+
+    config.setWalEntrySizeLimitInByte(1024 * 1024);
+    config.setWalBufferSize(1);
+    final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
+    Assert.assertEquals(1L, iterator.next().getSearchIndex());
+    tablet.setLastFragment(true);
+    walNode.log(2, tablet, Collections.singletonList(new int[] {2, 3}));
+    walNode.rollWALFile();
+
+    iterator.skipTo(2);
+    Assert.assertTrue(iterator.hasNext());
+    final IndexedConsensusRequest request = iterator.next();
+    Assert.assertEquals(2L, request.getSearchIndex());
+    Assert.assertEquals(3, request.getRequests().size());
+    for (int i = 0; i < 3; i++) {
+      final InsertTabletNode fragment =
+          (InsertTabletNode)
+              WALEntry.deserializeForConsensus(
+                  request.getRequests().get(i).serializeToByteBuffer());
+      Assert.assertEquals(i * partition + 1, fragment.getTimes()[0]);
+    }
+    Assert.assertFalse(iterator.hasNext());
+  }
+
+  /** The next entry exceeds the first batch's entry limit. Only its header is needed to stop. */
+  @Test
+  public void testBatchDefersLargeFollowingEntry() throws Exception {
+    final InsertRowNode first = getInsertRowNode(devicePath);
+    first.setSearchIndex(1);
+    walNode.log(0, first);
+    final InsertRowNode second = getInsertRowNode(devicePath);
+    second.setSearchIndex(2).setPhysicalTime(200);
+    second.getValues()[5] = new Binary(new byte[1024]);
+    walNode.log(0, second);
+    walNode.rollWALFile();
+
+    config.setWalBufferSize(1);
+    config.setWalEntrySizeLimitInByte(512);
+    final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
+    Assert.assertEquals(1L, iterator.next().getSearchIndex());
+    config.setWalEntrySizeLimitInByte(4096);
+    final IndexedConsensusRequest request = iterator.next();
+    Assert.assertEquals(2L, request.getSearchIndex());
+    Assert.assertEquals(200L, request.getPhysicalTime());
+    Assert.assertFalse(iterator.hasNext());
+  }
+
+  /** Reopen at index 2 even when the new entry size limit would reject a rescan of index 1. */
   @Test
   public void testSequentialSkipToResumesWithinFile() throws Exception {
     final InsertRowNode first = getInsertRowNode(devicePath);
@@ -454,26 +519,19 @@ public class ConsensusReqReaderTest {
     walNode.log(0, third);
     walNode.rollWALFile();
 
-    final int bufferSize = config.getWalBufferSize();
-    final int entryLimit = config.getWalEntrySizeLimitInByte();
-    try {
-      config.setWalBufferSize(512);
-      config.setWalEntrySizeLimitInByte(4096);
-      final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
-      Assert.assertEquals(1L, iterator.next().getSearchIndex());
-      config.setWalEntrySizeLimitInByte(512);
-      iterator.skipTo(2);
-      for (int index = 2; index <= 3; index++) {
-        final IndexedConsensusRequest request = iterator.next();
-        Assert.assertEquals(index, request.getSearchIndex());
-        Assert.assertEquals(100L * index, request.getPhysicalTime());
-        Assert.assertEquals(index, request.getNodeId());
-      }
-      Assert.assertFalse(iterator.hasNext());
-    } finally {
-      config.setWalBufferSize(bufferSize);
-      config.setWalEntrySizeLimitInByte(entryLimit);
+    config.setWalBufferSize(512);
+    config.setWalEntrySizeLimitInByte(4096);
+    final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
+    Assert.assertEquals(1L, iterator.next().getSearchIndex());
+    config.setWalEntrySizeLimitInByte(512);
+    iterator.skipTo(2);
+    for (int index = 2; index <= 3; index++) {
+      final IndexedConsensusRequest request = iterator.next();
+      Assert.assertEquals(index, request.getSearchIndex());
+      Assert.assertEquals(100L * index, request.getPhysicalTime());
+      Assert.assertEquals(index, request.getNodeId());
     }
+    Assert.assertFalse(iterator.hasNext());
   }
 
   /**
@@ -698,35 +756,28 @@ public class ConsensusReqReaderTest {
     walNode.log(0, failed);
     walNode.rollWALFile();
 
-    final int bufferSize = config.getWalBufferSize();
-    final int entryLimit = config.getWalEntrySizeLimitInByte();
-    try {
-      config.setWalEntrySizeLimitInByte(entryLimit);
-      config.setWalBufferSize(1);
-      final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
-      // The first batch has read index 2 but has not seen the failed write at index 3.
-      Assert.assertEquals(1L, iterator.next().getSearchIndex());
-      final InsertRowNode retry = getInsertRowNode(devicePath);
-      retry.setSearchIndex(3).setPhysicalTime(400).setNodeId(7);
-      walNode.log(0, retry);
-      walNode.rollWALFile();
+    config.setWalEntrySizeLimitInByte(1024 * 1024);
+    config.setWalBufferSize(1);
+    final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
+    // The first batch stops at the header of index 2, before the failed write at index 3.
+    Assert.assertEquals(1L, iterator.next().getSearchIndex());
+    final InsertRowNode retry = getInsertRowNode(devicePath);
+    retry.setSearchIndex(3).setPhysicalTime(400).setNodeId(7);
+    walNode.log(0, retry);
+    walNode.rollWALFile();
 
-      iterator.skipTo(2);
-      Assert.assertEquals(2L, iterator.next().getSearchIndex());
-      iterator.skipTo(3);
-      final IndexedConsensusRequest request = iterator.next();
-      Assert.assertEquals(3L, request.getSearchIndex());
-      Assert.assertEquals(400L, request.getPhysicalTime());
-      Assert.assertEquals(7, request.getNodeId());
-      Assert.assertEquals(1, request.getRequests().size());
-      Assert.assertTrue(
-          WALEntry.deserializeForConsensus(request.getRequests().get(0).serializeToByteBuffer())
-              instanceof InsertRowNode);
-      Assert.assertFalse(iterator.hasNext());
-    } finally {
-      config.setWalBufferSize(bufferSize);
-      config.setWalEntrySizeLimitInByte(entryLimit);
-    }
+    iterator.skipTo(2);
+    Assert.assertEquals(2L, iterator.next().getSearchIndex());
+    iterator.skipTo(3);
+    final IndexedConsensusRequest request = iterator.next();
+    Assert.assertEquals(3L, request.getSearchIndex());
+    Assert.assertEquals(400L, request.getPhysicalTime());
+    Assert.assertEquals(7, request.getNodeId());
+    Assert.assertEquals(1, request.getRequests().size());
+    Assert.assertTrue(
+        WALEntry.deserializeForConsensus(request.getRequests().get(0).serializeToByteBuffer())
+            instanceof InsertRowNode);
+    Assert.assertFalse(iterator.hasNext());
   }
 
   /** Cleanup of a newly sealed separator must not stall an already marked tail at index 2. */
@@ -776,31 +827,24 @@ public class ConsensusReqReaderTest {
     walNode.log(0, following);
     walNode.rollWALFile();
 
-    final int bufferSize = config.getWalBufferSize();
-    final int entryLimit = config.getWalEntrySizeLimitInByte();
-    try {
-      config.setWalEntrySizeLimitInByte(entryLimit);
-      config.setWalBufferSize(1);
-      final IndexedConsensusRequest request = iterator.next();
-      Assert.assertEquals(1L, request.getSearchIndex());
-      Assert.assertEquals(20L, request.getPhysicalTime());
-      Assert.assertEquals(5, request.getNodeId());
-      Assert.assertTrue(request.containsUserData());
-      Assert.assertEquals(2, request.getRequests().size());
-      for (int i = 0; i < 2; i++) {
-        final InsertRowNode row =
-            (InsertRowNode)
-                WALEntry.deserializeForConsensus(
-                    request.getRequests().get(i).serializeToByteBuffer());
-        Assert.assertEquals(100L + i, row.getTime());
-      }
-      iterator.skipTo(2);
-      Assert.assertEquals(2L, iterator.next().getSearchIndex());
-      Assert.assertFalse(iterator.hasNext());
-    } finally {
-      config.setWalBufferSize(bufferSize);
-      config.setWalEntrySizeLimitInByte(entryLimit);
+    config.setWalEntrySizeLimitInByte(1024 * 1024);
+    config.setWalBufferSize(1);
+    final IndexedConsensusRequest request = iterator.next();
+    Assert.assertEquals(1L, request.getSearchIndex());
+    Assert.assertEquals(20L, request.getPhysicalTime());
+    Assert.assertEquals(5, request.getNodeId());
+    Assert.assertTrue(request.containsUserData());
+    Assert.assertEquals(2, request.getRequests().size());
+    for (int i = 0; i < 2; i++) {
+      final InsertRowNode row =
+          (InsertRowNode)
+              WALEntry.deserializeForConsensus(
+                  request.getRequests().get(i).serializeToByteBuffer());
+      Assert.assertEquals(100L + i, row.getTime());
     }
+    iterator.skipTo(2);
+    Assert.assertEquals(2L, iterator.next().getSearchIndex());
+    Assert.assertFalse(iterator.hasNext());
   }
 
   /** A separator closes an unmarked attempt. Only the last attempt supplies data and metadata. */

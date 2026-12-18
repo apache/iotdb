@@ -19,10 +19,14 @@
 
 package org.apache.iotdb.db.storageengine.dataregion.wal.io;
 
+import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeType;
 import org.apache.iotdb.consensus.iot.log.ConsensusReqReader;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.SearchNode;
 import org.apache.iotdb.db.storageengine.dataregion.wal.buffer.WALEntry;
+import org.apache.iotdb.db.storageengine.dataregion.wal.buffer.WALEntryType;
+import org.apache.iotdb.db.storageengine.dataregion.wal.buffer.WALInfoEntry;
 
 import java.io.Closeable;
 import java.io.DataInputStream;
@@ -38,6 +42,9 @@ import java.util.List;
  */
 public class WALByteBufReader implements Closeable {
   private static final int READ_CHUNK_SIZE = 1024 * 1024;
+  // WALInfoEntry stores the encoded index after the entry header and plan node type.
+  public static final int SEARCH_INDEX_OFFSET =
+      WALInfoEntry.FIXED_SERIALIZED_SIZE + PlanNodeType.BYTES;
 
   private final WALMetaData metaData;
   private final WALInputStream walInputStream;
@@ -45,6 +52,8 @@ public class WALByteBufReader implements Closeable {
   private Iterator<Integer> sizeIterator;
   // V3: track current entry index to provide per-entry progress metadata
   private int currentEntryIndex = -1;
+  private ReadPosition headerPosition;
+  private ByteBuffer entryHeader;
 
   public WALByteBufReader(File logFile) throws IOException {
     this(new WALInputStream(logFile), null, null);
@@ -86,6 +95,26 @@ public class WALByteBufReader implements Closeable {
   }
 
   /**
+   * Read only the next entry's header, keeping the cursor at its start. If this entry belongs to
+   * the current group, next() reuses the prefix without reloading its compressed segment.
+   */
+  public long peekNextSearchIndex() throws IOException {
+    if (headerPosition == null) {
+      if (entryHeader == null) {
+        entryHeader = ByteBuffer.allocate(SEARCH_INDEX_OFFSET + Long.BYTES);
+      }
+      headerPosition = getReadPosition();
+      // Non-searchable entries may be shorter than the search index header.
+      entryHeader.limit(
+          Math.min(entryHeader.capacity(), metaData.getBuffersSize().get(currentEntryIndex + 1)));
+      logStream.readFully(entryHeader.array(), 0, entryHeader.limit());
+    }
+    return WALEntryType.valueOf(entryHeader.get(0)).needSearch()
+        ? SearchNode.extractSearchIndex(entryHeader.getLong(SEARCH_INDEX_OFFSET))
+        : SearchNode.NO_CONSENSUS_INDEX;
+  }
+
+  /**
    * Like {@link Iterator#next()}.
    *
    * @throws IOException when failing to read from channel.
@@ -110,7 +139,13 @@ public class WALByteBufReader implements Closeable {
      logStream.readFully, since this function does not change
      the position of the buffer.
     */
-    for (int offset = 0; offset < size; ) {
+    int offset = 0;
+    if (headerPosition != null) {
+      offset = entryHeader.limit();
+      System.arraycopy(entryHeader.array(), 0, buffer.array(), 0, offset);
+      headerPosition = null;
+    }
+    while (offset < size) {
       final int chunkSize = Math.min(READ_CHUNK_SIZE, size - offset);
       logStream.readFully(buffer.array(), offset, chunkSize);
       offset += chunkSize;
@@ -130,6 +165,7 @@ public class WALByteBufReader implements Closeable {
       walInputStream.skipToGivenLogicalPosition(logicalPosition);
     }
     sizeIterator = metaData.getBuffersSize().listIterator(entryIndex);
+    headerPosition = null;
     currentEntryIndex = entryIndex - 1;
     return true;
   }
@@ -161,6 +197,9 @@ public class WALByteBufReader implements Closeable {
 
   /** Saves a batch boundary for reopening the same sealed WAL file. */
   public ReadPosition getReadPosition() throws IOException {
+    if (headerPosition != null) {
+      return headerPosition;
+    }
     return new ReadPosition(
         walInputStream.logFile, metaData, currentEntryIndex + 1, walInputStream.getReadPosition());
   }

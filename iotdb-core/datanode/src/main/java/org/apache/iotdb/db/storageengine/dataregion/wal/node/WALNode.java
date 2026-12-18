@@ -21,7 +21,6 @@ package org.apache.iotdb.db.storageengine.dataregion.wal.node;
 
 import org.apache.iotdb.commons.consensus.DataRegionId;
 import org.apache.iotdb.commons.file.SystemFileFactory;
-import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeType;
 import org.apache.iotdb.commons.request.IConsensusRequest;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.consensus.common.request.IndexedConsensusRequest;
@@ -801,10 +800,12 @@ public class WALNode implements IWALNode {
       itr = null;
       while (insertNodes.isEmpty()) {
         if (filesToSearch == null) {
-          // A retry can be sealed while earlier requests in the batch are being consumed.
-          // Check the version only when the tail itself is next, and scan any newly sealed WALs
-          // before choosing the last group for this index.
-          if (pendingGroupEnded && getCurrentWALFileVersion() <= resumeFileVersion) {
+          // A roll can seal a retry or the rest of a split request while the previous batch is
+          // being consumed. Only report an incomplete tail after scanning all published versions.
+          if (getCurrentWALFileVersion() <= resumeFileVersion) {
+            if (!pendingGroupEnded) {
+              return false;
+            }
             collectPendingRequest();
             break;
           }
@@ -817,9 +818,6 @@ public class WALNode implements IWALNode {
           }
         }
         readBatch();
-        if (insertNodes.isEmpty() && !pendingGroupEnded) {
-          return false;
-        }
       }
       itr = insertNodes.listIterator();
       return true;
@@ -828,7 +826,6 @@ public class WALNode implements IWALNode {
     private void readBatch() {
       long batchMemorySize = 0;
       boolean firstFile = true;
-      COLLECT_FILE_LOOP:
       for (; currentFileIndex < filesToSearch.length - 1; currentFileIndex++) {
         final File file = filesToSearch[currentFileIndex];
         final boolean hasSearchIndex =
@@ -845,6 +842,15 @@ public class WALNode implements IWALNode {
             warnIfRequestMayBeIncomplete(file);
           }
           while (reader.hasNext()) {
+            // Known boundary: a single request can exceed walBufferSize. Keep its fragments and
+            // retries together, but defer the next index's payload until the next batch.
+            if (!pendingNodes.isEmpty()
+                && (!firstFile || batchMemorySize + pendingMemorySize > config.getWalBufferSize())
+                && reader.peekNextSearchIndex() > pendingSearchIndex) {
+              resumePosition = reader.getReadPosition();
+              collectPendingRequest();
+              return;
+            }
             final ByteBuffer entry = reader.next();
             final WALEntryType type = WALEntryType.valueOf(entry.get(0));
             if (type == WALEntryType.CONTINUOUS_SAME_SEARCH_INDEX_SEPARATOR_NODE) {
@@ -855,22 +861,16 @@ public class WALNode implements IWALNode {
             if (!type.needSearch()) {
               continue;
             }
-            // WALInfoEntry stores the encoded index after the entry header and plan node type.
-            final long encodedSearchIndex =
-                entry.getLong(WALInfoEntry.FIXED_SERIALIZED_SIZE + PlanNodeType.BYTES);
+            final long encodedSearchIndex = entry.getLong(WALByteBufReader.SEARCH_INDEX_OFFSET);
             final long index = SearchNode.extractSearchIndex(encodedSearchIndex);
             if (index == SearchNode.NO_CONSENSUS_INDEX || index < nextSearchIndex) {
               continue;
             }
 
-            boolean finishBatch = false;
             if (!pendingNodes.isEmpty() && index > pendingSearchIndex) {
               // Known limitation: a legacy separator may have been reclaimed. To keep replication
               // moving, a higher local index also closes an unmarked group, even a partial insert.
               batchMemorySize += collectPendingRequest();
-              // Known boundary: a single request can exceed walBufferSize. Split only between
-              // indexes so that a retry can still replace the whole previous group.
-              finishBatch = !firstFile || batchMemorySize > config.getWalBufferSize();
             } else if (pendingGroupEnded) {
               // A failed write can leave a complete WAL group and reuse its index on retry.
               // Known limitation: WAL has no success flag or attempt id. Without a boundary,
@@ -885,17 +885,8 @@ public class WALNode implements IWALNode {
                   index);
               nextSearchIndex = index;
             }
-            // Keep the lookahead entry as the next group's first fragment across batch boundaries.
             appendFragment(reader, type, entry);
             pendingGroupEnded = isLastFragment(type, encodedSearchIndex);
-            if (finishBatch) {
-              if (reader.hasNext()) {
-                resumePosition = reader.getReadPosition();
-              } else {
-                currentFileIndex++;
-              }
-              break COLLECT_FILE_LOOP;
-            }
           }
         } catch (Exception e) {
           resumePosition = null;
