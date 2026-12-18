@@ -22,6 +22,7 @@ package org.apache.iotdb.pipe.it.dual.treemodel.auto.basic;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
+import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.db.it.utils.TestUtils;
 import org.apache.iotdb.it.env.cluster.env.AbstractEnv;
@@ -561,8 +562,9 @@ public class IoTDBPipeLifeCycleIT extends AbstractPipeTreeModelSharedClusterIT {
           receiverEnv, "select * from root.db.**", "Time,root.db.d1.s1,", expectedResSet);
     }
 
-    executeOnBothEnvs(TestUtils::restartCluster);
-    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1");
+    TestUtils.restartCluster(receiverEnv);
+    TestUtils.restartCluster(senderEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1", SqlDialect.TREE);
 
     try (final SyncConfigNodeIServiceClient ignored =
         (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
@@ -784,9 +786,9 @@ public class IoTDBPipeLifeCycleIT extends AbstractPipeTreeModelSharedClusterIT {
 
     // Keep one side of the bidirectional pipes online while the other cluster recovers.
     TestUtils.restartCluster(senderEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1", SqlDialect.TREE);
     TestUtils.restartCluster(receiverEnv);
-    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1");
-    PipeTestUtils.awaitDataPipeTasksStarted(receiverEnv, "p1");
+    PipeTestUtils.awaitDataPipeTasksStarted(receiverEnv, "p1", SqlDialect.TREE);
 
     insertData(senderEnv, 400, 500);
     insertData(receiverEnv, 500, 600);

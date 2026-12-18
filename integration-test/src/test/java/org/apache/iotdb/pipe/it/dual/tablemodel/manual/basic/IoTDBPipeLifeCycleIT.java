@@ -21,8 +21,10 @@ package org.apache.iotdb.pipe.it.dual.tablemodel.manual.basic;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
+import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.db.it.utils.TestUtils;
+import org.apache.iotdb.it.env.cluster.env.AbstractEnv;
 import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.MultiClusterIT2DualTableManualBasic;
@@ -41,7 +43,6 @@ import org.junit.runner.RunWith;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import static org.apache.iotdb.db.it.utils.TestUtils.assertTableNonQueryTestFail;
@@ -410,15 +411,9 @@ public class IoTDBPipeLifeCycleIT extends AbstractPipeTableModelSharedClusterIT 
       TableModelUtils.assertCountData("test", "test", 200, receiverEnv, handleFailure);
     }
 
-    try {
-      TestUtils.restartCluster(receiverEnv);
-      TestUtils.restartCluster(senderEnv);
-    } catch (final Throwable e) {
-      e.printStackTrace();
-      return;
-    }
-
-    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1");
+    TestUtils.restartCluster(receiverEnv);
+    TestUtils.restartCluster(senderEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1", SqlDialect.TABLE);
 
     try (final SyncConfigNodeIServiceClient ignored =
         (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
@@ -470,41 +465,20 @@ public class IoTDBPipeLifeCycleIT extends AbstractPipeTableModelSharedClusterIT 
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(), client.startPipe("p1").getCode());
 
-      final AtomicInteger succeedNum = new AtomicInteger(0);
-      final Thread t =
-          new Thread(
-              () -> {
-                try {
-                  for (int i = 100; i < 200; ++i) {
-                    if (TableModelUtils.insertDataNotThrowError(
-                        "test", "test", i, i + 1, senderEnv)) {
-                      succeedNum.incrementAndGet();
-                    }
-                    Thread.sleep(100);
-                  }
-                } catch (InterruptedException ignored) {
-                }
-              });
-      t.start();
+      TableModelUtils.assertCountData("test", "test", 100, receiverEnv, handleFailure);
+      TestUtils.executeNonQuery(receiverEnv, "flush");
 
-      try {
-        TestUtils.restartCluster(receiverEnv);
-      } catch (final Throwable e) {
-        e.printStackTrace();
-        try {
-          t.interrupt();
-          t.join();
-        } catch (Throwable ignored) {
-        }
-        return;
-      }
+      // Queue a known batch while the receiver is offline, as in the tree-model test.
+      receiverEnv.shutdownAllDataNodes();
+      receiverEnv.shutdownAllConfigNodes();
+      TableModelUtils.insertData("test", "test", 100, 200, senderEnv);
+      receiverEnv.startAllConfigNodes();
+      receiverEnv.startAllDataNodes();
+      ((AbstractEnv) receiverEnv).checkClusterStatusWithoutUnknown();
+      TestUtils.awaitAllRegionsRunning(receiverEnv);
 
-      t.join();
-      client.stopPipe("p1");
-      client.startPipe("p1");
       TestUtils.executeNonQuery(senderEnv, "flush", null);
-      TableModelUtils.assertCountData(
-          "test", "test", 100 + succeedNum.get(), receiverEnv, handleFailure);
+      TableModelUtils.assertCountData("test", "test", 200, receiverEnv, handleFailure);
     }
   }
 
@@ -654,16 +628,10 @@ public class IoTDBPipeLifeCycleIT extends AbstractPipeTableModelSharedClusterIT 
 
     TableModelUtils.assertData("test", "test", 0, 400, receiverEnv, handleFailure);
 
-    try {
-      TestUtils.restartCluster(senderEnv);
-      TestUtils.restartCluster(receiverEnv);
-    } catch (final Throwable e) {
-      e.printStackTrace();
-      return;
-    }
-
-    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1");
-    PipeTestUtils.awaitDataPipeTasksStarted(receiverEnv, "p1");
+    TestUtils.restartCluster(senderEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1", SqlDialect.TABLE);
+    TestUtils.restartCluster(receiverEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(receiverEnv, "p1", SqlDialect.TABLE);
 
     TableModelUtils.insertData("test", "test", 400, 500, receiverEnv);
 

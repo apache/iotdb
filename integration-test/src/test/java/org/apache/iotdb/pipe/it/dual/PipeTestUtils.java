@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStatus;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
+import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.commons.service.metric.enums.Metric;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.confignode.rpc.thrift.TGetAllPipeInfoResp;
@@ -165,17 +166,17 @@ public class PipeTestUtils {
    * Wait until every running DataRegion pipe task has processed a heartbeat after cluster startup.
    * This confirms that the restored source and processor stages are active before the test writes.
    */
-  public static void awaitDataPipeTasksStarted(final BaseEnv senderEnv, final String pipeName)
-      throws Exception {
+  public static void awaitDataPipeTasksStarted(
+      final BaseEnv senderEnv, final String pipeName, final SqlDialect dialect) throws Exception {
     final PipeStaticMeta[] initialStaticMeta = {null};
     await()
-        .alias("Started DataRegion tasks of pipe " + pipeName)
+        .alias("Started DataRegion tasks of " + dialect + " pipe " + pipeName)
         .pollDelay(0, TimeUnit.MILLISECONDS)
         .pollInterval(500, TimeUnit.MILLISECONDS)
         .atMost(120, TimeUnit.SECONDS)
         .untilAsserted(
             () -> {
-              final PipeTaskSnapshot before = readPipeTaskSnapshot(senderEnv, pipeName);
+              final PipeTaskSnapshot before = readPipeTaskSnapshot(senderEnv, pipeName, dialect);
               if (initialStaticMeta[0] == null) {
                 initialStaticMeta[0] = before.staticMeta;
               }
@@ -185,7 +186,7 @@ public class PipeTestUtils {
                   before.staticMeta);
               assertPipeTaskHeartbeatsProcessed(before);
 
-              final PipeTaskSnapshot after = readPipeTaskSnapshot(senderEnv, pipeName);
+              final PipeTaskSnapshot after = readPipeTaskSnapshot(senderEnv, pipeName, dialect);
               Assert.assertEquals(
                   "Pipe changed while checking task startup", before.staticMeta, after.staticMeta);
               Assert.assertEquals(
@@ -304,6 +305,12 @@ public class PipeTestUtils {
 
   private static PipeTaskSnapshot readPipeTaskSnapshot(final BaseEnv env, final String pipeName)
       throws Exception {
+    // Completion barriers cover every model captured by the pipe.
+    return readPipeTaskSnapshot(env, pipeName, null);
+  }
+
+  private static PipeTaskSnapshot readPipeTaskSnapshot(
+      final BaseEnv env, final String pipeName, final SqlDialect startupDialect) throws Exception {
     try (final SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) env.getLeaderConfigNodeConnection()) {
       final TGetAllPipeInfoResp response = client.getAllPipeInfo();
@@ -314,7 +321,10 @@ public class PipeTestUtils {
       PipeMeta pipe = null;
       for (final ByteBuffer binary : response.getAllPipeInfo()) {
         final PipeMeta candidate = PipeMeta.deserialize4Coordinator(binary);
-        if (pipeName.equals(candidate.getStaticMeta().getPipeName())) {
+        // Double-living pipes can share a name but have a separate creation time per dialect.
+        if (pipeName.equals(candidate.getStaticMeta().getPipeName())
+            && (startupDialect == null
+                || candidate.getStaticMeta().visibleUnder(startupDialect == SqlDialect.TABLE))) {
           pipe = candidate;
           break;
         }
@@ -334,7 +344,11 @@ public class PipeTestUtils {
       final PipeStaticMeta staticMeta = pipe.getStaticMeta();
       final Map<Integer, Integer> regionLeaders = new HashMap<>();
       final Map<Integer, DataNodeWrapper> taskOwners = new HashMap<>();
-      for (final boolean tableModel : new boolean[] {false, true}) {
+      for (final SqlDialect model : SqlDialect.values()) {
+        if (startupDialect != null && startupDialect != model) {
+          continue;
+        }
+        final boolean tableModel = model == SqlDialect.TABLE;
         final TShowRegionResp regions =
             client.showRegion(
                 new TShowRegionReq()
@@ -345,19 +359,19 @@ public class PipeTestUtils {
             TSStatusCode.SUCCESS_STATUS.getStatusCode(),
             regions.getStatus().getCode());
         for (final TRegionInfo region : regions.getRegionInfoList()) {
-          // An excluded database creates no local source or completion metric. Match both models
-          // as the DataNode task builder does, so an excluded-only node is not mistaken for a
-          // missing source. Selected regions still require their task and completion metric.
+          // Startup must match the dialect of the restored task. For completion, preserve the
+          // DataNode builder's check for capture through either model.
           if (!DataRegionListeningFilter.shouldDatabaseBeListened(
                   staticMeta.getSourceParameters(),
-                  false,
+                  tableModel,
                   region.getDatabase(),
                   staticMeta.getPipeType())
-              && !DataRegionListeningFilter.shouldDatabaseBeListened(
-                  staticMeta.getSourceParameters(),
-                  true,
-                  region.getDatabase(),
-                  staticMeta.getPipeType())) {
+              && (startupDialect != null
+                  || !DataRegionListeningFilter.shouldDatabaseBeListened(
+                      staticMeta.getSourceParameters(),
+                      !tableModel,
+                      region.getDatabase(),
+                      staticMeta.getPipeType()))) {
             continue;
           }
           final int regionId = region.getConsensusGroupId().getId();

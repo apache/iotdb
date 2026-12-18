@@ -21,6 +21,7 @@ package org.apache.iotdb.pipe.it.dual.treemodel.auto.enhanced;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
+import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.db.it.utils.TestUtils;
@@ -30,6 +31,7 @@ import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.MultiClusterIT2DualTreeAutoEnhanced;
 import org.apache.iotdb.itbase.env.BaseEnv;
+import org.apache.iotdb.pipe.it.dual.PipeTestUtils;
 import org.apache.iotdb.pipe.it.dual.treemodel.auto.AbstractPipeTreeModelSharedClusterIT;
 import org.apache.iotdb.rpc.TSStatusCode;
 
@@ -72,6 +74,9 @@ public class IoTDBPipeAutoConflictIT extends AbstractPipeTreeModelSharedClusterI
 
   @Override
   protected void setupConfig() {
+    for (final BaseEnv env : new BaseEnv[] {senderEnv, receiverEnv}) {
+      env.getConfig().getDataNodeConfig().setMetricReporterType(Collections.singletonList("JMX"));
+    }
 
     senderEnv
         .getConfig()
@@ -191,10 +196,12 @@ public class IoTDBPipeAutoConflictIT extends AbstractPipeTreeModelSharedClusterI
         isolateDatabasePaths("Time,root.db.d1.s1,"),
         expectedResSet);
 
-    // Close pre-restart sessions, then overlap the required restarts. A restart failure must fail
-    // the test rather than skip the assertions on the final 200 rows.
+    // Keep the peer available while each sink reconnects.
     closeWriteSessions();
-    executeOnBothEnvs(TestUtils::restartCluster);
+    TestUtils.restartCluster(senderEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1", SqlDialect.TREE);
+    TestUtils.restartCluster(receiverEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(receiverEnv, "p1", SqlDialect.TREE);
 
     insertData(senderEnv, 400, 500, true);
 

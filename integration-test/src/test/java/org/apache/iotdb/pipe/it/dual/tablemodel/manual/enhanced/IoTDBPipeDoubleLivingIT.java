@@ -21,6 +21,7 @@ package org.apache.iotdb.pipe.it.dual.tablemodel.manual.enhanced;
 
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
+import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.confignode.rpc.thrift.TDropPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeReq;
@@ -51,7 +52,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 import static org.junit.Assert.fail;
@@ -168,13 +168,13 @@ public class IoTDBPipeDoubleLivingIT extends AbstractPipeTableModelSharedCluster
       assertDoubleLivingData(400, handleFailure);
     }
 
-    // Independent restarts can overlap. Propagate a restart failure so recovery is always verified.
-    CompletableFuture.allOf(
-            CompletableFuture.runAsync(() -> TestUtils.restartCluster(senderEnv)),
-            CompletableFuture.runAsync(() -> TestUtils.restartCluster(receiverEnv)))
-        .join();
-    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1");
-    PipeTestUtils.awaitDataPipeTasksStarted(receiverEnv, "p2");
+    // Each restored sink needs its peer online. Both dialects must resume before the next restart.
+    TestUtils.restartCluster(senderEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1", SqlDialect.TREE);
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1", SqlDialect.TABLE);
+    TestUtils.restartCluster(receiverEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(receiverEnv, "p2", SqlDialect.TREE);
+    PipeTestUtils.awaitDataPipeTasksStarted(receiverEnv, "p2", SqlDialect.TABLE);
 
     // The pre-restart handler is closed above. Recovery gets fresh retry Sessions on demand.
     try (final Connection connection = receiverEnv.getConnection();
