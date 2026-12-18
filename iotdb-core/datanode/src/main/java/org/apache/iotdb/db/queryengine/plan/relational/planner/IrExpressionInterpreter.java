@@ -60,6 +60,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.type.TypeCoercion;
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
 import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.read.common.type.TypeEnum;
 
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -75,6 +76,7 @@ import java.util.stream.Stream;
 
 import static java.util.Objects.requireNonNull;
 import static org.apache.iotdb.calc.transformation.dag.column.unary.scalar.ExtractTransformer.constructEvaluateFunction;
+import static org.apache.iotdb.calc.transformation.dag.util.CommonTransformUtils.compareLongToDouble;
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ArithmeticUnaryExpression.Sign.MINUS;
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ArithmeticUnaryExpression.Sign.PLUS;
 import static org.apache.iotdb.commons.queryengine.plan.relational.type.TypeSignatureTranslator.toTypeSignature;
@@ -484,7 +486,11 @@ public class IrExpressionInterpreter {
           Boolean result =
               value instanceof Number && inValue instanceof Number
                   ? evaluateNumericComparison(
-                      ComparisonExpression.Operator.EQUAL, (Number) value, (Number) inValue)
+                      ComparisonExpression.Operator.EQUAL,
+                      (Number) value,
+                      type(node.getValue()),
+                      (Number) inValue,
+                      type(expr))
                   : value.equals(inValue);
           if (result == null) {
             hasNullValue = true;
@@ -660,7 +666,8 @@ public class IrExpressionInterpreter {
             toExpression(right, type(rightExpression)));
       } else {
         if (left instanceof Number && right instanceof Number) {
-          return evaluateNumericComparison(operator, (Number) left, (Number) right);
+          return evaluateNumericComparison(
+              operator, (Number) left, type(leftExpression), (Number) right, type(rightExpression));
         }
 
         throw new IllegalArgumentException(
@@ -1079,18 +1086,34 @@ public class IrExpressionInterpreter {
       return value;
     }
 
+    /**
+     * The comparison mode is chosen from the analyzed SQL types, not the Java classes of the
+     * values: an INT32 literal is still interpreted as a Java Long. This keeps constant folding in
+     * line with CompareBinaryColumnTransformer for the same operand types.
+     */
     private Boolean evaluateNumericComparison(
-        ComparisonExpression.Operator operator, Number left, Number right) {
+        ComparisonExpression.Operator operator,
+        Number left,
+        Type leftType,
+        Number right,
+        Type rightType) {
       if (Double.isNaN(left.doubleValue()) || Double.isNaN(right.doubleValue())) {
         return false;
       }
-      int comparison =
-          (left instanceof Float
-                  || left instanceof Double
-                  || right instanceof Float
-                  || right instanceof Double)
-              ? Double.compare(left.doubleValue(), right.doubleValue())
-              : Long.compare(left.longValue(), right.longValue());
+      boolean leftIsFloatingPoint = isFloatingPoint(leftType);
+      boolean rightIsFloatingPoint = isFloatingPoint(rightType);
+      int comparison;
+      // A double cannot hold every INT64/TIMESTAMP value (Long.MAX_VALUE rounds up to 2^63), so
+      // compare those with a floating-point value exactly.
+      if (isWideInteger(leftType) && rightIsFloatingPoint) {
+        comparison = compareLongToDouble(left.longValue(), right.doubleValue());
+      } else if (leftIsFloatingPoint && isWideInteger(rightType)) {
+        comparison = -compareLongToDouble(right.longValue(), left.doubleValue());
+      } else if (leftIsFloatingPoint || rightIsFloatingPoint) {
+        comparison = Double.compare(left.doubleValue(), right.doubleValue());
+      } else {
+        comparison = Long.compare(left.longValue(), right.longValue());
+      }
       switch (operator) {
         case LESS_THAN:
           return comparison < 0;
@@ -1104,6 +1127,14 @@ public class IrExpressionInterpreter {
           throw new UnsupportedOperationException(
               DataNodeQueryMessages.UNSUPPORTED_EXPRESSION + operator);
       }
+    }
+
+    private boolean isFloatingPoint(Type type) {
+      return type.getTypeEnum() == TypeEnum.FLOAT || type.getTypeEnum() == TypeEnum.DOUBLE;
+    }
+
+    private boolean isWideInteger(Type type) {
+      return type.getTypeEnum() == TypeEnum.INT64 || type.getTypeEnum() == TypeEnum.TIMESTAMP;
     }
 
     private int toInt(Object value) {
