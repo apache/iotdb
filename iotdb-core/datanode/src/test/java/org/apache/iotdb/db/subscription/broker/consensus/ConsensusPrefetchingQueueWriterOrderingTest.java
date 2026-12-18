@@ -149,7 +149,8 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
       assertTrue(new WALRepairWriter(data).repair(recovered));
       newQueue(walNode(directory, 8), 1024 * 1024);
       queue.setActiveWriterNodeIds(Set.of(7));
-      for (int round = 0; round < 5; round++) {
+      // WAL recovery is time-sliced. Keep driving it until the bounded scan has caught up.
+      for (int round = 0; round < 100; round++) {
         queue.drivePrefetchOnce();
       }
       assertNull(queue.poll("consumer"));
