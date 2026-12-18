@@ -115,13 +115,45 @@ public class IoTDBMQTTServiceJsonIT {
 
   private static TSConnectionInfo findMqttConnection(ISession session, String clientId)
       throws Exception {
+    return findMqttConnection(session, clientId, null);
+  }
+
+  private static TSConnectionInfo findMqttConnection(ISession session, String clientId, String user)
+      throws Exception {
     for (TSConnectionInfo info : session.fetchAllConnections().getConnectionInfoList()) {
       if (info.getType() == TSConnectionType.MQTT_BASED
-          && clientId.equals(info.getConnectionId())) {
+          && clientId.equals(info.getConnectionId())
+          && (user == null || user.equals(info.getUserName()))) {
         return info;
       }
     }
     return null;
+  }
+
+  private static int countMqttConnections(ISession session, String clientId) throws Exception {
+    int count = 0;
+    for (TSConnectionInfo info : session.fetchAllConnections().getConnectionInfoList()) {
+      if (info.getType() == TSConnectionType.MQTT_BASED && clientId.equals(info.getConnectionId())) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private static long countRows(ISession session, String sql) throws Exception {
+    try (final SessionDataSet dataSet = session.executeQueryStatement(sql)) {
+      long count = 0;
+      while (dataSet.hasNext()) {
+        dataSet.next();
+        count++;
+      }
+      return count;
+    } catch (StatementExecutionException e) {
+      if (e.getMessage() != null && e.getMessage().contains("does not exist")) {
+        return 0;
+      }
+      throw e;
+    }
   }
 
   private static boolean hasPoint(ISession session, String sql) throws Exception {
@@ -659,22 +691,24 @@ public class IoTDBMQTTServiceJsonIT {
     try {
       adminSession.executeNonQueryStatement("CREATE USER " + username + " '" + password + "'");
       firstConnection.connect();
-      String firstPayload =
-          "{"
-              + "\"device\":\"root.sg.reconnect\","
-              + "\"timestamp\":1,"
-              + "\"measurements\":[\"s1\"],"
-              + "\"values\":[1.0]"
-              + "}";
-      firstConnection.publish(
-          "root.sg.reconnect", firstPayload.getBytes(), QoS.AT_LEAST_ONCE, false);
-      try (final ISession session = openSessionOnMqttNode()) {
-        Awaitility.await("first message written with the first login")
-            .atMost(3, TimeUnit.MINUTES)
-            .pollInterval(100, TimeUnit.MILLISECONDS)
-            .until(() -> hasPoint(session, "select s1 from root.sg.reconnect where time = 1"));
+      StringBuilder queuedPayload = new StringBuilder("[");
+      for (int timestamp = 1; timestamp <= 200; timestamp++) {
+        if (timestamp > 1) {
+          queuedPayload.append(',');
+        }
+        queuedPayload
+            .append("{\"device\":\"root.sg.reconnect\",\"timestamp\":")
+            .append(timestamp)
+            .append(",\"measurements\":[\"s1\"],\"values\":[")
+            .append(timestamp)
+            .append("]}");
       }
+      queuedPayload.append(']');
+      firstConnection.publish(
+          "root.sg.reconnect", queuedPayload.toString().getBytes(), QoS.AT_LEAST_ONCE, false);
 
+      // The QoS 1 publish has reached Moquette, but its asynchronous IoTDB callback can still be
+      // queued when the connection is lost and the same client ID authenticates again.
       firstConnection.kill();
 
       secondConnection = createMqtt(clientId, username, password).blockingConnection();
@@ -684,23 +718,25 @@ public class IoTDBMQTTServiceJsonIT {
             .atMost(1, TimeUnit.MINUTES)
             .pollInterval(100, TimeUnit.MILLISECONDS)
             .until(
-                () -> {
-                  TSConnectionInfo info = findMqttConnection(session, clientId);
-                  return info != null && username.equals(info.getUserName());
-                });
+                () -> findMqttConnection(session, clientId, username) != null);
+
+        Awaitility.await("queued messages keep the old connection's login")
+            .atMost(3, TimeUnit.MINUTES)
+            .pollInterval(100, TimeUnit.MILLISECONDS)
+            .until(() -> countRows(session, "select s1 from root.sg.reconnect") == 200);
 
         String secondPayload =
             "{"
                 + "\"device\":\"root.sg.reconnect\","
-                + "\"timestamp\":2,"
+              + "\"timestamp\":201,"
                 + "\"measurements\":[\"s1\"],"
-                + "\"values\":[2.0]"
+              + "\"values\":[201.0]"
                 + "}";
         secondConnection.publish(
             "root.sg.reconnect", secondPayload.getBytes(), QoS.AT_LEAST_ONCE, false);
 
-        // The new user has no write permission, so the second point must not be written. The
-        // session must survive the cleanup of the old connection (including the grace period).
+        // The new user has no write permission, so the final point must not be written. The
+        // session must survive cleanup of the old generation, while all queued root writes remain.
         Awaitility.await(
                 "session uses the new login and the new user's permissions throughout cleanup")
             .during(2, TimeUnit.SECONDS)
@@ -708,10 +744,12 @@ public class IoTDBMQTTServiceJsonIT {
             .pollInterval(100, TimeUnit.MILLISECONDS)
             .until(
                 () -> {
-                  TSConnectionInfo info = findMqttConnection(session, clientId);
+                  TSConnectionInfo info = findMqttConnection(session, clientId, username);
                   return info != null
                       && username.equals(info.getUserName())
-                      && !hasPoint(session, "select s1 from root.sg.reconnect where time = 2");
+                      && countRows(session, "select s1 from root.sg.reconnect") == 200
+                      && !hasPoint(
+                          session, "select s1 from root.sg.reconnect where time = 201");
                 });
       }
     } finally {
@@ -727,6 +765,55 @@ public class IoTDBMQTTServiceJsonIT {
         // Best-effort cleanup of the test user.
       }
       adminSession.close();
+    }
+  }
+
+  /**
+   * Reconnect a lost client using the same username and client ID. The late loss callback must
+   * retire the old session generation and leave the replacement registered after its grace period.
+   */
+  @Test
+  public void testSameUserReconnectKeepsNewSessionGeneration() throws Exception {
+    String clientId = newClientId();
+    BlockingConnection firstConnection = createMqtt(clientId, USER, PASSWORD).blockingConnection();
+    BlockingConnection secondConnection = null;
+    try (final ISession session = openSessionOnMqttNode()) {
+      firstConnection.connect();
+      Awaitility.await("first MQTT session " + clientId)
+          .atMost(1, TimeUnit.MINUTES)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(() -> countMqttConnections(session, clientId) == 1);
+
+      firstConnection.kill();
+      secondConnection = createMqtt(clientId, USER, PASSWORD).blockingConnection();
+      secondConnection.connect();
+      String payload =
+          "{"
+              + "\"device\":\"root.sg.same_user_reconnect\","
+              + "\"timestamp\":1,"
+              + "\"measurements\":[\"s1\"],"
+              + "\"values\":[7.0]"
+              + "}";
+      secondConnection.publish(
+          "root.sg.same_user_reconnect", payload.getBytes(), QoS.AT_LEAST_ONCE, false);
+
+      Awaitility.await("replacement session remains after old-generation cleanup")
+          .during(2, TimeUnit.SECONDS)
+          .atMost(3, TimeUnit.SECONDS)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(
+              () ->
+                  countMqttConnections(session, clientId) == 1
+                      && hasPoint(
+                          session,
+                          "select s1 from root.sg.same_user_reconnect where time = 1"));
+    } finally {
+      if (firstConnection.isConnected()) {
+        firstConnection.disconnect();
+      }
+      if (secondConnection != null && secondConnection.isConnected()) {
+        secondConnection.disconnect();
+      }
     }
   }
 }
