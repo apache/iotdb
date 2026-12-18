@@ -156,7 +156,8 @@ public class FastCompactionPerformerSubTask implements Callable<Void> {
 
   @Override
   public Void call()
-      throws IOException, PageException, WriteProcessException, IllegalPathException {
+      throws IOException, PageException, WriteProcessException, IllegalPathException,
+          InterruptedException {
     if (!isAligned) {
       FastNonAlignedSeriesCompactionExecutor seriesCompactionExecutor =
           new FastNonAlignedSeriesCompactionExecutor(
@@ -168,6 +169,9 @@ public class FastCompactionPerformerSubTask implements Callable<Void> {
               subTaskId,
               summary);
       for (String measurement : measurements) {
+        if (Thread.interrupted()) {
+          throw new InterruptedException();
+        }
         seriesCompactionExecutor.setNewMeasurement(
             compactionSeriesContextMap.get(measurement).getFileTimeseriesMetdataOffsetMap());
         seriesCompactionExecutor.setType(
@@ -175,6 +179,9 @@ public class FastCompactionPerformerSubTask implements Callable<Void> {
         seriesCompactionExecutor.execute();
       }
     } else {
+      if (Thread.interrupted()) {
+        throw new InterruptedException();
+      }
       FastAlignedSeriesCompactionExecutor seriesCompactionExecutor;
       if (measurementSchemas.size() - 1
           > IoTDBDescriptor.getInstance()
@@ -207,6 +214,9 @@ public class FastCompactionPerformerSubTask implements Callable<Void> {
                 ignoreAllNullRows);
       }
       seriesCompactionExecutor.execute();
+      if (Thread.interrupted()) {
+        throw new InterruptedException();
+      }
     }
     return null;
   }
