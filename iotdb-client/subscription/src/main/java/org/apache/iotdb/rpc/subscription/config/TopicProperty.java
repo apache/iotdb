@@ -162,10 +162,21 @@ public enum TopicProperty {
     if (key.equals(identity)) {
       return 3;
     }
-    if (key.equals(key.trim().toLowerCase(Locale.ROOT))) {
+    final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
+    if (normalizedKey.equals(identity)) {
       return 2;
     }
-    if (key.equals(key.trim())) {
+    final String aliasPrefix;
+    if (identity.equals("source") || identity.startsWith("source.")) {
+      aliasPrefix = "extractor";
+    } else if (identity.equals("sink") || identity.startsWith("sink.")) {
+      aliasPrefix = "connector";
+    } else {
+      return 0;
+    }
+    final String stagePrefix = aliasPrefix.equals("extractor") ? "source" : "sink";
+    final String aliasIdentity = aliasPrefix + identity.substring(stagePrefix.length());
+    if (normalizedKey.equals(aliasIdentity)) {
       return 1;
     }
     return 0;
@@ -210,8 +221,15 @@ public enum TopicProperty {
     final Set<String> normalizedKeys = new HashSet<>();
     for (final String key : attributes.keySet()) {
       final TopicProperty property = fromKey(key);
-      if (property != null && !normalizedKeys.add(property.key)) {
-        return property.key;
+      if (property != null) {
+        if (!normalizedKeys.add(property.key)) {
+          return property.key;
+        }
+        continue;
+      }
+      final String pipeAttributeIdentity = getPipeAttributeIdentity(key);
+      if (pipeAttributeIdentity != null && !normalizedKeys.add(pipeAttributeIdentity)) {
+        return pipeAttributeIdentity;
       }
     }
     return null;

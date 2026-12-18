@@ -55,6 +55,28 @@ public class SubscriptionInfoTopicValidationTest {
   }
 
   @Test
+  public void testRejectDuplicatePipeAttributeAliases() {
+    final String[][] duplicateAttributePairs = {
+      {"sink.format", " SINK.FORMAT ", "sink.format"},
+      {"connector.format", "sink.format", "sink.format"},
+      {"extractor.path", "Source.Path", "source.path"}
+    };
+    for (final String[] duplicateAttributePair : duplicateAttributePairs) {
+      final Map<String, String> attributes =
+          Map.of(duplicateAttributePair[0], "first", duplicateAttributePair[1], "second");
+
+      try {
+        new SubscriptionInfo()
+            .validateBeforeCreatingTopic(
+                new TCreateTopicReq("topic").setTopicAttributes(attributes));
+        Assert.fail("Expected duplicate pipe attributes to be rejected");
+      } catch (final SubscriptionException e) {
+        Assert.assertTrue(e.getMessage().contains(duplicateAttributePair[2]));
+      }
+    }
+  }
+
+  @Test
   public void testAcceptSingleTopicAttributeWithWhitespace() throws Exception {
     final Map<String, String> attributes = new HashMap<>();
     attributes.put(" PATH ", "root.sg.**");

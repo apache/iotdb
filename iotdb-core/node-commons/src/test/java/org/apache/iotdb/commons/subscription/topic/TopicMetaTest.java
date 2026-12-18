@@ -161,6 +161,43 @@ public class TopicMetaTest {
     }
   }
 
+  @Test
+  public void testEffectivePipePrefixesWinOnLegacyDeserialization() throws IOException {
+    final byte[][] serializedTopics = {
+      serializeLegacyTopicMeta(
+          "extractor.path",
+          "root.inert.**",
+          "Source.Path",
+          "root.effective.**",
+          "connector.format",
+          "tsfile",
+          "Sink.Format",
+          "tablet"),
+      serializeLegacyTopicMeta(
+          "Sink.Format",
+          "tablet",
+          "connector.format",
+          "tsfile",
+          "Source.Path",
+          "root.effective.**",
+          "extractor.path",
+          "root.inert.**")
+    };
+
+    for (final byte[] serialized : serializedTopics) {
+      final TopicMeta fromInputStream = TopicMeta.deserialize(new ByteArrayInputStream(serialized));
+      final TopicMeta fromByteBuffer = TopicMeta.deserialize(ByteBuffer.wrap(serialized));
+
+      for (final TopicMeta topicMeta : new TopicMeta[] {fromInputStream, fromByteBuffer}) {
+        final Map<String, String> attributes = topicMeta.getConfig().getAttribute();
+        Assert.assertEquals("root.effective.**", attributes.get("Source.Path"));
+        Assert.assertFalse(attributes.containsKey("extractor.path"));
+        Assert.assertEquals("tablet", attributes.get("Sink.Format"));
+        Assert.assertFalse(attributes.containsKey("connector.format"));
+      }
+    }
+  }
+
   private byte[] serializeLegacyTopicMeta() throws IOException {
     return serializeLegacyTopicMeta(" PATH ", " Root.SG.** ");
   }
