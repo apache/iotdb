@@ -28,19 +28,14 @@ import org.apache.tsfile.read.common.type.Type;
 
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 
-public abstract class InMultiColumnTransformer<T> extends MultiColumnTransformer {
+public abstract class InMultiColumnTransformer extends MultiColumnTransformer {
 
   private static final Optional<Boolean> MATCH = Optional.of(true);
   private static final Optional<Boolean> NO_MATCH = Optional.of(false);
 
-  private final Set<T> constantSet;
-
-  protected InMultiColumnTransformer(
-      Set<T> constantSet, List<ColumnTransformer> columnTransformerList) {
+  protected InMultiColumnTransformer(List<ColumnTransformer> columnTransformerList) {
     super(BooleanType.BOOLEAN, columnTransformerList);
-    this.constantSet = constantSet;
   }
 
   @Override
@@ -74,8 +69,8 @@ public abstract class InMultiColumnTransformer<T> extends MultiColumnTransformer
 
   /** A match takes precedence over NULL. Without a match, any NULL candidate makes IN unknown. */
   protected final Optional<Boolean> satisfy(List<Column> childrenColumns, int index) {
-    T value = getValue(childrenColumns.get(0), index);
-    if (constantSet.contains(value)) {
+    Column input = childrenColumns.get(0);
+    if (matchesConstant(input, index)) {
       return MATCH;
     }
 
@@ -84,14 +79,16 @@ public abstract class InMultiColumnTransformer<T> extends MultiColumnTransformer
       Column candidate = childrenColumns.get(i);
       if (candidate.isNull(index)) {
         hasNull = true;
-      } else if (matches(value, columnTransformerList.get(i).getType(), candidate, index)) {
+      } else if (matchesCandidate(
+          input, columnTransformerList.get(i).getType(), candidate, index)) {
         return MATCH;
       }
     }
     return hasNull ? Optional.empty() : NO_MATCH;
   }
 
-  protected abstract T getValue(Column input, int index);
+  protected abstract boolean matchesConstant(Column input, int index);
 
-  protected abstract boolean matches(T value, Type candidateType, Column candidate, int index);
+  protected abstract boolean matchesCandidate(
+      Column input, Type candidateType, Column candidate, int index);
 }

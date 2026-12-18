@@ -5053,7 +5053,7 @@ public class TypeServices {
 
   @FunctionalInterface
   public interface InMultiColumnTransformerFactory {
-    InMultiColumnTransformer<?> create(
+    InMultiColumnTransformer create(
         List<ColumnTransformer> valueColumnTransformers, List<Literal> values);
   }
 

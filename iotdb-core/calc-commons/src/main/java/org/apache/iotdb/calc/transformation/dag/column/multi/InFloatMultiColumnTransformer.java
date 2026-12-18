@@ -27,20 +27,24 @@ import org.apache.tsfile.read.common.type.Type;
 import java.util.List;
 import java.util.Set;
 
-public class InFloatMultiColumnTransformer extends InMultiColumnTransformer<Float> {
+public class InFloatMultiColumnTransformer extends InMultiColumnTransformer {
+
+  private final Set<Float> constantSet;
 
   public InFloatMultiColumnTransformer(
       Set<Float> constantSet, List<ColumnTransformer> columnTransformerList) {
-    super(constantSet, columnTransformerList);
+    super(columnTransformerList);
+    this.constantSet = constantSet;
   }
 
   @Override
-  protected Float getValue(Column input, int index) {
-    return input.getFloat(index);
+  protected boolean matchesConstant(Column input, int index) {
+    return !constantSet.isEmpty() && constantSet.contains(input.getFloat(index));
   }
 
   @Override
-  protected boolean matches(Float value, Type candidateType, Column candidate, int index) {
-    return candidateType.getFloat(candidate, index) == value;
+  protected boolean matchesCandidate(
+      Column input, Type candidateType, Column candidate, int index) {
+    return input.getFloat(index) == candidateType.getFloat(candidate, index);
   }
 }

@@ -28,20 +28,24 @@ import org.apache.tsfile.utils.Binary;
 import java.util.List;
 import java.util.Set;
 
-public class InBinaryMultiColumnTransformer extends InMultiColumnTransformer<Binary> {
+public class InBinaryMultiColumnTransformer extends InMultiColumnTransformer {
+
+  private final Set<Binary> constantSet;
 
   public InBinaryMultiColumnTransformer(
       Set<Binary> constantSet, List<ColumnTransformer> columnTransformerList) {
-    super(constantSet, columnTransformerList);
+    super(columnTransformerList);
+    this.constantSet = constantSet;
   }
 
   @Override
-  protected Binary getValue(Column input, int index) {
-    return input.getBinary(index);
+  protected boolean matchesConstant(Column input, int index) {
+    return !constantSet.isEmpty() && constantSet.contains(input.getBinary(index));
   }
 
   @Override
-  protected boolean matches(Binary value, Type candidateType, Column candidate, int index) {
-    return value.equals(candidateType.getBinary(candidate, index));
+  protected boolean matchesCandidate(
+      Column input, Type candidateType, Column candidate, int index) {
+    return input.getBinary(index).equals(candidateType.getBinary(candidate, index));
   }
 }

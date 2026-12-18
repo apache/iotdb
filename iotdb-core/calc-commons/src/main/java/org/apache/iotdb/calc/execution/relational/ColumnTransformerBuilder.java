@@ -1526,8 +1526,8 @@ public class ColumnTransformerBuilder
         valueColumnTransformerList.add(childColumnTransformer);
         for (Expression expression : expressionList) {
           // Evaluate NULL as a null column so it does not enter the typed constant set.
-          if (expression instanceof Literal && !(expression instanceof NullLiteral)) {
-            values.add((Literal) expression);
+          if (expression instanceof Literal literal && !(literal instanceof NullLiteral)) {
+            values.add(literal);
           } else {
             valueColumnTransformerList.add(process(expression, context));
           }
@@ -1558,7 +1558,7 @@ public class ColumnTransformerBuilder
     return new RowInColumnTransformer(inputs, tuples);
   }
 
-  private static InMultiColumnTransformer<?> constructInColumnTransformer(
+  private static InMultiColumnTransformer constructInColumnTransformer(
       Type childType, List<ColumnTransformer> valueColumnTransformerList, List<Literal> values) {
     try {
       return TypeServices.IN_MULTI_COLUMN_TRANSFORMER_SERVICE
@@ -1601,7 +1601,7 @@ public class ColumnTransformerBuilder
   }
 
   @TestOnly
-  public static InMultiColumnTransformer<?> constructInColumnTransformerForTest(
+  public static InMultiColumnTransformer constructInColumnTransformerForTest(
       Type childType, List<ColumnTransformer> valueColumnTransformerList, List<Literal> values) {
     return constructInColumnTransformer(childType, valueColumnTransformerList, values);
   }

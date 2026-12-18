@@ -27,20 +27,24 @@ import org.apache.tsfile.read.common.type.Type;
 import java.util.List;
 import java.util.Set;
 
-public class InBooleanMultiColumnTransformer extends InMultiColumnTransformer<Boolean> {
+public class InBooleanMultiColumnTransformer extends InMultiColumnTransformer {
+
+  private final Set<Boolean> constantSet;
 
   public InBooleanMultiColumnTransformer(
       Set<Boolean> constantSet, List<ColumnTransformer> columnTransformerList) {
-    super(constantSet, columnTransformerList);
+    super(columnTransformerList);
+    this.constantSet = constantSet;
   }
 
   @Override
-  protected Boolean getValue(Column input, int index) {
-    return input.getBoolean(index);
+  protected boolean matchesConstant(Column input, int index) {
+    return !constantSet.isEmpty() && constantSet.contains(input.getBoolean(index));
   }
 
   @Override
-  protected boolean matches(Boolean value, Type candidateType, Column candidate, int index) {
-    return candidateType.getBoolean(candidate, index) == value;
+  protected boolean matchesCandidate(
+      Column input, Type candidateType, Column candidate, int index) {
+    return input.getBoolean(index) == candidateType.getBoolean(candidate, index);
   }
 }
