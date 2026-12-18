@@ -39,37 +39,43 @@ import java.util.List;
 public class WALByteBufReader implements Closeable {
   private static final int READ_CHUNK_SIZE = 1024 * 1024;
 
-  private WALMetaData metaData;
-  private WALInputStream walInputStream;
-  private DataInputStream logStream;
+  private final WALMetaData metaData;
+  private final WALInputStream walInputStream;
+  private final DataInputStream logStream;
   private Iterator<Integer> sizeIterator;
   // V3: track current entry index to provide per-entry progress metadata
   private int currentEntryIndex = -1;
 
   public WALByteBufReader(File logFile) throws IOException {
-    WALInputStream walInputStream = new WALInputStream(logFile);
-    try {
-      this.walInputStream = walInputStream;
-      this.logStream = new DataInputStream(walInputStream);
-      this.metaData = walInputStream.getWALMetaData();
-      this.sizeIterator = metaData.getBuffersSize().iterator();
-    } catch (Exception e) {
-      walInputStream.close();
-      throw e;
-    }
+    this(new WALInputStream(logFile), null, null);
   }
 
   public WALByteBufReader(File logFile, WALMetaData metaDataSnapshot) throws IOException {
     // A snapshot supplies the entry boundary for active files and recovered prefixes, whose footer
     // may be absent or damaged.
-    WALInputStream walInputStream = new WALInputStream(logFile, true);
+    this(
+        new WALInputStream(logFile, true),
+        metaDataSnapshot == null ? new WALMetaData() : metaDataSnapshot,
+        null);
+  }
+
+  private WALByteBufReader(WALInputStream input, WALMetaData snapshot, ReadPosition position)
+      throws IOException {
+    walInputStream = input;
     try {
-      this.walInputStream = walInputStream;
-      this.logStream = new DataInputStream(walInputStream);
-      this.metaData = metaDataSnapshot == null ? new WALMetaData() : metaDataSnapshot;
-      this.sizeIterator = this.metaData.getBuffersSize().iterator();
+      logStream = new DataInputStream(input);
+      metaData = snapshot == null ? input.getWALMetaData() : snapshot;
+      if (position == null) {
+        sizeIterator = metaData.getBuffersSize().iterator();
+      } else {
+        input.restoreReadPosition(position.streamPosition);
+        sizeIterator = metaData.getBuffersSize().listIterator(position.entryIndex);
+        // position.entryIndex points to the next entry. Since next() increments currentEntryIndex
+        // before reading, start one index earlier to keep the metadata aligned with the entry.
+        currentEntryIndex = position.entryIndex - 1;
+      }
     } catch (Exception e) {
-      walInputStream.close();
+      input.close();
       throw e;
     }
   }
@@ -128,36 +134,35 @@ public class WALByteBufReader implements Closeable {
     return true;
   }
 
-  /** The next entry and its physical position, without retaining the reader or its buffers. */
+  /** Retains the sealed file's metadata across batches, without keeping its channel or buffers. */
   public static final class ReadPosition {
     private final File file;
+    private final WALMetaData metaData;
     private final int entryIndex;
     private final WALInputStream.ReadPosition streamPosition;
 
-    private ReadPosition(File file, int entryIndex, WALInputStream.ReadPosition streamPosition) {
+    private ReadPosition(
+        File file,
+        WALMetaData metaData,
+        int entryIndex,
+        WALInputStream.ReadPosition streamPosition) {
       this.file = file;
+      this.metaData = metaData;
       this.entryIndex = entryIndex;
       this.streamPosition = streamPosition;
+    }
+
+    /** Reuse the parsed footer only for the file from which this position was saved. */
+    public WALByteBufReader reopen() throws IOException {
+      return new WALByteBufReader(
+          new WALInputStream(file, metaData.isRecoveredFromEntries()), metaData, this);
     }
   }
 
   /** Saves a batch boundary for reopening the same sealed WAL file. */
   public ReadPosition getReadPosition() throws IOException {
     return new ReadPosition(
-        walInputStream.logFile, currentEntryIndex + 1, walInputStream.getReadPosition());
-  }
-
-  /** Restores the byte stream and the entry metadata together on a newly opened reader. */
-  public void restoreReadPosition(ReadPosition position) throws IOException {
-    if (!walInputStream.logFile.equals(position.file)
-        || position.entryIndex > metaData.getBuffersSize().size()) {
-      throw new IOException(StorageEngineMessages.UNEXPECTED_END_OF_FILE);
-    }
-    walInputStream.restoreReadPosition(position.streamPosition);
-    sizeIterator = metaData.getBuffersSize().listIterator(position.entryIndex);
-    // position.entryIndex points to the next entry. Since next() increments currentEntryIndex
-    // before reading, start one index earlier to keep the metadata aligned with the entry.
-    currentEntryIndex = position.entryIndex - 1;
+        walInputStream.logFile, metaData, currentEntryIndex + 1, walInputStream.getReadPosition());
   }
 
   public WALMetaData getMetaData() {

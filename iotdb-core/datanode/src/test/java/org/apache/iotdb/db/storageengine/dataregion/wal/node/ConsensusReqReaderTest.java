@@ -437,8 +437,8 @@ public class ConsensusReqReaderTest {
   }
 
   /**
-   * Sequential dispatch must resume past the first batch even if its entries are no longer
-   * readable.
+   * The first batch reads ahead to index 2. Index 3 must be read after reopening the file, even
+   * when the new entry size limit would reject a rescan of index 1.
    */
   @Test
   public void testSequentialSkipToResumesWithinFile() throws Exception {
@@ -447,8 +447,11 @@ public class ConsensusReqReaderTest {
     first.getValues()[5] = new Binary(new byte[1024]);
     walNode.log(0, first);
     final InsertRowNode second = getInsertRowNode(devicePath);
-    second.setSearchIndex(2);
+    second.setSearchIndex(2).setPhysicalTime(200).setNodeId(2);
     walNode.log(0, second);
+    final InsertRowNode third = getInsertRowNode(devicePath);
+    third.setSearchIndex(3).setPhysicalTime(300).setNodeId(3);
+    walNode.log(0, third);
     walNode.rollWALFile();
 
     final int bufferSize = config.getWalBufferSize();
@@ -458,10 +461,14 @@ public class ConsensusReqReaderTest {
       config.setWalEntrySizeLimitInByte(4096);
       final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
       Assert.assertEquals(1L, iterator.next().getSearchIndex());
-      // A rescan would fail on the first entry before reaching the smaller second one.
       config.setWalEntrySizeLimitInByte(512);
       iterator.skipTo(2);
-      Assert.assertEquals(2L, iterator.next().getSearchIndex());
+      for (int index = 2; index <= 3; index++) {
+        final IndexedConsensusRequest request = iterator.next();
+        Assert.assertEquals(index, request.getSearchIndex());
+        Assert.assertEquals(100L * index, request.getPhysicalTime());
+        Assert.assertEquals(index, request.getNodeId());
+      }
       Assert.assertFalse(iterator.hasNext());
     } finally {
       config.setWalBufferSize(bufferSize);
@@ -675,6 +682,73 @@ public class ConsensusReqReaderTest {
     Assert.assertEquals(2L, request.getSearchIndex());
     Assert.assertFalse(request.containsUserData());
     Assert.assertEquals(1, request.getRequests().size());
+    Assert.assertFalse(iterator.hasNext());
+  }
+
+  /** A retry sealed between batches must replace the old file's last group at the same index. */
+  @Test
+  public void testRetrySealedBetweenBatchesReplacesTail() throws Exception {
+    for (int index = 1; index <= 2; index++) {
+      final InsertRowNode row = getInsertRowNode(devicePath);
+      row.setSearchIndex(index);
+      walNode.log(0, row);
+    }
+    final DeleteDataNode failed = getDeleteDataNode(devicePath);
+    failed.setSearchIndex(3).setPhysicalTime(300);
+    walNode.log(0, failed);
+    walNode.rollWALFile();
+
+    final int bufferSize = config.getWalBufferSize();
+    final int entryLimit = config.getWalEntrySizeLimitInByte();
+    try {
+      config.setWalEntrySizeLimitInByte(entryLimit);
+      config.setWalBufferSize(1);
+      final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
+      // The first batch has read index 2 but has not seen the failed write at index 3.
+      Assert.assertEquals(1L, iterator.next().getSearchIndex());
+      final InsertRowNode retry = getInsertRowNode(devicePath);
+      retry.setSearchIndex(3).setPhysicalTime(400).setNodeId(7);
+      walNode.log(0, retry);
+      walNode.rollWALFile();
+
+      iterator.skipTo(2);
+      Assert.assertEquals(2L, iterator.next().getSearchIndex());
+      iterator.skipTo(3);
+      final IndexedConsensusRequest request = iterator.next();
+      Assert.assertEquals(3L, request.getSearchIndex());
+      Assert.assertEquals(400L, request.getPhysicalTime());
+      Assert.assertEquals(7, request.getNodeId());
+      Assert.assertEquals(1, request.getRequests().size());
+      Assert.assertTrue(
+          WALEntry.deserializeForConsensus(request.getRequests().get(0).serializeToByteBuffer())
+              instanceof InsertRowNode);
+      Assert.assertFalse(iterator.hasNext());
+    } finally {
+      config.setWalBufferSize(bufferSize);
+      config.setWalEntrySizeLimitInByte(entryLimit);
+    }
+  }
+
+  /** Cleanup of a newly sealed separator must not stall an already marked tail at index 2. */
+  @Test
+  public void testMarkedTailAfterInterveningFileCleanup() throws Exception {
+    walNode.setSafelyDeletedSearchIndex(0);
+    for (int index = 1; index <= 2; index++) {
+      final InsertRowNode row = getInsertRowNode(devicePath);
+      row.setSearchIndex(index);
+      walNode.log(0, row);
+    }
+    walNode.rollWALFile();
+    final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
+    Assert.assertEquals(1L, iterator.next().getSearchIndex());
+
+    walNode.log(TsFileProcessor.MEMTABLE_NOT_EXIST, new ContinuousSameSearchIndexSeparatorNode());
+    walNode.rollWALFile();
+    final File separator = walNode.getSortedWalFilesSnapshot()[1];
+    Assert.assertTrue(separator.exists());
+    walNode.deleteOutdatedFiles();
+    Assert.assertFalse(separator.exists());
+    Assert.assertEquals(2L, iterator.next().getSearchIndex());
     Assert.assertFalse(iterator.hasNext());
   }
 

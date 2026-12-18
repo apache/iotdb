@@ -749,23 +749,17 @@ public class WALNode implements IWALNode {
     /** search index of next element */
     private long nextSearchIndex;
 
-    /** files to search */
+    /** Current snapshot, released when all its sealed files have been scanned. */
     private File[] filesToSearch = null;
 
     /** index of current searching file in the filesToSearch */
     private int currentFileIndex = -1;
-
-    /** true means filesToSearch and currentFileIndex are outdated, call updateFilesToSearch */
-    private boolean needUpdatingFilesToSearch = true;
 
     /** batch store insert nodes */
     private final LinkedList<IndexedConsensusRequest> insertNodes = new LinkedList<>();
 
     /** iterator of insertNodes */
     private ListIterator<IndexedConsensusRequest> itr = null;
-
-    /** last broken wal file's version id */
-    private long brokenFileId = -1;
 
     /** Latest group for this index, kept until a higher index or the end of the sealed WALs. */
     private List<IConsensusRequest> pendingNodes = new ArrayList<>();
@@ -805,22 +799,33 @@ public class WALNode implements IWALNode {
       // clear outdated iterator
       insertNodes.clear();
       itr = null;
-      if (filesToSearch == null || currentFileIndex >= filesToSearch.length - 1) {
-        needUpdatingFilesToSearch = true;
-      }
-
-      // update files to search
-      if (needUpdatingFilesToSearch) {
-        updateFilesToSearch();
-        if (needUpdatingFilesToSearch) {
-          logger.debug(
-              StorageEngineMessages
-                  .STORAGE_LOG_UPDATE_FILE_TO_SEARCH_FAILED_THE_NEXT_SEARCH_INDEX_IS_F3DC95F3,
-              nextSearchIndex);
+      while (insertNodes.isEmpty()) {
+        if (filesToSearch == null) {
+          // A retry can be sealed while earlier requests in the batch are being consumed.
+          // Check the version only when the tail itself is next, and scan any newly sealed WALs
+          // before choosing the last group for this index.
+          if (pendingGroupEnded && getCurrentWALFileVersion() <= resumeFileVersion) {
+            collectPendingRequest();
+            break;
+          }
+          if (!updateFilesToSearch()) {
+            logger.debug(
+                StorageEngineMessages
+                    .STORAGE_LOG_UPDATE_FILE_TO_SEARCH_FAILED_THE_NEXT_SEARCH_INDEX_IS_F3DC95F3,
+                nextSearchIndex);
+            return false;
+          }
+        }
+        readBatch();
+        if (insertNodes.isEmpty() && !pendingGroupEnded) {
           return false;
         }
       }
+      itr = insertNodes.listIterator();
+      return true;
+    }
 
+    private void readBatch() {
       long batchMemorySize = 0;
       boolean firstFile = true;
       COLLECT_FILE_LOOP:
@@ -832,15 +837,12 @@ public class WALNode implements IWALNode {
         if (!hasSearchIndex && (pendingNodes.isEmpty() || pendingGroupEnded)) {
           continue;
         }
-        final long currentFileVersion = WALFileUtils.parseVersionId(file.getName());
-        try (WALByteBufReader reader = new WALByteBufReader(file)) {
+        try (WALByteBufReader reader =
+            resumePosition == null ? new WALByteBufReader(file) : resumePosition.reopen()) {
+          resumePosition = null;
           // A truncated file can open with empty metadata despite its searchable status.
           if (hasSearchIndex && !reader.hasNext()) {
             warnIfRequestMayBeIncomplete(file);
-          }
-          if (resumePosition != null) {
-            reader.restoreReadPosition(resumePosition);
-            resumePosition = null;
           }
           while (reader.hasNext()) {
             final ByteBuffer entry = reader.next();
@@ -897,7 +899,6 @@ public class WALNode implements IWALNode {
           }
         } catch (Exception e) {
           resumePosition = null;
-          brokenFileId = currentFileVersion;
           logger.error(
               StorageEngineMessages
                   .STORAGE_LOG_FAIL_TO_READ_WAL_FROM_WAL_FILE_SKIP_THIS_FILE_06A3B079,
@@ -909,23 +910,13 @@ public class WALNode implements IWALNode {
       }
 
       if (currentFileIndex >= filesToSearch.length - 1) {
-        needUpdatingFilesToSearch = true;
-        resumeFileVersion =
-            WALFileUtils.parseVersionId(filesToSearch[filesToSearch.length - 1].getName());
         // Known limitation: only sealed WALs are readable. A retry written after the last
         // visible group has been returned cannot replace it. Never flush an unmarked tail
         // solely because the reader has reached the active file.
-        if (pendingGroupEnded) {
-          collectPendingRequest();
-        }
+        resumeFileVersion =
+            WALFileUtils.parseVersionId(filesToSearch[filesToSearch.length - 1].getName());
+        filesToSearch = null;
       }
-
-      // update iterator
-      if (!insertNodes.isEmpty()) {
-        itr = insertNodes.listIterator();
-        return true;
-      }
-      return false;
     }
 
     private void warnIfRequestMayBeIncomplete(File file) {
@@ -1098,64 +1089,52 @@ public class WALNode implements IWALNode {
       itr = null;
       filesToSearch = null;
       currentFileIndex = -1;
-      brokenFileId = -1;
-      needUpdatingFilesToSearch = true;
       discardPendingRequest();
       resumeFileVersion = -1;
       resumePosition = null;
     }
 
-    private void updateFilesToSearch() {
-      File[] filesToSearch = getSortedWalFiles();
-      int fileIndex = -1;
+    /**
+     * Returns whether a new snapshot is available, even if cleanup removed every new sealed file.
+     */
+    private boolean updateFilesToSearch() {
+      final File[] files = getSortedWalFiles();
+      if (files == null || files.length == 0) {
+        return false;
+      }
+      final int activeFileIndex = files.length - 1;
+      int fileIndex;
       if (resumeFileVersion >= 0) {
+        // The buffer publishes its version before the roll listener updates the file list.
+        // Keep the candidate for the next poll if the snapshot has not advanced yet.
+        if (WALFileUtils.parseVersionId(files[activeFileIndex].getName()) <= resumeFileVersion) {
+          return false;
+        }
+        // Resume by version so files already scanned or skipped as unreadable stay behind us.
         int low = 0;
-        int high = filesToSearch.length - 1;
+        int high = activeFileIndex;
         while (low < high) {
           int mid = (low + high) >>> 1;
-          if (WALFileUtils.parseVersionId(filesToSearch[mid].getName()) < resumeFileVersion) {
+          if (WALFileUtils.parseVersionId(files[mid].getName()) < resumeFileVersion) {
             low = mid + 1;
           } else {
             high = mid;
           }
         }
-        if (low < filesToSearch.length - 1) {
-          fileIndex = low;
-        }
-        if (fileIndex < 0) {
-          this.filesToSearch = filesToSearch;
-          this.currentFileIndex = filesToSearch.length - 1;
-          this.needUpdatingFilesToSearch = true;
-          return;
-        }
+        // If only the active file remains, readBatch advances the version without opening it.
+        fileIndex = low;
       } else {
-        fileIndex = WALFileUtils.binarySearchFileBySearchIndex(filesToSearch, nextSearchIndex);
+        // A requested index before the retained range starts at the first available file.
+        fileIndex = Math.max(0, WALFileUtils.binarySearchFileBySearchIndex(files, nextSearchIndex));
       }
       logger.debug(
           StorageEngineMessages.STORAGE_LOG_SEARCHINDEX_RESULT_FILES_6151DCEB,
           nextSearchIndex,
           fileIndex,
-          filesToSearch);
-      // (xingtanzjr) When the target entry does not exist, the reader will return minimum one whose
-      // searchIndex is larger than target searchIndex
-      if (fileIndex == -1) {
-        fileIndex = 0;
-      }
-      // skip broken files
-      while (fileIndex < filesToSearch.length - 1
-          && WALFileUtils.parseVersionId(filesToSearch[fileIndex].getName()) <= brokenFileId) {
-        fileIndex++;
-      }
-      if (filesToSearch != null
-          && (fileIndex >= 0 && fileIndex < filesToSearch.length - 1)) { // possible to find next
-        this.filesToSearch = filesToSearch;
-        this.currentFileIndex = fileIndex;
-        this.needUpdatingFilesToSearch = false;
-      } else { // impossible to find next
-        this.filesToSearch = null;
-        this.currentFileIndex = -1;
-        this.needUpdatingFilesToSearch = true;
-      }
+          files);
+      filesToSearch = files;
+      currentFileIndex = fileIndex;
+      return true;
     }
   }
 

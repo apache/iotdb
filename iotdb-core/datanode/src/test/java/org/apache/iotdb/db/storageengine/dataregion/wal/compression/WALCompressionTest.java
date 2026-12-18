@@ -116,7 +116,7 @@ public class WALCompressionTest {
     testSkipToGivenPosition();
   }
 
-  /** Reopening at or inside the second segment must not parse the first header again. */
+  /** Reopening at or inside the second segment reuses the footer and skips the first header. */
   @Test
   public void testResumeAfterReopeningSealedWal() throws Exception {
     for (CompressionType compression :
@@ -133,7 +133,9 @@ public class WALCompressionTest {
         writer.write(ByteBuffer.allocate(8).putInt(22).putInt(33), second);
       }
       WALByteBufReader.ReadPosition boundary;
+      final WALMetaData metaData;
       try (WALByteBufReader reader = new WALByteBufReader(walFile)) {
+        metaData = reader.getMetaData();
         Assert.assertEquals(11, reader.next().getInt());
         boundary = reader.getReadPosition();
       }
@@ -143,14 +145,14 @@ public class WALCompressionTest {
             ByteBuffer.wrap(new byte[] {(byte) 0xff}), WALFileVersion.V3.getVersionBytes().length);
       }
       WALByteBufReader.ReadPosition inside;
-      try (WALByteBufReader reader = new WALByteBufReader(walFile)) {
-        reader.restoreReadPosition(boundary);
+      try (WALByteBufReader reader = boundary.reopen()) {
+        Assert.assertSame(metaData, reader.getMetaData());
         Assert.assertEquals(22, reader.next().getInt());
         Assert.assertEquals(200L, reader.getCurrentEntryPhysicalTime());
         inside = reader.getReadPosition();
       }
-      try (WALByteBufReader reader = new WALByteBufReader(walFile)) {
-        reader.restoreReadPosition(inside);
+      try (WALByteBufReader reader = inside.reopen()) {
+        Assert.assertSame(metaData, reader.getMetaData());
         Assert.assertEquals(33, reader.next().getInt());
         Assert.assertEquals(3L, reader.getCurrentEntryLocalSeq());
         Assert.assertFalse(reader.hasNext());
