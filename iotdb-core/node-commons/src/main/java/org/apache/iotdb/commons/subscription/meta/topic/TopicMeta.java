@@ -47,8 +47,8 @@ import java.util.function.BinaryOperator;
 
 public class TopicMeta {
 
-  private static final Set<String> SOURCE_CREDENTIAL_ATTRIBUTE_KEYS =
-      Set.of("user", "username", "password", "user-id", "userid");
+  private static final Set<String> SOURCE_NON_OVERRIDABLE_ATTRIBUTE_KEYS =
+      Set.of("user", "username", "password", "user-id", "userid", "skipif");
 
   private String topicName;
   private long creationTime; // unit in ms
@@ -434,7 +434,9 @@ public class TopicMeta {
     }
     aliases.forEach((canonicalKey, key) -> selected.put(canonicalKey, attributes.get(key)));
     attributes.clear();
-    attributes.putAll(canonicalizeTopicAttributes(selected));
+    attributes.putAll(
+        TopicProperty.normalizePipeAttributesForDeserialization(
+            canonicalizeTopicAttributes(selected)));
   }
 
   private static String canonicalizeTopicAttributeKey(final String key) {
@@ -520,7 +522,7 @@ public class TopicMeta {
         .getAttributesWithSourcePrefix()
         .forEach(
             (key, value) -> {
-              if (!SOURCE_CREDENTIAL_ATTRIBUTE_KEYS.contains(reducePipeAttributeKey(key))) {
+              if (!SOURCE_NON_OVERRIDABLE_ATTRIBUTE_KEYS.contains(reducePipeAttributeKey(key))) {
                 sourceBackdoorAttributes.put(key, value);
               }
             });

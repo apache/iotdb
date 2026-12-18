@@ -122,6 +122,17 @@ public class TopicMetaTest {
   }
 
   @Test
+  public void testSourceBackdoorCannotOverrideSubscriptionPrivilegeFiltering() {
+    for (final String key : new String[] {"source.skipif", "SOURCE.SKIPIF"}) {
+      final TopicMeta topic = new TopicMeta("topic", 1L, Map.of(key, ""));
+      final Map<String, String> attributes = topic.generateExtractorAttributes("subscriber", null);
+
+      Assert.assertEquals("no-privileges", attributes.get("skipif"));
+      Assert.assertFalse(attributes.containsKey(key));
+    }
+  }
+
+  @Test
   public void testLegacyDuplicateAttributesAreIndependentOfSerializedOrder() throws Exception {
     for (final boolean reversed : new boolean[] {false, true}) {
       final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -160,6 +171,42 @@ public class TopicMetaTest {
                 " Mixed Case "),
             restored.getConfig().getAttribute());
         Assert.assertTrue(restored.isSubscribedByConsumerGroup("group"));
+      }
+    }
+  }
+
+  @Test
+  public void testEffectivePipePrefixesWinOnLegacyDeserialization() throws Exception {
+    for (final boolean reversed : new boolean[] {false, true}) {
+      final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+      final DataOutputStream out = new DataOutputStream(bytes);
+      ReadWriteIOUtils.write("topic", out);
+      ReadWriteIOUtils.write(1L, out);
+      final String[][] attributes = {
+        {"extractor.path", "root.inert.**"},
+        {"Source.Path", "root.effective.**"},
+        {"connector.format", "tsfile"},
+        {"Sink.Format", "tablet"}
+      };
+      ReadWriteIOUtils.write(attributes.length, out);
+      for (int i = 0; i < attributes.length; i++) {
+        final String[] entry = attributes[reversed ? attributes.length - 1 - i : i];
+        ReadWriteIOUtils.write(entry[0], out);
+        ReadWriteIOUtils.write(entry[1], out);
+      }
+      ReadWriteIOUtils.write(0, out);
+
+      final byte[] serialized = bytes.toByteArray();
+      for (final TopicMeta restored :
+          new TopicMeta[] {
+            TopicMeta.deserialize(ByteBuffer.wrap(serialized)),
+            TopicMeta.deserialize(new ByteArrayInputStream(serialized))
+          }) {
+        final Map<String, String> restoredAttributes = restored.getConfig().getAttribute();
+        Assert.assertEquals("root.effective.**", restoredAttributes.get("Source.Path"));
+        Assert.assertFalse(restoredAttributes.containsKey("extractor.path"));
+        Assert.assertEquals("tablet", restoredAttributes.get("Sink.Format"));
+        Assert.assertFalse(restoredAttributes.containsKey("connector.format"));
       }
     }
   }

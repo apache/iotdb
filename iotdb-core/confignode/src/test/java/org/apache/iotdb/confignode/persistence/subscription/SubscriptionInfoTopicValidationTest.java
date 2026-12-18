@@ -54,6 +54,21 @@ public class SubscriptionInfoTopicValidationTest {
   }
 
   @Test
+  public void testRejectDuplicatePipeAttributeAliases() {
+    final String[][] duplicateAttributePairs = {
+      {"sink.format", " SINK.FORMAT ", "sink.format"},
+      {"connector.format", "sink.format", "sink.format"},
+      {"extractor.path", "Source.Path", "source.path"}
+    };
+    for (final String[] duplicateAttributePair : duplicateAttributePairs) {
+      assertCreateRejected(
+          new SubscriptionInfo(),
+          Map.of(duplicateAttributePair[0], "first", duplicateAttributePair[1], "second"),
+          duplicateAttributePair[2]);
+    }
+  }
+
+  @Test
   public void testValidateColumnFilterOnCreate() throws Exception {
     final SubscriptionInfo subscriptionInfo = new SubscriptionInfo();
     final Map<String, String> attributes = newIncrementalTableTopicAttributes();

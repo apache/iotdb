@@ -715,6 +715,16 @@ public class SubscriptionInfo implements SnapshotProcessor {
         throw new SubscriptionException(exceptionMessage);
       }
     }
+    final String duplicatePipeAttributeKey = TopicProperty.getDuplicatePipeAttributeKey(attributes);
+    if (duplicatePipeAttributeKey != null) {
+      final String exceptionMessage =
+          String.format(
+              ConfigNodeMessages
+                  .EXCEPTION_FAILED_TO_CREATE_OR_ALTER_TOPIC_DUPLICATE_ARG_ATTRIBUTES_ARE_NOT_ALLOWED_27315578,
+              duplicatePipeAttributeKey);
+      LOGGER.warn(exceptionMessage);
+      throw new SubscriptionException(exceptionMessage);
+    }
   }
 
   private void validateColumnFilter(final TopicConfig topicConfig) throws SubscriptionException {
