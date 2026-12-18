@@ -25,6 +25,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.db.it.utils.TestUtils;
 import org.apache.iotdb.isession.ISession;
+import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.MultiClusterIT3;
@@ -138,6 +139,8 @@ public class IoTDBPipeForwardIT extends AbstractPipeTripleManualIT {
       final Map<String, String> sinkAttributes = new HashMap<>();
 
       sourceAttributes.put("inclusion", "all");
+      sourceAttributes.put("source.user", SessionConfig.DEFAULT_USER);
+      sourceAttributes.put("source.password", SessionConfig.DEFAULT_PASSWORD);
 
       sinkAttributes.put("sink", "iotdb-thrift-sink");
       sinkAttributes.put("mark-as-pipe-request", "false");
@@ -167,6 +170,8 @@ public class IoTDBPipeForwardIT extends AbstractPipeTripleManualIT {
       final Map<String, String> sinkAttributes = new HashMap<>();
 
       sourceAttributes.put("inclusion", "all");
+      sourceAttributes.put("source.user", SessionConfig.DEFAULT_USER);
+      sourceAttributes.put("source.password", SessionConfig.DEFAULT_PASSWORD);
       sourceAttributes.put("forwarding-pipe-requests", "false");
 
       sinkAttributes.put("sink", "iotdb-thrift-sink");
