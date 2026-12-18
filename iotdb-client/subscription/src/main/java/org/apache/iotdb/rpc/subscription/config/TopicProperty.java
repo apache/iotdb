@@ -36,6 +36,7 @@ public enum TopicProperty {
   FORMAT(TopicConstant.FORMAT_KEY);
 
   private static final Map<String, TopicProperty> PROPERTIES_BY_KEY;
+  private static final Map<String, String> PIPE_ATTRIBUTE_PREFIX_TO_STAGE;
 
   static {
     final Map<String, TopicProperty> properties = new HashMap<>();
@@ -43,6 +44,19 @@ public enum TopicProperty {
       properties.put(property.key, property);
     }
     PROPERTIES_BY_KEY = Collections.unmodifiableMap(properties);
+
+    final Map<String, String> pipeAttributePrefixToStage = new HashMap<>();
+    pipeAttributePrefixToStage.put("extractor.", "source.");
+    pipeAttributePrefixToStage.put("source.", "source.");
+    pipeAttributePrefixToStage.put("processor.", "processor.");
+    pipeAttributePrefixToStage.put("connector.", "sink.");
+    pipeAttributePrefixToStage.put("sink.", "sink.");
+    pipeAttributePrefixToStage.put("extractor", "source");
+    pipeAttributePrefixToStage.put("source", "source");
+    pipeAttributePrefixToStage.put("processor", "processor");
+    pipeAttributePrefixToStage.put("connector", "sink");
+    pipeAttributePrefixToStage.put("sink", "sink");
+    PIPE_ATTRIBUTE_PREFIX_TO_STAGE = Collections.unmodifiableMap(pipeAttributePrefixToStage);
   }
 
   private final String key;
@@ -77,6 +91,7 @@ public enum TopicProperty {
       final Map<String, String> attributes) {
     final Map<String, String> normalizedAttributes = new HashMap<>();
     final Map<String, String> selectedSourceKeys = new HashMap<>();
+    final Map<String, String> selectedPipeAttributeKeys = new HashMap<>();
     if (attributes == null) {
       return normalizedAttributes;
     }
@@ -84,7 +99,27 @@ public enum TopicProperty {
         (key, value) -> {
           final TopicProperty property = fromKey(key);
           if (property == null) {
-            normalizedAttributes.put(key, value);
+            final String pipeAttributeIdentity = getPipeAttributeIdentity(key);
+            if (pipeAttributeIdentity == null) {
+              normalizedAttributes.put(key, value);
+              return;
+            }
+
+            final String selectedPipeAttributeKey =
+                selectedPipeAttributeKeys.get(pipeAttributeIdentity);
+            final int pipeAttributeKeyRank = getPipeAttributeKeyRank(key, pipeAttributeIdentity);
+            final int selectedPipeAttributeKeyRank =
+                getPipeAttributeKeyRank(selectedPipeAttributeKey, pipeAttributeIdentity);
+            if (selectedPipeAttributeKey == null
+                || pipeAttributeKeyRank > selectedPipeAttributeKeyRank
+                || (pipeAttributeKeyRank == selectedPipeAttributeKeyRank
+                    && key.compareTo(selectedPipeAttributeKey) < 0)) {
+              selectedPipeAttributeKeys.put(pipeAttributeIdentity, key);
+              if (selectedPipeAttributeKey != null) {
+                normalizedAttributes.remove(selectedPipeAttributeKey);
+              }
+              normalizedAttributes.put(key, value);
+            }
             return;
           }
 
@@ -99,6 +134,41 @@ public enum TopicProperty {
           }
         });
     return normalizedAttributes;
+  }
+
+  private static String getPipeAttributeIdentity(final String key) {
+    if (key == null) {
+      return null;
+    }
+
+    final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
+    for (final Map.Entry<String, String> entry : PIPE_ATTRIBUTE_PREFIX_TO_STAGE.entrySet()) {
+      final String prefix = entry.getKey();
+      final String stage = entry.getValue();
+      if (normalizedKey.equals(prefix)) {
+        return stage;
+      }
+      if (prefix.endsWith(".") && normalizedKey.startsWith(prefix)) {
+        return stage + normalizedKey.substring(prefix.length());
+      }
+    }
+    return null;
+  }
+
+  private static int getPipeAttributeKeyRank(final String key, final String identity) {
+    if (key == null) {
+      return 0;
+    }
+    if (key.equals(identity)) {
+      return 3;
+    }
+    if (key.equals(key.trim().toLowerCase(Locale.ROOT))) {
+      return 2;
+    }
+    if (key.equals(key.trim())) {
+      return 1;
+    }
+    return 0;
   }
 
   public static void replaceNowTimeValues(

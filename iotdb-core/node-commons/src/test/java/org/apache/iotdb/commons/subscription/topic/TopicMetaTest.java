@@ -110,6 +110,57 @@ public class TopicMetaTest {
     }
   }
 
+  @Test
+  public void testDuplicatePipeAttributeAliasesAreDeduplicatedOnLegacyDeserialization()
+      throws IOException {
+    final byte[][] serializedTopics = {
+      serializeLegacyTopicMeta(
+          "extractor.path",
+          "root.extractor.**",
+          "source.path",
+          "root.canonical.**",
+          " Source.Path ",
+          "root.padded.**",
+          "SOURCE.Path",
+          "root.uppercase.**",
+          "processor",
+          "custom-processor",
+          " PROCESSOR ",
+          "other-processor"),
+      serializeLegacyTopicMeta(
+          " Source.Path ",
+          "root.padded.**",
+          "SOURCE.Path",
+          "root.uppercase.**",
+          "source.path",
+          "root.canonical.**",
+          "extractor.path",
+          "root.extractor.**",
+          " PROCESSOR ",
+          "other-processor",
+          "processor",
+          "custom-processor")
+    };
+
+    for (final byte[] serialized : serializedTopics) {
+      final TopicMeta fromInputStream = TopicMeta.deserialize(new ByteArrayInputStream(serialized));
+      final TopicMeta fromByteBuffer = TopicMeta.deserialize(ByteBuffer.wrap(serialized));
+
+      for (final TopicMeta topicMeta : new TopicMeta[] {fromInputStream, fromByteBuffer}) {
+        Assert.assertEquals(
+            "root.canonical.**",
+            PipePluginAgent.normalizeSourceParameters(
+                    new PipeParameters(topicMeta.generateExtractorAttributes()))
+                .getString("source.path"));
+        Assert.assertEquals(
+            "custom-processor",
+            PipePluginAgent.normalizeProcessorParameters(
+                    new PipeParameters(topicMeta.generateProcessorAttributes()))
+                .getString("processor"));
+      }
+    }
+  }
+
   private byte[] serializeLegacyTopicMeta() throws IOException {
     return serializeLegacyTopicMeta(" PATH ", " Root.SG.** ");
   }

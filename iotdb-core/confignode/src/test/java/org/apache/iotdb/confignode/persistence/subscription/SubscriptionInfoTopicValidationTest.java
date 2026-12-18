@@ -69,9 +69,10 @@ public class SubscriptionInfoTopicValidationTest {
   public void testRejectDropPluginUsedByCaseVariantTopicProcessorAttribute() throws Exception {
     for (final String processorKey : new String[] {"PROCESSOR", " processor "}) {
       final SubscriptionInfo subscriptionInfo = new SubscriptionInfo();
-      subscriptionInfo.createTopic(
-          new CreateTopicPlan(
-              new TopicMeta("topic", 1L, Map.of(processorKey, "custom-processor"))));
+      final TopicMeta topicMeta =
+          TopicMeta.deserialize(
+              new TopicMeta("topic", 1L, Map.of(processorKey, "custom-processor")).serialize());
+      subscriptionInfo.createTopic(new CreateTopicPlan(topicMeta));
 
       try {
         subscriptionInfo.validatePipePluginUsageByTopic("custom-processor");
@@ -79,6 +80,25 @@ public class SubscriptionInfoTopicValidationTest {
       } catch (final SubscriptionException e) {
         Assert.assertTrue(e.getMessage().contains("custom-processor"));
       }
+    }
+  }
+
+  @Test
+  public void testLegacyDuplicateProcessorSelectorsStillProtectPlugin() throws Exception {
+    final Map<String, String> attributes = new HashMap<>();
+    attributes.put("PROCESSOR", "custom-processor");
+    attributes.put(" processor ", "custom-processor");
+    attributes.put("processor", "custom-processor");
+    final TopicMeta recoveredTopicMeta =
+        TopicMeta.deserialize(new TopicMeta("topic", 1L, attributes).serialize());
+    final SubscriptionInfo subscriptionInfo = new SubscriptionInfo();
+    subscriptionInfo.createTopic(new CreateTopicPlan(recoveredTopicMeta));
+
+    try {
+      subscriptionInfo.validatePipePluginUsageByTopic("custom-processor");
+      Assert.fail("Expected the topic processor plugin to be protected from deletion");
+    } catch (final SubscriptionException e) {
+      Assert.assertTrue(e.getMessage().contains("custom-processor"));
     }
   }
 }
