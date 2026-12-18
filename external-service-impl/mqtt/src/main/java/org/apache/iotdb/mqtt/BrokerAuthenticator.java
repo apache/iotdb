@@ -19,6 +19,7 @@
 package org.apache.iotdb.mqtt;
 
 import org.apache.iotdb.db.auth.AuthorityChecker;
+import org.apache.iotdb.mqtt.i18n.MqttMessages;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import io.moquette.broker.security.IAuthenticator;
@@ -26,17 +27,49 @@ import org.apache.tsfile.external.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** The MQTT broker authenticator. */
+/**
+ * The MQTT broker authenticator.
+ *
+ * <p>Moquette calls {@link #checkValid(String, String, byte[])} synchronously before sending
+ * CONNACK, so the IoTDB session is created here to make sure it exists before the client can
+ * publish its first message.
+ */
 public class BrokerAuthenticator implements IAuthenticator {
   private static final Logger LOG = LoggerFactory.getLogger(BrokerAuthenticator.class);
 
+  private final MqttSessionRegistry sessionRegistry;
+
+  public BrokerAuthenticator(MqttSessionRegistry sessionRegistry) {
+    this.sessionRegistry = sessionRegistry;
+  }
+
   @Override
   public boolean checkValid(String clientId, String username, byte[] password) {
+    if (StringUtils.isBlank(clientId)) {
+      LOG.error(
+          MqttMessages
+              .LOG_CONNECTION_REFUSED_CLIENT_ID_MISSING_EMPTY_VALID_CLIENT_ID_REQUIRED_A566DC15);
+      return false;
+    }
     if (StringUtils.isBlank(username) || password == null) {
       return false;
     }
 
-    return (AuthorityChecker.checkUser(username, new String(password)).getCode()
-        == TSStatusCode.SUCCESS_STATUS.getStatusCode());
+    String passwordStr = new String(password);
+    if (AuthorityChecker.checkUser(username, passwordStr).getCode()
+        != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      return false;
+    }
+
+    try {
+      return sessionRegistry.loginIfAbsent(clientId, username, passwordStr);
+    } catch (Exception e) {
+      LOG.warn(
+          MqttMessages.LOG_FAILED_TO_CREATE_MQTT_SESSION_FOR_CLIENT_ARG_USER_ARG_7A5C4C20,
+          clientId,
+          username,
+          e);
+      return false;
+    }
   }
 }

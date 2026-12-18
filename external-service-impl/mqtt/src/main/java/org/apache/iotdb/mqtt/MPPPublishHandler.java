@@ -19,7 +19,6 @@
 package org.apache.iotdb.mqtt;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
-import org.apache.iotdb.commons.conf.IoTDBConstant.ClientVersion;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.commons.queryengine.utils.TimestampPrecisionUtils;
@@ -46,7 +45,6 @@ import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertTabletStatement
 import org.apache.iotdb.db.utils.CommonUtils;
 import org.apache.iotdb.mqtt.i18n.MqttMessages;
 import org.apache.iotdb.rpc.TSStatusCode;
-import org.apache.iotdb.service.rpc.thrift.TSProtocolVersion;
 
 import io.moquette.interception.AbstractInterceptHandler;
 import io.moquette.interception.messages.InterceptConnectMessage;
@@ -59,9 +57,7 @@ import org.apache.tsfile.utils.BitMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.time.ZoneId;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -73,15 +69,15 @@ public class MPPPublishHandler extends AbstractInterceptHandler {
   private static final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
   private final SessionManager sessionManager = SessionManager.getInstance();
 
-  private final ConcurrentHashMap<String, MqttClientSession> clientIdToSessionMap =
-      new ConcurrentHashMap<>();
+  private final MqttSessionRegistry sessionRegistry;
   private final PayloadFormatter payloadFormat;
   private final TsFileTopicHandler tsFileTopicHandler;
   private final IPartitionFetcher partitionFetcher;
   private final ISchemaFetcher schemaFetcher;
   private final boolean useTableInsert;
 
-  public MPPPublishHandler(IoTDBConfig config) {
+  public MPPPublishHandler(IoTDBConfig config, MqttSessionRegistry sessionRegistry) {
+    this.sessionRegistry = sessionRegistry;
     this.payloadFormat = PayloadFormatManager.getPayloadFormat(config.getMqttPayloadFormatter());
     this.tsFileTopicHandler =
         new TsFileTopicHandler(
@@ -99,43 +95,27 @@ public class MPPPublishHandler extends AbstractInterceptHandler {
 
   @Override
   public void onConnect(InterceptConnectMessage msg) {
-    if (msg.getClientID() == null || msg.getClientID().trim().isEmpty()) {
-      LOG.error(
-          MqttMessages
-              .LOG_CONNECTION_REFUSED_CLIENT_ID_MISSING_EMPTY_VALID_CLIENT_ID_REQUIRED_A566DC15);
-    }
-    if (!clientIdToSessionMap.containsKey(msg.getClientID())) {
-      MqttClientSession session = new MqttClientSession(msg.getClientID());
-      sessionManager.login(
-          session,
-          msg.getUsername(),
-          new String(msg.getPassword()),
-          ZoneId.systemDefault().toString(),
-          TSProtocolVersion.IOTDB_SERVICE_PROTOCOL_V3,
-          ClientVersion.V_1_0,
-          useTableInsert ? SqlDialect.TABLE : SqlDialect.TREE);
-      sessionManager.registerSessionForMqtt(session);
-      clientIdToSessionMap.put(msg.getClientID(), session);
-    }
+    sessionRegistry.connectionEstablished(msg.getClientID(), msg.getUsername());
   }
 
   @Override
   public void onDisconnect(InterceptDisconnectMessage msg) {
-    MqttClientSession session = clientIdToSessionMap.remove(msg.getClientID());
-    if (null != session) {
-      sessionManager.removeCurrSessionForMqtt(session);
-      sessionManager.closeSession(session, Coordinator.getInstance()::cleanupQueryExecution);
-    }
+    sessionRegistry.logout(msg.getClientID(), msg.getUsername());
   }
 
   @Override
   public void onPublish(InterceptPublishMessage msg) {
     try {
       String clientId = msg.getClientID();
-      if (!clientIdToSessionMap.containsKey(clientId)) {
+      MqttClientSession session = sessionRegistry.getSession(clientId);
+      if (session == null) {
+        LOG.warn(
+            MqttMessages
+                .LOG_DROP_PUBLISH_MESSAGE_FROM_CLIENT_ARG_ON_TOPIC_ARG_NO_MQTT_SESSION_IS_REGISTERED_FOR_THE_CLIENT_E20BD10D,
+            clientId,
+            msg.getTopicName());
         return;
       }
-      MqttClientSession session = clientIdToSessionMap.get(msg.getClientID());
       ByteBuf payload = msg.getPayload();
       String topic = msg.getTopicName();
 
