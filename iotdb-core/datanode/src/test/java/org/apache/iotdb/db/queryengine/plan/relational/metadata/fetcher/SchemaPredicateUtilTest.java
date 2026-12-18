@@ -155,10 +155,12 @@ public class SchemaPredicateUtilTest {
                   QualifiedObjectName name,
                   List<Expression> expressions,
                   List<String> attributes,
+                  List<String> variantColumns,
                   MPPQueryContext context,
                   PlanNodeId planNodeId) {
                 pushed.addAll(expressions);
-                return super.indexScan(name, List.of(), attributes, context, planNodeId);
+                return super.indexScan(
+                    name, List.of(), attributes, variantColumns, context, planNodeId);
               }
             });
     SqlParser parser = new SqlParser();
