@@ -128,6 +128,38 @@ public class WALByteBufReader implements Closeable {
     return true;
   }
 
+  /** The next entry and its physical position, without retaining the reader or its buffers. */
+  public static final class ReadPosition {
+    private final File file;
+    private final int entryIndex;
+    private final WALInputStream.ReadPosition streamPosition;
+
+    private ReadPosition(File file, int entryIndex, WALInputStream.ReadPosition streamPosition) {
+      this.file = file;
+      this.entryIndex = entryIndex;
+      this.streamPosition = streamPosition;
+    }
+  }
+
+  /** Saves a batch boundary for reopening the same sealed WAL file. */
+  public ReadPosition getReadPosition() throws IOException {
+    return new ReadPosition(
+        walInputStream.logFile, currentEntryIndex + 1, walInputStream.getReadPosition());
+  }
+
+  /** Restores the byte stream and the entry metadata together on a newly opened reader. */
+  public void restoreReadPosition(ReadPosition position) throws IOException {
+    if (!walInputStream.logFile.equals(position.file)
+        || position.entryIndex > metaData.getBuffersSize().size()) {
+      throw new IOException(StorageEngineMessages.UNEXPECTED_END_OF_FILE);
+    }
+    walInputStream.restoreReadPosition(position.streamPosition);
+    sizeIterator = metaData.getBuffersSize().listIterator(position.entryIndex);
+    // position.entryIndex points to the next entry. Since next() increments currentEntryIndex
+    // before reading, start one index earlier to keep the metadata aligned with the entry.
+    currentEntryIndex = position.entryIndex - 1;
+  }
+
   public WALMetaData getMetaData() {
     return metaData;
   }

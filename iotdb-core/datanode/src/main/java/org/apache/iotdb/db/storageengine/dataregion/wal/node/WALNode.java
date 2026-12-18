@@ -767,11 +767,11 @@ public class WALNode implements IWALNode {
     /** last broken wal file's version id */
     private long brokenFileId = -1;
 
-    /** WAL fragments collected for nextSearchIndex but not yet complete. */
+    /** Latest group for this index, kept until a higher index or the end of the sealed WALs. */
     private List<IConsensusRequest> pendingNodes = new ArrayList<>();
 
-    /** Tree deletions may span multiple paths and WAL files before the separator arrives. */
-    private boolean pendingTreeDelete;
+    /** A further fragment at this index starts a replacement group after an end marker. */
+    private boolean pendingGroupEnded;
 
     /**
      * Search index represented by pendingNodes, which may differ from nextSearchIndex after a gap.
@@ -786,14 +786,11 @@ public class WALNode implements IWALNode {
     private long pendingEntryNodeId = -1;
     private boolean pendingEntryContainsUserData;
 
-    /** Position of the next WAL entry to read, retained when a batch ends. */
+    /** First version to scan after refreshing the list of sealed files. */
     private long resumeFileVersion = -1;
 
-    /** Entry index within resumeFileVersion from which the next scan should continue. */
-    private int resumeEntryIndex;
-
-    /** Logical byte position of resumeEntryIndex within resumeFileVersion. */
-    private long resumeLogicalPosition;
+    /** Only set when a batch stops inside the current sealed file. */
+    private WALByteBufReader.ReadPosition resumePosition;
 
     public PlanNodeIterator(long startIndex) {
       this.nextSearchIndex = startIndex;
@@ -832,7 +829,7 @@ public class WALNode implements IWALNode {
         final boolean hasSearchIndex =
             WALFileUtils.parseStatusCode(file.getName()) == WALFileStatus.CONTAINS_SEARCH_INDEX;
         // A legacy request's separator can roll into a file with no searchable entries.
-        if (pendingNodes.isEmpty() && !hasSearchIndex) {
+        if (!hasSearchIndex && (pendingNodes.isEmpty() || pendingGroupEnded)) {
           continue;
         }
         final long currentFileVersion = WALFileUtils.parseVersionId(file.getName());
@@ -841,65 +838,65 @@ public class WALNode implements IWALNode {
           if (hasSearchIndex && !reader.hasNext()) {
             warnIfRequestMayBeIncomplete(file);
           }
-          if (currentFileVersion != resumeFileVersion
-              || !reader.skipToEntryIndex(resumeEntryIndex, resumeLogicalPosition)) {
-            resumeFileVersion = currentFileVersion;
-            resumeEntryIndex = 0;
-            resumeLogicalPosition = 0;
+          if (resumePosition != null) {
+            reader.restoreReadPosition(resumePosition);
+            resumePosition = null;
           }
           while (reader.hasNext()) {
             final ByteBuffer entry = reader.next();
             final WALEntryType type = WALEntryType.valueOf(entry.get(0));
-            // WALInfoEntry stores the encoded index after the entry header and plan node type.
-            final long encodedSearchIndex =
-                type.needSearch()
-                    ? entry.getLong(WALInfoEntry.FIXED_SERIALIZED_SIZE + PlanNodeType.BYTES)
-                    : SearchNode.NO_CONSENSUS_INDEX;
-            final long index = SearchNode.extractSearchIndex(encodedSearchIndex);
-
-            // A separator-only file can be reclaimed independently. The next local index also
-            // proves that all paths of the previous tree deletion have been written.
-            if (pendingTreeDelete && index > nextSearchIndex) {
-              batchMemorySize += collectPendingRequest();
-              if (!firstFile || batchMemorySize > config.getWalBufferSize()) {
-                // Leave the cursor before this entry so the next batch starts with the new index.
-                break COLLECT_FILE_LOOP;
-              }
-            }
-
-            resumeEntryIndex = reader.getCurrentEntryIndex() + 1;
-            resumeLogicalPosition += entry.remaining();
-            // Older writers used an explicit separator instead of a last-fragment bit.
-            // A separator after a marked fragment has no pending request to complete.
-            if (type == WALEntryType.CONTINUOUS_SAME_SEARCH_INDEX_SEPARATOR_NODE
-                && !pendingNodes.isEmpty()) {
-              batchMemorySize += collectPendingRequest();
-            } else if (index != SearchNode.NO_CONSENSUS_INDEX && index >= nextSearchIndex) {
-              if (index > nextSearchIndex) {
-                // Never promote an incomplete insert to a complete request on an index gap.
-                discardPendingRequest();
-                logger.warn(
-                    StorageEngineMessages
-                        .STORAGE_LOG_THE_SEARCH_INDEX_OF_NEXT_WAL_ENTRY_SHOULD_BE_BUT_ACTUALLY_177BF8AF,
-                    nextSearchIndex,
-                    index);
-                nextSearchIndex = index;
-              }
-              appendFragment(reader, type, entry);
-              if (!isLastFragment(type, encodedSearchIndex)) {
-                continue;
-              }
-              batchMemorySize += collectPendingRequest();
-            } else {
+            if (type == WALEntryType.CONTINUOUS_SAME_SEARCH_INDEX_SEPARATOR_NODE) {
+              // Legacy writers used a separator. A redundant separator cannot start a new group.
+              pendingGroupEnded = !pendingNodes.isEmpty();
               continue;
             }
-            // A single logical request may exceed walBufferSize. This is a known boundary, and
-            // the request is kept intact until all of its fragments have been read.
-            if (!firstFile || batchMemorySize > config.getWalBufferSize()) {
+            if (!type.needSearch()) {
+              continue;
+            }
+            // WALInfoEntry stores the encoded index after the entry header and plan node type.
+            final long encodedSearchIndex =
+                entry.getLong(WALInfoEntry.FIXED_SERIALIZED_SIZE + PlanNodeType.BYTES);
+            final long index = SearchNode.extractSearchIndex(encodedSearchIndex);
+            if (index == SearchNode.NO_CONSENSUS_INDEX || index < nextSearchIndex) {
+              continue;
+            }
+
+            boolean finishBatch = false;
+            if (!pendingNodes.isEmpty() && index > pendingSearchIndex) {
+              // Known limitation: a legacy separator may have been reclaimed. To keep replication
+              // moving, a higher local index also closes an unmarked group, even a partial insert.
+              batchMemorySize += collectPendingRequest();
+              // Known boundary: a single request can exceed walBufferSize. Split only between
+              // indexes so that a retry can still replace the whole previous group.
+              finishBatch = !firstFile || batchMemorySize > config.getWalBufferSize();
+            } else if (pendingGroupEnded) {
+              // A failed write can leave a complete WAL group and reuse its index on retry.
+              // Known limitation: WAL has no success flag or attempt id. Without a boundary,
+              // fragments from two attempts are indistinguishable and will be combined.
+              discardPendingRequest();
+            }
+            if (index > nextSearchIndex) {
+              logger.warn(
+                  StorageEngineMessages
+                      .STORAGE_LOG_THE_SEARCH_INDEX_OF_NEXT_WAL_ENTRY_SHOULD_BE_BUT_ACTUALLY_177BF8AF,
+                  nextSearchIndex,
+                  index);
+              nextSearchIndex = index;
+            }
+            // Keep the lookahead entry as the next group's first fragment across batch boundaries.
+            appendFragment(reader, type, entry);
+            pendingGroupEnded = isLastFragment(type, encodedSearchIndex);
+            if (finishBatch) {
+              if (reader.hasNext()) {
+                resumePosition = reader.getReadPosition();
+              } else {
+                currentFileIndex++;
+              }
               break COLLECT_FILE_LOOP;
             }
           }
         } catch (Exception e) {
+          resumePosition = null;
           brokenFileId = currentFileVersion;
           logger.error(
               StorageEngineMessages
@@ -915,8 +912,12 @@ public class WALNode implements IWALNode {
         needUpdatingFilesToSearch = true;
         resumeFileVersion =
             WALFileUtils.parseVersionId(filesToSearch[filesToSearch.length - 1].getName());
-        resumeEntryIndex = 0;
-        resumeLogicalPosition = 0;
+        // Known limitation: only sealed WALs are readable. A retry written after the last
+        // visible group has been returned cannot replace it. Never flush an unmarked tail
+        // solely because the reader has reached the active file.
+        if (pendingGroupEnded) {
+          collectPendingRequest();
+        }
       }
 
       // update iterator
@@ -963,14 +964,13 @@ public class WALNode implements IWALNode {
         pendingMemorySize += entry.remaining();
       }
       pendingSearchIndex = nextSearchIndex;
-      pendingTreeDelete = type == WALEntryType.DELETE_DATA_NODE;
       pendingEntryLocalSeq = reader.getCurrentEntryLocalSeq();
       pendingEntryPhysicalTime = reader.getCurrentEntryPhysicalTime();
       pendingEntryNodeId = reader.getCurrentEntryNodeId();
       pendingEntryContainsUserData |= containsUserData(type);
     }
 
-    /** Transfer the complete group to this batch and return its size in bytes. */
+    /** Transfer the last group for this index to the batch and return its size in bytes. */
     private long collectPendingRequest() {
       final IndexedConsensusRequest request =
           pendingEntryLocalSeq >= 0
@@ -994,7 +994,7 @@ public class WALNode implements IWALNode {
     }
 
     private void resetPendingState() {
-      pendingTreeDelete = false;
+      pendingGroupEnded = false;
       pendingSearchIndex = -1;
       pendingMemorySize = 0;
       pendingEntryContainsUserData = false;
@@ -1102,8 +1102,7 @@ public class WALNode implements IWALNode {
       needUpdatingFilesToSearch = true;
       discardPendingRequest();
       resumeFileVersion = -1;
-      resumeEntryIndex = 0;
-      resumeLogicalPosition = 0;
+      resumePosition = null;
     }
 
     private void updateFilesToSearch() {
@@ -1122,10 +1121,6 @@ public class WALNode implements IWALNode {
         }
         if (low < filesToSearch.length - 1) {
           fileIndex = low;
-          if (WALFileUtils.parseVersionId(filesToSearch[fileIndex].getName()) > resumeFileVersion) {
-            resumeEntryIndex = 0;
-            resumeLogicalPosition = 0;
-          }
         }
         if (fileIndex < 0) {
           this.filesToSearch = filesToSearch;

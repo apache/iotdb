@@ -116,6 +116,49 @@ public class WALCompressionTest {
     testSkipToGivenPosition();
   }
 
+  /** Reopening at or inside the second segment must not parse the first header again. */
+  @Test
+  public void testResumeAfterReopeningSealedWal() throws Exception {
+    for (CompressionType compression :
+        new CompressionType[] {CompressionType.UNCOMPRESSED, CompressionType.LZ4}) {
+      IoTDBDescriptor.getInstance().getConfig().setWALCompressionAlgorithm(compression);
+      try (WALWriter writer = new WALWriter(walFile, WALFileVersion.V3)) {
+        writer.setCompressedByteBuffer(ByteBuffer.allocate(128));
+        WALMetaData first = new WALMetaData();
+        first.add(4, 1, 1, 100, 1, 1);
+        writer.write(ByteBuffer.allocate(4).putInt(11), first);
+        WALMetaData second = new WALMetaData();
+        second.add(4, 2, 1, 200, 1, 2);
+        second.add(4, 3, 1, 300, 1, 3);
+        writer.write(ByteBuffer.allocate(8).putInt(22).putInt(33), second);
+      }
+      WALByteBufReader.ReadPosition boundary;
+      try (WALByteBufReader reader = new WALByteBufReader(walFile)) {
+        Assert.assertEquals(11, reader.next().getInt());
+        boundary = reader.getReadPosition();
+      }
+      // An invalid compression type makes a scan from the beginning fail deterministically.
+      try (FileChannel channel = FileChannel.open(walFile.toPath(), StandardOpenOption.WRITE)) {
+        channel.write(
+            ByteBuffer.wrap(new byte[] {(byte) 0xff}), WALFileVersion.V3.getVersionBytes().length);
+      }
+      WALByteBufReader.ReadPosition inside;
+      try (WALByteBufReader reader = new WALByteBufReader(walFile)) {
+        reader.restoreReadPosition(boundary);
+        Assert.assertEquals(22, reader.next().getInt());
+        Assert.assertEquals(200L, reader.getCurrentEntryPhysicalTime());
+        inside = reader.getReadPosition();
+      }
+      try (WALByteBufReader reader = new WALByteBufReader(walFile)) {
+        reader.restoreReadPosition(inside);
+        Assert.assertEquals(33, reader.next().getInt());
+        Assert.assertEquals(3L, reader.getCurrentEntryLocalSeq());
+        Assert.assertFalse(reader.hasNext());
+      }
+      Files.delete(walFile.toPath());
+    }
+  }
+
   @Test
   public void testReleaseReadBuffersPreservesPositionAcrossSegmentsAndSeeks() throws Exception {
     byte[] expected = new byte[24];

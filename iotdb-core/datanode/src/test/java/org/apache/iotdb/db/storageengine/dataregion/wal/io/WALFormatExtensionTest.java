@@ -130,7 +130,7 @@ public class WALFormatExtensionTest {
       assertTrue(
           result.getClass().getMethod("getFailures").invoke(result).toString(),
           (boolean) result.getClass().getMethod("wasSuccessful").invoke(result));
-      assertEquals(16, result.getClass().getMethod("getRunCount").invoke(result));
+      assertEquals(17, result.getClass().getMethod("getRunCount").invoke(result));
     } finally {
       Thread.currentThread().setContextClassLoader(previous);
     }
@@ -246,6 +246,38 @@ public class WALFormatExtensionTest {
       }
       verify(context, times(3)).readSegment(any(), anyLong(), eq(0L));
       verify(context).close();
+    }
+
+    /** Reopen in the second block with its original index and skip decoding the first block. */
+    @Test
+    public void testRestorePositionInSecondBlock() throws Exception {
+      File file = extensionFile();
+      when(context.readSegment(any(), anyLong(), anyLong()))
+          .thenAnswer(
+              invocation -> {
+                FileChannel channel = invocation.getArgument(0);
+                ByteBuffer bytes = ByteBuffer.allocate(2);
+                while (bytes.hasRemaining()) {
+                  if (channel.read(bytes) < 0) {
+                    throw new EOFException();
+                  }
+                }
+                return bytes.flip();
+              });
+      WALInputStream.ReadPosition position;
+      try (WALInputStream reader = new WALInputStream(file)) {
+        assertEquals(1, reader.read());
+        assertEquals(2, reader.read());
+        assertEquals(3, reader.read());
+        position = reader.getReadPosition();
+      }
+      try (WALInputStream reader = new WALInputStream(file)) {
+        reader.restoreReadPosition(position);
+        assertEquals(4, reader.read());
+        assertEquals(4L, reader.getLogicalReadOffset());
+      }
+      verify(context).readSegment(any(), anyLong(), eq(0L));
+      verify(context, times(2)).readSegment(any(), anyLong(), eq(1L));
     }
 
     @Test
