@@ -21,6 +21,8 @@ package org.apache.iotdb.confignode.persistence.subscription;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
+import org.apache.iotdb.commons.pipe.config.constant.PipeProcessorConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
@@ -365,7 +367,11 @@ public class SubscriptionInfo implements SnapshotProcessor {
         .getAllTopicMeta()
         .forEach(
             meta -> {
-              if (pipePluginName.equals(meta.getConfig().getAttribute().get("processor"))) {
+              final String topicProcessorName =
+                  PipePluginAgent.normalizeProcessorParameters(
+                          new PipeParameters(meta.generateProcessorAttributes()))
+                      .getString(PipeProcessorConstant.PROCESSOR_KEY);
+              if (pipePluginName.equals(topicProcessorName)) {
                 final String exceptionMessage =
                     String.format(
                         ManagerMessages

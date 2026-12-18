@@ -37,6 +37,23 @@ import java.util.Map;
 public class SubscriptionInfoTopicValidationTest {
 
   @Test
+  public void testRejectDropPluginUsedByCaseVariantTopicProcessorAttribute() throws Exception {
+    for (final String processorKey : new String[] {"PROCESSOR", " processor "}) {
+      final SubscriptionInfo subscriptionInfo = new SubscriptionInfo();
+      subscriptionInfo.createTopic(
+          new CreateTopicPlan(
+              new TopicMeta("topic", 1L, Map.of(processorKey, "custom-processor"))));
+
+      try {
+        subscriptionInfo.validatePipePluginUsageByTopic("custom-processor");
+        Assert.fail("Expected the topic processor plugin to be protected from deletion");
+      } catch (final SubscriptionException e) {
+        Assert.assertTrue(e.getMessage().contains("custom-processor"));
+      }
+    }
+  }
+
+  @Test
   public void testValidateColumnFilterOnCreate() throws Exception {
     final SubscriptionInfo subscriptionInfo = new SubscriptionInfo();
     final Map<String, String> attributes = newIncrementalTableTopicAttributes();
