@@ -223,7 +223,12 @@ public abstract class AbstractCompactionTask {
     boolean isSuccess = false;
     summary.start();
     try {
-      isSuccess = doCompaction();
+      tsFileManager.lockForCompaction();
+      try {
+        isSuccess = doCompaction();
+      } finally {
+        tsFileManager.unlockForCompaction();
+      }
     } finally {
       resetCompactionCandidateStatusForAllSourceFiles();
       handleTaskCleanup();
