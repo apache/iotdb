@@ -120,14 +120,6 @@ public class WALByteBufReader implements Closeable {
     for (int i = 0; i < entryIndex; i++) {
       logicalPosition += metaData.getBuffersSize().get(i);
     }
-    return skipToEntryIndex(entryIndex, logicalPosition);
-  }
-
-  /** Skips to the entry index using its precomputed logical byte position. */
-  public boolean skipToEntryIndex(int entryIndex, long logicalPosition) throws IOException {
-    if (entryIndex < 0 || entryIndex > metaData.getBuffersSize().size()) {
-      return false;
-    }
     if (entryIndex < metaData.getBuffersSize().size()) {
       walInputStream.skipToGivenLogicalPosition(logicalPosition);
     }

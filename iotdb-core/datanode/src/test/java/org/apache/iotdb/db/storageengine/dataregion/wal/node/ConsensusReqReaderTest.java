@@ -63,11 +63,14 @@ import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -649,9 +652,9 @@ public class ConsensusReqReaderTest {
         WALNode.isLastFragment(WALEntryType.OBJECT_FILE_NODE, chunk.getEncodedSearchIndex()));
   }
 
-  /** Without an end marker or separator, a later delete cannot complete an unfinished insert. */
+  /** A higher index releases even an unmarked insert without leaking its metadata to the delete. */
   @Test
-  public void testIncompleteInsertIsNotClosedByNextIndex() throws Exception {
+  public void testHigherIndexReleasesIncompleteInsert() throws Exception {
     final InsertRowNode fragment = getInsertRowNode(devicePath);
     fragment.setSearchIndex(1).setLastFragment(false);
     walNode.log(0, fragment);
@@ -663,10 +666,160 @@ public class ConsensusReqReaderTest {
 
     final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
     Assert.assertTrue(iterator.hasNext());
+    final IndexedConsensusRequest insert = iterator.next();
+    Assert.assertEquals(1L, insert.getSearchIndex());
+    Assert.assertTrue(insert.containsUserData());
+    Assert.assertEquals(1, insert.getRequests().size());
+    Assert.assertTrue(iterator.hasNext());
     final IndexedConsensusRequest request = iterator.next();
     Assert.assertEquals(2L, request.getSearchIndex());
     Assert.assertFalse(request.containsUserData());
     Assert.assertEquals(1, request.getRequests().size());
+    Assert.assertFalse(iterator.hasNext());
+  }
+
+  /** Even across files and a tiny batch limit, a retry replaces the entire earlier group. */
+  @Test
+  public void testRetryReplacesMarkedGroupAcrossFiles() throws Exception {
+    final DeleteDataNode failed = getDeleteDataNode(devicePath);
+    failed.setSearchIndex(1).setPhysicalTime(10).setNodeId(3);
+    walNode.log(0, failed);
+    walNode.rollWALFile();
+    final InsertRowNode first = getInsertRowNode(devicePath);
+    first.setSearchIndex(1).setLastFragment(false).setPhysicalTime(20).setNodeId(5);
+    first.setTime(100);
+    walNode.log(0, first);
+    walNode.rollWALFile();
+    final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
+    Assert.assertFalse(iterator.hasNext());
+    final InsertRowNode last = getInsertRowNode(devicePath);
+    last.setSearchIndex(1).setPhysicalTime(20).setNodeId(5);
+    last.setTime(101);
+    walNode.log(0, last);
+    walNode.log(0, new ContinuousSameSearchIndexSeparatorNode());
+    final InsertRowNode following = getInsertRowNode(devicePath);
+    following.setSearchIndex(2);
+    walNode.log(0, following);
+    walNode.rollWALFile();
+
+    final int bufferSize = config.getWalBufferSize();
+    final int entryLimit = config.getWalEntrySizeLimitInByte();
+    try {
+      config.setWalEntrySizeLimitInByte(entryLimit);
+      config.setWalBufferSize(1);
+      final IndexedConsensusRequest request = iterator.next();
+      Assert.assertEquals(1L, request.getSearchIndex());
+      Assert.assertEquals(20L, request.getPhysicalTime());
+      Assert.assertEquals(5, request.getNodeId());
+      Assert.assertTrue(request.containsUserData());
+      Assert.assertEquals(2, request.getRequests().size());
+      for (int i = 0; i < 2; i++) {
+        final InsertRowNode row =
+            (InsertRowNode)
+                WALEntry.deserializeForConsensus(
+                    request.getRequests().get(i).serializeToByteBuffer());
+        Assert.assertEquals(100L + i, row.getTime());
+      }
+      iterator.skipTo(2);
+      Assert.assertEquals(2L, iterator.next().getSearchIndex());
+      Assert.assertFalse(iterator.hasNext());
+    } finally {
+      config.setWalBufferSize(bufferSize);
+      config.setWalEntrySizeLimitInByte(entryLimit);
+    }
+  }
+
+  /** A separator closes an unmarked attempt. Only the last attempt supplies data and metadata. */
+  @Test
+  public void testSeparatorDelimitedRetryAtTail() throws Exception {
+    final InsertRowNode failed = getInsertRowNode(devicePath);
+    failed.setSearchIndex(1).setLastFragment(false).setPhysicalTime(11).setNodeId(2);
+    walNode.log(0, failed);
+    walNode.log(0, new ContinuousSameSearchIndexSeparatorNode());
+    final DeleteDataNode retry = getDeleteDataNode(devicePath);
+    retry.setSearchIndex(1).setLastFragment(false).setPhysicalTime(11).setNodeId(7);
+    walNode.log(0, retry);
+    walNode.log(0, new ContinuousSameSearchIndexSeparatorNode());
+    walNode.rollWALFile();
+    final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
+    final IndexedConsensusRequest request = iterator.next();
+    Assert.assertEquals(1L, request.getSearchIndex());
+    Assert.assertEquals(7, request.getNodeId());
+    Assert.assertFalse(request.containsUserData());
+    Assert.assertEquals(1, request.getRequests().size());
+    Assert.assertTrue(
+        WALEntry.deserializeForConsensus(request.getRequests().get(0).serializeToByteBuffer())
+            instanceof DeleteDataNode);
+    Assert.assertFalse(iterator.hasNext());
+  }
+
+  /** A separator-only file can be removed while the lagging peer still needs the legacy insert. */
+  @Test
+  public void testLegacyInsertAfterSeparatorCleanup() throws Exception {
+    walNode.setSafelyDeletedSearchIndex(0);
+    final InsertRowNode legacy = getInsertRowNode(devicePath);
+    legacy.setSearchIndex(1).setLastFragment(false);
+    walNode.log(0, legacy);
+    walNode.rollWALFile();
+    walNode.log(TsFileProcessor.MEMTABLE_NOT_EXIST, new ContinuousSameSearchIndexSeparatorNode());
+    walNode.rollWALFile();
+    final File separator = walNode.getSortedWalFilesSnapshot()[1];
+    Assert.assertTrue(separator.exists());
+    walNode.deleteOutdatedFiles();
+    Assert.assertFalse(separator.exists());
+    final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
+    Assert.assertFalse(iterator.hasNext());
+    final InsertRowNode next = getInsertRowNode(devicePath);
+    next.setSearchIndex(2);
+    walNode.log(0, next);
+    walNode.rollWALFile();
+    Assert.assertEquals(1L, iterator.next().getSearchIndex());
+    Assert.assertEquals(2L, iterator.next().getSearchIndex());
+    Assert.assertFalse(iterator.hasNext());
+  }
+
+  /** Copies of the last path in different processors belong to one multi-path deletion. */
+  @Test
+  @SuppressWarnings("unchecked")
+  public void testTreeDeleteAcrossProcessorsKeepsAllPaths() throws Exception {
+    final DataRegion region =
+        new DataRegion("root.test_sg", identifier) {
+          @Override
+          public Optional<IWALNode> getWALNode() {
+            return Optional.of(ConsensusReqReaderTest.this.walNode);
+          }
+        };
+    final Field field = DataRegion.class.getDeclaredField("workSequenceTsFileProcessors");
+    field.setAccessible(true);
+    final Map<Long, TsFileProcessor> processors = (Map<Long, TsFileProcessor>) field.get(region);
+    for (long partition = 0; partition < 2; partition++) {
+      final long memTableId = partition;
+      final TsFileProcessor processor = Mockito.mock(TsFileProcessor.class);
+      Mockito.when(processor.logDeleteDataNodeInWAL(Mockito.any(DeleteDataNode.class)))
+          .thenAnswer(call -> walNode.log(memTableId, call.<DeleteDataNode>getArgument(0)));
+      processors.put(partition, processor);
+    }
+    final List<MeasurementPath> paths =
+        List.of(new MeasurementPath(devicePath + ".s1"), new MeasurementPath(devicePath + ".s2"));
+    final DeleteDataNode deletion =
+        new DeleteDataNode(new PlanNodeId(""), paths, Long.MIN_VALUE, Long.MAX_VALUE);
+    deletion.setSearchIndex(1);
+    Assert.assertEquals(
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+        new DataExecutionVisitor().visitDeleteData(deletion, region).getCode());
+    walNode.rollWALFile();
+    final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
+    final IndexedConsensusRequest request = iterator.next();
+    Assert.assertEquals(4, request.getRequests().size());
+    for (int i = 0; i < request.getRequests().size(); i++) {
+      final DeleteDataNode fragment =
+          (DeleteDataNode)
+              WALEntry.deserializeForConsensus(
+                  request.getRequests().get(i).serializeToByteBuffer());
+      Assert.assertEquals(
+          paths.get(i / 2).getFullPath(), fragment.getPathList().get(0).getFullPath());
+      Assert.assertEquals(i == 3, fragment.isLastFragment());
+    }
     Assert.assertFalse(iterator.hasNext());
   }
 
