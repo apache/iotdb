@@ -81,6 +81,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
@@ -756,9 +757,7 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
             if (diagnosticScanBudget != null) {
               doAnswer(invocation -> tracked.hasNext(diagnosticScanBudget))
                   .when(tracked)
-                  .hasNext(
-                      org.mockito.ArgumentMatchers.argThat(
-                          budget -> budget != null && budget != diagnosticScanBudget));
+                  .hasNext(argThat(budget -> budget != null && budget != diagnosticScanBudget));
             }
             doAnswer(
                     invocation -> {
