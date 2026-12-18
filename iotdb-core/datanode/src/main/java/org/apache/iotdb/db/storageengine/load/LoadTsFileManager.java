@@ -539,6 +539,8 @@ public class LoadTsFileManager {
   }
 
   private void logLoadNodeToWAL(final LoadTsFileConsensusNode node) throws IOException {
+    // Each LOAD node is a complete consensus command, rather than a fragment of one.
+    node.setLastFragment(true);
     final AtomicReference<IOException> failure = new AtomicReference<>();
     dataRegion
         .getWALNode()

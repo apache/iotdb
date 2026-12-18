@@ -27,6 +27,7 @@ import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.DataRegionException;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertTabletNode;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.ObjectNode;
 import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegionTest;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.IMemTable;
@@ -107,6 +108,14 @@ public class WALNodeTest {
     config.setDataRegionConsensusProtocolClass(prevConsensus);
     EnvironmentUtils.cleanDir(logDirectory);
     StorageEngine.getInstance().reset();
+  }
+
+  /** Object writes are complete requests even when the node does not mark end of file. */
+  @Test
+  public void testObjectNodeIsMarkedAsLastFragment() {
+    final ObjectNode objectNode = new ObjectNode(false, 0, new byte[0], null);
+
+    assertTrue(objectNode.isLastFragment());
   }
 
   @Test

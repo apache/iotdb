@@ -344,7 +344,10 @@ public class DataExecutionVisitor implements PlanVisitor<TSStatus, DataRegion> {
       if (!node.isGeneratedByRemoteConsensusLeader()) {
         modProgress = dataRegion.startTimeSeriesModProgress(node.getPlanNodeId());
       }
-      for (MeasurementPath path : node.getPathList()) {
+      for (int pathIndex = 0; pathIndex < node.getPathList().size(); pathIndex++) {
+        // The WAL reader combines path-specific delete entries until the final path is reached.
+        node.setLastFragment(pathIndex == node.getPathList().size() - 1);
+        MeasurementPath path = node.getPathList().get(pathIndex);
         MeasurementPath databaseToDelete =
             new MeasurementPath(dataRegion.getDatabaseName() + ".**");
         if (path.matchFullPath(databaseToDelete)

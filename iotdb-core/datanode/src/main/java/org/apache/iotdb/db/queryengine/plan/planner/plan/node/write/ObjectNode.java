@@ -77,6 +77,8 @@ public class ObjectNode extends SearchNode implements WALEntryValue {
     this.filePath = filePath;
     this.content = content;
     this.contentLength = content.length;
+    // Each ObjectNode is a complete search-indexed request, even when more file data follows.
+    setLastFragment(true);
   }
 
   public ObjectNode(boolean isEOF, long offset, int contentLength, IObjectPath filePath) {
@@ -85,6 +87,8 @@ public class ObjectNode extends SearchNode implements WALEntryValue {
     this.offset = offset;
     this.filePath = filePath;
     this.contentLength = contentLength;
+    // Each ObjectNode is a complete search-indexed request, even when more file data follows.
+    setLastFragment(true);
   }
 
   public boolean isEOF() {

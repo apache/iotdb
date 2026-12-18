@@ -909,61 +909,29 @@ public class WALNode implements IWALNode {
                 tryToCollectInsertNodeAndBumpIndex.run();
               } else if (currentWalEntryIndex < nextSearchIndex) {
                 // WAL entry is outdated, do nothing, continue to see next WAL entry
-              } else if (currentWalEntryIndex == nextSearchIndex) {
-                currentEntryLocalSeq.set(walByteBufReader.getCurrentEntryLocalSeq());
-                currentEntryPhysicalTime.set(walByteBufReader.getCurrentEntryPhysicalTime());
-                currentEntryNodeId.set(walByteBufReader.getCurrentEntryNodeId());
-                currentEntryContainsUserData.set(
-                    currentEntryContainsUserData.get() || containsUserData(type));
-                if (type == WALEntryType.OBJECT_FILE_NODE) {
-                  final WALEntry walEntry =
-                      WALEntry.deserialize(
-                          new DataInputStream(new ByteArrayInputStream(buffer.array())));
-                  // The entry carries no content, only where it lives: serialize() reads it back.
-                  final ObjectNode objectNode = (ObjectNode) walEntry.getValue();
-                  tmpNodes.get().add(new IoTConsensusRequest(objectNode.serialize()));
-                  memorySize += objectNode.getMemorySize();
-                  currentSearchIndexMemorySize.addAndGet(objectNode.getMemorySize());
-                } else if (type == WALEntryType.LOAD_TSFILE_CONSENSUS_NODE) {
-                  final WALEntry walEntry =
-                      WALEntry.deserialize(
-                          new DataInputStream(new ByteArrayInputStream(buffer.array())));
-                  // A lagging IoT consensus V1 follower is fed with this. The entry holds only the
-                  // payload
-                  // references, so the request reads the payloads back when it is sent.
-                  final LoadPieceConsensusRequest loadRequest =
-                      new LoadPieceConsensusRequest((LoadTsFileConsensusNode) walEntry.getValue());
-                  tmpNodes.get().add(loadRequest);
-                  memorySize += loadRequest.getSerializedSize();
-                  currentSearchIndexMemorySize.addAndGet(loadRequest.getSerializedSize());
-                } else {
-                  tmpNodes.get().add(new IoTConsensusRequest(buffer));
-                  memorySize += buffer.remaining();
-                  currentSearchIndexMemorySize.addAndGet(buffer.remaining());
-                }
-                currentSearchIndexComplete.set(isLastFragment);
-                if (isLastFragment) {
-                  tryToCollectInsertNodeAndBumpIndex.run();
-                }
               } else {
-                // currentWalEntryIndex > targetIndex
-                // WAL entry of targetIndex has been fully collected, put them into insertNodes
-                tryToCollectInsertNodeAndBumpIndex.run();
-                if (!currentSearchIndexComplete.get()) {
-                  // Do not combine a partial entry with the next search index.
-                  memorySize -= currentSearchIndexMemorySize.get();
-                  tmpNodes.set(new ArrayList<>());
-                  currentEntryContainsUserData.set(false);
-                  currentSearchIndexComplete.set(true);
-                  currentSearchIndexMemorySize.set(0);
-                }
-                if (currentWalEntryIndex != nextSearchIndex) {
-                  logger.warn(
-                      StorageEngineMessages
-                          .STORAGE_LOG_THE_SEARCH_INDEX_OF_NEXT_WAL_ENTRY_SHOULD_BE_BUT_ACTUALLY_177BF8AF,
-                      nextSearchIndex,
-                      currentWalEntryIndex);
-                  nextSearchIndex = currentWalEntryIndex;
+                // Equal indexes extend the active group. A later index first emits it if complete
+                // or discards its incomplete fragments.
+                if (currentWalEntryIndex > nextSearchIndex) {
+                  // currentWalEntryIndex > targetIndex
+                  // WAL entry of targetIndex has been fully collected, put them into insertNodes
+                  tryToCollectInsertNodeAndBumpIndex.run();
+                  if (!currentSearchIndexComplete.get()) {
+                    // Do not combine a partial entry with the next search index.
+                    memorySize -= currentSearchIndexMemorySize.get();
+                    tmpNodes.set(new ArrayList<>());
+                    currentEntryContainsUserData.set(false);
+                    currentSearchIndexComplete.set(true);
+                    currentSearchIndexMemorySize.set(0);
+                  }
+                  if (currentWalEntryIndex != nextSearchIndex) {
+                    logger.warn(
+                        StorageEngineMessages
+                            .STORAGE_LOG_THE_SEARCH_INDEX_OF_NEXT_WAL_ENTRY_SHOULD_BE_BUT_ACTUALLY_177BF8AF,
+                        nextSearchIndex,
+                        currentWalEntryIndex);
+                    nextSearchIndex = currentWalEntryIndex;
+                  }
                 }
                 currentEntryLocalSeq.set(walByteBufReader.getCurrentEntryLocalSeq());
                 currentEntryPhysicalTime.set(walByteBufReader.getCurrentEntryPhysicalTime());
