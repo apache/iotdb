@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.pipe.agent.task;
 
+import org.apache.iotdb.common.rpc.thrift.TPipeHeartbeatResp;
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.consensus.index.ProgressIndex;
@@ -44,6 +45,8 @@ import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.source.dataregion.DataRegionListeningFilter;
 import org.apache.iotdb.db.subscription.agent.SubscriptionAgent;
+import org.apache.iotdb.mpp.rpc.thrift.TDataNodeHeartbeatResp;
+import org.apache.iotdb.mpp.rpc.thrift.TPipeHeartbeatReq;
 import org.apache.iotdb.mpp.rpc.thrift.TPushPipeMetaRespExceptionMessage;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.pipe.api.exception.PipeException;
@@ -70,6 +73,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -425,6 +429,117 @@ public class PipeDataNodeTaskAgentTest {
         3L, keeper.getPipeMeta(replacement.getStaticMeta()).getStaticMeta().getCreationTime());
     Assert.assertSame(unrelated, keeper.getPipeMeta(unrelated.getStaticMeta()));
     Assert.assertEquals(2, keeper.getPipeMetaCount());
+  }
+
+  @Test
+  public void testInstalledStartupDoesNotBlockControlRequests() throws Exception {
+    final CountDownLatch entered = new CountDownLatch(1);
+    final CountDownLatch release = new CountDownLatch(1);
+    final PipeDataNodeTaskAgent agent =
+        new PipeDataNodeTaskAgent() {
+          @Override
+          protected boolean isShutdown() {
+            return false;
+          }
+
+          @Override
+          protected boolean tryWriteLockWithTimeOutInMs(final long timeout) {
+            return entered.getCount() > 0 && super.tryWriteLockWithTimeOutInMs(timeout);
+          }
+
+          @Override
+          protected boolean tryReadLockWithTimeOutInMs(final long timeout) {
+            Assert.fail();
+            return false;
+          }
+        };
+    final PipeMeta local = newEmptyPipeMeta("backup", 1L);
+    local.getRuntimeMeta().getStatus().set(PipeStatus.STOPPED);
+    local
+        .getRuntimeMeta()
+        .getConsensusGroupId2TaskMetaMap()
+        .put(1, new PipeTaskMeta(new SimpleProgressIndex(1, 10L), 1));
+    final PipeMeta target = newEmptyPipeMeta("backup", 1L);
+    target.getRuntimeMeta().getStatus().set(PipeStatus.RUNNING);
+    target
+        .getRuntimeMeta()
+        .getConsensusGroupId2TaskMetaMap()
+        .put(1, new PipeTaskMeta(new SimpleProgressIndex(1, 10L), 1));
+    final PipeTask task = Mockito.mock(PipeTask.class);
+    Mockito.doAnswer(
+            invocation -> {
+              entered.countDown();
+              Assert.assertTrue(release.await(20, TimeUnit.SECONDS));
+              return null;
+            })
+        .when(task)
+        .start();
+    final PipeMetaKeeper keeper = getField(agent, "pipeMetaKeeper");
+    keeper.addPipeMeta(local);
+    final PipeMeta running = newEmptyPipeMeta("running", 3L);
+    running.getRuntimeMeta().getStatus().set(PipeStatus.RUNNING);
+    final PipeTaskMeta runningTask = new PipeTaskMeta(new SimpleProgressIndex(1, 10L), 1);
+    running.getRuntimeMeta().getConsensusGroupId2TaskMetaMap().put(3, runningTask);
+    keeper.addPipeMeta(running);
+    final PipeMeta pushed = running.deepCopy4TaskAgent();
+    final Map<Integer, PipeTaskMeta> pushedTasks =
+        pushed.getRuntimeMeta().getConsensusGroupId2TaskMetaMap();
+    pushedTasks.put(3, new PipeTaskMeta(new SimpleProgressIndex(1, 5L), 1));
+    final PipeMeta startingPush = target.deepCopy4TaskAgent();
+    startingPush
+        .getRuntimeMeta()
+        .getConsensusGroupId2TaskMetaMap()
+        .put(1, new PipeTaskMeta(new SimpleProgressIndex(1, 5L), 1));
+    final PipeTaskManager manager = getField(agent, "pipeTaskManager");
+    manager.addPipeTasks(local.getStaticMeta(), new HashMap<>(Collections.singletonMap(1, task)));
+    final FutureTask<Boolean> startup =
+        new FutureTask<>(() -> agent.handleSinglePipeMetaChanges(target) == null);
+    new Thread(startup).start();
+    try {
+      Assert.assertTrue(entered.await(10, TimeUnit.SECONDS));
+      final TPipeHeartbeatResp heartbeat = new TPipeHeartbeatResp();
+      agent.collectPipeMetaList(new TPipeHeartbeatReq(1L), heartbeat);
+      Assert.assertTrue(heartbeat.getPipeMetaList().isEmpty());
+      Assert.assertFalse(heartbeat.isSetPipeCompletedDataRegionList());
+      final TDataNodeHeartbeatResp regular = new TDataNodeHeartbeatResp();
+      agent.collectPipeMetaList(regular);
+      Assert.assertTrue(regular.getPipeMetaList().isEmpty());
+      Assert.assertFalse(regular.isSetPipeRemainingEventCountList());
+      Assert.assertTrue(agent.handlePipeMetaChanges(List.of(target, pushed)).isEmpty());
+      Assert.assertTrue(agent.handlePipeMetaChanges(List.of(startingPush, pushed)).isEmpty());
+      Assert.assertEquals(new SimpleProgressIndex(1, 10L), runningTask.getProgressIndex());
+      Assert.assertNull(agent.handlePipeMetaChanges(Collections.singletonList(target)));
+      pushedTasks.put(3, new PipeTaskMeta(new SimpleProgressIndex(1, 5L), 2));
+      Assert.assertNull(agent.handlePipeMetaChanges(List.of(target, pushed)));
+      pushedTasks.put(3, new PipeTaskMeta(new SimpleProgressIndex(1, 11L), 1));
+      Assert.assertTrue(agent.handlePipeMetaChanges(List.of(target, pushed)).isEmpty());
+      pushedTasks.put(3, new PipeTaskMeta(new SimpleProgressIndex(1, 5L), 1));
+      pushedTasks.get(3).trackExceptionMessage(new PipeRuntimeCriticalException("failure"));
+      Assert.assertNull(agent.handlePipeMetaChanges(List.of(target, pushed)));
+      pushedTasks.get(3).clearExceptionMessages();
+      Assert.assertTrue(agent.handlePipeMetaChanges(List.of(target, pushed)).isEmpty());
+      Assert.assertNull(agent.handlePipeMetaChanges(Collections.emptyList()));
+      Assert.assertNull(agent.handlePipeMetaChanges(List.of(local, pushed)));
+      Assert.assertNull(
+          agent.handlePipeMetaChanges(List.of(newEmptyPipeMeta("backup", 2L), pushed)));
+      final PipeMeta changed = target.deepCopy4TaskAgent();
+      changed
+          .getRuntimeMeta()
+          .getConsensusGroupId2TaskMetaMap()
+          .put(2, new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 2));
+      Assert.assertNull(agent.handlePipeMetaChanges(List.of(changed, pushed)));
+      local
+          .getRuntimeMeta()
+          .getNodeId2PipeRuntimeExceptionMap()
+          .put(1, new PipeRuntimeCriticalException("failure"));
+      Assert.assertNull(agent.handlePipeMetaChanges(List.of(target, pushed)));
+    } finally {
+      release.countDown();
+    }
+    Assert.assertTrue(startup.get(10, TimeUnit.SECONDS));
+    Assert.assertEquals(PipeStatus.RUNNING, local.getRuntimeMeta().getStatus().get());
+    Assert.assertNull(agent.handlePipeMetaChanges(List.of(target, pushed)));
+    Mockito.verify(task).start();
   }
 
   private void addEmptyPipe(final PipeDataNodeTaskAgent agent, final PipeMeta meta)
