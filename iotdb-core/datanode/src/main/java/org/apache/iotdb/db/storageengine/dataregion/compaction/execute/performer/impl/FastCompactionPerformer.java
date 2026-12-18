@@ -240,7 +240,10 @@ public class FastCompactionPerformer
       MultiTsFileDeviceIterator deviceIterator,
       AbstractCompactionWriter fastCrossCompactionWriter,
       boolean ignoreAllNullRows)
-      throws PageException, IOException, WriteProcessException, IllegalPathException,
+      throws PageException,
+          IOException,
+          WriteProcessException,
+          IllegalPathException,
           InterruptedException {
     // measurement -> tsfile resource -> timeseries metadata <startOffset, endOffset>, including
     // empty value chunk metadata

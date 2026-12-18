@@ -156,7 +156,10 @@ public class FastCompactionPerformerSubTask implements Callable<Void> {
 
   @Override
   public Void call()
-      throws IOException, PageException, WriteProcessException, IllegalPathException,
+      throws IOException,
+          PageException,
+          WriteProcessException,
+          IllegalPathException,
           InterruptedException {
     if (!isAligned) {
       FastNonAlignedSeriesCompactionExecutor seriesCompactionExecutor =
