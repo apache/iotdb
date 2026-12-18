@@ -139,6 +139,35 @@ public class TsFileProcessor {
 
   private static final int TABLE_SCHEMA_REGISTRATION_MAX_ATTEMPTS = 3;
 
+  /** Snapshot of a current working memtable selected for flush. */
+  public static final class MemTableFlushSelection {
+    private final long memoryCost;
+    private final boolean shouldSubmitFlushTask;
+
+    /**
+     * @param memoryCost memory accounted to this selection
+     * @param shouldSubmitFlushTask whether this call newly marked the memtable for flush
+     */
+    public MemTableFlushSelection(long memoryCost, boolean shouldSubmitFlushTask) {
+      this.memoryCost = memoryCost;
+      this.shouldSubmitFlushTask = shouldSubmitFlushTask;
+    }
+
+    /**
+     * @return memory cost captured while the working memtable was verified
+     */
+    public long getMemoryCost() {
+      return memoryCost;
+    }
+
+    /**
+     * @return whether a flush task should be submitted for this selection
+     */
+    public boolean shouldSubmitFlushTask() {
+      return shouldSubmitFlushTask;
+    }
+  }
+
   /** Logger fot this class. */
   private static final Logger logger = LoggerFactory.getLogger(TsFileProcessor.class);
 
@@ -187,6 +216,9 @@ public class TsFileProcessor {
   /** A lock to mutual exclude read and read */
   private final ReadWriteLock flushQueryLock = new ReentrantReadWriteLock();
 
+  /** Serializes memory-control marking with replacement or removal of the working memtable. */
+  private final Object workMemTableLock = new Object();
+
   /**
    * It is set by the StorageGroupProcessor and checked by flush threads. (If shouldClose == true
    * and its flushingMemTables are all flushed, then the flush thread will close this file.)
@@ -197,7 +229,7 @@ public class TsFileProcessor {
   private volatile boolean keepTsFileForWalRecovery;
 
   /** Working memtable. */
-  private IMemTable workMemTable;
+  private volatile IMemTable workMemTable;
 
   /** This callback is called before the workMemtable is added into the flushingMemTables. */
   private final DataRegion.UpdateEndTimeCallBack updateLatestFlushTimeCallback;
@@ -1906,7 +1938,8 @@ public class TsFileProcessor {
     long lastWorkMemtableFlushTime = System.currentTimeMillis();
     updateLatestFlushTimeCallback.call(this, lastTimeForEachDevice, lastWorkMemtableFlushTime);
 
-    SystemInfo.getInstance().addFlushingMemTableCost(tobeFlushed.getTVListsRamCost());
+    long workMemTableCreatedTime = getWorkMemTableCreatedTime();
+    SystemInfo.getInstance().addFlushingMemTableCost(this, tobeFlushed);
     flushingMemTables.addLast(tobeFlushed);
     if (logger.isDebugEnabled()) {
       logger.debug(
@@ -1924,11 +1957,10 @@ public class TsFileProcessor {
       nullValueCount += tobeFlushed.getNullValueCount();
     }
     WritingMetrics.getInstance()
-        .recordMemTableLiveDuration(System.currentTimeMillis() - getWorkMemTableCreatedTime());
+        .recordMemTableLiveDuration(System.currentTimeMillis() - workMemTableCreatedTime);
     WritingMetrics.getInstance()
         .recordActiveMemTableCount(dataRegionInfo.getDataRegion().getDataRegionIdString(), -1);
     WritingMetrics.getInstance().recordWALEntryNumForOneTsFile(walEntryNum);
-    workMemTable = null;
     return FlushManager.getInstance().registerTsFileProcessor(this);
   }
 
@@ -2814,9 +2846,11 @@ public class TsFileProcessor {
 
   /** Release resource of a memtable */
   public void putMemTableBackAndClose() throws TsFileProcessorException {
-    if (workMemTable != null) {
-      workMemTable.release();
-      workMemTable = null;
+    synchronized (workMemTableLock) {
+      if (workMemTable != null) {
+        workMemTable.release();
+        workMemTable = null;
+      }
     }
     try {
       writer.close();
@@ -2833,7 +2867,17 @@ public class TsFileProcessor {
   }
 
   public long getWorkMemTableRamCost() {
-    return workMemTable != null ? workMemTable.getTVListsRamCost() : 0;
+    IMemTable currentWorkMemTable = workMemTable;
+    return currentWorkMemTable != null ? currentWorkMemTable.getTVListsRamCost() : 0;
+  }
+
+  /** Clear the work pointer when the expected memtable is being moved to the flush list. */
+  public void clearWorkMemTableIfMatches(IMemTable memTable) {
+    synchronized (workMemTableLock) {
+      if (workMemTable == memTable) {
+        workMemTable = null;
+      }
+    }
   }
 
   /** Return Long.MAX_VALUE if workMemTable is null */
@@ -2854,8 +2898,25 @@ public class TsFileProcessor {
     return sequence;
   }
 
-  public void setWorkMemTableShouldFlush() {
-    workMemTable.setShouldFlush();
+  /**
+   * Captures the current memtable cost and marks it for flush as one operation. A null result means
+   * the expected memtable is stale or no longer has memory to flush.
+   */
+  public MemTableFlushSelection trySelectWorkMemTableForFlush(IMemTable memTable) {
+    synchronized (workMemTableLock) {
+      if (memTable == null || memTable != workMemTable) {
+        return null;
+      }
+      long memoryCost = memTable.getTVListsRamCost();
+      if (memoryCost == 0) {
+        return null;
+      }
+      if (memTable.shouldFlush()) {
+        return new MemTableFlushSelection(memoryCost, false);
+      }
+      memTable.setShouldFlush();
+      return new MemTableFlushSelection(memoryCost, true);
+    }
   }
 
   public void addCloseFileListener(CloseFileListener listener) {

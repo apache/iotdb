@@ -33,9 +33,11 @@ import org.junit.Test;
 import java.lang.reflect.Field;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -90,8 +92,8 @@ public class SystemInfoTest {
 
     Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     Assert.assertTrue(systemInfo.isRejected());
-    verify(currentProcessor, never()).setWorkMemTableShouldFlush();
-    verify(largerProcessor).setWorkMemTableShouldFlush();
+    verify(currentProcessor, never()).trySelectWorkMemTableForFlush(any(IMemTable.class));
+    verify(largerProcessor).trySelectWorkMemTableForFlush(any(IMemTable.class));
   }
 
   @Test
@@ -100,8 +102,8 @@ public class SystemInfoTest {
     dataRegionInfo.getWriteMemoryManager().addMemory(900);
 
     Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
-    verify(currentProcessor, never()).setWorkMemTableShouldFlush();
-    verify(largerProcessor).setWorkMemTableShouldFlush();
+    verify(currentProcessor, never()).trySelectWorkMemTableForFlush(any(IMemTable.class));
+    verify(largerProcessor).trySelectWorkMemTableForFlush(any(IMemTable.class));
   }
 
   @Test
@@ -112,8 +114,8 @@ public class SystemInfoTest {
       Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     }
     Assert.assertTrue(systemInfo.isRejected());
-    verify(currentProcessor, never()).setWorkMemTableShouldFlush();
-    verify(largerProcessor).setWorkMemTableShouldFlush();
+    verify(currentProcessor, never()).trySelectWorkMemTableForFlush(any(IMemTable.class));
+    verify(largerProcessor, times(10)).trySelectWorkMemTableForFlush(any(IMemTable.class));
     verify(flushSubmitter).submit(any(Runnable.class));
   }
 
@@ -125,8 +127,8 @@ public class SystemInfoTest {
     for (int i = 0; i < 10; i++) {
       Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     }
-    verify(currentProcessor, never()).setWorkMemTableShouldFlush();
-    verify(largerProcessor).setWorkMemTableShouldFlush();
+    verify(currentProcessor, never()).trySelectWorkMemTableForFlush(any(IMemTable.class));
+    verify(largerProcessor, times(10)).trySelectWorkMemTableForFlush(any(IMemTable.class));
     verify(flushSubmitter).submit(any(Runnable.class));
   }
 
@@ -139,8 +141,8 @@ public class SystemInfoTest {
 
     mockWorkMemTable(currentProcessor);
     Assert.assertTrue(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
-    verify(currentProcessor, times(2)).setWorkMemTableShouldFlush();
-    verify(largerProcessor, never()).setWorkMemTableShouldFlush();
+    verify(currentProcessor, times(2)).trySelectWorkMemTableForFlush(any(IMemTable.class));
+    verify(largerProcessor, never()).trySelectWorkMemTableForFlush(any(IMemTable.class));
     verify(flushSubmitter, times(2)).submit(any(Runnable.class));
   }
 
@@ -157,7 +159,7 @@ public class SystemInfoTest {
       Assert.fail("Expected WriteProcessRejectException");
     } catch (WriteProcessRejectException expected) {
       Assert.assertTrue(systemInfo.isRejected());
-      verify(currentProcessor).setWorkMemTableShouldFlush();
+      verify(currentProcessor, times(2)).trySelectWorkMemTableForFlush(any(IMemTable.class));
       verify(flushSubmitter).submit(any(Runnable.class));
     }
   }
@@ -170,8 +172,62 @@ public class SystemInfoTest {
 
     Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     Assert.assertTrue(systemInfo.isRejected());
-    verify(currentProcessor, never()).setWorkMemTableShouldFlush();
-    verify(largerProcessor).setWorkMemTableShouldFlush();
+    verify(currentProcessor, never()).trySelectWorkMemTableForFlush(any(IMemTable.class));
+    verify(largerProcessor).trySelectWorkMemTableForFlush(any(IMemTable.class));
+  }
+
+  @Test
+  public void testMemtableClearedBeforeCostCheckIsSkipped() throws Exception {
+    IMemTable largerMemTable = largerProcessor.getWorkMemTable();
+    when(largerProcessor.getWorkMemTable()).thenReturn(largerMemTable).thenReturn(null);
+    dataRegionInfo.getWriteMemoryManager().addMemory(900);
+
+    Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
+
+    verify(largerProcessor).trySelectWorkMemTableForFlush(any(IMemTable.class));
+    verify(currentProcessor).trySelectWorkMemTableForFlush(any(IMemTable.class));
+  }
+
+  @Test
+  public void testFlushingMemtableCostIsNotCountedTwice() throws Exception {
+    when(currentProcessor.getWorkMemTableRamCost()).thenReturn(1000L);
+    when(largerProcessor.getWorkMemTableRamCost()).thenReturn(900L);
+    IMemTable flushingMemTable = currentProcessor.getWorkMemTable();
+    AtomicReference<IMemTable> currentWorkMemTable = new AtomicReference<>(flushingMemTable);
+    when(currentProcessor.getWorkMemTable()).thenAnswer(invocation -> currentWorkMemTable.get());
+    doAnswer(
+            invocation -> {
+              currentWorkMemTable.compareAndSet(invocation.getArgument(0), null);
+              return null;
+            })
+        .when(currentProcessor)
+        .clearWorkMemTableIfMatches(any(IMemTable.class));
+
+    systemInfo.addFlushingMemTableCost(currentProcessor, flushingMemTable);
+    dataRegionInfo.getWriteMemoryManager().addMemory(1900);
+
+    try {
+      Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
+      verify(currentProcessor, never()).trySelectWorkMemTableForFlush(any(IMemTable.class));
+      verify(largerProcessor).trySelectWorkMemTableForFlush(any(IMemTable.class));
+      verify(flushSubmitter).submit(any(Runnable.class));
+    } finally {
+      systemInfo.resetFlushingMemTableCost(1000L);
+    }
+  }
+
+  @Test
+  public void testStaleCurrentMemtableIsNotCountedOrSelected() throws Exception {
+    when(currentProcessor.getWorkMemTableRamCost()).thenReturn(600L);
+    when(largerProcessor.getWorkMemTableRamCost()).thenReturn(100L);
+    doReturn(null).when(currentProcessor).trySelectWorkMemTableForFlush(any(IMemTable.class));
+    dataRegionInfo.getWriteMemoryManager().addMemory(900);
+
+    Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
+
+    verify(currentProcessor).trySelectWorkMemTableForFlush(any(IMemTable.class));
+    verify(largerProcessor).trySelectWorkMemTableForFlush(any(IMemTable.class));
+    verify(flushSubmitter).submit(any(Runnable.class));
   }
 
   @Test
@@ -206,8 +262,8 @@ public class SystemInfoTest {
 
     Assert.assertTrue(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
     Assert.assertFalse(systemInfo.isRejected());
-    verify(largerProcessor).setWorkMemTableShouldFlush();
-    verify(currentProcessor, never()).setWorkMemTableShouldFlush();
+    verify(largerProcessor).trySelectWorkMemTableForFlush(any(IMemTable.class));
+    verify(currentProcessor, never()).trySelectWorkMemTableForFlush(any(IMemTable.class));
   }
 
   private void setMemoryThreshold(String fieldName, Object value) throws Exception {
@@ -220,13 +276,24 @@ public class SystemInfoTest {
     IMemTable memTable = mock(IMemTable.class);
     AtomicBoolean marked = new AtomicBoolean();
     when(memTable.shouldFlush()).thenAnswer(invocation -> marked.get());
+    when(memTable.getTVListsRamCost()).thenAnswer(invocation -> processor.getWorkMemTableRamCost());
     when(processor.getWorkMemTable()).thenReturn(memTable);
     doAnswer(
             invocation -> {
-              marked.set(true);
-              return null;
+              IMemTable expectedMemTable = invocation.getArgument(0);
+              if (expectedMemTable != processor.getWorkMemTable()) {
+                return null;
+              }
+              long memoryCost = expectedMemTable.getTVListsRamCost();
+              if (memoryCost == 0) {
+                return null;
+              }
+              if (marked.compareAndSet(false, true)) {
+                return new TsFileProcessor.MemTableFlushSelection(memoryCost, true);
+              }
+              return new TsFileProcessor.MemTableFlushSelection(memoryCost, false);
             })
         .when(processor)
-        .setWorkMemTableShouldFlush();
+        .trySelectWorkMemTableForFlush(any(IMemTable.class));
   }
 }
