@@ -20,14 +20,18 @@
 package org.apache.iotdb.db.storageengine.dataregion.memtable;
 
 import org.apache.iotdb.calc.exception.QueryProcessException;
+import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.exception.MetadataException;
 import org.apache.iotdb.commons.path.AlignedFullPath;
+import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.path.NonAlignedFullPath;
 import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.queryengine.execution.fragment.QueryContext;
+import org.apache.iotdb.db.storageengine.dataregion.modification.TreeDeletionEntry;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALByteBufferForTest;
 import org.apache.iotdb.db.utils.EnvironmentUtils;
+import org.apache.iotdb.db.utils.MemUtils;
 
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
@@ -38,6 +42,7 @@ import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.read.TimeValuePair;
 import org.apache.tsfile.read.reader.IPointReader;
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.TsPrimitiveType;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
@@ -304,6 +309,132 @@ public class MemChunkDeserializeTest {
         new DataInputStream(new ByteArrayInputStream(walBuffer.getBuffer().array()));
     WritableMemChunkGroup deserialized = WritableMemChunkGroup.deserialize(inputStream);
     Assert.assertTrue(deserialized.getMemChunkMap(true).containsKey(measurement));
+  }
+
+  // Sorting maps logical row positions to physical TVList rows. After deleting the first logical
+  // row, memory recalculation must use that mapping when checking the null bitmap and counting the
+  // one remaining Binary payload.
+  @Test
+  public void testSortedBinaryMemSizeAfterDelete() throws IllegalPathException {
+    IMeasurementSchema textSchema =
+        new MeasurementSchema("sText", TSDataType.TEXT, TSEncoding.PLAIN);
+    List<IMeasurementSchema> schemaList = Collections.singletonList(textSchema);
+    Binary[] values = {
+      new Binary("deleted payload", StandardCharsets.UTF_8),
+      new Binary("live", StandardCharsets.UTF_8)
+    };
+    WritableMemChunkGroup group = new WritableMemChunkGroup();
+    group.writeTablet(
+        new long[] {2, 1}, new Object[] {values}, null, schemaList, 0, values.length, null);
+    group.getWritableMemChunk("sText").getWorkingTVList().sort();
+
+    group.delete(new TreeDeletionEntry(new MeasurementPath(deviceID, "sText"), 2, 2), false);
+
+    long actualMemSize = group.calculateActualMemSizeFromTVLists();
+    Assert.assertEquals(group.getMemSize(), actualMemSize);
+    Assert.assertEquals(
+        2 * Long.BYTES + TSDataType.TEXT.getDataTypeSize() + MemUtils.getBinarySize(values[1]),
+        actualMemSize);
+    group.release();
+  }
+
+  // Both group types track appended and deleted values, including bitmap-compacted rows,
+  // Binary payloads and aligned overwrites. Partial time deletion retains row/index accounting.
+  @Test
+  public void testWritableMemChunkGroupsMaintainMemSize() throws IllegalPathException {
+    IMeasurementSchema intSchema = new MeasurementSchema("s1", TSDataType.INT32, TSEncoding.PLAIN);
+    IMeasurementSchema textSchema = new MeasurementSchema("s2", TSDataType.TEXT, TSEncoding.PLAIN);
+    List<IMeasurementSchema> schemaList = Arrays.asList(intSchema, textSchema);
+    Binary[] textValues = {
+      new Binary("bb", StandardCharsets.UTF_8), new Binary("ccc", StandardCharsets.UTF_8)
+    };
+
+    WritableMemChunkGroup nonAlignedGroup = new WritableMemChunkGroup();
+    nonAlignedGroup.writeRow(
+        1, new Object[] {1, new Binary("a", StandardCharsets.UTF_8)}, schemaList);
+    nonAlignedGroup.writeTablet(
+        new long[] {2, 3},
+        new Object[] {new int[] {2, 3}, textValues},
+        null,
+        schemaList,
+        0,
+        2,
+        null);
+    Assert.assertEquals(
+        nonAlignedGroup.calculateActualMemSizeFromTVLists(), nonAlignedGroup.getMemSize());
+
+    BitMap[] bitMaps = {new BitMap(3), new BitMap(3)};
+    bitMaps[0].mark(1);
+    bitMaps[1].mark(0);
+    nonAlignedGroup.writeTablet(
+        new long[] {4, 5, 6},
+        new Object[] {
+          new int[] {4, 5, 6},
+          new Binary[] {
+            new Binary("d", StandardCharsets.UTF_8),
+            new Binary("e", StandardCharsets.UTF_8),
+            new Binary("f", StandardCharsets.UTF_8)
+          }
+        },
+        bitMaps,
+        schemaList,
+        0,
+        3,
+        null);
+    Assert.assertEquals(
+        nonAlignedGroup.calculateActualMemSizeFromTVLists(), nonAlignedGroup.getMemSize());
+
+    nonAlignedGroup.delete(new TreeDeletionEntry(new MeasurementPath(deviceID, "s1"), 2, 2), false);
+    Assert.assertEquals(
+        nonAlignedGroup.calculateActualMemSizeFromTVLists(), nonAlignedGroup.getMemSize());
+    nonAlignedGroup.delete(new TreeDeletionEntry(new MeasurementPath(deviceID, "s1"), 6, 6), false);
+    Assert.assertEquals(
+        nonAlignedGroup.calculateActualMemSizeFromTVLists(), nonAlignedGroup.getMemSize());
+
+    AlignedWritableMemChunkGroup alignedGroup = new AlignedWritableMemChunkGroup(schemaList);
+    alignedGroup.writeRow(1, new Object[] {1, new Binary("a", StandardCharsets.UTF_8)}, schemaList);
+    alignedGroup.writeTablet(
+        new long[] {2, 3},
+        new Object[] {new int[] {2, 3}, textValues},
+        null,
+        schemaList,
+        0,
+        2,
+        null);
+    Assert.assertEquals(
+        alignedGroup.calculateActualMemSizeFromTVLists(), alignedGroup.getMemSize());
+
+    alignedGroup.writeTablet(
+        new long[] {2, 3},
+        new Object[] {
+          new int[] {20, 30},
+          new Binary[] {
+            new Binary("xx", StandardCharsets.UTF_8), new Binary("yyy", StandardCharsets.UTF_8)
+          }
+        },
+        null,
+        schemaList,
+        0,
+        2,
+        null);
+    Assert.assertEquals(
+        alignedGroup.calculateActualMemSizeFromTVLists(), alignedGroup.getMemSize());
+
+    alignedGroup.delete(new TreeDeletionEntry(new MeasurementPath(deviceID, "s2"), 2, 2), false);
+    Assert.assertEquals(
+        alignedGroup.calculateActualMemSizeFromTVLists(), alignedGroup.getMemSize());
+
+    long memSizeBeforeTimeDelete = alignedGroup.getMemSize();
+    alignedGroup.deleteTime(new TreeDeletionEntry(new MeasurementPath(deviceID, "*"), 1, 1), false);
+    Assert.assertEquals(
+        memSizeBeforeTimeDelete
+            - Integer.BYTES
+            - MemUtils.getBinarySize(new Binary("a", StandardCharsets.UTF_8)),
+        alignedGroup.getMemSize());
+    Assert.assertEquals(
+        alignedGroup.calculateActualMemSizeFromTVLists(), alignedGroup.getMemSize());
+    nonAlignedGroup.release();
+    alignedGroup.release();
   }
 
   private WritableMemChunk createWritableMemChunkFromBytes(WritableMemChunk series)
