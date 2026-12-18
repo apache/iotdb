@@ -513,27 +513,31 @@ public class PipeTsFileInsertionEventTest {
       keeper.registerProgressIndex(dataRegionId, scopeB, sourceResource);
 
       final PipeTsFileInsertionEvent sourceEvent =
-          new PipeTsFileInsertionEvent(
-                  true,
-                  "db",
-                  sourceResource,
-                  null,
-                  true,
-                  false,
-                  false,
-                  Collections.singleton("table"),
-                  "pipe",
-                  1L,
-                  null,
-                  null,
-                  null,
-                  null,
-                  null,
-                  null,
-                  true,
-                  Long.MIN_VALUE,
-                  Long.MAX_VALUE)
-              .bindTsFileDedupScopeID(scopeA);
+          Mockito.spy(
+              new PipeTsFileInsertionEvent(
+                      true,
+                      "db",
+                      sourceResource,
+                      null,
+                      true,
+                      false,
+                      false,
+                      Collections.singleton("table"),
+                      "pipe",
+                      1L,
+                      null,
+                      null,
+                      null,
+                      null,
+                      null,
+                      null,
+                      true,
+                      Long.MIN_VALUE,
+                      Long.MAX_VALUE)
+                  .bindTsFileDedupScopeID(scopeA));
+      Mockito.doReturn(new File(tempDir, "pipe/source.tsfile")).when(sourceEvent).getTsFile();
+      Assert.assertNotEquals(
+          sourceEvent.getTsFile().getPath(), sourceEvent.getSourceTsFile().getPath());
 
       sourceEvent.eliminateProgressIndex();
       Assert.assertFalse(

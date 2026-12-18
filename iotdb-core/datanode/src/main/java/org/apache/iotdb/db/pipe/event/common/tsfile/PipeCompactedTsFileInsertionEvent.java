@@ -31,11 +31,11 @@ import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEp
 import org.apache.iotdb.db.storageengine.dataregion.memtable.TsFileProcessor;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 
-import java.io.File;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 public class PipeCompactedTsFileInsertionEvent extends PipeTsFileInsertionEvent {
 
@@ -74,13 +74,17 @@ public class PipeCompactedTsFileInsertionEvent extends PipeTsFileInsertionEvent 
     this.dataRegionId = committerKey.getRegionId();
     this.originFilePaths =
         originalEvents.stream()
-            .map(PipeTsFileInsertionEvent::getTsFile)
-            .map(File::getPath)
+            .flatMap(
+                event ->
+                    event instanceof PipeCompactedTsFileInsertionEvent
+                        ? ((PipeCompactedTsFileInsertionEvent) event).originFilePaths.stream()
+                        : Stream.of(event.getSourceTsFile().getPath()))
             .collect(Collectors.toSet());
     this.commitIds =
         originalEvents.stream()
-            .map(PipeTsFileInsertionEvent::getCommitId)
+            .flatMap(event -> event.getCommitIds().stream())
             .distinct()
+            .sorted()
             .collect(Collectors.toList());
 
     // init fields of EnrichedEvent
@@ -110,6 +114,17 @@ public class PipeCompactedTsFileInsertionEvent extends PipeTsFileInsertionEvent 
       Set<PipeTsFileInsertionEvent> originalEvents) {
     return originalEvents.stream()
         .anyMatch(PipeTsFileInsertionEvent::isGeneratedByHistoricalExtractor);
+  }
+
+  @Override
+  protected boolean isTsFileAlreadyInPipeDir() {
+    // Keep historical progress semantics while pinning the compacted storage target.
+    return false;
+  }
+
+  @Override
+  protected boolean shouldCheckModFileExistence() {
+    return true;
   }
 
   private static boolean bindIsTimeParsed(Set<PipeTsFileInsertionEvent> originalEvents) {

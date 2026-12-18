@@ -61,6 +61,20 @@ public class PipeCommitQueueTest {
     pipeCommitQueue.offer(new TestEnrichedEvent(6, null));
   }
 
+  @Test
+  public void testDuplicateCommitIdRunsHooksWithoutLeavingAnInterval() {
+    final PipeCommitQueue pipeCommitQueue = new PipeCommitQueue();
+    pipeCommitQueue.offer(new TestEnrichedEvent(1, new IoTProgressIndex(0, 1L)));
+
+    final TestEnrichedEvent duplicateEvent = new TestEnrichedEvent(1, new IoTProgressIndex(0, 2L));
+    duplicateEvent.addOnCommittedHook(() -> commitHookTestSet.add(2));
+    pipeCommitQueue.offer(duplicateEvent);
+
+    Assert.assertEquals(0, pipeCommitQueue.size());
+    Assert.assertEquals(new IoTProgressIndex(0, 2L), pipeTaskMeta.getProgressIndex());
+    Assert.assertEquals(Set.of(2), commitHookTestSet);
+  }
+
   private class TestEnrichedEvent extends EnrichedEvent {
     private ProgressIndex progressIndex;
 
