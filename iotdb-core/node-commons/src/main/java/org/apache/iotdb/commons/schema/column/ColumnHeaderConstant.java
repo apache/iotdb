@@ -75,8 +75,8 @@ public class ColumnHeaderConstant {
   public static final String ERROR_MESSAGE = "ErrorMessage";
   public static final String WRITTEN_MOD_FILE_COUNT = "WrittenModFileCount";
   public static final String REMAINING_MOD_FILE_COUNT = "RemainingModFileCount";
-  public static final String PIPE_NAME = "pipeName";
-  public static final String OPERATION = "operation";
+  public static final String PIPE_NAME = "PipeName";
+  public static final String OPERATION = "Operation";
   public static final String VARIABLE = "Variable";
   public static final String SCOPE = "Scope";
 
@@ -709,7 +709,7 @@ public class ColumnHeaderConstant {
 
   public static final List<ColumnHeader> showPipeProceduresColumnHeaders =
       ImmutableList.of(
-          new ColumnHeader(ID, TSDataType.TEXT),
+          new ColumnHeader(PIPE_NAME, TSDataType.TEXT),
           new ColumnHeader(PROCEDURE_ID, TSDataType.INT64),
           new ColumnHeader(OPERATION, TSDataType.TEXT),
           new ColumnHeader(STATE, TSDataType.TEXT),
