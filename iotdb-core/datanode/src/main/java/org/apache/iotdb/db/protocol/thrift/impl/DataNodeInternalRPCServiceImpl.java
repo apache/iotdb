@@ -3292,11 +3292,8 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
                         location.getDataNodeId(),
                         getConsensusEndPoint(location, regionId)))
             .collect(Collectors.toList());
-    TSStatus status = createNewRegion(regionId, req.getStorageGroup());
-    if (!isSucceed(status)) {
-      return status;
-    }
-    return createNewRegionPeer(regionId, peers);
+    return regionManager.createNewRegionAndCreatePeer(
+        regionId, req.getStorageGroup(), () -> createNewRegionPeer(regionId, peers));
   }
 
   @Override
@@ -3392,10 +3389,6 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
     }
     RegionMigrateService.getInstance().notifyRegionMigration(req);
     return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
-  }
-
-  private TSStatus createNewRegion(ConsensusGroupId regionId, String database) {
-    return regionManager.createNewRegion(regionId, database);
   }
 
   @Override
@@ -3585,10 +3578,6 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
               .setMessage(e.getMessage()),
           Collections.emptyList());
     }
-  }
-
-  private boolean isSucceed(TSStatus status) {
-    return status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode();
   }
 
   private TSStatus createNewRegionPeer(ConsensusGroupId regionId, List<Peer> peers) {

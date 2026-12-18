@@ -260,54 +260,80 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
       return;
     }
 
-    if (!ratisLogAppenderBufferReserved
-        && config
+    boolean reservedBufferMemoryInThisInvocation = false;
+    try {
+      if (!ratisLogAppenderBufferReserved
+          && config
+              .getSchemaRegionConsensusProtocolClass()
+              .equals(ConsensusFactory.RATIS_CONSENSUS)) {
+        final long memCost = config.getSchemaRatisConsensusLogAppenderBufferSizeMax();
+        if (!SystemInfo.getInstance().addDirectBufferMemoryCost(memCost)) {
+          throw new MetadataException(
+              DataNodeSchemaMessages.DIRECT_BUFFER_MEMORY_EXCEEDED
+                  + (SystemInfo.getInstance().getDirectBufferMemoryCost() + memCost)
+                  + DataNodeSchemaMessages.DIRECT_BUFFER_MEMORY_LIMIT
+                  + SystemInfo.getInstance().getTotalDirectBufferMemorySizeLimit());
+        }
+        ratisLogAppenderBufferReserved = true;
+        reservedBufferMemoryInThisInvocation = true;
+      }
+
+      initDir();
+
+      try {
+        // do not write log when recover
+        isRecovering = true;
+
+        deviceAttributeStore = new DeviceAttributeStore(regionStatistics);
+        deviceAttributeCacheUpdater =
+            new DeviceAttributeCacheUpdater(
+                regionStatistics, PathUtils.unQualifyDatabaseName(databaseFullPath));
+        tagManager = new TagManager(schemaRegionDirPath, regionStatistics);
+        mTree =
+            new MTreeBelowDatabaseMemoryImpl(
+                PartialPath.getQualifiedDatabasePartialPath(databaseFullPath),
+                tagManager::readTags,
+                tagManager::readAttributes,
+                regionStatistics,
+                metric);
+
+        if (!config
             .getSchemaRegionConsensusProtocolClass()
             .equals(ConsensusFactory.RATIS_CONSENSUS)) {
-      final long memCost = config.getSchemaRatisConsensusLogAppenderBufferSizeMax();
-      if (!SystemInfo.getInstance().addDirectBufferMemoryCost(memCost)) {
-        throw new MetadataException(
-            DataNodeSchemaMessages.DIRECT_BUFFER_MEMORY_EXCEEDED
-                + (SystemInfo.getInstance().getDirectBufferMemoryCost() + memCost)
-                + DataNodeSchemaMessages.DIRECT_BUFFER_MEMORY_LIMIT
-                + SystemInfo.getInstance().getTotalDirectBufferMemorySizeLimit());
+          usingMLog = true;
+          initMLog();
+        } else {
+          usingMLog = false;
+        }
+
+        isRecovering = false;
+      } catch (final IOException e) {
+        logger.error(DataNodeSchemaMessages.CANNOT_RECOVER_ALL_SCHEMA_INFO, schemaRegionDirPath, e);
       }
-      ratisLogAppenderBufferReserved = true;
-    }
-
-    initDir();
-
-    try {
-      // do not write log when recover
-      isRecovering = true;
-
-      deviceAttributeStore = new DeviceAttributeStore(regionStatistics);
-      deviceAttributeCacheUpdater =
-          new DeviceAttributeCacheUpdater(
-              regionStatistics, PathUtils.unQualifyDatabaseName(databaseFullPath));
-      tagManager = new TagManager(schemaRegionDirPath, regionStatistics);
-      mTree =
-          new MTreeBelowDatabaseMemoryImpl(
-              PartialPath.getQualifiedDatabasePartialPath(databaseFullPath),
-              tagManager::readTags,
-              tagManager::readAttributes,
-              regionStatistics,
-              metric);
-
-      if (!config
-          .getSchemaRegionConsensusProtocolClass()
-          .equals(ConsensusFactory.RATIS_CONSENSUS)) {
-        usingMLog = true;
-        initMLog();
-      } else {
-        usingMLog = false;
+      initialized = true;
+    } catch (final MetadataException | RuntimeException | Error e) {
+      try {
+        clear();
+      } catch (final RuntimeException | Error cleanupException) {
+        e.addSuppressed(cleanupException);
       }
-
-      isRecovering = false;
-    } catch (final IOException e) {
-      logger.error(DataNodeSchemaMessages.CANNOT_RECOVER_ALL_SCHEMA_INFO, schemaRegionDirPath, e);
+      if (reservedBufferMemoryInThisInvocation) {
+        try {
+          releaseRatisLogAppenderBuffer();
+        } catch (final RuntimeException | Error cleanupException) {
+          e.addSuppressed(cleanupException);
+        }
+      }
+      throw e;
     }
-    initialized = true;
+  }
+
+  private void releaseRatisLogAppenderBuffer() {
+    if (ratisLogAppenderBufferReserved) {
+      SystemInfo.getInstance()
+          .decreaseDirectBufferMemoryCost(config.getSchemaRatisConsensusLogAppenderBufferSizeMax());
+      ratisLogAppenderBufferReserved = false;
+    }
   }
 
   private void initDir() throws SchemaDirCreationFailureException {
@@ -501,11 +527,7 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
     // delete all the schema region files
     SchemaRegionUtils.deleteSchemaRegionFolder(
         schemaRegionDirPath, logger, RegionMigrationFileRemoveRateLimiter.getInstance()::acquire);
-    if (ratisLogAppenderBufferReserved) {
-      SystemInfo.getInstance()
-          .decreaseDirectBufferMemoryCost(config.getSchemaRatisConsensusLogAppenderBufferSizeMax());
-      ratisLogAppenderBufferReserved = false;
-    }
+    releaseRatisLogAppenderBuffer();
   }
 
   // currently, this method is only used for cluster-ratis mode
