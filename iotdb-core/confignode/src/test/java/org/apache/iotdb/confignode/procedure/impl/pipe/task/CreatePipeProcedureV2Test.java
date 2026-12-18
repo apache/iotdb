@@ -29,6 +29,9 @@ import org.apache.iotdb.confignode.consensus.request.write.pipe.runtime.PipeHand
 import org.apache.iotdb.confignode.manager.ConfigManager;
 import org.apache.iotdb.confignode.manager.PermissionManager;
 import org.apache.iotdb.confignode.manager.consensus.ConsensusManager;
+import org.apache.iotdb.confignode.manager.pipe.coordinator.PipeManager;
+import org.apache.iotdb.confignode.manager.pipe.coordinator.plugin.PipePluginCoordinator;
+import org.apache.iotdb.confignode.persistence.pipe.PipePluginInfo;
 import org.apache.iotdb.confignode.persistence.pipe.PipeTaskInfo;
 import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
 import org.apache.iotdb.confignode.procedure.store.ProcedureFactory;
@@ -55,6 +58,52 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class CreatePipeProcedureV2Test {
+  @Test
+  public void testValidateNormalizesSourceAttributesBeforeAuthentication() throws Exception {
+    final Map<String, String> sourceAttributes = new HashMap<>();
+    sourceAttributes.put(" SOURCE ", " IOTDB-SOURCE ");
+    sourceAttributes.put(" Source.Username ", "user");
+    sourceAttributes.put(" SOURCE.PASSWORD ", "raw-password");
+    final TCreatePipeReq request =
+        new TCreatePipeReq("authPipe", new HashMap<>())
+            .setExtractorAttributes(sourceAttributes)
+            .setProcessorAttributes(new HashMap<>())
+            .setConnectorAttributes(new HashMap<>());
+
+    final PipeTaskInfo taskInfo = Mockito.mock(PipeTaskInfo.class);
+    Mockito.when(taskInfo.checkBeforeCreatePipe(request)).thenReturn(true);
+    final CreatePipeProcedureV2 procedure =
+        new CreatePipeProcedureV2(request, new AtomicReference<>(taskInfo));
+
+    final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
+    final ConfigManager configManager = Mockito.mock(ConfigManager.class);
+    final PipeManager pipeManager = Mockito.mock(PipeManager.class);
+    final PipePluginCoordinator pipePluginCoordinator = Mockito.mock(PipePluginCoordinator.class);
+    final PipePluginInfo pipePluginInfo = Mockito.mock(PipePluginInfo.class);
+    final PermissionManager permissionManager = Mockito.mock(PermissionManager.class);
+    Mockito.when(env.getConfigManager()).thenReturn(configManager);
+    Mockito.when(configManager.getPipeManager()).thenReturn(pipeManager);
+    Mockito.when(pipeManager.getPipePluginCoordinator()).thenReturn(pipePluginCoordinator);
+    Mockito.when(pipePluginCoordinator.getPipePluginInfo()).thenReturn(pipePluginInfo);
+    Mockito.when(configManager.getPermissionManager()).thenReturn(permissionManager);
+
+    final TPermissionInfoResp loginResp = new TPermissionInfoResp();
+    loginResp.setStatus(new TSStatus(TSStatusCode.WRONG_LOGIN_PASSWORD.getStatusCode()));
+    Mockito.when(permissionManager.login("user", "raw-password", true)).thenReturn(loginResp);
+    Mockito.when(permissionManager.login4Pipe("user", "raw-password"))
+        .thenReturn("hashed-password");
+
+    assertTrue(procedure.executeFromValidateTask(env));
+
+    Mockito.verify(pipePluginInfo)
+        .checkPipePluginExistence(
+            Mockito.eq(request.getExtractorAttributes()), Mockito.anyMap(), Mockito.anyMap());
+    assertEquals(
+        "hashed-password",
+        request.getExtractorAttributes().get(PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY));
+    Mockito.verify(permissionManager).login4Pipe("user", "raw-password");
+  }
+
   @Test
   public void testDataNodeConstructionFailureIsRecorded() throws Exception {
     final String pipeName = "failedHistoryPipe";

@@ -39,6 +39,8 @@ import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.config.constant.PipeProcessorConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameterValidator;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.PublicBAOS;
@@ -51,6 +53,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -250,6 +253,108 @@ public class PipeMetaDeSerTest {
     final ByteBuffer byteBuffer = pipeMeta.serialize();
     final PipeMeta pipeMeta1 = PipeMeta.deserialize4Coordinator(byteBuffer);
     Assert.assertEquals(pipeMeta, pipeMeta1);
+  }
+
+  @Test
+  public void testBuiltinParametersAreNormalizedAfterLegacyDeserialization() throws IOException {
+    final PipeStaticMeta legacyStaticMeta =
+        new PipeStaticMeta("pipe", 1L, new HashMap<>(), new HashMap<>(), new HashMap<>());
+    legacyStaticMeta
+        .getExtractorParameters()
+        .getAttribute()
+        .put(" EXTRACTOR ", " IOTDB-EXTRACTOR ");
+    legacyStaticMeta
+        .getExtractorParameters()
+        .getAttribute()
+        .put(" Extractor.Path ", " Root.SG.** ");
+    legacyStaticMeta
+        .getProcessorParameters()
+        .getAttribute()
+        .put(
+            " PROCESSOR ",
+            BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName().toUpperCase());
+    legacyStaticMeta.getProcessorParameters().getAttribute().put(" Processor.Mode ", " ON ");
+    legacyStaticMeta
+        .getConnectorParameters()
+        .getAttribute()
+        .put(
+            " CONNECTOR ",
+            BuiltinPipePlugin.IOTDB_THRIFT_CONNECTOR.getPipePluginName().toUpperCase());
+    legacyStaticMeta.getConnectorParameters().getAttribute().put(" Connector.User ", " ROOT ");
+    legacyStaticMeta
+        .getConnectorParameters()
+        .getAttribute()
+        .put(" Connector.Host ", " NODE.EXAMPLE ");
+    legacyStaticMeta
+        .getConnectorParameters()
+        .getAttribute()
+        .put(" Connector.Custom.Option ", " Mixed Value ");
+
+    final ByteBuffer serialized = legacyStaticMeta.serialize();
+    final PipeStaticMeta fromByteBuffer = PipeStaticMeta.deserialize(serialized.duplicate());
+    final byte[] bytes = new byte[serialized.remaining()];
+    serialized.get(bytes);
+    final PipeStaticMeta fromInputStream =
+        PipeStaticMeta.deserialize(new ByteArrayInputStream(bytes));
+
+    for (final PipeStaticMeta deserialized :
+        new PipeStaticMeta[] {fromByteBuffer, fromInputStream}) {
+      Assert.assertEquals(
+          "iotdb-extractor", deserialized.getExtractorParameters().getString("extractor"));
+      Assert.assertEquals(
+          " Root.SG.** ", deserialized.getExtractorParameters().getString("extractor.path"));
+      Assert.assertEquals("on", deserialized.getProcessorParameters().getString("processor.mode"));
+      Assert.assertEquals(
+          " ROOT ", deserialized.getConnectorParameters().getString("connector.user"));
+      Assert.assertEquals(
+          " NODE.EXAMPLE ", deserialized.getConnectorParameters().getString("connector.host"));
+      Assert.assertEquals(
+          "mixed value",
+          deserialized.getConnectorParameters().getString("connector.custom.option"));
+    }
+  }
+
+  @Test
+  public void testDuplicateBuiltinParametersDoNotBreakLegacyDeserialization() throws IOException {
+    final PipeStaticMeta legacyStaticMeta =
+        new PipeStaticMeta("pipe", 123L, Map.of(), Map.of(), Map.of());
+    final Map<String, String> extractorAttributes =
+        legacyStaticMeta.getExtractorParameters().getAttribute();
+    extractorAttributes.put("source.path", "root.canonical.**");
+    extractorAttributes.put(" SOURCE.PATH ", "root.variant.**");
+    final Map<String, String> sinkAttributes =
+        legacyStaticMeta.getConnectorParameters().getAttribute();
+    sinkAttributes.put("sink", BuiltinPipePlugin.WRITE_BACK_SINK.getPipePluginName());
+    sinkAttributes.put("sink.database", "TargetDB");
+    sinkAttributes.put(" Connector.Database ", "IgnoredDB");
+
+    final ByteBuffer serialized = legacyStaticMeta.serialize();
+    final PipeStaticMeta fromByteBuffer = PipeStaticMeta.deserialize(serialized.duplicate());
+    final byte[] bytes = new byte[serialized.remaining()];
+    serialized.get(bytes);
+    final PipeStaticMeta fromInputStream =
+        PipeStaticMeta.deserialize(new ByteArrayInputStream(bytes));
+
+    for (final PipeStaticMeta deserialized :
+        new PipeStaticMeta[] {fromByteBuffer, fromInputStream}) {
+      Assert.assertEquals(1, deserialized.getExtractorParameters().getAttribute().size());
+      Assert.assertEquals(
+          "root.canonical.**", deserialized.getExtractorParameters().getString("source.path"));
+
+      final PipeParameters sink = deserialized.getConnectorParameters();
+      Assert.assertEquals("TargetDB", sink.getString("sink.database"));
+      new PipeParameterValidator(sink)
+          .validateSynonymAttributes(
+              List.of("connector.database"), List.of("sink.database"), false);
+      sink.addOrReplaceEquivalentAttributes(new PipeParameters(Map.of("database", "UpdatedDB")));
+      Assert.assertEquals(
+          Map.of(
+              "sink",
+              BuiltinPipePlugin.WRITE_BACK_SINK.getPipePluginName(),
+              "database",
+              "UpdatedDB"),
+          sink.getAttribute());
+    }
   }
 
   @Test

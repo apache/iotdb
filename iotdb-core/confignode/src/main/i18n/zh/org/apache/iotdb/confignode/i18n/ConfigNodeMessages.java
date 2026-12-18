@@ -22,6 +22,10 @@ package org.apache.iotdb.confignode.i18n;
 public final class ConfigNodeMessages {
 
   public static final String
+      EXCEPTION_DUPLICATE_TOPIC_ATTRIBUTE_KEY_AFTER_TRIMMING_AND_CASE_NORMALIZATION_ARG_4A81A799 =
+          "Topic 属性键去除首尾空格并忽略大小写后必须唯一：%s。";
+
+  public static final String
       MESSAGE_SUBSCRIPTION_IS_DISABLED_WHEN_DATA_REGION_CONSENSUS_PROTOCOL_IS_RATIS_194CE431 =
           "当数据区域共识协议为 Ratis 时，Subscription 功能不可用。";
 
