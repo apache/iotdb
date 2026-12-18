@@ -345,8 +345,7 @@ public class NewReadChunkCompactionPerformerWithAlignedSeriesTest extends Abstra
           Arrays.asList("s1", "s2"),
           new TimeRange[][] {
             new TimeRange[] {
-              new TimeRange(page1Start, page1Start + 9),
-              new TimeRange(page2Start, page2Start + 9)
+              new TimeRange(page1Start, page1Start + 9), new TimeRange(page2Start, page2Start + 9)
             }
           },
           TSEncoding.PLAIN,
