@@ -23,6 +23,7 @@ import org.apache.iotdb.calc.execution.relational.ColumnTransformerBuilder;
 import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.leaf.IdentityColumnTransformer;
+import org.apache.iotdb.calc.transformation.dag.column.multi.InMultiColumnTransformer;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DoubleLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
@@ -117,6 +118,22 @@ public class ColumnTransformerBuilderTest {
     assertNotNull(
         ColumnTransformerBuilder.constructInColumnTransformerForTest(
             FloatType.FLOAT, NO_VALUE_TRANSFORMERS, ImmutableList.of(new FloatLiteral("1.5"))));
+  }
+
+  @Test
+  public void testInTransformerWithNullLiteral() {
+    // A NULL member cannot match any row, so it is kept out of the converted constants instead
+    // of failing the whole conversion.
+    InMultiColumnTransformer transformer =
+        ColumnTransformerBuilder.constructInColumnTransformerForTest(
+            IntType.INT32,
+            NO_VALUE_TRANSFORMERS,
+            ImmutableList.<Literal>of(new LongLiteral("20"), new NullLiteral()));
+    assertNotNull(transformer);
+    // An IN list made of NULL only is still convertible, it just never matches.
+    assertNotNull(
+        ColumnTransformerBuilder.constructInColumnTransformerForTest(
+            LongType.INT64, NO_VALUE_TRANSFORMERS, ImmutableList.of(new NullLiteral())));
   }
 
   @Test

@@ -33,6 +33,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Literal;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NotExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullIfExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SearchedCaseExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SimpleCaseExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
@@ -80,7 +81,11 @@ public class PredicateCombineIntoTableScanChecker extends PredicateVisitor<Boole
     if (node.getValueList() instanceof InListExpression) {
       List<Expression> values = ((InListExpression) node.getValueList()).getValues();
       for (Expression value : values) {
-        if (!(value instanceof Literal)) {
+        // A NULL literal cannot become a filter value: `i IN (20, NULL)` is unknown, not false,
+        // for the rows whose i is not 20, while a value filter only models true/false set
+        // membership. Such a predicate is left to the in-memory evaluation, which follows SQL
+        // three-valued logic.
+        if (value instanceof NullLiteral || !(value instanceof Literal)) {
           return Boolean.FALSE;
         }
       }

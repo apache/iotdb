@@ -29,8 +29,18 @@ import java.util.List;
 
 public abstract class InMultiColumnTransformer extends MultiColumnTransformer {
 
+  // Whether the IN list contains a NULL literal, e.g. `x IN (20, NULL)`. Such a member can
+  // never match a row, but it makes the whole predicate unknown instead of false for a
+  // non-matching row, which is what SQL three-valued logic requires.
+  private boolean hasNullLiteral;
+
   protected InMultiColumnTransformer(List<ColumnTransformer> columnTransformerList) {
     super(BooleanType.BOOLEAN, columnTransformerList);
+  }
+
+  public InMultiColumnTransformer withNullLiteral() {
+    this.hasNullLiteral = true;
+    return this;
   }
 
   @Override
@@ -43,7 +53,13 @@ public abstract class InMultiColumnTransformer extends MultiColumnTransformer {
       List<Column> childrenColumns, ColumnBuilder builder, int positionCount) {
     for (int i = 0; i < positionCount; i++) {
       if (!childrenColumns.get(0).isNull(i)) {
-        builder.writeBoolean(satisfy(childrenColumns, i));
+        if (satisfy(childrenColumns, i)) {
+          builder.writeBoolean(true);
+        } else if (hasNullLiteral) {
+          builder.appendNull();
+        } else {
+          builder.writeBoolean(false);
+        }
       } else {
         builder.appendNull();
       }
@@ -55,7 +71,13 @@ public abstract class InMultiColumnTransformer extends MultiColumnTransformer {
       List<Column> childrenColumns, ColumnBuilder builder, int positionCount, boolean[] selection) {
     for (int i = 0; i < positionCount; i++) {
       if (selection[i] && !childrenColumns.get(0).isNull(i)) {
-        builder.writeBoolean(satisfy(childrenColumns, i));
+        if (satisfy(childrenColumns, i)) {
+          builder.writeBoolean(true);
+        } else if (hasNullLiteral) {
+          builder.appendNull();
+        } else {
+          builder.writeBoolean(false);
+        }
       } else {
         builder.appendNull();
       }
