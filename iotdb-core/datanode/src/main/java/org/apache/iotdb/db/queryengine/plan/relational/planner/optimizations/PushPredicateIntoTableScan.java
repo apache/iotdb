@@ -799,6 +799,7 @@ public class PushPredicateIntoTableScan implements PlanOptimizer {
                               expression, tableScanNode.getAssignments()))
                   .collect(Collectors.toList()),
               attributeColumns,
+              // TODO pass involved queried variant columns
               Collections.emptyList(),
               queryContext,
               tableScanNode.getPlanNodeId());

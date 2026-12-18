@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.metadata;
 
+import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
+
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.utils.Binary;
@@ -62,7 +64,9 @@ public final class VariantAlignedDeviceEntry extends AlignedDeviceEntry {
   public TSDataType getVariantColumnType(final int variantColumnIndex) {
     if (variantColumnIndex < 0 || variantColumnIndex >= variantColumnTypes.length) {
       throw new IllegalArgumentException(
-          "Variant column index out of range: " + variantColumnIndex);
+          String.format(
+              DataNodeQueryMessages.EXCEPTION_VARIANT_COLUMN_INDEX_OUT_OF_RANGE_ARG_8DF49927,
+              variantColumnIndex));
     }
     return variantColumnTypes[variantColumnIndex];
   }
