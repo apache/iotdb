@@ -125,6 +125,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Function;
@@ -139,34 +140,13 @@ public class TsFileProcessor {
 
   private static final int TABLE_SCHEMA_REGISTRATION_MAX_ATTEMPTS = 3;
 
-  /** Snapshot of a current working memtable selected for flush. */
-  public static final class MemTableFlushSelection {
-    private final long memoryCost;
-    private final boolean shouldSubmitFlushTask;
-
-    /**
-     * @param memoryCost memory accounted to this selection
-     * @param shouldSubmitFlushTask whether this call newly marked the memtable for flush
-     */
-    public MemTableFlushSelection(long memoryCost, boolean shouldSubmitFlushTask) {
-      this.memoryCost = memoryCost;
-      this.shouldSubmitFlushTask = shouldSubmitFlushTask;
-    }
-
-    /**
-     * @return memory cost captured while the working memtable was verified
-     */
-    public long getMemoryCost() {
-      return memoryCost;
-    }
-
-    /**
-     * @return whether a flush task should be submitted for this selection
-     */
-    public boolean shouldSubmitFlushTask() {
-      return shouldSubmitFlushTask;
-    }
-  }
+  /**
+   * Snapshot of a working memtable selected for flush.
+   *
+   * @param memoryCost memory accounted to this selection
+   * @param shouldSubmitFlushTask whether this call newly marked the memtable for flush
+   */
+  public record MemTableFlushSelection(long memoryCost, boolean shouldSubmitFlushTask) {}
 
   /** Logger fot this class. */
   private static final Logger logger = LoggerFactory.getLogger(TsFileProcessor.class);
@@ -229,7 +209,7 @@ public class TsFileProcessor {
   private volatile boolean keepTsFileForWalRecovery;
 
   /** Working memtable. */
-  private volatile IMemTable workMemTable;
+  private final AtomicReference<IMemTable> workMemTable = new AtomicReference<>();
 
   /** This callback is called before the workMemtable is added into the flushingMemTables. */
   private final DataRegion.UpdateEndTimeCallBack updateLatestFlushTimeCallback;
@@ -333,7 +313,7 @@ public class TsFileProcessor {
   }
 
   private void ensureMemTable(long[] infoForMetrics) {
-    if (workMemTable == null) {
+    if (workMemTable.get() == null) {
       long startTime = System.nanoTime();
       createNewWorkingMemTable();
       // recordCreateMemtableBlockCost
@@ -367,10 +347,10 @@ public class TsFileProcessor {
       throws WriteProcessException {
 
     ensureMemTable(infoForMetrics);
-    workMemTable.checkDataType(insertRowNode);
+    workMemTable.get().checkDataType(insertRowNode);
     AlignedTVListRamCostSnapshot alignedRamCostSnapshot =
         insertRowNode.isAligned()
-            ? new AlignedTVListRamCostSnapshot(workMemTable, insertRowNode.getDeviceID())
+            ? new AlignedTVListRamCostSnapshot(workMemTable.get(), insertRowNode.getDeviceID())
             : null;
 
     WriteMemoryDelta memIncrements;
@@ -400,7 +380,7 @@ public class TsFileProcessor {
     long startTime = System.nanoTime();
     WALFlushListener walFlushListener;
     try {
-      walFlushListener = walNode.log(workMemTable.getMemTableId(), insertRowNode);
+      walFlushListener = walNode.log(workMemTable.get().getMemTableId(), insertRowNode);
       if (walFlushListener.waitForResult() == AbstractResultListener.Status.FAILURE) {
         throw walFlushListener.getCause();
       }
@@ -441,9 +421,9 @@ public class TsFileProcessor {
     int pointInserted = 0;
     try {
       if (insertRowNode.isAligned()) {
-        pointInserted = workMemTable.insertAlignedRow(insertRowNode);
+        pointInserted = workMemTable.get().insertAlignedRow(insertRowNode);
       } else {
-        pointInserted = workMemTable.insert(insertRowNode);
+        pointInserted = workMemTable.get().insert(insertRowNode);
       }
     } finally {
       reconcileAlignedTVListRamCost(alignedRamCostSnapshot, memIncrements.arrayBytes);
@@ -468,7 +448,7 @@ public class TsFileProcessor {
       throws WriteProcessException {
 
     ensureMemTable(infoForMetrics);
-    workMemTable.checkDataType(insertRowsNode);
+    workMemTable.get().checkDataType(insertRowsNode);
 
     WriteMemoryDelta memIncrements;
     long alignedMemTableIncrement = 0;
@@ -481,7 +461,7 @@ public class TsFileProcessor {
     AlignedTVListRamCostSnapshot alignedRamCostSnapshot =
         alignedDeviceIds.isEmpty()
             ? null
-            : new AlignedTVListRamCostSnapshot(workMemTable, alignedDeviceIds);
+            : new AlignedTVListRamCostSnapshot(workMemTable.get(), alignedDeviceIds);
 
     long memControlStartTime = System.nanoTime();
     if (insertRowsNode.isMixingAlignment()) {
@@ -523,7 +503,7 @@ public class TsFileProcessor {
     long startTime = System.nanoTime();
     WALFlushListener walFlushListener;
     try {
-      walFlushListener = walNode.log(workMemTable.getMemTableId(), insertRowsNode);
+      walFlushListener = walNode.log(workMemTable.get().getMemTableId(), insertRowsNode);
       if (walFlushListener.waitForResult() == AbstractResultListener.Status.FAILURE) {
         throw walFlushListener.getCause();
       }
@@ -565,9 +545,9 @@ public class TsFileProcessor {
     try {
       for (InsertRowNode insertRowNode : insertRowsNode.getInsertRowNodeList()) {
         if (insertRowNode.isAligned()) {
-          pointInserted += workMemTable.insertAlignedRow(insertRowNode);
+          pointInserted += workMemTable.get().insertAlignedRow(insertRowNode);
         } else {
-          pointInserted += workMemTable.insert(insertRowNode);
+          pointInserted += workMemTable.get().insert(insertRowNode);
         }
         // update start time of this memtable
         tsFileResource.updateStartTime(insertRowNode.getDeviceID(), insertRowNode.getTime());
@@ -589,16 +569,17 @@ public class TsFileProcessor {
   }
 
   private void createNewWorkingMemTable() {
-    workMemTable =
+    IMemTable newWorkMemTable =
         MemTableManager.getInstance()
             .getAvailableMemTable(
                 dataRegionInfo.getDataRegion().getDatabaseName(),
                 dataRegionInfo.getDataRegion().getDataRegionIdString(),
                 dataRegionInfo.getDataRegion().getResidentSeriesCounter());
-    workMemTable.setWriteMemoryManager(dataRegionInfo.getWriteMemoryManager());
-    workMemTable.setEncryptParameter(
+    newWorkMemTable.setWriteMemoryManager(dataRegionInfo.getWriteMemoryManager());
+    newWorkMemTable.setEncryptParameter(
         EncryptUtils.getEncryptParameter(writer.getEncryptParameter()));
-    walNode.onMemTableCreated(workMemTable, tsFileResource.getTsFilePath());
+    walNode.onMemTableCreated(newWorkMemTable, tsFileResource.getTsFilePath());
+    workMemTable.set(newWorkMemTable);
   }
 
   private static List<List<Pair<IDeviceID, Integer>>> splitTabletByDevice(
@@ -722,12 +703,12 @@ public class TsFileProcessor {
       throws WriteProcessException {
 
     ensureMemTable(infoForMetrics);
-    workMemTable.checkDataType(insertTabletNode);
+    workMemTable.get().checkDataType(insertTabletNode);
     List<List<Pair<IDeviceID, Integer>>> deviceEndOffsetPairsList =
         splitTabletByDevice(insertTabletNode, rangeList);
     AlignedTVListRamCostSnapshot alignedRamCostSnapshot =
         takeAlignedTVListRamCostSnapshotFromDeviceRanges(
-            workMemTable, insertTabletNode, deviceEndOffsetPairsList);
+            workMemTable.get(), insertTabletNode, deviceEndOffsetPairsList);
 
     WriteMemoryDelta memIncrements =
         scheduleMemoryBlock(
@@ -737,7 +718,8 @@ public class TsFileProcessor {
     long startTime = System.nanoTime();
     WALFlushListener walFlushListener;
     try {
-      walFlushListener = walNode.log(workMemTable.getMemTableId(), insertTabletNode, rangeList);
+      walFlushListener =
+          walNode.log(workMemTable.get().getMemTableId(), insertTabletNode, rangeList);
       if (walFlushListener.waitForResult() == WALFlushListener.Status.FAILURE) {
         throw walFlushListener.getCause();
       }
@@ -784,14 +766,16 @@ public class TsFileProcessor {
         try {
           if (insertTabletNode.isAligned()) {
             pointInserted +=
-                workMemTable.insertAlignedTablet(
-                    insertTabletNode,
-                    start,
-                    end,
-                    noFailure ? null : results,
-                    deviceEndOffsetPairsList.get(rangeIndex));
+                workMemTable
+                    .get()
+                    .insertAlignedTablet(
+                        insertTabletNode,
+                        start,
+                        end,
+                        noFailure ? null : results,
+                        deviceEndOffsetPairsList.get(rangeIndex));
           } else {
-            pointInserted += workMemTable.insertTablet(insertTabletNode, start, end);
+            pointInserted += workMemTable.get().insertTablet(insertTabletNode, start, end);
           }
         } catch (final WriteProcessException e) {
           final TSStatus failureStatus = RpcUtils.getStatus(e.getErrorCode(), e.getMessage());
@@ -866,7 +850,8 @@ public class TsFileProcessor {
       if (!isWritableFieldMeasurement(measurements, dataTypes, values, columnCategories, i)) {
         continue;
       }
-      IWritableMemChunk memChunk = workMemTable.getWritableMemChunk(deviceId, measurements[i]);
+      IWritableMemChunk memChunk =
+          workMemTable.get().getWritableMemChunk(deviceId, measurements[i]);
       if (memChunk == null) {
         // ChunkMetadataIncrement
         chunkMetadataIncrement += ChunkMetadata.calculateRamSize(measurements[i], dataTypes[i]);
@@ -907,7 +892,8 @@ public class TsFileProcessor {
             measurements, dataTypes, values, insertRowNode.getColumnCategories(), i)) {
           continue;
         }
-        IWritableMemChunk memChunk = workMemTable.getWritableMemChunk(deviceId, measurements[i]);
+        IWritableMemChunk memChunk =
+            workMemTable.get().getWritableMemChunk(deviceId, measurements[i]);
         if (memChunk == null
             && (!increasingMemTableInfo.containsKey(deviceId)
                 || !increasingMemTableInfo.get(deviceId).containsKey(measurements[i]))) {
@@ -958,7 +944,7 @@ public class TsFileProcessor {
     long chunkMetadataIncrement = 0L;
 
     IWritableMemChunk memChunk =
-        workMemTable.getWritableMemChunk(deviceId, AlignedPath.VECTOR_PLACEHOLDER);
+        workMemTable.get().getWritableMemChunk(deviceId, AlignedPath.VECTOR_PLACEHOLDER);
     if (memChunk == null) {
       TSDataType[] writableFieldDataTypes =
           getWritableFieldDataTypes(measurements, dataTypes, values, columnCategories);
@@ -1024,7 +1010,7 @@ public class TsFileProcessor {
       String[] measurements = insertRowNode.getMeasurements();
 
       IWritableMemChunk memChunk =
-          workMemTable.getWritableMemChunk(deviceId, AlignedPath.VECTOR_PLACEHOLDER);
+          workMemTable.get().getWritableMemChunk(deviceId, AlignedPath.VECTOR_PLACEHOLDER);
       if (memChunk == null && !increasingMemTableInfo.containsKey(deviceId)) {
         TSDataType[] writableFieldDataTypes =
             getWritableFieldDataTypes(
@@ -1197,7 +1183,7 @@ public class TsFileProcessor {
     // memIncrements.binaryBytes: variable-length payload retained by Binary values.
     // memIncrements.metadataBytes: ChunkMetadata entries for newly introduced writable fields.
 
-    IWritableMemChunk memChunk = workMemTable.getWritableMemChunk(deviceId, measurement);
+    IWritableMemChunk memChunk = workMemTable.get().getWritableMemChunk(deviceId, measurement);
     if (memChunk == null) {
       // ChunkMetadataIncrement
       memIncrements.metadataBytes += ChunkMetadata.calculateRamSize(measurement, dataType);
@@ -1244,7 +1230,7 @@ public class TsFileProcessor {
         getWritableFieldDataTypes(measurementIds, dataTypes, columns, columnCategories);
 
     IWritableMemChunk memChunk =
-        workMemTable.getWritableMemChunk(deviceId, AlignedPath.VECTOR_PLACEHOLDER);
+        workMemTable.get().getWritableMemChunk(deviceId, AlignedPath.VECTOR_PLACEHOLDER);
     if (memChunk == null) {
       // A new aligned device creates one value ChunkMetadata entry for each writable field.
       memIncrements.metadataBytes +=
@@ -1605,11 +1591,11 @@ public class TsFileProcessor {
     try (WriteMemoryBlock.Reservation arrays =
             memTableIncrement == 0
                 ? null
-                : workMemTable.getArrayMemoryBlock().reserve(memTableIncrement);
+                : workMemTable.get().getArrayMemoryBlock().reserve(memTableIncrement);
         WriteMemoryBlock.Reservation binary =
             textDataIncrement == 0
                 ? null
-                : workMemTable.getBinaryMemoryBlock().reserve(textDataIncrement);
+                : workMemTable.get().getBinaryMemoryBlock().reserve(textDataIncrement);
         WriteMemoryBlock.Reservation metadata =
             chunkMetadataIncrement == 0
                 ? null
@@ -1626,7 +1612,7 @@ public class TsFileProcessor {
       if (metadata != null) {
         metadata.commit();
       }
-      workMemTable.addTextDataSize(textDataIncrement);
+      workMemTable.get().addTextDataSize(textDataIncrement);
     } catch (WriteProcessRejectException e) {
       // try-with-resources has already rolled back every reservation before re-reporting.
       SystemInfo.getInstance().resetDatabaseStatus(dataRegionInfo);
@@ -1638,7 +1624,7 @@ public class TsFileProcessor {
     if (!SystemInfo.getInstance().reportDatabaseStatus(dataRegionInfo, this)) {
       long startTime = System.currentTimeMillis();
       while (SystemInfo.getInstance().isRejected()) {
-        if (workMemTable.shouldFlush()) {
+        if (workMemTable.get().shouldFlush()) {
           break;
         }
         // The asynchronous submitter needs the region write lock held by this insertion.
@@ -1674,10 +1660,10 @@ public class TsFileProcessor {
   }
 
   private void rollbackMemoryInfo(WriteMemoryDelta delta) {
-    workMemTable.getArrayMemoryBlock().release(delta.arrayBytes);
-    workMemTable.getBinaryMemoryBlock().release(delta.binaryBytes);
+    workMemTable.get().getArrayMemoryBlock().release(delta.arrayBytes);
+    workMemTable.get().getBinaryMemoryBlock().release(delta.binaryBytes);
     tsFileProcessorInfo.releaseTSPMemCost(delta.metadataBytes);
-    workMemTable.releaseTextDataSize(delta.binaryBytes);
+    workMemTable.get().releaseTextDataSize(delta.binaryBytes);
     SystemInfo.getInstance().resetDatabaseStatus(dataRegionInfo);
   }
 
@@ -1727,8 +1713,8 @@ public class TsFileProcessor {
     logFlushQueryWriteLocked();
     try {
       boolean deleted = false;
-      if (workMemTable != null) {
-        long pointDeleted = workMemTable.delete(deletion, !isTableModel());
+      if (workMemTable.get() != null) {
+        long pointDeleted = workMemTable.get().delete(deletion, !isTableModel());
         logger.info(
             StorageEngineMessages
                 .STORAGE_LOG_DELETION_DELETION_WITH_IN_WORKMEMTABLE_POINTS_DELETED_00EA995A,
@@ -1753,13 +1739,15 @@ public class TsFileProcessor {
   public WALFlushListener logDeleteDataNodeInWAL(DeleteDataNode deleteDataNode) {
     walEntryNum++;
     return walNode.log(
-        workMemTable == null ? MEMTABLE_NOT_EXIST : workMemTable.getMemTableId(), deleteDataNode);
+        workMemTable.get() == null ? MEMTABLE_NOT_EXIST : workMemTable.get().getMemTableId(),
+        deleteDataNode);
   }
 
   public WALFlushListener logDeleteDataNodeInWAL(RelationalDeleteDataNode deleteDataNode) {
     walEntryNum++;
     return walNode.log(
-        workMemTable == null ? MEMTABLE_NOT_EXIST : workMemTable.getMemTableId(), deleteDataNode);
+        workMemTable.get() == null ? MEMTABLE_NOT_EXIST : workMemTable.get().getMemTableId(),
+        deleteDataNode);
   }
 
   public TsFileResource getTsFileResource() {
@@ -1767,10 +1755,10 @@ public class TsFileProcessor {
   }
 
   public boolean shouldFlush() {
-    if (workMemTable == null) {
+    if (workMemTable.get() == null) {
       return false;
     }
-    if (workMemTable.shouldFlush()) {
+    if (workMemTable.get().shouldFlush()) {
       WritingMetrics.getInstance().recordMemControlFlushMemTableCount(1);
       return true;
     }
@@ -1833,16 +1821,16 @@ public class TsFileProcessor {
       }
 
       if (logger.isDebugEnabled()) {
-        if (workMemTable != null) {
+        if (workMemTable.get() != null) {
           logger.debug(
               StorageEngineMessages
                   .STORAGE_LOG_FLUSH_A_WORKING_MEMTABLE_IN_ASYNC_CLOSE_TSFILE_MEMTABLE_00158706,
               dataRegionName,
               tsFileResource.getTsFile().getAbsolutePath(),
-              workMemTable.memSize(),
+              workMemTable.get().memSize(),
               tsFileResource.getTsFileSize(),
-              workMemTable.getMinPlanIndex(),
-              workMemTable.getMaxPlanIndex(),
+              workMemTable.get().getMinPlanIndex(),
+              workMemTable.get().getMaxPlanIndex(),
               tsFileResource.getMaxProgressIndex());
         } else {
           logger.debug(
@@ -1863,7 +1851,8 @@ public class TsFileProcessor {
 
       // we have to add the memtable into flushingList first and then set the shouldClose tag.
       // see https://issues.apache.org/jira/browse/IOTDB-510
-      IMemTable tmpMemTable = workMemTable == null ? new NotifyFlushMemTable() : workMemTable;
+      IMemTable tmpMemTable =
+          workMemTable.get() == null ? new NotifyFlushMemTable() : workMemTable.get();
       tsFileResource.setGeneratedByPipe(isTotallyGeneratedByPipe.get());
 
       try {
@@ -1892,13 +1881,13 @@ public class TsFileProcessor {
     flushQueryLock.writeLock().lock();
     logFlushQueryWriteLocked();
     try {
-      if (workMemTable == null) {
+      if (workMemTable.get() == null) {
         return;
       }
       logger.info(
           StorageEngineMessages.STORAGE_LOG_ASYNC_FLUSH_A_MEMTABLE_TO_TSFILE_00ED383A,
           tsFileResource.getTsFile().getAbsolutePath());
-      closeFuture = addAMemtableIntoFlushingList(workMemTable);
+      closeFuture = addAMemtableIntoFlushingList(workMemTable.get());
     } catch (Exception e) {
       logger.error(
           StorageEngineMessages.STORAGE_LOG_ADD_A_MEMTABLE_INTO_FLUSHING_LIST_FAILED_30FA8E58,
@@ -1938,7 +1927,7 @@ public class TsFileProcessor {
     long lastWorkMemtableFlushTime = System.currentTimeMillis();
     updateLatestFlushTimeCallback.call(this, lastTimeForEachDevice, lastWorkMemtableFlushTime);
 
-    long workMemTableCreatedTime = getWorkMemTableCreatedTime();
+    final long workMemTableCreatedTime = getWorkMemTableCreatedTime();
     SystemInfo.getInstance().addFlushingMemTableCost(this, tobeFlushed);
     flushingMemTables.addLast(tobeFlushed);
     if (logger.isDebugEnabled()) {
@@ -2587,14 +2576,16 @@ public class TsFileProcessor {
                 modsToMemtable,
                 globalTimeFilter);
           }
-          if (workMemTable != null) {
-            workMemTable.queryForSeriesRegionScan(
-                seriesPath,
-                timeLowerBound,
-                measurementToChunkMetaList,
-                measurementToChunkHandleList,
-                null,
-                globalTimeFilter);
+          if (workMemTable.get() != null) {
+            workMemTable
+                .get()
+                .queryForSeriesRegionScan(
+                    seriesPath,
+                    timeLowerBound,
+                    measurementToChunkMetaList,
+                    measurementToChunkHandleList,
+                    null,
+                    globalTimeFilter);
           }
           IDeviceID deviceID = seriesPath.getDeviceId();
           // Some memTable have been flushed already, so we need to get the chunk metadata from
@@ -2625,7 +2616,7 @@ public class TsFileProcessor {
       } finally {
         QUERY_RESOURCE_METRICS.recordQueryResourceNum(FLUSHING_MEMTABLE, flushingMemTables.size());
         QUERY_RESOURCE_METRICS.recordQueryResourceNum(
-            WORKING_MEMTABLE, workMemTable != null ? 1 : 0);
+            WORKING_MEMTABLE, workMemTable.get() != null ? 1 : 0);
       }
       if (!deviceToMemChunkHandleMap.isEmpty() || !deviceToChunkMetadataListMap.isEmpty()) {
         fileScanHandlesForQuery.add(
@@ -2672,15 +2663,17 @@ public class TsFileProcessor {
                 modsToMemtable,
                 globalTimeFilter);
           }
-          if (workMemTable != null) {
-            workMemTable.queryForDeviceRegionScan(
-                deviceID,
-                isAligned,
-                timeLowerBound,
-                measurementToChunkMetadataList,
-                measurementToMemChunkHandleList,
-                null,
-                globalTimeFilter);
+          if (workMemTable.get() != null) {
+            workMemTable
+                .get()
+                .queryForDeviceRegionScan(
+                    deviceID,
+                    isAligned,
+                    timeLowerBound,
+                    measurementToChunkMetadataList,
+                    measurementToMemChunkHandleList,
+                    null,
+                    globalTimeFilter);
           }
 
           buildChunkHandleForFlushedMemTable(
@@ -2706,7 +2699,7 @@ public class TsFileProcessor {
       } finally {
         QUERY_RESOURCE_METRICS.recordQueryResourceNum(FLUSHING_MEMTABLE, flushingMemTables.size());
         QUERY_RESOURCE_METRICS.recordQueryResourceNum(
-            WORKING_MEMTABLE, workMemTable != null ? 1 : 0);
+            WORKING_MEMTABLE, workMemTable.get() != null ? 1 : 0);
       }
 
       if (!deviceToMemChunkHandleMap.isEmpty() || !deviceToChunkMetadataListMap.isEmpty()) {
@@ -2775,9 +2768,11 @@ public class TsFileProcessor {
               readOnlyMemChunks.add(memChunk);
             }
           }
-          if (workMemTable != null) {
+          if (workMemTable.get() != null) {
             ReadOnlyMemChunk memChunk =
-                workMemTable.query(context, seriesPath, timeLowerBound, null, globalTimeFilter);
+                workMemTable
+                    .get()
+                    .query(context, seriesPath, timeLowerBound, null, globalTimeFilter);
             if (memChunk != null) {
               readOnlyMemChunks.add(memChunk);
             }
@@ -2803,7 +2798,7 @@ public class TsFileProcessor {
       } finally {
         QUERY_RESOURCE_METRICS.recordQueryResourceNum(FLUSHING_MEMTABLE, flushingMemTables.size());
         QUERY_RESOURCE_METRICS.recordQueryResourceNum(
-            WORKING_MEMTABLE, workMemTable != null ? 1 : 0);
+            WORKING_MEMTABLE, workMemTable.get() != null ? 1 : 0);
         if (needLock) {
           flushQueryLock.readLock().unlock();
           logFlushQueryReadUnlocked();
@@ -2846,11 +2841,13 @@ public class TsFileProcessor {
 
   /** Release resource of a memtable */
   public void putMemTableBackAndClose() throws TsFileProcessorException {
+    IMemTable memTableToRelease;
     synchronized (workMemTableLock) {
-      if (workMemTable != null) {
-        workMemTable.release();
-        workMemTable = null;
-      }
+      memTableToRelease = workMemTable.getAndSet(null);
+    }
+    // Releasing query-held TVLists may block, so do not hold the selection lock while waiting.
+    if (memTableToRelease != null) {
+      memTableToRelease.release();
     }
     try {
       writer.close();
@@ -2867,27 +2864,29 @@ public class TsFileProcessor {
   }
 
   public long getWorkMemTableRamCost() {
-    IMemTable currentWorkMemTable = workMemTable;
+    IMemTable currentWorkMemTable = workMemTable.get();
     return currentWorkMemTable != null ? currentWorkMemTable.getTVListsRamCost() : 0;
   }
 
-  /** Clear the work pointer when the expected memtable is being moved to the flush list. */
+  /** Clear the working pointer if it still references the memtable being flushed. */
   public void clearWorkMemTableIfMatches(IMemTable memTable) {
     synchronized (workMemTableLock) {
-      if (workMemTable == memTable) {
-        workMemTable = null;
+      if (workMemTable.get() == memTable) {
+        workMemTable.set(null);
       }
     }
   }
 
   /** Return Long.MAX_VALUE if workMemTable is null */
   public long getWorkMemTableCreatedTime() {
-    return workMemTable != null ? workMemTable.getCreatedTime() : Long.MAX_VALUE;
+    IMemTable currentWorkMemTable = workMemTable.get();
+    return currentWorkMemTable != null ? currentWorkMemTable.getCreatedTime() : Long.MAX_VALUE;
   }
 
   /** Return Long.MAX_VALUE if workMemTable is null */
   public long getWorkMemTableUpdateTime() {
-    return workMemTable != null ? workMemTable.getUpdateTime() : Long.MAX_VALUE;
+    IMemTable currentWorkMemTable = workMemTable.get();
+    return currentWorkMemTable != null ? currentWorkMemTable.getUpdateTime() : Long.MAX_VALUE;
   }
 
   public long getMemTableFlushPointCount() {
@@ -2899,12 +2898,14 @@ public class TsFileProcessor {
   }
 
   /**
-   * Captures the current memtable cost and marks it for flush as one operation. A null result means
-   * the expected memtable is stale or no longer has memory to flush.
+   * Selects the expected working memtable for flush while atomically capturing its memory cost.
+   *
+   * @param memTable expected working memtable
+   * @return the cost and submission state, or {@code null} if the memtable is stale or empty
    */
   public MemTableFlushSelection trySelectWorkMemTableForFlush(IMemTable memTable) {
     synchronized (workMemTableLock) {
-      if (memTable == null || memTable != workMemTable) {
+      if (memTable == null || memTable != workMemTable.get()) {
         return null;
       }
       long memoryCost = memTable.getTVListsRamCost();
@@ -2941,11 +2942,11 @@ public class TsFileProcessor {
 
   public boolean isEmpty() {
     return totalMemTableSize == 0
-        && (workMemTable == null || workMemTable.getTotalPointsNum() == 0);
+        && (workMemTable.get() == null || workMemTable.get().getTotalPointsNum() == 0);
   }
 
   public IMemTable getWorkMemTable() {
-    return workMemTable;
+    return workMemTable.get();
   }
 
   @TestOnly

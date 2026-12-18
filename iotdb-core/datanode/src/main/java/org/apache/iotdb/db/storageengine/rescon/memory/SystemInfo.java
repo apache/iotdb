@@ -453,25 +453,22 @@ public class SystemInfo {
       }
       TsFileProcessor selectedTsFileProcessor = allTsFileProcessors.peek();
       IMemTable workMemTable = selectedTsFileProcessor.getWorkMemTable();
-      if (workMemTable == null) {
-        // An asynchronous flush may clear the work memtable after this processor entered the queue.
-        allTsFileProcessors.poll();
-        continue;
-      }
-      TsFileProcessor.MemTableFlushSelection selection =
-          selectedTsFileProcessor.trySelectWorkMemTableForFlush(workMemTable);
-      if (selection == null) {
-        allTsFileProcessors.poll();
-        continue;
-      }
-      memCost += selection.getMemoryCost();
-      // A marked memtable already has a flush pending. Count its memory towards the target,
-      // but do not enqueue another task on every report while the region write lock is held.
-      if (selection.shouldSubmitFlushTask()) {
-        flushTaskSubmitThreadPool.submit(selectedTsFileProcessor::submitAFlushTask);
-      }
-      if (selectedTsFileProcessor == currentTsFileProcessor) {
-        isCurrentTsFileProcessorSelected = true;
+      // An asynchronous flush may clear a candidate after queue construction. Consume that stale
+      // entry and continue so it cannot prevent other processors from being selected.
+      if (workMemTable != null) {
+        TsFileProcessor.MemTableFlushSelection selection =
+            selectedTsFileProcessor.trySelectWorkMemTableForFlush(workMemTable);
+        if (selection != null) {
+          memCost += selection.memoryCost();
+          // A marked memtable already has a flush pending. Count its memory towards the target,
+          // but do not enqueue another task on every report while the region write lock is held.
+          if (selection.shouldSubmitFlushTask()) {
+            flushTaskSubmitThreadPool.submit(selectedTsFileProcessor::submitAFlushTask);
+          }
+          if (selectedTsFileProcessor == currentTsFileProcessor) {
+            isCurrentTsFileProcessorSelected = true;
+          }
+        }
       }
       allTsFileProcessors.poll();
     }

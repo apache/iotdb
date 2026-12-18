@@ -86,6 +86,7 @@ public class SystemInfoTest {
     systemInfo.loadWriteMemory();
   }
 
+  // A rejected write with a smaller working memtable must flush the larger candidate first.
   @Test
   public void testRejectedWriterCannotFlushSmallerCurrentProcessor() throws Exception {
     dataRegionInfo.getWriteMemoryManager().addMemory(900);
@@ -96,6 +97,7 @@ public class SystemInfoTest {
     verify(largerProcessor).trySelectWorkMemTableForFlush(any(IMemTable.class));
   }
 
+  // A zero-cost current memtable must not outrank a non-empty candidate during rejection.
   @Test
   public void testRejectedWriterFirstTabletCannotBypassSelection() throws Exception {
     when(currentProcessor.getWorkMemTableRamCost()).thenReturn(0L);
@@ -106,6 +108,7 @@ public class SystemInfoTest {
     verify(largerProcessor).trySelectWorkMemTableForFlush(any(IMemTable.class));
   }
 
+  // Repeated pressure reports must not submit the same already-marked memtable again.
   @Test
   public void testRepeatedReportsSubmitEachMemtableOnce() throws Exception {
     dataRegionInfo.getWriteMemoryManager().addMemory(900);
@@ -119,6 +122,7 @@ public class SystemInfoTest {
     verify(flushSubmitter).submit(any(Runnable.class));
   }
 
+  // An empty first tablet must keep selecting the larger memtable without duplicate submissions.
   @Test
   public void testRepeatedReportsForFirstTabletSubmitOnce() throws Exception {
     when(currentProcessor.getWorkMemTableRamCost()).thenReturn(0L);
@@ -132,6 +136,7 @@ public class SystemInfoTest {
     verify(flushSubmitter).submit(any(Runnable.class));
   }
 
+  // After a flush replaces the working memtable, the replacement remains eligible for selection.
   @Test
   public void testNewMemtableCanBeScheduledAfterPreviousFlush() throws Exception {
     when(currentProcessor.getWorkMemTableRamCost()).thenReturn(700L);
@@ -146,6 +151,7 @@ public class SystemInfoTest {
     verify(flushSubmitter, times(2)).submit(any(Runnable.class));
   }
 
+  // A selected current memtable must stop admission before the hard write-memory limit is reached.
   @Test
   public void testMarkedCurrentProcessorCannotReachHardMemoryLimit() throws Exception {
     when(currentProcessor.getWorkMemTableRamCost()).thenReturn(700L);
@@ -164,6 +170,7 @@ public class SystemInfoTest {
     }
   }
 
+  // A missing current memtable cannot bypass rejection while another candidate is flushable.
   @Test
   public void testNoCurrentMemtableCannotBypassRejection() throws Exception {
     when(currentProcessor.getWorkMemTable()).thenReturn(null);
@@ -176,18 +183,22 @@ public class SystemInfoTest {
     verify(largerProcessor).trySelectWorkMemTableForFlush(any(IMemTable.class));
   }
 
+  // A stale queue head must not stop selection from flushing a later eligible processor.
   @Test
-  public void testMemtableClearedBeforeCostCheckIsSkipped() throws Exception {
-    IMemTable largerMemTable = largerProcessor.getWorkMemTable();
-    when(largerProcessor.getWorkMemTable()).thenReturn(largerMemTable).thenReturn(null);
+  public void testNullMemtableAtQueueHeadDoesNotStopSelection() throws Exception {
+    when(largerProcessor.getWorkMemTableRamCost()).thenReturn(700L);
+    when(currentProcessor.getWorkMemTableRamCost()).thenReturn(600L);
+    when(largerProcessor.getWorkMemTable()).thenReturn(null);
     dataRegionInfo.getWriteMemoryManager().addMemory(900);
 
-    Assert.assertFalse(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
+    Assert.assertTrue(systemInfo.reportDatabaseStatus(dataRegionInfo, currentProcessor));
 
-    verify(largerProcessor).trySelectWorkMemTableForFlush(any(IMemTable.class));
+    verify(largerProcessor, never()).trySelectWorkMemTableForFlush(any(IMemTable.class));
     verify(currentProcessor).trySelectWorkMemTableForFlush(any(IMemTable.class));
+    verify(flushSubmitter).submit(any(Runnable.class));
   }
 
+  // Moving a memtable into the flushing category must prevent it from being counted as active.
   @Test
   public void testFlushingMemtableCostIsNotCountedTwice() throws Exception {
     when(currentProcessor.getWorkMemTableRamCost()).thenReturn(1000L);
@@ -216,6 +227,7 @@ public class SystemInfoTest {
     }
   }
 
+  // A stale current-memtable snapshot must be skipped while another processor remains eligible.
   @Test
   public void testStaleCurrentMemtableIsNotCountedOrSelected() throws Exception {
     when(currentProcessor.getWorkMemTableRamCost()).thenReturn(600L);
@@ -256,6 +268,8 @@ public class SystemInfoTest {
     }
   }
 
+  // Under the normal threshold, select the largest working memtable and leave the smaller one
+  // alone.
   @Test
   public void testNormalFlushStillSelectsLargestMemtable() throws Exception {
     dataRegionInfo.getWriteMemoryManager().addMemory(700);
